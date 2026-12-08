@@ -1,0 +1,194 @@
+/**
+ * The reader of a workspace (`/api/v1/w/{workspaceId}/reader/*`): the pages its members
+ * clip, kept as Markdown to read offline, the RSS and Atom feeds they subscribe to, and
+ * the passages they mark. A personal space has none: the server is never asked to
+ * fetch anything of it.
+ */
+import type { FsrsCardKind, FsrsCardView } from './fsrs-types.ts';
+import { isOwnSpace, type WorkspaceInfo } from './workspace-types.ts';
+
+export type ReaderSourceKind = 'clip' | 'rss';
+export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink';
+export type ReaderView = 'inbox' | 'starred' | 'archive' | 'all';
+export type ReaderRefreshOutcome = 'refreshed' | 'not_modified' | 'cooling_down' | 'failed';
+
+export const HIGHLIGHT_COLORS: readonly HighlightColor[] = ['yellow', 'green', 'blue', 'pink'];
+
+export interface ReaderFeed {
+  id: string;
+  workspaceId: string;
+  createdBy: string | null;
+  title: string;
+  feedUrl: string;
+  siteUrl: string;
+  folder: string;
+  lastFetchedAt: number | null;
+  /** Why its last refresh failed (a code), or empty. */
+  lastError: string;
+  unreadCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ReaderCounts {
+  inboxUnread: number;
+  inbox: number;
+  starred: number;
+  archived: number;
+  total: number;
+}
+
+export interface ReaderFeedList {
+  feeds: ReaderFeed[];
+  counts: ReaderCounts;
+  feedLimit: number;
+  itemLimit: number;
+}
+
+export interface ReaderItem {
+  id: string;
+  workspaceId: string;
+  feedId: string | null;
+  savedBy: string | null;
+  sourceKind: ReaderSourceKind;
+  url: string;
+  canonicalUrl: string;
+  title: string;
+  siteName: string;
+  author: string;
+  excerpt: string;
+  readingMinutes: number;
+  publishedAt: number | null;
+  isRead: boolean;
+  isStarred: boolean;
+  isArchived: boolean;
+  tags: string[];
+  highlightCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ReaderItemPage {
+  items: ReaderItem[];
+  nextCursor: string | null;
+}
+
+export interface ReaderHighlight {
+  id: string;
+  itemId: string;
+  createdBy: string;
+  /** Whether the caller marked it: only its author changes it. */
+  mine: boolean;
+  quoteText: string;
+  note: string;
+  color: HighlightColor;
+  /** Where it begins in the text the reader shows, in UTF-16 code units. */
+  startOffset: number;
+  endOffset: number;
+  /** The caller's card of it, shown to its author alone. */
+  fsrsCardId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ReaderItemDetail {
+  item: ReaderItem;
+  contentMarkdown: string;
+  highlights: ReaderHighlight[];
+}
+
+export interface ReaderRefresh {
+  feed: ReaderFeed;
+  outcome: ReaderRefreshOutcome;
+  added: number;
+}
+
+export interface ReaderRefreshAll {
+  refreshed: ReaderRefresh[];
+  remaining: number;
+}
+
+export interface ReaderHighlightCard {
+  highlight: ReaderHighlight;
+  card: FsrsCardView;
+  created: boolean;
+}
+
+export interface ReaderItemQuery {
+  view?: ReaderView | undefined;
+  feedId?: string | undefined;
+  tag?: string | undefined;
+  q?: string | undefined;
+  unread?: boolean | undefined;
+  cursor?: string | undefined;
+  limit?: number | undefined;
+}
+
+export interface ReaderItemChange {
+  isRead?: boolean;
+  isStarred?: boolean;
+  isArchived?: boolean;
+  tags?: string[];
+}
+
+export interface NewReaderHighlight {
+  quoteText: string;
+  note?: string;
+  color?: HighlightColor;
+  startOffset: number;
+  endOffset: number;
+}
+
+export interface ReaderApi {
+  feeds(workspaceId: string, signal?: AbortSignal): Promise<ReaderFeedList>;
+  subscribe(workspaceId: string, url: string, folder?: string): Promise<ReaderFeed>;
+  patchFeed(
+    workspaceId: string,
+    feedId: string,
+    patch: { title?: string; folder?: string },
+  ): Promise<ReaderFeed>;
+  deleteFeed(workspaceId: string, feedId: string): Promise<void>;
+  refreshFeed(workspaceId: string, feedId: string, force: boolean): Promise<ReaderRefresh>;
+  refreshAll(workspaceId: string): Promise<ReaderRefreshAll>;
+  clip(workspaceId: string, url: string, tags?: string[]): Promise<ReaderItemDetail>;
+  items(workspaceId: string, query: ReaderItemQuery, signal?: AbortSignal): Promise<ReaderItemPage>;
+  item(workspaceId: string, itemId: string, signal?: AbortSignal): Promise<ReaderItemDetail>;
+  patchItem(workspaceId: string, itemId: string, change: ReaderItemChange): Promise<ReaderItem>;
+  deleteItem(workspaceId: string, itemId: string): Promise<void>;
+  highlight(
+    workspaceId: string,
+    itemId: string,
+    highlight: NewReaderHighlight,
+  ): Promise<ReaderHighlight>;
+  patchHighlight(
+    workspaceId: string,
+    place: { itemId: string; highlightId: string },
+    change: { note?: string; color?: HighlightColor },
+  ): Promise<ReaderHighlight>;
+  deleteHighlight(
+    workspaceId: string,
+    place: { itemId: string; highlightId: string },
+  ): Promise<void>;
+  makeCard(
+    workspaceId: string,
+    place: { itemId: string; highlightId: string },
+    cardKind: FsrsCardKind,
+  ): Promise<ReaderHighlightCard>;
+}
+
+export interface ReaderOfBackend {
+  /** The reader of a shared workspace, imported on first use; none in a personal space. */
+  readonly reader?: () => Promise<ReaderApi>;
+}
+
+/**
+ * The reader of the workspace `info` describes, for one who works in it: none in a
+ * personal space (nothing of it is fetched), none for a guest, none before it is known.
+ */
+export function readerIn(
+  backend: ReaderOfBackend,
+  info: WorkspaceInfo | undefined,
+): (() => Promise<ReaderApi>) | undefined {
+  if (!backend.reader || !info || isOwnSpace(info) || info.role === 'guest') return undefined;
+  return backend.reader;
+}
