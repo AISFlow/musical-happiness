@@ -68,7 +68,7 @@ const TONE: Attribute = Attribute {
 };
 
 /// Every kind of node the editor's schema has, with its attributes in the schema's order.
-pub(crate) const NODES: [(&str, &[Attribute]); 28] = [
+pub(crate) const NODES: [(&str, &[Attribute]); 29] = [
     ("blockMath", &[plain("latex")]),
     ("blockquote", &[]),
     ("boardView", &[plain("viewId")]),
@@ -118,6 +118,7 @@ pub(crate) const NODES: [(&str, &[Attribute]); 28] = [
     ),
     ("taskList", &[]),
     ("text", &[]),
+    ("transclusion", &[plain("id"), plain("heading")]),
 ];
 
 /// The marks in the order the editor stores them on a text, each with its attributes.

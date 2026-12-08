@@ -38,6 +38,8 @@ export class CollaborativeBodyState {
   #bodyDoc: BodyDoc | undefined;
   #savingShown: ReturnType<typeof setTimeout> | undefined;
   #rejoinedAt = -Infinity;
+  /** What puts its own text in the document before the room is left or settled (`beforeClose`). */
+  #beforeClose: { flush: () => void; hasDraft?: (() => boolean) | undefined }[] = [];
 
   constructor(hooks: CollaborativeBodyHooks) {
     this.#hooks = hooks;
@@ -52,7 +54,10 @@ export class CollaborativeBodyState {
   }
 
   get pending(): boolean {
-    return this.room?.pending ?? false;
+    return (
+      (this.room?.pending ?? false) ||
+      this.#beforeClose.some((entry) => entry.hasDraft?.() ?? false)
+    );
   }
 
   open(
@@ -126,11 +131,27 @@ export class CollaborativeBodyState {
     return opened;
   }
 
+  /**
+   * Runs `flush` just before the room is left or settled, while what it puts in
+   * the document still goes to the server with the rest (`BodyDoc.close` /
+   * `BodyDoc.settle`): a draft kept outside the editor, as Markdown source is.
+   * Optional `hasDraft` reports whether uncommitted draft text is pending.
+   */
+  beforeClose(flush: () => void, hasDraft?: () => boolean): () => void {
+    const entry = { flush, hasDraft };
+    this.#beforeClose = [...this.#beforeClose, entry];
+    return () => {
+      this.#beforeClose = this.#beforeClose.filter((each) => each !== entry);
+    };
+  }
+
   close(): void {
+    for (const entry of this.#beforeClose) entry.flush();
     this.detach()?.close();
   }
 
   settle(): Promise<void> {
+    for (const entry of this.#beforeClose) entry.flush();
     return this.#bodyDoc?.settle() ?? Promise.resolve();
   }
 

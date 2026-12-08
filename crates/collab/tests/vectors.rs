@@ -256,9 +256,9 @@ fn toggle(summary: &str, hidden: &[Value]) -> Value {
     ]})
 }
 
-/// The refused vectors of toggles and callouts, in their order: a callout of a tone not
-/// on the list goes, as a heading of a level not on it does, and a table in a toggle is
-/// mended as one in the document.
+/// The refused vectors of toggles, callouts, board views and transclusions, in their
+/// order: a callout of a tone not on the list goes, as a heading of a level not on it
+/// does, and a table in a toggle is mended as one in the document.
 fn refused_toggles_and_callouts(a: Value) -> Vec<(&'static str, Left)> {
     vec![
         ("a callout of a tone not on the list", left(1, 0, a.clone())),
@@ -272,7 +272,13 @@ fn refused_toggles_and_callouts(a: Value) -> Vec<(&'static str, Left)> {
             "a board view of a view that is no identifier",
             left(1, 0, a.clone()),
         ),
-        ("a board view without its view", left(1, 0, a)),
+        ("a board view without its view", left(1, 0, a.clone())),
+        // A transclusion that names nothing, or the part below no heading, goes as well.
+        ("a transclusion of what is no identifier", left(1, 0, a)),
+        (
+            "a transclusion of an empty heading",
+            left(1, 0, Value::Null),
+        ),
         (
             "in a toggle, one adds a column while the other adds a row",
             left(
