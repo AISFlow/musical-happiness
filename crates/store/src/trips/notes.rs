@@ -16,10 +16,12 @@ use crate::pages::{Written, page_tree, write_place};
 use crate::{Store, StoreError, blocks};
 
 /// How a trip's notes are held as a page tree: all at its top, as many as a trip holds.
-const NOTE_LIMITS: PageLimits = PageLimits {
-    depth: 1,
-    pages: TripList::Notes.max_rows() as u32,
-};
+fn note_limits() -> PageLimits {
+    PageLimits {
+        depth: 1,
+        pages: u32::try_from(TripList::Notes.max_rows()).unwrap_or(u32::MAX),
+    }
+}
 
 impl Store {
     /// Gives a new trip its settings and the notes it starts with (`seeds`, in their
@@ -80,7 +82,7 @@ impl Store {
                 source,
             };
             let tree = page_tree(scope, trip_id).await?;
-            tree.check_room("", 1, 1, NOTE_LIMITS).map_err(invalid)?;
+            tree.check_room("", 1, 1, note_limits()).map_err(invalid)?;
             let place = tree.place("", new.after.as_deref(), "").map_err(invalid)?;
             let renumbered = write_place(scope, &mut note, place).await?;
             blocks::insert_block(scope, &mut note, user_id).await?;

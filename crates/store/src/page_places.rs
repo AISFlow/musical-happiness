@@ -44,9 +44,11 @@ pub(crate) fn check(
             BlockError::UnitOffCourse
         }
         (ContainerKind::Board, BlockType::Page) => BlockError::PageOffWiki,
-        // Where a comment goes, on a page of the wiki, is `comment_places`' to say, as for
-        // a comment of a board: its parent is what a request gets wrong.
-        (ContainerKind::Board, _) | (ContainerKind::Wiki, BlockType::Comment) => return Ok(()),
+        // Where a comment goes, on a page of the wiki or a note of the trip, is
+        // `comment_places`' to say, as for a comment of a board: its parent is what a
+        // request gets wrong.
+        (ContainerKind::Board, _)
+        | (ContainerKind::Wiki | ContainerKind::Trip, BlockType::Comment) => return Ok(()),
         (ContainerKind::Wiki, BlockType::Page) if below_page => return Ok(()),
         (ContainerKind::Wiki, BlockType::Page) => BlockError::PageNotBelowPage,
         (ContainerKind::Wiki, _) => BlockError::NotPageOnWiki,
@@ -57,8 +59,6 @@ pub(crate) fn check(
             }
         }
         (ContainerKind::Trip, BlockType::Page) => BlockError::NoteBelowBlock,
-        // A comment goes on a note, as on a page of a wiki (`comment_places`).
-        (ContainerKind::Trip, BlockType::Comment) => return Ok(()),
         (ContainerKind::Trip, _) => BlockError::NotNoteOnTrip,
     };
     Err(StoreError::InvalidBlock {
