@@ -252,23 +252,25 @@ impl TripNotePatch {
     }
 
     /// The patch of the note's block that does what this patch says of the note as it
-    /// is (`current`): its section and day are written together, so the fields of the
-    /// page stay a note's ([`check_note_fields`]). Where the note goes is the store's to
-    /// write, as a page is moved.
+    /// is (`current`): section and day fields are written only when patched, so a rename,
+    /// move or body edit never clobbers a concurrent section/day change.
     #[must_use]
     pub fn into_block_patch(self, current: &JsonMap) -> BlockPatch {
-        let (was, was_day) = note_fields(current);
-        let section = self.section_kind.unwrap_or(was);
-        let day = match self.day_date {
-            Some(day) => day,
-            None => was_day,
-        };
-        let day = day.filter(|_| section == TripSectionKind::Day);
-        let mut updated_fields = note_field_map(section, day.as_deref());
+        let mut updated_fields = JsonMap::new();
         let mut deleted_fields = Vec::new();
-        if day.is_none() {
-            updated_fields.remove(TRIP_DAY_DATE_FIELD);
-            deleted_fields.push(TRIP_DAY_DATE_FIELD.to_owned());
+        if self.section_kind.is_some() || self.day_date.is_some() {
+            let (was, was_day) = note_fields(current);
+            let section = self.section_kind.unwrap_or(was);
+            let day = match self.day_date {
+                Some(day) => day,
+                None => was_day,
+            };
+            let day = day.filter(|_| section == TripSectionKind::Day);
+            updated_fields = note_field_map(section, day.as_deref());
+            if day.is_none() {
+                updated_fields.remove(TRIP_DAY_DATE_FIELD);
+                deleted_fields.push(TRIP_DAY_DATE_FIELD.to_owned());
+            }
         }
         BlockPatch {
             title: self.title,
@@ -481,5 +483,11 @@ mod tests {
             ..TripNotePatch::default()
         };
         assert!(refused.check_request().is_err());
+        let rename = TripNotePatch {
+            title: Some("Renamed".to_owned()),
+            ..TripNotePatch::default()
+        }
+        .into_block_patch(&current);
+        assert!(rename.updated_fields.is_empty() && rename.deleted_fields.is_empty());
     }
 }

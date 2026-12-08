@@ -221,3 +221,179 @@ fn more_than_64_sheets_are_refused() {
         "65 sheets"
     );
 }
+
+#[test]
+fn commas_duplicate_travelers_clocks_and_currencies_round_trip() {
+    use fvoci_model::{
+        Body, TripExpense, TripExpenseCategory, TripExpenseSplit, TripExpenseSplitMode, TripNote,
+        TripSectionKind, TripTraveler, note_field_map,
+    };
+    use serde_json::json;
+
+    let (t1, t2, t3, t4) = (
+        fvoci_model::new_id(),
+        fvoci_model::new_id(),
+        fvoci_model::new_id(),
+        fvoci_model::new_id(),
+    );
+    let travelers = vec![
+        TripTraveler {
+            id: t1.clone(),
+            name: "Kim, Min".to_owned(),
+            ..TripTraveler::default()
+        },
+        TripTraveler {
+            id: t2.clone(),
+            name: "Alex".to_owned(),
+            ..TripTraveler::default()
+        },
+        TripTraveler {
+            id: t3.clone(),
+            name: "Alex".to_owned(),
+            ..TripTraveler::default()
+        },
+        TripTraveler {
+            id: t4.clone(),
+            name: "alex".to_owned(),
+            ..TripTraveler::default()
+        },
+    ];
+    let split = |id: &str, share_minor| TripExpenseSplit {
+        traveler_id: id.to_owned(),
+        share_minor,
+        weight: 1,
+    };
+    let expenses = vec![
+        TripExpense {
+            id: fvoci_model::new_id(),
+            expense_date: "2026-07-10".to_owned(),
+            category: TripExpenseCategory::Food,
+            title: "Comma split".to_owned(),
+            paid_by_traveler_id: Some(t1.clone()),
+            amount_minor: 1_000,
+            currency: "USDT".to_owned(),
+            split_mode: TripExpenseSplitMode::EqualSelected,
+            splits: vec![split(&t1, 0)],
+            ..TripExpense::default()
+        },
+        TripExpense {
+            id: fvoci_model::new_id(),
+            expense_date: "2026-07-10".to_owned(),
+            category: TripExpenseCategory::Food,
+            title: "Duplicate travelers".to_owned(),
+            paid_by_traveler_id: Some(t3.clone()),
+            amount_minor: 1_000,
+            currency: "USD".to_owned(),
+            split_mode: TripExpenseSplitMode::ExactAmounts,
+            splits: vec![split(&t2, 300), split(&t3, 500), split(&t4, 200)],
+            ..TripExpense::default()
+        },
+    ];
+    let notes = vec![TripNote::from(Block {
+        id: fvoci_model::new_id(),
+        title: "Day 1".to_owned(),
+        fields: note_field_map(TripSectionKind::Day, Some("2026-07-10")),
+        body: Some(Body::from_stored(json!({
+            "type": "doc",
+            "content": [
+                { "type": "paragraph", "content": [{ "type": "text", "text": "25:99 ratio note" }] }
+            ]
+        }))),
+        ..Block::default()
+    })];
+    let bytes = workbook_of(
+        note_rows::export_rows(&notes),
+        money_rows::export_rows("Round", &TripSettings::default(), &travelers, &expenses),
+    )
+    .expect("written");
+    let parsed = parse(&bytes).expect("parsed");
+    assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
+    assert_eq!(parsed.bundle.expenses.len(), 2, "both expenses kept");
+    assert_eq!(
+        parsed.bundle.expenses[0].currency, "USDT",
+        "4-char currency"
+    );
+    assert_eq!(
+        parsed.bundle.expenses[1].splits.len(),
+        3,
+        "distinct travelers"
+    );
+    assert_eq!(
+        parsed.bundle.notes[0].body.as_ref().expect("body").text(),
+        "25:99 ratio note",
+        "invalid clock kept verbatim"
+    );
+}
+
+#[test]
+fn exports_over_5000_rows_round_trip_cleanly() {
+    use fvoci_model::TripExpense;
+
+    let many: Vec<TripExpense> = (0..5_000)
+        .map(|i| TripExpense {
+            id: fvoci_model::new_id(),
+            expense_date: "2026-07-10".to_owned(),
+            title: format!("Item {i}"),
+            amount_minor: 100,
+            currency: "KRW".to_owned(),
+            ..TripExpense::default()
+        })
+        .collect();
+    let big = workbook_of(
+        Vec::new(),
+        money_rows::export_rows("Big", &TripSettings::default(), &[], &many),
+    )
+    .expect("big workbook");
+    let big_parsed = parse(&big).expect("5000+ rows accepted");
+    assert_eq!(big_parsed.bundle.expenses.len(), 5_000);
+}
+
+#[test]
+fn infer_dates_never_inverts_and_replace_clears_settings() {
+    let notes = inline_sheet(&[
+        &["구분/날짜", "시각", "장소 또는 내용"],
+        &["2026-07-01", "", "Day 1"],
+        &["2026-07-03", "", "Day 2"],
+    ]);
+    let money = inline_sheet(&[
+        &["여행 설정", "값"],
+        &["시작일", "2026-08-01"],
+        &["종료일", ""],
+        &["환율", ""],
+        &["예산", ""],
+    ]);
+    let bytes = workbook(&[("1_일정_노트", notes), ("2_경비_정산", money)], "<sst/>");
+    let existing = TripSettings {
+        start_date: Some("2026-07-01".to_owned()),
+        end_date: Some("2026-07-05".to_owned()),
+        budget_home_minor: Some(100_000),
+        exchange_rates: std::collections::BTreeMap::from([("USD".to_owned(), 1380.0)]),
+        ..TripSettings::default()
+    };
+    let over = parse_workbook(
+        &bytes,
+        "T",
+        existing,
+        TripSeedLanguage::Korean,
+        Reading::Over,
+    )
+    .expect("over");
+    assert_eq!(
+        over.bundle.settings.start_date.as_deref(),
+        Some("2026-08-01")
+    );
+    assert_eq!(over.bundle.settings.end_date, None, "no inverted end_date");
+    assert_eq!(over.bundle.settings.budget_home_minor, None);
+    assert!(over.bundle.settings.exchange_rates.is_empty());
+
+    // New import also refuses to infer end_date < start_date.
+    let fresh = parse(&bytes).expect("new");
+    assert_eq!(
+        fresh.bundle.settings.start_date.as_deref(),
+        Some("2026-08-01")
+    );
+    assert_eq!(
+        fresh.bundle.settings.end_date, None,
+        "infer_dates never inverts"
+    );
+}

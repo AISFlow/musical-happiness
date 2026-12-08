@@ -7,7 +7,7 @@ use std::io::{Cursor, Read as _};
 
 use fvoci_model::{
     Body, TripExpense, TripExpenseCategory, TripExpenseSplit, TripExpenseSplitMode, TripList,
-    TripNote, TripTraveler, note_field_map,
+    TripNote, TripSectionKind, TripTraveler, note_field_map,
 };
 use serde_json::{Value, json};
 

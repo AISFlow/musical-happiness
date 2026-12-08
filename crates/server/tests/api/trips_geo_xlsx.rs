@@ -277,16 +277,28 @@ async fn personal_space_default_block_diary_isolation_and_operator_rate_limit() 
         .await
         .check_not_found();
 
-    // Explicitly opt in on Personal Trip -> operator key works up to hourly limit (2), 3rd -> 429
-    ts.client
+    // Explicitly opt in on Personal Trip -> empty static-map returns 400 WITHOUT burning
+    // operator hourly quota, then 2 places-search calls succeed and the 3rd hits 429.
+    verify_operator_rate_limit(&ts.client, &base, &fake_geo).await;
+    ts.teardown().await;
+}
+
+async fn verify_operator_rate_limit(client: &Client, base: &str, fake_geo: &FakeGeo) {
+    client
         .put(
             &format!("{base}/settings"),
             &json!({ "allowExternalGeo": true }),
         )
         .await
         .check_ok();
+    for _ in 0..3 {
+        client
+            .get(&format!("{base}/geo/static-map?day=2026-08-15"))
+            .await
+            .check_status(StatusCode::BAD_REQUEST);
+    }
     for _ in 0..2 {
-        ts.client
+        client
             .post(
                 &format!("{base}/geo/places-search"),
                 &json!({ "query": "Mather" }),
@@ -294,8 +306,7 @@ async fn personal_space_default_block_diary_isolation_and_operator_rate_limit() 
             .await
             .check_ok();
     }
-    let limited = ts
-        .client
+    let limited = client
         .post(
             &format!("{base}/geo/places-search"),
             &json!({ "query": "Mather" }),
@@ -312,6 +323,4 @@ async fn personal_space_default_block_diary_isolation_and_operator_rate_limit() 
         Some(OPERATOR_GEO_KEY),
         "operator key used"
     );
-
-    ts.teardown().await;
 }

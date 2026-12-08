@@ -172,6 +172,14 @@ async fn handle_replace_trip_from_xlsx(
     headers: HeaderMap,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> ApiResult {
+    if let Err(err) = ws.app.editing_trip(&trip_id, &ws.caller.user_id).await {
+        if let Ok(mut multipart) = multipart
+            && !limits::waits_to_send(&headers)
+        {
+            limits::discard(&mut multipart, 0).await;
+        }
+        return Err(err);
+    }
     let (_, bytes, _) = read_upload(&headers, multipart).await?;
     let result = ws
         .app

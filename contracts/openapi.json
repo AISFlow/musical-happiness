@@ -16906,7 +16906,7 @@
       },
       "TripSettingsUpdate": {
         "additionalProperties": false,
-        "description": "Body for `PUT /api/v1/w/{workspaceId}/trips/{tripId}/settings`.\n\nOmitted fields preserve their current stored values; passing an empty string `\"\"` for\n`startDate` or `endDate` clears that date, and `null` for `budgetHomeMinor` clears the\nbudget.",
+        "description": "Body for `PUT /api/v1/w/{workspaceId}/trips/{tripId}/settings`.\n\nOmitted fields preserve their current stored values; passing `null` (or `\"\"` for\n`startDate`/`endDate`) clears `startDate`, `endDate`, or `budgetHomeMinor`.",
         "properties": {
           "allowExternalGeo": {
             "description": "Whether external Google Maps API proxy calls are allowed for this trip.",
@@ -16931,7 +16931,7 @@
             ]
           },
           "endDate": {
-            "description": "Optional trip end date (`YYYY-MM-DD`, or `\"\"` to clear).",
+            "description": "Optional trip end date (`YYYY-MM-DD`; `null` or `\"\"` clears it).",
             "type": [
               "string",
               "null"
@@ -16973,7 +16973,7 @@
             ]
           },
           "startDate": {
-            "description": "Optional trip start date (`YYYY-MM-DD`, or `\"\"` to clear).",
+            "description": "Optional trip start date (`YYYY-MM-DD`; `null` or `\"\"` clears it).",
             "type": [
               "string",
               "null"
@@ -24795,7 +24795,7 @@
     },
     "/api/v1/shared/{containerId}/files/{fileId}": {
       "get": {
-        "description": "What `getFile` gives of a file of the board, wiki or course, read with its read token\nas `getSharedContainer` is: a file of another container is not there.",
+        "description": "What `getFile` gives of a file of the shared container, read with its read token;\nshared trips hide files per `shareHideSensitiveNotes` and `shareHideExpenses`.",
         "operationId": "getSharedFile",
         "parameters": [
           {
@@ -24865,7 +24865,7 @@
         "security": [
           {}
         ],
-        "summary": "A file of a shared board, wiki or course",
+        "summary": "A file of a shared container",
         "tags": [
           "public-links"
         ]
@@ -24873,7 +24873,7 @@
     },
     "/api/v1/shared/{containerId}/files/{fileId}/info": {
       "get": {
-        "description": "What `getFileRecord` gives of a file of the board, wiki or course, read with its read\ntoken as `getSharedContainer` is.",
+        "description": "What `getFileRecord` gives of a file of the shared container, read with its read token;\nshared trips hide files per `shareHideSensitiveNotes` and `shareHideExpenses`.",
         "operationId": "getSharedFileRecord",
         "parameters": [
           {
@@ -24929,7 +24929,7 @@
         "security": [
           {}
         ],
-        "summary": "What is known about a file of a shared board, wiki or course",
+        "summary": "Metadata of a file of a shared container",
         "tags": [
           "public-links"
         ]
@@ -25059,7 +25059,7 @@
     },
     "/api/v1/shared/{containerId}/trip": {
       "get": {
-        "description": "Returns the trip's schedule, daily rollups, stored coordinates/polylines, bookings,\nprep lists, and (unless hidden by `shareHideExpenses`) expenses and settlement summary\nfor a companion holding the trip's public link read token. Strips all user identifiers,\nhonors `shareHideSensitiveNotes`, never calls external Google Maps APIs, and answers\n404 for non-trip containers or invalid tokens.",
+        "description": "Returns the trip's notes, extracted places, daily route summaries, travelers, and\n(unless `shareHideExpenses`) budget, exchange rates, expenses, and settlement. Strips\nuser identifiers, honors `shareHideSensitiveNotes`, makes no external map calls, and\nanswers 404 for non-trips or invalid tokens.",
         "operationId": "getSharedTrip",
         "parameters": [
           {
@@ -25090,7 +25090,7 @@
                 }
               }
             },
-            "description": "Sanitized read-only 4-tab trip snapshot."
+            "description": "Sanitized read-only trip snapshot."
           },
           "default": {
             "content": {
@@ -25106,7 +25106,7 @@
         "security": [
           {}
         ],
-        "summary": "Sanitized read-only 4-tab snapshot of a shared trip",
+        "summary": "Sanitized read-only snapshot of a shared trip",
         "tags": [
           "public-links"
         ]

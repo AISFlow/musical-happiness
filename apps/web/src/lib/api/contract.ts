@@ -2647,9 +2647,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A file of a shared board, wiki or course
-         * @description What `getFile` gives of a file of the board, wiki or course, read with its read token
-         *     as `getSharedContainer` is: a file of another container is not there.
+         * A file of a shared container
+         * @description What `getFile` gives of a file of the shared container, read with its read token;
+         *     shared trips hide files per `shareHideSensitiveNotes` and `shareHideExpenses`.
          */
         get: operations["getSharedFile"];
         put?: never;
@@ -2668,9 +2668,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What is known about a file of a shared board, wiki or course
-         * @description What `getFileRecord` gives of a file of the board, wiki or course, read with its read
-         *     token as `getSharedContainer` is.
+         * Metadata of a file of a shared container
+         * @description What `getFileRecord` gives of a file of the shared container, read with its read token;
+         *     shared trips hide files per `shareHideSensitiveNotes` and `shareHideExpenses`.
          */
         get: operations["getSharedFileRecord"];
         put?: never;
@@ -2737,12 +2737,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Sanitized read-only 4-tab snapshot of a shared trip
-         * @description Returns the trip's schedule, daily rollups, stored coordinates/polylines, bookings,
-         *     prep lists, and (unless hidden by `shareHideExpenses`) expenses and settlement summary
-         *     for a companion holding the trip's public link read token. Strips all user identifiers,
-         *     honors `shareHideSensitiveNotes`, never calls external Google Maps APIs, and answers
-         *     404 for non-trip containers or invalid tokens.
+         * Sanitized read-only snapshot of a shared trip
+         * @description Returns the trip's notes, extracted places, daily route summaries, travelers, and
+         *     (unless `shareHideExpenses`) budget, exchange rates, expenses, and settlement. Strips
+         *     user identifiers, honors `shareHideSensitiveNotes`, makes no external map calls, and
+         *     answers 404 for non-trips or invalid tokens.
          */
         get: operations["getSharedTrip"];
         put?: never;
@@ -17905,9 +17904,8 @@ export interface components {
         /**
          * @description Body for `PUT /api/v1/w/{workspaceId}/trips/{tripId}/settings`.
          *
-         *     Omitted fields preserve their current stored values; passing an empty string `""` for
-         *     `startDate` or `endDate` clears that date, and `null` for `budgetHomeMinor` clears the
-         *     budget.
+         *     Omitted fields preserve their current stored values; passing `null` (or `""` for
+         *     `startDate`/`endDate`) clears `startDate`, `endDate`, or `budgetHomeMinor`.
          */
         TripSettingsUpdate: {
             /** @description Whether external Google Maps API proxy calls are allowed for this trip. */
@@ -17920,7 +17918,7 @@ export interface components {
             budgetHomeMinor?: number | null;
             /** @description Default spending currency code (e.g. `"USD"`). */
             defaultTripCurrency?: string | null;
-            /** @description Optional trip end date (`YYYY-MM-DD`, or `""` to clear). */
+            /** @description Optional trip end date (`YYYY-MM-DD`; `null` or `""` clears it). */
             endDate?: string | null;
             /** @description Exchange rates to home currency major units (`{"USD": 1380.0}`). */
             exchangeRates?: {
@@ -17932,7 +17930,7 @@ export interface components {
             shareHideExpenses?: boolean | null;
             /** @description Whether public share links redact sensitive notes, confirmations, and contacts. */
             shareHideSensitiveNotes?: boolean | null;
-            /** @description Optional trip start date (`YYYY-MM-DD`, or `""` to clear). */
+            /** @description Optional trip start date (`YYYY-MM-DD`; `null` or `""` clears it). */
             startDate?: string | null;
         };
         /**
@@ -22979,7 +22977,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Sanitized read-only 4-tab trip snapshot. */
+            /** @description Sanitized read-only trip snapshot. */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -419,10 +419,15 @@ impl App {
         let on = self.reach(user_id, container_id).await?;
         on.require(ContainerPermission::View, TRIP_GEO_READ_DENIED)?;
         let settings = self.store().get_trip_settings(container_id).await?;
-        let key = self.require_active_geo_key(user_id, &settings).await?;
+        if !settings.allow_external_geo {
+            return Err(external_geo_disabled());
+        }
         // The places the notes' editors typed, as an export has them.
         self.write_container_bodies(container_id).await?;
         let read = self.store().read_trip(container_id).await?;
+        if !read.settings.allow_external_geo {
+            return Err(external_geo_disabled());
+        }
         let markers: Vec<GeoPoint> = fvoci_model::extract_trip_note_places(&read.notes)
             .places
             .into_iter()
@@ -437,6 +442,7 @@ impl App {
                 "the trip's notes name no place to render a map of",
             ));
         }
+        let key = self.require_active_geo_key(user_id, &read.settings).await?;
         let polylines = Vec::new();
         let spec = StaticMapSpec {
             width,

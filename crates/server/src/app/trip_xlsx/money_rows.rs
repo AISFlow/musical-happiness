@@ -8,13 +8,12 @@ use std::collections::{BTreeMap, HashMap};
 
 use fvoci_model::{
     NewTripExpense, NewTripTraveler, TRIP_MAX_TITLE_CHARS, TripExpense, TripExpenseSplit,
-    TripExpenseSplitInput, TripExpenseSplitMode, TripList, TripSettings, TripSettingsUpdate,
-    TripTraveler, new_id,
+    TripExpenseSplitMode, TripList, TripSettings, TripSettingsUpdate, TripTraveler, new_id,
 };
 
 use super::money_values::{
-    category_label, category_of, currency_code, format_minor, parse_minor, split_mode_label,
-    split_mode_of,
+    category_label, category_of, currency_code, expense_currency, format_minor, parse_minor,
+    split_mode_label, split_mode_of, splits_of, traveler_export_labels, traveler_named,
 };
 use super::ooxml::{ParsedSheet, XlsxCell, parse_cell_date};
 use super::writer::Cell;
@@ -46,6 +45,9 @@ pub(super) struct SheetMoney {
     pub(super) settings: TripSettings,
     pub(super) travelers: Vec<TripTraveler>,
     pub(super) expenses: Vec<TripExpense>,
+    /// Whether the sheet explicitly carried a `시작일` / `종료일` row (even if blank).
+    pub(super) explicit_start: bool,
+    pub(super) explicit_end: bool,
     /// The date of the last expense read: a row without one is of the same day.
     last_date: Option<String>,
 }
@@ -90,15 +92,17 @@ fn row_kind(row: &[XlsxCell]) -> RowKind {
 struct SettingsRows {
     update: TripSettingsUpdate,
     rates: BTreeMap<String, f64>,
+    saw_rates: bool,
     budget: Option<String>,
 }
 
 fn read_setting(row: &[XlsxCell], rows: &mut SettingsRows, out: &mut SheetMoney, w: &mut Warnings) {
-    let (Some(key), Some(value)) = (row.first(), row.get(1)) else {
+    let Some(key) = row.first() else {
         return;
     };
     let key = key.text.trim().to_lowercase();
-    let text = super::writer::unescape_formula(value.text.trim());
+    let value = row.get(1);
+    let text = value.map_or("", |cell| super::writer::unescape_formula(cell.text.trim()));
     let update = &mut rows.update;
     if matches_any(&key, &["여행 이름", "여행명", "제목", "title", "trip name"]) {
         if text.chars().count() > TRIP_MAX_TITLE_CHARS {
@@ -110,10 +114,23 @@ fn read_setting(row: &[XlsxCell], rows: &mut SettingsRows, out: &mut SheetMoney,
         }
     } else if matches_any(&key, &["예산", "budget"]) {
         rows.budget = (!text.is_empty()).then(|| text.to_owned());
+        if text.is_empty() {
+            update.budget_home_minor = Some(None);
+        }
     } else if matches_any(&key, &["시작", "출발", "start"]) {
-        update.start_date = parse_cell_date(value);
+        out.explicit_start = true;
+        update.start_date = if text.is_empty() {
+            Some(None)
+        } else {
+            read_date_cell("start", value, text, w).map(Some)
+        };
     } else if matches_any(&key, &["종료", "귀국", "end"]) {
-        update.end_date = parse_cell_date(value);
+        out.explicit_end = true;
+        update.end_date = if text.is_empty() {
+            Some(None)
+        } else {
+            read_date_cell("end", value, text, w).map(Some)
+        };
     } else if matches_any(&key, &["기준 통화", "기준통화", "home"]) {
         update.home_currency = currency_code(text);
     } else if matches_any(
@@ -128,6 +145,7 @@ fn read_setting(row: &[XlsxCell], rows: &mut SettingsRows, out: &mut SheetMoney,
     ) {
         update.default_trip_currency = currency_code(text);
     } else if matches_any(&key, &["환율", "rate"]) {
+        rows.saw_rates = true;
         for pair in text.split([';', ',']) {
             if let Some((code, number)) = pair.split_once(['=', ':'])
                 && let Some(code) = currency_code(code)
@@ -141,9 +159,22 @@ fn read_setting(row: &[XlsxCell], rows: &mut SettingsRows, out: &mut SheetMoney,
     }
 }
 
+fn read_date_cell(
+    label: &str,
+    value: Option<&XlsxCell>,
+    text: &str,
+    w: &mut Warnings,
+) -> Option<String> {
+    if let Some(date) = value.and_then(parse_cell_date) {
+        return Some(date);
+    }
+    w.push(format!("{SHEET_NAME}: invalid {label} date {text:?}"));
+    None
+}
+
 fn finish_settings(rows: SettingsRows, out: &mut SheetMoney, w: &mut Warnings) {
     let mut update = rows.update;
-    update.exchange_rates = (!rows.rates.is_empty()).then_some(rows.rates);
+    update.exchange_rates = (rows.saw_rates || !rows.rates.is_empty()).then_some(rows.rates);
     let home = update
         .home_currency
         .clone()
@@ -159,8 +190,26 @@ fn finish_settings(rows: SettingsRows, out: &mut SheetMoney, w: &mut Warnings) {
         return;
     }
     let settings = &mut out.settings;
-    settings.start_date = update.start_date.or(settings.start_date.take());
-    settings.end_date = update.end_date.or(settings.end_date.take());
+    let next_start = match update.start_date.as_ref().map(Option::as_deref) {
+        None => settings.start_date.clone(),
+        Some(None | Some("")) => None,
+        Some(Some(d)) => Some(d.to_owned()),
+    };
+    let next_end = match update.end_date.as_ref().map(Option::as_deref) {
+        None => settings.end_date.clone(),
+        Some(None | Some("")) => None,
+        Some(Some(d)) => Some(d.to_owned()),
+    };
+    if let (Some(start), Some(end)) = (&next_start, &next_end)
+        && end < start
+    {
+        w.push(format!(
+            "{SHEET_NAME}: settings skipped (endDate must be on or after startDate)"
+        ));
+        return;
+    }
+    settings.start_date = next_start;
+    settings.end_date = next_end;
     if let Some(home) = update.home_currency {
         settings.home_currency = home;
     }
@@ -214,54 +263,6 @@ fn read_traveler(
     }
 }
 
-fn traveler_named<'a>(travelers: &'a [TripTraveler], name: &str) -> Option<&'a TripTraveler> {
-    let name = name.trim();
-    travelers
-        .iter()
-        .find(|traveler| traveler.name.eq_ignore_ascii_case(name))
-}
-
-/// The splits a cell names: `Alice; Bob` (or with commas) between the named, or
-/// `Alice=12.50; Bob=7.50` in amounts; an error names a traveler the sheet has not.
-fn splits_of(
-    raw: &str,
-    mode: TripExpenseSplitMode,
-    currency: &str,
-    travelers: &[TripTraveler],
-) -> Result<Vec<TripExpenseSplitInput>, String> {
-    if mode == TripExpenseSplitMode::AllActiveOnDate || raw.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    let separators: &[char] = if mode == TripExpenseSplitMode::ExactAmounts {
-        &[';', '\n']
-    } else {
-        &[';', ',', '\n']
-    };
-    let mut splits = Vec::new();
-    for part in raw.split(separators).filter(|part| !part.trim().is_empty()) {
-        let (name, amount) = match mode {
-            TripExpenseSplitMode::ExactAmounts => {
-                part.rsplit_once(['=', ':']).unwrap_or((part, ""))
-            }
-            _ => (part, ""),
-        };
-        let traveler = traveler_named(travelers, name)
-            .ok_or_else(|| format!("no traveler {:?}", name.trim()))?;
-        let share_minor = if mode == TripExpenseSplitMode::ExactAmounts {
-            parse_minor(amount, currency)
-                .ok_or_else(|| format!("no amount for {:?}", traveler.name))?
-        } else {
-            0
-        };
-        splits.push(TripExpenseSplitInput {
-            traveler_id: traveler.id.clone(),
-            share_minor,
-            weight: 1,
-        });
-    }
-    Ok(splits)
-}
-
 fn read_expense(
     sheet: &ParsedSheet,
     index: usize,
@@ -276,8 +277,13 @@ fn read_expense(
         return;
     }
     let row_number = index + 1;
-    let currency = currency_code(&text_at(row, col(&["통화", "currency"])))
-        .unwrap_or_else(|| out.settings.default_trip_currency.clone());
+    let currency = expense_currency(
+        SHEET_NAME,
+        &text_at(row, col(&["통화", "currency"])),
+        &out.settings.default_trip_currency,
+        row_number,
+        w,
+    );
     let Some(amount_minor) = parse_minor(&text_at(row, col(&["금액", "amount"])), &currency)
     else {
         w.push(format!(
@@ -434,9 +440,11 @@ pub(super) fn export_rows(
             .map(|title| Cell::text(*title))
             .collect(),
     ];
+    let labels = traveler_export_labels(travelers);
+    let name_of = |id: &str| labels.get(id).cloned().unwrap_or_default();
     for traveler in travelers {
         rows.push(vec![
-            Cell::text(traveler.name.clone()),
+            Cell::text(name_of(&traveler.id)),
             Cell::text(traveler.role.clone()),
             date_cell(traveler.active_from.as_deref()),
             date_cell(traveler.active_until.as_deref()),
@@ -449,12 +457,6 @@ pub(super) fn export_rows(
             .map(|title| Cell::text(*title))
             .collect(),
     );
-    let name_of = |id: &str| {
-        travelers
-            .iter()
-            .find(|traveler| traveler.id == id)
-            .map_or_default(|traveler| traveler.name.clone())
-    };
     for expense in expenses {
         let detail: Vec<String> = expense
             .splits

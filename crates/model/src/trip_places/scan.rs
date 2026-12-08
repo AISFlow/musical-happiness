@@ -19,11 +19,28 @@ struct Found {
     url: Option<String>,
 }
 
+/// Merges consecutive segments sharing the same link `href` (or both unlinked) so inline
+/// marks like bold/italic never split a single map link, URL, or coordinate pair.
+fn coalesce(segments: &[Segment]) -> Vec<Segment> {
+    let mut merged: Vec<Segment> = Vec::with_capacity(segments.len());
+    for segment in segments {
+        if let Some(last) = merged.last_mut()
+            && last.href == segment.href
+        {
+            last.text.push_str(&segment.text);
+        } else {
+            merged.push(segment.clone());
+        }
+    }
+    merged
+}
+
 /// The places of one line, in the order they are written.
 pub(super) fn places_of_line(segments: &[Segment]) -> Vec<NotePlace> {
+    let segments = coalesce(segments);
     let mut plain = String::new();
     let mut found = Vec::new();
-    for segment in segments {
+    for segment in &segments {
         let at = plain.len();
         if let Some(href) = &segment.href
             && let Some(parsed) = parse_location_text(href)
