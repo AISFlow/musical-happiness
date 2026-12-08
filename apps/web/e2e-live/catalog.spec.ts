@@ -35,12 +35,15 @@ async function json<T>(api: APIRequestContext, method: 'get' | 'post', url: stri
   return (await answer.json()) as T;
 }
 
-/** The workspace of the organization the person works in. */
-async function workspaceOf(api: APIRequestContext): Promise<string> {
+/**
+ * The person's own space: catalogs are a workspace's, and the organization's workspace
+ * is every test's, so each test keeps its catalogs where no other test sees them.
+ */
+async function ownSpaceOf(api: APIRequestContext): Promise<string> {
   const listed = await json<Schemas['UserWorkspace'][]>(api, 'get', '/api/v1/users/me/workspaces');
-  const shared = listed.find((one) => one.kind !== 'personal');
-  if (!shared) throw new Error('a member works in a workspace');
-  return shared.id;
+  const own = listed.find((one) => one.kind === 'personal');
+  if (!own) throw new Error('everybody has a space of their own');
+  return own.id;
 }
 
 /**
@@ -86,7 +89,7 @@ test('catalog: lazy page, an entry with a place and a photo, gallery, list, reca
   const taster = person('catalog-29g');
   await register(base, taster);
   const api = await signedIn(base, taster);
-  const ws = await workspaceOf(api);
+  const ws = await ownSpaceOf(api);
   const errors = watchErrors(page);
   const fetched: string[] = [];
   page.on('request', (request) => fetched.push(request.url()));
@@ -204,7 +207,7 @@ test('catalog: fits 390×844, 1280×800, 1920×1080 and 2560×1440, its drawer m
   const taster = person('catalog-29g-sizes');
   await register(base, taster);
   const api = await signedIn(base, taster);
-  const ws = await workspaceOf(api);
+  const ws = await ownSpaceOf(api);
   const made = await json<Schemas['Catalog']>(api, 'post', `/api/v1/w/${ws}/catalogs`, {
     title: 'Films',
     category: 'film',
