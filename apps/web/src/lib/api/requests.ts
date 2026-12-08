@@ -152,7 +152,6 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #boardAutomations: Promise<BoardAutomations> | undefined;
-<<<<<<< HEAD
   /** What boards compute, fetched as its own chunk the first time one is open (`computed.ts`). */
   readonly computed = (): Promise<Computed> =>
     (this.#computed ??= import('./computed.ts').then(
@@ -173,7 +172,6 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #bookings: Promise<Bookings> | undefined;
-=======
   /** WebDAV device tokens, fetched as their own chunk when account settings open (`dav-tokens.ts`). */
   readonly davTokens = (): Promise<DavTokens> =>
     (this.#davTokens ??= import('./dav-tokens.ts').then(
@@ -184,7 +182,6 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #davTokens: Promise<DavTokens> | undefined;
->>>>>>> fvoci/formulas-rollups-and-office-hours-t2
   /** Wiki revision line diffing & ELN sealing, fetched on demand (`wiki-revisions.ts`). */
   readonly wikiRevisions = (): Promise<WikiRevisions> =>
     (this.#wikiRevisions ??= import('./wiki-revisions.ts').then(
