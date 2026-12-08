@@ -15,10 +15,10 @@ use super::storage::prepare_storage;
 use crate::app::import::markdown::{
     BodyContext, blocks_to_body, markdown_to_blocks_with_wikilinks, text_paragraph,
 };
-use crate::app::import::summary::truncate_chars;
-use crate::app::import::trackers::text::escape_markdown;
-use crate::app::reader::dom::{Page, parse_within};
-use crate::error::AppError;
+use crate::app::import::summary::{ImportWarningCode, truncate_chars};
+use crate::app::import::trackers::text::{escape_markdown, plain_markdown};
+use crate::app::reader::{Page, parse_within};
+use crate::error::{AppError, ErrorKind};
 
 /// How a page's text is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,7 +81,26 @@ pub(crate) fn read_page(
         markdown
     };
     let converted =
-        markdown_to_blocks_with_wikilinks(&markdown, BodyContext::Document, max_depth, links)?;
+        match markdown_to_blocks_with_wikilinks(&markdown, BodyContext::Document, max_depth, links)
+        {
+            Ok(converted) => converted,
+            // A Markdown page nested deeper than a body takes is kept, as plain text; the
+            // Markdown written of storage and HTML is held to `MAX_NESTING` already.
+            Err(error) if written == Written::Markdown && error.kind() == ErrorKind::BadRequest => {
+                read.notes.push(Note {
+                    code: ImportWarningCode::MarkdownDegraded,
+                    reason: "its text nests deeper than a body takes; it is kept as plain text"
+                        .to_owned(),
+                });
+                markdown_to_blocks_with_wikilinks(
+                    &plain_markdown(&markdown),
+                    BodyContext::Document,
+                    max_depth,
+                    links,
+                )?
+            }
+            Err(error) => return Err(error),
+        };
     read.notes
         .extend(converted.notices.into_iter().map(|notice| Note {
             code: notice.code,

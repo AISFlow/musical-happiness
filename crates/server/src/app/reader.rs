@@ -15,7 +15,7 @@
 
 mod article;
 mod charset;
-pub(super) mod dom;
+mod dom;
 mod feed;
 mod fetch;
 mod limits;
@@ -32,6 +32,7 @@ use fvoci_model::reader::{
 };
 use reqwest::Url;
 
+pub(in crate::app) use self::dom::{Kind, Page, parse_until, parse_within};
 pub(crate) use self::fetch::ReaderClient;
 use self::fetch::{Fetch, FetchError, Fetched};
 use self::target::{TargetRefusal, first_target};

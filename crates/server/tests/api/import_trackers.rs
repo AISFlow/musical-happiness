@@ -4,6 +4,7 @@
 //! past the limits or of other shapes refused with nothing stored; and the formats
 //! over HTTP.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use fvoci_model::{Block, BlockType, Container, new_id};
@@ -63,8 +64,9 @@ fn property_id(board: &Container, name: &str) -> String {
         .card_properties
         .iter()
         .find(|property| property.name == name)
-        .map(|property| property.id.clone())
         .unwrap_or_else(|| panic!("no property {name}"))
+        .id
+        .clone()
 }
 
 fn card<'a>(blocks: &'a [Block], title: &str) -> &'a Block {
@@ -77,13 +79,12 @@ fn card<'a>(blocks: &'a [Block], title: &str) -> &'a Block {
 fn predecessors(card: &Block, relation: &str) -> Vec<String> {
     card.fields["properties"][relation]
         .as_array()
-        .map(|links| {
+        .map_or_else(Vec::new, |links| {
             links
                 .iter()
                 .filter_map(|link| link["card"].as_str().map(str::to_owned))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 const JIRA_CSV: &str = "Summary,Issue key,Issue id,Issue Type,Status,Priority,Labels,Labels,Due date,Custom field (Start date),Parent,Inward issue link (Blocks),Comment,Project name\n\
@@ -120,7 +121,7 @@ async fn jira_csv_imports_a_board_with_keys_parents_relations_and_comments() {
     assert_eq!(api.parent_id, epic.id, "the parent is the epic's card");
     assert_eq!(
         predecessors(ui, &relation),
-        [api.id.clone()],
+        [api.id.as_str()],
         "renewed to the stored card"
     );
     let looped = predecessors(card(&blocks, "Loop A"), &relation).len()
@@ -168,7 +169,7 @@ async fn linear_github_and_asana_exports_import_as_boards() {
     let blocker = card(&blocks, "Blocker");
     assert_eq!(
         predecessors(card(&blocks, "Blocked"), &relation),
-        [blocker.id.clone()]
+        [blocker.id.as_str()]
     );
     assert_eq!(card(&blocks, "Blocked").parent_id, blocker.id);
 
@@ -219,7 +220,7 @@ async fn exports_past_the_limits_or_of_other_shapes_store_nothing() {
     let ts = Setup::native().start().await.init_basic().await;
     let mut rows = String::from("Summary,Issue key\n");
     for at in 0..=10_000 {
-        rows.push_str(&format!("Issue {at},K-{at}\n"));
+        let _ = writeln!(rows, "Issue {at},K-{at}");
     }
     let error = import(&ts, ImportFormat::Jira, "many.csv", rows.as_bytes())
         .await

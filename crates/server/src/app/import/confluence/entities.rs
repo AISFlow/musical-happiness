@@ -102,7 +102,7 @@ impl Object {
     /// Whether this is what a space shows now: no former version, neither a draft nor
     /// deleted.
     fn is_current(&self) -> bool {
-        !self.properties.contains_key("originalVersion")
+        self.reference("originalVersion").is_none_or(str::is_empty)
             && self
                 .text("contentStatus")
                 .is_none_or(|status| status.trim().eq_ignore_ascii_case("current"))

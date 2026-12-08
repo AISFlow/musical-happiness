@@ -5,6 +5,7 @@
 
 use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use fvoci_model::{BlockType, PageLimits, new_id};
 use zip::write::SimpleFileOptions;
@@ -16,8 +17,8 @@ use super::plan::{Node, place_pages};
 use super::storage::prepare_storage;
 use crate::app::import::bundle::SafeBundle;
 use crate::app::import::staged::StagedArchive;
-use crate::app::import::summary::{BundleLimits, ImportFormat, ImportSummary};
-use crate::app::reader::dom::parse;
+use crate::app::import::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode};
+use crate::app::reader::parse_within;
 use crate::error::ErrorKind;
 
 struct TempDir(PathBuf);
@@ -81,7 +82,7 @@ impl Targets for FakeTargets {
 }
 
 fn storage_markdown(storage: &str) -> String {
-    let page = parse(&prepare_storage(storage));
+    let page = parse_within(&prepare_storage(storage), Duration::from_secs(2));
     page_markdown(&page, 0, &mut FakeTargets).0
 }
 
@@ -148,7 +149,7 @@ fn html_export_macros_become_callouts_code_and_toggles() {
 <ul class="inline-task-list"><li class="checked">Shipped</li><li>Next</li></ul>
 <p><a href="Other_2.html">other</a> <img class="confluence-embedded-image" src="attachments/1/9.png" alt=""></p>
 </div></body></html>"#;
-    let page = parse(html);
+    let page = parse_within(html, Duration::from_secs(2));
     let root = (0..page.len())
         .find(|&at| page.attr(at, "id") == Some("main-content"))
         .expect("main content");
@@ -182,7 +183,7 @@ const ENTITIES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <object class="Space" package="com.atlassian.confluence.spaces"><id name="id">7</id><property name="name"><![CDATA[Engineering]]></property></object>
 <object class="ConfluenceUserImpl" package="com.atlassian.confluence.user"><id name="key">u1</id><property name="name"><![CDATA[alice]]></property></object>
 <object class="Page" package="com.atlassian.confluence.pages"><id name="id">10</id><property name="title"><![CDATA[Home]]></property><property name="position">0</property><property name="contentStatus"><![CDATA[current]]></property><collection name="bodyContents" class="java.util.Collection"><element class="BodyContent"><id name="id">100</id></element></collection></object>
-<object class="Page" package="com.atlassian.confluence.pages"><id name="id">11</id><property name="title"><![CDATA[Child &amp; more]]></property><property name="parent" class="Page" package="com.atlassian.confluence.pages"><id name="id">10</id></property><property name="contentStatus"><![CDATA[current]]></property></object>
+<object class="Page" package="com.atlassian.confluence.pages"><id name="id">11</id><property name="title"><![CDATA[Child & more]]></property><property name="parent" class="Page" package="com.atlassian.confluence.pages"><id name="id">10</id></property><property name="contentStatus"><![CDATA[current]]></property></object>
 <object class="Page" package="com.atlassian.confluence.pages"><id name="id">12</id><property name="title"><![CDATA[Home]]></property><property name="originalVersion" class="Page" package="com.atlassian.confluence.pages"><id name="id">10</id></property></object>
 <object class="Page" package="com.atlassian.confluence.pages"><id name="id">13</id><property name="title"><![CDATA[Draft]]></property><property name="contentStatus"><![CDATA[draft]]></property></object>
 <object class="BodyContent" package="com.atlassian.confluence.core"><id name="id">100</id><property name="body"><![CDATA[<p>Welcome. See <ac:link><ri:page ri:content-title="Child &amp; more" /></ac:link>.</p><p><ac:image><ri:attachment ri:filename="diagram.png" /></ac:image></p>]]></property><property name="content" class="Page" package="com.atlassian.confluence.pages"><id name="id">10</id></property><property name="bodyType">2</property></object>
@@ -230,7 +231,7 @@ async fn an_xml_export_is_a_wiki_with_its_tree_files_and_comments() {
         .find(|page| page.title == "Child & more")
         .expect("child");
     assert_eq!(child.parent_id, home.id);
-    assert!(home.parent_id.is_empty());
+    assert_eq!(home.parent_id, "", "the home page is at the top");
     let home_body = body_json(&archive, "Home");
     assert!(
         home_body.contains(&format!("\"id\":\"{}\"", child.id)),
@@ -366,7 +367,14 @@ fn pages_deeper_than_a_wiki_takes_are_put_higher_and_loops_are_broken() {
         "depth 4 goes below the page at depth 2"
     );
     assert_eq!(parent_of(5), Some(1));
-    assert!(!summary.warnings.is_empty());
+    assert!(
+        summary
+            .warnings
+            .iter()
+            .any(|warning| warning.code == ImportWarningCode::ContentTruncated),
+        "{:?}",
+        summary.warnings
+    );
 
     nodes[0].parent = Some("2");
     let mut summary = ImportSummary::new(ImportFormat::Confluence);

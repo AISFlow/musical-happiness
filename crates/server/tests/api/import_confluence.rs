@@ -230,12 +230,15 @@ async fn an_html_space_export_keeps_its_panels_code_toggles_and_tree() {
     ts.teardown().await;
 }
 
+/// The entries of a ZIP: each name with its bytes.
+type Entries<'a> = Vec<(&'a str, &'a [u8])>;
+
 #[tokio::test]
 async fn unsafe_or_foreign_zips_are_refused_with_nothing_stored() {
     let ts = Setup::native().start().await.init_basic().await;
     let xxe = r#"<?xml version="1.0"?><!DOCTYPE x [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><hibernate-generic><object class="Space"><id name="id">1</id><property name="name">&xxe;</property></object></hibernate-generic>"#;
     let billion = r#"<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">]><hibernate-generic><object class="Space"><id name="id">1</id><property name="name">&b;</property></object></hibernate-generic>"#;
-    let cases: [(&str, Vec<(&str, &[u8])>); 5] = [
+    let cases: [(&str, Entries<'_>); 5] = [
         ("an external entity", vec![("entities.xml", xxe.as_bytes())]),
         (
             "an entity expansion",

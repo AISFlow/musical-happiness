@@ -73,7 +73,7 @@ const JIRA_CSV = [
 const SPACE: readonly [string, string][] = [
   [
     'ENG/index.html',
-    '<html><body><div id="main-content"><ul><li><a href="Home_10.html">Space Home</a><ul><li><a href="Runbook_11.html">Runbook</a></li></ul></li></ul></div></body></html>',
+    '<html><head><title>Engineering</title></head><body><div id="main-content"><ul><li><a href="Home_10.html">Space Home</a><ul><li><a href="Runbook_11.html">Runbook</a></li></ul></li></ul></div></body></html>',
   ],
   [
     'ENG/Home_10.html',
@@ -122,12 +122,12 @@ test('a Jira CSV and a Confluence space import as a board and a wiki', async ({
   });
   await expect(summary.getByTestId('import-counts')).toContainText('Wikis: 1');
   await expect(summary.getByTestId('import-counts')).toContainText('Pages: 2');
-  await expect(summary.getByTestId('import-created-link')).toContainText('Confluence import');
+  await expect(summary.getByTestId('import-created-link')).toContainText('Engineering');
 
   await summary.getByTestId('import-created-link').click();
   await expect(settings).toBeHidden();
   await expect(boardLink(page, 'Developer Portal')).toBeVisible();
-  await expect(page.getByText('Welcome aboard')).toBeVisible();
+  await expect(page.getByTestId('wiki-screen').getByText('Space Home').first()).toBeVisible();
 
   await api.dispose();
   expect(errors).toEqual([]);

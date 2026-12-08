@@ -3851,7 +3851,8 @@ export interface paths {
          *     `import_running` or `server_imports_busy`; the upload stays open, to be named again.
          *
          *     Optional `format` selects `"fvoci"` (default, `.fvoci`/`.zip`), `"trello"`
-         *     (`.json`), or `"notion"` (`.zip`). External formats commit all boards, wikis, blocks,
+         *     (`.json`), `"notion"` or `"confluence"` (`.zip`), `"jira"`, `"linear"` or `"asana"`
+         *     (`.csv`/`.json`), or `"github"` (`.json`). External formats commit all boards, wikis, blocks,
          *     and bundled local files atomically: any validation, limit, or storage failure leaves
          *     nothing stored. Returns a structured `ImportSummary` with counts, newly created
          *     container identifiers, native `membersLeftOut`, and bounded `skipped` / `warnings`.
@@ -13867,7 +13868,7 @@ export interface components {
          * @description The source format of an import.
          * @enum {string}
          */
-        ImportFormat: "fvoci" | "trello" | "notion";
+        ImportFormat: "fvoci" | "trello" | "notion" | "confluence" | "jira" | "linear" | "github" | "asana";
         /**
          * @description A multipart form uploading a `.hwp`, `.hwpx`, or `.docx` document to import as a wiki
          *     page.
@@ -13893,8 +13894,9 @@ export interface components {
         ImportRequest: {
             /**
              * @description Source format of the uploaded file: `fvoci` (native archive `.fvoci`/`.zip`,
-             *     default when omitted), `trello` (Trello board `.json`), or `notion` (Notion
-             *     Markdown & CSV `.zip`).
+             *     default when omitted), `trello` (Trello board `.json`), `notion` (Notion Markdown
+             *     & CSV `.zip`), `confluence` (Confluence space `.zip`), or an issue tracker's
+             *     export: `jira`, `linear`, `asana` (`.csv`/`.json`), `github` (`.json`).
              */
             format?: components["schemas"]["ImportFormat"];
             /**

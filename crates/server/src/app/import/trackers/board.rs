@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::links::{Keys, parents, predecessors};
 use super::properties::Properties;
+use super::text::plain_markdown;
 use super::{Export, Issue, IssueComment, TrackerLimits};
 use crate::app::import::markdown::{
     BodyContext, ExternalOnlyResolver, blocks_to_body, markdown_to_blocks, text_paragraph,
@@ -21,7 +22,7 @@ use crate::app::import::markdown::{
 use crate::app::import::markdown_nodes::BodyBudget;
 use crate::app::import::staged::StagedContainer;
 use crate::app::import::summary::{ImportFormat, ImportSummary, ImportWarningCode, truncate_chars};
-use crate::error::AppError;
+use crate::error::{AppError, ErrorKind};
 
 /// The most characters of a text value (a key, an assignee's name).
 const TEXT_VALUE_CHARS: usize = 200;
@@ -246,12 +247,27 @@ fn markdown_body(
     if markdown.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let converted = markdown_to_blocks(
-        markdown,
-        context,
-        limits.markdown_depth,
-        &mut ExternalOnlyResolver,
-    )
+    let read = |text: &str| {
+        markdown_to_blocks(
+            text,
+            context,
+            limits.markdown_depth,
+            &mut ExternalOnlyResolver,
+        )
+    };
+    let converted = match read(markdown) {
+        Ok(converted) => Ok(converted),
+        // Markdown nested deeper than a body takes: the text is kept, as plain text.
+        Err(error) if error.kind() == ErrorKind::BadRequest => {
+            summary.push_warning(
+                ImportWarningCode::MarkdownDegraded,
+                item,
+                "its text nests deeper than a body takes; it is kept as plain text",
+            );
+            read(&plain_markdown(markdown))
+        }
+        Err(error) => Err(error),
+    }
     .map_err(|error| error.context(format!("the issue {}", truncate_chars(item, 80))))?;
     for notice in converted.notices {
         summary.push_warning(notice.code, item, notice.reason);

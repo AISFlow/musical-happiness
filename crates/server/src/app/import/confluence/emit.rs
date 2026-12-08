@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 
 use crate::app::import::summary::ImportWarningCode;
 use crate::app::import::trackers::text::escape_markdown;
-use crate::app::reader::dom::{Kind, Page};
+use crate::app::reader::{Kind, Page};
 
 /// How deep lists, quotes, callouts and toggles nest before what is deeper is written
 /// flat: well within the depth the Markdown converter takes.
@@ -155,7 +155,11 @@ impl Writer<'_> {
             "table" => out.extend(self.table(index)),
             "blockquote" => {
                 let inner = self.nested(index);
-                out.extend(quote(&inner, None));
+                if self.nesting >= MAX_NESTING {
+                    out.extend(inner);
+                } else {
+                    out.extend(quote(&inner, None));
+                }
             }
             "pre" => {
                 let language = super::macros::pre_language(self, index);

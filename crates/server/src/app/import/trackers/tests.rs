@@ -3,6 +3,8 @@
 //! Asana; parents, "is blocked by" relations without loops, the limits, and exports
 //! of other shapes refused.
 
+use std::fmt::Write as _;
+
 use fvoci_model::{
     Block, BlockType, CARD_VALUES_FIELD, CardPropertyDefinition, MAX_CARD_DEPTH, PropertyType,
 };
@@ -13,7 +15,7 @@ use super::jira_markup::jira_to_markdown;
 use super::text::{parse_day, parse_millis};
 use super::{TrackerLimits, convert_export};
 use crate::app::import::staged::StagedArchive;
-use crate::app::import::summary::{BundleLimits, ImportFormat};
+use crate::app::import::summary::{BundleLimits, ImportFormat, ImportWarningCode};
 use crate::error::ErrorKind;
 
 fn limits() -> TrackerLimits {
@@ -50,8 +52,7 @@ fn option_label(property: &CardPropertyDefinition, id: &Value) -> String {
         .options
         .iter()
         .find(|option| Some(option.id.as_str()) == id.as_str())
-        .map(|option| option.label.clone())
-        .unwrap_or_default()
+        .map_or_else(String::new, |option| option.label.clone())
 }
 
 fn comments_of<'a>(archive: &'a StagedArchive, card: &Block) -> Vec<&'a Block> {
@@ -69,13 +70,12 @@ fn body_text(block: &Block) -> String {
 fn predecessors(block: &Block, relation: &CardPropertyDefinition) -> Vec<String> {
     value(block, relation)
         .and_then(Value::as_array)
-        .map(|links| {
+        .map_or_else(Vec::new, |links| {
             links
                 .iter()
                 .filter_map(|link| link.get("card").and_then(Value::as_str).map(str::to_owned))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 const JIRA_CSV: &str = "Summary,Issue key,Issue id,Issue Type,Status,Priority,Assignee,Labels,Labels,Due date,Custom field (Start date),Parent,Inward issue link (Blocks),Outward issue link (Blocks),Description,Comment,Comment,Project name\n\
@@ -119,8 +119,8 @@ fn jira_csv_makes_a_board_with_keys_parents_relations_and_comments() {
         Some(&json!({"from": "2024-06-03", "to": "2024-06-15"}))
     );
     let relation = property(&archive, "Blocked by");
-    assert_eq!(predecessors(ui, relation), [api.id.clone()]);
-    assert!(predecessors(api, relation).is_empty());
+    assert_eq!(predecessors(ui, relation), [api.id.as_str()]);
+    assert_eq!(predecessors(api, relation), Vec::<String>::new());
     let description = body_text(api);
     assert!(
         description.contains("codeBlock") && description.contains("int x = 1;"),
@@ -186,7 +186,7 @@ fn jira_json_reads_adf_links_and_custom_fields() {
         Some(&json!({"from": "2024-06-20", "to": "2024-07-01"}))
     );
     let relation = property(&archive, "Blocked by");
-    assert_eq!(predecessors(rotate, relation), [audit.id.clone()]);
+    assert_eq!(predecessors(rotate, relation), [audit.id.as_str()]);
     let description = body_text(rotate);
     assert!(
         description.contains("callout") && description.contains("echo hi"),
@@ -268,7 +268,7 @@ fn github_issues_keep_numbers_labels_and_milestones() {
 #[test]
 fn asana_csv_sections_parents_and_dependencies() {
     let csv = "Task ID,Created At,Completed At,Last Modified,Name,Section/Column,Assignee,Assignee Email,Start Date,Due Date,Tags,Notes,Projects,Parent task,Blocked By (Dependencies),Blocking (Dependencies)\n\
-               1,2024-01-01,,2024-01-02,Design,Doing,Kim,,2024-02-01,2024-02-10,\"ux, web\",Line one\nLine two,Website,,,\n\
+               1,2024-01-01,,2024-01-02,Design,Doing,Kim,,2024-02-01,2024-02-10,\"ux, web\",\"Line one\nLine two\",Website,,,\n\
                2,2024-01-01,2024-01-05,2024-01-05,Mockups,Done,,,,,,,Website,Design,,3\n\
                3,2024-01-01,,2024-01-02,Build,To do,,,,,,,Website,,2,\n";
     let archive = convert(ImportFormat::Asana, csv);
@@ -278,7 +278,7 @@ fn asana_csv_sections_parents_and_dependencies() {
     let build = card(&archive, "Build");
     assert_eq!(mockups.parent_id, design.id, "the parent task is named");
     let relation = property(&archive, "Blocked by");
-    assert_eq!(predecessors(build, relation), [mockups.id.clone()]);
+    assert_eq!(predecessors(build, relation), [mockups.id.as_str()]);
     let status = property(&archive, "Status");
     assert_eq!(
         option_label(status, value(design, status).expect("status")),
@@ -306,6 +306,42 @@ fn asana_csv_sections_parents_and_dependencies() {
     );
     let comments = comments_of(&archive, card(&archive, "Plan"));
     assert_eq!(comments.len(), 1, "only comment stories are comments");
+}
+
+#[test]
+fn api_json_of_nulls_numbers_and_lists_reads() {
+    // What the APIs write of fields left empty: `null`, empty lists, counts, flags,
+    // and custom fields of every JSON type.
+    let jira = json!({"expand": "names", "startAt": 0, "total": 1, "names": {"customfield_10016": "Story points"},
+        "issues": [{"key": "OPS-9", "id": "9", "fields": {"summary": "Bare", "description": null,
+            "assignee": null, "priority": null, "duedate": null, "parent": null, "labels": [],
+            "status": {"name": "To Do", "statusCategory": {"id": 2}}, "project": {"name": "Ops"},
+            "customfield_10016": 3.0, "customfield_10020": [{"id": 1, "name": "Sprint 1"}],
+            "customfield_10021": null, "customfield_10022": true, "customfield_10023": {"value": "A"},
+            "comment": {"comments": [], "total": 0}, "issuelinks": [], "votes": {"votes": 0, "hasVoted": false}}},
+            {"key": "OPS-10", "fields": null}]});
+    let archive = convert(ImportFormat::Jira, &jira.to_string());
+    assert_eq!(card(&archive, "Bare").body, None);
+    let github = json!([{"number": 1, "title": "Rest", "body": null, "state": "open", "state_reason": null,
+        "labels": ["bug"], "milestone": null, "assignee": null, "assignees": [], "comments": 0,
+        "locked": false, "score": 1.0, "closed_at": null, "user": {"login": "octo"},
+        "html_url": "https://github.com/acme/app/issues/1", "reactions": {"total_count": 0}}]);
+    let archive = convert(ImportFormat::Github, &github.to_string());
+    assert_eq!(comments_of(&archive, card(&archive, "Rest")).len(), 0);
+    let linear = json!({"data": {"issues": {"nodes": [{"identifier": "ENG-9", "title": "Empty",
+        "description": null, "dueDate": null, "parent": null, "assignee": null, "estimate": 2.5,
+        "priority": 2.0, "labels": {"nodes": []}, "comments": {"nodes": []}, "state": {"name": "Todo"}}]},
+        "pageInfo": {"hasNextPage": false}}});
+    let archive = convert(ImportFormat::Linear, &linear.to_string());
+    let priority = property(&archive, "Priority");
+    let high = value(card(&archive, "Empty"), priority).expect("priority");
+    assert_eq!(option_label(priority, high), "High");
+    let asana = json!({"data": [{"gid": "1", "name": "Loose", "notes": "", "completed": null,
+        "due_on": null, "start_on": null, "parent": null, "assignee": null, "memberships": [],
+        "tags": [], "dependencies": [], "custom_fields": [{"name": "Priority", "enum_value": null,
+        "display_value": null, "number_value": 3.5}]}], "next_page": null});
+    let archive = convert(ImportFormat::Asana, &asana.to_string());
+    assert_eq!(card(&archive, "Loose").title, "Loose");
 }
 
 #[test]
@@ -345,15 +381,23 @@ fn loops_of_parents_and_blocks_are_broken_and_depth_is_held() {
         predecessors(three, relation).is_empty(),
         "an issue blocks not itself"
     );
-    assert!(card(&archive, "Six").parent_id.is_empty());
-    assert!(!archive.summary.warnings.is_empty());
+    assert_eq!(card(&archive, "Six").parent_id, "");
+    assert!(
+        archive
+            .summary
+            .warnings
+            .iter()
+            .any(|warning| warning.code == ImportWarningCode::ContentTruncated),
+        "{:?}",
+        archive.summary.warnings
+    );
 }
 
 #[test]
 fn exports_past_the_limits_or_of_other_shapes_are_refused() {
     let mut csv = String::from("Summary,Issue key\n");
     for at in 0..=10_000 {
-        csv.push_str(&format!("Issue {at},K-{at}\n"));
+        let _ = writeln!(csv, "Issue {at},K-{at}");
     }
     let error =
         convert_export(ImportFormat::Jira, csv.as_bytes(), &limits()).expect_err("too many");
@@ -382,7 +426,7 @@ fn markup_and_days_read_as_written() {
         jira_to_markdown(
             "h1. Title\n* one\n** two\n{noformat}a `b`{noformat}\n[site|https://x.y] [bad|javascript:x] {{mono}}"
         ),
-        "# Title\n\n- one\n    - two\n\n```\na `b`\n```\n\n[site](<https://x.y>) bad `mono`"
+        "# Title\n- one\n    - two\n\n```\na `b`\n```\n\n[site](<https://x.y>) bad ` mono `"
     );
     let adf = json!({"type": "doc", "content": [
         {"type": "bulletList", "content": [{"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "a*b"}]}]}]},

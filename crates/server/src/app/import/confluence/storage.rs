@@ -1,6 +1,6 @@
 //! Confluence's storage format (the XHTML of a page's body in an XML export, with its
 //! `ac:` and `ri:` elements) made ready for the HTML parser that reads every page
-//! ([`super::super::super::reader::dom`]): HTML reads `<![CDATA[…]]>` as a comment and
+//! (`reader::dom`): HTML reads `<![CDATA[…]]>` as a comment and
 //! `<ri:page …/>` (or `<time …/>`) as a tag left open, so each CDATA section becomes
 //! its text escaped, and each element written empty, but those HTML reads closed, an
 //! element opened and closed. HTML's named
@@ -14,9 +14,15 @@ pub(crate) fn prepare_storage(storage: &str) -> String {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
         if let Some(inner) = rest.strip_prefix("<![CDATA[") {
-            let end = inner.find("]]>").unwrap_or(inner.len());
+            // Confluence's XML export writes the end of a section within its own CDATA
+            // as `]] >`: either ends it.
+            let (end, after) = [("]]>", 3), ("]] >", 4)]
+                .iter()
+                .filter_map(|(mark, length)| inner.find(mark).map(|at| (at, at + length)))
+                .min()
+                .unwrap_or((inner.len(), inner.len()));
             escape_into(&inner[..end], &mut out);
-            rest = inner.get(end + 3..).unwrap_or("");
+            rest = &inner[after..];
             continue;
         }
         if rest.starts_with("<!--") {

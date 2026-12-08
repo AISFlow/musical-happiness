@@ -8,11 +8,11 @@
 //! Pages written as Markdown (`.md`) are read as an HTML export's are, the page of a
 //! folder's name above the pages in it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::entities::{Entities, XmlComment};
 use crate::app::import::bundle::{BundleEntry, SafeBundle, resolve_relative_bundle_path};
-use crate::app::reader::dom::Page;
+use crate::app::reader::Page;
 
 /// How a page's body is written.
 #[derive(Debug, Clone)]
@@ -143,9 +143,20 @@ pub(crate) fn xml_space(bundle: &SafeBundle, root: &str, entities: Entities) -> 
             .or_default()
             .push(comment);
     }
+    let mut seen = HashSet::new();
     space.pages = entities
         .pages
         .into_iter()
+        .filter(|page| {
+            let first = seen.insert(page.id.clone());
+            if !first {
+                space.left_out.push((
+                    page.title.clone(),
+                    format!("a second page of the identifier {} is left out", page.id),
+                ));
+            }
+            first
+        })
         .map(|page| SourcePage {
             key: page.id,
             title: page.title,

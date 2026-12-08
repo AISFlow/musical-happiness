@@ -53,6 +53,11 @@ fn import_format_round_trips_strings() {
         ("fvoci", ImportFormat::Fvoci),
         ("trello", ImportFormat::Trello),
         ("notion", ImportFormat::Notion),
+        ("confluence", ImportFormat::Confluence),
+        ("jira", ImportFormat::Jira),
+        ("linear", ImportFormat::Linear),
+        ("github", ImportFormat::Github),
+        ("asana", ImportFormat::Asana),
     ] {
         let parsed: ImportFormat = wire.parse().expect("known format parses");
         assert_eq!(parsed, expected, "parsed format matches {wire}");
@@ -60,7 +65,7 @@ fn import_format_round_trips_strings() {
         assert_eq!(parsed.to_string(), wire, "Display matches {wire}");
     }
     assert!(
-        "jira".parse::<ImportFormat>().is_err(),
+        "clickup".parse::<ImportFormat>().is_err(),
         "unknown format is rejected"
     );
 }

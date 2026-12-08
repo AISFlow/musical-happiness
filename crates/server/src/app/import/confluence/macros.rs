@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 use crate::app::import::summary::ImportWarningCode;
 use crate::app::import::trackers::text::escape_markdown;
-use crate::app::reader::dom::Page;
+use crate::app::reader::Page;
 
 use super::emit::{MAX_NESTING, Writer, code_block, external, quote};
 

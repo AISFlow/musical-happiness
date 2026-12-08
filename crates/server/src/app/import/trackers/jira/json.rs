@@ -85,7 +85,7 @@ struct LinkType {
 
 impl<'de> Deserialize<'de> for Fields {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_map(FieldsVisitor)
+        deserializer.deserialize_any(FieldsVisitor)
     }
 }
 
@@ -96,6 +96,10 @@ impl<'de> Visitor<'de> for FieldsVisitor {
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("the fields of a Jira issue")
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Fields, E> {
+        Ok(Fields::default())
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Fields, A::Error> {

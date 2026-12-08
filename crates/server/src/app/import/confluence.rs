@@ -121,6 +121,8 @@ pub(crate) async fn convert_confluence_bundle(
         }
         read.push((page, comments));
     }
+    // A page read as time ran out was read in part: the import is refused instead.
+    check_parse_deadline(deadline, limits.parse_timeout)?;
     let container = build_wiki(&space, &index, read, page_limits, work.staged, &mut summary);
     Ok(StagedArchive {
         containers: vec![container],
@@ -162,7 +164,7 @@ async fn read_space(
     let space = match index {
         Some((path, html)) => {
             let page = tokio::task::spawn_blocking(move || {
-                crate::app::reader::dom::parse_until(&html, deadline)
+                crate::app::reader::parse_until(&html, deadline)
             })
             .await
             .map_err(|error| AppError::internal(format_args!("index.html task failed: {error}")))?;
