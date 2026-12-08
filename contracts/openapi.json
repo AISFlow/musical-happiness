@@ -8508,6 +8508,30 @@
         ],
         "type": "object"
       },
+      "LibraryAnnotationsPage": {
+        "description": "A page of PDF annotations ordered by `itemKey`, `sortIndex` (nulls last), then `annotationKey`.",
+        "properties": {
+          "annotations": {
+            "description": "Annotations on this page.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryAnnotation"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Cursor to pass as `after` for the next page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "annotations",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
       "LibraryAuthor": {
         "additionalProperties": false,
         "description": "A typed bibliographic author entry stored inside `library_items.authors`.",
@@ -8569,7 +8593,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ZoteroVersion",
-                "description": "Optional client cursor version to advance monotonically."
+                "description": "Optional client cursor version to advance monotonically; omitted on intermediate batches."
               },
               {
                 "type": "null"
@@ -17127,8 +17151,8 @@
             ]
           },
           "visibility": {
-            "description": "Visibility (`\"owner\"` or `\"workspace\"`).",
-            "type": "string"
+            "$ref": "#/components/schemas/SyncedLibraryVisibility",
+            "description": "Visibility (`\"owner\"` or `\"workspace\"`)."
           },
           "workspaceId": {
             "description": "Shared workspace UUID when `visibility == \"workspace\"`.",
@@ -17156,6 +17180,38 @@
           "visibility"
         ],
         "type": "object"
+      },
+      "SyncedLibraryItemsPage": {
+        "description": "A page of synced bibliographic items ordered by `updatedAt` descending, then `itemKey`.",
+        "properties": {
+          "items": {
+            "description": "Items on this page.",
+            "items": {
+              "$ref": "#/components/schemas/SyncedLibraryItem"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Cursor to pass as `after` for the next page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "SyncedLibraryVisibility": {
+        "description": "Wire visibility tag on a `crate::library_sync::SyncedLibraryItem`.",
+        "enum": [
+          "owner",
+          "workspace"
+        ],
+        "type": "string"
       },
       "TakeBackNext": {
         "additionalProperties": false,
@@ -23823,7 +23879,7 @@
     },
     "/api/v1/library/sync": {
       "post": {
-        "description": "Upserts up to 100 bibliographic items and up to 500 PDF highlights/annotations\nidempotently, advances the server cursor monotonically, and resolves matching `<KEY>.zip`\nWebDAV nodes when already uploaded.",
+        "description": "Atomically applies deletes, up to 100 bibliographic items, and up to 500 PDF highlights in\none transaction, advances the server cursor only when `cursorVersion` is supplied, and\nresolves matching `<KEY>.zip` WebDAV nodes when already uploaded. Refuses workspace-pinned\ndevice tokens (403).",
         "operationId": "syncLibraryBatch",
         "requestBody": {
           "content": {
@@ -23865,7 +23921,7 @@
     },
     "/api/v1/library/sync/annotations": {
       "get": {
-        "description": "Returns owner-private PDF highlights and annotations owned by the device token holder in\n`libraryId`, optionally filtered to one parent `itemKey`. Ordered by `itemKey`,\n`sortIndex` (nulls last), then `annotationKey`.",
+        "description": "Returns a bounded page of owner-private PDF highlights and annotations owned by the device\ntoken holder in `libraryId`, optionally filtered to one parent `itemKey`, ordered by\n`itemKey`, `sortIndex` (nulls last), then `annotationKey`. Refuses workspace-pinned device\ntokens (403).",
         "operationId": "listMyLibraryAnnotations",
         "parameters": [
           {
@@ -23885,6 +23941,26 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Maximum number of records per page, from 1 to 200; 100 if left out.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque pagination cursor from `nextCursor` of the previous page. Anything else is 400.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -23892,14 +23968,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/LibraryAnnotation"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/LibraryAnnotationsPage"
                 }
               }
             },
-            "description": "Owner PDF annotations."
+            "description": "A page of owner PDF annotations."
           },
           "default": {
             "content": {
@@ -23920,7 +23993,7 @@
     },
     "/api/v1/library/sync/cursor": {
       "get": {
-        "description": "Returns the monotonic Zotero version cursor stored for `libraryId`. Authenticated solely\nwith a revocable WebDAV device token carrying the `library_sync` scope.",
+        "description": "Returns the monotonic Zotero version cursor stored for `libraryId`. Authenticated solely\nwith an unpinned revocable WebDAV device token carrying the `library_sync` scope (403 for\nworkspace-pinned tokens).",
         "operationId": "getLibrarySyncCursor",
         "parameters": [
           {
@@ -23963,7 +24036,7 @@
     },
     "/api/v1/library/sync/items": {
       "get": {
-        "description": "Returns bibliographic items and companion sync metadata (attachment keys, collections,\ntags, item versions) owned by the token holder in `libraryId`. Ordered by `updatedAt`\ndescending, then `itemKey`.",
+        "description": "Returns a bounded page of bibliographic items and companion sync metadata (attachment\nkeys, collections, tags, item versions) owned by the token holder in `libraryId`, ordered\nby `updatedAt` descending, then `itemKey`. Refuses workspace-pinned device tokens (403).",
         "operationId": "listSyncedLibraryItems",
         "parameters": [
           {
@@ -23974,6 +24047,26 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Maximum number of records per page, from 1 to 200; 100 if left out.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque pagination cursor from `nextCursor` of the previous page. Anything else is 400.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -23981,14 +24074,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SyncedLibraryItem"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/SyncedLibraryItemsPage"
                 }
               }
             },
-            "description": "Synced library items."
+            "description": "A page of synced library items."
           },
           "default": {
             "content": {
@@ -43379,11 +43469,11 @@
     },
     "/api/v1/w/{workspaceId}/library/annotations": {
       "get": {
-        "description": "Annotations are owner-private by default and follow their parent library item's\nvisibility: members see their own private items' annotations and items explicitly shared\nwith `workspaceId`; workspace guests are refused. Ordered by `itemKey`, `sortIndex`\n(nulls last), then `annotationKey`.",
+        "description": "Annotations are owner-private by default and follow their parent library item's\nvisibility: members see their own private items' annotations and items explicitly shared\nwith `workspaceId`; workspace guests are refused. Returns a bounded page ordered by\n`itemKey`, `sortIndex` (nulls last), `annotationKey`, `libraryId`, and `ownerId`.",
         "operationId": "listWorkspaceLibraryAnnotations",
         "parameters": [
           {
-            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
             "in": "path",
             "name": "workspaceId",
             "required": true,
@@ -43408,6 +43498,26 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Maximum number of records per page, from 1 to 200; 100 if left out.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque pagination cursor from `nextCursor` of the previous page. Anything else is 400.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -43415,14 +43525,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/LibraryAnnotation"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/LibraryAnnotationsPage"
                 }
               }
             },
-            "description": "Visible PDF annotations."
+            "description": "A page of visible PDF annotations."
           },
           "default": {
             "content": {
@@ -43443,11 +43550,11 @@
     },
     "/api/v1/w/{workspaceId}/library/sync/cards": {
       "get": {
-        "description": "Authenticated exclusively by a `library_sync` device token. Enforces token workspace\npinning, non-guest workspace membership, and per-board card read permissions, returning at\nmost 25 minimal `{ id, title, boardId, boardTitle }` entries.",
+        "description": "Authenticated exclusively by a `library_sync` device token. Enforces token workspace\npinning, non-guest workspace membership, board-only container capping, and per-board card\nread permissions, returning at most 25 minimal `{ id, title, boardId, boardTitle }` entries.",
         "operationId": "searchLibrarySyncCards",
         "parameters": [
           {
-            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "description": "The identifier of the workspace. Authenticated with a `library_sync` device token: 403 if the token is pinned to a different workspace, and 404 unless the token owner works in the workspace as a non-guest member.",
             "in": "path",
             "name": "workspaceId",
             "required": true,
@@ -43465,7 +43572,7 @@
             }
           },
           {
-            "description": "How many hits to answer with at most, from 1 to 50; 20 if left out.",
+            "description": "Maximum number of matching cards returned, from 1 to 25; 20 if left out.",
             "in": "query",
             "name": "limit",
             "required": false,

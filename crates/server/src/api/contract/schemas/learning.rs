@@ -77,6 +77,7 @@ pub(in crate::api::contract) const LEARNING: &[(&str, Members)] = &[
     ("ZoteroLibraryId", Members::AsWritten),
     ("ZoteroItemKey", Members::AsWritten),
     ("ZoteroVersion", Members::AsWritten),
+    ("SyncedLibraryVisibility", Members::AsWritten),
     ("LibraryAuthor", Members::Only(&[])),
     ("LibraryCollection", Members::All),
     ("LibraryTag", Members::AsWritten),
@@ -120,6 +121,7 @@ pub(in crate::api::contract) const LEARNING: &[(&str, Members)] = &[
             "citekey",
         ]),
     ),
+    ("SyncedLibraryItemsPage", Members::All),
     (
         "LibraryAnnotation",
         Members::AllBut(&[
@@ -131,6 +133,7 @@ pub(in crate::api::contract) const LEARNING: &[(&str, Members)] = &[
             "sortIndex",
         ]),
     ),
+    ("LibraryAnnotationsPage", Members::All),
     // The reader: its feeds, items and highlights.
     ("ReaderSourceKind", Members::AsWritten),
     ("HighlightColor", Members::AsWritten),

@@ -1,18 +1,13 @@
 //! Application logic for Zotero incremental metadata/annotation sync and least-privilege
 //! workspace/card discovery for `library_sync` device tokens.
 
-use std::collections::BTreeSet;
-
-use fvoci_model::dav::library_item::{
-    LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
-};
+use fvoci_model::dav::library_item::{ZoteroItemKey, ZoteroLibraryId};
 use fvoci_model::library_sync::{
-    LibraryAnnotation, LibrarySyncBatch, LibrarySyncCardHit, LibrarySyncCardsResponse,
-    LibrarySyncCursor, LibrarySyncResult, LibrarySyncWorkspacesResponse, SyncLibraryItemInput,
-    SyncedLibraryItem, ZoteroVersion,
+    LibraryAnnotationsPage, LibrarySyncBatch, LibrarySyncCardHit, LibrarySyncCardsResponse,
+    LibrarySyncCursor, LibrarySyncResult, LibrarySyncWorkspacesResponse, OwnerAnnotationCursor,
+    SyncedLibraryItemCursor, SyncedLibraryItemsPage, WorkspaceAnnotationCursor, ZoteroVersion,
 };
-use fvoci_model::{RefusalReason, Refusals, SearchKind, WorkspaceRole};
-use fvoci_store::dav::library_sync::UpsertLibraryItemSync;
+use fvoci_model::{ContainerKinds, SearchKind, WorkspaceRole};
 
 use super::App;
 use super::dav::VerifiedDavToken;
@@ -25,17 +20,38 @@ pub(crate) const LIBRARY_SYNC_CARDS_MAX_LIMIT: usize = 25;
 /// Default card-picker results returned when `limit` is omitted.
 pub(crate) const LIBRARY_SYNC_CARDS_DEFAULT_LIMIT: usize = 20;
 
+/// Refuses workspace-pinned tokens on owner-wide library sync endpoints, matching
+/// `/dav/personal/` (`App::resolve_personal_dav_root`).
+fn require_unpinned_library_token(verified: &VerifiedDavToken) -> Result<(), AppError> {
+    if verified.workspace_id.is_some() {
+        return Err(AppError::forbidden(
+            "this WebDAV token is restricted to a single workspace",
+        ));
+    }
+    Ok(())
+}
+
+/// Narrows `verified.app` to `workspace_id` and `ContainerKinds::BOARDS` alone so Diary
+/// (and Wiki/Course/Trip) containers are never loaded or transmitted during card search.
+pub(crate) fn library_sync_card_search_app(verified: &VerifiedDavToken, workspace_id: &str) -> App {
+    verified
+        .app
+        .in_workspace(workspace_id)
+        .capped_to(ContainerKinds::BOARDS)
+}
+
 impl App {
     /// Returns the stored monotonic incremental sync cursor for the token owner's library.
     ///
     /// # Errors
     ///
-    /// Returns store errors on DB failure.
+    /// Returns `403` when the device token is workspace-pinned, or store errors on DB failure.
     pub(crate) async fn get_library_sync_cursor(
         &self,
         verified: &VerifiedDavToken,
         library_id: ZoteroLibraryId,
     ) -> Result<LibrarySyncCursor, AppError> {
+        require_unpinned_library_token(verified)?;
         let stored = verified
             .app
             .store()
@@ -66,113 +82,74 @@ impl App {
         Ok(LibrarySyncWorkspacesResponse { workspaces })
     }
 
-    /// Applies one bounded, idempotent incremental Zotero sync batch behind `org_wall`.
-    ///
-    /// Bibliographic columns of `library_items` are written exclusively through 25A's
-    /// [`fvoci_store::Store::upsert_library_item`] while preserving existing item visibility.
+    /// Applies one bounded, idempotent incremental Zotero sync batch atomically inside a
+    /// single transaction behind `org_wall`.
     ///
     /// # Errors
     ///
-    /// Returns `400` on invalid bounds, field lengths, or annotations referencing missing
-    /// parent items; or store errors.
+    /// Returns `403` when the device token is workspace-pinned, `400` on invalid bounds,
+    /// field lengths, NUL bytes, or annotations referencing missing parent items, or store
+    /// errors.
     pub(crate) async fn sync_library_batch(
         &self,
         verified: &VerifiedDavToken,
         batch: LibrarySyncBatch,
     ) -> Result<LibrarySyncResult, AppError> {
-        validate_batch_inputs(verified, &batch).await?;
-
-        let store = verified.app.store();
-        let deleted_annotations = store
-            .delete_library_annotations(
-                &verified.user_id,
-                batch.library_id,
-                &batch.deleted_annotation_keys,
-            )
-            .await?;
-        let deleted_items = store
-            .delete_library_items(
-                &verified.user_id,
-                batch.library_id,
-                &batch.deleted_item_keys,
-            )
-            .await?;
-
-        let mut upserted_items = 0_usize;
-        let mut linked_dav_nodes = 0_usize;
-        let mut max_version = batch.cursor_version.unwrap_or_default();
-
-        for item in &batch.items {
-            max_version = max_version.max(item.item_version);
-            let (written, linked) = upsert_one_item(verified, batch.library_id, item).await?;
-            if written {
-                upserted_items += 1;
-            }
-            if linked {
-                linked_dav_nodes += 1;
-            }
-        }
-
-        for ann in &batch.annotations {
-            max_version = max_version.max(ann.item_version);
-        }
-        let upserted_annotations = store
-            .upsert_library_annotations(&verified.user_id, batch.library_id, &batch.annotations)
-            .await?;
-
-        let cursor_version = store
-            .advance_library_sync_cursor(&verified.user_id, batch.library_id, max_version)
+        require_unpinned_library_token(verified)?;
+        batch.check_bounds()?;
+        let result = verified
+            .app
+            .store()
+            .apply_library_sync_batch(&verified.user_id, &batch)
             .await?;
         verified.app.note_dav_activity(verified.org_kind).await;
-
-        Ok(LibrarySyncResult {
-            library_id: batch.library_id,
-            cursor_version,
-            upserted_items,
-            upserted_annotations,
-            deleted_items,
-            deleted_annotations,
-            linked_dav_nodes,
-        })
+        Ok(result)
     }
 
-    /// Lists synced bibliographic items owned by `verified.user_id` in `library_id`.
+    /// Lists a bounded page of synced bibliographic items owned by `verified.user_id` in
+    /// `library_id`.
     ///
     /// # Errors
     ///
-    /// Returns store errors on DB failure.
+    /// Returns `403` when the device token is workspace-pinned, or store errors on DB failure.
     pub(crate) async fn list_synced_library_items(
         &self,
         verified: &VerifiedDavToken,
         library_id: ZoteroLibraryId,
-    ) -> Result<Vec<SyncedLibraryItem>, AppError> {
+        limit: u32,
+        after: Option<&SyncedLibraryItemCursor>,
+    ) -> Result<SyncedLibraryItemsPage, AppError> {
+        require_unpinned_library_token(verified)?;
         Ok(verified
             .app
             .store()
-            .list_synced_library_items(&verified.user_id, library_id)
+            .list_synced_library_items(&verified.user_id, library_id, limit, after)
             .await?)
     }
 
-    /// Lists PDF annotations owned by `verified.user_id` in `library_id`.
+    /// Lists a bounded page of PDF annotations owned by `verified.user_id` in `library_id`.
     ///
     /// # Errors
     ///
-    /// Returns store errors on DB failure.
+    /// Returns `403` when the device token is workspace-pinned, or store errors on DB failure.
     pub(crate) async fn list_owner_library_annotations(
         &self,
         verified: &VerifiedDavToken,
         library_id: ZoteroLibraryId,
         item_key: Option<&ZoteroItemKey>,
-    ) -> Result<Vec<LibraryAnnotation>, AppError> {
+        limit: u32,
+        after: Option<&OwnerAnnotationCursor>,
+    ) -> Result<LibraryAnnotationsPage, AppError> {
+        require_unpinned_library_token(verified)?;
         Ok(verified
             .app
             .store()
-            .list_owner_library_annotations(&verified.user_id, library_id, item_key)
+            .list_owner_library_annotations(&verified.user_id, library_id, item_key, limit, after)
             .await?)
     }
 
-    /// Lists PDF annotations visible to `viewer_id` inside `workspace_id`, strictly obeying
-    /// each parent item's visibility (`owner` vs `workspace`).
+    /// Lists a bounded page of PDF annotations visible to `viewer_id` inside `workspace_id`,
+    /// strictly obeying each parent item's visibility (`owner` vs `workspace`).
     ///
     /// # Errors
     ///
@@ -183,16 +160,25 @@ impl App {
         workspace_id: &str,
         library_id: Option<ZoteroLibraryId>,
         item_key: Option<&ZoteroItemKey>,
-    ) -> Result<Vec<LibraryAnnotation>, AppError> {
+        limit: u32,
+        after: Option<&WorkspaceAnnotationCursor>,
+    ) -> Result<LibraryAnnotationsPage, AppError> {
         Ok(self
             .store()
-            .list_workspace_library_annotations(viewer_id, workspace_id, library_id, item_key)
+            .list_workspace_library_annotations(
+                viewer_id,
+                workspace_id,
+                library_id,
+                item_key,
+                limit,
+                after,
+            )
             .await?)
     }
 
     /// Searches readable non-archived, non-trashed cards in `workspace_id` for the Zotero
     /// plugin's card picker, returning only minimal `{ id, title, boardId, boardTitle }`
-    /// fields (at most 25).
+    /// fields (at most 25) and strictly capped to [`ContainerKinds::BOARDS`].
     ///
     /// # Errors
     ///
@@ -242,8 +228,7 @@ impl App {
                 AskedError::LimitOutOfRange => "limit",
             })
         })?;
-        let hits = verified
-            .app
+        let hits = library_sync_card_search_app(verified, workspace_id)
             .search_workspace(&verified.user_id, workspace_id, &asked)
             .await?;
         let cards = hits
@@ -258,130 +243,4 @@ impl App {
             .collect();
         Ok(LibrarySyncCardsResponse { cards })
     }
-}
-
-async fn validate_batch_inputs(
-    verified: &VerifiedDavToken,
-    batch: &LibrarySyncBatch,
-) -> Result<(), AppError> {
-    batch.check_bounds()?;
-    let mut refusals = Refusals::new();
-    for (idx, item) in batch.items.iter().enumerate() {
-        let probe = UpsertLibraryItem {
-            owner_id: verified.user_id.clone(),
-            library_id: batch.library_id,
-            item_key: item.item_key.clone(),
-            visibility: LibraryVisibility::Owner,
-            title: item.title.clone(),
-            authors: item.authors.clone(),
-            year: item.year,
-            doi: item.doi.clone(),
-            venue: item.venue.clone(),
-            citekey: item.citekey.clone(),
-            dav_node_id: None,
-        };
-        if let Err(err) = probe.check_lengths() {
-            refusals.refuse(
-                &format!("items/{idx}/{}", err.field),
-                RefusalReason::TooLong,
-                err.to_string(),
-            );
-        }
-    }
-    if !refusals.is_empty() {
-        return Err(refusals.into());
-    }
-    if batch.annotations.is_empty() {
-        return Ok(());
-    }
-    let deleted: BTreeSet<&ZoteroItemKey> = batch.deleted_item_keys.iter().collect();
-    let in_batch: BTreeSet<&ZoteroItemKey> = batch.items.iter().map(|i| &i.item_key).collect();
-    let needed: Vec<ZoteroItemKey> = batch
-        .annotations
-        .iter()
-        .map(|a| &a.item_key)
-        .filter(|k| !in_batch.contains(k) || deleted.contains(k))
-        .cloned()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let existing = verified
-        .app
-        .store()
-        .existing_library_item_keys(&verified.user_id, batch.library_id, &needed)
-        .await?;
-    for (idx, ann) in batch.annotations.iter().enumerate() {
-        let present = (in_batch.contains(&ann.item_key) || existing.contains(&ann.item_key))
-            && (!deleted.contains(&ann.item_key) || in_batch.contains(&ann.item_key));
-        if !present {
-            refusals.refuse(
-                &format!("annotations/{idx}/itemKey"),
-                RefusalReason::Invalid,
-                "annotation references an unknown library item",
-            );
-        }
-    }
-    if refusals.is_empty() {
-        Ok(())
-    } else {
-        Err(refusals.into())
-    }
-}
-
-async fn upsert_one_item(
-    verified: &VerifiedDavToken,
-    library_id: ZoteroLibraryId,
-    item: &SyncLibraryItemInput,
-) -> Result<(bool, bool), AppError> {
-    let store = verified.app.store();
-    let existing_ver = store
-        .get_library_item_sync_version(&verified.user_id, library_id, &item.item_key)
-        .await?;
-    if existing_ver.is_some_and(|stored| item.item_version < stored) {
-        return Ok((false, false));
-    }
-    let existing = store
-        .get_library_item(&verified.user_id, library_id, &item.item_key)
-        .await?;
-    let visibility = existing
-        .as_ref()
-        .map_or(LibraryVisibility::Owner, |row| row.visibility.clone());
-    let resolved_node = match item.attachment_key.as_ref() {
-        Some(att_key) => {
-            store
-                .resolve_zotero_attachment_dav_node(&verified.user_id, &visibility, att_key)
-                .await?
-        }
-        None => None,
-    };
-    let linked = resolved_node.is_some();
-    let dav_node_id = resolved_node.or_else(|| existing.and_then(|row| row.dav_node_id));
-
-    store
-        .upsert_library_item(&UpsertLibraryItem {
-            owner_id: verified.user_id.clone(),
-            library_id,
-            item_key: item.item_key.clone(),
-            visibility,
-            title: item.title.clone(),
-            authors: item.authors.clone(),
-            year: item.year,
-            doi: item.doi.clone(),
-            venue: item.venue.clone(),
-            citekey: item.citekey.clone(),
-            dav_node_id,
-        })
-        .await?;
-    store
-        .upsert_library_item_sync(&UpsertLibraryItemSync {
-            owner_id: &verified.user_id,
-            library_id,
-            item_key: &item.item_key,
-            item_version: item.item_version,
-            attachment_key: item.attachment_key.as_ref(),
-            collections: &item.collections,
-            tags: &item.tags,
-        })
-        .await?;
-    Ok((true, linked))
 }

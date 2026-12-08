@@ -17,7 +17,8 @@ async function startup({ id, version, rootURI }) {
   const credentials = ChromeUtils.importESModule("chrome://fvoci-zotero/content/credentials.mjs");
   const syncMod = ChromeUtils.importESModule("chrome://fvoci-zotero/content/sync.mjs");
   const actions = ChromeUtils.importESModule("chrome://fvoci-zotero/content/actions.mjs");
-  const runtime = { id, version, rootURI, env: env(), credentials, syncMod, actions };
+  const l10n = ChromeUtils.importESModule("chrome://fvoci-zotero/content/l10n.mjs");
+  const runtime = { id, version, rootURI, env: env(), credentials, syncMod, actions, l10n };
   Zotero.FvociPlugin = runtime;
   Zotero.ftl?.addResourceIds?.(["fvoci.ftl"]);
   for (const w of Zotero.getMainWindows()) attachFtl(w);

@@ -1,21 +1,21 @@
 //! Incremental Zotero sync storage: cursors (`library_sync_cursors`), companion item sync
-//! metadata (`library_item_sync`), and PDF annotations (`library_annotations`).
-//!
-//! Bibliographic columns of `library_items` are owned by 25A and written solely through
-//! [`Store::upsert_library_item`].
+//! metadata (`library_item_sync`), atomic batch sync (`batch`), and PDF annotations
+//! (`annotations`).
 
 mod annotations;
+mod batch;
+
+use std::collections::BTreeSet;
 
 use fvoci_model::WorkspaceRole;
-use fvoci_model::dav::library_item::{
-    LibraryAuthor, LibraryVisibility, ZoteroItemKey, ZoteroLibraryId,
-};
+use fvoci_model::dav::library_item::{LibraryAuthor, ZoteroItemKey, ZoteroLibraryId};
 use fvoci_model::library_sync::{
-    LibraryCollection, LibrarySyncWorkspace, LibraryTag, SyncedLibraryItem, ZoteroVersion,
+    LibraryCollection, LibrarySyncWorkspace, LibraryTag, SyncedLibraryItem,
+    SyncedLibraryItemCursor, SyncedLibraryItemsPage, SyncedLibraryVisibility, ZoteroVersion,
 };
 
 use crate::Store;
-use crate::db::{FromRow, Id, Param, Row, Time};
+use crate::db::{FromRow, Id, LockRank, Param, Row, RowLock, Time};
 use crate::error::StoreError;
 
 /// Inputs to upsert companion Zotero sync state in `library_item_sync`.
@@ -85,6 +85,21 @@ impl FromRow for SyncedLibraryItem {
             .map(|raw| ZoteroItemKey::parse(&raw))
             .transpose()
             .map_err(|e| corrupt("attachment_key", e.to_string()))?;
+        let visibility: SyncedLibraryVisibility = row.text(5)?.parse().map_err(
+            |e: fvoci_model::library_sync::ParseSyncedLibraryVisibilityError| {
+                corrupt("visibility", e.to_string())
+            },
+        )?;
+        let workspace_id = row.opt_id(6)?;
+        if matches!(
+            (visibility, workspace_id.is_some()),
+            (SyncedLibraryVisibility::Owner, true) | (SyncedLibraryVisibility::Workspace, false)
+        ) {
+            return Err(corrupt(
+                "visibility",
+                format!("mismatched visibility {visibility} and workspace_id"),
+            ));
+        }
         let authors_json = row.json(8, "authors")?;
         let authors: Option<Vec<LibraryAuthor>> = if authors_json.is_null() {
             None
@@ -109,8 +124,8 @@ impl FromRow for SyncedLibraryItem {
             item_version,
             attachment_key,
             dav_node_id: row.opt_id(4)?,
-            visibility: row.text(5)?,
-            workspace_id: row.opt_id(6)?,
+            visibility,
+            workspace_id,
             title: row.opt_text(7)?,
             authors,
             year,
@@ -184,34 +199,6 @@ impl Store {
         .await
     }
 
-    /// Reads the recorded Zotero `item_version` of one item in `library_item_sync`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] or [`StoreError::Corrupt`].
-    pub async fn get_library_item_sync_version(
-        &self,
-        owner_id: &str,
-        library_id: ZoteroLibraryId,
-        item_key: &ZoteroItemKey,
-    ) -> Result<Option<ZoteroVersion>, StoreError> {
-        self.with_conn(async |scope| {
-            let mut sql = scope.sql("SELECT item_version FROM library_item_sync WHERE owner_id = ");
-            sql.bind(Id(owner_id))
-                .push_bind(" AND library_id = ", library_id.to_string())
-                .push_bind(" AND item_key = ", item_key.as_str());
-            let raw: Option<i64> = scope.first(sql).await?;
-            raw.map(|v| {
-                ZoteroVersion::try_from(v).map_err(|_| StoreError::Corrupt {
-                    column: "item_version",
-                    reason: "negative item_version".to_owned(),
-                })
-            })
-            .transpose()
-        })
-        .await
-    }
-
     /// Upserts companion Zotero sync metadata (`library_item_sync`) for an item already
     /// written to `library_items`. Stale versions (`incoming < stored`) are ignored so
     /// out-of-order retries never regress newer metadata.
@@ -262,8 +249,8 @@ impl Store {
         .await
     }
 
-    /// Deletes trashed Zotero items owned by `owner_id` in `library_id` (cascading to
-    /// `library_item_sync` and `library_annotations`).
+    /// Deletes trashed Zotero items owned by `owner_id` in `library_id` in deterministic
+    /// sorted order (cascading to `library_item_sync` and `library_annotations`).
     ///
     /// # Errors
     ///
@@ -277,67 +264,52 @@ impl Store {
         if item_keys.is_empty() {
             return Ok(0);
         }
+        let sorted: Vec<&str> = item_keys
+            .iter()
+            .map(ZoteroItemKey::as_str)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let lib_str = library_id.to_string();
         self.transaction(async |scope| {
-            let mut deleted = 0_usize;
-            for key in item_keys {
-                let mut sql = scope.sql("DELETE FROM library_items WHERE owner_id = ");
-                sql.bind(Id(owner_id))
-                    .push_bind(" AND library_id = ", library_id.to_string())
-                    .push_bind(" AND item_key = ", key.as_str());
-                let count = scope.execute(sql).await?;
-                deleted = deleted.saturating_add(usize::try_from(count).unwrap_or(0));
+            let mut lock_sql = scope.sql("SELECT item_key FROM library_items WHERE owner_id = ");
+            lock_sql
+                .bind(Id(owner_id))
+                .push_bind(" AND library_id = ", lib_str.as_str())
+                .push(" AND item_key IN (");
+            for (idx, key) in sorted.iter().enumerate() {
+                if idx > 0 {
+                    lock_sql.push(", ");
+                }
+                lock_sql.bind(*key);
             }
-            Ok(deleted)
+            lock_sql
+                .push(") ORDER BY item_key")
+                .push_lock(scope.rows_lock(
+                    LockRank::LibraryItem,
+                    sorted.iter().copied(),
+                    RowLock::Update,
+                ));
+            let _ = scope.fetch_all(lock_sql).await?;
+
+            let mut del_sql = scope.sql("DELETE FROM library_items WHERE owner_id = ");
+            del_sql
+                .bind(Id(owner_id))
+                .push_bind(" AND library_id = ", lib_str.as_str())
+                .push(" AND item_key IN (");
+            for (idx, key) in sorted.iter().enumerate() {
+                if idx > 0 {
+                    del_sql.push(", ");
+                }
+                del_sql.bind(*key);
+            }
+            del_sql.push(")");
+            Ok(usize::try_from(scope.execute(del_sql).await?).unwrap_or(0))
         })
         .await
     }
 
-    /// Resolves an existing visible WebDAV resource `<attachment_key>.zip` inside `zotero/`
-    /// of the item's visibility space (`personal` for `Owner`, `workspace` for `Workspace`).
-    /// Never creates a DAV root or returns Finder metadata nodes.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`].
-    pub async fn resolve_zotero_attachment_dav_node(
-        &self,
-        owner_id: &str,
-        visibility: &LibraryVisibility,
-        attachment_key: &ZoteroItemKey,
-    ) -> Result<Option<String>, StoreError> {
-        let filename = format!("{}.zip", attachment_key.as_str());
-        self.with_conn(async |scope| {
-            let mut root_sql = scope
-                .sql("SELECT id FROM dav_nodes WHERE parent_id IS NULL AND kind = 'collection'");
-            match visibility {
-                LibraryVisibility::Owner => {
-                    root_sql.push_bind(" AND root_kind = 'personal' AND owner_id = ", Id(owner_id));
-                }
-                LibraryVisibility::Workspace(ws) => {
-                    root_sql.push_bind(" AND root_kind = 'workspace' AND workspace_id = ", Id(ws));
-                }
-            }
-            let Some(root_id): Option<String> = scope.first(root_sql).await? else {
-                return Ok(None);
-            };
-            let mut dir_sql = scope.sql("SELECT id FROM dav_nodes WHERE parent_id = ");
-            dir_sql
-                .bind(Id(&root_id))
-                .push(" AND kind = 'collection' AND name = 'zotero'");
-            let Some(zotero_dir_id): Option<String> = scope.first(dir_sql).await? else {
-                return Ok(None);
-            };
-            let mut file_sql = scope.sql("SELECT id FROM dav_nodes WHERE parent_id = ");
-            file_sql
-                .bind(Id(&zotero_dir_id))
-                .push(" AND kind = 'resource' AND NOT is_metadata_hidden")
-                .push_bind(" AND name = ", filename);
-            scope.first(file_sql).await
-        })
-        .await
-    }
-
-    /// Lists synced bibliographic items owned by `owner_id` in `library_id`.
+    /// Lists a bounded page of synced bibliographic items owned by `owner_id` in `library_id`.
     ///
     /// # Errors
     ///
@@ -346,7 +318,10 @@ impl Store {
         &self,
         owner_id: &str,
         library_id: ZoteroLibraryId,
-    ) -> Result<Vec<SyncedLibraryItem>, StoreError> {
+        limit: u32,
+        after: Option<&SyncedLibraryItemCursor>,
+    ) -> Result<SyncedLibraryItemsPage, StoreError> {
+        let cap = limit.max(1);
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
                 "SELECT li.library_id, li.item_key, COALESCE(ls.item_version, 0), \
@@ -361,9 +336,29 @@ impl Store {
                  WHERE li.owner_id = ",
             );
             sql.bind(Id(owner_id))
-                .push_bind(" AND li.library_id = ", library_id.to_string())
-                .push(" ORDER BY li.updated_at DESC, li.item_key");
-            scope.all(sql).await
+                .push_bind(" AND li.library_id = ", library_id.to_string());
+            if let Some(cur) = after {
+                sql.push_bind(" AND (li.updated_at < ", Time(cur.updated_at))
+                    .push_bind(" OR (li.updated_at = ", Time(cur.updated_at))
+                    .push_bind(" AND li.item_key > ", cur.item_key.as_str())
+                    .push("))");
+            }
+            sql.push_bind(
+                " ORDER BY li.updated_at DESC, li.item_key ASC LIMIT ",
+                i64::from(cap) + 1,
+            );
+            let mut items: Vec<SyncedLibraryItem> = scope.all(sql).await?;
+            let max_len = usize::try_from(cap).unwrap_or(usize::MAX);
+            let more = items.len() > max_len;
+            items.truncate(max_len);
+            let next_cursor = more.then(|| items.last()).flatten().map(|last| {
+                SyncedLibraryItemCursor {
+                    updated_at: last.updated_at,
+                    item_key: last.item_key.clone(),
+                }
+                .to_text()
+            });
+            Ok(SyncedLibraryItemsPage { items, next_cursor })
         })
         .await
     }

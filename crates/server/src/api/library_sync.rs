@@ -7,16 +7,18 @@ use axum::http::request::Parts;
 use fvoci_model::dav::DavTokenScope;
 use fvoci_model::dav::library_item::{ZoteroItemKey, ZoteroLibraryId};
 use fvoci_model::library_sync::{
-    LibraryAnnotation, LibrarySyncBatch, LibrarySyncCardsResponse, LibrarySyncCursor,
-    LibrarySyncResult, LibrarySyncWorkspacesResponse, SyncedLibraryItem,
+    LIBRARY_SYNC_LIST_DEFAULT_LIMIT, LIBRARY_SYNC_LIST_MAX_LIMIT, LibraryAnnotationsPage,
+    LibrarySyncBatch, LibrarySyncCardsResponse, LibrarySyncCursor, LibrarySyncResult,
+    LibrarySyncWorkspacesResponse, OwnerAnnotationCursor, SyncedLibraryItemCursor,
+    SyncedLibraryItemsPage, WorkspaceAnnotationCursor,
 };
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::contract::params::{
-    ContentLimit, ContentText, LibraryIdParam, LibraryItemKeyParam, MemberWorkspaceId,
-    OptionalLibraryIdParam,
+    ContentText, LibraryIdParam, LibraryItemKeyParam, LibrarySyncAfter, LibrarySyncCardsLimit,
+    LibrarySyncListLimit, LibrarySyncWorkspaceId, OptionalLibraryIdParam, WorkerWorkspaceId,
 };
 use super::contract::tag;
 use super::limits::BodyLimit;
@@ -83,9 +85,19 @@ struct LibraryQuery {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+struct LibraryItemsQuery {
+    library_id: String,
+    limit: String,
+    after: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct OwnerAnnotationsQuery {
     library_id: String,
     item_key: String,
+    limit: String,
+    after: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -93,6 +105,8 @@ struct OwnerAnnotationsQuery {
 struct WorkspaceAnnotationsQuery {
     library_id: String,
     item_key: String,
+    limit: String,
+    after: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -126,10 +140,35 @@ fn parse_optional_item_key(raw: &str) -> Result<Option<ZoteroItemKey>, AppError>
         .map_err(|err| AppError::bad_request(err).with_parameter("itemKey"))
 }
 
+fn parse_list_limit(raw: &str) -> Result<u32, AppError> {
+    let parsed = int_param(raw, "limit", i64::from(LIBRARY_SYNC_LIST_DEFAULT_LIMIT))?;
+    if !(1..=i64::from(LIBRARY_SYNC_LIST_MAX_LIMIT)).contains(&parsed) {
+        return Err(AppError::bad_request(format!(
+            "limit must be between 1 and {LIBRARY_SYNC_LIST_MAX_LIMIT}"
+        ))
+        .with_parameter("limit"));
+    }
+    Ok(u32::try_from(parsed).unwrap_or(LIBRARY_SYNC_LIST_DEFAULT_LIMIT))
+}
+
+fn parse_optional_cursor<T>(
+    raw: &str,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Result<Option<T>, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    parse(trimmed)
+        .map(Some)
+        .ok_or_else(|| AppError::bad_request("invalid pagination cursor").with_parameter("after"))
+}
+
 /// Get incremental Zotero library sync cursor
 ///
 /// Returns the monotonic Zotero version cursor stored for `libraryId`. Authenticated solely
-/// with a revocable WebDAV device token carrying the `library_sync` scope.
+/// with an unpinned revocable WebDAV device token carrying the `library_sync` scope (403 for
+/// workspace-pinned tokens).
 #[utoipa::path(
     get,
     path = "/library/sync/cursor",
@@ -169,9 +208,10 @@ async fn handle_list_workspaces(
 
 /// Sync a bounded batch of Zotero bibliographic metadata and PDF annotations
 ///
-/// Upserts up to 100 bibliographic items and up to 500 PDF highlights/annotations
-/// idempotently, advances the server cursor monotonically, and resolves matching `<KEY>.zip`
-/// WebDAV nodes when already uploaded.
+/// Atomically applies deletes, up to 100 bibliographic items, and up to 500 PDF highlights in
+/// one transaction, advances the server cursor only when `cursorVersion` is supplied, and
+/// resolves matching `<KEY>.zip` WebDAV nodes when already uploaded. Refuses workspace-pinned
+/// device tokens (403).
 #[utoipa::path(
     post,
     path = "/library/sync",
@@ -192,39 +232,44 @@ async fn handle_sync_batch(
 
 /// List the caller's synced Zotero bibliographic items
 ///
-/// Returns bibliographic items and companion sync metadata (attachment keys, collections,
-/// tags, item versions) owned by the token holder in `libraryId`. Ordered by `updatedAt`
-/// descending, then `itemKey`.
+/// Returns a bounded page of bibliographic items and companion sync metadata (attachment
+/// keys, collections, tags, item versions) owned by the token holder in `libraryId`, ordered
+/// by `updatedAt` descending, then `itemKey`. Refuses workspace-pinned device tokens (403).
 #[utoipa::path(
     get,
     path = "/library/sync/items",
     operation_id = "listSyncedLibraryItems",
     tag = tag::API_TOKENS,
-    params(LibraryIdParam),
-    responses((status = 200, description = "Synced library items.", body = Vec<SyncedLibraryItem>)),
+    params(LibraryIdParam, LibrarySyncListLimit, LibrarySyncAfter),
+    responses((status = 200, description = "A page of synced library items.", body = SyncedLibraryItemsPage)),
 )]
 async fn handle_list_synced_items(
     State(app): State<App>,
     LibrarySyncToken(verified): LibrarySyncToken,
-    QueryParams(query): QueryParams<LibraryQuery>,
+    QueryParams(query): QueryParams<LibraryItemsQuery>,
 ) -> ApiResult {
     let library_id = parse_required_library_id(&query.library_id)?;
-    let items = app.list_synced_library_items(&verified, library_id).await?;
-    Ok(json_response(&items))
+    let limit = parse_list_limit(&query.limit)?;
+    let after = parse_optional_cursor(&query.after, SyncedLibraryItemCursor::parse)?;
+    let page = app
+        .list_synced_library_items(&verified, library_id, limit, after.as_ref())
+        .await?;
+    Ok(json_response(&page))
 }
 
 /// List the caller's synced PDF annotations
 ///
-/// Returns owner-private PDF highlights and annotations owned by the device token holder in
-/// `libraryId`, optionally filtered to one parent `itemKey`. Ordered by `itemKey`,
-/// `sortIndex` (nulls last), then `annotationKey`.
+/// Returns a bounded page of owner-private PDF highlights and annotations owned by the device
+/// token holder in `libraryId`, optionally filtered to one parent `itemKey`, ordered by
+/// `itemKey`, `sortIndex` (nulls last), then `annotationKey`. Refuses workspace-pinned device
+/// tokens (403).
 #[utoipa::path(
     get,
     path = "/library/sync/annotations",
     operation_id = "listMyLibraryAnnotations",
     tag = tag::API_TOKENS,
-    params(LibraryIdParam, LibraryItemKeyParam),
-    responses((status = 200, description = "Owner PDF annotations.", body = Vec<LibraryAnnotation>)),
+    params(LibraryIdParam, LibraryItemKeyParam, LibrarySyncListLimit, LibrarySyncAfter),
+    responses((status = 200, description = "A page of owner PDF annotations.", body = LibraryAnnotationsPage)),
 )]
 async fn handle_list_my_annotations(
     State(app): State<App>,
@@ -233,23 +278,31 @@ async fn handle_list_my_annotations(
 ) -> ApiResult {
     let library_id = parse_required_library_id(&query.library_id)?;
     let item_key = parse_optional_item_key(&query.item_key)?;
-    let anns = app
-        .list_owner_library_annotations(&verified, library_id, item_key.as_ref())
+    let limit = parse_list_limit(&query.limit)?;
+    let after = parse_optional_cursor(&query.after, OwnerAnnotationCursor::parse)?;
+    let page = app
+        .list_owner_library_annotations(
+            &verified,
+            library_id,
+            item_key.as_ref(),
+            limit,
+            after.as_ref(),
+        )
         .await?;
-    Ok(json_response(&anns))
+    Ok(json_response(&page))
 }
 
 /// Search readable workspace cards for the Zotero citation picker
 ///
 /// Authenticated exclusively by a `library_sync` device token. Enforces token workspace
-/// pinning, non-guest workspace membership, and per-board card read permissions, returning at
-/// most 25 minimal `{ id, title, boardId, boardTitle }` entries.
+/// pinning, non-guest workspace membership, board-only container capping, and per-board card
+/// read permissions, returning at most 25 minimal `{ id, title, boardId, boardTitle }` entries.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/library/sync/cards",
     operation_id = "searchLibrarySyncCards",
     tag = tag::API_TOKENS,
-    params(MemberWorkspaceId, ContentText, ContentLimit),
+    params(LibrarySyncWorkspaceId, ContentText, LibrarySyncCardsLimit),
     responses((status = 200, description = "Matching readable cards.", body = LibrarySyncCardsResponse)),
 )]
 async fn handle_search_sync_cards(
@@ -278,15 +331,21 @@ async fn handle_search_sync_cards(
 ///
 /// Annotations are owner-private by default and follow their parent library item's
 /// visibility: members see their own private items' annotations and items explicitly shared
-/// with `workspaceId`; workspace guests are refused. Ordered by `itemKey`, `sortIndex`
-/// (nulls last), then `annotationKey`.
+/// with `workspaceId`; workspace guests are refused. Returns a bounded page ordered by
+/// `itemKey`, `sortIndex` (nulls last), `annotationKey`, `libraryId`, and `ownerId`.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/library/annotations",
     operation_id = "listWorkspaceLibraryAnnotations",
     tag = tag::WORKSPACES,
-    params(MemberWorkspaceId, OptionalLibraryIdParam, LibraryItemKeyParam),
-    responses((status = 200, description = "Visible PDF annotations.", body = Vec<LibraryAnnotation>)),
+    params(
+        WorkerWorkspaceId,
+        OptionalLibraryIdParam,
+        LibraryItemKeyParam,
+        LibrarySyncListLimit,
+        LibrarySyncAfter
+    ),
+    responses((status = 200, description = "A page of visible PDF annotations.", body = LibraryAnnotationsPage)),
 )]
 async fn handle_list_workspace_annotations(
     ws: InWorkspace,
@@ -295,14 +354,18 @@ async fn handle_list_workspace_annotations(
     let ws = ws.require_no_guest()?;
     let library_id = parse_optional_library_id(&query.library_id)?;
     let item_key = parse_optional_item_key(&query.item_key)?;
-    let anns = ws
+    let limit = parse_list_limit(&query.limit)?;
+    let after = parse_optional_cursor(&query.after, WorkspaceAnnotationCursor::parse)?;
+    let page = ws
         .app
         .list_workspace_library_annotations(
             &ws.caller.user_id,
             &ws.workspace_id,
             library_id,
             item_key.as_ref(),
+            limit,
+            after.as_ref(),
         )
         .await?;
-    Ok(json_response(&anns))
+    Ok(json_response(&page))
 }

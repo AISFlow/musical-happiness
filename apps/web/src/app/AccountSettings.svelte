@@ -178,7 +178,7 @@
     hasOwnSpace={workspace.workspaces.some(isOwnSpace)}
     origin={location.origin}
   />
-  <LazyView chunk={zoteroPluginChunk} quiet>
+  <LazyView chunk={zoteroPluginChunk}>
     {#snippet children(ZoteroPluginSection)}
       <ZoteroPluginSection origin={location.origin} basePath={router.basePath} />
     {/snippet}

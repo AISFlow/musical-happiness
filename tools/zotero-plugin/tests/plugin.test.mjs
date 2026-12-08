@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import * as apiMod from "../modules/api.mjs";
 import * as actionsMod from "../modules/actions.mjs";
 import * as credentialsMod from "../modules/credentials.mjs";
+import * as l10nMod from "../modules/l10n.mjs";
 import * as syncMod from "../modules/sync.mjs";
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -298,7 +299,9 @@ describe("fvoci Zotero plugin", () => {
     const summary = await syncMod.syncLibrary(mock.env);
     assert.equal(sentBatches.length, 2);
     assert.equal(sentBatches[0].items.length, 100);
+    assert.equal(sentBatches[0].cursorVersion, undefined, "intermediate batch omits cursorVersion");
     assert.equal(sentBatches[1].items.length, 5);
+    assert.equal(sentBatches[1].cursorVersion, 200, "final batch advances cursorVersion");
     assert.equal(sentBatches[0].items[0].itemKey, "ITEM0000");
     assert.equal(sentBatches[0].items[0].attachmentKey, "ATT00000");
     assert.deepEqual(sentBatches[0].items[0].collections, [{ key: "COLL0077", name: "Reading List" }]);
@@ -437,6 +440,7 @@ describe("fvoci Zotero plugin", () => {
           if (uri.endsWith("credentials.mjs")) return credentialsMod;
           if (uri.endsWith("sync.mjs")) return syncMod;
           if (uri.endsWith("actions.mjs")) return actionsMod;
+          if (uri.endsWith("l10n.mjs")) return l10nMod;
           throw new Error(`unexpected module ${uri}`);
         },
       },
@@ -462,6 +466,7 @@ describe("fvoci Zotero plugin", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, "manifest.json"), "utf8"));
     assert.equal(manifest.manifest_version, 2);
     assert.equal(manifest.applications.zotero.id, "fvoci@fvoci.dev");
+    assert.equal(manifest.applications.zotero.update_url, undefined, "no hardcoded external update_url");
     assert.equal(manifest.applications.zotero.strict_min_version, "10.0");
     assert.equal(manifest.applications.zotero.strict_max_version, "11.*");
 

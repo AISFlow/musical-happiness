@@ -3,6 +3,7 @@ export const LOGIN_REALM = "fvoci Library Sync";
 export const PREF_SERVER_URL = "extensions.fvoci.serverUrl";
 export const PREF_WORKSPACE_ID = "extensions.fvoci.workspaceId";
 export const PREF_SHARED_COLLECTIONS = "extensions.fvoci.sharedCollections";
+export const PREF_LOCAL_WATERMARKS = "extensions.fvoci.localItemWatermarks";
 
 const TOKEN_PREFIX = "fvoci_dav_";
 const isLoopback = (h) => h === "localhost" || h === "127.0.0.1" || h === "[::1]";
@@ -79,9 +80,42 @@ export async function saveConnection(env, { serverUrl, token, workspaceId = "" }
   return { serverUrl: parsed.serverUrl, token: validToken, workspaceId: workspaceId || "" };
 }
 
+export async function updateSelectedWorkspace(env, workspaceId) {
+  const nextWs = String(workspaceId ?? "").trim();
+  env.Zotero.Prefs.set(PREF_WORKSPACE_ID, nextWs, true);
+  const savedUrl = getSavedServerUrl(env);
+  if (!savedUrl) return nextWs;
+  const token = await loadStoredToken(env, savedUrl);
+  if (!token) return nextWs;
+  const parsed = parseServerUrl(savedUrl);
+  await configureZoteroWebDav(env, parsed, token, nextWs || null);
+  return nextWs;
+}
+
+function webDavUrlMatchesServer(currentDavUrl, savedServerUrl) {
+  if (!currentDavUrl) return true;
+  if (!savedServerUrl) return false;
+  try {
+    const parsed = parseServerUrl(savedServerUrl);
+    return currentDavUrl.startsWith(`${parsed.host}${parsed.basePath}/dav/`);
+  } catch {
+    return false;
+  }
+}
+
 export async function clearConnection(env) {
+  const prevServerUrl = getSavedServerUrl(env);
   const logins = await env.Services.logins.searchLoginsAsync({ origin: LOGIN_ORIGIN, httpRealm: LOGIN_REALM });
   for (const entry of logins) await env.Services.logins.removeLoginAsync(entry);
   env.Zotero.Prefs.set(PREF_SERVER_URL, "", true);
   env.Zotero.Prefs.set(PREF_WORKSPACE_ID, "", true);
+  env.Zotero.Prefs.set(PREF_SHARED_COLLECTIONS, "", true);
+  env.Zotero.Prefs.set(PREF_LOCAL_WATERMARKS, "", true);
+  const currentDavUrl = String(env.Zotero.Prefs.get("sync.storage.url") ?? "").trim();
+  if (webDavUrlMatchesServer(currentDavUrl, prevServerUrl)) {
+    env.Zotero.Prefs.set("sync.storage.verified", false);
+    env.Zotero.Prefs.set("sync.storage.enabled", false);
+    env.Zotero.Prefs.set("sync.storage.url", "");
+    await env.Zotero.Sync?.Storage?.WebDAV?.setPassword?.("");
+  }
 }

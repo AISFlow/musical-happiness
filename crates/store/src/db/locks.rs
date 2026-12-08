@@ -320,6 +320,12 @@ pub(crate) enum LockRank {
     DavNode,
     /// WebDAV write lock (`dav_locks`), locked after its `dav_nodes` anchor and before `Blob`.
     DavLock,
+    /// Synced bibliographic item (`library_items`), locked in sorted `item_key` order after
+    /// [`Self::DavTree`] and before [`Self::LibraryAnnotation`].
+    LibraryItem,
+    /// Synced PDF annotation (`library_annotations`), locked in sorted `annotation_key` order
+    /// after [`Self::LibraryItem`].
+    LibraryAnnotation,
     /// Content-addressed blob (`blobs`), held under `FOR UPDATE` on `(org_id, sha256)` or `blob_id`.
     Blob,
     /// Organization storage counter and reservations (`org_storage`, `storage_reservations`).

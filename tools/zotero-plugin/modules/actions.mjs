@@ -1,4 +1,5 @@
 import { PREF_SHARED_COLLECTIONS, PREF_WORKSPACE_ID, getSavedWorkspaceId } from "./credentials.mjs";
+import { formatMessage, formatMessageSync } from "./l10n.mjs";
 import { buildClientFromStored, reportSyncErrorOnce, resolveLibraryId, syncLibrary } from "./sync.mjs";
 
 const MAX_VISIBILITY_BATCH = 500;
@@ -18,10 +19,12 @@ async function chooseWorkspaceId(env, client, win) {
   if (saved) return saved;
   const resp = await client.listWorkspaces();
   const list = Array.isArray(resp?.workspaces) ? resp.workspaces : [];
-  if (!list.length) throw new Error("No accessible fvoci workspace was found for this token");
+  if (!list.length) throw new Error(await formatMessage(env, "fvoci-error-no-workspace", null, win));
   if (list.length === 1) return list[0].id;
   const sel = { value: 0 };
-  if (!env.Services.prompt.select(win, "fvoci", "Select target workspace", list.map((w) => w.title || "Personal Space"), sel)) return null;
+  const promptText = await formatMessage(env, "fvoci-prompt-select-workspace", null, win);
+  const personalLabel = await formatMessage(env, "fvoci-prompt-personal-space", null, win);
+  if (!env.Services.prompt.select(win, "fvoci", promptText, list.map((w) => w.title || personalLabel), sel)) return null;
   const picked = list[sel.value];
   if (picked) env.Zotero.Prefs.set(PREF_WORKSPACE_ID, picked.id, true);
   return picked?.id ?? null;
@@ -63,7 +66,7 @@ export async function toggleCollectionSharing(env, collectionTreeRows, { apiClie
     env.Zotero.Prefs.set(PREF_SHARED_COLLECTIONS, JSON.stringify([...shared].sort()), true);
     return { workspaceId, visibility, itemKeys, updated };
   } catch (error) {
-    reportSyncErrorOnce(env, error, "fvoci Sharing Error");
+    reportSyncErrorOnce(env, error, formatMessageSync(env, "fvoci-error-sharing-title"));
     throw error;
   }
 }
@@ -74,20 +77,26 @@ export async function citeTargetOnCard(env, target, { apiClient, win = null } = 
     const client = apiClient ?? await buildClientFromStored(env);
     const workspaceId = await chooseWorkspaceId(env, client, win);
     if (!workspaceId) return null;
+    const citeTitle = await formatMessage(env, "fvoci-prompt-cite-title", null, win);
+    const searchLabel = await formatMessage(env, "fvoci-prompt-search-cards", null, win);
     const qBox = { value: target.defaultQuery ?? "" };
-    if (!env.Services.prompt.prompt(win, "Cite in fvoci card", "Search fvoci cards:", qBox, null, {}) || !qBox.value.trim()) return null;
+    if (!env.Services.prompt.prompt(win, citeTitle, searchLabel, qBox, null, {}) || !qBox.value.trim()) return null;
     const resp = await client.searchCards(workspaceId, qBox.value.trim(), 20);
     const cards = Array.isArray(resp?.cards) ? resp.cards : [];
-    if (!cards.length) { env.Services.prompt.alert(win, "fvoci", "No matching cards were found."); return null; }
+    if (!cards.length) {
+      env.Services.prompt.alert(win, "fvoci", await formatMessage(env, "fvoci-prompt-no-cards", null, win));
+      return null;
+    }
     const idx = { value: 0 };
-    if (!env.Services.prompt.select(win, "Cite in fvoci card", "Choose a card:", cards.map((c) => `${c.title} (${c.boardTitle})`), idx)) return null;
+    const chooseLabel = await formatMessage(env, "fvoci-prompt-choose-card", null, win);
+    if (!env.Services.prompt.select(win, citeTitle, chooseLabel, cards.map((c) => `${c.title} (${c.boardTitle})`), idx)) return null;
     const card = cards[idx.value];
     const payload = { libraryId, itemKey: target.itemKey };
     if (Number.isInteger(target.page) && target.page >= 1) payload.page = target.page;
     if (target.quote) payload.quote = String(target.quote).slice(0, MAX_QUOTE_CHARS);
     return { workspaceId, cardId: card.id, cited: await client.citeOnCard(workspaceId, card.id, payload) };
   } catch (error) {
-    reportSyncErrorOnce(env, error, "fvoci Citation Error");
+    reportSyncErrorOnce(env, error, formatMessageSync(env, "fvoci-error-citation-title"));
     throw error;
   }
 }
@@ -127,12 +136,12 @@ export function registerReaderAnnotationMenu({ id, env }) {
     const annID = event?.params?.ids?.[0];
     if (!annID) return;
     event.append({
-      label: "Cite annotation in fvoci card…",
+      label: formatMessageSync(env, "fvoci-menu-cite-annotation"),
       onCommand() {
         const ann = env.Zotero.Items.get(annID);
         const att = ann?.parentID ? env.Zotero.Items.get(ann.parentID) : null;
         const parent = att?.parentID ? env.Zotero.Items.get(att.parentID) : null;
-        if (!ann || !parent) return;
+        if (!ann || !att || att.deleted || !parent || parent.deleted) return;
         void citeTargetOnCard(env, {
           libraryID: parent.libraryID, itemKey: parent.key,
           page: parseAnnotationPage(ann),

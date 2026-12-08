@@ -1,14 +1,17 @@
-//! Integration tests for Zotero annotation visibility inheritance, minimal card picker
-//! filtering (`<= 25`), and `/downloads/zotero/{fvoci.xpi,updates.json}` integrity.
+//! Integration tests for Zotero annotation visibility inheritance, pagination, Diary 5-layer
+//! isolation in card picker search, deadlock-free concurrent batches, and `/downloads/zotero`
+//! integrity.
 
 use std::io::{Cursor, Read as _};
 
+use fvoci_model::dav::DavTokenScope;
 use fvoci_model::dav::library_item::{
     LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
 };
-use fvoci_model::library_sync::{LibraryAnnotation, LibrarySyncCardsResponse};
+use fvoci_model::library_sync::{LibraryAnnotationsPage, LibrarySyncCardsResponse};
 use fvoci_model::{
-    Block, BlockType, ContainerVisibility, Sha256Digest, Workspace, WorkspaceRole, new_id,
+    Block, BlockType, ContainerKind, ContainerKinds, ContainerVisibility, PublicContainers,
+    Sha256Digest, Workspace, WorkspaceRole, new_id,
 };
 use fvoci_store::Tenant;
 use reqwest::{Method, StatusCode};
@@ -53,7 +56,7 @@ async fn set_item_visibility(
 }
 
 #[tokio::test]
-async fn annotations_follow_parent_item_visibility_and_survive_resync() {
+async fn annotations_follow_parent_item_visibility_and_paginate() {
     let ts = Setup::native().start().await.init_basic().await;
     let alice = ts.client.me().await;
     let bob = ts.client2.me().await;
@@ -81,18 +84,22 @@ async fn annotations_follow_parent_item_visibility_and_survive_resync() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    let alice_anns: Vec<LibraryAnnotation> = ts
+    let alice_anns: LibraryAnnotationsPage = ts
         .client
         .get(&format!("/w/{TEST_WORKSPACE_ID}/library/annotations"))
         .await
         .ok_json();
-    assert_eq!(alice_anns.len(), 1);
-    let bob_before: Vec<LibraryAnnotation> = ts
+    assert_eq!(alice_anns.annotations.len(), 1);
+    assert_eq!(alice_anns.next_cursor, None);
+    let bob_before: LibraryAnnotationsPage = ts
         .client2
         .get(&format!("/w/{TEST_WORKSPACE_ID}/library/annotations"))
         .await
         .ok_json();
-    assert!(bob_before.is_empty(), "owner-private annotation hidden");
+    assert!(
+        bob_before.annotations.is_empty(),
+        "owner-private annotation hidden"
+    );
 
     set_item_visibility(
         &ts,
@@ -102,29 +109,18 @@ async fn annotations_follow_parent_item_visibility_and_survive_resync() {
     )
     .await;
 
-    let bob_shared: Vec<LibraryAnnotation> = ts
+    let bob_shared: LibraryAnnotationsPage = ts
         .client2
         .get(&format!("/w/{TEST_WORKSPACE_ID}/library/annotations"))
         .await
         .ok_json();
-    assert_eq!(bob_shared.len(), 1);
-    assert_eq!(bob_shared[0].annotation_key.as_str(), "ANNT2345");
+    assert_eq!(bob_shared.annotations.len(), 1);
+    assert_eq!(
+        bob_shared.annotations[0].annotation_key.as_str(),
+        "ANNT2345"
+    );
 
-    let (status, _) = sync_req(
-        &ts.base_url,
-        Method::POST,
-        "/library/sync",
-        &tok.token,
-        Some(&sample_batch(20, "Published Title")),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let bob_after_resync: Vec<LibraryAnnotation> = ts
-        .client2
-        .get(&format!("/w/{TEST_WORKSPACE_ID}/library/annotations"))
-        .await
-        .ok_json();
-    assert_eq!(bob_after_resync.len(), 1, "visibility preserved on resync");
+    assert_workspace_annotation_pagination(&ts, &tok.token).await;
 
     let org_app = ts.app.scoped(Tenant::org(&org_id).expect("org"));
     let other_ws = Workspace {
@@ -142,24 +138,30 @@ async fn annotations_follow_parent_item_visibility_and_survive_resync() {
         .add_workspace_member(&other_ws.id, &bob.id, WorkspaceRole::Member)
         .await
         .expect("add bob");
-    let bob_other_ws: Vec<LibraryAnnotation> = ts
+    let bob_other_ws: LibraryAnnotationsPage = ts
         .client2
         .get(&format!("/w/{}/library/annotations", other_ws.id))
         .await
         .ok_json();
-    assert!(bob_other_ws.is_empty(), "scoped to shared workspace only");
+    assert!(
+        bob_other_ws.annotations.is_empty(),
+        "scoped to shared workspace only"
+    );
 
     set_item_visibility(&ts, &org_id, &alice.id, LibraryVisibility::Owner).await;
-    let bob_unshared: Vec<LibraryAnnotation> = ts
+    let bob_unshared: LibraryAnnotationsPage = ts
         .client2
         .get(&format!("/w/{TEST_WORKSPACE_ID}/library/annotations"))
         .await
         .ok_json();
-    assert!(bob_unshared.is_empty(), "hidden again after unshare");
+    assert!(
+        bob_unshared.annotations.is_empty(),
+        "hidden again after unshare"
+    );
 }
 
 #[tokio::test]
-async fn card_picker_respects_board_visibility_limit_and_pinning() {
+async fn card_picker_respects_board_visibility_limit_and_diary_isolation() {
     let ts = Setup::native().start().await.init_basic().await;
     let open_board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
@@ -244,6 +246,208 @@ async fn card_picker_respects_board_visibility_limit_and_pinning() {
     )
     .await;
     assert_eq!(over_status, StatusCode::BAD_REQUEST, "limit > 25 refused");
+    assert_personal_diary_excluded_from_card_picker(&ts).await;
+}
+
+async fn assert_workspace_annotation_pagination(ts: &TestServer, token: &str) {
+    let second_ann = json!({
+        "libraryId": "users/1",
+        "cursorVersion": 20,
+        "items": [{"itemKey": "ITEM2345", "itemVersion": 20, "title": "Published Title"}],
+        "annotations": [{
+            "itemKey": "ITEM2345",
+            "annotationKey": "ANNT9999",
+            "annotationType": "note",
+            "comment": "Second note",
+            "position": {"pageIndex": 1},
+            "itemVersion": 20
+        }]
+    });
+    let (status, _) = sync_req(
+        &ts.base_url,
+        Method::POST,
+        "/library/sync",
+        token,
+        Some(&second_ann),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "sync second annotation");
+
+    let page1: LibraryAnnotationsPage = ts
+        .client2
+        .get(&format!(
+            "/w/{TEST_WORKSPACE_ID}/library/annotations?limit=1"
+        ))
+        .await
+        .ok_json();
+    assert_eq!(page1.annotations.len(), 1, "workspace page 1 length");
+    assert_eq!(
+        page1.annotations[0].annotation_key.as_str(),
+        "ANNT2345",
+        "workspace page 1 key"
+    );
+    let cur = page1.next_cursor.expect("nextCursor on workspace page 1");
+    let page2: LibraryAnnotationsPage = ts
+        .client2
+        .get(&format!(
+            "/w/{TEST_WORKSPACE_ID}/library/annotations?limit=1&after={cur}"
+        ))
+        .await
+        .ok_json();
+    assert_eq!(page2.annotations.len(), 1, "workspace page 2 length");
+    assert_eq!(
+        page2.annotations[0].annotation_key.as_str(),
+        "ANNT9999",
+        "workspace page 2 key"
+    );
+    assert_eq!(page2.next_cursor, None, "workspace page 2 is last");
+
+    ts.client2
+        .get(&format!(
+            "/w/{TEST_WORKSPACE_ID}/library/annotations?after=invalid"
+        ))
+        .await
+        .check_bad_request();
+}
+
+async fn assert_personal_diary_excluded_from_card_picker(ts: &TestServer) {
+    let alice = ts.client.me().await;
+    let personal_tok = issue_dav_token(
+        &ts.client,
+        json!({"name": "Alice Personal Zotero", "scopes": ["library_sync"]}),
+    )
+    .await;
+    let verified = ts
+        .app
+        .verify_dav_token(&personal_tok.token, DavTokenScope::LibrarySync, None)
+        .await
+        .expect("verify personal token");
+    let personal_ws = verified
+        .app
+        .store()
+        .list_library_sync_workspaces(&alice.id, None)
+        .await
+        .expect("personal ws")
+        .into_iter()
+        .next()
+        .expect("alice has personal workspace")
+        .id;
+    let diary_resp = ts
+        .client
+        .post(
+            &format!("/w/{personal_ws}/diaries"),
+            &json!({"title": "Private Journal"}),
+        )
+        .await;
+    diary_resp.check_created();
+    let diary_id = diary_resp.value()["id"]
+        .as_str()
+        .expect("diary id")
+        .to_owned();
+    let diary_path = format!("/w/{personal_ws}/diaries/{diary_id}");
+    let made =
+        crate::diaries::written(&ts.client, &diary_path, &json!({"date": "2024-02-29"})).await;
+    let entry_path = format!(
+        "{diary_path}/entries/{}",
+        crate::diaries::text_of(&made, "id")
+    );
+    crate::diaries::write_body(&ts.client, &entry_path, &made, "SecretDiaryToken").await;
+    assert!(
+        ts.app
+            .finish_background(std::time::Duration::from_secs(5))
+            .await,
+        "diary background indexing finishes"
+    );
+
+    let capped = verified
+        .app
+        .in_workspace(&personal_ws)
+        .capped_to(ContainerKinds::BOARDS);
+    let readable = capped
+        .containers_for_user_and_workspace(&alice.id, &personal_ws, PublicContainers::OpenToRead)
+        .await
+        .expect("readable containers");
+    assert!(
+        readable.iter().all(|c| c.kind != ContainerKind::Diary),
+        "Diary container must never enter card-picker readable set"
+    );
+
+    let (st, body) = sync_req(
+        &ts.base_url,
+        Method::GET,
+        &format!("/w/{personal_ws}/library/sync/cards?q=SecretDiaryToken"),
+        &personal_tok.token,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "personal card search succeeds");
+    let diary_hits: LibrarySyncCardsResponse = serde_json::from_slice(&body).expect("hits");
+    assert!(diary_hits.cards.is_empty(), "diary entries never returned");
+}
+
+#[tokio::test]
+async fn concurrent_opposite_order_batches_never_deadlock() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let tok = issue_dav_token(
+        &ts.client,
+        json!({"name": "Zotero Deadlock", "scopes": ["library_sync"]}),
+    )
+    .await;
+
+    for round in 1..=10_i64 {
+        let forward = json!({
+            "libraryId": "users/1",
+            "items": [
+                {"itemKey": "DEAD0001", "itemVersion": round, "title": "F1"},
+                {"itemKey": "DEAD0002", "itemVersion": round, "title": "F2"},
+                {"itemKey": "DEAD0003", "itemVersion": round, "title": "F3"}
+            ],
+            "annotations": [
+                {"itemKey": "DEAD0001", "annotationKey": "DANN0001", "annotationType": "highlight", "position": {"pageIndex": 0}, "itemVersion": round},
+                {"itemKey": "DEAD0002", "annotationKey": "DANN0002", "annotationType": "highlight", "position": {"pageIndex": 0}, "itemVersion": round}
+            ]
+        });
+        let reverse = json!({
+            "libraryId": "users/1",
+            "items": [
+                {"itemKey": "DEAD0003", "itemVersion": round, "title": "R3"},
+                {"itemKey": "DEAD0002", "itemVersion": round, "title": "R2"},
+                {"itemKey": "DEAD0001", "itemVersion": round, "title": "R1"}
+            ],
+            "annotations": [
+                {"itemKey": "DEAD0002", "annotationKey": "DANN0002", "annotationType": "highlight", "position": {"pageIndex": 0}, "itemVersion": round},
+                {"itemKey": "DEAD0001", "annotationKey": "DANN0001", "annotationType": "highlight", "position": {"pageIndex": 0}, "itemVersion": round}
+            ]
+        });
+        let ((st1, b1), (st2, b2)) = tokio::join!(
+            sync_req(
+                &ts.base_url,
+                Method::POST,
+                "/library/sync",
+                &tok.token,
+                Some(&forward)
+            ),
+            sync_req(
+                &ts.base_url,
+                Method::POST,
+                "/library/sync",
+                &tok.token,
+                Some(&reverse)
+            )
+        );
+        assert_eq!(
+            st1,
+            StatusCode::OK,
+            "round {round} forward: {}",
+            String::from_utf8_lossy(&b1)
+        );
+        assert_eq!(
+            st2,
+            StatusCode::OK,
+            "round {round} reverse: {}",
+            String::from_utf8_lossy(&b2)
+        );
+    }
 }
 
 #[tokio::test]
@@ -300,6 +504,13 @@ async fn downloads_serve_xpi_and_matching_updates_json() {
     let addon_id = manifest["applications"]["zotero"]["id"]
         .as_str()
         .expect("addon id");
+    // P2-6: non-HTTPS test server omits update_url (never hardcodes fvoci.dev).
+    assert!(
+        manifest["applications"]["zotero"]
+            .get("update_url")
+            .is_none(),
+        "HTTP test server omits update_url: {manifest}"
+    );
 
     let updates_resp = http
         .get(format!("{}/downloads/zotero/updates.json", ts.base_url))

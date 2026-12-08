@@ -66,7 +66,15 @@ export function createApiClient({ serverUrl, token, fetchImpl = fetch, sleepImpl
       }
       if (resp.ok) {
         if (resp.status === 204) return null;
-        const data = await resp.json();
+        let data;
+        try {
+          data = await resp.json();
+        } catch (err) {
+          throw new FvociApiError(
+            `Invalid JSON response from ${path}: ${err instanceof Error ? err.message : String(err)}`,
+            { status: resp.status },
+          );
+        }
         if (data === null || typeof data !== "object") {
           throw new FvociApiError(`Unexpected payload from ${path}`, { status: resp.status });
         }

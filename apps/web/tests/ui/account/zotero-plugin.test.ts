@@ -32,6 +32,10 @@ describe('ZoteroPluginSection', () => {
       'https://fvoci.example/downloads/zotero/updates.json',
     );
     expect(screen.getByTestId('zotero-plugin-meta').textContent).toContain('10.0–11.*');
+    expect(screen.getByTestId('zotero-plugin').textContent).toContain('Connect & Configure WebDAV');
+    expect(screen.getByTestId('zotero-plugin').textContent).toContain('Sync Now');
+    const summary = screen.getByTestId('zotero-plugin').querySelector('details summary');
+    expect(summary?.className).toContain('select-none');
 
     download.addEventListener('click', (event) => {
       event.preventDefault();
@@ -59,5 +63,7 @@ describe('ZoteroPluginSection', () => {
       'https://campus.example/fvoci/downloads/zotero/updates.json',
     );
     expect(screen.getByRole('heading', { name: 'Zotero 플러그인' })).toBeTruthy();
+    expect(screen.getByTestId('zotero-plugin').textContent).toContain('연결 및 WebDAV 설정');
+    expect(screen.getByTestId('zotero-plugin').textContent).toContain('지금 동기화');
   });
 });

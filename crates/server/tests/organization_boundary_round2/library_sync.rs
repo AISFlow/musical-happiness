@@ -2,8 +2,11 @@
 //! library sync endpoints (`/api/v1/library/sync/**` and `/api/v1/w/{ws}/library/**`).
 
 use fvoci_model::dav::IssuedDavToken;
+use fvoci_model::dav::library_item::{
+    LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
+};
 use fvoci_model::library_sync::{
-    LibraryAnnotation, LibrarySyncWorkspacesResponse, SyncedLibraryItem,
+    LibraryAnnotationsPage, LibrarySyncWorkspacesResponse, SyncedLibraryItemsPage,
 };
 use fvoci_model::{OrgRole, Workspace, WorkspaceRole, new_id};
 use fvoci_store::Tenant;
@@ -57,8 +60,8 @@ async fn assert_cross_org_isolated(base_url: &str, outsider: &Client, outsider_t
     )
     .await;
     assert_eq!(st, StatusCode::OK, "Org B items call succeeds");
-    let b_items: Vec<SyncedLibraryItem> = serde_json::from_slice(&body).expect("items");
-    assert!(b_items.is_empty(), "Org A items invisible to Org B");
+    let b_items: SyncedLibraryItemsPage = serde_json::from_slice(&body).expect("items page");
+    assert!(b_items.items.is_empty(), "Org A items invisible to Org B");
 
     let (st, body) = send_sync(
         base_url,
@@ -70,8 +73,11 @@ async fn assert_cross_org_isolated(base_url: &str, outsider: &Client, outsider_t
     )
     .await;
     assert_eq!(st, StatusCode::OK, "Org B annotations call succeeds");
-    let b_anns: Vec<LibraryAnnotation> = serde_json::from_slice(&body).expect("anns");
-    assert!(b_anns.is_empty(), "Org A annotations invisible to Org B");
+    let b_anns: LibraryAnnotationsPage = serde_json::from_slice(&body).expect("anns page");
+    assert!(
+        b_anns.annotations.is_empty(),
+        "Org A annotations invisible to Org B"
+    );
 
     let (st, body) = send_sync(
         base_url,
@@ -293,10 +299,10 @@ async fn library_sync_enforces_org_wall_guest_refusal_pinning_and_no_cookie_auth
         &batch,
     )
     .await;
-    assert_workspace_pinning_refused(&ts, &first_org, &alice.id).await;
+    assert_workspace_pinning_refused(&ts, &first_org, &alice.id, &alice_tok.token).await;
 }
 
-async fn assert_workspace_pinning_refused(ts: &TestServer, first_org: &str, alice_id: &str) {
+async fn seed_ws_a2_and_item(ts: &TestServer, first_org: &str, alice_id: &str) -> String {
     let a_app = ts.app.scoped(Tenant::org(first_org).expect("org A"));
     let ws_a2 = Workspace {
         id: new_id(),
@@ -313,16 +319,102 @@ async fn assert_workspace_pinning_refused(ts: &TestServer, first_org: &str, alic
         .add_workspace_member(&ws_a2.id, alice_id, WorkspaceRole::Admin)
         .await
         .expect("alice in ws a2");
+    a_app
+        .store()
+        .upsert_library_item(&UpsertLibraryItem {
+            owner_id: alice_id.to_owned(),
+            library_id: ZoteroLibraryId::User(1),
+            item_key: ZoteroItemKey::parse("WSTW2345").expect("key"),
+            visibility: LibraryVisibility::Workspace(ws_a2.id.clone()),
+            title: Some("WS2 Private Paper".to_owned()),
+            authors: None,
+            year: None,
+            doi: None,
+            venue: None,
+            citekey: None,
+            dav_node_id: None,
+        })
+        .await
+        .expect("seed ws_a2 item");
+    ws_a2.id
+}
+
+async fn assert_pinned_token_blocked_on_owner_sync(base_url: &str, pinned_token: &str) {
+    for path in [
+        "/library/sync/cursor?libraryId=users/1",
+        "/library/sync/items?libraryId=users/1",
+        "/library/sync/annotations?libraryId=users/1",
+    ] {
+        let (st, _) = send_sync(base_url, Method::GET, path, Some(pinned_token), None, None).await;
+        assert_eq!(
+            st,
+            StatusCode::FORBIDDEN,
+            "pinned token refused on GET {path}"
+        );
+    }
+    let attack_batch = json!({
+        "libraryId": "users/1",
+        "deletedItemKeys": ["ORGA2345", "WSTW2345"],
+        "deletedAnnotationKeys": ["ORGA6789"],
+        "items": [{"itemKey": "PRBE2345", "itemVersion": 1, "attachmentKey": "OWND2345", "title": "Probe"}]
+    });
+    let (st, _) = send_sync(
+        base_url,
+        Method::POST,
+        "/library/sync",
+        Some(pinned_token),
+        None,
+        Some(&attack_batch),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::FORBIDDEN,
+        "pinned token refused on POST /library/sync"
+    );
+}
+
+async fn assert_workspace_pinning_refused(
+    ts: &TestServer,
+    first_org: &str,
+    alice_id: &str,
+    alice_unpinned_token: &str,
+) {
+    let ws_a2_id = seed_ws_a2_and_item(ts, first_org, alice_id).await;
     let pinned_tok = issue_sync_token(
         &ts.client,
         json!({
-            "name": "Pinned WS2",
+            "name": "Pinned WS1",
             "orgId": first_org,
-            "workspaceId": ws_a2.id,
-            "scopes": ["library_sync"]
+            "workspaceId": TEST_WORKSPACE_ID,
+            "scopes": ["dav", "library_sync"]
         }),
     )
     .await;
+
+    assert_pinned_token_blocked_on_owner_sync(&ts.base_url, &pinned_tok.token).await;
+
+    let (st, body) = send_sync(
+        &ts.base_url,
+        Method::GET,
+        "/library/sync/workspaces",
+        Some(&pinned_tok.token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::OK,
+        "pinned token lists its pinned workspace"
+    );
+    let listed: LibrarySyncWorkspacesResponse = serde_json::from_slice(&body).expect("ws list");
+    assert_eq!(listed.workspaces.len(), 1, "only pinned workspace listed");
+    assert_eq!(
+        listed.workspaces[0].id, TEST_WORKSPACE_ID,
+        "listed workspace matches pin"
+    );
+
     let (st, _) = send_sync(
         &ts.base_url,
         Method::GET,
@@ -334,7 +426,46 @@ async fn assert_workspace_pinning_refused(ts: &TestServer, first_org: &str, alic
     .await;
     assert_eq!(
         st,
+        StatusCode::OK,
+        "pinned token allowed on pinned ws cards"
+    );
+
+    let (st, _) = send_sync(
+        &ts.base_url,
+        Method::GET,
+        &format!("/w/{ws_a2_id}/library/sync/cards?q=test"),
+        Some(&pinned_tok.token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        st,
         StatusCode::FORBIDDEN,
-        "pinned token refused on other ws"
+        "pinned token refused on other ws cards"
+    );
+
+    let (st, body) = send_sync(
+        &ts.base_url,
+        Method::GET,
+        "/library/sync/items?libraryId=users/1",
+        Some(alice_unpinned_token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "unpinned token reads intact items");
+    let page: SyncedLibraryItemsPage = serde_json::from_slice(&body).expect("items page");
+    assert!(
+        page.items.iter().any(|i| i.item_key.as_str() == "ORGA2345"),
+        "owner-private item remains intact"
+    );
+    assert!(
+        page.items.iter().any(|i| i.item_key.as_str() == "WSTW2345"),
+        "other-workspace item remains intact"
+    );
+    assert!(
+        !page.items.iter().any(|i| i.item_key.as_str() == "PRBE2345"),
+        "blocked probe item was never written"
     );
 }

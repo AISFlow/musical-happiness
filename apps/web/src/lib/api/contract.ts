@@ -612,9 +612,10 @@ export interface paths {
         put?: never;
         /**
          * Sync a bounded batch of Zotero bibliographic metadata and PDF annotations
-         * @description Upserts up to 100 bibliographic items and up to 500 PDF highlights/annotations
-         *     idempotently, advances the server cursor monotonically, and resolves matching `<KEY>.zip`
-         *     WebDAV nodes when already uploaded.
+         * @description Atomically applies deletes, up to 100 bibliographic items, and up to 500 PDF highlights in
+         *     one transaction, advances the server cursor only when `cursorVersion` is supplied, and
+         *     resolves matching `<KEY>.zip` WebDAV nodes when already uploaded. Refuses workspace-pinned
+         *     device tokens (403).
          */
         post: operations["syncLibraryBatch"];
         delete?: never;
@@ -632,9 +633,10 @@ export interface paths {
         };
         /**
          * List the caller's synced PDF annotations
-         * @description Returns owner-private PDF highlights and annotations owned by the device token holder in
-         *     `libraryId`, optionally filtered to one parent `itemKey`. Ordered by `itemKey`,
-         *     `sortIndex` (nulls last), then `annotationKey`.
+         * @description Returns a bounded page of owner-private PDF highlights and annotations owned by the device
+         *     token holder in `libraryId`, optionally filtered to one parent `itemKey`, ordered by
+         *     `itemKey`, `sortIndex` (nulls last), then `annotationKey`. Refuses workspace-pinned device
+         *     tokens (403).
          */
         get: operations["listMyLibraryAnnotations"];
         put?: never;
@@ -655,7 +657,8 @@ export interface paths {
         /**
          * Get incremental Zotero library sync cursor
          * @description Returns the monotonic Zotero version cursor stored for `libraryId`. Authenticated solely
-         *     with a revocable WebDAV device token carrying the `library_sync` scope.
+         *     with an unpinned revocable WebDAV device token carrying the `library_sync` scope (403 for
+         *     workspace-pinned tokens).
          */
         get: operations["getLibrarySyncCursor"];
         put?: never;
@@ -675,9 +678,9 @@ export interface paths {
         };
         /**
          * List the caller's synced Zotero bibliographic items
-         * @description Returns bibliographic items and companion sync metadata (attachment keys, collections,
-         *     tags, item versions) owned by the token holder in `libraryId`. Ordered by `updatedAt`
-         *     descending, then `itemKey`.
+         * @description Returns a bounded page of bibliographic items and companion sync metadata (attachment
+         *     keys, collections, tags, item versions) owned by the token holder in `libraryId`, ordered
+         *     by `updatedAt` descending, then `itemKey`. Refuses workspace-pinned device tokens (403).
          */
         get: operations["listSyncedLibraryItems"];
         put?: never;
@@ -8150,8 +8153,8 @@ export interface paths {
          * List PDF annotations visible in a workspace
          * @description Annotations are owner-private by default and follow their parent library item's
          *     visibility: members see their own private items' annotations and items explicitly shared
-         *     with `workspaceId`; workspace guests are refused. Ordered by `itemKey`, `sortIndex`
-         *     (nulls last), then `annotationKey`.
+         *     with `workspaceId`; workspace guests are refused. Returns a bounded page ordered by
+         *     `itemKey`, `sortIndex` (nulls last), `annotationKey`, `libraryId`, and `ownerId`.
          */
         get: operations["listWorkspaceLibraryAnnotations"];
         put?: never;
@@ -8172,8 +8175,8 @@ export interface paths {
         /**
          * Search readable workspace cards for the Zotero citation picker
          * @description Authenticated exclusively by a `library_sync` device token. Enforces token workspace
-         *     pinning, non-guest workspace membership, and per-board card read permissions, returning at
-         *     most 25 minimal `{ id, title, boardId, boardTitle }` entries.
+         *     pinning, non-guest workspace membership, board-only container capping, and per-board card
+         *     read permissions, returning at most 25 minimal `{ id, title, boardId, boardTitle }` entries.
          */
         get: operations["searchLibrarySyncCards"];
         put?: never;
@@ -14445,6 +14448,13 @@ export interface components {
              */
             updatedAt: number;
         };
+        /** @description A page of PDF annotations ordered by `itemKey`, `sortIndex` (nulls last), then `annotationKey`. */
+        LibraryAnnotationsPage: {
+            /** @description Annotations on this page. */
+            annotations: components["schemas"]["LibraryAnnotation"][];
+            /** @description Cursor to pass as `after` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
         /** @description A typed bibliographic author entry stored inside `library_items.authors`. */
         LibraryAuthor: {
             /** @description Family / last name (or single-field name when `given` is absent). */
@@ -18356,7 +18366,7 @@ export interface components {
             /** @description Venue. */
             venue?: string | null;
             /** @description Visibility (`"owner"` or `"workspace"`). */
-            visibility: string;
+            visibility: components["schemas"]["SyncedLibraryVisibility"];
             /** @description Shared workspace UUID when `visibility == "workspace"`. */
             workspaceId?: string | null;
             /**
@@ -18365,6 +18375,18 @@ export interface components {
              */
             year?: number | null;
         };
+        /** @description A page of synced bibliographic items ordered by `updatedAt` descending, then `itemKey`. */
+        SyncedLibraryItemsPage: {
+            /** @description Items on this page. */
+            items: components["schemas"]["SyncedLibraryItem"][];
+            /** @description Cursor to pass as `after` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
+        /**
+         * @description Wire visibility tag on a `crate::library_sync::SyncedLibraryItem`.
+         * @enum {string}
+         */
+        SyncedLibraryVisibility: "owner" | "workspace";
         /**
          * @description The next card a completion made, to take back: it goes to the trash and the card it
          *     follows repeats again as `recurrence` says.
@@ -21649,6 +21671,10 @@ export interface operations {
                 libraryId: string;
                 /** @description Optional 8-character uppercase Zotero parent item key filter (`^[A-Z0-9]{8}$`). */
                 itemKey?: string;
+                /** @description Maximum number of records per page, from 1 to 200; 100 if left out. */
+                limit?: number;
+                /** @description Opaque pagination cursor from `nextCursor` of the previous page. Anything else is 400. */
+                after?: string;
             };
             header?: never;
             path?: never;
@@ -21656,13 +21682,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Owner PDF annotations. */
+            /** @description A page of owner PDF annotations. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LibraryAnnotation"][];
+                    "application/json": components["schemas"]["LibraryAnnotationsPage"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -21713,6 +21739,10 @@ export interface operations {
             query: {
                 /** @description Zotero library identifier (`users/<id>` or `groups/<id>`). */
                 libraryId: string;
+                /** @description Maximum number of records per page, from 1 to 200; 100 if left out. */
+                limit?: number;
+                /** @description Opaque pagination cursor from `nextCursor` of the previous page. Anything else is 400. */
+                after?: string;
             };
             header?: never;
             path?: never;
@@ -21720,13 +21750,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Synced library items. */
+            /** @description A page of synced library items. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SyncedLibraryItem"][];
+                    "application/json": components["schemas"]["SyncedLibraryItemsPage"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -34012,23 +34042,27 @@ export interface operations {
                 libraryId?: string;
                 /** @description Optional 8-character uppercase Zotero parent item key filter (`^[A-Z0-9]{8}$`). */
                 itemKey?: string;
+                /** @description Maximum number of records per page, from 1 to 200; 100 if left out. */
+                limit?: number;
+                /** @description Opaque pagination cursor from `nextCursor` of the previous page. Anything else is 400. */
+                after?: string;
             };
             header?: never;
             path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
                 workspaceId: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Visible PDF annotations. */
+            /** @description A page of visible PDF annotations. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LibraryAnnotation"][];
+                    "application/json": components["schemas"]["LibraryAnnotationsPage"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -34047,12 +34081,12 @@ export interface operations {
             query?: {
                 /** @description The words to find, or `#12` (`#00012` normalized to `12`) to match cards by their number across readable boards, at most 200 characters. Without it nothing is found. */
                 q?: string;
-                /** @description How many hits to answer with at most, from 1 to 50; 20 if left out. */
+                /** @description Maximum number of matching cards returned, from 1 to 25; 20 if left out. */
                 limit?: number;
             };
             header?: never;
             path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                /** @description The identifier of the workspace. Authenticated with a `library_sync` device token: 403 if the token is pinned to a different workspace, and 404 unless the token owner works in the workspace as a non-guest member. */
                 workspaceId: string;
             };
             cookie?: never;

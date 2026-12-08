@@ -4439,7 +4439,7 @@
   "zotero_plugin_steps_heading": "연결 순서",
   "zotero_plugin_step_install": "위에서 fvoci.xpi를 내려받아 Zotero(도구 → 플러그인 → 톱니바퀴 → 파일에서 플러그인 설치)에 설치하세요.",
   "zotero_plugin_step_token": "위 WebDAV 기기 토큰에서 WebDAV와 라이브러리 동기화를 모두 켜고 새 토큰을 발급하세요.",
-  "zotero_plugin_step_connect": "Zotero 설정 → fvoci에서 서버 주소와 토큰을 붙여넣고 저장 및 동기화를 누르세요.",
+  "zotero_plugin_step_connect": "Zotero 설정 → fvoci에서 서버 주소와 토큰을 붙여넣고 연결 및 WebDAV 설정을 누른 뒤 지금 동기화를 누르세요.",
   "zotero_plugin_details_summary": "자동 업데이트 및 보안 안내",
   "zotero_plugin_updates_url_label": "업데이트 매니페스트",
   "zotero_plugin_copy_updates_url": "업데이트 주소 복사",

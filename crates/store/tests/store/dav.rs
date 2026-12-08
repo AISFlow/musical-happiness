@@ -156,10 +156,11 @@ async fn seed_library_for_tenancy(
         .advance_library_sync_cursor(user_id, ZoteroLibraryId::User(1), v1)
         .await
         .expect("cursor stored");
-    let collections = [LibraryCollection {
-        key: ZoteroItemKey::parse("COLL2345").expect("col key"),
-        name: "Reading".to_owned(),
-    }];
+    let collections = [LibraryCollection::try_new(
+        ZoteroItemKey::parse("COLL2345").expect("col key"),
+        "Reading",
+    )
+    .expect("collection")];
     let tags = [LibraryTag::parse("ml").expect("tag")];
     store
         .upsert_library_item_sync(&UpsertLibraryItemSync {
@@ -187,12 +188,7 @@ async fn seed_library_for_tenancy(
                 color: Some(AnnotationColor::parse("#ffd400").expect("color")),
                 page_label: Some("3".to_owned()),
                 sort_index: Some("00002|000100|00001".to_owned()),
-                position: AnnotationPosition {
-                    page_index: 2,
-                    rects: Vec::new(),
-                    paths: None,
-                    rotation: None,
-                },
+                position: AnnotationPosition::try_new(2, Vec::new(), None, None).expect("pos"),
                 item_version: v1,
             }],
         )

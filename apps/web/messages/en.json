@@ -4439,7 +4439,7 @@
   "zotero_plugin_steps_heading": "Setup steps",
   "zotero_plugin_step_install": "Download fvoci.xpi above and install it in Zotero (Tools → Plugins → gear menu → Install Plugin From File).",
   "zotero_plugin_step_token": "Create a WebDAV device token above with both WebDAV and Library sync enabled.",
-  "zotero_plugin_step_connect": "Open Zotero Settings → fvoci, paste the server URL and token, and choose Save & Sync.",
+  "zotero_plugin_step_connect": "Open Zotero Settings → fvoci, paste the server URL and token, click Connect & Configure WebDAV, and then click Sync Now.",
   "zotero_plugin_details_summary": "Updates & security details",
   "zotero_plugin_updates_url_label": "Update manifest",
   "zotero_plugin_copy_updates_url": "Copy update manifest URL",

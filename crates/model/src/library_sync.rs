@@ -1,21 +1,34 @@
 //! Strong domain and wire types for Zotero incremental metadata and PDF annotation sync.
 
+mod annotation;
+mod cursor;
 mod types;
 
 use serde::{Deserialize, Serialize};
 
-use crate::dav::library_item::{LibraryAuthor, ZoteroItemKey, ZoteroLibraryId};
+use crate::dav::library_item::{
+    LIBRARY_KEY_MAX_CHARS, LIBRARY_MAX_AUTHORS, LIBRARY_TITLE_MAX_CHARS, LIBRARY_VENUE_MAX_CHARS,
+    LibraryAuthor, ZoteroItemKey, ZoteroLibraryId,
+};
 use crate::{RefusalReason, Refusals};
 
-pub use self::types::{
+pub use self::annotation::{
     AnnotationColor, AnnotationPoint, AnnotationPosition, AnnotationPositionError, AnnotationRect,
-    AnnotationType, InvalidLibraryLabel, InvalidZoteroVersion, LIBRARY_ANNOTATION_LABEL_MAX_CHARS,
-    LIBRARY_ANNOTATION_MAX_PAGE_INDEX, LIBRARY_ANNOTATION_MAX_PATH_POINTS,
-    LIBRARY_ANNOTATION_MAX_PATHS, LIBRARY_ANNOTATION_MAX_RECTS, LIBRARY_ANNOTATION_TEXT_MAX_CHARS,
-    LIBRARY_COLLECTION_NAME_MAX_CHARS, LIBRARY_SYNC_MAX_ANNOTATIONS, LIBRARY_SYNC_MAX_COLLECTIONS,
+    AnnotationType, LIBRARY_ANNOTATION_LABEL_MAX_CHARS, LIBRARY_ANNOTATION_MAX_PAGE_INDEX,
+    LIBRARY_ANNOTATION_MAX_PATH_POINTS, LIBRARY_ANNOTATION_MAX_PATHS, LIBRARY_ANNOTATION_MAX_RECTS,
+    LIBRARY_ANNOTATION_TEXT_MAX_CHARS, NonFiniteCoordinate, ParseAnnotationColorError,
+    ParseAnnotationTypeError,
+};
+pub use self::cursor::{
+    LIBRARY_SYNC_LIST_DEFAULT_LIMIT, LIBRARY_SYNC_LIST_MAX_LIMIT, OwnerAnnotationCursor,
+    SyncedLibraryItemCursor, WorkspaceAnnotationCursor,
+};
+pub use self::types::{
+    InvalidLibraryLabel, InvalidZoteroVersion, LIBRARY_COLLECTION_NAME_MAX_CHARS,
+    LIBRARY_SYNC_MAX_ANNOTATIONS, LIBRARY_SYNC_MAX_COLLECTIONS,
     LIBRARY_SYNC_MAX_DELETED_ANNOTATIONS, LIBRARY_SYNC_MAX_DELETED_ITEMS, LIBRARY_SYNC_MAX_ITEMS,
     LIBRARY_SYNC_MAX_TAGS, LIBRARY_TAG_MAX_CHARS, LibraryCollection, LibraryTag,
-    NonFiniteCoordinate, ParseAnnotationColorError, ParseAnnotationTypeError, ZoteroVersion,
+    ParseSyncedLibraryVisibilityError, SyncedLibraryVisibility, ZoteroVersion,
 };
 
 /// One bibliographic item carried inside a [`LibrarySyncBatch`].
@@ -95,7 +108,7 @@ pub struct SyncAnnotationInput {
 pub struct LibrarySyncBatch {
     /// Zotero library identifier (`users/<id>` or `groups/<id>`).
     pub library_id: ZoteroLibraryId,
-    /// Optional client cursor version to advance monotonically.
+    /// Optional client cursor version to advance monotonically; omitted on intermediate batches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor_version: Option<ZoteroVersion>,
     /// Up to 100 bibliographic items to upsert.
@@ -113,11 +126,11 @@ pub struct LibrarySyncBatch {
 }
 
 impl LibrarySyncBatch {
-    /// Validates batch counts and per-item/per-annotation bounds.
+    /// Validates batch counts, field lengths, ranges, and NUL-byte exclusion.
     ///
     /// # Errors
     ///
-    /// Returns [`Refusals`] listing every exceeded bound or out-of-range value.
+    /// Returns [`Refusals`] listing every exceeded bound, NUL byte, or out-of-range value.
     pub fn check_bounds(&self) -> Result<(), Refusals> {
         let mut refusals = Refusals::new();
         if self.items.len() > LIBRARY_SYNC_MAX_ITEMS {
@@ -160,8 +173,66 @@ impl LibrarySyncBatch {
     }
 }
 
+fn check_text_field(
+    path: &str,
+    field: &str,
+    val: Option<&str>,
+    limit: usize,
+    refusals: &mut Refusals,
+) {
+    let Some(text) = val else {
+        return;
+    };
+    if text.contains('\0') {
+        refusals.refuse(
+            path,
+            RefusalReason::InvalidCharacters,
+            format!("{field} must not contain NUL bytes"),
+        );
+    }
+    if text.chars().count() > limit {
+        refusals.refuse(
+            path,
+            RefusalReason::TooLong,
+            format!("{field} must be at most {limit} characters"),
+        );
+    }
+}
+
 fn check_items(items: &[SyncLibraryItemInput], refusals: &mut Refusals) {
     for (idx, item) in items.iter().enumerate() {
+        for (field, val, limit) in [
+            ("title", item.title.as_deref(), LIBRARY_TITLE_MAX_CHARS),
+            ("doi", item.doi.as_deref(), LIBRARY_KEY_MAX_CHARS),
+            ("venue", item.venue.as_deref(), LIBRARY_VENUE_MAX_CHARS),
+            ("citekey", item.citekey.as_deref(), LIBRARY_KEY_MAX_CHARS),
+        ] {
+            check_text_field(&format!("items/{idx}/{field}"), field, val, limit, refusals);
+        }
+        if let Some(authors) = &item.authors {
+            if authors.len() > LIBRARY_MAX_AUTHORS {
+                refusals.refuse(
+                    &format!("items/{idx}/authors"),
+                    RefusalReason::TooLong,
+                    format!("at most {LIBRARY_MAX_AUTHORS} authors per item"),
+                );
+            }
+            for (a_idx, author) in authors.iter().enumerate() {
+                for (sub, val) in [
+                    ("family", author.family.as_deref()),
+                    ("given", author.given.as_deref()),
+                    ("literal", author.literal.as_deref()),
+                ] {
+                    if val.is_some_and(|s| s.contains('\0')) {
+                        refusals.refuse(
+                            &format!("items/{idx}/authors/{a_idx}/{sub}"),
+                            RefusalReason::InvalidCharacters,
+                            format!("{sub} must not contain NUL bytes"),
+                        );
+                    }
+                }
+            }
+        }
         if let Some(year) = item.year
             && !(0..=9999).contains(&year)
         {
@@ -212,13 +283,13 @@ fn check_annotations(annotations: &[SyncAnnotationInput], refusals: &mut Refusal
                 LIBRARY_ANNOTATION_LABEL_MAX_CHARS,
             ),
         ] {
-            if val.is_some_and(|s| s.chars().count() > limit) {
-                refusals.refuse(
-                    &format!("annotations/{idx}/{field}"),
-                    RefusalReason::TooLong,
-                    format!("{field} must be at most {limit} characters"),
-                );
-            }
+            check_text_field(
+                &format!("annotations/{idx}/{field}"),
+                field,
+                val,
+                limit,
+                refusals,
+            );
         }
     }
 }
@@ -313,7 +384,7 @@ pub struct SyncedLibraryItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dav_node_id: Option<String>,
     /// Visibility (`"owner"` or `"workspace"`).
-    pub visibility: String,
+    pub visibility: SyncedLibraryVisibility,
     /// Shared workspace UUID when `visibility == "workspace"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
@@ -341,6 +412,16 @@ pub struct SyncedLibraryItem {
     pub tags: Vec<LibraryTag>,
     /// Last update time (ms since Unix epoch).
     pub updated_at: i64,
+}
+
+/// A page of synced bibliographic items ordered by `updatedAt` descending, then `itemKey`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedLibraryItemsPage {
+    /// Items on this page.
+    pub items: Vec<SyncedLibraryItem>,
+    /// Cursor to pass as `after` for the next page; `null` on the last page.
+    pub next_cursor: Option<String>,
 }
 
 /// Stored PDF highlight or annotation returned by library annotation routes.
@@ -385,40 +466,15 @@ pub struct LibraryAnnotation {
     pub updated_at: i64,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn annotation_position_rejects_non_finite_and_invalid_rotation() {
-        assert!(AnnotationRect::try_new([1.0, 2.0, f64::NAN, 4.0]).is_err());
-        assert!(AnnotationRect::try_new([1.0, f64::INFINITY, 3.0, 4.0]).is_err());
-        let bad_rot: Result<AnnotationPosition, _> =
-            serde_json::from_str(r#"{"pageIndex":0,"rects":[[0,0,10,10]],"rotation":45}"#);
-        assert!(bad_rot.is_err());
-        let good: AnnotationPosition =
-            serde_json::from_str(r#"{"pageIndex":2,"rects":[[1.5,2.5,3.5,4.5]],"rotation":90}"#)
-                .expect("valid position");
-        assert_eq!(good.page_index, 2);
-        assert_eq!(good.rotation, Some(90));
-        assert_eq!(good.rects.len(), 1);
-    }
-
-    #[test]
-    fn annotation_color_normalizes_and_rejects_invalid_hex() {
-        assert_eq!(
-            AnnotationColor::parse("#FFD400").expect("hex").as_str(),
-            "#ffd400"
-        );
-        for bad in ["", "#fff", "ffd400", "#gggggg", "#1234567"] {
-            assert!(AnnotationColor::parse(bad).is_err(), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn zotero_version_bounds_fit_postgres_bigint() {
-        assert_eq!(ZoteroVersion::try_new(0).expect("0").as_i64(), 0);
-        assert!(ZoteroVersion::try_new(u64::MAX).is_err());
-        assert!(ZoteroVersion::try_from(-1_i64).is_err());
-    }
+/// A page of PDF annotations ordered by `itemKey`, `sortIndex` (nulls last), then `annotationKey`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryAnnotationsPage {
+    /// Annotations on this page.
+    pub annotations: Vec<LibraryAnnotation>,
+    /// Cursor to pass as `after` for the next page; `null` on the last page.
+    pub next_cursor: Option<String>,
 }
+
+#[cfg(test)]
+mod tests;

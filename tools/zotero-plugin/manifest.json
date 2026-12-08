@@ -8,7 +8,6 @@
   "applications": {
     "zotero": {
       "id": "fvoci@fvoci.dev",
-      "update_url": "https://fvoci.dev/downloads/zotero/updates.json",
       "strict_min_version": "10.0",
       "strict_max_version": "11.*"
     }

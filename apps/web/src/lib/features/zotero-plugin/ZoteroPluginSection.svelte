@@ -114,7 +114,7 @@
   </div>
 
   <details class="zotero-details">
-    <summary class="zotero-summary text-xs font-medium text-muted-foreground">
+    <summary class="zotero-summary text-xs font-medium text-muted-foreground select-none">
       {m.zotero_plugin_details_summary()}
     </summary>
     <div class="zotero-details-body grid gap-2">
@@ -161,7 +161,6 @@
 
   .zotero-summary {
     cursor: pointer;
-    user-select: none;
   }
 
   .zotero-details-body {
