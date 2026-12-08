@@ -401,11 +401,11 @@ mod trello;
 mod trello_wire;
 mod zip_name;
 
+pub use notes::NoteImport;
 pub use spreadsheet::{
     IMPORT_PROPERTIES_DENIED, IMPORT_SPREADSHEET_DENIED, SpreadsheetUpload,
     require_spreadsheet_board,
 };
-pub use notes::NoteImport;
 pub use summary::{
     BundleLimits, ImportCounts, ImportFormat, ImportSummary, ImportWarning, ImportWarningCode,
     MAX_REPORTED_WARNINGS, NoteGrouping, ParseImportFormatError,

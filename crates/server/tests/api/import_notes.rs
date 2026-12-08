@@ -2,6 +2,7 @@
 //! Notes, Logseq, Roam) into one wiki each: their pages, files, links, tags and dates,
 //! and the `.enex` that declares entities refused with nothing stored.
 
+use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 
@@ -129,7 +130,7 @@ async fn file_bytes(ts: &TestServer, wiki: &Container, node: &Value) -> Vec<u8> 
         .get(&format!("{TEST_WS}/containers/{}/files/{file_id}", wiki.id))
         .await;
     read.check_ok();
-    read.body.clone()
+    read.body
 }
 
 fn base64_lines(bytes: &[u8]) -> String {
@@ -145,8 +146,10 @@ fn base64_lines(bytes: &[u8]) -> String {
 fn md5_hex(bytes: &[u8]) -> String {
     Md5::digest(bytes)
         .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+        .fold(String::new(), |mut out, byte| {
+            write!(out, "{byte:02x}").expect("write to a string");
+            out
+        })
 }
 
 fn enex(notes: &str, doctype: &str) -> String {
@@ -405,7 +408,7 @@ async fn logseq_graph_resolves_links_block_refs_namespaces_and_journals() {
     let ts = Setup::native().start().await.init_basic().await;
     let dir = TestDir::new();
     let bytes = zip_of(&[
-        ("my-graph/pages/Project.md", b"- The project\n- Child pages below" as &[u8]),
+        ("my-graph/pages/Project.md", b"- The project\n- Child pages below".as_slice()),
         (
             "my-graph/pages/Project___Alpha.md",
             b"alias:: Alpha Plan\n\n- ## Goals\n\t- TODO ship it\n\t  id:: 650000aa-0000-4000-8000-000000000001\n\t\t- DONE design\n- ![shot](../assets/shot.png)",

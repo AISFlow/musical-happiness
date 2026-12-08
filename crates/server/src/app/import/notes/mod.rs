@@ -47,8 +47,9 @@ use resolve::Assets;
 pub struct NoteImport {
     /// How the pages are grouped in the wiki.
     pub grouping: NoteGrouping,
-    /// The name of the uploaded file, which names the wiki where the export does not (an
-    /// `.enex` is named after its notebook).
+    /// The name of the uploaded file, which names the wiki of an `.enex` (an export of
+    /// one notebook, named after it). The other exports name their wiki themselves (a
+    /// Logseq graph's folder) or after their app.
     pub file_name: Option<String>,
 }
 
@@ -141,8 +142,8 @@ impl App {
         limits: &BundleLimits,
     ) -> Result<ImportSummary, AppError> {
         let deadline = Instant::now() + limits.parse_timeout;
-        let named = notes.file_name.as_deref().map(file_stem);
         if format == ImportFormat::Evernote {
+            let named = notes.file_name.as_deref().map(file_stem);
             let exported = evernote_enex::read_enex(path, limits, deadline).await?;
             let staged =
                 pages::stage(exported, named, notes.grouping, limits, options, deadline).await?;
@@ -153,7 +154,7 @@ impl App {
         if format == ImportFormat::Roam && !is_zip(path).await? {
             let exported = roam::read_roam_file(path, limits).await?;
             let staged =
-                pages::stage(exported, named, notes.grouping, limits, options, deadline).await?;
+                pages::stage(exported, None, notes.grouping, limits, options, deadline).await?;
             return self
                 .commit_staged_archive(staged, FileOrigin::Nowhere, options, limits)
                 .await;
@@ -177,7 +178,7 @@ impl App {
             }
         };
         let staged =
-            pages::stage(exported, named, notes.grouping, limits, options, deadline).await?;
+            pages::stage(exported, None, notes.grouping, limits, options, deadline).await?;
         self.commit_staged_archive(staged, FileOrigin::Bundle(&bundle), options, limits)
             .await
     }

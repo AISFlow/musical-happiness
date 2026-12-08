@@ -7,6 +7,7 @@
 //! listed at the top of its page; the folders of an export become pages; a note in the
 //! trash is left out and an archived one is put under its own page.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use fvoci_model::new_id;
@@ -56,12 +57,27 @@ pub(super) async fn read_notes(
         }
     }
     let root = common_root(notes.iter().map(|(entry, _)| entry.path.as_str()));
+    let infos: HashMap<&str, &BundleEntry> = bundle
+        .entries()
+        .iter()
+        .filter(|entry| entry.path.rsplit('/').next() == Some("info.json"))
+        .map(|entry| (entry.path.as_str(), entry))
+        .collect();
     for (entry, kind) in notes {
         let text = bundle
             .read_text_before(entry, limits.max_text_entry_bytes, deadline)
             .await?;
         let info = if kind == Kind::Bundle {
-            bundle_info(bundle, &entry.path, limits, deadline).await?
+            let dir = entry.path.rsplit_once('/').map_or("", |(dir, _)| dir);
+            let info_path = if dir.is_empty() {
+                "info.json".to_owned()
+            } else {
+                format!("{dir}/info.json")
+            };
+            match infos.get(info_path.as_str()) {
+                Some(info) => bundle_info(bundle, info, limits, deadline).await?,
+                None => Value::Null,
+            }
         } else {
             Value::Null
         };
@@ -104,26 +120,13 @@ fn note_kind(path: &str) -> Option<Kind> {
     }
 }
 
-/// The `info.json` beside the `text.md` at `path`, or null where there is none.
+/// The `info.json` of a `TextBundle` (Bear's dates and flags), or null if it is no JSON.
 async fn bundle_info(
     bundle: &SafeBundle,
-    path: &str,
+    entry: &BundleEntry,
     limits: &BundleLimits,
     deadline: Instant,
 ) -> Result<Value, AppError> {
-    let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
-    let info_path = if dir.is_empty() {
-        "info.json".to_owned()
-    } else {
-        format!("{dir}/info.json")
-    };
-    let Some(entry) = bundle
-        .entries()
-        .iter()
-        .find(|entry| entry.path == info_path)
-    else {
-        return Ok(Value::Null);
-    };
     let text = bundle
         .read_text_before(
             entry,
