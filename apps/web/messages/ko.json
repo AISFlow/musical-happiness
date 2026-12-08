@@ -4370,7 +4370,7 @@
   "canvas_export": ".canvas(JSON Canvas)로 저장",
   "canvas_import": ".canvas 파일 가져오기",
   "canvas_import_too_large": ".canvas 파일은 5 MiB까지 가져올 수 있습니다.",
-  "canvas_imported": "카드 {cards}개와 관계 {relations}개를 가져왔습니다. {skipped}개는 건너뛰었습니다.",
+  "canvas_imported": "가져온 카드 {cards}개, 관계 {relations}개, 건너뛴 것 {skipped}개",
   "knowledge_note_query_not_object": "노트 쿼리는 JSON 객체여야 합니다.",
   "editor_reference_alias": "{alias} → {title}",
   "editor_reference_stub": "[[{title}]] 미생성 링크로 걸기",
