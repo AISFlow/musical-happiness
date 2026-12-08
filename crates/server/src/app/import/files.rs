@@ -5,16 +5,20 @@
 //! of the import's own, then written to a place marked as being written: what nothing
 //! records is taken back, whether the import gives up or its client goes away.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use fvoci_model::{Container, ContainerKind, ContainerMember};
+use fvoci_model::{CleanFilename, Container, ContainerKind, ContainerMember};
+use serde_json::Value;
 use tokio::fs;
+use unicode_normalization::UnicodeNormalization as _;
 
+use super::MAX_UNPACKED_BYTES;
+use super::archive::{Archive, check_entry, entry_limit, entry_name};
 use crate::app::App;
 use crate::app::container_copies::counted_as;
 use crate::app::doomed::Doomed;
-use crate::app::files::StoredTextExtraction;
+use crate::app::files::{StoredTextExtraction, stored_extension};
 use crate::app::loose_objects::WrittenPlace;
 use crate::app::plans::StorageReservationGuard;
 use crate::auth::secret::new_secret;
@@ -223,4 +227,82 @@ impl App {
             }
         }
     }
+}
+
+/// The name of each file of a directory of an archive, by the name of its entry.
+pub(super) type FileNames = HashMap<String, CleanFilename>;
+
+/// What the board lines of a directory of an archive say of its files.
+#[derive(Debug, Default)]
+pub(super) struct ArchiveFiles {
+    pub(super) names: FileNames,
+    pub(super) missing: HashSet<String>,
+}
+
+pub(super) fn name_in(
+    files: &HashMap<String, ArchiveFiles>,
+    dir: &str,
+    filename: &str,
+) -> Result<CleanFilename, AppError> {
+    if let Some(name) = files.get(dir).and_then(|said| said.names.get(filename)) {
+        return Ok(name.clone());
+    }
+    CleanFilename::parse(filename).map_err(|unfit| {
+        AppError::bad_request(format_args!("the archive entry {dir}/{filename:?} {unfit}"))
+    })
+}
+
+pub(super) fn file_names_of(board: &Value) -> FileNames {
+    let Some(names) = board.get("fileNames").and_then(Value::as_object) else {
+        return FileNames::new();
+    };
+    let mut kept = FileNames::new();
+    for (entry, name) in names {
+        let Some(name) = name.as_str() else {
+            continue;
+        };
+        let nfc_entry: String = entry.nfc().collect();
+        match CleanFilename::parse(name) {
+            Ok(name) if stored_extension(name.as_str()) == stored_extension(&nfc_entry) => {
+                kept.insert(nfc_entry, name);
+            }
+            Ok(_) => {}
+            Err(unfit) => {
+                tracing::debug!(%unfit, "a name of fileNames is no file's; its entry's is kept");
+            }
+        }
+    }
+    kept
+}
+
+pub(super) fn missing_files_of(board: &Value) -> HashSet<String> {
+    board
+        .get("missingFiles")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|name| name.nfc().collect())
+        .collect()
+}
+
+pub(super) async fn check_native_unpacked_budget(
+    zip: &Archive,
+    largest_file: u64,
+) -> Result<(), AppError> {
+    let mut unpacked: u64 = 0;
+    for index in 0..zip.len() {
+        let (dir, filename) = entry_name(zip, index)?;
+        let limit = entry_limit(&dir, &filename, largest_file);
+        unpacked = unpacked.saturating_add(check_entry(zip, index, limit).await?);
+        if unpacked > MAX_UNPACKED_BYTES {
+            return Err(AppError::too_large(
+                format_args!(
+                    "the archive's entries unpack to more than {MAX_UNPACKED_BYTES} bytes"
+                ),
+                MAX_UNPACKED_BYTES,
+            ));
+        }
+    }
+    Ok(())
 }

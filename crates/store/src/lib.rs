@@ -5,11 +5,8 @@
 //!
 //! The schema is this server's own: a list of migrations applied by sqlx's migrator.
 //!
-//! No `unsafe` here: what reaches the database as SQL text is held to `&'static str` by
-//! the types of `db.rs`, and `clippy.toml` refuses the `leak`s that would make one of a
-//! string at run time. One door stays open to safe code: a string borrowed from a
-//! `static` filled at run time (`LazyLock`, `OnceLock`) is `&'static` too, and no lint
-//! refuses it; none is here, and review keeps it so.
+//! No `unsafe` here: SQL text is held to `&'static str` by `db.rs`, and `clippy.toml`
+//! refuses runtime `leak`s (`LazyLock`/`OnceLock` strings remain reviewed).
 #![forbid(unsafe_code)]
 
 mod account_deletion;
@@ -170,7 +167,10 @@ pub use board_automations::{AutomationGate, AutomationStanding, DueFired};
 pub use board_forms::{FormCard, FormTaken};
 pub use board_ops::{MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
-pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend};
+pub use board_spreadsheet::{
+    DiaryDayImport, DiaryImportOutcome, ICS_UID_FIELD, PersonalBoardAppend, PersonalBoardAppended,
+    PersonalBoardPlan, PlannedAppend, SpreadsheetAppend,
+};
 pub use body_digest::body_digest;
 pub use body_docs::{DocAsRead, LoggedUpdate, Projection, StoredDoc};
 pub use body_versions::{

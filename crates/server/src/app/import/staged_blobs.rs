@@ -16,7 +16,7 @@ use super::staged::PreparedFile;
 
 /// Committed blobs staged for an atomic import; must be settled or given up.
 #[must_use = "staged blobs must be settled on commit or given up on failure"]
-pub(super) struct StagedBlobs {
+pub(crate) struct StagedBlobs {
     app: App,
     committed: Vec<(String, i64)>,
     settled: bool,
@@ -28,7 +28,7 @@ impl StagedBlobs {
     /// Gives up every previously committed blob on the first error. No parse deadline
     /// runs here: the time it takes is the storage's, bounded by the archive's byte,
     /// ratio and entry limits.
-    pub(super) async fn stream_bundle_files(
+    pub(crate) async fn stream_bundle_files(
         app: &App,
         bundle: Option<&SafeBundle>,
         files: &mut [PreparedFile],
@@ -59,13 +59,13 @@ impl StagedBlobs {
     }
 
     /// Marks the staged blobs as owned by the committed `files` rows.
-    pub(super) fn settle(mut self) {
+    pub(crate) fn settle(mut self) {
         self.settled = true;
     }
 
     /// Releases every staged blob reference, restores `org_storage.used_bytes`, and removes
     /// any newly-zeroed objects from storage.
-    pub(super) async fn give_up(mut self) {
+    pub(crate) async fn give_up(mut self) {
         if self.settled {
             return;
         }

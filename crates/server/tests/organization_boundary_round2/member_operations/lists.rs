@@ -8,6 +8,7 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     // No workspace of an organization has a diary: a diary is of a user's own space.
     "getDiaries",
     "createDiary",
+    "importDiaryDayOne",
     "getDiaryDays",
     "getDiaryRuns",
     "getDiaryEntriesOn",

@@ -372,6 +372,7 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/diaries", "getDiaries"),
     ("POST", "/diaries", "createDiary"),
+    ("POST", "/diaries/import", "importDiaryDayOne"),
     ("GET", "/diaries/{diaryId}/days", "getDiaryDays"),
     ("GET", "/diaries/{diaryId}/runs", "getDiaryRuns"),
     (

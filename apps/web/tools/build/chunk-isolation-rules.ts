@@ -73,7 +73,9 @@ export const FORBIDDEN_PREAUTH_MODULES = [
   'src/lib/file-viewer/rhwp-host.ts',
   'src/lib/features/wiki/ImportDocumentDialog.svelte',
   'src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
+  'src/lib/features/board-import/BoardExternalImportTab.svelte',
   'src/lib/features/board-import/spreadsheet-mapping.ts',
+  'src/lib/features/diary/ImportDayOneDialog.svelte',
 ] as const;
 
 /** Lazy-split module suffixes forbidden inside `WorkspaceShellHost`, `BoardPage`, `WikiPage`, and `FileViewer` static closures. */
@@ -93,7 +95,9 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/file-viewer/rhwp-host.ts',
   'src/lib/features/wiki/ImportDocumentDialog.svelte',
   'src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
+  'src/lib/features/board-import/BoardExternalImportTab.svelte',
   'src/lib/features/board-import/spreadsheet-mapping.ts',
+  'src/lib/features/diary/ImportDayOneDialog.svelte',
   'src/app/TimeHost.svelte',
   'src/app/PasswordNoticeHost.svelte',
   'src/app/OperatorAdminHost.svelte',

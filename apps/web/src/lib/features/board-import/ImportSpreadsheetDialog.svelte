@@ -28,6 +28,7 @@
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
 
+  import BoardExternalImportTab from './BoardExternalImportTab.svelte';
   import ColumnMappings from './ColumnMappings.svelte';
   import ImportResult from './ImportResult.svelte';
   import SheetPreview from './SheetPreview.svelte';
@@ -66,6 +67,8 @@
    * its columns are mapped, a refusal) is never added to another.
    */
   const session = $derived(open ? { boardId: board.boardId } : undefined);
+  let source = $derived<'spreadsheet' | 'external'>(session ? 'spreadsheet' : 'spreadsheet');
+  let submittingExternal = $state(false);
   let mode = $derived<ImportMode>(session ? 'append' : 'append');
   let file = $derived<File | undefined>(session ? undefined : undefined);
   let preview = $derived<SpreadsheetPreview | undefined>(session ? undefined : undefined);
@@ -210,12 +213,12 @@
   <Dialog.Content
     class="max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))] overflow-x-hidden overflow-y-auto sm:max-w-2xl"
     data-testid="import-spreadsheet-dialog"
-    showCloseButton={submitting === undefined}
+    showCloseButton={submitting === undefined && !submittingExternal}
     onEscapeKeydown={(event: KeyboardEvent) => {
-      if (submitting) event.preventDefault();
+      if (submitting || submittingExternal) event.preventDefault();
     }}
     onInteractOutside={(event: Event) => {
-      if (submitting) event.preventDefault();
+      if (submitting || submittingExternal) event.preventDefault();
     }}
   >
     {#if finished}
@@ -228,155 +231,200 @@
         }}
       />
     {:else}
-      <form class="grid min-w-0 gap-4" onsubmit={(event: SubmitEvent) => void submit(event)}>
-        <Dialog.Header>
-          <Dialog.Title>{m.board_import_title()}</Dialog.Title>
+      <Dialog.Header>
+        <Dialog.Title>{m.board_import_title()}</Dialog.Title>
+        {#if source === 'spreadsheet'}
           <Dialog.Description>{m.board_import_description()}</Dialog.Description>
-        </Dialog.Header>
+        {/if}
+      </Dialog.Header>
 
-        <div
-          role="radiogroup"
-          aria-label={m.board_import_mode_label()}
-          class="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"
-        >
-          {#each [{ value: 'append', label: m.board_import_mode_append() }, { value: 'new', label: m.board_import_mode_new() }] as const as choice (choice.value)}
-            <label
-              class={[
-                'relative flex min-h-9 cursor-pointer items-center justify-center rounded-md px-2 text-center text-sm font-medium roomy:min-h-touch',
-                'has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50',
-                mode === choice.value
-                  ? 'bg-background text-foreground shadow-sm'
-                  : 'text-muted-foreground',
-              ]}
-            >
-              <input
-                type="radio"
-                class="sr-only"
-                name="{uid}-mode"
-                value={choice.value}
-                checked={mode === choice.value}
-                disabled={busy}
-                data-testid="import-spreadsheet-mode-{choice.value}"
-                onchange={() => {
-                  switchMode(choice.value);
-                }}
-              />
-              {choice.label}
-            </label>
-          {/each}
-        </div>
+      <div
+        role="radiogroup"
+        aria-label={m.board_import_source_label()}
+        class="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"
+      >
+        {#each [{ value: 'spreadsheet', label: m.board_import_source_spreadsheet() }, { value: 'external', label: m.board_import_source_external() }] as const as tab (tab.value)}
+          <label
+            class={[
+              'relative flex min-h-9 cursor-pointer items-center justify-center rounded-md px-2 text-center text-sm font-medium roomy:min-h-touch',
+              'has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50',
+              source === tab.value
+                ? 'bg-background text-foreground shadow-sm'
+                : 'text-muted-foreground',
+            ]}
+          >
+            <input
+              type="radio"
+              class="sr-only"
+              name="{uid}-source"
+              value={tab.value}
+              checked={source === tab.value}
+              disabled={busy || submittingExternal}
+              data-testid="import-source-{tab.value}"
+              onchange={() => {
+                source = tab.value;
+              }}
+            />
+            {tab.label}
+          </label>
+        {/each}
+      </div>
 
-        <div class="grid min-w-0 gap-1.5">
-          <Label for="{uid}-file">{m.board_import_file_label()}</Label>
-          <input
-            id="{uid}-file"
-            type="file"
-            accept={SPREADSHEET_ACCEPT}
-            disabled={busy}
-            data-testid="import-spreadsheet-file"
-            class="block w-full min-w-0 cursor-pointer rounded-md border border-input bg-background px-3 py-2 text-base text-foreground file:mr-3 file:rounded-sm file:border-0 file:bg-muted file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-foreground hover:file:bg-accent disabled:cursor-not-allowed disabled:opacity-50 md:text-sm roomy:min-h-touch"
-            onchange={onFileChange}
-            {@attach (input: HTMLInputElement) => {
-              if (session) input.value = '';
-            }}
-          />
-        </div>
+      {#if source === 'external'}
+        <BoardExternalImportTab
+          {board}
+          bind:submitting={submittingExternal}
+          onClose={() => {
+            open = false;
+          }}
+          {onOpenBoard}
+        />
+      {:else}
+        <form class="grid min-w-0 gap-4" onsubmit={(event: SubmitEvent) => void submit(event)}>
+          <div
+            role="radiogroup"
+            aria-label={m.board_import_mode_label()}
+            class="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"
+          >
+            {#each [{ value: 'append', label: m.board_import_mode_append() }, { value: 'new', label: m.board_import_mode_new() }] as const as choice (choice.value)}
+              <label
+                class={[
+                  'relative flex min-h-9 cursor-pointer items-center justify-center rounded-md px-2 text-center text-sm font-medium roomy:min-h-touch',
+                  'has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50',
+                  mode === choice.value
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground',
+                ]}
+              >
+                <input
+                  type="radio"
+                  class="sr-only"
+                  name="{uid}-mode"
+                  value={choice.value}
+                  checked={mode === choice.value}
+                  disabled={busy}
+                  data-testid="import-spreadsheet-mode-{choice.value}"
+                  onchange={() => {
+                    switchMode(choice.value);
+                  }}
+                />
+                {choice.label}
+              </label>
+            {/each}
+          </div>
 
-        {#if mode === 'new'}
           <div class="grid min-w-0 gap-1.5">
-            <Label for="{uid}-title">{m.board_import_board_title_label()}</Label>
-            <Input
-              id="{uid}-title"
-              type="text"
-              bind:value={boardTitle}
-              maxlength={255}
+            <Label for="{uid}-file">{m.board_import_file_label()}</Label>
+            <input
+              id="{uid}-file"
+              type="file"
+              accept={SPREADSHEET_ACCEPT}
               disabled={busy}
-              class="roomy:min-h-touch"
-              data-testid="import-spreadsheet-board-title"
+              data-testid="import-spreadsheet-file"
+              class="block w-full min-w-0 cursor-pointer rounded-md border border-input bg-background px-3 py-2 text-base text-foreground file:mr-3 file:rounded-sm file:border-0 file:bg-muted file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-foreground hover:file:bg-accent disabled:cursor-not-allowed disabled:opacity-50 md:text-sm roomy:min-h-touch"
+              onchange={onFileChange}
+              {@attach (input: HTMLInputElement) => {
+                if (session) input.value = '';
+              }}
             />
           </div>
-        {/if}
 
-        {#if preview && preview.sheets.length > 1}
-          <div class="grid min-w-0 gap-1.5">
-            <Label for="{uid}-sheet">{m.board_import_sheet_label()}</Label>
-            <select
-              id="{uid}-sheet"
-              class={SELECT}
-              value={preview.selectedSheet}
+          {#if mode === 'new'}
+            <div class="grid min-w-0 gap-1.5">
+              <Label for="{uid}-title">{m.board_import_board_title_label()}</Label>
+              <Input
+                id="{uid}-title"
+                type="text"
+                bind:value={boardTitle}
+                maxlength={255}
+                disabled={busy}
+                class="roomy:min-h-touch"
+                data-testid="import-spreadsheet-board-title"
+              />
+            </div>
+          {/if}
+
+          {#if preview && preview.sheets.length > 1}
+            <div class="grid min-w-0 gap-1.5">
+              <Label for="{uid}-sheet">{m.board_import_sheet_label()}</Label>
+              <select
+                id="{uid}-sheet"
+                class={SELECT}
+                value={preview.selectedSheet}
+                disabled={busy}
+                data-testid="import-spreadsheet-sheet"
+                onchange={(event: Event) => {
+                  const select = event.currentTarget as HTMLSelectElement;
+                  if (!file) return;
+                  void read(file, select.value).then((done) => {
+                    // A sheet that could not be read leaves the one read before chosen.
+                    if (!done && preview) select.value = preview.selectedSheet;
+                  });
+                }}
+              >
+                {#each preview.sheets as sheet (sheet)}
+                  <option value={sheet}>{sheet}</option>
+                {/each}
+              </select>
+            </div>
+          {/if}
+
+          {#if reading}
+            <p class="text-sm text-muted-foreground" role="status">{m.board_import_reading()}</p>
+          {/if}
+
+          {#if preview}
+            <ColumnMappings
+              bind:rows
+              {mode}
+              {properties}
               disabled={busy}
-              data-testid="import-spreadsheet-sheet"
-              onchange={(event: Event) => {
-                const select = event.currentTarget as HTMLSelectElement;
-                if (!file) return;
-                void read(file, select.value).then((done) => {
-                  // A sheet that could not be read leaves the one read before chosen.
-                  if (!done && preview) select.value = preview.selectedSheet;
-                });
+              onchange={() => {
+                errorText = undefined;
+              }}
+            />
+            <SheetPreview {preview} />
+          {/if}
+
+          {#if errorText ?? problem}
+            <p
+              role="alert"
+              data-testid="import-spreadsheet-error"
+              class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            >
+              {errorText ?? problem}
+            </p>
+          {/if}
+
+          <Dialog.Footer>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={submitting !== undefined}
+              class="roomy:min-h-touch"
+              onclick={() => {
+                open = false;
               }}
             >
-              {#each preview.sheets as sheet (sheet)}
-                <option value={sheet}>{sheet}</option>
-              {/each}
-            </select>
-          </div>
-        {/if}
-
-        {#if reading}
-          <p class="text-sm text-muted-foreground" role="status">{m.board_import_reading()}</p>
-        {/if}
-
-        {#if preview}
-          <ColumnMappings
-            bind:rows
-            {mode}
-            {properties}
-            disabled={busy}
-            onchange={() => {
-              errorText = undefined;
-            }}
-          />
-          <SheetPreview {preview} />
-        {/if}
-
-        {#if errorText ?? problem}
-          <p
-            role="alert"
-            data-testid="import-spreadsheet-error"
-            class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-          >
-            {errorText ?? problem}
-          </p>
-        {/if}
-
-        <Dialog.Footer>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={submitting !== undefined}
-            class="roomy:min-h-touch"
-            onclick={() => {
-              open = false;
-            }}
-          >
-            {m.shared_cancel()}
-          </Button>
-          <Button
-            type="submit"
-            disabled={!canSubmit}
-            class="roomy:min-h-touch"
-            data-testid="import-spreadsheet-submit"
-          >
-            {#if submitting}
-              {m.board_import_submitting()}
-            {:else if mode === 'append'}
-              {m.board_import_submit_append()}
-            {:else}
-              {m.board_import_submit_new()}
-            {/if}
-          </Button>
-        </Dialog.Footer>
-      </form>
+              {m.shared_cancel()}
+            </Button>
+            <Button
+              type="submit"
+              disabled={!canSubmit}
+              class="roomy:min-h-touch"
+              data-testid="import-spreadsheet-submit"
+            >
+              {#if submitting}
+                {m.board_import_submitting()}
+              {:else if mode === 'append'}
+                {m.board_import_submit_append()}
+              {:else}
+                {m.board_import_submit_new()}
+              {/if}
+            </Button>
+          </Dialog.Footer>
+        </form>
+      {/if}
     {/if}
   </Dialog.Content>
 </Dialog.Root>

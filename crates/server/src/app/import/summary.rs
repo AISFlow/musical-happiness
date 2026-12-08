@@ -32,6 +32,16 @@ pub enum ImportFormat {
     Trello,
     /// Notion Markdown and CSV ZIP export.
     Notion,
+    /// RFC 5545 iCalendar `.ics` export (Google, Apple, or Outlook Calendar).
+    Ics,
+    /// Todoist CSV or JSON export.
+    Todoist,
+    /// `TickTick` CSV or JSON backup export.
+    Ticktick,
+    /// Microsoft To Do CSV or JSON export.
+    MsTodo,
+    /// Day One `.zip` journal export (personal-space diary only).
+    Dayone,
 }
 
 impl ImportFormat {
@@ -42,14 +52,24 @@ impl ImportFormat {
             Self::Fvoci => "fvoci",
             Self::Trello => "trello",
             Self::Notion => "notion",
+            Self::Ics => "ics",
+            Self::Todoist => "todoist",
+            Self::Ticktick => "ticktick",
+            Self::MsTodo => "mstodo",
+            Self::Dayone => "dayone",
         }
     }
 
+    /// Whether this format can append cards directly onto an existing board (`boardId`).
+    #[must_use]
+    pub const fn supports_target_board(self) -> bool {
+        matches!(
+            self,
+            Self::Ics | Self::Todoist | Self::Ticktick | Self::MsTodo
+        )
+    }
+
     /// Validates that an uploaded file name and byte size match this import format.
-    ///
-    /// - `fvoci`: requires `.fvoci` or `.zip` and non-empty bytes.
-    /// - `trello`: requires `.json` and non-empty bytes.
-    /// - `notion`: requires `.zip` and non-empty bytes.
     ///
     /// # Errors
     ///
@@ -66,13 +86,19 @@ impl ImportFormat {
         let ok = match self {
             Self::Fvoci => matches!(ext.as_deref(), Some("fvoci" | "zip")),
             Self::Trello => matches!(ext.as_deref(), Some("json")),
-            Self::Notion => matches!(ext.as_deref(), Some("zip")),
+            Self::Notion | Self::Dayone => matches!(ext.as_deref(), Some("zip")),
+            Self::Ics => matches!(ext.as_deref(), Some("ics" | "ical")),
+            Self::Todoist | Self::Ticktick | Self::MsTodo => {
+                matches!(ext.as_deref(), Some("csv" | "json"))
+            }
         };
         if !ok {
             let expected = match self {
                 Self::Fvoci => ".fvoci or .zip",
                 Self::Trello => ".json",
-                Self::Notion => ".zip",
+                Self::Notion | Self::Dayone => ".zip",
+                Self::Ics => ".ics",
+                Self::Todoist | Self::Ticktick | Self::MsTodo => ".csv or .json",
             };
             return Err(AppError::bad_request(format_args!(
                 "import format `{self}` requires a {expected} file"
@@ -101,6 +127,11 @@ impl FromStr for ImportFormat {
             "fvoci" => Ok(Self::Fvoci),
             "trello" => Ok(Self::Trello),
             "notion" => Ok(Self::Notion),
+            "ics" => Ok(Self::Ics),
+            "todoist" => Ok(Self::Todoist),
+            "ticktick" => Ok(Self::Ticktick),
+            "mstodo" => Ok(Self::MsTodo),
+            "dayone" => Ok(Self::Dayone),
             other => Err(ParseImportFormatError(other.to_owned())),
         }
     }
@@ -124,6 +155,9 @@ pub struct ImportCounts {
     /// Number of course units created (`BlockType::Unit`).
     #[serde(default)]
     pub units: usize,
+    /// Number of diary entries created or merged (`BlockType::Entry`).
+    #[serde(default)]
+    pub entries: usize,
     /// Number of comments created (`BlockType::Comment`).
     pub comments: usize,
     /// Number of files stored.
@@ -148,6 +182,8 @@ pub enum ImportWarningCode {
     MarkdownDegraded,
     /// An unsupported or duplicate entry in the bundle was skipped.
     UnsupportedEntrySkipped,
+    /// A duplicate item (such as a repeated iCalendar `UID`) was skipped.
+    DuplicateSkipped,
     /// A source item referenced an unknown list, card, or container ID.
     UnresolvedReference,
     /// A CSV row or companion Markdown file produced a non-fatal notice.

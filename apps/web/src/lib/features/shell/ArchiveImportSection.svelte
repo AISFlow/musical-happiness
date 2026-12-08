@@ -15,8 +15,8 @@
   import { saveBlob } from '$lib/save.ts';
   import {
     IMPORT_FORMATS,
-    type ImportFormat,
     type ImportSummary,
+    type WorkspaceImportFormat,
   } from '$lib/state/import-types.ts';
   import { isGuest } from '$lib/state/people.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -47,7 +47,7 @@
   }: Props = $props();
 
   const uid = $props.id();
-  let format = $state<ImportFormat>('fvoci');
+  let format = $state<WorkspaceImportFormat>('fvoci');
   let packingFolder = $state(false);
   let folderError = $state<string | undefined>(undefined);
   let importField: HTMLInputElement | null = null;
@@ -65,16 +65,24 @@
     };
   }
 
-  const ACCEPT_BY_FORMAT: Record<ImportFormat, string> = {
+  const ACCEPT_BY_FORMAT: Record<WorkspaceImportFormat, string> = {
     fvoci: '.fvoci,.zip,application/zip',
     trello: '.json,application/json',
     notion: '.zip,application/zip',
+    ics: '.ics,.ical,text/calendar',
+    todoist: '.csv,.json,text/csv,application/json',
+    ticktick: '.csv,.json,text/csv,application/json',
+    mstodo: '.csv,.json,text/csv,application/json',
   };
 
-  const FORMAT_LABELS: Record<ImportFormat, () => string> = {
+  const FORMAT_LABELS: Record<WorkspaceImportFormat, () => string> = {
     fvoci: m.shell_import_format_fvoci,
     trello: m.shell_import_format_trello,
     notion: m.shell_import_format_notion,
+    ics: m.shell_import_format_ics,
+    todoist: m.shell_import_format_todoist,
+    ticktick: m.shell_import_format_ticktick,
+    mstodo: m.shell_import_format_mstodo,
   };
 
   const hintText = $derived.by(() => {
@@ -83,6 +91,14 @@
         return m.shell_import_hint_trello({ workspace: workspaceName });
       case 'notion':
         return m.shell_import_hint_notion({ workspace: workspaceName });
+      case 'ics':
+        return m.shell_import_hint_ics({ workspace: workspaceName });
+      case 'todoist':
+        return m.shell_import_hint_todoist({ workspace: workspaceName });
+      case 'ticktick':
+        return m.shell_import_hint_ticktick({ workspace: workspaceName });
+      case 'mstodo':
+        return m.shell_import_hint_mstodo({ workspace: workspaceName });
       default:
         return m.shell_import_hint({ workspace: workspaceName });
     }
@@ -128,6 +144,12 @@
       items.push({
         key: 'units',
         label: m.shell_import_count_units({ count: counts.units ?? 0 }),
+      });
+    }
+    if ((counts.entries ?? 0) > 0) {
+      items.push({
+        key: 'entries',
+        label: m.shell_import_count_entries({ count: counts.entries ?? 0 }),
       });
     }
     if (counts.comments > 0) {
@@ -235,7 +257,7 @@
       label={m.shell_import_format()}
       value={format}
       options={IMPORT_FORMATS.map((value) => ({ value, label: FORMAT_LABELS[value]() }))}
-      onChange={(next: ImportFormat) => {
+      onChange={(next: WorkspaceImportFormat) => {
         format = next;
       }}
     />

@@ -23,6 +23,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         ))
         .routes(routes!(handle_get_diary_entry_body_version))
         .routes(routes!(handle_restore_diary_entry_body_version))
+        .merge(super::diary_import::routes())
 }
 
 /// The versions of an entry's body

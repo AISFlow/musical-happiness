@@ -17,6 +17,12 @@ use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::Telling;
 
+mod personal_imports;
+pub use personal_imports::{
+    DiaryDayImport, DiaryImportOutcome, ICS_UID_FIELD, PersonalBoardAppend, PersonalBoardAppended,
+    PersonalBoardPlan,
+};
+
 /// What a write of planned cards came to.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlannedAppend {

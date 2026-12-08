@@ -302,7 +302,11 @@ export class Workspace {
   exportWorkspace(): Promise<DownloadedFile | undefined> {
     return exportWorkspaceArchive(this.transfers, this.backend, this.info);
   }
-  importArchive(file: File, format: ImportFormat = 'fvoci'): Promise<ImportSummary | undefined> {
+  importArchive(
+    file: File,
+    format: ImportFormat = 'fvoci',
+    boardId?: string,
+  ): Promise<ImportSummary | undefined> {
     return importWorkspaceArchive(
       this.transfers,
       this.backend,
@@ -311,6 +315,20 @@ export class Workspace {
       () => this.#refresh(),
       file,
       format,
+      boardId,
+    );
+  }
+  importDiaryDayOne(diaryId: string, file: File): Promise<ImportSummary | undefined> {
+    const workspace = this.info;
+    if (!workspace || !this.backend.importDiaryDayOne) return Promise.resolve(undefined);
+    return this.transfers.run(
+      'import',
+      `dayone ${diaryId} ${file.name} ${file.size} ${file.lastModified}`,
+      file.name,
+      (options) => {
+        if (!this.backend.importDiaryDayOne) throw new Error('missing diary importer');
+        return this.backend.importDiaryDayOne(workspace.id, diaryId, file, options);
+      },
     );
   }
   deleteContainer(containerId: string): Promise<void> {

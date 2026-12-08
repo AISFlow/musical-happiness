@@ -16,6 +16,7 @@ import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
 import Share2Icon from '@lucide/svelte/icons/share-2';
 import Trash2Icon from '@lucide/svelte/icons/trash-2';
 import Undo2Icon from '@lucide/svelte/icons/undo-2';
+import UploadIcon from '@lucide/svelte/icons/upload';
 import UsersIcon from '@lucide/svelte/icons/users';
 import { SvelteMap } from 'svelte/reactivity';
 
@@ -309,14 +310,27 @@ export function diaryBarTools(options: {
   containerId?: string | undefined;
   onRename: () => void;
   onTrash: () => void;
+  onImportDayOne?: (() => void) | undefined;
   onDelete: () => void;
   onPrint?: (() => void) | undefined;
 }): ContainerBarTools {
-  const { title, workspace, containerId, onRename, onTrash, onDelete, onPrint } = options;
+  const { title, workspace, containerId, onRename, onTrash, onImportDayOne, onDelete, onPrint } =
+    options;
   const label = m.diary_menu({ title });
+  const importing: MenuAction[] = onImportDayOne
+    ? [
+        {
+          id: 'import-dayone',
+          label: m.diary_import_dayone(),
+          icon: UploadIcon,
+          separated: true,
+          afterClose: onImportDayOne,
+        },
+      ]
+    : [];
   const exporting =
     workspace && containerId
-      ? exportActions(workspace, { id: containerId, kind: 'diary' }, true)
+      ? exportActions(workspace, { id: containerId, kind: 'diary' }, importing.length === 0)
       : [];
   return {
     menu: {
@@ -331,8 +345,9 @@ export function diaryBarTools(options: {
           icon: RotateCcwIcon,
           afterClose: onTrash,
         },
+        ...importing,
         ...exporting,
-        printAction(onPrint, exporting.length === 0),
+        printAction(onPrint, importing.length === 0 && exporting.length === 0),
         {
           id: 'delete',
           label: m.shell_delete_diary(),

@@ -517,8 +517,10 @@ async fn keep_a_diary(case: &mut Case) {
         json!({"title": title}),
     )
     .await;
-    let diary = format!("{diaries}/{}", case.remember(&diary, "id"));
+    let diary_id = case.remember(&diary, "id");
+    let diary = format!("{diaries}/{diary_id}");
     ask(case, "getDiaries", get.clone(), &diaries, json!({})).await;
+    import_dayone_in_own_space(case, &own.id, &diary_id).await;
     let written = json!({"date": "2024-02-29", "mood": "good", "weather": title});
     let entries = format!("{diary}/entries");
     let made = ask(case, "createDiaryEntry", post.clone(), &entries, written).await;
@@ -555,6 +557,69 @@ async fn keep_a_diary(case: &mut Case) {
     ask(case, "getDeletedDiaryEntries", get, &trash, json!({})).await;
     let back = format!("{entry}/restore");
     ask(case, "restoreDiaryEntry", post, &back, json!({})).await;
+}
+
+async fn import_dayone_in_own_space(case: &mut Case, own_workspace_id: &str, diary_id: &str) {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use sha2::{Digest as _, Sha256};
+    use std::io::Write as _;
+
+    let journal = json!({
+        "entries": [{
+            "uuid": "D1-PARITY",
+            "creationDate": "2024-03-01T10:00:00Z",
+            "timeZone": "Asia/Seoul",
+            "text": format!("{} dayone entry", case.label),
+        }]
+    });
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut cursor);
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("Journal.json", opts).expect("start file");
+        zip.write_all(journal.to_string().as_bytes())
+            .expect("write journal");
+        zip.finish().expect("finish zip");
+    }
+    let zip_bytes = cursor.into_inner();
+    let meta = format!(
+        "purpose {},filename {}",
+        STANDARD.encode("import"),
+        STANDARD.encode("dayone.zip"),
+    );
+    let uploads_path = format!("/w/{own_workspace_id}/uploads");
+    let created = Client::send(
+        case.client
+            .request(Method::POST, &uploads_path)
+            .header("Tus-Resumable", "1.0.0")
+            .header("Upload-Length", zip_bytes.len().to_string())
+            .header("Upload-Metadata", meta),
+    )
+    .await;
+    assert!(created.status.is_success(), "{}", created.text());
+    let upload_id = created.header("fvoci-upload-id");
+    case.identifiers.push(upload_id.clone());
+    let checksum = format!("sha256 {}", STANDARD.encode(Sha256::digest(&zip_bytes)));
+    let patched = Client::send(
+        case.client
+            .request(Method::PATCH, &format!("{uploads_path}/{upload_id}"))
+            .header("Tus-Resumable", "1.0.0")
+            .header("Content-Type", "application/offset+octet-stream")
+            .header("Upload-Offset", "0")
+            .header("Upload-Checksum", checksum)
+            .body(zip_bytes),
+    )
+    .await;
+    assert!(patched.status.is_success(), "{}", patched.text());
+    let import_req = case
+        .client
+        .request(
+            Method::POST,
+            &format!("/w/{own_workspace_id}/diaries/import"),
+        )
+        .json(&json!({"diaryId": diary_id, "uploadId": upload_id}));
+    case.send("importDiaryDayOne", import_req).await;
 }
 
 /// The founder keeps a webhook endpoint of their organization: registers it, finds it,

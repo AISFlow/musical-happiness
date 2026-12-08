@@ -460,6 +460,9 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
   importArchive(workspaceId: string, file: File, options?: ImportOptions) {
     return this.#transfers.importArchive(workspaceId, file, options);
   }
+  importDiaryDayOne(workspaceId: string, diaryId: string, file: File, options?: UploadOptions) {
+    return this.#transfers.importDiaryDayOne(workspaceId, diaryId, file, options);
+  }
 
   watchContainer(containerId: string, listener: ChangeListener): () => void {
     return this.#live.watch(containerId, listener);
