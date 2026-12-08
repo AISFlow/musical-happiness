@@ -345,7 +345,7 @@ async fn a_member_who_leaves_takes_their_days_and_the_routine_stays() {
         ))
         .await
         .expect("read");
-    assert_eq!(days, [alice.clone()]);
+    assert_eq!(days, std::slice::from_ref(&alice));
     let still = test
         .routine(&ws, &study.id)
         .await
