@@ -305,30 +305,41 @@ impl Formula {
     }
 }
 
-/// Renames in the text of a formula every `prop("from")` to `prop("to")`, keeping
+/// Renames in the text of a formula every `prop("from")` to `prop("to")` of `renames`
+/// (`(from, to)` pairs, the first of a `from` counting), all at once: each reference is
+/// read against the names as they were before any rename, so that renaming `A` to `B`
+/// and `B` to `C` together, or swapping two names, renames each reference once. Keeps
 /// everything else as it was written; `None` when the text names no `from` or cannot be
 /// read.
 #[must_use]
-pub fn rename_reference(text: &str, from: &str, to: &str) -> Option<String> {
+pub fn rename_references(text: &str, renames: &[(String, String)]) -> Option<String> {
     let tokens = lex::tokens(text).ok()?;
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
-    let mut renamed = false;
+    let mut changed = false;
     for window in tokens.windows(3) {
         let [call, open, named] = window else {
             continue;
         };
         let is_prop = matches!(&call.token, lex::Token::Name(name) if name == "prop");
-        let names_from = matches!(&named.token, lex::Token::Text(name) if name == from);
-        if is_prop && open.token == lex::Token::Open && names_from {
+        let lex::Token::Text(name) = &named.token else {
+            continue;
+        };
+        let to = renames
+            .iter()
+            .find_map(|(from, to)| (from == name).then_some(to));
+        if let Some(to) = to
+            && is_prop
+            && open.token == lex::Token::Open
+        {
             out.extend(&chars[copied..named.at]);
             out.push_str(&quote(to));
             copied = named.at + named.len;
-            renamed = true;
+            changed = true;
         }
     }
-    if !renamed {
+    if !changed {
         return None;
     }
     out.extend(&chars[copied..]);

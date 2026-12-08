@@ -1,5 +1,7 @@
 //! What a board's computed values are made of ([`Store::board_computed_source`]): its
-//! cards and the reader's own logged time, read in one snapshot.
+//! cards and the reader's own logged time, read in one snapshot; the same of any board
+//! for a formula's preview ([`Store::board_preview_source`]); and the logged time alone
+//! ([`Store::board_logged_time`]), for cards read already.
 
 use std::collections::HashMap;
 
@@ -10,8 +12,18 @@ use serde_json::Value;
 use crate::Store;
 use crate::blocks::OLDEST_FIRST;
 use crate::containers;
-use crate::db::Id;
+use crate::db::{Id, Scope};
 use crate::error::StoreError;
+
+/// Whether a board that computes nothing is read for its computed values.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// Only a board with a formula or a rollup: nothing of one without.
+    IfComputing,
+    /// Any board: a formula's preview reads the properties it names on a board that
+    /// computes nothing yet.
+    Always,
+}
 
 impl Store {
     /// The board's card properties and rule of done, and its cards that are no
@@ -30,6 +42,52 @@ impl Store {
         board_id: &str,
         user_id: &str,
     ) -> Result<BoardSource, StoreError> {
+        self.computed_source(board_id, user_id, Reading::IfComputing)
+            .await
+    }
+
+    /// What a formula is previewed on: [`Self::board_computed_source`] of the board
+    /// whether it computes anything yet or not, so that the first formula of a board
+    /// reads the properties and cards it names.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::board_computed_source`].
+    pub async fn board_preview_source(
+        &self,
+        board_id: &str,
+        user_id: &str,
+    ) -> Result<BoardSource, StoreError> {
+        self.computed_source(board_id, user_id, Reading::Always)
+            .await
+    }
+
+    /// The milliseconds `user_id` logged on each card of the board `board_id` in finished
+    /// time entries, by card identifier, as [`Self::board_computed_source`] reads them:
+    /// for computed values of cards read already, as an export reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns the database's error, or [`StoreError::Corrupt`] for a row that cannot be
+    /// read.
+    pub async fn board_logged_time(
+        &self,
+        board_id: &str,
+        user_id: &str,
+    ) -> Result<HashMap<String, i64>, StoreError> {
+        if !is_id(board_id) || !is_id(user_id) {
+            return Ok(HashMap::new());
+        }
+        self.read_snapshot(async |snapshot| logged_time(snapshot.scope(), board_id, user_id).await)
+            .await
+    }
+
+    async fn computed_source(
+        &self,
+        board_id: &str,
+        user_id: &str,
+        reading: Reading,
+    ) -> Result<BoardSource, StoreError> {
         if !is_id(board_id) || !is_id(user_id) {
             return Ok(BoardSource::default());
         }
@@ -38,11 +96,12 @@ impl Store {
             let Some(board) = containers::find_container(scope, board_id).await? else {
                 return Ok(BoardSource::default());
             };
-            // A board that computes nothing reads no cards for it.
-            if !board
-                .card_properties
-                .iter()
-                .any(|definition| definition.property_type.is_computed())
+            // A board that computes nothing reads no cards for it, but for a preview.
+            if reading == Reading::IfComputing
+                && !board
+                    .card_properties
+                    .iter()
+                    .any(|definition| definition.property_type.is_computed())
             {
                 return Ok(BoardSource::default());
             }
@@ -69,23 +128,33 @@ impl Store {
                     updated_at: row.time(4)?,
                 });
             }
-            let mut sql = scope.sql(["SELECT block_id, \
-                 round(EXTRACT(EPOCH FROM sum(ended_at - started_at)) * 1000)::bigint \
-                 FROM time_entries WHERE "]);
-            sql.push_bind("user_id = ", Id(user_id))
-                .push_bind(" AND container_id = ", Id(board_id))
-                .push(" AND block_id IS NOT NULL AND ended_at IS NOT NULL GROUP BY block_id");
-            let mut logged = HashMap::new();
-            for row in scope.fetch_all(sql).await? {
-                logged.insert(row.id(0)?, row.int(1)?);
-            }
             Ok(BoardSource {
                 definitions: board.card_properties,
                 done_when: board.done_when,
                 cards,
-                logged,
+                logged: logged_time(scope, board_id, user_id).await?,
             })
         })
         .await
     }
+}
+
+/// The milliseconds `user_id` logged on each card of the board in finished time entries
+/// (theirs alone, as time entries are only their owner's), by card identifier.
+async fn logged_time(
+    scope: &mut Scope<'_>,
+    board_id: &str,
+    user_id: &str,
+) -> Result<HashMap<String, i64>, StoreError> {
+    let mut sql = scope.sql(["SELECT block_id, \
+         round(EXTRACT(EPOCH FROM sum(ended_at - started_at)) * 1000)::bigint \
+         FROM time_entries WHERE "]);
+    sql.push_bind("user_id = ", Id(user_id))
+        .push_bind(" AND container_id = ", Id(board_id))
+        .push(" AND block_id IS NOT NULL AND ended_at IS NOT NULL GROUP BY block_id");
+    let mut logged = HashMap::new();
+    for row in scope.fetch_all(sql).await? {
+        logged.insert(row.id(0)?, row.int(1)?);
+    }
+    Ok(logged)
 }

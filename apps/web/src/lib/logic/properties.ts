@@ -215,6 +215,8 @@ const UNKNOWN_BEHAVIOR = behavior({});
 /**
  * A formula or a rollup: computed by the server for each card and read from
  * what the open board read (`computedOf`), never stored on the card or edited.
+ * Its column's footer counts nothing: what a card stores of it is nothing, which
+ * a count would take for empty.
  */
 const COMPUTED_BEHAVIOR = behavior({
   isReadOnly: true,

@@ -3,7 +3,7 @@ use jiff::tz::TimeZone;
 
 use super::{
     Clock, DatePoint, Formula, FormulaErrorKind, FormulaFault, FormulaType, FormulaValue,
-    parse_references, rename_reference,
+    parse_references, rename_references,
 };
 
 /// 2026-03-05 12:00 UTC.
@@ -308,17 +308,44 @@ fn a_text_cannot_grow_past_its_cap_however_it_is_doubled() {
     assert_eq!(grown, FormulaValue::Fault(FormulaFault::TextTooLong));
 }
 
+fn renames(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(from, to)| ((*from).to_owned(), (*to).to_owned()))
+        .collect()
+}
+
 #[test]
 fn a_rename_rewrites_the_references_alone() {
     assert_eq!(
-        rename_reference(
+        rename_references(
             "prop(\"Budget\") - prop(\"Spent\") + len(\"Budget\")",
-            "Budget",
-            "Cost \"A\""
+            &renames(&[("Budget", "Cost \"A\"")])
         ),
         Some("prop(\"Cost \\\"A\\\"\") - prop(\"Spent\") + len(\"Budget\")".to_owned())
     );
-    assert_eq!(rename_reference("prop(\"Spent\")", "Budget", "Cost"), None);
+    assert_eq!(
+        rename_references("prop(\"Spent\")", &renames(&[("Budget", "Cost")])),
+        None
+    );
+}
+
+#[test]
+fn renames_are_made_at_once_so_a_chain_and_a_swap_rename_each_reference_once() {
+    assert_eq!(
+        rename_references(
+            "prop(\"A\") + prop(\"B\")",
+            &renames(&[("A", "B"), ("B", "C")])
+        ),
+        Some("prop(\"B\") + prop(\"C\")".to_owned())
+    );
+    assert_eq!(
+        rename_references(
+            "prop(\"A\") - prop(\"B\")",
+            &renames(&[("A", "B"), ("B", "A")])
+        ),
+        Some("prop(\"B\") - prop(\"A\")".to_owned())
+    );
 }
 
 #[test]

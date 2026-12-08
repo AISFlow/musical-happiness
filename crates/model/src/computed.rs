@@ -16,7 +16,9 @@ use std::collections::HashMap;
 use crate::card_property::{CardPropertyDefinition, CardPropertyError, PropertyType};
 use crate::formula::{self, Formula, FormulaErrorKind, FormulaType};
 
-pub use board::{BoardCards, BoardComputed, BoardSource, CardSource, ComputedCard};
+pub use board::{
+    BoardCards, BoardComputed, BoardSource, COMPUTED_TEXT_BYTES, CardSource, ComputedCard,
+};
 pub use preview::{FORMULA_PREVIEW_CARDS, FormulaPreview, FormulaPreviewRequest};
 use rollup::RollupRead;
 pub use rollup::{RollupAggregate, RollupSettings, RollupSource};
