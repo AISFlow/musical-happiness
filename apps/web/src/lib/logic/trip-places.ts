@@ -179,27 +179,79 @@ function dmsPairs(text: string): [number, number][] {
   return pairs;
 }
 
-const outside = (taken: readonly (readonly [number, number])[], start: number, end: number) =>
-  taken.every(([s, e]) => end <= s || start >= e);
+/** How many of `items`, in order, come before the first that `isAfter` holds for. */
+function countBefore<T>(items: readonly T[], isAfter: (item: T) => boolean): number {
+  let [low, high] = [0, items.length];
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (isAfter(items[middle] as T)) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+}
 
-function scanText(text: string): Found[] {
+/**
+ * Whether `start..end` overlaps one of `taken`, spans sorted by their starts that do not
+ * overlap each other: only the last that starts before `end` can.
+ */
+function overlaps(taken: readonly (readonly [number, number])[], start: number, end: number) {
+  const startingBefore = countBefore(taken, ([spanStart]) => spanStart >= end);
+  return startingBefore > 0 && (taken[startingBefore - 1]?.[1] ?? 0) > start;
+}
+
+/**
+ * The places among `candidates`, spans of coordinates in reading order: each that
+ * overlaps none of `taken` (spans of the kinds before, sorted and apart) nor a place of
+ * its own kind before it, read while fewer than `limit` of `before` (the places of the
+ * kinds before, in reading order) and of its own stand before the next.
+ */
+function coordinates(
+  text: string,
+  candidates: readonly [number, number][],
+  taken: readonly (readonly [number, number])[],
+  before: readonly Found[],
+  limit: number,
+): Found[] {
+  const found: Found[] = [];
+  let ownEnd = 0;
+  for (const [start, end] of candidates) {
+    if (countBefore(before, (place) => place.at >= start) + found.length >= limit) break;
+    if (start < ownEnd || overlaps(taken, start, end)) continue;
+    const parsed = parseLocationText(text.slice(start, end));
+    if (parsed && (parsed.source === 'decimal_coords' || parsed.source === 'dms_coords')) {
+      ownEnd = end;
+      found.push({ at: start, span: [start, end], linkText: undefined, parsed, url: undefined });
+    }
+  }
+  return found;
+}
+
+const byPosition = (a: Found, b: Found): number => a.at - b.at;
+
+/**
+ * The first `limit` places, in reading order, of text that is no link, as the server
+ * reads them (`crates/model/src/trip_places/scan.rs`): a span of text is one place, a
+ * URL's before coordinates', DMS before decimal coordinates', and of two of one kind the
+ * first's. Each kind is read only up to where `limit` places stand before it.
+ */
+function scanText(text: string, limit: number): Found[] {
   const found: Found[] = [];
   const taken: [number, number][] = [];
   for (const [start, end] of urls(text)) {
+    if (found.length === limit) break;
     taken.push([start, end]);
     const url = text.slice(start, end);
     const parsed = parseLocationText(url);
     if (parsed) found.push({ at: start, span: [start, end], linkText: undefined, parsed, url });
   }
-  for (const [start, end] of [...dmsPairs(text), ...decimalPairs(text)]) {
-    if (!outside(taken, start, end)) continue;
-    const parsed = parseLocationText(text.slice(start, end));
-    if (parsed && (parsed.source === 'decimal_coords' || parsed.source === 'dms_coords')) {
-      taken.push([start, end]);
-      found.push({ at: start, span: [start, end], linkText: undefined, parsed, url: undefined });
-    }
-  }
-  return found;
+  const dms = coordinates(text, dmsPairs(text), taken, found, limit);
+  taken.push(...dms.map((place) => [...place.span] as [number, number]));
+  taken.sort((a, b) => a[0] - b[0]);
+  found.push(...dms);
+  found.sort(byPosition);
+  const decimal = coordinates(text, decimalPairs(text), taken, found, limit);
+  found.push(...decimal);
+  return found.sort(byPosition).slice(0, limit);
 }
 
 /** The time a line starts with (`9:05`, then a space, a dash or nothing), as `HH:MM`, and its end. */
@@ -256,11 +308,24 @@ function coalesce(segments: readonly Segment[]): Segment[] {
   return merged;
 }
 
-function placesOfLine(segments: readonly Segment[]): Omit<NotePlace, 'ordinal' | 'line'>[] {
+/**
+ * The first `limit` places of one line, in the order they are written. The line is read
+ * only as far as it takes to find them; their label is the words of the whole line but
+ * its time and those places.
+ */
+function placesOfLine(
+  segments: readonly Segment[],
+  limit: number,
+): Omit<NotePlace, 'ordinal' | 'line'>[] {
   let plain = '';
   const found: Found[] = [];
   for (const segment of coalesce(segments)) {
     const at = plain.length;
+    const left = limit - found.length;
+    if (left <= 0) {
+      plain += segment.text;
+      continue;
+    }
     const parsedLink = segment.href ? parseLocationText(segment.href) : undefined;
     if (segment.href && parsedLink) {
       const shown = segment.text.trim();
@@ -271,7 +336,7 @@ function placesOfLine(segments: readonly Segment[]): Omit<NotePlace, 'ordinal' |
       continue;
     }
     plain += segment.text;
-    for (const one of scanText(segment.text)) {
+    for (const one of scanText(segment.text, left)) {
       found.push({ ...one, at: one.at + at, span: [one.span[0] + at, one.span[1] + at] });
     }
   }
@@ -296,8 +361,9 @@ export function notePlaces(body: unknown): NotePlace[] {
   const places: NotePlace[] = [];
   for (const [line, segments] of lines.entries()) {
     if (!segments) continue;
-    for (const place of placesOfLine(segments)) {
-      if (places.length === MAX_PLACES_PER_NOTE) return places;
+    const left = MAX_PLACES_PER_NOTE - places.length;
+    if (left === 0) break;
+    for (const place of placesOfLine(segments, left)) {
       places.push({ ordinal: places.length + 1, line, ...place });
     }
   }

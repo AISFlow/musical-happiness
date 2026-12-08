@@ -11,6 +11,7 @@ import {
   toHomeMinor,
 } from '../../src/lib/logic/trip-settle.ts';
 
+import { settingsToSave } from '../../src/lib/features/trip/trip-format.ts';
 import { expense, traveler } from './support/trip-fixtures.ts';
 
 const KRW = { homeCurrency: 'KRW', exchangeRates: { USD: 1350, JPY: 9.1 } };
@@ -174,5 +175,41 @@ describe('rates when the home currency changes', () => {
   it('clears them where the new home has no rate, and keeps them where home stays', () => {
     expect(rebasedRates({ USD: 1350 }, 'KRW', 'EUR')).toEqual({});
     expect(rebasedRates({ USD: 1350 }, 'KRW', 'KRW')).toEqual({ USD: 1350 });
+  });
+});
+
+describe('what a save of the settings sends', () => {
+  const opened = {
+    startDate: null,
+    endDate: null,
+    homeCurrency: 'KRW',
+    defaultTripCurrency: 'KRW',
+    budgetHomeMinor: 100,
+    shareHideExpenses: false,
+    shareHideSensitiveNotes: false,
+    allowExternalGeo: false,
+  };
+  const now = { homeCurrency: 'KRW', exchangeRates: { USD: 1350 } };
+
+  it('sends the budget with a new home currency, even where its number is the same', () => {
+    // 100 KRW written over as 100 JPY: the same number of minor units, of another currency.
+    expect(settingsToSave({ ...opened, homeCurrency: 'JPY' }, opened, now)).toEqual({
+      homeCurrency: 'JPY',
+      exchangeRates: rebasedRates(now.exchangeRates, 'KRW', 'JPY'),
+      budgetHomeMinor: 100,
+    });
+    const cleared = settingsToSave(
+      { ...opened, homeCurrency: 'USD', budgetHomeMinor: null },
+      opened,
+      now,
+    );
+    expect(cleared).toMatchObject({ homeCurrency: 'USD', budgetHomeMinor: null });
+  });
+
+  it('sends nothing else that was not changed', () => {
+    expect(settingsToSave({ ...opened, endDate: '2026-07-12' }, opened, now)).toEqual({
+      endDate: '2026-07-12',
+    });
+    expect(settingsToSave(opened, opened, now)).toEqual({});
   });
 });

@@ -9,13 +9,14 @@
 
   Saving sends only what was changed here, so that what another changed
   meanwhile stays; a new home currency carries the rates over to it
-  (`rebasedRates`), or clears them where it has none.
+  (`rebasedRates`), or clears them where it has none, and the budget as
+  written, in it (`settingsToSave`).
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { currencyExponent, parseMoney, rebasedRates } from '$lib/logic/trip-settle.ts';
+  import { currencyExponent, parseMoney } from '$lib/logic/trip-settle.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import type { TripSettingsUpdate } from '$lib/state/trip-types.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -23,7 +24,7 @@
   import { Switch } from '$lib/ui/switch/index.js';
 
   import TripDrawer from './TripDrawer.svelte';
-  import { changedFields, type TripShown } from './trip-format.ts';
+  import { settingsToSave, type TripShown } from './trip-format.ts';
 
   interface Props {
     open: boolean;
@@ -85,16 +86,8 @@
     event.preventDefault();
     budgetInvalid = budgetMinor() === undefined;
     if (budgetInvalid) return;
-    const changes = changedFields(written(), opened);
-    if (changes.homeCurrency) {
-      // The rates are to the home currency: they move with it, as they are now.
-      const now = edit.snapshot?.settings ?? start;
-      changes.exchangeRates = rebasedRates(
-        now.exchangeRates,
-        now.homeCurrency,
-        changes.homeCurrency,
-      );
-    }
+    // The rates are to the home currency, and the budget in it: they move with it.
+    const changes = settingsToSave(written(), opened, edit.snapshot?.settings ?? start);
     if (Object.keys(changes).length === 0) {
       open = false;
       return;

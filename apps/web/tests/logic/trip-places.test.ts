@@ -112,3 +112,51 @@ describe('the way of a day', () => {
     expect(days.map((day) => day.noteId)).toEqual(['d']);
   });
 });
+
+describe('a note of more places than it gives', () => {
+  /** `count` pairs of decimal coordinates, one after another, and nothing else. */
+  const pairs = (count: number): string =>
+    Array.from(
+      { length: count },
+      (_, at) => `${10 + (at % 60)}.${String(at % 10_000).padStart(4, '0')}, 1.0001`,
+    ).join(' ');
+  const crowded =
+    "09:00 35.6812, 139.7671°12'N 45°30'E https://www.google.com/maps/@35.1234,139.5678,15z " +
+    '1.234, 2.345, 3.456, 4.567 http://example.com/12.345,67.891 48°51\'24"N, 2°21\'08"E ';
+
+  it('reads a line of 100,000 pairs only as far as the 200 places a note gives', () => {
+    const started = performance.now();
+    const places = notePlaces({ type: 'doc', content: [line(pairs(100_000))] });
+    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(places.map((place) => place.ordinal)).toEqual(
+      Array.from({ length: 200 }, (_, at) => at + 1),
+    );
+    expect(places[199]?.lat).toBeCloseTo(10 + (199 % 60) + 0.0199, 9);
+  });
+
+  it('keeps the places the line crossing the cap leaves unread in its label, as the server does', () => {
+    const places = notePlaces({
+      type: 'doc',
+      content: [line(pairs(199)), line('12:30 Lunch 37.5665, 126.9780 then 37.5512, 126.9882')],
+    });
+    expect(places).toHaveLength(200);
+    expect(places[199]).toMatchObject({
+      line: 1,
+      label: 'Lunch then 37.5512, 126.9882',
+      time: '12:30',
+    });
+  });
+
+  it('gives of a line read up to a share the first of its places read whole', () => {
+    const where = ({ lat, lng, source, url }: NotePlace) => ({ lat, lng, source, url });
+    const whole = notePlaces({ type: 'doc', content: [line(crowded.repeat(20))] });
+    expect(new Set(whole.map((place) => place.source)).size).toBe(3);
+    for (const before of [120, 150, 199]) {
+      const read = notePlaces({
+        type: 'doc',
+        content: [line(pairs(before)), line(crowded.repeat(20))],
+      });
+      expect(read.slice(before).map(where)).toEqual(whole.slice(0, 200 - before).map(where));
+    }
+  });
+});

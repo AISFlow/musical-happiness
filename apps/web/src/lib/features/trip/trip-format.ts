@@ -4,12 +4,15 @@
  * carries whether it is the reader's (`TripSnapshot`) or read by its link.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
+import { rebasedRates } from '$lib/logic/trip-settle.ts';
 import type {
   SharedTripSnapshot,
   TripDaySummary,
   TripExpenseCategory,
   TripGeoStatus,
   TripNotePlace,
+  TripSettings,
+  TripSettingsUpdate,
   TripSettlementSummary,
   TripSnapshot,
   TripTransitMode,
@@ -109,6 +112,27 @@ export function changedFields<T extends object>(draft: T, opened: object | undef
   return Object.fromEntries(
     Object.entries(draft).filter(([key, value]) => !same(value, before[key])),
   ) as Partial<T>;
+}
+
+/**
+ * What a save of a trip's settings sends: what is `written` that differs from what was
+ * `opened`, so that what another changed meanwhile stays. A new home currency carries the
+ * rates over to it as they are `now` (`rebasedRates`), and the budget as written, in the
+ * new currency, even where its number of minor units is the same (`100` KRW and `100`
+ * JPY): the server refuses a new home currency of a trip with a budget that leaves the
+ * budget out.
+ */
+export function settingsToSave(
+  written: TripSettingsUpdate,
+  opened: TripSettingsUpdate,
+  now: Pick<TripSettings, 'homeCurrency' | 'exchangeRates'>,
+): TripSettingsUpdate {
+  const changes = changedFields(written, opened);
+  if (changes.homeCurrency) {
+    changes.exchangeRates = rebasedRates(now.exchangeRates, now.homeCurrency, changes.homeCurrency);
+    changes.budgetHomeMinor = written.budgetHomeMinor ?? null;
+  }
+  return changes;
 }
 
 /** A place of a day on the map, in its day's order, with the leg that comes to it. */

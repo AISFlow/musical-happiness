@@ -96,6 +96,31 @@ describe('a trip in memory', () => {
     expect((await trips.snapshot(own, mine.id)).geoStatus.externalGeoAllowed).toBe(true);
   });
 
+  it('refuses a new home currency of a trip with a budget that leaves the budget out, as the server does', async () => {
+    const { backend, shared } = makeEnv();
+    const trips = await backend.trips();
+    const trip = await createTrip(backend, shared, { title: 'Budgeted', visibility: 'open' });
+    await trips.putSettings(shared, trip.id, { budgetHomeMinor: 100 });
+    const refusal = await trips
+      .putSettings(shared, trip.id, { homeCurrency: 'JPY' })
+      .catch((error: unknown) => error);
+    expect(isBackendError(refusal) && refusal.status).toBe(400);
+    expect(isBackendError(refusal) && refusal.errors[0]?.pointer).toBe('/budgetHomeMinor');
+    expect((await trips.snapshot(shared, trip.id)).settings).toMatchObject({
+      homeCurrency: 'KRW',
+      budgetHomeMinor: 100,
+    });
+    const moved = await trips.putSettings(shared, trip.id, {
+      homeCurrency: 'JPY',
+      budgetHomeMinor: 100,
+    });
+    expect(moved).toMatchObject({ homeCurrency: 'JPY', budgetHomeMinor: 100 });
+    // The same currency again, and a trip without a budget, need no word of it.
+    await trips.putSettings(shared, trip.id, { homeCurrency: 'JPY' });
+    await trips.putSettings(shared, trip.id, { budgetHomeMinor: null });
+    await trips.putSettings(shared, trip.id, { homeCurrency: 'USD' });
+  });
+
   it('makes a trip with a note a day of its dates, between its overview and its Plan B', async () => {
     const { backend, shared } = makeEnv();
     const trip = await createTrip(backend, shared, {

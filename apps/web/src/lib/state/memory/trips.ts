@@ -179,6 +179,20 @@ export class MemoryTrips implements Trips {
   async putSettings(workspaceId: string, tripId: string, update: TripSettingsUpdate) {
     await this.#gate();
     const trip = this.#write(workspaceId, tripId);
+    const { homeCurrency, budgetHomeMinor } = trip.settings;
+    if (
+      typeof update.homeCurrency === 'string' &&
+      update.homeCurrency.trim().toUpperCase() !== homeCurrency.toUpperCase() &&
+      typeof budgetHomeMinor === 'number' &&
+      update.budgetHomeMinor === undefined
+    ) {
+      // The budget is minor units of the home currency: a new one says it in it, or none.
+      fail(
+        400,
+        'budgetHomeMinor must be given in the new homeCurrency, or null, when homeCurrency changes on a trip with a budget',
+        { field: 'budgetHomeMinor', reason: 'required' },
+      );
+    }
     trip.settings = { ...patched(trip.settings, update), updatedAt: this.#world.now() };
     this.#told(tripId, 'settings');
     return structuredClone(trip.settings);
