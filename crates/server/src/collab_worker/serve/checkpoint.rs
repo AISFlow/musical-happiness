@@ -203,7 +203,8 @@ pub(super) fn take_refused(error: &TakeError) -> Refused {
             BodyError::TooLarge
             | BodyError::TooManyNodes
             | BodyError::TooDeep
-            | BodyError::TooManyBoardViews,
+            | BodyError::TooManyBoardViews
+            | BodyError::TooManyTransclusions,
         )
         | TakeError::BodyTooLarge { .. } => Refusal::BodyTooLarge,
         TakeError::Body(_) => Refusal::NoBody,

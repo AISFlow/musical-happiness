@@ -55,6 +55,8 @@
   import { emptyDoc, isEmptyDoc, toStoredDoc, validateDoc, type DocNode } from './schema.ts';
   import { choiceList, suggestionList } from './suggestion-list.ts';
   import { SlashMenu } from './slash-menu.ts';
+  import type { TransclusionOptions } from './transclusion.ts';
+  import { transclusionEntry } from './transclusion-suggest.ts';
   import { BodyUpload, fromUpload } from './uploads.ts';
   import { SaveKey } from './save-key.ts';
 
@@ -66,6 +68,7 @@
     resolveUser,
     references,
     boardViews,
+    transclusions,
     onChange,
     onFocus,
     onBlur,
@@ -216,6 +219,23 @@
       }
     : { allowed: false };
   const viewEntries = viewHost ? boardViewEntry(viewHost.choose) : undefined;
+  /** The transclusions of a body that may show them, read when the editor is made (transclusion.ts). */
+  const shownHost = untrack(() => transclusions);
+  const transclusion: TransclusionOptions = shownHost
+    ? {
+        ...shownHost,
+        allowed: true,
+        render: suggestionList({ kind: 'transclusion', label: m.editor_suggest_transclusions }),
+      }
+    : { allowed: false };
+  /** What the slash menu offers to put in a body as wide as the page: a board view, a transclusion. */
+  const wideEntries =
+    viewEntries || shownHost
+      ? (current: Editor) => [
+          ...(viewEntries?.(current) ?? []),
+          ...(shownHost ? transclusionEntry(current) : []),
+        ]
+      : undefined;
   /** The studios, where the body's page offers them; read when the editor is made. */
   const studio = untrack(() => academic);
   const filingStudio = untrack(() => filing);
@@ -223,7 +243,7 @@
   /** The slash menu: the kinds of block, tables, board views, and a file where files can be added (block-menu.ts). */
   const slashMenu = SlashMenu.configure({
     entries: (current) =>
-      slashEntries(current, uploadFile !== undefined, viewEntries, studio, filingStudio),
+      slashEntries(current, uploadFile !== undefined, wideEntries, studio, filingStudio),
     render: suggestionList({ kind: 'slash', label: m.editor_slash_label }),
   });
 
@@ -271,6 +291,7 @@
           mention,
           reference,
           boardView,
+          transclusion,
           emoji: {
             search: async (query) => {
               const found = searchEmoji(await loadEmoji(getLocale()), query);
