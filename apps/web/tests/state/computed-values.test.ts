@@ -16,16 +16,20 @@ import type { Workspace } from '$lib/state/workspace.svelte.ts';
 /** A workspace whose backend answers `values` with what the test hands it, one reading at a time. */
 function fakeWorkspace() {
   const answers: ((cards: ComputedCards) => void)[] = [];
+  const refusals: ((error: unknown) => void)[] = [];
   const listeners = new Set<(change: Change) => void>();
   const values = vi.fn(
     () =>
-      new Promise<ComputedCards>((resolve) => {
+      new Promise<ComputedCards>((resolve, reject) => {
         answers.push(resolve);
+        refusals.push(reject);
       }),
   );
+  const ends = vi.fn((_error: unknown, _reading?: boolean) => false);
   const computed: Computed = { values, preview: vi.fn() };
   const workspace = {
     info: { id: 'ws' },
+    ends,
     backend: {
       computed: () => Promise.resolve(computed),
       watchContainer: (_id: string, listener: (change: Change) => void) => {
@@ -37,7 +41,7 @@ function fakeWorkspace() {
   const tell = (kind: Change['kind']) => {
     for (const listener of listeners) listener({ kind } as Change);
   };
-  return { workspace, values, answers, listeners, tell };
+  return { workspace, values, answers, refusals, ends, listeners, tell };
 }
 
 const flush = async () => {
@@ -123,6 +127,24 @@ describe('the computed values of a board', () => {
     board.resume();
     await flush();
     expect(values).toHaveBeenCalledTimes(2);
+  });
+
+  it('stay as they were when a reading is refused, which goes to the session', async () => {
+    const { workspace, answers, refusals, ends, tell } = fakeWorkspace();
+    const board = new ComputedValues(workspace, 'b5');
+    const release = board.retain();
+    await flush();
+    answers[0]?.({ c5: { n: { type: 'number', value: 7 } } });
+    await flush();
+    tell('blocks');
+    await vi.advanceTimersByTimeAsync(COMPUTED_REREAD_MS);
+    await flush();
+    const refused = new Error('offline');
+    refusals[1]?.(refused);
+    await flush();
+    expect(ends).toHaveBeenCalledWith(refused, true);
+    expect(computedNumber('c5', 'n')).toBe(7);
+    release();
   });
 
   it('keep nothing of a card no longer in the answer', async () => {

@@ -103,11 +103,14 @@ export function guestProblem(error: unknown): { said: string; stale: boolean } {
 
 /** The zones to choose from: those the browser knows, with UTC and `chosen`, each once, in order. */
 export function zoneChoices(chosen: string): string[] {
-  let known: string[] = [];
+  return [...new Set([...knownZones(), 'UTC', chosen])].filter(Boolean).sort();
+}
+
+/** The zones this browser knows by name; none where it cannot list them. */
+function knownZones(): string[] {
   try {
-    known = Intl.supportedValuesOf('timeZone');
+    return Intl.supportedValuesOf('timeZone');
   } catch {
-    // A browser that cannot list them offers UTC and the chosen one.
+    return [];
   }
-  return [...new Set([...known, 'UTC', chosen])].filter(Boolean).sort();
 }

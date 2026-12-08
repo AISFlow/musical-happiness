@@ -95,8 +95,10 @@ export class ComputedValues {
     try {
       const cards = await (await make()).values(workspaceId, this.#boardId);
       if (reading === this.#reading) keepComputed(cards, this.#known);
-    } catch {
-      // Kept as they were: the next change reads them again.
+    } catch (error) {
+      // A session or workspace that ended is left; otherwise the values are kept as they
+      // were, and the next change reads them again.
+      this.#workspace.ends(error, true);
     }
   }
 }
