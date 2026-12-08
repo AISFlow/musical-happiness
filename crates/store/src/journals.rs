@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::block_derived::Refreshing;
 use crate::blocks::{self, CopyChanges, CopyTitles, Paging};
-use crate::body_versions::BodyWrite;
+use crate::body_versions::{AgentOfHandle, BodyWrite, ByAgent};
 use crate::containers_and_blocks::duplicate_container;
 use crate::db::{Id, Scope, Time};
 use crate::notification_noting::Telling;
@@ -79,45 +79,49 @@ impl Store {
         entry_id: &str,
         patch: &ValidatedJournalEntryPatch,
         user_id: &str,
+        agent: Option<ByAgent<'_>>,
     ) -> Result<Block, StoreError> {
-        self.transaction(async |scope| {
-            if containers::lock_container_of_kind(scope, journal_id).await?
-                != Some(ContainerKind::Journal)
-            {
-                return Err(StoreError::not_found(format_args!(
-                    "journal ID={journal_id}"
-                )));
-            }
-            let existing = blocks::get_block(scope, entry_id).await?;
-            if existing.container_id != journal_id || existing.block_type != BlockType::JournalEntry
-            {
-                return Err(StoreError::not_found(format_args!(
-                    "journal entry ID={entry_id} on journal {journal_id}"
-                )));
-            }
-            let mut block_patch = patch.clone().into_block_patch();
-            if let Some(extra) = patch.append_body.clone() {
-                let combined =
-                    Body::append_to(existing.body.as_ref(), extra).map_err(|source| {
-                        StoreError::InvalidBody {
-                            field: "appendBody",
-                            source,
-                        }
-                    })?;
-                block_patch.body = BodyChange::Set(combined);
-            }
-            let telling = Telling::of(scope);
-            blocks::patch_block(
-                scope,
-                entry_id,
-                &block_patch,
-                user_id,
-                BodyWrite::Whole,
-                telling,
-            )
+        let by_agent_store = match agent {
+            Some(by) if self.agent.is_none() => Some(self.by_agent(by)),
+            _ => None,
+        };
+        let store = by_agent_store.as_ref().unwrap_or(self);
+        let body_write = agent
+            .or_else(|| self.agent.as_deref().map(AgentOfHandle::by))
+            .map_or(BodyWrite::Whole, BodyWrite::ByAgent);
+        store
+            .transaction(async |scope| {
+                if containers::lock_container_of_kind(scope, journal_id).await?
+                    != Some(ContainerKind::Journal)
+                {
+                    return Err(StoreError::not_found(format_args!(
+                        "journal ID={journal_id}"
+                    )));
+                }
+                let existing = blocks::get_block(scope, entry_id).await?;
+                if existing.container_id != journal_id
+                    || existing.block_type != BlockType::JournalEntry
+                {
+                    return Err(StoreError::not_found(format_args!(
+                        "journal entry ID={entry_id} on journal {journal_id}"
+                    )));
+                }
+                let mut block_patch = patch.clone().into_block_patch();
+                if let Some(extra) = patch.append_body.clone() {
+                    let combined =
+                        Body::append_to(existing.body.as_ref(), extra).map_err(|source| {
+                            StoreError::InvalidBody {
+                                field: "appendBody",
+                                source,
+                            }
+                        })?;
+                    block_patch.body = BodyChange::Set(combined);
+                }
+                let telling = Telling::of(scope);
+                blocks::patch_block(scope, entry_id, &block_patch, user_id, body_write, telling)
+                    .await
+            })
             .await
-        })
-        .await
     }
 
     /// Moves a journal entry to the journal's trash. Returns whether an entry was deleted.

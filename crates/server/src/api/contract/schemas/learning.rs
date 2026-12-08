@@ -1,4 +1,4 @@
-//! Course, study unit, and FSRS flashcard schemas for the OpenAPI contract document.
+//! Course, study unit, FSRS flashcard and reader schemas for the OpenAPI contract document.
 
 use super::Members;
 
@@ -88,4 +88,28 @@ pub(in crate::api::contract) const LEARNING: &[(&str, Members)] = &[
     ("DeletedJournalEntry", Members::All),
     ("NewJournalEntry", Members::Only(&[])),
     ("JournalEntryPatch", Members::Only(&[])),
+    // The reader: its feeds, items and highlights.
+    ("ReaderSourceKind", Members::AsWritten),
+    ("HighlightColor", Members::AsWritten),
+    ("ReaderRefreshOutcome", Members::AsWritten),
+    ("ReaderFeed", Members::All),
+    ("ReaderCounts", Members::All),
+    ("ReaderFeedList", Members::All),
+    ("ReaderItem", Members::All),
+    ("ReaderItemPage", Members::All),
+    ("ReaderHighlight", Members::All),
+    ("ReaderItemDetail", Members::All),
+    ("ReaderRefresh", Members::All),
+    ("ReaderRefreshAll", Members::All),
+    ("ReaderHighlightCard", Members::All),
+    ("ClipReaderUrl", Members::Only(&["url"])),
+    ("CreateReaderFeed", Members::Only(&["url"])),
+    ("PatchReaderFeed", Members::Only(&[])),
+    ("PatchReaderItem", Members::Only(&[])),
+    (
+        "CreateReaderHighlight",
+        Members::Only(&["quoteText", "startOffset", "endOffset"]),
+    ),
+    ("PatchReaderHighlight", Members::Only(&[])),
+    ("CreateHighlightCard", Members::Only(&["cardKind"])),
 ];

@@ -4,6 +4,8 @@
 
 #[path = "member_operations/lists.rs"]
 mod lists;
+#[path = "member_operations/reader.rs"]
+mod reader;
 
 use std::collections::BTreeMap;
 
@@ -72,6 +74,7 @@ struct Named {
     notification: String,
     /// A running time entry the member started on the card.
     time_entry: String,
+    reader: reader::ReaderFixtures,
 }
 
 /// The identifier of a comment that `founder` writes on `card` of `board`.
@@ -86,16 +89,24 @@ async fn commented(founder: &Client, at: &str, board: &str, card: &Value) -> Str
     text(&comment, "id")
 }
 
-/// The identifier of an attachment of `file` that `founder` puts on `card` of `board`.
-async fn attached(founder: &Client, at: &str, board: &str, card: &Value, file: &Value) -> String {
+/// Uploads a file on `board` and attaches it to `card`, returning `(file_id, attachment_id)`.
+async fn attached(founder: &Client, at: &str, board: &str, card: &Value) -> (String, String) {
+    let file = Client::send(
+        founder
+            .request(Method::POST, &format!("{at}/containers/{board}/files"))
+            .multipart(Form::new().part("file", Part::bytes(b"of it".to_vec()).file_name("a.txt"))),
+    )
+    .await
+    .value();
+    let file_id = text(&file, "fileId");
     let attachment = founder
         .post(
             &format!("{at}/boards/{board}/cards/{}/attachments", text(card, "id")),
-            &json!({"fileId": text(file, "fileId")}),
+            &json!({"fileId": file_id}),
         )
         .await
         .value();
-    text(&attachment, "id")
+    (file_id, text(&attachment, "id"))
 }
 
 /// The operations the contract publishes: method, path and identifier, in its order.
@@ -131,6 +142,9 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteUnitReview"
         | "deleteUnitNote"
         | "deleteFsrsCard"
+        | "deleteReaderFeed"
+        | "deleteReaderItem"
+        | "deleteReaderHighlight"
         | "deleteCourseSchedule"
         | "deleteTripTraveler"
         | "deleteTripStop"
@@ -194,6 +208,9 @@ impl Named {
             .replace("{automationId}", &self.automation)
             .replace("{cardId}", &self.card)
             .replace("{fsrsCardId}", &self.fsrs_card)
+            .replace("{readerFeedId}", &self.reader.feed)
+            .replace("{readerItemId}", self.reader.item_of(&template))
+            .replace("{highlightId}", &self.reader.highlight)
             .replace("{attachmentId}", &self.attachment)
             .replace("{blockId}", &self.card)
             .replace("{targetId}", &self.card)
@@ -301,7 +318,7 @@ impl Named {
                 "destination": { "lat": 36.2, "lng": -112.2 },
                 "transitMode": "drive"
             }),
-            _ => json!({}),
+            _ => self.reader.body(operation),
         }
     }
 
@@ -404,22 +421,41 @@ async fn view_form_and_rule(
     )
 }
 
+async fn share_and_join(
+    founder: &Client,
+    member: &Client,
+    at: &str,
+    ids: [&str; 5],
+) -> [String; 5] {
+    let mut tokens = Vec::with_capacity(5);
+    for id in ids {
+        tokens.push(share_token(founder, at, id).await);
+        member
+            .post(&format!("{at}/containers/{id}/join"), &json!({}))
+            .await
+            .check_ok();
+    }
+    tokens.try_into().expect("five share tokens")
+}
+
 /// Signs up `name` with an organization of that name, and makes, as its founder, what the sweep
 /// names; then lets a plain member in by a link for members.
-async fn organization(server: &TestServer, name: &str) -> Named {
+async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let founder = sign_up(server, name).await;
     let workspaces = founder.get("/users/me/workspaces").await.value();
     let workspace = text(&workspaces[0], "id");
     let org = text(&workspaces[0], "orgId");
     let at = format!("/w/{workspace}");
-    let board = founder
-        .post(
-            &format!("{at}/boards"),
-            &json!({"title": format!("{name} board"), "visibility": "open"}),
-        )
-        .await
-        .value();
-    let board = text(&board, "id");
+    let board = text(
+        &founder
+            .post(
+                &format!("{at}/boards"),
+                &json!({"title": format!("{name} board"), "visibility": "open"}),
+            )
+            .await
+            .value(),
+        "id",
+    );
     let (view, form, automation) = view_form_and_rule(&founder, &at, &board, name).await;
     let card = founder
         .post(
@@ -435,30 +471,20 @@ async fn organization(server: &TestServer, name: &str) -> Named {
     let trip = trip_with_items(&founder, &at, name).await;
     let (journal, journal_entry) = journal_with_entry(&founder, &at, name).await;
     write_a_body(&founder, &at, &card).await;
-    let file = Client::send(
-        founder
-            .request(Method::POST, &format!("{at}/containers/{board}/files"))
-            .multipart(Form::new().part("file", Part::bytes(b"of it".to_vec()).file_name("a.txt"))),
-    )
-    .await
-    .value();
-    let attachment = attached(&founder, &at, &board, &card, &file).await;
+    let (file, attachment) = attached(&founder, &at, &board, &card).await;
     let (invitation, member) = invited_member(server, &founder, &at, name).await;
     let token = text(&invitation, "token");
     let member_id = member.me().await.id;
     let categories = member.get(&format!("{at}/categories")).await.value();
-    let read_token = share_token(&founder, &at, &board).await;
-    let wiki_token = share_token(&founder, &at, &wiki).await;
-    let course_token = share_token(&founder, &at, &course).await;
-    let trip_token = share_token(&founder, &at, &trip.trip).await;
-    let journal_token = share_token(&founder, &at, &journal).await;
-    for joined in [&board, &wiki, &course, &trip.trip, &journal] {
-        member
-            .post(&format!("{at}/containers/{joined}/join"), &json!({}))
-            .await
-            .check_ok();
-    }
+    let [rt, wt, ct, tt, jt] = share_and_join(
+        &founder,
+        &member,
+        &at,
+        [&board, &wiki, &course, &trip.trip, &journal],
+    )
+    .await;
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
+    let reader = reader::ReaderFixtures::kept_by(&member, &at, site, name).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
     let (upload, time_entry) =
@@ -475,15 +501,15 @@ async fn organization(server: &TestServer, name: &str) -> Named {
         card: card_id,
         card_comment,
         attachment,
-        read_token,
-        wiki_token,
-        course_token,
-        trip_token,
-        journal_token,
+        read_token: rt,
+        wiki_token: wt,
+        course_token: ct,
+        trip_token: tt,
+        journal_token: jt,
         trip,
         journal,
         journal_entry,
-        file: text(&file, "fileId"),
+        file,
         upload,
         invitation: token,
         invitation_id: text(&invitation, "id"),
@@ -504,6 +530,7 @@ async fn organization(server: &TestServer, name: &str) -> Named {
         team,
         notification,
         time_entry,
+        reader,
     }
 }
 
@@ -907,15 +934,17 @@ async fn log_in(server: &TestServer, name: &str) -> Client {
 #[tokio::test]
 async fn every_contract_operation_answers_a_plain_member_alike_in_both_organizations() {
     let geo = super::fake_geo::FakeGeo::start().await;
+    let site = super::fake_web::FakeWeb::start().await;
     let server = Setup::local_mode()
         .geo(geo.settings())
         .configure(open)
+        .configure(|config| config.webhooks.reader_allow_private_addresses = true)
         .on_an_empty_database()
         .with_templates()
         .start()
         .await;
-    let first = organization(&server, "member-first").await;
-    let second = organization(&server, "member-other").await;
+    let first = organization(&server, "member-first", &site.url).await;
+    let second = organization(&server, "member-other", &site.url).await;
     assert_ne!(first.org, second.org, "two organizations");
     let of_first = first.sweep().await;
     let of_second = second.sweep().await;

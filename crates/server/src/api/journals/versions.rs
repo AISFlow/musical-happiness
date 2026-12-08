@@ -5,13 +5,15 @@ use fvoci_model::{BodyVersion, BodyVersionContent, KeptBodyVersion};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::body_versions::{
+use crate::api::body_versions::{
     body_version_of, body_versions_of, keep_body_version_of, restore_body_version_of,
 };
-use super::contract::params::{JournalEntryId, JournalId, JournalVersionNumber, MemberWorkspaceId};
-use super::contract::tag;
-use super::items::{ItemOf, JournalEntryItem};
-use super::{ApiResult, Delegated, Read};
+use crate::api::contract::params::{
+    JournalEntryId, JournalId, JournalVersionNumber, MemberWorkspaceId,
+};
+use crate::api::contract::tag;
+use crate::api::items::{ItemOf, JournalEntryItem};
+use crate::api::{ApiResult, Delegated, Read};
 use crate::app::App;
 
 pub(super) fn routes() -> OpenApiRouter<App> {

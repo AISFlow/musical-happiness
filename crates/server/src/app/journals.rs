@@ -6,13 +6,14 @@ use fvoci_model::journal::{
     JournalEntry, JournalTagCount, ValidatedJournalEntryPatch, ValidatedNewJournalEntry,
 };
 use fvoci_model::{Block, BlockError, BlockType, Container};
+use fvoci_store::ByAgent;
 use fvoci_store::journals::JournalEntryFilter;
 
 use super::blocks::{ChangeAction, ChangeNotification, log_notification};
 use super::body_markdown::MarkdownReader;
 use super::list_page::ListPage;
 use super::{App, Changes, Reached};
-use crate::collab::Deletion;
+use crate::collab::{Deletion, OverEditors};
 use crate::error::{AppError, OrMissing};
 use crate::permissions::ContainerPermission;
 
@@ -83,7 +84,7 @@ impl App {
         }
         let written = {
             let _structure = self.collab().changing_structure(self, journal_id).await;
-            self.store()
+            self.store_telling(ChangeNotification::Send)
                 .create_journal_entry(journal_id, new, ENTRIES_PER_JOURNAL, user_id)
                 .await?
         };
@@ -136,6 +137,7 @@ impl App {
         entry: &Block,
         patch: &ValidatedJournalEntryPatch,
         notification: ChangeNotification,
+        agent: Option<ByAgent<'_>>,
     ) -> Result<Block, AppError> {
         let container = writing_entry(on, entry, PATCH_JOURNAL_ENTRY_DENIED)?;
         let (journal_id, entry_id, modified_by) =
@@ -155,6 +157,18 @@ impl App {
             "body"
         };
         let patched = if patch.has_body_write() {
+            let over = if agent.is_some() {
+                OverEditors::Refuse
+            } else {
+                OverEditors::Replace
+            };
+            let owned_agent = agent.map(|by| {
+                (
+                    by.token_id.to_owned(),
+                    by.token_name.to_owned(),
+                    by.notify_self,
+                )
+            });
             let (journal_id, entry_id, patch, modified_by) = (
                 journal_id.to_owned(),
                 entry_id.to_owned(),
@@ -163,17 +177,24 @@ impl App {
             );
             let cards = vec![(entry_id.clone(), journal_id.clone())];
             self.collab()
-                .write_whole(self, cards, async move |app| {
-                    app.store()
-                        .patch_journal_entry(&journal_id, &entry_id, &patch, &modified_by)
+                .write_whole_over(self, cards, over, async move |app| {
+                    let agent = owned_agent
+                        .as_ref()
+                        .map(|(token_id, token_name, notify_self)| ByAgent {
+                            token_id,
+                            token_name,
+                            notify_self: *notify_self,
+                        });
+                    app.store_telling(notification)
+                        .patch_journal_entry(&journal_id, &entry_id, &patch, &modified_by, agent)
                         .await
                         .map_err(|error| map_entry_patch_error(error, body_field))
                 })
                 .await?
         } else {
             let _structure = self.collab().changing_structure(self, journal_id).await;
-            self.store()
-                .patch_journal_entry(journal_id, entry_id, patch, modified_by)
+            self.store_telling(notification)
+                .patch_journal_entry(journal_id, entry_id, patch, modified_by, agent)
                 .await
                 .map_err(|error| map_entry_patch_error(error, body_field))?
         };
@@ -271,10 +292,16 @@ impl App {
         reader: MarkdownReader<'_>,
         entry: &mut JournalEntry,
     ) -> Result<(), AppError> {
-        let rendered = self
-            .body_in_markdown(reader, &entry.journal_id, entry.body.as_ref())
-            .await?;
         entry.body = None;
+        self.collab()
+            .write_bodies(self, std::slice::from_ref(&entry.id))
+            .await?;
+        let current = self.block(&entry.id).await?;
+        entry.updated_at = current.updated_at;
+        entry.modified_by = current.modified_by;
+        let rendered = self
+            .body_in_markdown(reader, &entry.journal_id, current.body.as_ref())
+            .await?;
         entry.body_markdown = Some(rendered.markdown);
         entry.has_complex_blocks = Some(!rendered.complex_blocks.is_empty());
         Ok(())

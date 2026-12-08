@@ -102,3 +102,43 @@ fn journal_patch_enforces_read_at_and_mutual_exclusion() {
     let checked = append_only.check_request().expect("append without readAt");
     assert!(checked.has_body_write());
 }
+
+#[test]
+fn raw_block_tags_field_rejects_unnormalized_or_duplicate_tags() {
+    use crate::{Block, BlockType, new_id};
+
+    let make_entry = |tags: serde_json::Value| {
+        let mut block = Block {
+            id: new_id(),
+            container_id: new_id(),
+            block_type: BlockType::JournalEntry,
+            title: "Imported run".to_owned(),
+            ..Block::default()
+        };
+        block.fields.insert(
+            JOURNAL_RECORDED_AT_FIELD.to_owned(),
+            json!(1_765_000_000_000_i64),
+        );
+        block.fields.insert(JOURNAL_TAGS_FIELD.to_owned(), tags);
+        block
+    };
+
+    assert!(
+        make_entry(json!(["pcr", "rna seq", "가나다"]))
+            .validate()
+            .is_ok()
+    );
+    for bad in [
+        json!(["PCR"]),
+        json!(["#pcr"]),
+        json!([" pcr "]),
+        json!(["rna   seq"]),
+        json!(["e\u{0301}"]),
+        json!(["pcr", "pcr"]),
+    ] {
+        assert!(
+            make_entry(bad.clone()).validate().is_err(),
+            "expected unnormalized/duplicate tags to be rejected: {bad:?}"
+        );
+    }
+}

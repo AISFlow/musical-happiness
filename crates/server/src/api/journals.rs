@@ -2,6 +2,8 @@
 //! multi-entry logbook CRUD, tags, and trash.
 
 mod query;
+mod seals;
+mod versions;
 
 use axum::body::Bytes;
 use axum::extract::Path;
@@ -53,6 +55,8 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         ))
         .routes(routes!(handle_get_deleted_journal_entries))
         .routes(routes!(handle_restore_journal_entry))
+        .merge(versions::routes())
+        .merge(seals::routes())
 }
 
 /// A journal container to create.
@@ -309,7 +313,13 @@ async fn handle_patch_journal_entry(
     let patch = decode_journal_entry_patch(&body)?.check_request()?;
     let patched = ws
         .app
-        .patch_journal_entry(&on, &entry, &patch, ChangeNotification::Send)
+        .patch_journal_entry(
+            &on,
+            &entry,
+            &patch,
+            ChangeNotification::Send,
+            ws.caller.agent(),
+        )
         .await?;
     tracing::debug!(
         journal_id,

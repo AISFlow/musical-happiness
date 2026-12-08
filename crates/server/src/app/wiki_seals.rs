@@ -182,14 +182,14 @@ impl App {
         match outcome {
             CreateSealOutcome::Created(seal) => Ok(*seal),
             CreateSealOutcome::AlreadySealed => {
-                Err(AppError::conflict("this wiki revision is already sealed"))
+                Err(AppError::conflict("this revision is already sealed"))
             }
             CreateSealOutcome::VersionNotFound => Err(AppError::not_found("version")),
             CreateSealOutcome::AttachmentsChanged => Err(AppError::conflict(
                 "an attachment of the revision changed while it was sealed; seal it again",
             )),
             CreateSealOutcome::LimitReached => Err(AppError::conflict(format_args!(
-                "a page holds at most {MAX_SEALS_PER_PAGE} revision seals"
+                "at most {MAX_SEALS_PER_PAGE} revision seals are allowed"
             ))
             .with_reason(Reason::SealLimit)),
         }

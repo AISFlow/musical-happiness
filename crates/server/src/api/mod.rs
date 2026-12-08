@@ -33,6 +33,8 @@ pub mod contract;
 mod course_events;
 mod course_schedules;
 mod courses;
+pub(crate) mod dav;
+mod dav_tokens;
 pub(crate) mod delegated;
 mod diaries;
 mod diary_versions;
@@ -52,8 +54,6 @@ mod graph;
 mod invitation_mail;
 mod invitations;
 mod items;
-mod journal_seals;
-mod journal_versions;
 mod journals;
 mod limits;
 mod lists;
@@ -81,6 +81,7 @@ mod plans;
 mod public_links;
 mod query;
 mod reactions;
+mod reader;
 mod recovery;
 mod references;
 mod search;
@@ -178,6 +179,7 @@ fn routes() -> Routes {
         .merge(operator_mail::routes())
         .merge(plans::routes())
         .merge(api_tokens::routes())
+        .merge(dav_tokens::routes())
         .merge(calendar_feed::routes())
         .merge(archive::routes())
         .merge(auth::routes())
@@ -189,8 +191,6 @@ fn routes() -> Routes {
         .merge(diaries::routes())
         .merge(diary_versions::routes())
         .merge(journals::routes())
-        .merge(journal_versions::routes())
-        .merge(journal_seals::routes())
         .merge(courses::routes())
         .merge(course_events::routes())
         .merge(course_schedules::routes())
@@ -198,6 +198,7 @@ fn routes() -> Routes {
         .merge(unit_progress::routes())
         .merge(unit_reviews::routes())
         .merge(fsrs::routes())
+        .merge(reader::routes())
         .merge(unit_versions::routes())
         .merge(board_ops::routes())
         .merge(views::routes())

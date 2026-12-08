@@ -59,6 +59,7 @@ mod course_exams;
 mod course_meetings;
 mod course_schedules;
 mod courses;
+pub mod dav;
 mod db;
 mod diaries;
 mod directory;
@@ -76,6 +77,7 @@ mod invitations;
 mod invited_signups;
 mod joinings;
 pub mod journals;
+pub mod library_items;
 mod link_locks;
 mod linked_blocks;
 mod loose_objects;
@@ -776,11 +778,7 @@ async fn finish<T>(
             if let Err(rollback_error) = tx.rollback().await {
                 // The operation's own error says why it failed; the rollback's is
                 // logged with it, and leaves the write unsettled.
-                tracing::error!(
-                    error = %rollback_error,
-                    cause = %error,
-                    "transaction rollback failed"
-                );
+                tracing::error!(error = %rollback_error, cause = %error, "transaction rollback failed");
                 return Err(error);
             }
             visibility.settled();

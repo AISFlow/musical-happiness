@@ -11,6 +11,7 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::ai::server_with;
+use crate::api_tokens::agent_writing;
 use crate::common::{
     Client, PASSWORD, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_WS,
 };
@@ -18,6 +19,7 @@ use crate::diaries::{a_diary, text_of};
 use crate::fake_anthropic::FakeAnthropic;
 use crate::mcp::{called, refused};
 use crate::plans::{check_plan_limit, on};
+use crate::rooms::{Peer, QUIET};
 
 fn doc(text: &str) -> Value {
     json!({
@@ -838,5 +840,140 @@ async fn journal_revision_seal_requires_can_seal_revisions_entitlement() {
         )
         .await;
     check_plan_limit(&res, "can_seal_revisions");
+    ts.teardown().await;
+}
+
+async fn check_active_editor_refusals(agent: &Client, jid: &str, eid: &str, read_at: i64) {
+    let http_whole = agent
+        .patch(
+            &format!("{TEST_WS}/journals/{jid}/entries/{eid}"),
+            &json!({"readAt": read_at, "body": doc("Agent overwrite")}),
+        )
+        .await;
+    assert_eq!(
+        http_whole.status,
+        StatusCode::CONFLICT,
+        "agent whole-body PATCH must fail with 409 while an editor is active: {http_whole:?}"
+    );
+    assert_eq!(
+        http_whole.value()["reason"],
+        "room_has_active_editors",
+        "409 conflict reason must name active editors"
+    );
+
+    let mcp_whole = refused(
+        agent,
+        "update_journal_entry",
+        &json!({
+            "workspaceId": TEST_WORKSPACE_ID,
+            "journalId": jid,
+            "entryId": eid,
+            "readAt": read_at,
+            "bodyMarkdown": "Whole replacement"
+        }),
+    )
+    .await;
+    assert_eq!(
+        mcp_whole["reason"], "room_has_active_editors",
+        "{mcp_whole}"
+    );
+
+    let mcp_blank = refused(
+        agent,
+        "update_journal_entry",
+        &json!({
+            "workspaceId": TEST_WORKSPACE_ID,
+            "journalId": jid,
+            "entryId": eid,
+            "appendMarkdown": "   \n  "
+        }),
+    )
+    .await;
+    assert!(
+        mcp_blank.to_string().contains("the Markdown adds nothing"),
+        "blank appendMarkdown must be rejected: {mcp_blank}"
+    );
+}
+
+#[tokio::test]
+async fn agent_and_mcp_journal_writes_respect_active_collab_editors_and_record_attribution() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let journal = make_journal(
+        &ts.client,
+        TEST_WS,
+        json!({"title": "Collab Lab Log", "visibility": "open"}),
+    )
+    .await;
+    let jid = text_of(&journal, "id");
+    let entry = make_entry(
+        &ts.client,
+        TEST_WS,
+        &jid,
+        json!({"title": "Run 1", "body": doc("Initial notes")}),
+    )
+    .await;
+    let eid = text_of(&entry, "id");
+    let read_at = entry["updatedAt"].as_i64().expect("updatedAt");
+
+    let mut human = Peer::connect(&ts.client, 1).await;
+    human.joined(TEST_WORKSPACE_ID, &eid).await;
+    let epoch_before = human.epoch;
+    let unsent = human.editor().append_paragraph("human keystrokes");
+    let agent = agent_writing(&ts, &ts.client).await;
+
+    check_active_editor_refusals(&agent, &jid, &eid, read_at).await;
+
+    let appended = called(
+        &agent,
+        "update_journal_entry",
+        &json!({
+            "workspaceId": TEST_WORKSPACE_ID,
+            "journalId": jid,
+            "entryId": eid,
+            "appendMarkdown": "Appended by **agent**"
+        }),
+    )
+    .await;
+    let md = text_of(&appended, "bodyMarkdown");
+    assert!(md.contains("Initial notes") && md.contains("agent"), "{md}");
+    while human.step(QUIET).await {}
+    assert_eq!(human.epoch, epoch_before, "collab room must not reset");
+    assert!(human.editor.is_some(), "editor must remain attached");
+    human.send_update(&unsent).await;
+    human.text("docAck").await;
+    let lines = human.lines();
+    assert!(
+        lines.iter().any(|l| l.contains("human keystrokes"))
+            && lines.iter().any(|l| l.contains("Appended by")),
+        "human unsent edits and agent CRDT append must both survive: {lines:?}"
+    );
+
+    human.leave().await;
+    ts.app.collab().close(&ts.app, &eid).await.expect("closed");
+    let latest: Value = ts
+        .client
+        .get(&format!("{TEST_WS}/journals/{jid}/entries/{eid}"))
+        .await
+        .ok_json();
+    agent
+        .patch(
+            &format!("{TEST_WS}/journals/{jid}/entries/{eid}"),
+            &json!({"readAt": latest["updatedAt"], "body": doc("Final agent body")}),
+        )
+        .await
+        .check_ok();
+    let versions: Vec<Value> = ts
+        .client
+        .get(&format!(
+            "{TEST_WS}/journals/{jid}/entries/{eid}/body-versions"
+        ))
+        .await
+        .ok_json();
+    assert!(
+        versions
+            .iter()
+            .any(|v| v["cause"] == "agent" && v["agentTokenName"] == "agent"),
+        "agent whole-body PATCH must attribute body_version to agent: {versions:?}"
+    );
     ts.teardown().await;
 }
