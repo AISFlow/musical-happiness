@@ -66,6 +66,7 @@ mod loose_objects;
 mod mail;
 mod mail_events;
 mod mail_upkeep;
+mod migration_hub;
 mod notification_triage;
 mod notifications;
 mod oidc;
@@ -201,6 +202,12 @@ pub use invitations::{Accepting, Admission, Inviting};
 pub use limits::OrgLimits;
 pub use list_page::{DEFAULT_PER_PAGE, ListPage, MAX_PER_PAGE};
 pub use loose_objects::{RemovedObjects, WRITING_GRACE_MILLIS};
+pub use migration_hub::{
+    CommitMigrationRequest, CommitMigrationResponse, ConceptBridgeKey, CreatedMigrationContainer,
+    DetectedMigrationAuthor, InspectMigrationRequest, InspectMigrationResponse,
+    MAX_INSPECT_MULTIPART_BYTES, MIGRATION_REGISTRY, MigrationFormat, MigrationFormatDescriptor,
+    MigrationTargetModule, ParseMigrationFormatError, container_route_path,
+};
 pub use oidc::{
     BackTo, CALLBACK_PATH, Callback, FinishedLogin, LOGIN_FLOW_LIFETIME_MILLIS, LoginFailure,
     Returned, StartedLogin,

@@ -896,8 +896,7 @@ async fn insert_block_inner(
     page_places::check(block, kind, parent_type)?;
     comment_places::check(block, parent_type, existing.as_ref())?;
     comment_places::sign(block, existing.as_ref(), scope.agent(), scope.rule());
-    // A block that moves must not end up below itself: checked before card hierarchy
-    // rules so moving a card onto a block below it always reports `ParentBelowBlock`.
+    // Checked before card hierarchy rules so moving onto a descendant reports `ParentBelowBlock`.
     if let Some(before) = &existing
         && !block.parent_id.is_empty()
         && block.parent_id != before.parent_id
@@ -939,11 +938,11 @@ mod previews;
 mod renumbering;
 mod write;
 pub(crate) use new_cards::{insert_new_cards, store_new_cards};
-use write::{BodyColumns, push_body};
 pub(crate) use write::{
-    insert_block_row, insert_blocks, parents_first, patch_block, patch_block_naming, patched,
-    store_blocks,
+    BlockCreators, insert_block_row, insert_blocks, parents_first, patch_block, patch_block_naming,
+    patched, store_blocks,
 };
+use write::{BodyColumns, push_body};
 
 #[cfg(test)]
 mod tests;

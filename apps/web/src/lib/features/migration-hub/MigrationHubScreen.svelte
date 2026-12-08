@@ -1,0 +1,432 @@
+<!--
+  3-Step Soft-Landing Migration Wizard Hub (`/w/{workspaceId}/migrate`).
+  Adapts smoothly via `Room` across `390×844` (single-column stacked), `1280×800`
+  (2-pane wizard + concept bridge), and `1920×1080` / `2560×1440` (`wide` 3-pane workbench).
+-->
+<script lang="ts">
+  import { onDestroy } from 'svelte';
+
+  import FolderUpIcon from '@lucide/svelte/icons/folder-up';
+  import UploadIcon from '@lucide/svelte/icons/upload';
+
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import { Room } from '$lib/layout/room.svelte.ts';
+  import { nameWindow } from '$lib/layout/window-title.svelte.ts';
+  import type { ContainerPlace } from '$lib/logic/urls.ts';
+  import { BackendError, isOwnSpace } from '$lib/state/backend.ts';
+  import type {
+    BridgeSourcePillKey,
+    CommitMigrationResponse,
+    PreparedMigrationUpload,
+  } from '$lib/state/migration-types.ts';
+  import type { Workspace } from '$lib/state/workspace.svelte.ts';
+  import { Button } from '$lib/ui/button/index.js';
+
+  import { bridgeGuideOf, pillForBridgeKey } from './concept-bridge.ts';
+  import MigrationPreviewStep from './MigrationPreviewStep.svelte';
+  import SoftLandingBridge from './SoftLandingBridge.svelte';
+  import SoftLandingLaunchpad from './SoftLandingLaunchpad.svelte';
+
+  export type FolderPackResult = File | 'empty' | 'too_large';
+
+  interface Props {
+    workspace: Workspace;
+    workspaceId: string;
+    containerHref: (place: ContainerPlace) => string;
+    onOpenContainer: (place: ContainerPlace) => void;
+    packFolder?: ((files: FileList) => Promise<FolderPackResult>) | undefined;
+  }
+
+  let { workspace, workspaceId, containerHref, onOpenContainer, packFolder }: Props = $props();
+
+  const ACCEPT_FILES =
+    '.fvoci,.zip,.json,.hwp,.hwpx,.docx,.xlsx,.csv,.tsv,application/zip,application/json,text/csv';
+
+  const room = new Room();
+  nameWindow(() => [m.migrate_page_title()]);
+
+  let selectedPill = $state<BridgeSourcePillKey>('notion');
+  let dragActive = $state(false);
+  let inspectingName = $state<string | undefined>(undefined);
+  let uploadProgress = $state<{ sent: number; total: number } | undefined>(undefined);
+  let packingFolder = $state(false);
+  let prepared = $state.raw<PreparedMigrationUpload | undefined>(undefined);
+  let authorMap = $state.raw<Record<string, string>>({});
+  let skipDuplicates = $state(false);
+  let committing = $state(false);
+  let committed = $state.raw<CommitMigrationResponse | undefined>(undefined);
+  let errorMessage = $state<string | undefined>(undefined);
+
+  let fileField: HTMLInputElement | null = null;
+  let folderField: HTMLInputElement | null = null;
+  let activeAbort: AbortController | undefined;
+  let runToken = 0;
+
+  const step = $derived<1 | 2 | 3>(committed ? 3 : prepared ? 2 : 1);
+  const ownSpace = $derived(isOwnSpace(workspace.info));
+  const members = $derived(workspace.workspaceUsers);
+  const activeGuide = $derived(bridgeGuideOf(selectedPill));
+  const layoutMode = $derived<'stacked' | 'two-pane' | 'wide'>(
+    !room.measured || room.width < 820 ? 'stacked' : room.width >= 1340 ? 'wide' : 'two-pane',
+  );
+  const gridColumns = $derived(
+    layoutMode === 'wide'
+      ? '15rem minmax(0, 1.18fr) minmax(0, 0.96fr)'
+      : layoutMode === 'two-pane'
+        ? 'minmax(0, 1.12fr) minmax(0, 0.94fr)'
+        : 'minmax(0, 1fr)',
+  );
+
+  function attachFileField(node: HTMLInputElement): () => void {
+    fileField = node;
+    return () => {
+      if (fileField === node) fileField = null;
+    };
+  }
+
+  function attachFolderField(node: HTMLInputElement): () => void {
+    folderField = node;
+    return () => {
+      if (folderField === node) folderField = null;
+    };
+  }
+
+  function discardStaged(uploadId: string | undefined): void {
+    if (!uploadId || !workspace.backend.migrations) return;
+    void workspace.backend
+      .migrations()
+      .then((api) => api.discardUpload(workspaceId, uploadId))
+      .catch((error: unknown) => {
+        console.warn('Migration staged upload cleanup failed', error);
+      });
+  }
+
+  function formatError(error: unknown): string {
+    if (error instanceof BackendError && error.message) return error.message;
+    return m.app_problem_load();
+  }
+
+  onDestroy(() => {
+    runToken += 1;
+    activeAbort?.abort();
+    discardStaged(prepared?.uploadId);
+  });
+
+  async function inspectFile(file: File): Promise<void> {
+    if (!workspace.backend.migrations) return;
+    const token = ++runToken;
+    activeAbort?.abort();
+    const controller = new AbortController();
+    activeAbort = controller;
+    discardStaged(prepared?.uploadId);
+    prepared = undefined;
+    committed = undefined;
+    errorMessage = undefined;
+    inspectingName = file.name;
+    uploadProgress = { sent: 0, total: file.size };
+
+    try {
+      const api = await workspace.backend.migrations();
+      const next = await api.uploadAndInspect(workspaceId, file, {
+        signal: controller.signal,
+        onProgress: ({ sentBytes, totalBytes }) => {
+          if (token === runToken) uploadProgress = { sent: sentBytes, total: totalBytes };
+        },
+      });
+      if (token !== runToken) {
+        discardStaged(next.uploadId);
+        return;
+      }
+      const initialAuthors: Record<string, string> = {};
+      for (const author of next.inspection.detectedAuthors) {
+        if (author.suggestedMemberId) {
+          initialAuthors[author.externalKey] = author.suggestedMemberId;
+        }
+      }
+      authorMap = initialAuthors;
+      selectedPill = pillForBridgeKey(next.inspection.conceptBridgeKey, selectedPill);
+      prepared = next;
+    } catch (error) {
+      if (token !== runToken || controller.signal.aborted) return;
+      errorMessage = formatError(error);
+    } finally {
+      if (token === runToken) {
+        inspectingName = undefined;
+        uploadProgress = undefined;
+      }
+    }
+  }
+
+  async function handleFolderInput(
+    event: Event & { currentTarget: HTMLInputElement },
+  ): Promise<void> {
+    const field = event.currentTarget;
+    const files = field.files;
+    if (!files || files.length === 0 || !packFolder) return;
+    packingFolder = true;
+    errorMessage = undefined;
+    let packed: FolderPackResult;
+    try {
+      packed = await packFolder(files);
+    } catch {
+      errorMessage = m.shell_import_folder_failed();
+      return;
+    } finally {
+      field.value = '';
+      packingFolder = false;
+    }
+    if (packed === 'empty') {
+      errorMessage = m.shell_import_folder_empty();
+      return;
+    }
+    if (packed === 'too_large') {
+      errorMessage = m.shell_import_folder_too_large();
+      return;
+    }
+    await inspectFile(packed);
+  }
+
+  async function commitPrepared(): Promise<void> {
+    const current = prepared;
+    if (!current || committing || !workspace.backend.migrations) return;
+    const token = ++runToken;
+    committing = true;
+    errorMessage = undefined;
+    try {
+      const api = await workspace.backend.migrations();
+      const filteredMap: Record<string, string> = {};
+      for (const [extKey, uid] of Object.entries(authorMap)) {
+        if (uid) filteredMap[extKey] = uid;
+      }
+      const res = await api.commit(workspaceId, {
+        uploadId: current.uploadId,
+        format: current.inspection.detectedFormat,
+        authorMap: filteredMap,
+        skipDuplicates,
+      });
+      await workspace.refreshContainers();
+      if (token !== runToken) return;
+      prepared = undefined;
+      committed = res;
+    } catch (error) {
+      if (token !== runToken) return;
+      // The server cleans up the claimed TUS upload session when commit finishes or fails.
+      prepared = undefined;
+      errorMessage = formatError(error);
+    } finally {
+      if (token === runToken) committing = false;
+    }
+  }
+
+  function resetToUpload(): void {
+    runToken += 1;
+    activeAbort?.abort();
+    discardStaged(prepared?.uploadId);
+    prepared = undefined;
+    committed = undefined;
+    inspectingName = undefined;
+    uploadProgress = undefined;
+    errorMessage = undefined;
+  }
+</script>
+
+{#snippet stepperList(vertical: boolean)}
+  <ol
+    class={vertical
+      ? 'grid gap-2 rounded-md border bg-card p-3 text-xs'
+      : 'flex flex-wrap gap-2 text-xs'}
+    data-testid="migration-stepper"
+  >
+    {#each [{ num: 1 as const, label: m.migrate_step_1() }, { num: 2 as const, label: m.migrate_step_2() }, { num: 3 as const, label: m.migrate_step_3() }] as item (item.num)}
+      {@const current = step === item.num}
+      <li
+        class="inline-flex min-h-touch items-center rounded-md border px-3 py-1.5 font-medium {current
+          ? 'border-primary bg-muted text-foreground'
+          : 'bg-card text-muted-foreground'}"
+        aria-current={current ? 'step' : undefined}
+        data-testid="migration-step-{item.num}"
+      >
+        {item.label}
+      </li>
+    {/each}
+  </ol>
+{/snippet}
+
+<div
+  {@attach room.attach}
+  class="h-full w-full overflow-y-auto p-4"
+  data-testid="migration-hub-page"
+  data-layout={layoutMode}
+>
+  <div class="grid w-full gap-4" style:max-width="88rem" style:margin-inline="auto">
+    <header class="grid gap-1.5">
+      <h1 class="text-lg font-semibold text-foreground">{m.migrate_page_title()}</h1>
+      <p class="text-xs text-muted-foreground">{m.migrate_page_subtitle()}</p>
+    </header>
+
+    {#if layoutMode !== 'wide'}
+      {@render stepperList(false)}
+    {/if}
+
+    {#if errorMessage}
+      <div
+        class="rounded-md border bg-card p-3 text-xs text-destructive"
+        role="alert"
+        data-testid="migration-error"
+      >
+        {errorMessage}
+      </div>
+    {/if}
+
+    <div class="grid items-start gap-4" style:grid-template-columns={gridColumns}>
+      {#if layoutMode === 'wide'}
+        {@render stepperList(true)}
+      {/if}
+
+      <div class="grid min-w-0 gap-4">
+        {#if step === 1}
+          <section
+            class="grid gap-4 rounded-md border p-6 text-center {dragActive
+              ? 'border-primary bg-muted/40'
+              : 'bg-card'}"
+            aria-label={m.migrate_step_1()}
+            data-testid="migration-dropzone"
+            ondragover={(event) => {
+              event.preventDefault();
+              dragActive = true;
+            }}
+            ondragleave={() => {
+              dragActive = false;
+            }}
+            ondrop={(event) => {
+              event.preventDefault();
+              dragActive = false;
+              const dropped = event.dataTransfer?.files[0];
+              if (dropped && !inspectingName && !packingFolder) void inspectFile(dropped);
+            }}
+          >
+            <div class="grid justify-items-center gap-2">
+              <UploadIcon class="size-8 text-muted-foreground" aria-hidden="true" />
+              <p class="text-sm font-medium text-foreground">{m.migrate_drop_title()}</p>
+              <p class="text-xs text-muted-foreground">{m.migrate_drop_formats()}</p>
+            </div>
+
+            {#if inspectingName}
+              <div
+                class="grid gap-2 rounded-md border bg-muted/30 p-3 text-left text-xs"
+                role="status"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="truncate font-medium text-foreground">
+                    {m.migrate_inspecting_status({ name: inspectingName })}
+                  </span>
+                  {#if uploadProgress && uploadProgress.total > 0}
+                    <span class="shrink-0 text-muted-foreground tabular-nums">
+                      {Math.min(
+                        100,
+                        Math.round((uploadProgress.sent / uploadProgress.total) * 100),
+                      )}%
+                    </span>
+                  {/if}
+                </div>
+                <progress
+                  class="h-1.5 w-full accent-primary"
+                  max={uploadProgress?.total || undefined}
+                  value={uploadProgress?.total ? uploadProgress.sent : undefined}
+                ></progress>
+                <div>
+                  <Button
+                    variant="outline"
+                    class="min-h-touch"
+                    data-testid="migration-cancel-upload"
+                    onclick={resetToUpload}
+                  >
+                    {m.migrate_cancel_upload()}
+                  </Button>
+                </div>
+              </div>
+            {:else}
+              <div class="flex flex-wrap justify-center gap-2">
+                <Button
+                  class="min-h-touch"
+                  disabled={packingFolder}
+                  data-testid="migration-choose-file"
+                  onclick={() => fileField?.click()}
+                >
+                  <UploadIcon aria-hidden="true" />
+                  {m.migrate_choose_file()}
+                </Button>
+                <input
+                  {@attach attachFileField}
+                  type="file"
+                  accept={ACCEPT_FILES}
+                  hidden
+                  data-testid="migration-file-input"
+                  onchange={(event) => {
+                    const chosen = event.currentTarget.files?.[0];
+                    event.currentTarget.value = '';
+                    if (chosen) void inspectFile(chosen);
+                  }}
+                />
+
+                {#if packFolder && activeGuide.supportsFolder}
+                  <Button
+                    variant="outline"
+                    class="min-h-touch"
+                    disabled={packingFolder}
+                    data-testid="migration-choose-folder"
+                    onclick={() => folderField?.click()}
+                  >
+                    <FolderUpIcon aria-hidden="true" />
+                    {packingFolder ? m.migrate_packing_folder() : m.migrate_choose_folder()}
+                  </Button>
+                  <input
+                    {@attach attachFolderField}
+                    type="file"
+                    webkitdirectory
+                    multiple
+                    hidden
+                    data-testid="migration-folder-input"
+                    onchange={(event) => void handleFolderInput(event)}
+                  />
+                {/if}
+              </div>
+            {/if}
+          </section>
+        {:else if step === 2 && prepared}
+          <MigrationPreviewStep
+            {prepared}
+            {ownSpace}
+            {members}
+            {authorMap}
+            {skipDuplicates}
+            {committing}
+            onAuthorChange={(externalKey: string, memberId: string) => {
+              authorMap = { ...authorMap, [externalKey]: memberId };
+            }}
+            onSkipDuplicatesChange={(next: boolean) => {
+              skipDuplicates = next;
+            }}
+            onChangeFile={resetToUpload}
+            onCommit={() => void commitPrepared()}
+          />
+        {:else if step === 3 && committed}
+          <SoftLandingLaunchpad
+            {workspaceId}
+            result={committed}
+            {containerHref}
+            {onOpenContainer}
+            onImportAnother={resetToUpload}
+          />
+        {/if}
+      </div>
+
+      <SoftLandingBridge
+        selected={selectedPill}
+        onSelect={(next: BridgeSourcePillKey) => {
+          selectedPill = next;
+        }}
+      />
+    </div>
+  </div>
+</div>

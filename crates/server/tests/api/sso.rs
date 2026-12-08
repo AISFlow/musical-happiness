@@ -758,19 +758,19 @@ impl Named {
             .replace("{partNumber}", "1")
     }
 
-    /// A body the operation reads before it asks whose the request is, where it does.
+    /// Body read before asking whose the request is, where applicable.
     fn body(&self, operation: &str) -> Value {
         match operation {
             "getWorkspaceUsersById" => json!([self.user_id]),
             "reorderCardProperties" => json!([]),
             "reorderFavorites" => json!([self.card_id]),
-            "importArchive" => json!({ "uploadId": self.upload_id }),
+            "importArchive" | "inspectMigration" | "commitMigration" => {
+                json!({ "uploadId": self.upload_id })
+            }
             "acceptInvitation" | "previewInvitation" => json!({ "token": self.invitation }),
-            "startTimeEntry" => json!({
-                "workspaceId": ROOT_WORKSPACE_ID,
-                "blockId": self.card_id,
-                "kind": "work",
-            }),
+            "startTimeEntry" => {
+                json!({ "workspaceId": ROOT_WORKSPACE_ID, "blockId": self.card_id, "kind": "work" })
+            }
             "createTimeEntry" => json!({
                 "workspaceId": ROOT_WORKSPACE_ID,
                 "blockId": self.card_id,

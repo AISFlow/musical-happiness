@@ -33,6 +33,8 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/archive/export", "exportWorkspaceArchive"),
     ("POST", "/archive/import", "importArchive"),
+    ("POST", "/migrations/inspect", "inspectMigration"),
+    ("POST", "/migrations/commit", "commitMigration"),
     ("GET", "/audit", "getWorkspaceAudit"),
     ("POST", "/boards", "createBoard"),
     ("POST", "/boards/preview-spreadsheet", "previewSpreadsheet"),

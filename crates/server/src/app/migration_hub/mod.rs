@@ -1,0 +1,196 @@
+//! Soft-Landing Migration Wizard Hub service layer (`Wave 29W`).
+//!
+//! Wraps existing workspace importers (`.fvoci`, Notion `.zip`, Obsidian/Markdown `.zip`,
+//! Trello `JSON`, `.hwp`/`.hwpx`/`.docx`, `.xlsx`/`.csv`) behind an extensible format
+//! registry ([`MIGRATION_REGISTRY`]), read-only dry-run format sniffing & author discovery,
+//! and atomic author-mapped commit.
+
+mod authors;
+mod authors_scan;
+mod commit;
+mod commit_files;
+mod inspect;
+mod inspect_native;
+mod registry;
+
+use std::io::Write as _;
+
+use fvoci_model::{CleanFilename, OrgRole, UploadPurpose, WorkspaceRole};
+
+use crate::app::App;
+use crate::app::doomed::Doomed;
+use crate::auth::secret::new_secret;
+use crate::error::{AppError, Reason};
+
+pub use registry::{
+    CommitMigrationRequest, CommitMigrationResponse, ConceptBridgeKey, CreatedMigrationContainer,
+    DetectedMigrationAuthor, InspectMigrationRequest, InspectMigrationResponse,
+    MAX_INSPECT_MULTIPART_BYTES, MIGRATION_REGISTRY, MigrationFormat, MigrationFormatDescriptor,
+    MigrationTargetModule, ParseMigrationFormatError, container_route_path,
+};
+
+impl App {
+    /// Inspects an already-uploaded TUS `purpose == Import` archive session read-only
+    /// (zero database mutations, upload remains open for subsequent commit).
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 if the workspace or upload does not belong to `user_id`, 400 if the
+    /// upload is incomplete, for a file rather than an import, or fails format validation,
+    /// 413 if archive bounds are exceeded, or 422 on encrypted/unreadable documents.
+    pub async fn inspect_migration_upload(
+        &self,
+        upload_id: &str,
+        user_id: &str,
+        workspace_id: &str,
+        org_role: Option<OrgRole>,
+    ) -> Result<InspectMigrationResponse, AppError> {
+        self.require_import_workspace(workspace_id, user_id).await?;
+        let upload = self.workspace_upload(upload_id, user_id).await?;
+        if upload.closed_at.is_some() {
+            return Err(AppError::not_found("upload"));
+        }
+        if upload.purpose != UploadPurpose::Import {
+            return Err(
+                AppError::bad_request("the upload is for a file, not a migration import")
+                    .with_field("uploadId"),
+            );
+        }
+        if upload.patching || upload.offset < upload.size {
+            return Err(AppError::bad_request(format_args!(
+                "the archive upload is incomplete ({} of {} bytes received)",
+                upload.offset, upload.size
+            ))
+            .with_field("uploadId"));
+        }
+        if upload.size <= 0 {
+            return Err(AppError::bad_request("cannot inspect an empty upload"));
+        }
+        let archive_path = self.tus_import_path(&upload.id);
+        inspect::sniff_and_inspect(
+            self,
+            &archive_path,
+            &upload.name,
+            user_id,
+            workspace_id,
+            org_role,
+        )
+        .await
+    }
+
+    /// Inspects a standalone bounded multipart file payload (`<= 64 MiB`) read-only
+    /// using a self-deleting temporary scratch file (zero database mutations).
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 if `user_id` is not a non-guest member of `workspace_id`, 400/413/422
+    /// on filename, byte limit, or format validation failures, or 500 on I/O failure.
+    pub async fn inspect_migration_bytes(
+        &self,
+        bytes: Vec<u8>,
+        file_name: &str,
+        user_id: &str,
+        workspace_id: &str,
+        org_role: Option<OrgRole>,
+    ) -> Result<InspectMigrationResponse, AppError> {
+        self.require_import_workspace(workspace_id, user_id).await?;
+        let clean_name = CleanFilename::parse(file_name).map_err(|unfit| {
+            AppError::bad_request(format_args!("the uploaded filename {unfit}"))
+        })?;
+        if bytes.is_empty() {
+            return Err(AppError::bad_request("cannot inspect an empty file"));
+        }
+        let byte_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if byte_len > MAX_INSPECT_MULTIPART_BYTES {
+            return Err(AppError::payload_too_large(MAX_INSPECT_MULTIPART_BYTES)
+                .with_reason(Reason::FileTooLarge));
+        }
+
+        let temp_dir = self
+            .config()
+            .tmp_dir()
+            .join(format!("migration-inspect-{}", new_secret()));
+        let scratch_file = temp_dir.join("payload.bin");
+        let doomed = tokio::task::spawn_blocking(move || {
+            std::fs::create_dir_all(&temp_dir).map_err(|e| {
+                AppError::internal(format_args!("cannot create inspect scratch dir: {e}"))
+            })?;
+            let guard = Doomed::directory(temp_dir);
+            let mut file = std::fs::File::create(&scratch_file).map_err(|e| {
+                AppError::internal(format_args!("cannot create inspect scratch file: {e}"))
+            })?;
+            file.write_all(&bytes).map_err(|e| {
+                AppError::internal(format_args!("cannot write inspect scratch file: {e}"))
+            })?;
+            file.flush().map_err(|e| {
+                AppError::internal(format_args!("cannot flush inspect scratch file: {e}"))
+            })?;
+            Ok::<_, AppError>((guard, scratch_file))
+        })
+        .await
+        .map_err(|e| AppError::internal(format_args!("inspect scratch worker failed: {e}")))??;
+
+        let (_guard, path) = doomed;
+        inspect::sniff_and_inspect(
+            self,
+            &path,
+            clean_name.as_str(),
+            user_id,
+            workspace_id,
+            org_role,
+        )
+        .await
+    }
+
+    /// Validates permissions and `authorMap`, claims a completed TUS `purpose == Import`
+    /// upload, commits the migration atomically, and cleans up the TUS upload afterward.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 if the workspace or upload is unreachable, 400 on invalid `authorMap`
+    /// or archive validation errors, 413/422 on payload/document failures, or 429 when
+    /// concurrent import limits are saturated.
+    pub async fn commit_migration_upload(
+        &self,
+        workspace_id: &str,
+        user_id: &str,
+        role: WorkspaceRole,
+        req: CommitMigrationRequest,
+        accept_language: Option<&str>,
+    ) -> Result<CommitMigrationResponse, AppError> {
+        self.require_import_workspace(workspace_id, user_id).await?;
+        let preview = self.workspace_upload(&req.upload_id, user_id).await?;
+        if preview.closed_at.is_some() {
+            return Err(AppError::not_found("upload"));
+        }
+        if preview.purpose != UploadPurpose::Import {
+            return Err(
+                AppError::bad_request("the upload is for a file, not a migration import")
+                    .with_field("uploadId"),
+            );
+        }
+        let author_map = authors::validate_author_map(self, workspace_id, &req.author_map).await?;
+        let slot = self.start_import(user_id)?;
+        let (upload, archive_path) = self
+            .claim_import_upload(&req.upload_id, user_id, workspace_id)
+            .await?;
+
+        let app = self.clone();
+        let job = commit::CommitJob {
+            upload,
+            archive_path,
+            requested_format: req.format,
+            author_map,
+            skip_duplicates: req.skip_duplicates,
+            workspace_id: workspace_id.to_owned(),
+            user_id: user_id.to_owned(),
+            role,
+            accept_language: accept_language.map(str::to_owned),
+            slot: Some(slot),
+        };
+        self.spawn_tracked(async move { commit::execute_commit_job(&app, job).await })
+            .await
+            .map_err(|error| AppError::internal(format_args!("migration commit failed: {error}")))?
+            .map_err(AppError::outside_the_request)
+    }
+}

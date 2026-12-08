@@ -1,0 +1,216 @@
+<!--
+  Step 2 of the Soft-Landing Migration Wizard: read-only dry-run preview (detected format,
+  destination modules, estimated item & attachment counts, warnings, duplicate toggle)
+  and 2-column external author -> workspace member dropdown mapper (skipped cleanly in
+  personal spaces and 1-member workspaces).
+-->
+<script lang="ts">
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import type { User } from '$lib/state/backend.ts';
+  import type { PreparedMigrationUpload } from '$lib/state/migration-types.ts';
+  import { Button } from '$lib/ui/button/index.js';
+
+  import { moduleLabelOf } from './concept-bridge.ts';
+
+  interface Props {
+    prepared: PreparedMigrationUpload;
+    ownSpace: boolean;
+    members: readonly User[];
+    authorMap: Readonly<Record<string, string>>;
+    skipDuplicates: boolean;
+    committing: boolean;
+    onAuthorChange: (externalKey: string, memberId: string) => void;
+    onSkipDuplicatesChange: (next: boolean) => void;
+    onChangeFile: () => void;
+    onCommit: () => void;
+  }
+
+  let {
+    prepared,
+    ownSpace,
+    members,
+    authorMap,
+    skipDuplicates,
+    committing,
+    onAuthorChange,
+    onSkipDuplicatesChange,
+    onChangeFile,
+    onCommit,
+  }: Props = $props();
+
+  const uid = $props.id();
+  const inspection = $derived(prepared.inspection);
+  const showAuthorMapper = $derived(
+    !ownSpace && members.length > 1 && inspection.detectedAuthors.length > 0,
+  );
+
+  function memberOptionLabel(member: User): string {
+    const base = member.displayName.trim() || member.username.trim();
+    return member.username && member.displayName && member.displayName !== member.username
+      ? `${base} (@${member.username})`
+      : base;
+  }
+</script>
+
+<section
+  class="grid gap-4 rounded-md border bg-card p-4"
+  aria-labelledby="{uid}-preview-heading"
+  data-testid="migration-preview-step"
+>
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="grid min-w-0 gap-0.5">
+      <h2 id="{uid}-preview-heading" class="text-base font-semibold text-foreground">
+        {m.migrate_preview_heading()}
+      </h2>
+      <p class="truncate text-xs text-muted-foreground" data-testid="migration-file-name">
+        {prepared.fileName}
+      </p>
+    </div>
+    <span
+      class="rounded-md border bg-muted px-2 py-1 text-xs font-medium text-foreground"
+      data-testid="migration-detected-product"
+    >
+      {m.migrate_detected_badge({ product: inspection.sourceProduct })}
+    </span>
+  </div>
+
+  <div class="grid gap-2.5 rounded-md border bg-muted/30 p-3 text-xs">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="text-muted-foreground">{m.migrate_target_modules()}</span>
+      <ul class="flex flex-wrap gap-1.5" data-testid="migration-target-modules">
+        {#each inspection.targetModules as mod (mod)}
+          <li class="rounded border bg-background px-2 py-0.5 font-medium text-foreground">
+            {moduleLabelOf(mod)}
+          </li>
+        {/each}
+      </ul>
+    </div>
+
+    <div class="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+      <span class="text-muted-foreground">{m.migrate_stat_items()}</span>
+      <span
+        class="font-semibold text-foreground tabular-nums"
+        data-testid="migration-estimated-items"
+      >
+        {m.migrate_stat_items_value({ count: inspection.estimatedItems })}
+      </span>
+    </div>
+
+    <div class="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+      <span class="text-muted-foreground">{m.migrate_stat_attachments()}</span>
+      <span
+        class="font-semibold text-foreground tabular-nums"
+        data-testid="migration-attachment-count"
+      >
+        {m.migrate_stat_attachments_value({ count: inspection.attachmentCount })}
+      </span>
+    </div>
+  </div>
+
+  <label
+    for="{uid}-skip-dup"
+    class="inline-flex min-h-touch cursor-pointer items-center gap-2 rounded-md border bg-background px-3 py-2 text-xs text-foreground"
+  >
+    <input
+      id="{uid}-skip-dup"
+      type="checkbox"
+      class="accent-primary"
+      checked={skipDuplicates}
+      disabled={committing}
+      data-testid="migration-skip-duplicates"
+      onchange={(event) => {
+        onSkipDuplicatesChange(event.currentTarget.checked);
+      }}
+    />
+    <span>{m.migrate_skip_duplicates()}</span>
+  </label>
+
+  {#if inspection.warnings.length > 0}
+    <details
+      class="rounded-md border bg-muted/30 p-2.5 text-xs"
+      data-testid="migration-preview-warnings"
+    >
+      <summary class="cursor-pointer font-medium text-foreground">
+        {m.migrate_warnings_heading({ count: inspection.warnings.length })}
+      </summary>
+      <ul class="mt-1.5 grid max-h-40 gap-1 overflow-y-auto text-muted-foreground">
+        {#each inspection.warnings as entry, idx (`${idx}:${entry.code}:${entry.item}`)}
+          <li class="break-words">
+            <span class="font-medium text-foreground">{entry.item}</span>: {entry.reason}
+          </li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
+
+  {#if showAuthorMapper}
+    <div
+      class="grid gap-2.5 rounded-md border bg-muted/30 p-3 text-xs"
+      data-testid="migration-author-mapper"
+    >
+      <div class="grid gap-0.5">
+        <h3 class="font-semibold text-foreground">{m.migrate_authors_heading()}</h3>
+        <p class="text-muted-foreground">{m.migrate_authors_hint()}</p>
+      </div>
+
+      <div
+        class="flex items-center justify-between gap-2 border-b pb-1.5 font-medium text-muted-foreground"
+      >
+        <span>{m.migrate_authors_col_external()}</span>
+        <span>{m.migrate_authors_col_member()}</span>
+      </div>
+
+      <div class="grid gap-2">
+        {#each inspection.detectedAuthors as author, idx (author.externalKey)}
+          <div
+            class="grid gap-1.5 rounded border bg-background p-2.5"
+            data-testid="migration-author-row"
+          >
+            <label for="{uid}-author-{idx}" class="grid min-w-0 gap-0.5">
+              <span class="truncate font-medium text-foreground">{author.displayName}</span>
+              {#if author.email}
+                <span class="truncate text-muted-foreground">{author.email}</span>
+              {/if}
+            </label>
+            <select
+              id="{uid}-author-{idx}"
+              class="min-h-touch w-full rounded-md border bg-background px-2 text-xs text-foreground"
+              aria-label="{m.migrate_authors_col_member()}: {author.displayName}"
+              value={authorMap[author.externalKey] ?? ''}
+              disabled={committing}
+              data-testid="migration-author-select"
+              onchange={(event) => {
+                onAuthorChange(author.externalKey, event.currentTarget.value);
+              }}
+            >
+              <option value="">{m.migrate_authors_fallback()}</option>
+              {#each members as member (member.id)}
+                <option value={member.id}>{memberOptionLabel(member)}</option>
+              {/each}
+            </select>
+          </div>
+        {/each}
+      </div>
+    </div>
+  {/if}
+
+  <div class="flex flex-wrap justify-between gap-2 pt-1">
+    <Button
+      variant="outline"
+      class="min-h-touch"
+      disabled={committing}
+      data-testid="migration-change-file"
+      onclick={onChangeFile}
+    >
+      {m.migrate_change_file()}
+    </Button>
+    <Button
+      class="min-h-touch"
+      disabled={committing}
+      data-testid="migration-commit-button"
+      onclick={onCommit}
+    >
+      {committing ? m.migrate_committing() : m.migrate_commit_button()}
+    </Button>
+  </div>
+</section>

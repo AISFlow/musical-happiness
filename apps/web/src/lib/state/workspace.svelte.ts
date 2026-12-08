@@ -198,6 +198,9 @@ export class Workspace {
   reloadWorkspaces(): Promise<void> {
     return this.#session.reloadWorkspaces();
   }
+  refreshContainers(): Promise<void> {
+    return this.#refresh();
+  }
   close(): void {
     this.#session.close();
   }

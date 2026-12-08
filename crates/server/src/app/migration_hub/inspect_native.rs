@@ -1,0 +1,144 @@
+//! Read-only dry-run scanner for native `.fvoci` workspace archives.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use fvoci_model::BlockType;
+
+use super::authors::RawExternalAuthor;
+use super::inspect::RawInspection;
+use super::registry::{MAX_DETECTED_AUTHORS, MigrationFormat, MigrationTargetModule};
+use crate::app::App;
+use crate::app::import::archive::{Archive, entry_name, entry_path};
+use crate::app::import::native_stream::scan_native_board;
+use crate::app::import::zip_name::EntryPaths;
+use crate::app::import::{ImportOptions, check_native_unpacked_budget, verify_native_header};
+use crate::error::AppError;
+
+pub(super) async fn inspect_native_fvoci(
+    app: &App,
+    zip: &Archive,
+    workspace_id: &str,
+    caller_id: &str,
+    largest_file: u64,
+) -> Result<RawInspection, AppError> {
+    verify_native_header(zip).await?;
+    let mut paths = EntryPaths::default();
+    let mut container_entries = Vec::new();
+    for index in 0..zip.len() {
+        let (dir, filename) = entry_name(zip, index)?;
+        if filename == "container.jsonl" {
+            container_entries.push((index, dir.clone()));
+        }
+        if !filename.is_empty() && !paths.claim(&entry_path(zip, index)?)? {
+            return Err(AppError::bad_request(format_args!(
+                "duplicate archive entry: {dir}/{filename}"
+            )));
+        }
+    }
+    check_native_unpacked_budget(zip, largest_file).await?;
+
+    let options = ImportOptions {
+        workspace_id: workspace_id.to_owned(),
+        modified_by: caller_id.to_owned(),
+        page_limits: app.limits().pages,
+        ..ImportOptions::default()
+    };
+    let mut modules = BTreeSet::new();
+    let mut estimated_items = 0_usize;
+    let mut valid_dirs = HashSet::new();
+    let mut missing_by_dir: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut member_ids = BTreeSet::new();
+
+    for (index, dir) in container_entries {
+        let scanned = scan_native_board(zip, index, dir.clone(), &options).await?;
+        for (c_idx, container) in scanned.containers.iter().enumerate() {
+            app.require_makes(container)
+                .map_err(|error| error.under(&format!("/containers/{c_idx}")))?;
+            modules.insert(MigrationTargetModule::from_container_kind(container.kind));
+        }
+        for (meta, &kept) in scanned.blocks.iter().zip(&scanned.keep) {
+            if kept
+                && matches!(
+                    meta.block_type,
+                    BlockType::Card
+                        | BlockType::Page
+                        | BlockType::Unit
+                        | BlockType::Entry
+                        | BlockType::Comment
+                )
+            {
+                estimated_items += 1;
+            }
+        }
+        for member in scanned.members {
+            if !member.user_id.trim().is_empty() && member_ids.len() < MAX_DETECTED_AUTHORS {
+                member_ids.insert(member.user_id);
+            }
+        }
+        valid_dirs.insert(dir.clone());
+        missing_by_dir.insert(dir, scanned.files.missing);
+    }
+
+    let attachment_count = count_native_files(zip, &valid_dirs, &missing_by_dir)?;
+    let raw_authors = resolve_native_authors(app, member_ids).await;
+    let target_modules = if modules.is_empty() {
+        vec![MigrationTargetModule::Board]
+    } else {
+        modules.into_iter().collect()
+    };
+
+    Ok(RawInspection {
+        format: MigrationFormat::Fvoci,
+        source_product: MigrationFormat::Fvoci
+            .descriptor()
+            .source_product
+            .to_owned(),
+        target_modules,
+        estimated_items,
+        attachment_count,
+        raw_authors,
+        warnings: Vec::new(),
+    })
+}
+
+fn count_native_files(
+    zip: &Archive,
+    valid_dirs: &HashSet<String>,
+    missing_by_dir: &HashMap<String, HashSet<String>>,
+) -> Result<usize, AppError> {
+    let mut count = 0_usize;
+    for index in 0..zip.len() {
+        let (dir, filename) = entry_name(zip, index)?;
+        if filename.is_empty() || filename == "version.json" || filename == "container.jsonl" {
+            continue;
+        }
+        if valid_dirs.contains(&dir)
+            && !missing_by_dir
+                .get(&dir)
+                .is_some_and(|missing| missing.contains(&filename))
+        {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+async fn resolve_native_authors(app: &App, member_ids: BTreeSet<String>) -> Vec<RawExternalAuthor> {
+    let mut out = Vec::with_capacity(member_ids.len());
+    for uid in member_ids {
+        let display = match app.user(&uid).await {
+            Ok(user) if !user.display_name.is_empty() => user.display_name,
+            Ok(user) if !user.username.is_empty() => format!("@{}", user.username),
+            _ => {
+                let short = fvoci_model::first_chars(&uid, 8);
+                format!("구성원 ({short})")
+            }
+        };
+        out.push(RawExternalAuthor {
+            external_key: uid,
+            display_name: display,
+            email: None,
+        });
+    }
+    out
+}

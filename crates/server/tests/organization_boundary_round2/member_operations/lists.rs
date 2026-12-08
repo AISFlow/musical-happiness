@@ -91,6 +91,8 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "completeUpload",
     "putUploadPart",
     "importArchive",
+    "inspectMigration",
+    "commitMigration",
     // The member's account waits for no change of its address: the sweep asked for
     // none it could, with its empty body.
     "resendEmailChange",

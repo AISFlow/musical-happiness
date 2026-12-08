@@ -74,6 +74,9 @@ export const FORBIDDEN_PREAUTH_MODULES = [
   'src/lib/features/wiki/ImportDocumentDialog.svelte',
   'src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
   'src/lib/features/board-import/spreadsheet-mapping.ts',
+  'src/app/MigrationHubPage.svelte',
+  'src/lib/api/migrations.ts',
+  'src/lib/state/memory/migrations.ts',
 ] as const;
 
 /** Lazy-split module suffixes forbidden inside `WorkspaceShellHost`, `BoardPage`, `WikiPage`, and `FileViewer` static closures. */
@@ -144,6 +147,9 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/fsrs.ts',
   'src/lib/state/fsrs.svelte.ts',
   'src/lib/state/memory/fsrs.ts',
+  'src/app/MigrationHubPage.svelte',
+  'src/lib/api/migrations.ts',
+  'src/lib/state/memory/migrations.ts',
 ] as const;
 
 /**
@@ -193,4 +199,5 @@ export const LAZY_FEATURES: readonly {
   // into pre-auth boot, WorkspaceShellHost, Kanban, BoardPage, WikiPage, or FileViewer.
   { directory: 'node_modules/katex/', opens: [] },
   { directory: 'src/lib/features/fsrs/', opens: [] },
+  { directory: 'src/lib/features/migration-hub/', opens: [] },
 ];

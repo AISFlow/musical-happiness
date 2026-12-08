@@ -140,6 +140,14 @@ pub(super) fn push_body(
     Ok(())
 }
 
+/// Whether [`store_blocks`] stamps `user_id` on every block or preserves non-empty
+/// workspace-validated `block.created_by` values from an author-mapped migration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockCreators {
+    Caller,
+    Prevalidated,
+}
+
 /// Stores `blocks` as [`crate::Store::insert_blocks`] describes, each as it is stored
 /// when the write ends, its place too.
 pub(crate) async fn insert_blocks(
@@ -149,7 +157,15 @@ pub(crate) async fn insert_blocks(
     new_files: NewBodyFiles,
     telling: Telling,
 ) -> Result<(), StoreError> {
-    store_blocks(scope, blocks, user_id, (new_files, telling), Posting::Each).await
+    store_blocks(
+        scope,
+        blocks,
+        user_id,
+        (new_files, telling),
+        Posting::Each,
+        BlockCreators::Caller,
+    )
+    .await
 }
 
 /// Stores `blocks` as [`insert_blocks`] does, posted to the webhooks as `posting` says:
@@ -161,6 +177,7 @@ pub(crate) async fn store_blocks(
     user_id: &str,
     (new_files, telling): (NewBodyFiles, Telling),
     posting: Posting,
+    creators: BlockCreators,
 ) -> Result<(), StoreError> {
     for block in blocks.iter() {
         block
@@ -182,11 +199,16 @@ pub(crate) async fn store_blocks(
     let holding = webhook_outbox::hold_changes(scope);
     for index in parents_first(blocks) {
         let block = &mut blocks[index];
+        let writer = if creators == BlockCreators::Prevalidated && !block.created_by.is_empty() {
+            block.created_by.clone()
+        } else {
+            user_id.to_owned()
+        };
         named.extend(
             insert_block_among(
                 scope,
                 block,
-                user_id,
+                &writer,
                 Some(now),
                 Written {
                     new_files,

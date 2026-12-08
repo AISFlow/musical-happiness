@@ -34,6 +34,7 @@
     provideBoardShareSection,
     type BoardShareSection,
   } from '$lib/features/shell/board-share-section.ts';
+  import { provideMigrationOpener } from '$lib/features/shell/migration-opener.ts';
   import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
   import { reconsentStatusOf, type LegalPolicy } from '$lib/logic/legal-links.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
@@ -105,6 +106,20 @@
   const privacy = $derived(account ?? workspace.backend.privacy);
   // A board's share dialog draws its intake forms, fetched the first time one opens.
   provideBoardShareSection(boardForms);
+  provideMigrationOpener({
+    href: () => {
+      const workspaceId = workspace.info?.id;
+      return workspaceId && workspace.backend.migrations
+        ? router.href({ kind: 'migrate', workspaceId })
+        : undefined;
+    },
+    open: () => {
+      const workspaceId = workspace.info?.id;
+      if (!workspaceId || !workspace.backend.migrations) return;
+      settingsOpen = false;
+      router.go({ kind: 'migrate', workspaceId });
+    },
+  });
   const formUrl = (token: string): string =>
     new URL(router.href({ formToken: token }), location.href).href;
   const isOperatorAdmin = $derived(workspace.me?.isAdmin === true);

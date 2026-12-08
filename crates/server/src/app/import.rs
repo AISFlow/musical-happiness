@@ -1,12 +1,9 @@
-//! Importing boards and wikis from the native `.fvoci` archive format of version 1
-//! (`super::export`) and external exports (Trello JSON, Notion Markdown & CSV ZIP).
+//! Importing boards and wikis from native `.fvoci` v1 archives (`super::export`) and
+//! external exports (Trello JSON, Notion Markdown & CSV ZIP).
 //!
-//! Native `fvoci` imports stream each `container.jsonl` in two passes (`native_stream`):
-//! Pass 1 scans and validates line by line without holding block bodies in RAM, files
-//! are staged under `loose_objects` marks, and Pass 2 streams rewritten blocks in bounded
-//! batches across all boards into one single database transaction (`native_atomic`).
-//! External formats convert into a [`staged::StagedArchive`] and commit atomically across
-//! containers, blocks, and local files.
+//! Native `fvoci` imports stream each `container.jsonl` in two passes (`native_stream`)
+//! and commit across all boards in one database transaction (`native_atomic`). External
+//! formats convert into a [`staged::StagedArchive`] and commit atomically.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -35,13 +32,11 @@ use zip_name::EntryPaths;
 /// what keeps a small archive from unfolding into a disk's worth.
 const MAX_UNPACKED_BYTES: u64 = 1024 * 1024 * 1024;
 
-/// The most entries an archive has.
-const MAX_ENTRIES: u64 = 10_000;
-
-/// The largest `container.jsonl` that is read. Streamed line by
-/// line across two passes (`native_stream`) so peak RAM stays bounded by a single batch
-/// instead of scaling with the full file's JSON AST.
+/// Largest `container.jsonl` entry read, streamed line by line across two passes.
 const MAX_JSONL_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The most entries an archive has.
+pub(crate) const MAX_ENTRIES: u64 = 10_000;
 
 /// The largest `version.json` that is read: it is one small object.
 const MAX_VERSION_BYTES: u64 = 64 * 1024;
@@ -58,6 +53,8 @@ pub(crate) struct ImportOptions {
     pub(crate) modified_by: String,
     /// How large the tree of a wiki of the archive may be: the organization's limits.
     pub(crate) page_limits: PageLimits,
+    /// Optional validated external-author -> workspace-member UUID overrides.
+    pub(crate) author_map: Arc<HashMap<String, String>>,
 }
 
 impl App {
@@ -133,6 +130,7 @@ impl App {
             workspace_id: workspace_id.to_owned(),
             modified_by: modified_by.to_owned(),
             page_limits: self.limits().pages,
+            author_map: Arc::default(),
         };
         match format {
             ImportFormat::Fvoci => self.import_native_summary(path, &options).await,
@@ -153,7 +151,7 @@ impl App {
     }
 
     /// Runs the native fvoci v1 archive import and wraps its outcome in [`ImportSummary`].
-    async fn import_native_summary(
+    pub(crate) async fn import_native_summary(
         &self,
         path: &Path,
         options: &ImportOptions,
@@ -246,7 +244,7 @@ impl App {
 }
 
 /// Reads and verifies `version.json` at the root of a native archive.
-async fn verify_native_header(zip: &Archive) -> Result<(), AppError> {
+pub(crate) async fn verify_native_header(zip: &Archive) -> Result<(), AppError> {
     let version = (0..zip.len())
         .map(|index| entry_name(zip, index).map(|name| (index, name)))
         .collect::<Result<Vec<_>, _>>()?
@@ -297,12 +295,12 @@ type FileNames = HashMap<String, CleanFilename>;
 
 /// What the board lines of a directory of an archive say of its files.
 #[derive(Debug, Default)]
-struct ArchiveFiles {
+pub(crate) struct ArchiveFiles {
     /// The name of each file, by the name of its entry ([`file_names_of`]).
-    names: FileNames,
+    pub(crate) names: FileNames,
     /// The entries the export did not find (`missingFiles`, [`missing_files_of`]): none
     /// is stored, and what shows them shows no file.
-    missing: HashSet<String>,
+    pub(crate) missing: HashSet<String>,
 }
 
 /// The name a file of the archive is stored with: the one the board line of its
@@ -395,11 +393,11 @@ fn missing_files_of(board: &Value) -> HashSet<String> {
 /// Reads every entry of a native archive once before anything is stored so any broken
 /// or oversized entry, or cumulative unpacked total past [`MAX_UNPACKED_BYTES`], refuses
 /// the archive with nothing stored yet.
-async fn check_native_unpacked_budget(zip: &Archive, largest_file: u64) -> Result<(), AppError> {
+pub(crate) async fn check_native_unpacked_budget(zip: &Archive, max: u64) -> Result<(), AppError> {
     let mut unpacked: u64 = 0;
     for index in 0..zip.len() {
         let (dir, filename) = entry_name(zip, index)?;
-        let limit = entry_limit(&dir, &filename, largest_file);
+        let limit = entry_limit(&dir, &filename, max);
         unpacked = unpacked.saturating_add(check_entry(zip, index, limit).await?);
         if unpacked > MAX_UNPACKED_BYTES {
             return Err(AppError::too_large(
@@ -462,32 +460,32 @@ fn clear_values_of_another_kind(containers_and_blocks: &mut ContainersAndBlocks)
     }
 }
 
-mod archive;
-mod bundle;
+pub(crate) mod archive;
+pub(crate) mod bundle;
 mod bundle_path;
 mod bundle_stream;
-mod document;
+pub(crate) mod document;
 #[cfg(test)]
 mod external_tests;
 mod files;
-pub(super) mod markdown;
+pub(crate) mod markdown;
 mod markdown_nodes;
 mod native_atomic;
-mod native_stream;
+pub(crate) mod native_stream;
 mod native_stream_write;
-mod notion;
-mod notion_csv;
+pub(crate) mod notion;
+pub(crate) mod notion_csv;
 mod places;
 mod pointing;
-mod spreadsheet;
-mod staged;
+pub(crate) mod spreadsheet;
+pub(crate) mod staged;
 mod staged_blobs;
-mod summary;
+pub(crate) mod summary;
 #[cfg(test)]
 mod tests;
-mod trello;
-mod trello_wire;
-mod zip_name;
+pub(crate) mod trello;
+pub(crate) mod trello_wire;
+pub(crate) mod zip_name;
 
 pub use spreadsheet::{
     IMPORT_PROPERTIES_DENIED, IMPORT_SPREADSHEET_DENIED, SpreadsheetUpload,

@@ -199,12 +199,12 @@ pub(super) fn decode_archive_block(raw_data: &str, line_number: usize) -> Result
 }
 
 /// Lightweight per-block metadata retained across Pass 1 (no body, title, or fields).
-struct BlockMeta {
+pub(crate) struct BlockMeta {
     line_number: usize,
-    id: String,
+    pub(crate) id: String,
     container_idx: Option<usize>,
     parent_id: String,
-    block_type: BlockType,
+    pub(crate) block_type: BlockType,
     is_template: bool,
     diary_date: Option<DiaryDate>,
     invalid: Option<BlockError>,
@@ -223,15 +223,15 @@ struct ArchiveCourseSchedule {
 }
 
 /// Output of Pass 1 for a single `container.jsonl` entry, holding only structural metadata.
-pub(super) struct ScannedBoard {
+pub(crate) struct ScannedBoard {
     pub(super) zip_index: usize,
-    pub(super) dir: String,
-    pub(super) containers: Vec<Container>,
-    pub(super) members: Vec<ContainerMember>,
+    pub(crate) dir: String,
+    pub(crate) containers: Vec<Container>,
+    pub(crate) members: Vec<ContainerMember>,
     pub(super) schedules: Vec<(usize, ValidatedCourseSchedule)>,
-    pub(super) files: ArchiveFiles,
-    blocks: Vec<BlockMeta>,
-    keep: Vec<bool>,
+    pub(crate) files: ArchiveFiles,
+    pub(crate) blocks: Vec<BlockMeta>,
+    pub(crate) keep: Vec<bool>,
     referenced: HashSet<String>,
     pub(super) external_refs: HashSet<String>,
     pub(super) diaries: u32,
@@ -325,7 +325,7 @@ pub(super) fn read_bounded_line(
 /// Pass 1: streams a `container.jsonl` entry off the Tokio runtime, validates its containers,
 /// block placements, and kept blocks, and returns lightweight metadata without keeping
 /// block bodies in RAM.
-pub(super) async fn scan_native_board(
+pub(crate) async fn scan_native_board(
     zip: &Archive,
     zip_index: usize,
     dir: String,

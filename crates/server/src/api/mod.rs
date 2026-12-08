@@ -57,6 +57,7 @@ mod lists;
 mod mail_events;
 mod mcp;
 mod members;
+mod migrations;
 mod notifications;
 mod oidc;
 mod oidc_held;
@@ -177,6 +178,7 @@ fn routes() -> Routes {
         .merge(api_tokens::routes())
         .merge(calendar_feed::routes())
         .merge(archive::routes())
+        .merge(migrations::routes())
         .merge(auth::routes())
         .merge(containers::routes())
         .merge(wikis::routes())
@@ -247,6 +249,7 @@ fn routes() -> Routes {
     let uploads = OpenApiRouter::new()
         .merge(files::upload_routes())
         .merge(uploads::routes())
+        .merge(migrations::upload_routes())
         .merge(wikis::upload_routes())
         .merge(board_spreadsheet::upload_routes())
         .merge(trips::upload_routes());

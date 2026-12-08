@@ -15,6 +15,7 @@
   const tripPageChunk = new LazyChunk(() => import('./TripPage.svelte'));
   const studioPageChunk = new LazyChunk(() => import('./DocumentStudioPage.svelte'));
   const graphPageChunk = new LazyChunk(() => import('./GraphPage.svelte'));
+  const migrationHubChunk = new LazyChunk(() => import('./MigrationHubPage.svelte'));
 </script>
 
 <script lang="ts">
@@ -30,6 +31,7 @@
   import { confirmPassword } from '$lib/state/account.ts';
   import { isOwnSpace, type WorkspaceInfo } from '$lib/state/backend.ts';
   import { newKinds } from '$lib/state/new-container.ts';
+  import { isGuest } from '$lib/state/people.ts';
   import { followDeviceTimeZone } from '$lib/state/time-zone-sync.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -278,6 +280,17 @@
     <LazyView chunk={graphPageChunk}>
       {#snippet children(GraphPage)}
         <GraphPage {workspace} {router} {workspaceId} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
+{:else if router.route.kind === 'migrate'}
+  {#if workspace.backend.migrations && !isGuest(workspace)}
+    {@const workspaceId = router.route.workspaceId}
+    <LazyView chunk={migrationHubChunk}>
+      {#snippet children(MigrationHubPage)}
+        <MigrationHubPage {workspace} {router} {workspaceId} />
       {/snippet}
     </LazyView>
   {:else}

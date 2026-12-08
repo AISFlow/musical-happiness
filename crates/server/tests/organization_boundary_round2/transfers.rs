@@ -13,12 +13,12 @@ use super::common::ROOT_WS;
 use super::common::{Client, ROOT_WORKSPACE_ID};
 use super::media::Scene;
 
-pub(super) async fn import_bytes(client: &Client, workspace: &str, bytes: Vec<u8>) {
+async fn stage_import_bytes(client: &Client, workspace: &str, bytes: Vec<u8>) -> String {
     let b64 = base64::engine::general_purpose::STANDARD;
     let meta = format!(
         "purpose {},filename {}",
         b64.encode("import"),
-        b64.encode("transfer.zip")
+        b64.encode("transfer.fvoci")
     );
     let opened = Client::send(
         client
@@ -38,7 +38,7 @@ pub(super) async fn import_bytes(client: &Client, workspace: &str, bytes: Vec<u8
     let digest = b64.encode(Sha256::digest(&bytes));
     Client::send(
         client
-            .request(Method::PATCH, &format!("{ROOT_WS}/uploads/{upload}"))
+            .request(Method::PATCH, &format!("/w/{workspace}/uploads/{upload}"))
             .header("Tus-Resumable", "1.0.0")
             .header("Content-Type", "application/offset+octet-stream")
             .header("Upload-Offset", "0")
@@ -47,6 +47,11 @@ pub(super) async fn import_bytes(client: &Client, workspace: &str, bytes: Vec<u8
     )
     .await
     .check_no_content();
+    upload
+}
+
+pub(super) async fn import_bytes(client: &Client, workspace: &str, bytes: Vec<u8>) {
+    let upload = stage_import_bytes(client, workspace, bytes).await;
     client
         .post(
             &format!("/w/{workspace}/archive/import"),
@@ -366,4 +371,85 @@ async fn one_user_can_file_a_shared_builtin_template_independently_in_two_orgs()
         b_filed.is_ok(),
         "A's category row prevented B's independent filing of the shared system template: {b_filed:?}"
     );
+}
+
+#[tokio::test]
+async fn migration_inspect_and_commit_refuse_cross_org_uploads_and_cross_org_author_maps() {
+    let scene = Scene::new(None).await;
+    let (bytes, outsider) = export_with_b_only_member(&scene).await;
+    let upload_a = stage_import_bytes(&scene.ts.client, ROOT_WORKSPACE_ID, bytes).await;
+
+    // Non-member / other-org client2 gets uniform 404 on both inspect and commit.
+    scene
+        .ts
+        .client2
+        .post(
+            &format!("{ROOT_WS}/migrations/inspect"),
+            &json!({"uploadId": upload_a}),
+        )
+        .await
+        .check_not_found();
+    scene
+        .ts
+        .client2
+        .post(
+            &format!("{ROOT_WS}/migrations/commit"),
+            &json!({"uploadId": upload_a}),
+        )
+        .await
+        .check_not_found();
+
+    // Mapping an external author to a B-only user ID in org A is refused identically to an
+    // unknown UUID (400, leaving the TUS upload open and revealing zero cross-org existence).
+    let cross_org_map = scene
+        .ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/migrations/commit"),
+            &json!({
+                "uploadId": upload_a,
+                "authorMap": { &outsider.id: &outsider.id },
+            }),
+        )
+        .await;
+    let random_map = scene
+        .ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/migrations/commit"),
+            &json!({
+                "uploadId": upload_a,
+                "authorMap": { &outsider.id: new_id() },
+            }),
+        )
+        .await;
+    assert_eq!(cross_org_map.status.as_u16(), 400);
+    assert_eq!(random_map.status.as_u16(), 400);
+    assert_eq!(
+        cross_org_map.value()["detail"],
+        random_map.value()["detail"],
+        "cross-org user ID in authorMap must not be distinguishable from an absent UUID"
+    );
+
+    // Valid inspect followed by commit in org A still succeeds cleanly.
+    let inspected = scene
+        .ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/migrations/inspect"),
+            &json!({"uploadId": upload_a}),
+        )
+        .await
+        .value();
+    assert_eq!(inspected["detectedFormat"], "fvoci");
+    scene
+        .ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/migrations/commit"),
+            &json!({"uploadId": upload_a}),
+        )
+        .await
+        .check_ok();
+    scene.ts.teardown().await;
 }

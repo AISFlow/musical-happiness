@@ -1,0 +1,443 @@
+//! PG18 API integration tests for the Soft-Landing Migration Wizard Hub
+//! (`POST /w/{workspaceId}/migrations/{inspect,commit}`).
+
+use std::io::{Cursor, Write as _};
+
+use base64::Engine as _;
+use fvoci_model::{BlockType, Container, ContainerVisibility};
+use fvoci_store::BlockFilter;
+use reqwest::Method;
+use reqwest::multipart::{Form, Part};
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+
+use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
+
+/// Uploads bytes via TUS v1.0.0 (`purpose=import`) and returns the `uploadId`.
+async fn upload_tus_import(
+    client: &Client,
+    workspace_id: &str,
+    file_name: &str,
+    bytes: &[u8],
+) -> String {
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let meta = format!(
+        "purpose {},filename {}",
+        b64.encode("import"),
+        b64.encode(file_name),
+    );
+    let opened = Client::send(
+        client
+            .request(Method::POST, &format!("/w/{workspace_id}/uploads"))
+            .header("Tus-Resumable", "1.0.0")
+            .header("Upload-Length", bytes.len().to_string())
+            .header("Upload-Metadata", meta),
+    )
+    .await;
+    opened.check_created();
+    let upload_id = opened.header("fvoci-upload-id");
+    let digest = b64.encode(Sha256::digest(bytes));
+    Client::send(
+        client
+            .request(
+                Method::PATCH,
+                &format!("/w/{workspace_id}/uploads/{upload_id}"),
+            )
+            .header("Tus-Resumable", "1.0.0")
+            .header("Content-Type", "application/offset+octet-stream")
+            .header("Upload-Offset", "0")
+            .header("Upload-Checksum", format!("sha256 {digest}"))
+            .body(bytes.to_vec()),
+    )
+    .await
+    .check_no_content();
+    upload_id
+}
+
+async fn inspect_upload(client: &Client, upload_id: &str) -> Value {
+    client
+        .post(
+            &format!("{TEST_WS}/migrations/inspect"),
+            &json!({ "uploadId": upload_id }),
+        )
+        .await
+        .ok_json()
+}
+
+async fn commit_upload(client: &Client, body: &Value) -> Value {
+    client
+        .post(&format!("{TEST_WS}/migrations/commit"), body)
+        .await
+        .ok_json()
+}
+
+fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in entries {
+        writer.start_file(*name, opts).expect("start zip entry");
+        writer.write_all(bytes).expect("write zip entry");
+    }
+    writer.finish().expect("finish zip").into_inner()
+}
+
+fn minimal_docx(heading: &str, paragraph: &str) -> Vec<u8> {
+    let content_types = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+    let rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+    let doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>{heading}</w:t></w:r></w:p>
+    <w:p><w:r><w:t>{paragraph}</w:t></w:r></w:p>
+  </w:body>
+</w:document>"#
+    );
+    build_zip(&[
+        ("[Content_Types].xml", content_types),
+        ("_rels/.rels", rels),
+        ("word/document.xml", doc.as_bytes()),
+    ])
+}
+
+fn sample_notion_zip() -> Vec<u8> {
+    build_zip(&[
+        (
+            "Team Export 0123456789abcdef0123456789abcdef/Onboarding 11111111222222223333333344444444.md",
+            b"---\nauthor: minji\n---\n# Onboarding\n\nWelcome!\n\n![Logo](assets/logo.png)\n",
+        ),
+        (
+            "Team Export 0123456789abcdef0123456789abcdef/assets/logo.png",
+            b"\x89PNG\r\n\x1a\nfake",
+        ),
+        (
+            "Team Export 0123456789abcdef0123456789abcdef/Roadmap aaaaaaaabbbbbbbbccccccccdddddddd.csv",
+            b"Name,Status,Created by\nLaunch Hub,In Progress,Unmapped Colleague\nWrite Docs,Todo,minji\n",
+        ),
+    ])
+}
+
+#[tokio::test]
+async fn notion_zip_inspect_is_zero_mutation_and_commit_creates_wiki_and_board_launchpad() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let teammate_me = ts.add_user("minji").await.me().await;
+    let notion_zip = sample_notion_zip();
+
+    let before: Vec<Container> = ts
+        .client
+        .get(&format!("{TEST_WS}/containers"))
+        .await
+        .ok_json();
+    let upload_id =
+        upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "notion.zip", &notion_zip).await;
+    let inspected = inspect_upload(&ts.client, &upload_id).await;
+    assert_eq!(inspected["detectedFormat"], "notion");
+    assert_eq!(inspected["conceptBridgeKey"], "notion");
+    assert_eq!(inspected["targetModules"], json!(["board", "wiki"]));
+    assert_eq!(inspected["estimatedItems"], 3);
+    assert_eq!(inspected["attachmentCount"], 1);
+
+    let mid: Vec<Container> = ts
+        .client
+        .get(&format!("{TEST_WS}/containers"))
+        .await
+        .ok_json();
+    assert_eq!(mid.len(), before.len());
+
+    let minji_author = inspected["detectedAuthors"]
+        .as_array()
+        .expect("authors")
+        .iter()
+        .find(|a| a["displayName"] == "minji")
+        .expect("detected minji");
+    assert_eq!(minji_author["suggestedMemberId"], teammate_me.id);
+    let minji_key = minji_author["externalKey"].as_str().expect("key");
+
+    let committed = commit_upload(
+        &ts.client,
+        &json!({
+            "uploadId": upload_id,
+            "format": "notion",
+            "authorMap": { minji_key: teammate_me.id },
+            "skipDuplicates": true,
+        }),
+    )
+    .await;
+    assert_eq!(committed["summary"]["imported"]["wikis"], 1);
+    assert_eq!(committed["summary"]["imported"]["boards"], 1);
+    assert_eq!(committed["summary"]["imported"]["files"], 1);
+
+    let created = committed["createdContainers"].as_array().expect("created");
+    let wiki_id = created
+        .iter()
+        .find(|c| c["kind"] == "wiki")
+        .and_then(|c| c["id"].as_str())
+        .expect("wiki created");
+    let board_id = created
+        .iter()
+        .find(|c| c["kind"] == "board")
+        .and_then(|c| c["id"].as_str())
+        .expect("board created");
+
+    let wiki_blocks = ts
+        .app
+        .store()
+        .get_blocks(&BlockFilter::container(wiki_id))
+        .await
+        .expect("wiki blocks");
+    assert_eq!(wiki_blocks[0].created_by, teammate_me.id);
+
+    let importer_id = ts.client.me().await.id;
+    let board_blocks = ts
+        .app
+        .store()
+        .get_blocks(&BlockFilter::container(board_id))
+        .await
+        .expect("board blocks");
+    let launch_card = board_blocks
+        .iter()
+        .find(|b| b.title == "Launch Hub")
+        .expect("launch card");
+    assert_eq!(launch_card.created_by, importer_id);
+    assert!(
+        launch_card
+            .body
+            .as_ref()
+            .is_some_and(|b| b.text().contains("가져옴: Unmapped Colleague"))
+    );
+    ts.teardown().await;
+}
+
+fn sample_trello_export() -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "name": "Sprint Backlog",
+        "desc": "Team sprint board",
+        "members": [
+            { "id": "m-alice", "fullName": "Alice", "username": "alice" },
+            { "id": "m-ext", "fullName": "Former Contractor", "username": "contractor" }
+        ],
+        "lists": [
+            { "id": "l-todo", "name": "Todo", "closed": false, "pos": 1.0 },
+            { "id": "l-arch", "name": "Old List", "closed": true, "pos": 2.0 }
+        ],
+        "cards": [{
+            "id": "c-1",
+            "name": "Ship Wizard",
+            "desc": "Build `/migrate` page",
+            "closed": false,
+            "idList": "l-todo",
+            "pos": 1.0,
+            "idMembers": ["m-alice"],
+            "attachments": [{ "name": "Spec", "url": "https://example.com/spec.pdf" }]
+        }],
+        "actions": [
+            {
+                "type": "commentCard",
+                "date": "2026-11-01T10:00:00.000Z",
+                "data": { "text": "Ready for review", "card": { "id": "c-1" } },
+                "memberCreator": { "id": "m-alice", "fullName": "Alice", "username": "alice" }
+            },
+            {
+                "type": "commentCard",
+                "date": "2026-11-01T11:00:00.000Z",
+                "data": { "text": "Legacy note", "card": { "id": "c-1" } },
+                "memberCreator": { "id": "m-ext", "fullName": "Former Contractor", "username": "contractor" }
+            }
+        ]
+    }))
+    .expect("trello json")
+}
+
+#[tokio::test]
+async fn trello_json_multipart_inspect_and_author_mapped_commit_with_duplicate_skip() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let alice_me = ts.add_user("alice").await.me().await;
+    let trello_json = sample_trello_export();
+    let part = Part::bytes(trello_json.clone()).file_name("sprint.json");
+    let inspected: Value = Client::send(
+        ts.client
+            .request(Method::POST, &format!("{TEST_WS}/migrations/inspect"))
+            .multipart(Form::new().part("file", part)),
+    )
+    .await
+    .ok_json();
+    assert_eq!(inspected["detectedFormat"], "trello");
+    assert_eq!(inspected["conceptBridgeKey"], "trello_jira_linear");
+    assert_eq!(inspected["estimatedItems"], 3);
+    assert_eq!(inspected["attachmentCount"], 1);
+    assert_ne!(inspected["warnings"].as_array().expect("warnings").len(), 0);
+
+    let upload_1 =
+        upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "sprint.json", &trello_json).await;
+    let committed = commit_upload(
+        &ts.client,
+        &json!({
+            "uploadId": upload_1,
+            "authorMap": { "trello:m-alice": alice_me.id },
+        }),
+    )
+    .await;
+    let board_id = committed["createdContainers"][0]["id"]
+        .as_str()
+        .expect("board id");
+    let importer_id = ts.client.me().await.id;
+    let blocks = ts
+        .app
+        .store()
+        .get_blocks(&BlockFilter::container(board_id))
+        .await
+        .expect("blocks");
+    let card = blocks
+        .iter()
+        .find(|b| b.title == "Ship Wizard")
+        .expect("card");
+    assert_eq!(card.created_by, alice_me.id);
+    let comments: Vec<_> = blocks
+        .iter()
+        .filter(|b| b.block_type == BlockType::Comment)
+        .collect();
+    assert_eq!(comments.len(), 2);
+    assert!(comments.iter().any(|c| c.created_by == alice_me.id));
+    assert!(comments.iter().any(|c| {
+        c.created_by == importer_id
+            && c.body
+                .as_ref()
+                .is_some_and(|b| b.text().contains("가져옴: Former Contractor"))
+    }));
+
+    let upload_2 =
+        upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "sprint.json", &trello_json).await;
+    let dup_commit = commit_upload(
+        &ts.client,
+        &json!({ "uploadId": upload_2, "skipDuplicates": true }),
+    )
+    .await;
+    assert_eq!(dup_commit["createdContainers"], json!([]));
+    assert_eq!(
+        dup_commit["summary"]["skipped"].as_array().map(Vec::len),
+        Some(2)
+    );
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn obsidian_docx_csv_and_fvoci_formats_sniff_and_commit() {
+    let ts = Setup::native().start().await.init_basic().await;
+
+    let obsidian_zip = build_zip(&[
+        (".obsidian/app.json", br#"{"vimMode":false}"#),
+        ("Daily/2026-12-08.md", b"# Today\n\nLinked to [[Ideas]].\n"),
+        ("Ideas.md", b"# Ideas\n\nCalm migration hub #ux\n"),
+    ]);
+    let obs_upload = upload_tus_import(
+        &ts.client,
+        TEST_WORKSPACE_ID,
+        "Research Vault.zip",
+        &obsidian_zip,
+    )
+    .await;
+    let obs_inspect = inspect_upload(&ts.client, &obs_upload).await;
+    assert_eq!(obs_inspect["detectedFormat"], "obsidian");
+    let obs_commit = commit_upload(&ts.client, &json!({ "uploadId": obs_upload })).await;
+    assert_eq!(
+        obs_commit["createdContainers"][0]["title"],
+        "Research Vault"
+    );
+    assert_eq!(obs_commit["createdContainers"][0]["kind"], "wiki");
+
+    let docx = minimal_docx("주간 회의록", "소프트 랜딩 마법사 점검");
+    let doc_upload =
+        upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "주간회의록.docx", &docx).await;
+    let doc_inspect = inspect_upload(&ts.client, &doc_upload).await;
+    assert_eq!(doc_inspect["detectedFormat"], "document");
+    assert_eq!(doc_inspect["conceptBridgeKey"], "confluence_office");
+    let doc_commit = commit_upload(&ts.client, &json!({ "uploadId": doc_upload })).await;
+    assert_eq!(doc_commit["createdContainers"][0]["kind"], "wiki");
+    assert_eq!(doc_commit["summary"]["imported"]["pages"], 1);
+
+    let csv_bytes = b"Title,Stage,Due\nTask A,Doing,2026-12-10\nTask B,Done,2026-12-12\n";
+    let csv_upload =
+        upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "tracker.csv", csv_bytes).await;
+    let csv_inspect = inspect_upload(&ts.client, &csv_upload).await;
+    assert_eq!(csv_inspect["detectedFormat"], "spreadsheet");
+    assert_eq!(csv_inspect["estimatedItems"], 2);
+    let csv_commit = commit_upload(&ts.client, &json!({ "uploadId": csv_upload })).await;
+    assert_eq!(csv_commit["createdContainers"][0]["kind"], "board");
+    assert_eq!(csv_commit["summary"]["imported"]["cards"], 2);
+
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let fvoci_bytes = ts
+        .client
+        .get(&format!("{TEST_WS}/containers/{}/archive/export", board.id))
+        .await
+        .body;
+    let fvoci_upload =
+        upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "backup.fvoci", &fvoci_bytes).await;
+    assert_eq!(
+        inspect_upload(&ts.client, &fvoci_upload).await["detectedFormat"],
+        "fvoci"
+    );
+    let fvoci_commit = commit_upload(&ts.client, &json!({ "uploadId": fvoci_upload })).await;
+    assert_eq!(fvoci_commit["summary"]["imported"]["boards"], 1);
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn malicious_migration_zips_refuse_traversal_symlinks_and_zip_bombs() {
+    let ts = Setup::native().start().await.init_basic().await;
+
+    let traversal_zip = build_zip(&[("../escape.md", b"# Escape")]);
+    let traversal_resp = Client::send(
+        ts.client
+            .request(Method::POST, &format!("{TEST_WS}/migrations/inspect"))
+            .multipart(Form::new().part("file", Part::bytes(traversal_zip).file_name("evil.zip"))),
+    )
+    .await;
+    assert_eq!(traversal_resp.status.as_u16(), 400);
+
+    let mut sym_writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let sym_opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    sym_writer
+        .add_symlink("link.md", "/etc/passwd", sym_opts)
+        .expect("sym");
+    let sym_zip = sym_writer.finish().expect("finish").into_inner();
+    let sym_resp = Client::send(
+        ts.client
+            .request(Method::POST, &format!("{TEST_WS}/migrations/inspect"))
+            .multipart(Form::new().part("file", Part::bytes(sym_zip).file_name("sym.zip"))),
+    )
+    .await;
+    assert_eq!(sym_resp.status.as_u16(), 400);
+
+    let bomb_zip = build_zip(&[("huge.md", &vec![b'0'; 1024 * 1024])]);
+    let bomb_upload = upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "bomb.zip", &bomb_zip).await;
+    let bomb_inspect = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/migrations/inspect"),
+            &json!({ "uploadId": bomb_upload }),
+        )
+        .await;
+    assert_eq!(bomb_inspect.status.as_u16(), 413);
+    let bomb_commit = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/migrations/commit"),
+            &json!({ "uploadId": bomb_upload }),
+        )
+        .await;
+    assert_eq!(bomb_commit.status.as_u16(), 413);
+    ts.teardown().await;
+}

@@ -23,6 +23,7 @@ import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
+import type { MigrationHubApi } from '../state/migration-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
 import type { Trips } from '../state/trip-types.ts';
@@ -186,6 +187,19 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #fsrs: Promise<FsrsApi> | undefined;
+  /** Soft-landing migration wizard hub, fetched on demand (`migrations.ts`). */
+  readonly migrations = (): Promise<MigrationHubApi> =>
+    (this.#migrations ??= import('./migrations.ts').then(
+      ({ ServerMigrations }) =>
+        new ServerMigrations(this.#http, (made) => {
+          this.learnPlaces(made);
+        }),
+      (error: unknown) => {
+        this.#migrations = undefined;
+        throw error;
+      },
+    ));
+  #migrations: Promise<MigrationHubApi> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**

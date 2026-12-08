@@ -67,7 +67,7 @@ impl App {
     ///
     /// Returns 404 if the workspace is outside this handle's reach, does not exist, or
     /// `user_id` is not a non-guest member of it.
-    pub(super) async fn require_import_workspace(
+    pub(crate) async fn require_import_workspace(
         &self,
         workspace_id: &str,
         user_id: &str,
@@ -108,7 +108,7 @@ impl App {
     /// Returns 404 if the workspace or permissions check fails, 400 or 413 if any staged
     /// container, block, or file fails validation or exceeds limits, or 500 on storage or
     /// database failure.
-    pub(super) async fn commit_staged_archive(
+    pub(crate) async fn commit_staged_archive(
         &self,
         staged: StagedArchive,
         bundle: Option<&SafeBundle>,
@@ -138,7 +138,9 @@ impl App {
         let commit_result = self
             .store()
             .create_containers(
-                NewContainers::whole(&mut combined).recording_committed_blobs(&records),
+                NewContainers::whole(&mut combined)
+                    .recording_committed_blobs(&records)
+                    .preserving_block_creators(),
                 &options.modified_by,
             )
             .await
@@ -182,6 +184,7 @@ async fn prepare_staged_off_thread(
         workspace_id: options.workspace_id.clone(),
         modified_by: options.modified_by.clone(),
         page_limits: options.page_limits,
+        author_map: std::sync::Arc::clone(&options.author_map),
     };
     tokio::task::spawn_blocking(move || {
         prepare_staged_for_commit(staged, &blocking_opts, &limits, &org_id)
@@ -285,7 +288,9 @@ fn stamp_container_and_blocks(
 
     for block in blocks {
         block.container_id.clone_from(&container.id);
-        block.created_by.clone_from(&options.modified_by);
+        if block.created_by.is_empty() {
+            block.created_by.clone_from(&options.modified_by);
+        }
         block.modified_by.clone_from(&options.modified_by);
         block.updated_at = now;
         block.deleted_at = None;
