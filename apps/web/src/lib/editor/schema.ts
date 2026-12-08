@@ -20,6 +20,8 @@ import {
   isText,
   isUserId,
   isBlockId,
+  isShownSuggestionMeta,
+  isSuggestionMeta,
   isTransclusionHeading,
   MAX_TRANSCLUSIONS,
   WIDE_BLOCKS,
@@ -35,37 +37,23 @@ export {
   isCalloutTone,
   isFileId,
   isLanguage,
+  isSuggestionMeta,
   isUserId,
   MAX_TRANSCLUSIONS,
   type CalloutTone,
 } from './schema-rules.ts';
 
 /**
- * The version of this list. A stored body carries the version it was written
- * under. Version 2 added the two formula nodes, `inlineMath` and `blockMath`;
- * version 3 the `reference` to a card or a page; version 4 the `file` block;
- * version 5 the table and its rows and cells; version 6 the toggle (`details`,
- * its `detailsSummary` and `detailsContent`) and the `callout`; version 7 the
- * board view (`boardView`), a view of a board shown live in the body; version 8
- * the `transclusion`, a card, a page or a unit (or its part below one heading)
- * shown whole in the body.
+ * Stored body schema version (v8 adds transclusion; inline comments & suggestion marks extend v8).
  */
 export const BODY_VERSION = 8;
-
 /** The largest body, as the bytes of its JSON in UTF-8 (`storedSize`). */
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 export const MAX_DEPTH = 60;
 export const MAX_NODES = 100_000;
-/**
- * The most board views a body shows: each is a board to load and follow
- * for whoever reads it (board-view.ts).
- */
+/** Most board views a body may show. */
 export const MAX_BOARD_VIEWS = 10;
-/**
- * The longest source of a formula, in UTF-16 code units like every other
- * limit on text here. A formula is drawn on the main thread of whoever opens
- * the body, so its source is kept short enough to be drawn quickly.
- */
+/** Longest LaTeX formula source in UTF-16 code units. */
 export const MAX_LATEX = 4000;
 
 export interface DocMark {
@@ -184,12 +172,19 @@ export const NODE_SPECS: Record<string, NodeSpec> = {
   text: { attrs: {}, children: [], minChildren: 0 },
 };
 
+const SUGGESTION_ATTRS: Record<string, AttributeSpec> = {
+  meta: required(isSuggestionMeta),
+};
+
 export const MARK_SPECS: Record<string, Record<string, AttributeSpec>> = {
   bold: {},
   italic: {},
   strike: {},
   code: {},
   link: { href: required(isAllowedHref) },
+  inlineComment: { threadId: required(isBlockId) },
+  suggestionInsert: SUGGESTION_ATTRS,
+  suggestionDelete: SUGGESTION_ATTRS,
 };
 
 /** The validation problem reported when a table exceeds its row or column limit. */
@@ -249,34 +244,25 @@ function holdsNul(value: unknown): boolean {
   return false;
 }
 
-/**
- * The attributes a node of a body that is only shown may have, where they are
- * not those it is written with. Whoever reads a shared board with its read
- * token alone gets every mention with an empty `userId` (an unknown user), a
- * reference or a transclusion of anything outside the board with an empty
- * `id` and no heading, and every board view with an empty `viewId`: each is
- * drawn as what cannot be seen, and never written back.
- */
+/** Attributes relaxed for read-only rendering of shared links (empty IDs, never written back). */
 const SHOWN_ATTRS: Record<string, Record<string, AttributeSpec>> = {
   mention: { userId: required(isText(100)) },
   reference: { id: required(isText(100)) },
   boardView: { viewId: required(isText(100)) },
   transclusion: { id: required(isText(100)), heading: optional(isTransclusionHeading) },
 };
+const SHOWN_MARK_ATTRS: Record<string, Record<string, AttributeSpec>> = {
+  suggestionInsert: { meta: required(isShownSuggestionMeta) },
+  suggestionDelete: { meta: required(isShownSuggestionMeta) },
+};
 
 export interface ValidateOptions {
-  /**
-   * The document is only shown, not written: a mention may name nobody
-   * (an empty `userId`), a reference nothing (an empty `id`) and a board
-   * view no view (an empty `viewId`), and
-   * U+0000, which only the server's store cannot
-   * keep, is drawn as the letter it is.
-   */
+  /** Allow read-only cleared IDs and U+0000 when rendering shared bodies. */
   shown?: boolean;
 }
 
 /** The problems with a text node's marks, in their stored order. */
-function checkTextMarks(marks: readonly unknown[], at: string): string[] {
+function checkTextMarks(marks: readonly unknown[], at: string, shown = false): string[] {
   const problems: string[] = [];
   const names: string[] = [];
   for (const mark of marks) {
@@ -293,7 +279,7 @@ function checkTextMarks(marks: readonly unknown[], at: string): string[] {
     names.push(markName);
     const markSpec =
       typeof markType === 'string' && Object.hasOwn(MARK_SPECS, markType)
-        ? MARK_SPECS[markType]
+        ? ((shown ? SHOWN_MARK_ATTRS[markType] : undefined) ?? MARK_SPECS[markType])
         : undefined;
     if (!markSpec) problems.push(`${at}: unknown mark "${markName}"`);
     else checkAttributes(`${at}@${markName}`, markAttrs, markSpec, problems);
@@ -398,7 +384,7 @@ export function validateDoc(doc: unknown, options: ValidateOptions = {}): string
         problems.push(`${at}: marks is not a list`);
         return;
       }
-      for (const problem of checkTextMarks(given, at)) problems.push(problem);
+      for (const problem of checkTextMarks(given, at, options.shown)) problems.push(problem);
     } else {
       if (text !== undefined) problems.push(`${at}: only text nodes have text`);
       if (marks !== undefined) problems.push(`${at}: only text nodes have marks`);

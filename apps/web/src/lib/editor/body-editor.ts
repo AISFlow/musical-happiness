@@ -13,7 +13,33 @@ import type { TransclusionHost } from './transclusion-read.ts';
 import type { SuggestionEntry } from './extensions.ts';
 import type { ReferenceDrawing } from './reference-chip.ts';
 import type { DocNode } from './schema.ts';
+import type { EditorReviewMode } from './suggestion-marks.ts';
 import type { UploadKind } from './uploads.ts';
+
+/** Selected text range handed to the inline comment composer from the bubble bar. */
+export interface InlineCommentSelection {
+  from: number;
+  to: number;
+  quote: string;
+}
+
+/** Dispatches editor clicks on inline comment highlight marks or tracked suggestion marks. */
+export function dispatchReviewMarkClick(
+  event: MouseEvent,
+  onThread?: (threadId: string, anchor: HTMLElement) => void,
+  onSuggestion?: (suggestionId: string, anchor: HTMLElement) => void,
+): void {
+  if (!(event.target instanceof Element)) return;
+  const sug = event.target.closest<HTMLElement>('[data-suggestion-id]');
+  if (sug?.dataset.suggestionId) {
+    onSuggestion?.(sug.dataset.suggestionId, sug);
+    return;
+  }
+  const thread = event.target.closest<HTMLElement>('[data-inline-comment-thread]');
+  if (thread?.dataset.inlineCommentThread) {
+    onThread?.(thread.dataset.inlineCommentThread, thread);
+  }
+}
 
 /**
  * The shared type of a body's Y document that the editor binds to, and the
@@ -168,4 +194,16 @@ export interface BodyEditorProps {
   academic?: ((editor: Editor) => void) | undefined;
   /** Opens the filing comparison studio for this editor, as `academic` opens its studio. */
   filing?: ((editor: Editor) => void) | undefined;
+  /** Track-changes mode (`'edit'` writes directly; `'suggest'` records tracked marks). */
+  reviewMode?: EditorReviewMode | undefined;
+  /** Signed-in user ID attributed to newly created suggestion marks. */
+  authorId?: string | undefined;
+  /** Offered in SelectionBubbleBar to start a new inline comment thread on the selection. */
+  onRequestInlineComment?: ((selection: InlineCommentSelection) => void) | undefined;
+  /** Invoked when a reader clicks an anchored inline comment highlight span. */
+  onClickInlineThread?: ((threadId: string, anchor: HTMLElement) => void) | undefined;
+  /** Invoked when a reader clicks a tracked suggestion mark (`ins` or `del`). */
+  onClickSuggestion?: ((suggestionId: string, anchor: HTMLElement) => void) | undefined;
+  /** Invoked after every document-changing editor transaction (e.g. to refresh suggestion list). */
+  onEditorDocChange?: ((editor: Editor) => void) | undefined;
 }

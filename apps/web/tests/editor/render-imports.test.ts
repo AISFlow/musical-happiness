@@ -150,6 +150,7 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/files.ts',
         // What draws a toggle and a callout.
         'src/lib/editor/render-blocks.ts',
+        'src/lib/editor/render-marks.ts',
         'src/lib/editor/render-table.ts',
         'src/lib/editor/render.ts',
         'src/lib/editor/schema-rules.ts',
@@ -197,8 +198,10 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/math.ts',
         'src/lib/editor/reference-chip.ts',
         'src/lib/editor/render-blocks.ts',
+        'src/lib/editor/render-marks.ts',
         'src/lib/editor/render-table.ts',
         'src/lib/editor/render.ts',
+        'src/lib/editor/review-marks.css',
         'src/lib/editor/safe-svg.ts',
         'src/lib/editor/schema-rules.ts',
         'src/lib/editor/schema.ts',

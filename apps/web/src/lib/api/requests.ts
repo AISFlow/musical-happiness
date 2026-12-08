@@ -24,6 +24,7 @@ import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
+import type { InlineCommentsApi } from '../state/inline-comments-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
 import type { Trips } from '../state/trip-types.ts';
@@ -187,6 +188,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #starterTemplates: Promise<StarterTemplates> | undefined;
+  /** Anchored inline comment threads, fetched lazily on first review use (`inline-comments.ts`). */
+  readonly inlineComments = (): Promise<InlineCommentsApi> =>
+    (this.#inlineComments ??= import('./inline-comments.ts').then(
+      ({ ServerInlineComments }) => new ServerInlineComments(this.#http),
+      (error: unknown) => {
+        this.#inlineComments = undefined;
+        throw error;
+      },
+    ));
+  #inlineComments: Promise<InlineCommentsApi> | undefined;
   /** Personal FSRS flashcards, fetched as their own chunk on first use (`fsrs.ts`). */
   readonly fsrs = (): Promise<FsrsApi> =>
     (this.#fsrs ??= import('./fsrs.ts').then(

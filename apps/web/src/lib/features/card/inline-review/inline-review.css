@@ -1,0 +1,426 @@
+/*
+ * Strictly lazy collaborative review styles for inline comment threads and
+ * Suggest Edits (`제안 모드`). Loaded only inside `src/lib/features/inline-review/`
+ * so pre-auth `index-*.css` stays at +0 B.
+ *
+ * Adheres to UI Pattern Atlas: Pretendard 400/500/600 only, `word-break: keep-all`,
+ * 1px border rules over heavy shadows, semantic theme tokens exclusively, and
+ * 44px (`2.75rem`) minimum tap targets on compact/touch viewports.
+ */
+
+.ir-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-block-end: 0.5rem;
+  word-break: keep-all;
+}
+
+.ir-bar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ir-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  padding: 0.125rem;
+}
+
+.ir-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 1.875rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 0 0.625rem;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ir-seg-btn:hover {
+  color: var(--foreground);
+}
+
+.ir-seg-btn[aria-pressed='true'] {
+  background: var(--background);
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.ir-seg-btn:focus-visible,
+.ir-pill-btn:focus-visible,
+.ir-btn:focus-visible,
+.ir-tab:focus-visible,
+.ir-quote-btn:focus-visible,
+.ir-textarea:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.ir-mode-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+.ir-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background);
+  color: var(--foreground);
+  padding: 0 0.625rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ir-pill-btn:hover {
+  background: var(--muted);
+}
+
+.ir-pill-btn[aria-expanded='true'] {
+  background: var(--muted);
+  font-weight: 600;
+}
+
+.ir-docked-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 19rem;
+  align-items: start;
+  gap: 1.25rem;
+}
+
+.ir-body-col {
+  min-width: 0;
+}
+
+.ir-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+  color: var(--foreground);
+  word-break: keep-all;
+}
+
+.ir-rail-docked {
+  position: sticky;
+  top: 0.75rem;
+  max-height: calc(100dvh - 5rem);
+  overflow-y: auto;
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 1rem;
+  padding-block: 0.25rem 1rem;
+}
+
+.ir-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  background: color-mix(in oklab, var(--foreground) 32%, transparent);
+}
+
+.ir-rail-drawer {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: 50;
+  width: min(22.5rem, 100vw);
+  max-height: 100dvh;
+  overflow-y: auto;
+  border-inline-start: 1px solid var(--border);
+  background: var(--background);
+  padding: 1rem;
+}
+
+.ir-rail-sheet {
+  position: fixed;
+  inset-inline: 0;
+  inset-block-end: 0;
+  z-index: 50;
+  max-height: 80dvh;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+  border-top-left-radius: var(--radius-xl);
+  border-top-right-radius: var(--radius-xl);
+  background: var(--background);
+  padding: 0.75rem 1rem calc(1rem + var(--safe-bottom, 0px));
+}
+
+.ir-sheet-handle {
+  width: 2.5rem;
+  height: 0.25rem;
+  margin: 0 auto 0.5rem;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.ir-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.ir-rail-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.ir-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.5rem;
+}
+
+.ir-tab {
+  min-height: 2rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted-foreground);
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ir-tab[aria-selected='true'] {
+  background: var(--muted);
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.ir-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--background);
+  padding: 0.75rem;
+}
+
+.ir-card[data-active] {
+  border-color: var(--ring);
+}
+
+.ir-quote-btn {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-inline-start: 2px solid color-mix(in oklab, var(--option-yellow) 70%, transparent);
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--option-yellow) 16%, transparent);
+  padding: 0.25rem 0.5rem;
+  text-align: start;
+  font-size: 0.75rem;
+  color: var(--foreground);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ir-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.ir-author {
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.ir-msg-body {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ir-msg-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.ir-msg-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.ir-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.ir-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-height: 2rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background);
+  color: var(--foreground);
+  padding: 0 0.625rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ir-btn:hover:not(:disabled) {
+  background: var(--muted);
+}
+
+.ir-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ir-btn-primary {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 600;
+}
+
+.ir-btn-primary:hover:not(:disabled) {
+  opacity: 0.92;
+  background: var(--primary);
+}
+
+.ir-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.ir-btn-ghost:hover:not(:disabled) {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.ir-btn-danger {
+  color: var(--destructive);
+}
+
+.ir-textarea {
+  width: 100%;
+  min-height: 3.5rem;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background);
+  color: var(--foreground);
+  padding: 0.5rem 0.625rem;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.ir-empty {
+  margin: 0;
+  padding: 1rem 0.25rem;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+
+.ir-diff-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ir-diff-ins {
+  border-radius: 3px;
+  background: var(--diff-added);
+  padding: 0.125rem 0.375rem;
+}
+
+.ir-diff-del {
+  border-radius: 3px;
+  background: var(--diff-removed);
+  padding: 0.125rem 0.375rem;
+  text-decoration: line-through;
+}
+
+.ir-popover {
+  position: fixed;
+  z-index: 52;
+  width: min(19rem, calc(100vw - 1.5rem));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  word-break: keep-all;
+}
+
+.ir-popover-sheet {
+  inset-inline: 0;
+  inset-block-end: 0;
+  width: 100%;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  padding: 0.875rem 1rem calc(1rem + var(--safe-bottom, 0px));
+}
+
+@media (pointer: coarse), (max-width: 37.5rem) {
+  .ir-seg-btn,
+  .ir-pill-btn,
+  .ir-tab,
+  .ir-btn {
+    min-height: 2.75rem;
+    padding-inline: 0.75rem;
+  }
+  .ir-textarea {
+    font-size: 1rem;
+  }
+}

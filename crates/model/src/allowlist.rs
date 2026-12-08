@@ -18,12 +18,9 @@ use crate::table_grid::{TABLE_MAX_COLUMNS, TABLE_MAX_ROWS, TableGrid};
 
 /// The members a node may have. Any other, and any member that is `null`, is refused.
 const NODE_MEMBERS: [&str; 5] = ["type", "attrs", "content", "marks", "text"];
-
 /// The members a mark may have.
 const MARK_MEMBERS: [&str; 2] = ["type", "attrs"];
-
-/// The nodes that stand as blocks: in the document, a quote, a list entry, a cell of a
-/// table, a callout and what a toggle hides.
+/// Block nodes valid inside the document, quotes, list items, cells, callouts, and toggles.
 const BLOCKS: [&str; 11] = [
     "paragraph",
     "heading",
@@ -37,12 +34,7 @@ const BLOCKS: [&str; 11] = [
     "file",
     "blockMath",
 ];
-
-/// The nodes that stand in the document itself and in the content of a toggle: the
-/// blocks, a table, a toggle, a callout, a board view and a transclusion. None of these
-/// stands anywhere else, so that no table is in another: a cell holds blocks, and so does
-/// a list entry in a cell, a quote and a callout; and a board view or a transclusion, as
-/// wide as the page, is in none of them.
+/// Document-level and toggle-content blocks.
 const DOCUMENT_BLOCKS: [&str; BLOCKS.len() + DOCUMENT_ONLY.len()] = {
     let mut nodes = [""; BLOCKS.len() + DOCUMENT_ONLY.len()];
     let mut at = 0;
@@ -56,27 +48,17 @@ const DOCUMENT_BLOCKS: [&str; BLOCKS.len() + DOCUMENT_ONLY.len()] = {
     }
     nodes
 };
-
-/// The nodes that stand only where [`DOCUMENT_BLOCKS`] do.
+/// Nodes allowed only at document/toggle-content level.
 const DOCUMENT_ONLY: [&str; 5] = ["table", "details", "callout", "boardView", "transclusion"];
-
-/// The two parts of a toggle, in their order: the line it shows, and what it hides.
+/// Toggle summary and content parts in order.
 const DETAILS_PARTS: [&str; 2] = ["detailsSummary", "detailsContent"];
-
-/// The tones of a callout, of which it has one. (A toggle has no attribute: whether it
-/// is open is how each reader's own page shows it, so that opening one opens it for
-/// nobody else and reading writes nothing.)
+/// Allowed callout tones.
 const CALLOUT_TONES: &[&str] = &["info", "tip", "warn", "danger"];
-
-/// The nodes that stand inside a line.
+/// Inline nodes.
 const INLINE: &[&str] = &["text", "hardBreak", "mention", "reference", "inlineMath"];
-
-/// The parts of a table, below it.
+/// Table structural parts.
 const TABLE_PARTS: &[&str] = &["tableRow", "tableHeader", "tableCell"];
-
-/// The types of node a body may hold besides the document itself and the items of its
-/// lists: those that stand in the document, the parts of a table and of a toggle, then
-/// those that stand inside a line.
+/// Every body node type besides `doc` and list items.
 pub fn body_node_types() -> impl Iterator<Item = &'static str> {
     DOCUMENT_BLOCKS
         .iter()
@@ -88,16 +70,13 @@ pub fn body_node_types() -> impl Iterator<Item = &'static str> {
 
 /// The longest source of a formula.
 const LATEX_MAX: usize = 4000;
-
 /// The longest link.
 const HREF_MAX: usize = 2048;
 
-/// The longest heading a transclusion shows the part of its page below.
+/// The longest heading a transclusion shows below.
 const TRANSCLUSION_HEADING_MAX: usize = 300;
-
-/// The schemes a link may have; a link without one is a path inside the app.
+/// Allowed link schemes; schemeless links are app paths.
 const LINK_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
-
 /// What an attribute's value must be.
 #[derive(Debug, Clone, Copy)]
 enum Rule {
@@ -113,12 +92,12 @@ enum Rule {
     Language,
     /// A link that the rules of 5.7 allow.
     Href,
-    /// A stored file name of an image or file block: `[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?`,
-    /// at most 100 ASCII characters.
+    /// Stored file name of an image or file block, at most 100 ASCII chars.
     FileId,
-    /// An identifier, of a user or of a block: one in form, whether or not it names
-    /// anything.
+    /// A user, block, thread, or suggestion UUID.
     Id,
+    /// Suggestion mark attribution: `<suggestionId>|<authorId>|<createdAt>`.
+    SuggestionMeta,
     /// One of these strings.
     OneOf(&'static [&'static str]),
 }
@@ -194,13 +173,12 @@ const MENTION: &[Attribute] = &[required("userId", Rule::Id)];
 const REFERENCE: &[Attribute] = &[required("id", Rule::Id)];
 const MATH: &[Attribute] = &[required("latex", Rule::NonEmptyText(LATEX_MAX))];
 const LINK: &[Attribute] = &[required("href", Rule::Href)];
+const INLINE_COMMENT: &[Attribute] = &[required("threadId", Rule::Id)];
+const SUGGESTION: &[Attribute] = &[required("meta", Rule::SuggestionMeta)];
 const CALLOUT: &[Attribute] = &[required("tone", Rule::OneOf(CALLOUT_TONES))];
-/// A board view names the view of a board it shows, and nothing else: what the view
-/// shows, and how, is the view's, read where the body is shown.
+/// A board view names the view it shows; details are read where it is shown.
 const BOARD_VIEW: &[Attribute] = &[required("viewId", Rule::Id)];
-/// A transclusion names the card, page or unit it shows whole, as a reference does, and
-/// the heading of it whose part alone it shows, if any: what is shown, and its title, are
-/// read where the body is shown, for whoever reads.
+/// A transclusion names the card, page or unit it shows and its optional heading.
 const TRANSCLUSION: &[Attribute] = &[
     required("id", Rule::Id),
     optional("heading", Rule::NonEmptyText(TRANSCLUSION_HEADING_MAX)),
@@ -242,6 +220,8 @@ fn mark_spec(name: &str) -> Option<&'static [Attribute]> {
     match name {
         "bold" | "italic" | "strike" | "code" => Some(&[]),
         "link" => Some(LINK),
+        "inlineComment" => Some(INLINE_COMMENT),
+        "suggestionInsert" | "suggestionDelete" => Some(SUGGESTION),
         _ => None,
     }
 }
@@ -326,6 +306,18 @@ pub fn is_file_id(name: &str) -> bool {
     }
 }
 
+/// Whether a suggestion mark's `meta` attribution (`<suggestionId>|<authorId>|<createdAt>`) is valid.
+#[must_use]
+pub fn is_suggestion_meta(text: &str) -> bool {
+    let mut parts = text.split('|');
+    let (Some(sid), Some(author), Some(at), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    is_id(sid) && is_id(author) && (1..=40).contains(&utf16_len(at))
+}
+
 impl Rule {
     fn allows(self, value: &Value) -> bool {
         match self {
@@ -339,6 +331,7 @@ impl Rule {
             Self::Href => value.as_str().is_some_and(is_allowed_href),
             Self::FileId => value.as_str().is_some_and(is_file_id),
             Self::Id => value.as_str().is_some_and(is_id),
+            Self::SuggestionMeta => value.as_str().is_some_and(is_suggestion_meta),
             Self::OneOf(allowed) => value.as_str().is_some_and(|text| allowed.contains(&text)),
         }
     }

@@ -39,15 +39,9 @@ import { fileUrl, type FileSource } from './files.ts';
 import { drawBoardViewPlace } from './board-view-read.ts';
 import { drawTransclusionPlace } from './transclusion-read.ts';
 import { drawBlock } from './render-blocks.ts';
+import { drawnMarks } from './render-marks.ts';
 import { drawTable } from './render-table.ts';
-import {
-  DIAGRAM_LANGUAGE,
-  isAllowedHref,
-  NODE_SPECS,
-  validateDoc,
-  type DocMark,
-  type DocNode,
-} from './schema.ts';
+import { DIAGRAM_LANGUAGE, NODE_SPECS, validateDoc, type DocNode } from './schema.ts';
 
 export interface RenderBodyOptions {
   /**
@@ -85,42 +79,10 @@ export type RenderedBody =
       problems: string[];
     };
 
-/**
- * The marks in the order the editor nests them, outermost first. The stored
- * order of marks has no meaning; the editor sorts them like this.
- */
-const MARK_ORDER = ['diff', 'link', 'bold', 'italic', 'strike', 'code'];
-const MARK_TAGS: Record<string, string> = {
-  bold: 'strong',
-  italic: 'em',
-  strike: 's',
-  code: 'code',
-};
 const HEADING_TAGS: Record<number, string> = { 1: 'h1', 2: 'h2', 3: 'h3' };
-/**
- * What became of a piece of a body compared with another (logic/body-diff.ts):
- * a mark no stored body has (the validator refuses it), drawn as the element
- * that says so, outside all others.
- */
-const CHANGE_TAGS: Record<string, string> = {
-  added: 'ins',
-  removed: 'del',
-  format: 'span',
-  break: 'span',
-};
 const INLINE = new Set(['text', 'hardBreak', 'mention', 'reference', 'inlineMath']);
 
 const TEXT_NODE = 3;
-
-/** A mark as it is drawn: the element, and what tells it from its neighbour. */
-interface DrawnMark {
-  /** Two neighbouring texts share one element when this is equal. */
-  key: string;
-  tag: string;
-  href?: string;
-  /** Of a change: `data-change`. */
-  change?: string;
-}
 
 // The validator has been over the document before any of this runs. What
 // follows still takes nothing on trust that would cost little to check: a
@@ -144,36 +106,6 @@ const childrenOf = (node: DocNode): DocNode[] => objectsIn<DocNode>(node.content
 function headingTag(node: DocNode): string {
   const level = node.attrs?.level;
   return (typeof level === 'number' ? HEADING_TAGS[level] : undefined) ?? 'p';
-}
-
-/**
- * The marks that are drawn around a piece of inline content, outermost
- * first. The validator lets only text have marks; the editor also draws them
- * around a line break or a mention, and so would this.
- */
-function drawnMarks(marks: unknown): DrawnMark[] {
-  const drawn: (DrawnMark & { rank: number })[] = [];
-  for (const mark of objectsIn<DocMark>(marks)) {
-    const rank = MARK_ORDER.indexOf(mark.type);
-    if (rank < 0 || drawn.some((other) => other.rank === rank)) continue;
-    if (mark.type === 'diff') {
-      const change = mark.attrs?.change;
-      const tag = typeof change === 'string' ? CHANGE_TAGS[change] : undefined;
-      if (tag && typeof change === 'string')
-        drawn.push({ rank, key: `diff ${change}`, tag, change });
-      continue;
-    }
-    if (mark.type === 'link') {
-      // Checked here as well as by the validator: this is where the address
-      // becomes something that can be clicked.
-      const href = mark.attrs?.href;
-      if (isAllowedHref(href)) drawn.push({ rank, key: `link ${href}`, tag: 'a', href });
-      continue;
-    }
-    const tag = MARK_TAGS[mark.type];
-    if (tag) drawn.push({ rank, key: mark.type, tag });
-  }
-  return drawn.sort((a, b) => a.rank - b.rank);
 }
 
 /** Whether this is the document an empty body is stored as: one paragraph with nothing in it. */
@@ -258,6 +190,9 @@ class BodyDrawing {
           for (const [name, fixed] of Object.entries(LINK_ATTRIBUTES))
             wrapper.setAttribute(name, fixed);
           wrapper.setAttribute('href', mark.href);
+        }
+        if (mark.attrs !== undefined) {
+          for (const [name, val] of Object.entries(mark.attrs)) wrapper.setAttribute(name, val);
         }
         (open.at(-1)?.element ?? element).append(wrapper);
         open.push({ key: mark.key, element: wrapper });

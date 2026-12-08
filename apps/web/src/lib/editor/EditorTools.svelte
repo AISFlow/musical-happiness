@@ -18,6 +18,7 @@
   import { on } from 'svelte/events';
   import { MediaQuery } from 'svelte/reactivity';
 
+  import type { InlineCommentSelection } from './body-editor.ts';
   import { zoomImagesOf, type LightboxImage } from './image-zoom.ts';
   import ImageLightbox from './ImageLightbox.svelte';
   import MobileEditorToolbar from './MobileEditorToolbar.svelte';
@@ -31,9 +32,11 @@
     editable: boolean;
     /** The body takes files. */
     uploads: boolean;
+    /** Offered in SelectionBubbleBar to attach an inline comment thread to the selection. */
+    onComment?: ((selection: InlineCommentSelection) => void) | undefined;
   }
 
-  let { editor, changes, editable, uploads }: Props = $props();
+  let { editor, changes, editable, uploads, onComment }: Props = $props();
 
   const touch = new MediaQuery('(pointer: coarse)', false);
   // The compact width of app.css (`--container-medium`); a media query cannot read the variable.
@@ -46,6 +49,8 @@
   let focused = $state(false);
   let inBubble = $state(false);
   let inBar = $state(false);
+  /** Read-only / comment-only DOM selection tick inside the editor root. */
+  let readSelected = $state(0);
   /** A press of the mouse is choosing text; the bubble waits for its end. */
   let choosing = $state(false);
   let zoomed = $state<LightboxImage>();
@@ -82,12 +87,25 @@
     const released = on(page, 'mouseup', () => (choosing = false));
     // Chosen text dragged elsewhere ends with no `mouseup`.
     const dropped = on(page, 'dragend', () => (choosing = false));
+    // Comment-only users select prose in a read-only editor without firing ProseMirror focus.
+    const selChanged = on(page, 'selectionchange', () => {
+      const sel = page.getSelection();
+      const inside =
+        sel !== null &&
+        !sel.isCollapsed &&
+        sel.anchorNode !== null &&
+        current.view.dom.contains(sel.anchorNode) &&
+        sel.focusNode !== null &&
+        current.view.dom.contains(sel.focusNode);
+      readSelected = inside ? readSelected + 1 : 0;
+    });
     return () => {
       current.off('focus', focus);
       current.off('blur', blur);
       pressed();
       released();
       dropped();
+      selChanged();
     };
   }
 
@@ -113,12 +131,13 @@
 
 <SelectionBubbleBar
   {editor}
-  {changes}
+  changes={changes + readSelected}
   {editable}
-  shown={(focused || inBubble) && !choosing}
+  shown={(focused || inBubble || (readSelected > 0 && onComment !== undefined)) && !choosing}
   marks={!phone}
   below={touch.current}
   bind:within={inBubble}
+  {onComment}
   onZoom={zoom}
 />
 {#if phone && editable && (focused || inBar)}

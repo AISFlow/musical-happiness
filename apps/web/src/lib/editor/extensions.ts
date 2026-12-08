@@ -45,10 +45,17 @@ import { EditingPlace } from './editing-place.ts';
 import { findEmojiTrigger } from './emoji-trigger.ts';
 import { FileBlock } from './file-block.ts';
 import { fileUrl } from './files.ts';
+import { InlineComment } from './inline-comment-mark.ts';
 import { KeyReadsCaret } from './key-caret.ts';
 import { BlockMath, InlineMath } from './math-nodes.ts';
 import { Reference, type ReferenceOptions } from './reference.ts';
 import { isAllowedHref, isFileId, isUserId } from './schema.ts';
+import {
+  SuggestEdits,
+  SuggestionDelete,
+  SuggestionInsert,
+  type SuggestEditsOptions,
+} from './suggestion-marks.ts';
 import { BodyDocument, BodyTable, BodyTableCell, BodyTableHeader, BodyTableRow } from './table.ts';
 import { BodyTaskItem } from './task-item.ts';
 import { Transclusion, type TransclusionOptions } from './transclusion.ts';
@@ -330,6 +337,8 @@ export interface BodyExtensionOptions {
   boardView?: BoardViewOptions;
   /** Without it none is written, and those there are drawn as what the reader may not see (transclusion.ts). */
   transclusion?: TransclusionOptions;
+  /** Track-changes (`Suggest Edits`) interception when the editor is in `'suggest'` mode. */
+  suggest?: SuggestEditsOptions;
 }
 
 /** Every extension of the body editor. The nodes and marks are exactly those of schema.ts. */
@@ -371,7 +380,11 @@ export function bodyExtensions(options: BodyExtensionOptions = {}): AnyExtension
     Strike,
     Code,
     BodyLink,
+    InlineComment,
+    SuggestionInsert,
+    SuggestionDelete,
     // Behaviour that leaves no trace in the document
+    ...(options.suggest ? [SuggestEdits.configure(options.suggest)] : []),
     ListKeymap,
     ...(options.history === false ? [] : [UndoRedo]),
     Dropcursor,

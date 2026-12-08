@@ -330,6 +330,7 @@
           <div {@attach outlined}>
             <CardBody
               container={wiki}
+              blockId={page.pageId}
               card={page}
               of="page"
               testId="page-body"

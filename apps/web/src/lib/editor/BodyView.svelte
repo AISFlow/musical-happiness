@@ -29,6 +29,7 @@
   import type { ClassValue } from 'svelte/elements';
 
   import './editor.css';
+  import './review-marks.css';
   import { CODE_COPY_TEXTS } from './code-copy-texts.ts';
   import { drawCodeBlocksLater } from './code-later.ts';
   import { mountBoardViews, type BoardViewHost } from './board-view-read.ts';

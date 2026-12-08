@@ -51,6 +51,7 @@ import type { FsrsOfBackend } from './fsrs-types.ts';
 import type { GraphOfBackend } from './graph-types.ts';
 import type { VersionsOfFiles } from './file-versions.ts';
 import type { ImportOptions, ImportSummary } from './import-types.ts';
+import type { InlineCommentsOfBackend } from './inline-comments-types.ts';
 import type { MarkdownOfBackend } from './markdown-types.ts';
 import type { NotificationsOfBackend } from './notification-types.ts';
 import type { PresenceOfContainers } from './presence.ts';
@@ -136,6 +137,7 @@ export interface Backend
     BoardAutomationsOfBackend,
     WikiRevisionsOfBackend,
     StarterTemplatesOfBackend,
+    InlineCommentsOfBackend,
     ServerAuthorityOfBackend {
   // The reader and the people around them.
   me(): Promise<User>;
