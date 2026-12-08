@@ -96,7 +96,7 @@ impl ImportFormat {
     }
 
     /// Validates that an uploaded file name and byte size match this import format: a
-    /// file of one of its extensions ([`Self::extensions`]) that is not empty.
+    /// file of one of its extensions that is not empty.
     ///
     /// # Errors
     ///
