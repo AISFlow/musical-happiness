@@ -4,12 +4,16 @@
  * alike of what the reader may not see, and tells a page that shows itself as
  * a cycle; a reference previews what it names; the local graph of the page
  * goes one link out or two; a page opens beside with Ctrl/Cmd+click, both
- * edited, swapped and closed; and the body goes to its Markdown and back
- * keeping its references, transclusions, math and callouts.
+ * edited, swapped (both edited again) and closed; and the body goes to its
+ * Markdown and back keeping its references, transclusions, math and callouts,
+ * what was left unsaved going into its own page when another is opened. What
+ * the reader may not see (their own diary's entry, a colleague's private
+ * wiki) is shown, previewed and graphed as nothing.
  */
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
 import {
+  joinWorkspace,
   makeBoard,
   person,
   register,
@@ -31,11 +35,17 @@ const heading = (level: number, value: string) => ({
   content: [text(value)],
 });
 
+const reference = (id: string) => ({ type: 'reference', attrs: { id } });
+const transclusion = (id: string, heading?: string) => ({
+  type: 'transclusion',
+  attrs: heading === undefined ? { id } : { id, heading },
+});
+
 /** Journal's body: it names Plan, shows Plan's steps and what nobody may see, and holds math in a callout. */
-const journalBlocks = (planId: string): object[] => [
-  paragraph(text('Today see '), { type: 'reference', attrs: { id: planId } }, text('.')),
-  { type: 'transclusion', attrs: { id: planId, heading: 'Steps' } },
-  { type: 'transclusion', attrs: { id: NOBODY } },
+const journalBlocks = (planId: string, lead = 'Today see '): object[] => [
+  paragraph(text(lead), reference(planId), text('.')),
+  transclusion(planId, 'Steps'),
+  transclusion(NOBODY),
   {
     type: 'callout',
     attrs: { tone: 'info' },
@@ -44,9 +54,12 @@ const journalBlocks = (planId: string): object[] => [
 ];
 
 interface Wiki {
+  workspaceId: string;
   address: (pageId: string) => string;
   pages: Record<'plan' | 'journal' | 'loop', string>;
   stored: (pageId: string) => Promise<string>;
+  /** Makes another page of the wiki with this body, and gives its identifier. */
+  add: (title: string, content: object[]) => Promise<string>;
 }
 
 /** A wiki of three pages: Plan, Journal (naming and showing Plan), and Loop (showing itself). */
@@ -75,8 +88,14 @@ async function wikiOf(base: string, owner: ReturnType<typeof person>): Promise<W
     paragraph(text('Spills are hidden here.')),
   ]);
   await write(journal, journalBlocks(plan.id));
-  await write(loop, [{ type: 'transclusion', attrs: { id: loop.id } }]);
+  await write(loop, [transclusion(loop.id)]);
   return {
+    workspaceId,
+    add: async (title, content) => {
+      const page = await made(title);
+      await write(page, content);
+      return page.id;
+    },
     address: (pageId) => `/w/${workspaceId}/wikis/${wiki.id}/${pageId}`,
     pages: { plan: plan.id, journal: journal.id, loop: loop.id },
     stored: async (pageId) =>
@@ -125,6 +144,42 @@ async function showsTransclusions(page: Page): Promise<void> {
   await expect(
     page.getByTestId('page-body').getByText('An embedded note you cannot see'),
   ).toHaveCount(1);
+}
+
+/** Clicks at the start of a body's first line, away from what a transclusion draws. */
+const intoBody = (body: ReturnType<Page['getByTestId']>) =>
+  body
+    .locator('[contenteditable]')
+    .first()
+    .click({ position: { x: 4, y: 4 } });
+
+/** Swaps Plan, beside, with Journal, shown; types in both, each in its own room; closes. */
+async function swapsAndEditsBoth(page: Page, wiki: Wiki): Promise<void> {
+  const beside = page.getByTestId('wiki-split-pane');
+  await beside.getByTestId('wiki-split-swap').click();
+  await expect(page).toHaveURL(new RegExp(`${wiki.pages.plan}$`));
+  await expect(beside.getByTestId('wiki-split-title')).toHaveText('Journal');
+  const [shown, besideBody] = [
+    page.getByTestId('page-body'),
+    beside.getByTestId('split-page-body'),
+  ];
+  await expect(shown).toHaveAttribute('data-editor', 'ready');
+  await expect(besideBody).toHaveAttribute('data-editor', 'ready');
+  await expect(besideBody.getByTestId('transclusion').first()).toBeVisible();
+  await intoBody(shown);
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.type(' Shown after the swap.');
+  await intoBody(besideBody);
+  await page.keyboard.press('ControlOrMeta+Home');
+  await page.keyboard.type('Swapped. ');
+  await expect
+    .poll(() => wiki.stored(wiki.pages.plan), { timeout: 20_000 })
+    .toContain('Shown after the swap.');
+  await expect
+    .poll(() => wiki.stored(wiki.pages.journal), { timeout: 20_000 })
+    .toContain('Swapped. Today see ');
+  await beside.getByTestId('wiki-split-close').click();
+  await expect(beside).toHaveCount(0);
 }
 
 for (const viewport of [
@@ -186,14 +241,7 @@ for (const viewport of [
       .poll(() => wiki.stored(wiki.pages.plan), { timeout: 20_000 })
       .toContain('Written beside.');
 
-    // Swapped: Plan is the page shown, Journal beside; then closed.
-    await beside.getByTestId('wiki-split-swap').click();
-    await expect(page).toHaveURL(new RegExp(`${wiki.pages.plan}$`));
-    await expect(beside.getByTestId('wiki-split-title')).toHaveText('Journal');
-    await expect(beside.getByTestId('split-page-body')).toHaveAttribute('data-editor', 'ready');
-    await expect(beside.getByTestId('transclusion').first()).toBeVisible();
-    await beside.getByTestId('wiki-split-close').click();
-    await expect(beside).toHaveCount(0);
+    await swapsAndEditsBoth(page, wiki);
 
     // Back on Journal: its Markdown, edited, and back, keeping what is not text.
     await page.goto(wiki.address(wiki.pages.journal));
@@ -215,7 +263,10 @@ for (const viewport of [
     // What was not text came back as it was: the body is what it was, and the paragraph written.
     expect(JSON.parse(await wiki.stored(wiki.pages.journal))).toEqual({
       type: 'doc',
-      content: [...journalBlocks(wiki.pages.plan), paragraph(text('Added in source.'))],
+      content: [
+        ...journalBlocks(wiki.pages.plan, 'Swapped. Today see '),
+        paragraph(text('Added in source.')),
+      ],
     });
 
     // A page that shows itself says so, once.
@@ -276,6 +327,106 @@ test('at a phone’s width: the two pages are tabs, the preview stays away, noth
   await page.getByTestId('wiki-split-close').click();
   await expect(besideTab).toHaveCount(0);
   await expect(page.getByTestId('page-body')).toBeVisible();
+  expect(errors).toEqual([]);
+  await page.context().close();
+});
+
+const WIDE = { width: 1920, height: 1080 };
+
+test('Markdown left unsaved goes into its own page when another page is opened from the tree', async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(180_000);
+  const owner = person('obs-leave');
+  await register(baseURL ?? '', owner);
+  const wiki = await wikiOf(baseURL ?? '', owner);
+  const page = await opened(browser, wiki.address(wiki.pages.journal), owner, WIDE);
+  const errors = watchErrors(page);
+  await intoBody(page.getByTestId('page-body'));
+  await page.keyboard.press('ControlOrMeta+Shift+M');
+  const source = page.getByTestId('markdown-source');
+  await expect(source).toBeFocused();
+  await source.press('ControlOrMeta+End');
+  await source.pressSequentially('\n\nLeft unsaved.');
+  const row = (id: string) => page.locator(`[role="treeitem"][data-page="${id}"]`);
+  await row(wiki.pages.plan).click();
+  await expect(page).toHaveURL(new RegExp(`${wiki.pages.plan}$`));
+  await expect(page.getByTestId('page-body')).toHaveAttribute('data-editor', 'ready');
+  await expect
+    .poll(() => wiki.stored(wiki.pages.journal), { timeout: 20_000 })
+    .toContain('Left unsaved.');
+  expect(await wiki.stored(wiki.pages.plan)).not.toContain('Left unsaved.');
+  expect(JSON.parse(await wiki.stored(wiki.pages.journal))).toEqual({
+    type: 'doc',
+    content: [...journalBlocks(wiki.pages.plan), paragraph(text('Left unsaved.'))],
+  });
+  // Back on Journal, it is there, in rich text.
+  await row(wiki.pages.journal).click();
+  await expect(page.getByTestId('page-body')).toContainText('Left unsaved.');
+  await expect(source).toHaveCount(0);
+  expect(errors).toEqual([]);
+  await page.context().close();
+});
+
+test('what the reader may not see, their own diary’s entry or a colleague’s private page, is shown, previewed and graphed as nothing', async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(180_000);
+  const base = baseURL ?? '';
+  const [owner, colleague] = [person('obs-owner'), person('obs-colleague')];
+  for (const who of [owner, colleague]) await register(base, who);
+  const wiki = await wikiOf(base, owner);
+  // The owner's own diary, in their own space: read by them, and by nothing of a workspace.
+  const mine = await signedIn(base, owner);
+  const spaces = (await (
+    await mine.get('/api/v1/users/me/workspaces')
+  ).json()) as Schemas['UserWorkspace'][];
+  const own = spaces.find((space) => space.kind === 'personal')?.id ?? '';
+  const diary = (await (
+    await mine.post(`/api/v1/w/${own}/diaries`, { data: { ifNone: true } })
+  ).json()) as Schemas['Container'];
+  const entry = (await (
+    await mine.post(`/api/v1/w/${own}/diaries/${diary.id}/entries`, {
+      data: { date: '2026-12-01' },
+    })
+  ).json()) as Schemas['DiaryEntry'];
+  // A colleague's private wiki in the same workspace, which the owner is not on.
+  joinWorkspace(base, colleague, wiki.workspaceId);
+  const theirs = await signedIn(base, colleague);
+  const at = `/api/v1/w/${wiki.workspaceId}`;
+  const hidden = (await (
+    await theirs.post(`${at}/wikis`, { data: { title: 'Their notes', visibility: 'private' } })
+  ).json()) as Schemas['Container'];
+  const secret = (await (
+    await theirs.post(`${at}/wikis/${hidden.id}/pages`, { data: { title: 'Their secret plan' } })
+  ).json()) as Schemas['Page'];
+  expect([entry.id, secret.id].every(Boolean)).toBe(true);
+  const secrets = await wiki.add('Secrets', [
+    paragraph(text('Mine '), reference(entry.id), text(' theirs '), reference(secret.id)),
+    transclusion(entry.id),
+    transclusion(secret.id, 'Steps'),
+  ]);
+
+  const page = await opened(browser, wiki.address(secrets), owner, WIDE);
+  const errors = watchErrors(page);
+  const body = page.getByTestId('page-body');
+  await expect(body.getByText('An embedded note you cannot see')).toHaveCount(2);
+  await expect(body.getByTestId('transclusion-heading')).toHaveCount(0);
+  await expect(body).not.toContainText('Their secret plan');
+  const chips = body.locator('[data-reference]');
+  await expect(chips).toHaveCount(2);
+  for (const chip of await chips.all()) {
+    await expect(chip).toHaveAttribute('data-state', 'unseen');
+    await chip.hover();
+    await page.waitForTimeout(600);
+    await expect(page.getByTestId('reference-preview')).toHaveCount(0);
+  }
+  // The local graph is the page alone.
+  const graph = page.getByTestId('local-graph');
+  await expect(graph.getByTestId('local-graph-node')).toHaveCount(1);
+  await expect(page.locator('body')).not.toContainText('Their secret plan');
   expect(errors).toEqual([]);
   await page.context().close();
 });
