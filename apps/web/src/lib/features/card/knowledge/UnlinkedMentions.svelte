@@ -8,6 +8,8 @@
   for the one above it (`onlinked`).
 -->
 <script lang="ts">
+  import { onMount } from 'svelte';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { UnlinkedMention } from '$lib/state/knowledge-types.ts';
   import { isBackendError } from '$lib/state/problems.ts';
@@ -31,17 +33,27 @@
 
   let open = $state(false);
   let found = $state.raw<UnlinkedMention[]>();
+  let reading = false;
   let linking = $state<string>();
   let problem = $state('');
+  let here = true;
+
+  onMount(() => () => {
+    here = false;
+  });
 
   async function toggle(): Promise<void> {
     open = !open;
-    if (!open || found || !knowledge) return;
+    if (!open || found || reading || !knowledge) return;
+    reading = true;
+    problem = '';
     try {
-      found = await knowledge.unlinkedMentions(workspace.info?.id ?? '', blockId);
+      const mentions = await knowledge.unlinkedMentions(workspace.info?.id ?? '', blockId);
+      if (here) found = mentions;
     } catch (error) {
-      found = [];
-      problem = isBackendError(error) ? error.message : String(error);
+      if (here) problem = isBackendError(error) ? error.message : String(error);
+    } finally {
+      if (here) reading = false;
     }
   }
 
@@ -81,20 +93,23 @@
         mention.sourceId,
         mention.matchedTerm,
       );
+      if (!here) return;
       found = found?.filter((each) => each.sourceId !== mention.sourceId);
       onlinked?.(linked);
     } catch (error) {
-      problem = m.knowledge_mention_not_linked({
-        detail: isBackendError(error) ? error.message : String(error),
-      });
+      if (here) {
+        problem = m.knowledge_mention_not_linked({
+          detail: isBackendError(error) ? error.message : String(error),
+        });
+      }
     } finally {
-      linking = undefined;
+      if (here) linking = undefined;
     }
   }
 </script>
 
 {#if knowledge}
-  <section class="flex flex-col gap-2" data-testid="unlinked-mentions">
+  <section class="flex flex-col gap-2" data-testid="unlinked-mentions" data-print-hide>
     <Button
       variant="ghost"
       class="self-start roomy:min-h-touch"
@@ -118,7 +133,13 @@
                   {href}
                   class="truncate font-semibold underline-offset-2 hover:underline"
                   onclick={(event) => {
-                    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) {
+                    if (
+                      event.button !== 0 ||
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    ) {
                       return;
                     }
                     event.preventDefault();

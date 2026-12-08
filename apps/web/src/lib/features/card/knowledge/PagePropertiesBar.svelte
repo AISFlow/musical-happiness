@@ -216,12 +216,18 @@
         </dl>
       {/if}
       {#if canEdit}
-        <Button variant="ghost" size="sm" class="self-start roomy:min-h-touch" onclick={edit}>
+        <Button
+          variant="ghost"
+          size="sm"
+          class="self-start roomy:min-h-touch"
+          data-print-hide
+          onclick={edit}
+        >
           {empty ? m.knowledge_properties_add() : m.knowledge_properties_edit()}
         </Button>
       {/if}
     {:else}
-      <form class="flex flex-col gap-2" onsubmit={(event) => void save(event)}>
+      <form class="flex flex-col gap-2" data-print-hide onsubmit={(event) => void save(event)}>
         <label class="flex flex-col gap-1">
           <span class="text-muted-foreground">{m.knowledge_aliases()}</span>
           <input

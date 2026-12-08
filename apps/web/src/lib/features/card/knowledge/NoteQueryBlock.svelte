@@ -42,6 +42,7 @@
     const timer = setTimeout(() => {
       questions.ask(query, asking.signal).then(
         (answer) => {
+          if (asking.signal.aborted) return;
           found = answer;
           problem = '';
         },
@@ -130,7 +131,7 @@
     {/if}
   </div>
   {#if editable && rewrite && parsed.ok}
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2" data-print-hide>
       <label class="flex items-center gap-1">
         <span class="text-muted-foreground">{m.knowledge_tags()}</span>
         <input
