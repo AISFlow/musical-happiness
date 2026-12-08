@@ -4,6 +4,8 @@
 //! ([`Tenant::Org`](crate::Tenant::Org)), and does not count on the wall alone to keep
 //! the workspaces of the system organization out of an answer.
 
+mod reader;
+
 use fvoci_model::{
     Block, Container, ContainerKinds, ContainerVisibility, GuestInvitationsChange, OrgKind,
     Workspace, WorkspaceRole,

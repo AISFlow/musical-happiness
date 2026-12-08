@@ -12,6 +12,8 @@ mod goals;
 mod identity;
 #[path = "workspace_operations/mail_events.rs"]
 mod mail_events;
+#[path = "workspace_operations/reader.rs"]
+mod reader;
 #[path = "workspace_operations/seals.rs"]
 mod seals;
 #[path = "workspace_operations/service.rs"]
@@ -313,7 +315,9 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     let anthropic = FakeAnthropic::start().await;
     let geo = FakeGeo::start().await;
     let sns = super::fake_sns::FakeSns::start().await;
+    let site = super::fake_web::FakeWeb::start().await;
     let server = parity_setup(&fake, &smtp, &index, &anthropic, &geo, &sns)
+        .configure(|config| config.webhooks.reader_allow_private_addresses = true)
         .start()
         .await;
     fvoci_server::search::tend(&server.app).await;
@@ -326,6 +330,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     trips::exercise(&mut first).await;
     fsrs::exercise(&mut first).await;
     goals::exercise(&mut first).await;
+    reader::exercise(&mut first, &site.url).await;
     seals::exercise(&mut first, &server).await;
     service::exercise(&mut first, &server, &fake, &smtp).await;
     mail_events::exercise(&mut first, &server, &sns).await;
@@ -341,6 +346,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     trips::exercise(&mut second).await;
     fsrs::exercise(&mut second).await;
     goals::exercise(&mut second).await;
+    reader::exercise(&mut second, &site.url).await;
     seals::exercise(&mut second, &server).await;
     service::exercise(&mut second, &server, &fake, &smtp).await;
     mail_events::exercise(&mut second, &server, &sns).await;
@@ -588,6 +594,9 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
         Value::Number(_) if field.ends_with("At") || field == "deleteAfter" => json!("<time>"),
         Value::String(text)
             if uuid::Uuid::try_parse(text).is_ok()
+                || text
+                    .strip_prefix("hl-")
+                    .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
                 || matches!(
                     field,
                     "token"

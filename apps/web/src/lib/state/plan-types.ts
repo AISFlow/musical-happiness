@@ -175,6 +175,7 @@ export type ProductStatMetric =
   | 'mail_utilization'
   | 'active_orgs_forms'
   | 'active_orgs_mcp'
+  | 'active_orgs_webdav'
   | 'edu_conversions';
 
 /** Closed set of de-identified product statistics buckets (`product_daily_stats.bucket`). */

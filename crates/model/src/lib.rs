@@ -1,5 +1,4 @@
-//! Wire types shared by the fvoci server and web client (camelCase / `snake_case` JSON,
-//! no I/O). Functions take timestamps in ms since Unix epoch; only [`new_id`] reads a clock.
+//! Wire types of the fvoci server and web client: no I/O, times in ms, [`new_id`] the clock.
 
 #[macro_use]
 mod words;
@@ -39,6 +38,7 @@ mod course_meeting;
 mod course_schedule;
 mod csv_cell;
 mod date_value;
+pub mod dav;
 mod deleted_item;
 mod diary;
 mod digest;
@@ -77,6 +77,7 @@ pub mod product_stats;
 mod public_containers;
 mod public_link;
 mod reaction;
+pub mod reader;
 mod recurrence;
 mod refusal;
 mod relation;
@@ -495,6 +496,5 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;
-
 /// A JSON object with free-form keys, as used for block fields and board properties.
 pub type JsonMap = serde_json::Map<String, serde_json::Value>;

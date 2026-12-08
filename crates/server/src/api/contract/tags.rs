@@ -13,6 +13,7 @@ pub(crate) mod tag {
     pub(crate) const COURSES: &str = "courses";
     pub(crate) const TRIPS: &str = "trips";
     pub(crate) const GOALS: &str = "goals";
+    pub(crate) const READER: &str = "reader";
     pub(crate) const MEMBERS: &str = "members";
     pub(crate) const PUBLIC_LINKS: &str = "public-links";
     pub(crate) const FORMS: &str = "forms";
@@ -34,7 +35,7 @@ pub(crate) mod tag {
 }
 
 /// The tags in the order the document lists them, each with what it is about.
-pub(super) const TAGS: [(&str, &str); 28] = [
+pub(super) const TAGS: [(&str, &str); 29] = [
     (
         tag::SYSTEM,
         "Whether the server is there, and what a client must know before it signs in.",
@@ -97,6 +98,14 @@ pub(super) const TAGS: [(&str, &str); 28] = [
         "The objectives of a workspace (OKR): key results counted by hand or read live \
          from a board's cards or the owner's time, only where the caller reads the source, \
          aligned two levels deep, and weekly traffic-light check-ins.",
+    ),
+    (
+        tag::READER,
+        "The reader of a workspace: the pages its members clip, kept as Markdown to read \
+         offline, the RSS and Atom feeds they subscribe to, and the passages they mark, \
+         each of which makes its author an FSRS card. The server fetches what is named \
+         from public `https` addresses alone, each redirect checked again. A user's own \
+         space has no reader, and a guest none either.",
     ),
     (tag::MEMBERS, "Who is on a board, and with which role."),
     (
