@@ -139,6 +139,7 @@ mod invitation_mail_children;
 mod invitations;
 mod journals;
 mod limits;
+mod local_graph;
 mod login_limits;
 mod loose_objects;
 mod mail_cloudflare;

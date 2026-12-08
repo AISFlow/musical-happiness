@@ -11,12 +11,20 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+use crate::BlockError;
 use crate::allowlist;
+
+mod links;
+
+use links::{
+    Link, clear_mentions_in, is_board_view, is_transclusion, mentioned_user, reference_target,
+    rename_links_in, shown_view,
+};
 
 /// The version of the set of nodes and marks a stored body is written in: 4 added the
 /// file block, 5 the table, 6 the toggle (`details`) and the callout, 7 the board view
-/// (`boardView`).
-pub const BODY_VERSION: i64 = 7;
+/// (`boardView`), 8 the transclusion (`transclusion`).
+pub const BODY_VERSION: i64 = 8;
 
 /// The largest body, as serialized JSON, in bytes.
 pub const BODY_MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -30,6 +38,10 @@ pub const BODY_MAX_NODES: usize = 100_000;
 /// How many board views a body may show: each is a board of its own to load and to
 /// follow for whoever reads the body.
 pub const BODY_MAX_BOARD_VIEWS: usize = 10;
+
+/// How many transclusions a body may show: each loads and follows another block's body
+/// for whoever reads the body.
+pub const BODY_MAX_TRANSCLUSIONS: usize = 20;
 
 /// Why a body is refused.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -49,6 +61,9 @@ pub enum BodyError {
     /// The body shows more than [`BODY_MAX_BOARD_VIEWS`] board views.
     #[error("the body shows more than {BODY_MAX_BOARD_VIEWS} board views")]
     TooManyBoardViews,
+    /// The body shows more than [`BODY_MAX_TRANSCLUSIONS`] transclusions.
+    #[error("the body shows more than {BODY_MAX_TRANSCLUSIONS} transclusions")]
+    TooManyTransclusions,
     /// A table has more rows or columns than a table may
     /// ([`crate::TABLE_MAX_ROWS`], [`crate::TABLE_MAX_COLUMNS`]).
     #[error(
@@ -179,7 +194,7 @@ impl Body {
         let mut ids: Vec<&str> = Vec::new();
         let mut seen = HashSet::new();
         visit(&self.document, &mut |node| {
-            if let Some(id) = named_file(node, &FILE_NODES)
+            if let Some(id) = links::named_file(node, &FILE_NODES)
                 && seen.insert(id)
             {
                 ids.push(id);
@@ -188,9 +203,9 @@ impl Body {
         ids
     }
 
-    /// The identifiers of the blocks the references of the body name, each once, in the
-    /// order they come. Whether such a block is there, and for whom, the body does not
-    /// say.
+    /// The identifiers of the blocks the references and the transclusions of the body
+    /// name, each once, in the order they come. Whether such a block is there, and for
+    /// whom, the body does not say.
     #[must_use]
     pub fn reference_ids(&self) -> Vec<&str> {
         let mut ids: Vec<&str> = Vec::new();
@@ -226,13 +241,13 @@ impl Body {
     /// How many board views the body has, two of one view counted twice.
     #[must_use]
     pub fn board_view_count(&self) -> usize {
-        let mut count = 0;
-        visit(&self.document, &mut |node| {
-            if is_board_view(node) {
-                count += 1;
-            }
-        });
-        count
+        count_matching(&self.document, &is_board_view)
+    }
+
+    /// How many transclusions the body has, two of one target counted twice.
+    #[must_use]
+    pub fn transclusion_count(&self) -> usize {
+        count_matching(&self.document, &is_transclusion)
     }
 
     /// Whether the body has a board view, which only the body of a card, a page or a
@@ -303,6 +318,24 @@ impl Body {
         })
     }
 
+    /// Checks that the body may be a comment's: a comment is a line said beside a card,
+    /// a page or a unit, which holds no file (files go in their body) and shows no
+    /// block whole.
+    ///
+    /// # Errors
+    ///
+    /// [`BlockError::FileBlockInComment`] for a file block, and
+    /// [`BlockError::TransclusionInComment`] for a transclusion.
+    pub fn check_comment(&self) -> Result<(), BlockError> {
+        if self.has_file_blocks() {
+            return Err(BlockError::FileBlockInComment);
+        }
+        if any_node(&self.document, &is_transclusion) {
+            return Err(BlockError::TransclusionInComment);
+        }
+        Ok(())
+    }
+
     /// Empties the `id` of every reference that names none of `shown`, and the `viewId`
     /// of every board view: the body as it goes to whoever reads a board by its link,
     /// who is told of the cards of that board and of nothing else of the workspace, not
@@ -331,7 +364,7 @@ impl Body {
     /// body. A copy of a body whose files were copied is made so.
     #[must_use]
     pub fn with_files_renamed(mut self, rename: impl Fn(&str) -> Option<String>) -> Option<Self> {
-        rename_in(&mut self.document, &rename);
+        links::rename_files_in(&mut self.document, &rename);
         (!is_empty_document(&self.document)).then_some(self)
     }
 
@@ -385,125 +418,6 @@ const FILE_BLOCK: &str = "file";
 
 /// The kinds of node that name a file of the board in `fileId`.
 const FILE_NODES: [&str; 2] = [IMAGE, FILE_BLOCK];
-
-/// The stored name of the file a node names, if it is of one of `kinds`.
-fn named_file<'v>(node: &'v Value, kinds: &[&str]) -> Option<&'v str> {
-    let kind = node.get("type").and_then(Value::as_str)?;
-    if !kinds.contains(&kind) {
-        return None;
-    }
-    node.get("attrs")?.get("fileId")?.as_str()
-}
-
-/// The kind of node that shows a view of a board.
-const BOARD_VIEW: &str = "boardView";
-
-/// Whether a node is a board view.
-fn is_board_view(node: &Value) -> bool {
-    node.get("type").and_then(Value::as_str) == Some(BOARD_VIEW)
-}
-
-/// The view a board view shows; `None` for any other node, and for one emptied for a
-/// reader by link.
-fn shown_view(node: &Value) -> Option<&str> {
-    if !is_board_view(node) {
-        return None;
-    }
-    let id = node.get("attrs")?.get("viewId")?.as_str()?;
-    (!id.is_empty()).then_some(id)
-}
-
-/// What names a block by its identifier: a reference, in a line, or a board view, a
-/// block of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Link {
-    Reference,
-    BoardView,
-}
-
-/// The identifier of the block a reference node names.
-fn reference_target(node: &Value) -> Option<&str> {
-    if node.get("type").and_then(Value::as_str) != Some("reference") {
-        return None;
-    }
-    node.get("attrs")?.get("id")?.as_str()
-}
-
-/// The user a mention node names; `None` for any other node, and for a mention that
-/// names nobody.
-fn mentioned_user(node: &Value) -> Option<&str> {
-    if node.get("type").and_then(Value::as_str) != Some("mention") {
-        return None;
-    }
-    let id = node.get("attrs")?.get("userId")?.as_str()?;
-    (!id.is_empty()).then_some(id)
-}
-
-/// Empties the `userId` of every mention below and at `node`.
-fn clear_mentions_in(node: &mut Value) {
-    if node.get("type").and_then(Value::as_str) == Some("mention") {
-        if let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) {
-            attrs.insert("userId".to_owned(), Value::String(String::new()));
-        }
-        return;
-    }
-    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
-        for child in children {
-            clear_mentions_in(child);
-        }
-    }
-}
-
-/// Puts in every reference and board view below and at `node` what `rename` gives for
-/// its kind and identifier, if it gives any.
-fn rename_links_in(node: &mut Value, rename: &impl Fn(Link, &str) -> Option<String>) {
-    let named = match (reference_target(node), is_board_view(node)) {
-        (Some(id), _) => Some((Link::Reference, "id", id)),
-        (None, true) => {
-            let id = node
-                .get("attrs")
-                .and_then(|attrs| attrs.get("viewId"))
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            Some((Link::BoardView, "viewId", id))
-        }
-        (None, false) => None,
-    };
-    if let Some((kind, attribute, id)) = named {
-        if let Some(new_id) = rename(kind, id)
-            && let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut)
-        {
-            attrs.insert(attribute.to_owned(), Value::String(new_id));
-        }
-        return;
-    }
-    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
-        for child in children {
-            rename_links_in(child, rename);
-        }
-    }
-}
-
-/// Renames the file of every image and file block below and at `node`, and turns one
-/// whose file has no new name into an empty paragraph.
-fn rename_in(node: &mut Value, rename: &impl Fn(&str) -> Option<String>) {
-    if let Some(old_name) = named_file(node, &FILE_NODES) {
-        match rename(old_name) {
-            Some(new_name) => {
-                if let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) {
-                    attrs.insert("fileId".to_owned(), Value::String(new_name));
-                }
-            }
-            None => *node = serde_json::json!({"type": "paragraph"}),
-        }
-        return;
-    }
-    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
-        for child in children {
-            rename_in(child, rename);
-        }
-    }
-}
 
 impl<'de> Deserialize<'de> for Body {
     /// Reads a body and checks it. An empty document is refused here: where a body may
@@ -674,7 +588,7 @@ fn check_size(value: &Value) -> Result<(), BodyError> {
 
 /// The file of the first image at or below `node`, in document order.
 fn first_image(node: &Value) -> Option<&str> {
-    named_file(node, &[IMAGE]).or_else(|| {
+    links::named_file(node, &[IMAGE]).or_else(|| {
         node.get("content")?
             .as_array()?
             .iter()
@@ -689,6 +603,17 @@ fn any_node(node: &Value, test: &impl Fn(&Value) -> bool) -> bool {
             .get("content")
             .and_then(Value::as_array)
             .is_some_and(|children| children.iter().any(|child| any_node(child, test)))
+}
+
+/// Counts the nodes matching `test` at or below `node`.
+fn count_matching(node: &Value, test: &impl Fn(&Value) -> bool) -> usize {
+    let mut count = 0;
+    visit(node, &mut |n| {
+        if test(n) {
+            count += 1;
+        }
+    });
+    count
 }
 
 /// Calls `f` for every node of the document, the document first.
