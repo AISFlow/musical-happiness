@@ -53,7 +53,9 @@
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { holdSaveKey } from '$lib/editor/save-key.ts';
   import { firstPage, withDescendants } from '$lib/logic/page-tree.ts';
+  import { isOwnSpace } from '$lib/state/backend.ts';
   import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
+  import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
   import type { PageStore } from '$lib/state/page.svelte.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import { pageTrash, type Trash } from '$lib/state/trash.svelte.ts';
@@ -67,10 +69,12 @@
 
   import { BodyStudios } from './body-studios.ts';
   import BodyStudiosHost from './BodyStudiosHost.svelte';
+  import LocalGraphAside from './LocalGraphAside.svelte';
   import ManagedContainer from './ManagedContainer.svelte';
   import NotFound from './NotFound.svelte';
   import { referencePlaces } from './reference-places.ts';
   import type { Router } from './router.svelte.ts';
+  import WikiWorkbench from './WikiWorkbench.svelte';
   import {
     deleteWiki,
     offerWikiTools,
@@ -89,6 +93,7 @@
 
   const wikiId = $derived(router.route.kind === 'wiki' ? router.route.wikiId : undefined);
   const pageId = $derived(router.route.kind === 'wiki' ? router.route.pageId : undefined);
+  const hasGraph = $derived(Boolean(workspace.backend.graph) && !isOwnSpace(workspace.info));
 
   /** The wiki of the address, made anew for another one. */
   const wiki = $derived(wikiId ? new WikiStore(workspace, wikiId) : undefined);
@@ -295,12 +300,16 @@
     <div data-print-document-title data-testid="print-document-title" class="hidden">
       {store.wiki?.title || m.wiki_untitled()}
     </div>
-    <div class="min-h-0 flex-1">
+    {#snippet localGraphAside(page: PageStore)}
+      <LocalGraphAside {workspace} {router} {wiki} pageId={page.pageId} />
+    {/snippet}
+    <WikiWorkbench {workspace} {wiki} {router}>
       <WikiScreen
         {wiki}
         page={wiki.openPage}
         {notice}
         takeFocus={joined}
+        aside={hasGraph ? localGraphAside : undefined}
         onDismissNotice={() => {
           notice = undefined;
         }}
@@ -326,6 +335,7 @@
               testId="page-body"
               references={bodyReferences(wiki, page.pageId)}
               boardViews={embeddedBoards(workspace).host}
+              transclusions={embeddedTransclusions(workspace).hostFor(page.pageId)}
               keep={() => keepVersion(pageVersions(page))}
               {...studios.slash}
               onEditor={(editor: TiptapEditor) => {
@@ -401,7 +411,7 @@
           {/if}
         {/snippet}
       </WikiScreen>
-    </div>
+    </WikiWorkbench>
   </div>
   <!-- Another page shown, the dialog of the one before goes with it. -->
   {#if versions.reading && versions.wikiId && versions.pageId}

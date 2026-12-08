@@ -40,4 +40,8 @@ pub enum ComplexBlockReason {
     /// A board view: Markdown has none, and it is written as a link to its view, named
     /// by its board and its own title where the reader sees them.
     BoardView,
+    /// A transclusion of the part below a heading that `![[id#heading]]` cannot hold (a
+    /// `[`, a `]`, a `|`, a `\\` or a line break): it is written as the transclusion of
+    /// the whole.
+    TransclusionHeading,
 }

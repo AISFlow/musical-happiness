@@ -234,7 +234,9 @@ pub(super) fn rewrite_body_nodes(
     untitled: &str,
 ) {
     let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
-    if kind == "reference" {
+    // A transclusion names what it shows as a reference does: one of a block not copied
+    // is the line of its title, where it stood.
+    if kind == "reference" || kind == "transclusion" {
         let target_id = node
             .get("attrs")
             .and_then(|a| a.get("id"))
@@ -250,7 +252,12 @@ pub(super) fn rewrite_body_nodes(
             } else {
                 raw_title.as_str()
             };
-            *node = json!({ "type": "text", "text": label });
+            let text = json!({ "type": "text", "text": label });
+            *node = if kind == "reference" {
+                text
+            } else {
+                json!({ "type": "paragraph", "content": [text] })
+            };
         }
         return;
     }

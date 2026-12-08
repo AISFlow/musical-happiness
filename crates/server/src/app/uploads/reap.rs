@@ -73,6 +73,17 @@ impl App {
             }
         }
 
+        match self.store().prune_expired_dav_locks(now).await {
+            Ok(pruned) if pruned > 0 => {
+                tracing::info!(pruned, "pruned expired WebDAV locks");
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(%error, "failed to prune expired WebDAV locks");
+                summary.left += 1;
+            }
+        }
+
         if let Some(s3) = self.files().multipart() {
             match self.sweep_orphan_s3_multiparts(s3, now).await {
                 Ok((aborted, failed)) => {

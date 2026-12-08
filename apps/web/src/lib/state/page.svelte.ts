@@ -33,10 +33,16 @@ function pageCommentApi(wiki: WikiStore, pageId: string): CommentThreadApi {
 export class PageStore extends OpenTreeItem<WikiPage, WikiPageDetail> {
   readonly wiki: WikiStore;
   readonly pageId: string;
+  /** Shown beside the wiki's page (WikiSplitPane.svelte): never the page the wiki remembers. */
+  readonly #beside: boolean;
 
   meta = $state.raw<WikiPage | undefined>(undefined);
 
-  constructor(wiki: WikiStore, pageId: string, options: { speculative?: boolean } = {}) {
+  constructor(
+    wiki: WikiStore,
+    pageId: string,
+    options: { speculative?: boolean; beside?: boolean } = {},
+  ) {
     super({
       workspace: wiki.workspace,
       containerId: wiki.wikiId,
@@ -52,6 +58,7 @@ export class PageStore extends OpenTreeItem<WikiPage, WikiPageDetail> {
     });
     this.wiki = wiki;
     this.pageId = pageId;
+    this.#beside = options.beside === true;
   }
 
   protected override itemTitle(): string {
@@ -90,11 +97,11 @@ export class PageStore extends OpenTreeItem<WikiPage, WikiPageDetail> {
   }
 
   protected override onRemembered(): void {
-    this.wiki.workspace.rememberWikiPage(this.wiki.wikiId, this.pageId);
+    if (!this.#beside) this.wiki.workspace.rememberWikiPage(this.wiki.wikiId, this.pageId);
   }
 
   protected override onForgetRemembered(): void {
-    this.wiki.workspace.forgetWikiPage(this.wiki.wikiId, this.pageId);
+    if (!this.#beside) this.wiki.workspace.forgetWikiPage(this.wiki.wikiId, this.pageId);
   }
 
   protected override sendUpload(file: File, options: TransferOptions): Promise<UploadedFile> {

@@ -647,3 +647,98 @@ fn an_export_writes_a_summary_without_markup() {
         "{written}"
     );
 }
+
+/// A transclusion is written `![[id]]`, or `![[id#heading]]` for the part below a
+/// heading, and read back the same where a block as wide as the page stands; in a list or
+/// a quote, where none stands, it is read as the reference it names.
+#[test]
+fn a_transclusion_comes_back_the_same_and_is_a_reference_where_none_stands() {
+    let whole = json!({"type": "transclusion", "attrs": {"id": CARD}});
+    let part =
+        json!({"type": "transclusion", "attrs": {"id": CARD, "heading": "설계 #2 — Plan (v1)"}});
+    let toggle = toggle(&[text("hidden")], &json!([part]));
+    let markdown = check_round_trip(&doc(&json!([
+        paragraph(&[text("before")]),
+        whole,
+        part,
+        toggle
+    ])));
+    assert!(markdown.contains(&format!("![[{CARD}]]")), "{markdown}");
+    assert!(
+        markdown.contains(&format!("![[{CARD}#설계 #2 — Plan (v1)]]")),
+        "{markdown}"
+    );
+
+    let reference = json!({"type": "reference", "attrs": {"id": CARD}});
+    let read = markdown_nodes(&format!("- ![[{CARD}#Plan]]\n\n> ![[{CARD}]]"), "markdown")
+        .expect("the Markdown reads");
+    assert_eq!(read[0]["content"][0]["content"][0]["content"][0], reference);
+    assert_eq!(read[1]["content"][0]["content"][0], reference);
+
+    for unread in ["![[not-a-block]]", "![[]]"] {
+        let read = markdown_nodes(unread, "markdown").expect("the Markdown reads");
+        assert_eq!(read[0]["content"][0]["text"], json!(unread), "{unread}");
+    }
+}
+
+/// A heading `![[…]]` cannot hold is left out, and the block named.
+#[test]
+fn a_transclusion_of_a_heading_markdown_cannot_hold_is_named() {
+    let body = doc(&json!([
+        {"type": "transclusion", "attrs": {"id": CARD, "heading": "a ] b | c"}},
+    ]));
+    let written = body_to_markdown(body.document(), &Names::default());
+    assert_eq!(written.markdown, format!("![[{CARD}]]"));
+    let named: Vec<(&str, ComplexBlockReason)> = written
+        .complex
+        .iter()
+        .map(|block| (block.path.as_str(), block.reason))
+        .collect();
+    assert_eq!(
+        named,
+        [("/content/0", ComplexBlockReason::TransclusionHeading)]
+    );
+
+    // `[P2-5]` Whitespace-only or edge-padded transclusion headings cannot round-trip
+    // losslessly through `![[id#heading]]` (which trims), so they are flagged as complex.
+    for heading in ["   ", " Plan ", "\tPlan"] {
+        let body = doc(&json!([
+            {"type": "transclusion", "attrs": {"id": CARD, "heading": heading}},
+        ]));
+        let written = body_to_markdown(body.document(), &Names::default());
+        assert_eq!(written.markdown, format!("![[{CARD}]]"), "{heading:?}");
+        assert_eq!(
+            written.complex,
+            [fvoci_model::ComplexBlock {
+                path: "/content/0".to_owned(),
+                reason: ComplexBlockReason::TransclusionHeading,
+            }],
+            "{heading:?}"
+        );
+    }
+}
+
+/// `[P2-4]` `![[id]]` inside a non-kept `<details>` (under a blockquote or list item)
+/// degrades to an inline `reference` so `Body::parse` accepts the document.
+#[test]
+fn a_transclusion_inside_non_kept_details_degrades_to_reference() {
+    let md = format!(
+        "> <details>\n> <summary>More</summary>\n>\n> ![[{CARD}]]\n>\n> </details>\n\n\
+         - <details>\n  <summary>Item</summary>\n\n  ![[{CARD}#Plan]]\n\n  </details>"
+    );
+    let nodes = markdown_nodes(&md, "markdown").expect("the Markdown reads");
+    let body = Body::parse(json!({"type": "doc", "content": nodes}))
+        .expect("Body::parse accepts degraded references")
+        .expect("non-empty body");
+    let reference = json!({"type": "reference", "attrs": {"id": CARD}});
+    assert_eq!(body.document()["content"][0]["type"], "blockquote");
+    assert_eq!(
+        body.document()["content"][0]["content"][1]["content"][0],
+        reference
+    );
+    assert_eq!(body.document()["content"][1]["type"], "bulletList");
+    assert_eq!(
+        body.document()["content"][1]["content"][0]["content"][1]["content"][0],
+        reference
+    );
+}

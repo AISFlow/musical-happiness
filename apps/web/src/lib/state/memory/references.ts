@@ -10,6 +10,7 @@
  * checked, and a card the value named before is not asked for again. A card
  * of another board is answered as one that is not there.
  */
+import type { DocNode } from '../../editor/schema.ts';
 import {
   isRelationLinksValue,
   parseRelationLink,
@@ -200,6 +201,7 @@ export function renameCopied(
   block: StoredBlock,
   renamed: ReadonlyMap<string, string>,
   cardIds: ReadonlySet<string>,
+  externalTransclusion?: (id: string) => DocNode,
 ): void {
   const rename = (id: string): string => renamed.get(id) ?? id;
   const fields = block.fields;
@@ -212,7 +214,9 @@ export function renameCopied(
   if (typeof fields.defaultTemplateId === 'string') {
     fields.defaultTemplateId = rename(fields.defaultTemplateId);
   }
-  if (block.body) block.body = renameNamed(block.body, rename);
+  if (block.body) {
+    block.body = renameNamed(block.body, (id) => renamed.get(id), externalTransclusion);
+  }
   if (block.type !== 'card') return;
   const values = propertiesOf(block);
   const relIds = new Set(relationIds(source));

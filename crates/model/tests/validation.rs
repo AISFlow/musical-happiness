@@ -81,6 +81,29 @@ fn block_validate_keeps_board_views_in_cards_pages_and_units() {
     }
 }
 
+/// A transclusion shows a card, a page or a unit whole in the body of one, or of an
+/// entry, as a reference names one there; a comment names one by a reference alone.
+#[test]
+fn block_validate_keeps_transclusions_out_of_comments() {
+    let body = Body::parse(json!({"type": "doc", "content": [
+        {"type": "transclusion", "attrs": {"id": "01a1c8e0-e250-735f-b851-4aaaa2ad2d86"}},
+    ]}))
+    .expect("an allowed body");
+    for (block_type, verdict) in [
+        (BlockType::Card, Ok(())),
+        (BlockType::Page, Ok(())),
+        (BlockType::Unit, Ok(())),
+        (BlockType::Entry, Ok(())),
+        (BlockType::Comment, Err(BlockError::TransclusionInComment)),
+    ] {
+        assert_eq!(
+            block_type.check_body(body.as_ref()),
+            verdict,
+            "{block_type:?}"
+        );
+    }
+}
+
 #[test]
 fn block_validate_limits_the_title_in_characters() {
     // The limit counts characters, not bytes: a three-byte character counts once.

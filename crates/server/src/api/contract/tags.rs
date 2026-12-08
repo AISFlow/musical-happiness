@@ -12,6 +12,7 @@ pub(crate) mod tag {
     pub(crate) const DIARIES: &str = "diaries";
     pub(crate) const COURSES: &str = "courses";
     pub(crate) const TRIPS: &str = "trips";
+    pub(crate) const READER: &str = "reader";
     pub(crate) const MEMBERS: &str = "members";
     pub(crate) const PUBLIC_LINKS: &str = "public-links";
     pub(crate) const FORMS: &str = "forms";
@@ -33,7 +34,7 @@ pub(crate) mod tag {
 }
 
 /// The tags in the order the document lists them, each with what it is about.
-pub(super) const TAGS: [(&str, &str); 27] = [
+pub(super) const TAGS: [(&str, &str); 28] = [
     (
         tag::SYSTEM,
         "Whether the server is there, and what a client must know before it signs in.",
@@ -90,6 +91,14 @@ pub(super) const TAGS: [(&str, &str); 27] = [
          wishlist, bookings, multi-currency expenses & settlement, preparation/packing/contacts, \
          server-proxied Google Maps Platform endpoints, offline GPX/GeoJSON/ICS exports, and \
          `.xlsx` workbook import.",
+    ),
+    (
+        tag::READER,
+        "The reader of a workspace: the pages its members clip, kept as Markdown to read \
+         offline, the RSS and Atom feeds they subscribe to, and the passages they mark, \
+         each of which makes its author an FSRS card. The server fetches what is named \
+         from public `https` addresses alone, each redirect checked again. A user's own \
+         space has no reader, and a guest none either.",
     ),
     (tag::MEMBERS, "Who is on a board, and with which role."),
     (
