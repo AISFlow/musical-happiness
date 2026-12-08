@@ -12,6 +12,7 @@ import {
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { forTrashDays } from '$lib/logic/trash-days.ts';
 import type { ContainerPlace } from '$lib/logic/urls.ts';
+import type { BodyVersions } from '$lib/state/body-versions.ts';
 import type { DeletedItem, Paging } from '$lib/state/backend.ts';
 import { whileHere } from '$lib/state/here.ts';
 import type { JournalEntryStore } from '$lib/state/journal-entry.svelte.ts';
@@ -29,9 +30,16 @@ async function currentBodyOf(entry: JournalEntryStore): Promise<DocNode | null> 
 
 /** Builds a `VersionsSource` for a journal entry so `VersionsReading` + `WikiRevisionsDialog` work seamlessly. */
 export function journalEntryVersions(entry: JournalEntryStore, api: Journals): VersionsSource {
+  const joinedVersions: BodyVersions = {
+    list: (ownerId, itemId) => api.bodyVersions.list(ownerId, itemId),
+    read: (ownerId, itemId, version) => api.bodyVersions.read(ownerId, itemId, version),
+    keep: (ownerId, itemId) => entry.host.writeJoined(() => api.bodyVersions.keep(ownerId, itemId)),
+    restore: (ownerId, itemId, version) =>
+      entry.host.writeJoined(() => api.bodyVersions.restore(ownerId, itemId, version)),
+  };
   return {
     workspace: entry.host.workspace,
-    versions: api.bodyVersions,
+    versions: joinedVersions,
     ownerId: entry.host.journalId,
     itemId: entry.entryId,
     settle: () => entry.settleBody(),

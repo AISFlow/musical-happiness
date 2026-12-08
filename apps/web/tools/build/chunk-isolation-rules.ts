@@ -149,6 +149,7 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/journals.ts',
   'src/lib/api/shared-journal.ts',
   'src/lib/state/journal.svelte.ts',
+  'src/lib/state/journal-watch.ts',
   'src/lib/state/journal-entry.svelte.ts',
   'src/lib/state/journal-create.ts',
   'src/lib/state/memory/journals.ts',

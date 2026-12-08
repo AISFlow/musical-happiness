@@ -182,14 +182,15 @@ function docBarTools(options: DocBarOptions, spec: DocBarSpec): ContainerBarTool
       label: canManage ? m.shell_share() : m.share_members_title(),
       onOpen: onShare,
     },
-    trash: canEdit
-      ? {
-          testId: spec.trashTestId,
-          narrowId: spec.trashNarrowId,
-          label: spec.trashLabel,
-          onOpen: onTrash,
-        }
-      : undefined,
+    trash:
+      canEdit && !joinable
+        ? {
+            testId: spec.trashTestId,
+            narrowId: spec.trashNarrowId,
+            label: spec.trashLabel,
+            onOpen: onTrash,
+          }
+        : undefined,
     menu: { testId: spec.menuTestId, title, label: spec.menuLabel, actions },
   };
 }

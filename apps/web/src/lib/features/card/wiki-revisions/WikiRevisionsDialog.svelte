@@ -35,7 +35,9 @@
   interface Props {
     open: boolean;
     reading: VersionsReading | undefined;
-    container: Pick<BoardStore, 'workspace' | 'canEdit'>;
+    container: Pick<BoardStore, 'workspace' | 'canEdit'> & {
+      writeJoined?: <T>(write: () => Promise<T>) => Promise<T>;
+    };
     wikiId: string;
     pageId: string;
     loadRevisions?: (() => Promise<WikiRevisions>) | undefined;
@@ -189,16 +191,16 @@
   function readSealsAgain(): void {
     sealsTick += 1;
   }
-
   function handleSealChanged(updated: WikiRevisionSeal): void {
     sealsOverride = { ...sealsOverride, [updated.version]: updated };
   }
-
-  function loadWikiRevisions(): Promise<WikiRevisions> {
-    const loader = revisionsLoader;
-    if (!loader) return Promise.reject(new Error('revisions API unavailable'));
-    return loader();
-  }
+  const loadWikiRevisions = (): Promise<WikiRevisions> =>
+    revisionsLoader ? revisionsLoader() : Promise.reject(new Error('revisions API unavailable'));
+  const joinWrite = <T,>(write: () => Promise<T>): Promise<T> =>
+    container.writeJoined ? container.writeJoined(write) : write();
+  const pickMode = (next: Mode) => (): void => {
+    mode = next;
+  };
 </script>
 
 <Dialog.Root bind:open>
@@ -383,9 +385,7 @@
                   role="tab"
                   aria-selected={mode === 'diff'}
                   data-testid="wiki-rev-tab-diff"
-                  onclick={() => {
-                    mode = 'diff';
-                  }}
+                  onclick={pickMode('diff')}
                 >
                   {m.wiki_rev_tab_diff()}
                 </Button>
@@ -395,9 +395,7 @@
                   role="tab"
                   aria-selected={mode === 'preview'}
                   data-testid="wiki-rev-tab-preview"
-                  onclick={() => {
-                    mode = 'preview';
-                  }}
+                  onclick={pickMode('preview')}
                 >
                   {m.wiki_rev_tab_preview()}
                 </Button>
@@ -407,9 +405,7 @@
                   role="tab"
                   aria-selected={mode === 'seal'}
                   data-testid="wiki-rev-tab-seal"
-                  onclick={() => {
-                    mode = 'seal';
-                  }}
+                  onclick={pickMode('seal')}
                 >
                   <ShieldCheckIcon class="size-3.5" aria-hidden="true" />
                   {m.wiki_rev_tab_seal()}
@@ -438,6 +434,7 @@
                 {resolveUser}
                 {formatTime}
                 loadClient={loadWikiRevisions}
+                writeJoined={joinWrite}
                 onSealChanged={handleSealChanged}
               />
             {:else if reading.contentStatus === 'ready'}

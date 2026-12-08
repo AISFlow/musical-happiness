@@ -32,13 +32,28 @@ import { fail } from './refuse.ts';
 import { changeOf, copy, memberOf } from './shapes.ts';
 import { checkWorkspace } from './spaces.ts';
 import { deletion } from './trash.ts';
+import { sealCountOf } from './wiki-revisions.ts';
 import type { StoredBlock, StoredCard, World } from './world.ts';
+
+const CONTROL_CHAR = /\p{Cc}/u;
 
 export function normalizeJournalTags(raw: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of raw) {
-    const clean = item.trim().replace(/^#+/, '').trim().toLowerCase();
+    if (CONTROL_CHAR.test(item)) {
+      fail(400, 'tag contains forbidden control characters', {
+        field: 'tags',
+        reason: 'invalid_characters',
+      });
+    }
+    const clean = item
+      .trim()
+      .replace(/^#+/, '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .normalize('NFC')
+      .toLowerCase();
     if (!clean) continue;
     if (Array.from(clean).length > JOURNAL_TAG_MAX_CHARS) {
       fail(400, 'tag too long', { field: 'tags', reason: 'too_long' });
@@ -106,7 +121,7 @@ function detailOf(block: StoredBlock): JournalEntryDetail {
   };
 }
 
-function summaryOf(block: StoredBlock): JournalEntrySummary {
+function summaryOf(block: StoredBlock, world: World): JournalEntrySummary {
   const stats = previewAndTasks(block.body ?? null);
   return {
     id: block.id,
@@ -115,6 +130,7 @@ function summaryOf(block: StoredBlock): JournalEntrySummary {
     recordedAt: recordedAtOf(block),
     tags: tagsOf(block),
     ...stats,
+    sealCount: sealCountOf(world, block.id),
     createdBy: block.createdBy,
     modifiedBy: block.modifiedBy,
     createdAt: block.createdAt,
@@ -221,7 +237,7 @@ export class MemoryJournals implements Journals {
         return diff !== 0 ? diff : b.id.localeCompare(a.id);
       });
     const hasMore = rows.length > limit;
-    const slice = rows.slice(0, limit).map(summaryOf);
+    const slice = rows.slice(0, limit).map((row) => summaryOf(row, this.#world));
     const last = slice.at(-1);
     return {
       entries: slice,

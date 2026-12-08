@@ -13,6 +13,16 @@ export function shareWords(kind: ContainerKind | undefined) {
       teamRemove: m.groups_course_remove,
     };
   }
+  if (kind === 'journal') {
+    return {
+      title: m.share_journal_title,
+      workspaceOpen: m.share_journal_workspace_open,
+      guestHint: m.share_journal_guest_hint,
+      guestLinks: m.share_journal_guest_links_title,
+      guestAddresses: m.mail_journal_guest_addresses_hint,
+      teamRemove: m.groups_journal_remove,
+    };
+  }
   const wiki = kind === 'wiki';
   return {
     title: wiki ? m.share_wiki_title : m['ShareBoard.Title'],

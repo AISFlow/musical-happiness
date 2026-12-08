@@ -60,6 +60,7 @@ export function journalSummaryOf(raw: Schemas['JournalEntrySummary']): JournalEn
     hasBody: raw.hasBody,
     tasksDone: raw.tasksDone,
     tasksTotal: raw.tasksTotal,
+    sealCount: raw.sealCount,
     createdBy: raw.createdBy,
     modifiedBy: raw.modifiedBy,
     createdAt: raw.createdAt,

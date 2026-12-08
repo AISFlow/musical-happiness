@@ -455,6 +455,9 @@ export class ReferenceTitles {
         this.#changedAt.set(key, this.#tick());
         this.#known.set(key, linked);
       }
+    } else if (change.kind === 'journalEntries') {
+      const ids = change.entryIds.filter((id) => this.#held(`${wsId}/${id}`));
+      if (ids.length > 0) void this.#ask(ids);
     } else if (change.kind === 'blocksDeleted') {
       for (const id of change.blockIds) this.#unsee(`${wsId}/${id}`);
       // A page or chapter goes with those below it, and only it is told of: the rest are asked.

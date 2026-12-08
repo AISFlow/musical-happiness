@@ -22,13 +22,12 @@ import {
   type NewJournalEntryDraft,
   type Paging,
 } from './backend.ts';
+import type { JournalEntriesPage } from './journal-types.ts';
 import {
-  compareJournalSummary,
-  JOURNAL_PAGE_LIMIT,
-  monthBounds,
-  summaryFromJournalDetail,
-} from './journal-types.ts';
-export { monthBounds };
+  applyJournalChange,
+  applyJournalDetailToList,
+  journalEntriesQuery,
+} from './journal-watch.ts';
 import { containerOfWorkspace, roleOf } from './board-parts.ts';
 import { ContainerPresence } from './board-presence.svelte.ts';
 import { JournalEntryStore } from './journal-entry.svelte.ts';
@@ -68,6 +67,7 @@ export class JournalStore implements ActiveJournal, Shareable {
   #closed = false;
   #loadSeq = 0;
   #entriesSeq = 0;
+  #tagsSeq = 0;
   #unlisten: (() => void) | undefined;
   #api: Promise<Journals> | undefined;
 
@@ -96,6 +96,9 @@ export class JournalStore implements ActiveJournal, Shareable {
   get container(): Container | undefined {
     return this.journal;
   }
+  set container(value: Container | undefined) {
+    this.journal = value;
+  }
   get containerId(): string {
     return this.journalId;
   }
@@ -114,15 +117,13 @@ export class JournalStore implements ActiveJournal, Shareable {
   get orderedMembers(): ContainerMember[] {
     return orderMembers(
       this.#members,
-      (userId) => this.workspace.userName(userId) ?? '',
+      (id) => this.workspace.userName(id) ?? '',
       this.workspace.locale,
     );
   }
-
   get role(): MemberRole {
     return roleOf(this.#members.find((m) => m.userId === this.workspace.me?.id));
   }
-
   get joinable(): boolean {
     return (
       !this.#awaitingJoin &&
@@ -131,11 +132,9 @@ export class JournalStore implements ActiveJournal, Shareable {
       this.workspace.me !== undefined
     );
   }
-
   get joinsOnWrite(): boolean {
     return joinsOnWrite(this.joinable, this.workspace, this.journal?.minimumRole);
   }
-
   get shownPermissions(): ContainerPermissions {
     return this.joinsOnWrite
       ? joinedPermissions(this.journal?.minimumRole, this.workspace.info?.role === 'admin')
@@ -187,19 +186,52 @@ export class JournalStore implements ActiveJournal, Shareable {
     }
   }
 
+  #markMissing(evict = false): void {
+    this.#loadSeq += 1;
+    this.openEntry?.close();
+    this.openEntry = undefined;
+    if (evict) this.workspace.evictContainer(this.journalId);
+    this.missing = true;
+    this.status = 'ready';
+  }
+
+  #applyEntries(page: JournalEntriesPage, tags: JournalTagCount[], tagsSeq: number): void {
+    this.entries = [...page.entries];
+    this.hasMore = page.hasMore;
+    [this.#nextBeforeRecordedAt, this.#nextBeforeId] = [
+      page.nextBeforeRecordedAt,
+      page.nextBeforeId,
+    ];
+    if (tagsSeq === this.#tagsSeq) this.tags = tags;
+    this.entriesStatus = 'ready';
+    const people = page.entries.flatMap((e) => [e.createdBy, e.modifiedBy]).filter(Boolean);
+    if (people.length > 0) void this.workspace.learnUsers(people);
+  }
+
+  #query(cursor?: { beforeRecordedAt: number; beforeId: string }) {
+    return journalEntriesQuery(
+      this.tagFilter,
+      this.monthFilter,
+      this.workspace.regional.timeZone,
+      cursor,
+    );
+  }
+
   async load(initialEntryId?: string): Promise<void> {
     if (this.#isClosed()) return;
-    const seq = ++this.#loadSeq;
-    this.status = 'loading';
-    this.missing = false;
+    const [seq, entriesSeq, tagsSeq] = [++this.#loadSeq, ++this.#entriesSeq, ++this.#tagsSeq];
+    [this.status, this.entriesStatus, this.missing] = ['loading', 'loading', false];
     this.#watch();
     try {
       const backend = this.workspace.backend;
       const permSeq = this.#permGate.nextSeq();
-      const [journal, members, permissions] = await Promise.all([
+      const api = await this.api();
+      const [journal, members, permissions, page, tags] = await Promise.all([
         containerOfWorkspace(backend, this.journalId, this.workspace.info?.id, 'journal'),
         backend.members(this.journalId),
         backend.myPermissions(this.journalId),
+        api.listEntries(this.journalId, this.#query()),
+        api.listTags(this.journalId),
       ]);
       if (this.#isClosed() || seq !== this.#loadSeq) return;
       this.journal = journal;
@@ -207,14 +239,13 @@ export class JournalStore implements ActiveJournal, Shareable {
       this.members = members;
       this.#permGate.take(permissions, permSeq);
       void this.workspace.learnUsers(members.map((m) => m.userId));
+      if (entriesSeq === this.#entriesSeq) this.#applyEntries(page, tags, tagsSeq);
       this.status = 'ready';
       if (initialEntryId) this.showEntry(initialEntryId);
-      await this.reloadEntries();
     } catch (error) {
       if (this.#isClosed() || seq !== this.#loadSeq) return;
       if (isBackendError(error) && (error.status === 404 || error.status === 403)) {
-        this.missing = true;
-        this.status = 'ready';
+        this.#markMissing();
         return;
       }
       this.workspace.report('load', error);
@@ -222,35 +253,18 @@ export class JournalStore implements ActiveJournal, Shareable {
     }
   }
 
-  #entriesQuery(cursor?: { beforeRecordedAt: number; beforeId: string }) {
-    const bounds = monthBounds(this.monthFilter);
-    return {
-      limit: JOURNAL_PAGE_LIMIT,
-      ...(cursor ?? {}),
-      ...(this.tagFilter ? { tag: this.tagFilter } : {}),
-      ...(bounds ?? {}),
-    };
-  }
-
   async reloadEntries(): Promise<void> {
     if (this.#isClosed()) return;
-    const seq = ++this.#entriesSeq;
+    const [seq, tagsSeq] = [++this.#entriesSeq, ++this.#tagsSeq];
     this.entriesStatus = 'loading';
     try {
       const api = await this.api();
       const [page, tags] = await Promise.all([
-        api.listEntries(this.journalId, this.#entriesQuery()),
+        api.listEntries(this.journalId, this.#query()),
         api.listTags(this.journalId),
       ]);
       if (this.#isClosed() || seq !== this.#entriesSeq) return;
-      this.entries = [...page.entries];
-      this.hasMore = page.hasMore;
-      this.#nextBeforeRecordedAt = page.nextBeforeRecordedAt;
-      this.#nextBeforeId = page.nextBeforeId;
-      this.tags = tags;
-      this.entriesStatus = 'ready';
-      const people = page.entries.flatMap((e) => [e.createdBy, e.modifiedBy]).filter(Boolean);
-      if (people.length > 0) void this.workspace.learnUsers(people);
+      this.#applyEntries(page, tags, tagsSeq);
     } catch (error) {
       if (this.#isClosed() || seq !== this.#entriesSeq) return;
       this.workspace.report('load', error);
@@ -269,14 +283,16 @@ export class JournalStore implements ActiveJournal, Shareable {
       const api = await this.api();
       const page = await api.listEntries(
         this.journalId,
-        this.#entriesQuery({ beforeRecordedAt, beforeId }),
+        this.#query({ beforeRecordedAt, beforeId }),
       );
       if (this.#isClosed() || seq !== this.#entriesSeq) return;
       const added = page.entries.filter((e) => !this.entries.some((seen) => seen.id === e.id));
       this.entries = [...this.entries, ...added];
       this.hasMore = page.hasMore;
-      this.#nextBeforeRecordedAt = page.nextBeforeRecordedAt;
-      this.#nextBeforeId = page.nextBeforeId;
+      [this.#nextBeforeRecordedAt, this.#nextBeforeId] = [
+        page.nextBeforeRecordedAt,
+        page.nextBeforeId,
+      ];
     } catch (error) {
       if (!this.#isClosed()) this.workspace.report('load', error);
     } finally {
@@ -290,17 +306,14 @@ export class JournalStore implements ActiveJournal, Shareable {
     this.tagFilter = next;
     void this.reloadEntries();
   }
-
   setMonthFilter(month: string): void {
     if (this.monthFilter === month) return;
     this.monthFilter = month;
     void this.reloadEntries();
   }
-
   clearFilters(): void {
     if (!this.tagFilter && !this.monthFilter) return;
-    this.tagFilter = undefined;
-    this.monthFilter = '';
+    [this.tagFilter, this.monthFilter] = [undefined, ''];
     void this.reloadEntries();
   }
 
@@ -383,12 +396,13 @@ export class JournalStore implements ActiveJournal, Shareable {
   }
 
   receiveEntryDetail(detail: JournalEntryDetail): void {
-    const prev = this.entries.find((e) => e.id === detail.id);
-    const summary = summaryFromJournalDetail(detail, prev);
-    const next = [...this.entries.filter((e) => e.id !== detail.id), summary].sort(
-      compareJournalSummary,
+    this.entries = applyJournalDetailToList(
+      this.entries,
+      detail,
+      this.tagFilter,
+      this.monthFilter,
+      this.workspace.regional.timeZone,
     );
-    this.entries = next;
     if (this.openEntry?.entryId === detail.id) this.openEntry.applyDetail(detail);
   }
 
@@ -447,43 +461,31 @@ export class JournalStore implements ActiveJournal, Shareable {
   }
 
   async #refreshTags(): Promise<void> {
+    const seq = ++this.#tagsSeq;
     try {
       const api = await this.api();
       const tags = await api.listTags(this.journalId);
-      if (!this.#closed) this.tags = tags;
+      if (!this.#closed && seq === this.#tagsSeq) this.tags = tags;
     } catch (error) {
-      if (!this.#closed) this.workspace.report('load', error);
+      if (!this.#closed && seq === this.#tagsSeq) this.workspace.report('load', error);
     }
   }
 
   #watch(): void {
     if (this.#unlisten) return;
+    const hooks = {
+      refreshPermissions: () => {
+        void this.#permGate.refresh();
+      },
+      markMissing: (evict = false) => {
+        this.#markMissing(evict);
+      },
+      refreshTags: () => {
+        void this.#refreshTags();
+      },
+    };
     this.#unlisten = this.workspace.backend.watchContainer(this.journalId, (change: Change) => {
-      if (this.#closed) return;
-      if (change.kind === 'container') {
-        this.journal = change.container;
-        this.workspace.receiveContainer(change.container);
-      } else if (change.kind === 'containerDeleted') {
-        this.missing = true;
-      } else if (change.kind === 'journalEntries') {
-        if (change.entryIds.length > 0) {
-          void this.reloadEntries();
-          const activeId = this.openEntry?.entryId;
-          if (activeId && change.entryIds.includes(activeId)) {
-            void this.openEntry?.refresh();
-          }
-        }
-      } else if (change.kind === 'blocksDeleted') {
-        const gone = change.blockIds;
-        this.entries = this.entries.filter((e) => !gone.includes(e.id));
-        if (this.openEntry && gone.includes(this.openEntry.entryId)) {
-          this.openEntry.markRemoved('others');
-        }
-      } else if (change.kind === 'members') {
-        this.members = change.members;
-      } else if (change.kind === 'resync') {
-        void this.load(this.openEntry?.entryId);
-      }
+      if (!this.#closed) applyJournalChange(this, hooks, change);
     });
   }
 

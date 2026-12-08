@@ -6,6 +6,7 @@
   import { untrack } from 'svelte';
 
   import BodyView from '$lib/editor/BodyView.svelte';
+  import type { ReferenceDrawing } from '$lib/editor/reference-chip.ts';
   import JournalTimeline from '$lib/features/journal/JournalTimeline.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { pane } from '$lib/layout/room.svelte.ts';
@@ -13,11 +14,11 @@
   import type { Backend } from '$lib/state/backend.ts';
   import {
     JOURNAL_PAGE_LIMIT,
+    monthBounds,
     type JournalEntryDetail,
     type JournalEntrySummary,
     type JournalTagCount,
   } from '$lib/state/journal-types.ts';
-  import { monthBounds } from '$lib/state/journal.svelte.ts';
 
   import type { Router } from './router.svelte.ts';
 
@@ -48,6 +49,25 @@
   let listSeq = 0;
   let detailSeq = 0;
 
+  const references: ReferenceDrawing = {
+    shown: (id) => {
+      const target =
+        entries.find((one) => one.id === id) ?? (detail?.id === id ? detail : undefined);
+      if (!target) return null;
+      return {
+        title: target.title,
+        icon: '',
+        kind: 'journal_entry',
+        href: router.href({ boardId: containerId, viewId: id, readToken }),
+      };
+    },
+    open: (id) => {
+      if (entries.some((one) => one.id === id) || detail?.id === id) {
+        router.go({ boardId: containerId, viewId: id, readToken });
+      }
+    },
+  };
+
   async function loadList(
     activeContainerId: string,
     activeToken: string | undefined,
@@ -59,6 +79,7 @@
       return;
     }
     const seq = ++listSeq;
+    loadingMore = false;
     status = 'loading';
     const bounds = monthBounds(activeMonth);
     try {
@@ -92,6 +113,7 @@
   async function loadMore(): Promise<void> {
     if (!backend.sharedJournal || !readToken || !hasMore || loadingMore) return;
     if (nextBeforeRecordedAt === undefined || !nextBeforeId) return;
+    const seq = listSeq;
     loadingMore = true;
     const bounds = monthBounds(monthFilter);
     try {
@@ -103,21 +125,25 @@
         ...(tagFilter ? { tag: tagFilter } : {}),
         ...(bounds ?? {}),
       });
+      if (seq !== listSeq) return;
       const seen = new Set(entries.map((e) => e.id));
       entries = [...entries, ...page.entries.filter((e) => !seen.has(e.id))];
       hasMore = page.hasMore;
       nextBeforeRecordedAt = page.nextBeforeRecordedAt;
       nextBeforeId = page.nextBeforeId;
     } catch {
-      status = 'failed';
+      if (seq === listSeq) status = 'failed';
     } finally {
-      loadingMore = false;
+      if (seq === listSeq) loadingMore = false;
     }
   }
 
   $effect(() => {
     const [cid, tok, tag, month] = [containerId, readToken, tagFilter, monthFilter];
     untrack(() => void loadList(cid, tok, tag, month));
+    return () => {
+      listSeq += 1;
+    };
   });
 
   $effect(() => {
@@ -142,6 +168,9 @@
           if (seq === detailSeq) detailStatus = 'failed';
         },
       );
+    return () => {
+      detailSeq += 1;
+    };
   });
   const narrow = $derived(!pane.columns);
 </script>
@@ -205,9 +234,9 @@
               hourCycle: 'h23',
             })}
           </time>
-          <h1 class="text-2xl font-semibold tracking-tight">
+          <h2 class="text-2xl font-semibold tracking-tight">
             {detail.title || m.journal_entry_untitled()}
-          </h1>
+          </h2>
           {#if detail.tags.length > 0}
             <div class="flex flex-wrap gap-1.5">
               {#each detail.tags as tag (tag)}
@@ -220,7 +249,7 @@
             </div>
           {/if}
         </header>
-        <BodyView doc={detail.body} />
+        <BodyView doc={detail.body} {references} />
       </article>
     {:else}
       <p class="text-muted-foreground">{m.journal_pick_entry()}</p>

@@ -112,7 +112,10 @@ export interface ActiveJournal {
   readonly kind: 'journal';
   readonly journalId: string;
   readonly journal: Container | undefined;
+  readonly openEntry: { readonly detail: unknown; readonly missing: boolean } | undefined;
+  readonly canManage: boolean;
   readonly canDelete: boolean;
   readonly joinable: boolean;
+  changeJournal(looks: { description?: string }): Promise<boolean>;
   close(): void;
 }

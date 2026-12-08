@@ -5,6 +5,7 @@
 <script lang="ts">
   import CheckSquareIcon from '@lucide/svelte/icons/check-square';
   import PlusIcon from '@lucide/svelte/icons/plus';
+  import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
   import XIcon from '@lucide/svelte/icons/x';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -208,7 +209,7 @@
                         {entry.previewText}
                       </span>
                     {/if}
-                    {#if entry.tags.length > 0 || entry.tasksTotal > 0}
+                    {#if entry.tags.length > 0 || entry.tasksTotal > 0 || entry.sealCount > 0}
                       <span class="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
                         {#each entry.tags.slice(0, 4) as tag (tag)}
                           <span class="rounded-sm bg-accent px-1.5 py-0.5 text-accent-foreground">
@@ -219,6 +220,17 @@
                           <span class="inline-flex items-center gap-0.5">
                             <CheckSquareIcon class="size-3" aria-hidden="true" />
                             {entry.tasksDone}/{entry.tasksTotal}
+                          </span>
+                        {/if}
+                        {#if entry.sealCount > 0}
+                          <span
+                            class="inline-flex items-center gap-0.5"
+                            data-testid="journal-timeline-seal-count"
+                            title={m.journal_entry_sealed_count({ count: entry.sealCount })}
+                            aria-label={m.journal_entry_sealed_count({ count: entry.sealCount })}
+                          >
+                            <ShieldCheckIcon class="size-3" aria-hidden="true" />
+                            {entry.sealCount}
                           </span>
                         {/if}
                       </span>

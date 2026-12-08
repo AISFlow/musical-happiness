@@ -172,6 +172,7 @@
   async function openVersions(store: JournalStore, entry: JournalEntryStore): Promise<void> {
     try {
       const api = await store.api();
+      if (journal !== store || journal.openEntry !== entry || entry.isClosed) return;
       versions = {
         journalId: store.journalId,
         entryId: entry.entryId,
@@ -179,14 +180,14 @@
         open: true,
       };
     } catch (error) {
-      workspace.report('load', error);
+      if (journal === store) workspace.report('load', error);
     }
   }
 
   async function keepEntryVersion(store: JournalStore, entry: JournalEntryStore) {
     try {
       const api = await store.api();
-      return await keepVersion(journalEntryVersions(entry, api));
+      return await store.writeJoined(() => keepVersion(journalEntryVersions(entry, api)));
     } catch (error) {
       workspace.report('save', error);
       return 'failed' as const;
@@ -230,6 +231,7 @@
   <div class="flex h-full min-h-0 flex-col" data-testid="journal-page">
     {#if store.joinable && !store.joinsOnWrite}
       <WikiJoin
+        kind="journal"
         joining={store.joining}
         role={store.journal?.minimumRole}
         onJoin={() => void store.join()}
@@ -343,6 +345,8 @@
         shareable={store}
         linkOf={(readToken: string) =>
           new URL(router.href({ boardId: store.journalId, readToken }), location.href).href}
+        membersOnly={!store.canManage}
+        readOnly={!store.canManage}
       />
     {/snippet}
   </LazyDialog>

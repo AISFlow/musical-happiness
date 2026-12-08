@@ -85,6 +85,7 @@
     if (unsavedTitle === undefined) return;
     const title = unsavedTitle.trim();
     unsavedTitle = undefined;
+    if (!canEdit || store.removed) return;
     if (title !== detail.title) onPatch({ title });
   }
 
@@ -119,7 +120,7 @@
   onDestroy(saveTitle);
 
   function onRecordedAtChange(event: Event & { currentTarget: HTMLInputElement }): void {
-    const ms = fromDateTimeLocal(event.currentTarget.value);
+    const ms = fromDateTimeLocal(event.currentTarget.value, timeZone);
     if (ms !== undefined && ms !== detail.recordedAt) {
       onPatch({ recordedAt: ms });
     }
@@ -170,7 +171,7 @@
             <input
               id="{uid}-recorded-at"
               type="datetime-local"
-              value={toDateTimeLocal(detail.recordedAt)}
+              value={toDateTimeLocal(detail.recordedAt, timeZone)}
               aria-label={m.journal_entry_recorded_at()}
               data-testid="journal-entry-recorded-at"
               class="h-7 rounded-md border border-input-border bg-background px-2 text-xs text-foreground roomy:min-h-touch"

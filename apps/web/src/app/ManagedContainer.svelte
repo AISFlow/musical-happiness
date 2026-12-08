@@ -89,7 +89,13 @@
 {:else}
   <div
     class="grid h-full place-items-center p-6 text-center"
-    data-testid={wiki ? 'wiki-managed' : course ? 'course-managed' : 'board-managed'}
+    data-testid={wiki
+      ? 'wiki-managed'
+      : journal
+        ? 'journal-managed'
+        : course
+          ? 'course-managed'
+          : 'board-managed'}
   >
     <div class="flex max-w-md flex-col items-center gap-3">
       <h2 class="text-lg font-medium">
@@ -98,9 +104,11 @@
       <p class="text-muted-foreground">
         {wiki
           ? m.app_wiki_managed_hint()
-          : course
-            ? m.app_course_managed_hint()
-            : m.app_board_managed_hint()}
+          : journal
+            ? m.app_journal_managed_hint()
+            : course
+              ? m.app_course_managed_hint()
+              : m.app_board_managed_hint()}
       </p>
       <div class="flex flex-wrap justify-center gap-2">
         <Button aria-disabled={joining} aria-busy={joining} onclick={() => void join()}>

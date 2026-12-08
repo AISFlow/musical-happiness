@@ -4,6 +4,7 @@
  * and reactive store (`state/journal.svelte.ts`).
  */
 import type { DocNode } from '../editor/schema.ts';
+import { calendarDate, startOfDay } from '../logic/dates.ts';
 import type { Container, ContainerVisibility } from '../logic/wire.ts';
 
 import type { ContainerRole } from './backend-model.ts';
@@ -43,6 +44,7 @@ export interface JournalEntrySummary {
   readonly hasBody: boolean;
   readonly tasksDone: number;
   readonly tasksTotal: number;
+  readonly sealCount: number;
   readonly createdBy: string;
   readonly modifiedBy: string;
   readonly createdAt: number;
@@ -151,16 +153,43 @@ export interface JournalsOfBackend {
   readonly sharedJournal?: () => Promise<SharedJournalApi>;
 }
 
-/** Inclusive `[from, to]` local epoch ms range for a `YYYY-MM` month filter. */
-export function monthBounds(month: string): { from: number; to: number } | undefined {
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Inclusive `[from, to]` epoch ms range for a `YYYY-MM` month filter in `timeZone`. */
+export function monthBounds(
+  month: string,
+  timeZone?: string,
+): { from: number; to: number } | undefined {
   const match = /^(\d{4})-(\d{2})$/.exec(month);
-  if (!match) return undefined;
+  if (!match || match[1] === '0000') return undefined;
   const year = Number(match[1]);
-  const monthIdx = Number(match[2]) - 1;
-  if (monthIdx < 0 || monthIdx > 11) return undefined;
-  const from = new Date(year, monthIdx, 1, 0, 0, 0, 0).getTime();
-  const to = new Date(year, monthIdx + 1, 0, 23, 59, 59, 999).getTime();
+  const monthNum = Number(match[2]);
+  if (monthNum < 1 || monthNum > 12) return undefined;
+  const tz = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const from = startOfDay(calendarDate(year, monthNum, 1), tz);
+  const to =
+    year === 9999 && monthNum === 12
+      ? startOfDay(calendarDate(9999, 12, 31), tz) + DAY_MS - 1
+      : startOfDay(
+          monthNum === 12 ? calendarDate(year + 1, 1, 1) : calendarDate(year, monthNum + 1, 1),
+          tz,
+        ) - 1;
   return { from, to };
+}
+
+/** Whether a journal entry satisfies the active tag and month filters in `timeZone`. */
+export function matchesJournalFilters(
+  entry: Pick<JournalEntryDetail, 'tags' | 'recordedAt'>,
+  tagFilter: string | undefined,
+  monthFilter: string,
+  timeZone?: string,
+): boolean {
+  if (tagFilter && !entry.tags.includes(tagFilter)) return false;
+  if (monthFilter) {
+    const bounds = monthBounds(monthFilter, timeZone);
+    if (bounds && (entry.recordedAt < bounds.from || entry.recordedAt > bounds.to)) return false;
+  }
+  return true;
 }
 
 /** Comparator sorting journal entry summaries reverse-chronologically by `(recordedAt DESC, id DESC)`. */
@@ -184,6 +213,7 @@ export function summaryFromJournalDetail(
     hasBody: detail.body !== null || (prev?.hasBody ?? false),
     tasksDone: prev?.tasksDone ?? 0,
     tasksTotal: prev?.tasksTotal ?? 0,
+    sealCount: prev?.sealCount ?? 0,
     createdBy: detail.createdBy,
     modifiedBy: detail.modifiedBy,
     createdAt: detail.createdAt,

@@ -21,7 +21,7 @@ export async function newJournal(
       title: draft.title,
       visibility: draft.visibility,
     });
-    workspace.receiveContainer(made);
+    if (workspace.info?.id === shown.id) workspace.receiveContainer(made);
     return made;
   } catch (error) {
     workspace.report('save', error);

@@ -164,7 +164,8 @@
       node.degree >= 4 ||
       node.kind === 'board' ||
       node.kind === 'wiki' ||
-      node.kind === 'course'
+      node.kind === 'course' ||
+      node.kind === 'journal'
     );
   }
 </script>
