@@ -237,6 +237,7 @@ fn root_map_entry_alone_keeps_cache_consistent_and_purges_on_repair() {
                 is_empty_paragraph: false,
                 has_empty_row_text: false,
                 board_views: 0,
+                transclusions: 0,
             },
             file_ids: vec!["bogus.png".to_owned()].into_boxed_slice(),
         },

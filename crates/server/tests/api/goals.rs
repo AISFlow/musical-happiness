@@ -7,8 +7,8 @@ use fvoci_model::goal::{
     GOAL_SORT_ORDER_MAX, GoalCheckinPage, GoalDetail, GoalList, GoalView, KeyResultView,
     PostedGoalCheckin,
 };
-use fvoci_model::{AccountToday, Block, BlockType, Container, ContainerVisibility, new_id};
-use fvoci_store::testing::time_sql;
+use fvoci_model::{AccountToday, Card, Container, ContainerVisibility, TimeEntryKind, new_id};
+use fvoci_store::NewStoredTimeEntry;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -29,41 +29,52 @@ async fn goal_of_user1(th: &TestServer, title: &str) -> GoalView {
         .created_json()
 }
 
-/// A private board of user1 with `done` cards done of `all`.
-async fn private_board(th: &TestServer, title: &str, done: usize, all: usize) -> Container {
+/// A private board of user1 with `done` cards done of `all` (via `doneWhen`).
+async fn private_board(
+    th: &TestServer,
+    title: &str,
+    done: usize,
+    all: usize,
+) -> (Container, Vec<String>) {
     let board: Container = th
         .client
-        .create_board(&Container {
-            workspace_id: TEST_WORKSPACE_ID.to_owned(),
-            visibility: ContainerVisibility::Private,
-            title: title.to_owned(),
-            ..Container::default()
-        })
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({
+                "workspaceId": TEST_WORKSPACE_ID,
+                "visibility": "private",
+                "title": title,
+                "cardProperties": [{
+                    "id": "status",
+                    "name": "Status",
+                    "type": "select",
+                    "options": [
+                        {"id": "todo", "label": "Todo"},
+                        {"id": "done", "label": "Done"},
+                    ],
+                }],
+                "doneWhen": {"propertyId": "status", "optionIds": ["done"]},
+            }),
+        )
         .await
         .created_json();
-    let user1 = th.client.me().await.id;
+    let mut card_ids = Vec::with_capacity(all);
     for index in 0..all {
-        let mut card = Block {
-            id: new_id(),
-            container_id: board.id.clone(),
-            block_type: BlockType::Card,
-            title: format!("card {index}"),
-            ..Block::default()
-        };
-        th.app
-            .store()
-            .insert_block(&mut card, &user1)
+        let status = if index < done { "done" } else { "todo" };
+        let card: Card = th
+            .client
+            .post(
+                &format!("{TEST_WS}/boards/{}/cards", board.id),
+                &json!({
+                    "title": format!("card {index}"),
+                    "properties": {"status": status},
+                }),
+            )
             .await
-            .expect("a card");
-        if index < done {
-            th.execute_as_owner(&format!(
-                "UPDATE blocks SET is_done = true WHERE id = '{}'",
-                card.id
-            ))
-            .await;
-        }
+            .created_json();
+        card_ids.push(card.id);
     }
-    board
+    (board, card_ids)
 }
 
 /// The problem of a response, without what differs between any two.
@@ -278,7 +289,7 @@ async fn goals_key_results_and_check_ins_round_trip() {
 #[tokio::test]
 async fn a_key_result_on_a_private_board_is_counted_only_for_who_reads_the_board() {
     let th = Setup::native().start().await.init_basic().await;
-    let board = private_board(&th, "Secret launch board", 1, 4).await;
+    let (board, card_ids) = private_board(&th, "Secret launch board", 1, 4).await;
     let goal = goal_of_user1(&th, "Launch").await;
     let krs = goals_path(&format!("/{}/key-results", goal.goal.id));
     let kr: KeyResultView = th
@@ -297,11 +308,15 @@ async fn a_key_result_on_a_private_board_is_counted_only_for_who_reads_the_board
     hidden.check_bad_request();
     assert_eq!(problem_of(&hidden), problem_of(&absent));
 
-    th.execute_as_owner(&format!(
-        "UPDATE blocks SET is_done = true WHERE container_id = '{}' AND type = 'card'",
-        board.id
-    ))
-    .await;
+    for card_id in &card_ids[1..] {
+        th.client
+            .patch(
+                &format!("{TEST_WS}/cards/{card_id}"),
+                &json!({"updatedProperties": {"status": "done"}}),
+            )
+            .await
+            .check_ok();
+    }
     let as_user1: GoalList = th.client.get(&goals_path("")).await.ok_json();
     assert_eq!(
         as_user1.goals[0].key_results[0].current_value, 4.0,
@@ -426,7 +441,6 @@ async fn workspace_wide_time_hours_rolls_up_readable_boards_and_courses_excludin
         .await
         .created_json();
 
-    let org_id = th.app.store().tenant().org_id().expect("org id");
     for (container, half_hours, offset_hours) in [
         (Some(readable_board.id.as_str()), 4_i64, 0_i64), // 2.0h on readable board
         (Some(course_id), 3_i64, 4_i64),                  // 1.5h on readable course
@@ -435,18 +449,25 @@ async fn workspace_wide_time_hours_rolls_up_readable_boards_and_courses_excludin
     ] {
         let start = FEB_1 + offset_hours * 2 * HALF_HOUR;
         let end = start + half_hours * HALF_HOUR;
-        let container_sql = container.map_or_else(|| "NULL".to_owned(), |id| format!("'{id}'"));
-        th.execute_as_owner(&format!(
-            "INSERT INTO time_entries (id, org_id, user_id, workspace_id, container_id, kind, \
-             started_at, ended_at, note, created_at, updated_at) VALUES ('{}', '{org_id}', \
-             '{user1}', '{TEST_WORKSPACE_ID}', {container_sql}, 'work', {}, {}, '', {}, {})",
-            new_id(),
-            time_sql(start),
-            time_sql(end),
-            time_sql(start),
-            time_sql(start),
-        ))
-        .await;
+        th.app
+            .store()
+            .create_time_entry(
+                &user1,
+                &NewStoredTimeEntry {
+                    workspace_id: Some(TEST_WORKSPACE_ID),
+                    container_id: container,
+                    block_id: None,
+                    target_kind: None,
+                    target_title: None,
+                    kind: TimeEntryKind::Work,
+                    note: "",
+                },
+                start,
+                end,
+                start,
+            )
+            .await
+            .expect("a time entry");
     }
 
     let goal: GoalView = th

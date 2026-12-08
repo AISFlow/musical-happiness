@@ -80,6 +80,7 @@ test('a table is made, written in and changed with the keyboard alone', async ({
     'Divider',
     'Table',
     'Board view',
+    'Embed a note',
     'File or image',
     'Academic table or citation',
     'Compare filings (DART · 10-K)',

@@ -130,16 +130,16 @@ impl BlockType {
     }
 
     /// Checks that a block of this type may have `body`: only a type that has a body
-    /// ([`BlockType::has_body`]) has one, a comment's has no file block, and only a
-    /// card's, a page's and a unit's shows a board view ([`Self::shows_board_views`]).
+    /// ([`BlockType::has_body`]) has one, a comment's has no file block nor transclusion
+    /// ([`Body::check_comment`]), and only a card's, a page's and a unit's shows a board
+    /// view ([`Self::shows_board_views`]).
     ///
     /// # Errors
     ///
-    /// Returns [`BlockError::BodyNotAllowed`] for a body of a type without one,
-    /// [`BlockError::FileBlockInComment`] for a comment's body with a file block,
-    /// [`BlockError::BoardViewNotAllowed`] for a board view in the body of a comment or
-    /// an entry, and [`BlockError::BodyTooLarge`] if the serialized body exceeds
-    /// [`crate::BODY_MAX_BYTES`].
+    /// Returns [`BlockError::BodyNotAllowed`] for a body of a type without one, those of
+    /// [`Body::check_comment`] for a comment's, [`BlockError::BoardViewNotAllowed`] for a
+    /// board view in the body of a comment or an entry, and [`BlockError::BodyTooLarge`]
+    /// if the serialized body exceeds [`crate::BODY_MAX_BYTES`].
     pub fn check_body(self, body: Option<&Body>) -> Result<(), BlockError> {
         let Some(body) = body else {
             return Ok(());
@@ -147,8 +147,8 @@ impl BlockType {
         if !self.has_body() {
             return Err(BlockError::BodyNotAllowed);
         }
-        if self == Self::Comment && body.has_file_blocks() {
-            return Err(BlockError::FileBlockInComment);
+        if self == Self::Comment {
+            body.check_comment()?;
         }
         if !self.shows_board_views() && body.has_board_views() {
             return Err(BlockError::BoardViewNotAllowed);

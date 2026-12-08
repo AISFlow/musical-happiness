@@ -35,7 +35,7 @@ use super::fake_anthropic::FakeAnthropic;
 use super::fake_geo::FakeGeo;
 use super::fake_search::{FakeSearch, document};
 use super::open;
-use super::routes::WORKSPACE_ROUTES;
+use super::routes::workspace_routes;
 
 type Parameters<'a> = &'a [(&'a str, &'a str)];
 
@@ -141,9 +141,8 @@ impl Case {
     }
 
     fn request(&self, operation: &str, parameters: Parameters<'_>) -> RequestBuilder {
-        let (method, mut path) = if let Some((method, suffix, _)) = WORKSPACE_ROUTES
-            .iter()
-            .find(|(_, _, name)| *name == operation)
+        let (method, mut path) = if let Some((method, suffix, _)) =
+            workspace_routes().find(|(_, _, name)| *name == operation)
         {
             (
                 (*method).to_owned(),

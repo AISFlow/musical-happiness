@@ -4,6 +4,8 @@
 mod extra;
 #[path = "routes/inventory.rs"]
 mod inventory;
+#[path = "routes/inventory_tail.rs"]
+mod inventory_tail;
 #[path = "routes/paths.rs"]
 mod paths;
 #[path = "routes/reach.rs"]
@@ -25,7 +27,12 @@ use super::common::{
 };
 use reach::{REACHED_BY_ITEM, REFUSED_IN_REACH, guest_fsrs_empty};
 
-pub(super) use inventory::WORKSPACE_ROUTES;
+pub(super) fn workspace_routes()
+-> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
+    inventory::WORKSPACE_ROUTES_HEAD
+        .iter()
+        .chain(inventory_tail::WORKSPACE_ROUTES_TAIL.iter())
+}
 
 #[test]
 fn the_workspace_route_inventory_covers_every_operation_in_the_contract() {
@@ -44,8 +51,7 @@ fn the_workspace_route_inventory_covers_every_operation_in_the_contract() {
         .collect();
     assert_eq!(
         operations,
-        WORKSPACE_ROUTES
-            .iter()
+        workspace_routes()
             .map(|(_, _, operation)| *operation)
             .collect(),
         "every workspace route is exercised, not only its read routes"
@@ -206,7 +212,7 @@ pub(super) async fn compare_workspace_routes(
     hidden_id: &str,
 ) -> Vec<String> {
     let mut violations = Vec::new();
-    for (method, suffix, operation) in WORKSPACE_ROUTES {
+    for (method, suffix, operation) in workspace_routes() {
         let suffix = fill_with_nothing(suffix);
         let body = |workspace: &str| route_body(operation, user_id, workspace);
         let send = async |workspace: &str| {
