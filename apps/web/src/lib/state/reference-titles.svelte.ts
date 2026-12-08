@@ -5,7 +5,7 @@
  * scoped by the entered workspace (`${workspaceId}/${id}`); a change heard
  * while a request is in flight always wins over the stale response.
  */
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 
 import { cardsNamed } from '../logic/card-numbers.ts';
 
@@ -55,27 +55,20 @@ interface ReadStamp {
 }
 
 const plainSet = <T>(values?: Iterable<T>): Set<T> => new Set(values);
+const plainMap = <K, V>(): Map<K, V> => new Map();
 
 export class ReferenceTitles {
   readonly #workspace: Workspace;
   places = $state.raw<ReferencePlaces>();
   readonly #known = new SvelteMap<string, LinkedBlock | null>();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- in-flight batch promises, not read in templates
-  readonly #pending = new Map<string, Promise<void>>();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- unsubscribe callbacks, not read in templates
-  readonly #watched = new Map<string, () => void>();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- per-workspace eviction epochs, not read in templates
-  readonly #workspaceEpochs = new Map<string, number>();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- workspaces with stamped requests, not read in templates
-  readonly #stampedWorkspaces = new Set<string>();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- last sidebar container sets, not read in templates
-  readonly #allowedContainers = new Map<string, Set<string>>();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- per-container eviction ticks, not read in templates
-  readonly #containerEvictedAt = new Map<string, number>();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- per-key change ticks, not read in templates
-  readonly #changedAt = new Map<string, number>();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- retry queue, not read in templates
-  readonly #unanswered = new Set<string>();
+  readonly #pending = plainMap<string, Promise<void>>();
+  readonly #watched = plainMap<string, () => void>();
+  readonly #workspaceEpochs = plainMap<string, number>();
+  readonly #stampedWorkspaces = plainSet<string>();
+  readonly #allowedContainers = plainMap<string, Set<string>>();
+  readonly #containerEvictedAt = plainMap<string, number>();
+  readonly #changedAt = plainMap<string, number>();
+  readonly #unanswered = new SvelteSet<string>();
   #syncedContainers: readonly unknown[] | undefined;
   #batch: Batch | undefined;
   #following = false;
@@ -161,6 +154,7 @@ export class ReferenceTitles {
     for (const [key, linked] of [...this.#known]) {
       if (linked?.containerId === containerId) {
         this.#changedAt.set(key, tick);
+        this.#unanswered.delete(key);
         this.#known.set(key, null);
       }
     }
@@ -237,10 +231,16 @@ export class ReferenceTitles {
     return linked;
   }
 
+  /** Whether the last resolution of `id` failed transiently and awaits retry. */
+  isUnanswered(id: string): boolean {
+    return this.#unanswered.has(`${this.#here()}/${id}`);
+  }
+
   /** Whether the reader may see what the identifier names, asked if it is not known. */
   async seen(id: string): Promise<boolean> {
     const key = `${this.#here()}/${id}`;
-    if (!this.#known.has(key)) await this.#ask([id]);
+    if (!this.#known.has(key) || this.#unanswered.has(key) || this.#pending.has(key))
+      await this.#ask([id]);
     return (this.#known.get(key) ?? null) !== null;
   }
 
@@ -315,9 +315,11 @@ export class ReferenceTitles {
     const key = `${workspaceId}/${id}`;
     if ((this.#changedAt.get(key) ?? 0) > stamp.asked) return;
     if (linked && (this.#containerEvictedAt.get(linked.containerId) ?? 0) > stamp.asked) {
+      this.#unanswered.delete(key);
       this.#known.set(key, null);
       return;
     }
+    this.#unanswered.delete(key);
     this.#known.set(key, linked);
   }
 
@@ -409,6 +411,7 @@ export class ReferenceTitles {
       const key = `${workspaceId}/${id}`;
       if (!this.#known.has(key)) this.#set(workspaceId, id, null, stamp);
       if (again) this.#unanswered.add(key);
+      else this.#unanswered.delete(key);
     }
     if (!again || this.#retry !== undefined) return;
     const wait = this.#retryWait;
@@ -416,11 +419,12 @@ export class ReferenceTitles {
     this.#retry = setTimeout(() => {
       this.#retry = undefined;
       const prefix = `${this.#here()}/`;
-      const ids = [...this.#unanswered]
-        .filter((key) => key.startsWith(prefix))
-        .map((key) => key.slice(prefix.length));
-      this.#unanswered.clear();
-      void this.#ask(ids);
+      const retryIds: string[] = [];
+      for (const key of [...this.#unanswered]) {
+        if (key.startsWith(prefix)) retryIds.push(key.slice(prefix.length));
+        else this.#unanswered.delete(key);
+      }
+      if (retryIds.length > 0) void this.#ask(retryIds);
     }, wait);
   }
 
@@ -460,10 +464,9 @@ export class ReferenceTitles {
       if (ids.length > 0) void this.#ask(ids);
     } else if (change.kind === 'blocksDeleted') {
       for (const id of change.blockIds) this.#unsee(`${wsId}/${id}`);
-      // A page or chapter goes with those below it, and only it is told of: the rest are asked.
-      const isNested = (l: LinkedBlock | null): boolean =>
-        (l?.kind === 'page' || l?.kind === 'unit') && l.containerId === change.containerId;
-      const nested = this.#knownHere(isNested);
+      const nested = this.#knownHere(
+        (l) => (l?.kind === 'page' || l?.kind === 'unit') && l.containerId === change.containerId,
+      );
       if (nested.length > 0) void this.#ask(nested);
     } else if (change.kind === 'containerDeleted') {
       for (const id of this.#knownHere((l) => l?.containerId === change.containerId)) {
@@ -472,12 +475,10 @@ export class ReferenceTitles {
     }
   }
 
-  /** Whether the entry is known or being asked: a change of it is newer than an answer on the way. */
-  #held(key: string): boolean {
-    return this.#known.has(key) || this.#pending.has(key);
-  }
+  #held = (key: string): boolean => this.#known.has(key) || this.#pending.has(key);
 
   #unsee(key: string): void {
+    this.#unanswered.delete(key);
     if (!this.#held(key) || this.#known.get(key) === null) return;
     this.#changedAt.set(key, this.#tick());
     this.#known.set(key, null);
@@ -485,13 +486,8 @@ export class ReferenceTitles {
 }
 
 const titles = new WeakMap<Workspace, ReferenceTitles>();
-
-/** Existing reference-title cache for `workspace`, without allocating one if unused. */
-export function peekReferenceTitles(workspace: Workspace): ReferenceTitles | undefined {
-  return titles.get(workspace);
-}
-
-/** What the references shown in a workspace name: one for all its screens. */
+export const peekReferenceTitles = (workspace: Workspace): ReferenceTitles | undefined =>
+  titles.get(workspace);
 export function referenceTitles(workspace: Workspace): ReferenceTitles {
   const held = titles.get(workspace) ?? new ReferenceTitles(workspace);
   titles.set(workspace, held);

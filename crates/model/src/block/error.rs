@@ -62,6 +62,10 @@ pub enum BlockError {
     /// A comment's body has a file block: files go in the body of a card or a page.
     #[error("a comment's body has no file block")]
     FileBlockInComment,
+    /// A comment's body has a transclusion: a card, a page or a unit is shown whole in
+    /// the body of one, and named in a comment by a reference.
+    #[error("a comment's body shows no card, page or unit whole")]
+    TransclusionInComment,
     /// The body of a comment or a diary entry has a board view: a board view goes in the
     /// body of a card, a page or a unit ([`BlockType::shows_board_views`]).
     #[error("only the body of a card, a page or a unit shows a board view")]

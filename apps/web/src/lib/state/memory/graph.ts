@@ -5,12 +5,14 @@
  * units, what their bodies name and what their card relations say; never a
  * diary, a template or what the reader does not read, and nothing of the
  * reader's own space. The most linked come first, then those changed last,
- * to the limit.
+ * to the limit. A local graph (`focusId`) is what is one link or two away
+ * from a card, page or unit.
  */
 import type { DocNode } from '../../editor/schema.ts';
 import { parseRelationValue, type Container } from '../../logic/wire.ts';
 import {
   GRAPH_DEFAULT_LIMIT,
+  GRAPH_LOCAL_MAX_NODES,
   GRAPH_NODE_KINDS,
   type GraphEdge,
   type GraphNode,
@@ -34,12 +36,12 @@ const BLOCK_KIND: Record<ContainerKind, GraphNodeKind> = {
   journal: 'journal_entry',
 };
 
-/** What a body names: its references and the views of boards it shows. */
+/** What a body names: its references and transclusions, and the views of boards it shows. */
 function linkedIn(node: DocNode | null | undefined): string[] {
   if (!node) return [];
   const attrs = node.attrs ?? {};
   const own =
-    node.type === 'reference' && typeof attrs.id === 'string'
+    (node.type === 'reference' || node.type === 'transclusion') && typeof attrs.id === 'string'
       ? [attrs.id]
       : node.type === 'boardView' && typeof attrs.viewId === 'string'
         ? [attrs.viewId]
@@ -97,13 +99,18 @@ export function memoryGraph(
   workspaceId: string,
   query: GraphQuery,
 ): WorkspaceGraph {
+  if (query.focusId !== undefined && query.containerId !== undefined) {
+    fail(400, 'a local graph is around a block, not a container');
+  }
+  if (query.depth !== undefined && query.focusId === undefined) {
+    fail(400, 'a depth is of a local graph');
+  }
   checkWorkspace(world, userId, workspaceId);
   if (ownSpaceOf(world, userId).id === workspaceId) fail(404, 'no such workspace');
   const kinds = new Set(query.kinds?.length ? query.kinds : GRAPH_NODE_KINDS);
   const read = readContainers(world, userId, workspaceId, kinds);
   const center = query.containerId;
   if (center !== undefined && !read.has(center)) fail(404, 'no such container');
-  const limit = query.limit ?? GRAPH_DEFAULT_LIMIT;
 
   const candidates = new Map<string, StoredBlock>();
   for (const block of world.blocks.values()) {
@@ -115,6 +122,32 @@ export function memoryGraph(
       candidates.set(block.id, block);
     }
   }
+  const links = linksAmong(world, read, candidates, kinds);
+  if (query.focusId !== undefined) {
+    const limit = Math.min(query.limit ?? GRAPH_LOCAL_MAX_NODES, GRAPH_LOCAL_MAX_NODES);
+    const walk = { world, read, candidates, links, kinds, limit };
+    return localGraph(walk, query.focusId, query.depth ?? 1);
+  }
+  const limit = query.limit ?? GRAPH_DEFAULT_LIMIT;
+  const around =
+    center === undefined
+      ? links
+      : links.filter(({ source, target }) =>
+          [
+            candidates.get(source)?.containerId,
+            candidates.get(target)?.containerId ?? target,
+          ].includes(center),
+        );
+  return chosenGraph(world, read, candidates, around, { kinds, center, limit });
+}
+
+/** Every link the bodies of the candidates (and their comments) make to a candidate or a board's view. */
+function linksAmong(
+  world: World,
+  read: Map<string, Container & { kind: ContainerKind }>,
+  candidates: Map<string, StoredBlock>,
+  kinds: ReadonlySet<GraphNodeKind>,
+): Link[] {
   const endOf = (id: string): string | undefined => {
     if (candidates.has(id)) return id;
     const view = world.blocks.get(id);
@@ -123,20 +156,115 @@ export function memoryGraph(
       : undefined;
   };
   const links: Link[] = [];
+  const seenLinks = new Set<string>();
   for (const block of world.blocks.values()) {
     const source = block.type === 'comment' ? block.parentId : block.id;
     if (!candidates.has(source)) continue;
     for (const named of linkedIn(block.body)) {
       const target = endOf(named);
       if (target === undefined || target === source) continue;
-      const sides = [
-        candidates.get(source)?.containerId,
-        candidates.get(target)?.containerId ?? target,
-      ];
-      if (center === undefined || sides.includes(center)) links.push({ source, target });
+      const key = `${source}\0${target}`;
+      if (!seenLinks.has(key)) {
+        seenLinks.add(key);
+        links.push({ source, target });
+      }
     }
   }
-  return chosenGraph(world, read, candidates, links, { kinds, center, limit });
+  return links;
+}
+
+interface Walk {
+  world: World;
+  read: Map<string, Container & { kind: ContainerKind }>;
+  candidates: Map<string, StoredBlock>;
+  links: readonly Link[];
+  kinds: ReadonlySet<GraphNodeKind>;
+  limit: number;
+}
+
+/**
+ * The local graph around `focusId`, a step at a time as the server walks it
+ * (crates/server/src/app/workspace_graph/local.rs): each step takes what is
+ * one link (or card relation) away from the blocks the last took, the most
+ * linked to them first, then those changed last, then the boards their views
+ * name; it goes on from the blocks alone.
+ */
+function localGraph(walk: Walk, focusId: string, depth: 1 | 2): WorkspaceGraph {
+  const { world, read, candidates, links, kinds, limit } = walk;
+  const focus = candidates.get(focusId);
+  if (!focus) fail(404, 'no such block');
+  const nodes = new Map<string, GraphNode>();
+  let truncated = false;
+  const fits = (): boolean => {
+    if (nodes.size < limit) return true;
+    truncated = true;
+    return false;
+  };
+  const takeBlock = (block: StoredBlock): void => {
+    const container = read.get(block.containerId);
+    if (container) {
+      nodes.set(block.id, nodeOf(block.id, BLOCK_KIND[container.kind], block.title, container));
+    }
+  };
+  takeBlock(focus);
+  let frontier = [focus.id];
+  for (let hop = 0; hop < depth && frontier.length > 0; hop += 1) {
+    const at = new Set(frontier);
+    const weight = new Map<string, number>();
+    const seenRelations = new Set<string>();
+    const related: Link[] = [];
+    for (const block of candidates.values()) {
+      if (block.type !== 'card') continue;
+      for (const link of relationsOf(world, block.id)) {
+        if (!at.has(block.id) && !at.has(link.card)) continue;
+        const key = `${block.id}\0${link.card}`;
+        if (seenRelations.has(key)) continue;
+        seenRelations.add(key);
+        related.push({ source: block.id, target: link.card });
+      }
+    }
+    for (const { source, target } of [...links, ...related]) {
+      const other = at.has(source) ? target : at.has(target) ? source : undefined;
+      if (other === undefined || source === target || nodes.has(other)) continue;
+      weight.set(other, (weight.get(other) ?? 0) + 1);
+    }
+    const count = (id: string): number => weight.get(id) ?? 0;
+    const found = [...weight.keys()]
+      .flatMap((id) => candidates.get(id) ?? [])
+      .sort(
+        (a, b) => count(b.id) - count(a.id) || b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : 1),
+      );
+    frontier = [];
+    for (const block of found) {
+      if (!fits()) break;
+      takeBlock(block);
+      frontier.push(block.id);
+    }
+    const containers = [...weight.keys()]
+      .filter((id) => {
+        const container = read.get(id);
+        return container !== undefined && kinds.has(container.kind);
+      })
+      .sort((a, b) => count(b) - count(a) || (a < b ? -1 : 1));
+    for (const id of containers) {
+      const container = read.get(id);
+      if (!container || !fits()) break;
+      nodes.set(id, nodeOf(id, container.kind, container.title, container));
+    }
+  }
+  return withEdges(world, nodes, links, truncated);
+}
+
+/** The card relations the card `id` holds, on a board with a relation property. */
+function relationsOf(world: World, id: string): ReturnType<typeof parseRelationValue> {
+  const card = world.blocks.get(id);
+  if (card?.type !== 'card') return [];
+  const board = world.containers.get(card.containerId);
+  const properties = (card.fields.properties ?? {}) as Record<string, unknown>;
+  return (board?.cardProperties ?? [])
+    .filter((template) => template.type === 'relation')
+    .flatMap((template) => parseRelationValue(properties[template.id]))
+    .filter((link) => link.card !== id);
 }
 
 interface Choice {
@@ -228,20 +356,14 @@ function withEdges(
   }
   for (const node of nodes.values()) {
     if (node.kind !== 'card') continue;
-    const card = world.blocks.get(node.id);
-    const board = world.containers.get(node.containerId);
-    const properties = (card?.fields.properties ?? {}) as Record<string, unknown>;
-    for (const template of board?.cardProperties ?? []) {
-      if (template.type !== 'relation') continue;
-      for (const link of parseRelationValue(properties[template.id])) {
-        if (link.card === node.id || !nodes.has(link.card)) continue;
-        edges.set(`${node.id} ${link.card} ${link.kind}`, {
-          sourceId: node.id,
-          targetId: link.card,
-          kind: 'card_relation',
-          relationKind: link.kind,
-        });
-      }
+    for (const link of relationsOf(world, node.id)) {
+      if (!nodes.has(link.card)) continue;
+      edges.set(`${node.id} ${link.card} ${link.kind}`, {
+        sourceId: node.id,
+        targetId: link.card,
+        kind: 'card_relation',
+        relationKind: link.kind,
+      });
     }
   }
   const degree = new Map<string, number>();

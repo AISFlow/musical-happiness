@@ -70,6 +70,20 @@ describe('the in-memory writer of Markdown', () => {
     );
     expect(markdownOf(null)).toBe('');
   });
+
+  it('writes representable transclusion headings and omits unrepresentable or edge-padded ones', () => {
+    const body = doc([
+      { type: 'transclusion', attrs: { id: 'p1', heading: 'Plan' } },
+      { type: 'transclusion', attrs: { id: 'p2', heading: 'bad ] heading' } },
+      { type: 'transclusion', attrs: { id: 'p3', heading: '   ' } },
+      { type: 'transclusion', attrs: { id: 'p4', heading: ' Plan ' } },
+      { type: 'transclusion', attrs: { id: 'p5', heading: 'a|b' } },
+      { type: 'transclusion', attrs: { id: 'p6', heading: 'line1\nline2' } },
+    ]);
+    expect(markdownOf(body)).toBe(
+      ['![[p1#Plan]]', '![[p2]]', '![[p3]]', '![[p4]]', '![[p5]]', '![[p6]]'].join('\n\n'),
+    );
+  });
 });
 
 describe('Markdown in the in-memory backend', () => {

@@ -19,7 +19,7 @@ export type BodiesPlace = BoardStore | { workspace: Workspace };
  * What the list after `[[` or `#` says of a card or a page: a card's number,
  * its icon and title, and where it is when that is elsewhere.
  */
-function offered(place: BodiesPlace, linked: LinkedBlock): string {
+export function offered(place: BodiesPlace, linked: LinkedBlock): string {
   const number = linked.number === undefined ? '' : `${cardNumberText(linked.number)} `;
   const name = `${number}${linked.icon === '' ? '' : `${linked.icon} `}${linked.title || m.editor_reference_untitled()}`;
   if (linked.kind === 'page') return `${name} · ${m.editor_reference_page()}`;
