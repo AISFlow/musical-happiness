@@ -8574,7 +8574,8 @@ export interface paths {
          *
          *     It is an import as `importArchive` is: a user runs one import at a time, and the
          *     server as many as its setting `max_concurrent_imports` (2 unless set). Over either it
-         *     is 429 with the reason `import_running` or `server_imports_busy`.
+         *     is 429 with the reason `import_running` or `server_imports_busy`, before the workbook
+         *     is read.
          */
         post: operations["importTripXlsx"];
         delete?: never;
@@ -8861,8 +8862,12 @@ export interface paths {
          *     notes, each over the trip's note of the same section and day, the rest added, and
          *     the trip's notes the workbook has none for moved to the trash. What the notes'
          *     editors typed is written first and kept as a version, and they are sent the new
-         *     bodies. The trip keeps its title and its privacy settings. Requires editor access;
-         *     an import as `importTripXlsx` is.
+         *     bodies. The trip keeps its title, its privacy settings and the settings the workbook
+         *     leaves out. A workbook with two sheets of notes or of money is 422, and so is one
+         *     whose note's lines cannot be its body, or that changes the home currency of a trip
+         *     with a budget without saying the budget. Requires editor access, checked again where
+         *     the workbook is written (404 for an editor demoted or removed meanwhile); an import
+         *     as `importTripXlsx` is.
          */
         put: operations["replaceTripFromXlsx"];
         post?: never;
@@ -17924,7 +17929,10 @@ export interface components {
             exchangeRates?: {
                 [key: string]: number;
             } | null;
-            /** @description Home settlement currency code (e.g. `"KRW"`). */
+            /**
+             * @description Home settlement currency code (e.g. `"KRW"`). A change of it on a trip with a
+             *     budget says `budgetHomeMinor` too, in the new currency or `null` (400 otherwise).
+             */
             homeCurrency?: string | null;
             /** @description Whether public share links hide expenses and settlement. */
             shareHideExpenses?: boolean | null;

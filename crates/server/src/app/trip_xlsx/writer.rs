@@ -8,7 +8,97 @@ use std::io::{Cursor, Write as _};
 
 use zip::write::{SimpleFileOptions, ZipWriter};
 
+use fvoci_model::{Block, TripNote, TripSeedLanguage, TripSettings, seed_trip_notes};
+
+use super::{money_rows, note_rows};
 use crate::error::AppError;
+
+/// The sheet of help, which the importer does not read.
+pub(super) const GUIDE_SHEET: &str = "00_안내";
+
+/// What the sheet of help says, a row a line.
+const GUIDE_LINES: [&str; 12] = [
+    "fvoci 여행 양식 · fvoci trip workbook",
+    "",
+    "1_일정_노트: 첫 칸(구분/날짜)에 개요, 날짜(2026-07-10), Day, 후보를 쓴 줄이 노트를 시작합니다. 그 줄의 '장소 또는 내용'이 노트 제목입니다.",
+    "  그 아래 첫 칸이 빈 줄 하나가 노트의 한 줄입니다: 시각(09:00), 장소 또는 내용, 지도 링크나 좌표(35.6586, 139.7454), 체크(Y/N이면 체크리스트), 메모.",
+    "2_경비_정산: 위의 설정(여행 이름, 시작일, 종료일, 기준 통화, 여행 통화, 환율 JPY=9.1, 예산), '동행자' 아래 동행자, '날짜 | 내역 | …' 아래 경비.",
+    "  금액은 그 통화의 단위로(1234.50), 결제자와 분담 상세는 동행자 이름으로 씁니다: 균등은 'A; B', 금액 지정은 'A=10.00; B=5.00'.",
+    "",
+    "1_일정_노트: a row whose first cell is 개요/overview, a date, Day or 후보/Plan B starts a note; its third cell is the note's title.",
+    "  Each row below it with an empty first cell is a line of the note: time, place or text, map link or coordinates, check (Y/N makes a checklist), memo.",
+    "2_경비_정산: the settings first, travelers under '동행자', expenses under the '날짜 | 내역 | …' header; amounts in the currency's units.",
+    "",
+    "가져오기는 이 안내 시트를 읽지 않습니다 · Importing never reads this sheet.",
+];
+
+/// The template: the sheet of help, an overview, one day and the Plan B, and the money
+/// sheet's settings, travelers and expenses headers.
+///
+/// # Errors
+///
+/// Returns an internal error if the archive cannot be written.
+pub fn trip_template_xlsx() -> Result<Vec<u8>, AppError> {
+    let seeds = seed_trip_notes(None, None, TripSeedLanguage::Korean);
+    let notes: Vec<TripNote> = seeds
+        .into_iter()
+        .map(|seed| {
+            TripNote::from(Block {
+                title: seed.title,
+                fields: fvoci_model::note_field_map(seed.section_kind, seed.day_date.as_deref()),
+                body: seed.body,
+                ..Block::default()
+            })
+        })
+        .collect();
+    let mut note_sheet = note_rows::export_rows(&notes);
+    let day = note_sheet
+        .iter()
+        .position(|row| row.first() == Some(&Cell::text("Day")))
+        .map_or(note_sheet.len(), |at| at + 1);
+    note_sheet.insert(
+        day,
+        vec![
+            Cell::Empty,
+            Cell::text("09:00"),
+            Cell::text("도쿄 타워"),
+            Cell::text("35.6586, 139.7454"),
+            Cell::Empty,
+            Cell::text("입장권 예매"),
+        ],
+    );
+    let settings = TripSettings::default();
+    let money = money_rows::export_rows("", &settings, &[], &[]);
+    workbook_of(note_sheet, money)
+}
+
+/// A workbook of the sheet of help and the two sheets of `notes` and `money` rows.
+pub(super) fn workbook_of(
+    notes: Vec<Vec<Cell>>,
+    money: Vec<Vec<Cell>>,
+) -> Result<Vec<u8>, AppError> {
+    let guide = GUIDE_LINES
+        .iter()
+        .map(|line| vec![Cell::text(*line)])
+        .collect();
+    write_workbook(&[
+        Sheet {
+            name: GUIDE_SHEET.to_owned(),
+            widths: vec![120],
+            rows: guide,
+        },
+        Sheet {
+            name: note_rows::SHEET_NAME.to_owned(),
+            widths: vec![14, 8, 36, 32, 10, 30],
+            rows: notes,
+        },
+        Sheet {
+            name: money_rows::SHEET_NAME.to_owned(),
+            widths: vec![16, 24, 10, 12, 14, 8, 12, 28, 30],
+            rows: money,
+        },
+    ])
+}
 
 /// One cell of a sheet.
 #[derive(Debug, Clone, PartialEq)]

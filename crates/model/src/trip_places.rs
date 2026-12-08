@@ -125,11 +125,12 @@ pub fn extract_note_places(document: &Value) -> Vec<NotePlace> {
         let Some(segments) = line else {
             continue;
         };
+        let left = TRIP_MAX_PLACES_PER_NOTE - places.len();
+        if left == 0 {
+            break;
+        }
         let line_index = u32::try_from(index).unwrap_or(u32::MAX);
-        for found in scan::places_of_line(segments) {
-            if places.len() == TRIP_MAX_PLACES_PER_NOTE {
-                return places;
-            }
+        for found in scan::places_of_line(segments, left) {
             let ordinal = u32::try_from(places.len() + 1).unwrap_or(u32::MAX);
             places.push(NotePlace {
                 ordinal,

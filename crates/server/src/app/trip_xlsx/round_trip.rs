@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::ooxml::ParsedSheet;
 use super::tests::parse;
-use super::writer::Cell;
+use super::writer::{Cell, GUIDE_SHEET, Sheet, write_workbook};
 use super::*;
 
 fn note(section: TripSectionKind, day: Option<&str>, title: &str, content: Value) -> TripNote {

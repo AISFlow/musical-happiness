@@ -79,13 +79,27 @@ impl App {
             .clone();
         self.write_container_bodies(container_id).await?;
         let read = self.store().read_trip(container_id).await?;
-        let plan = extract_trip_note_places(&read.notes);
-        Ok(ExportSource {
-            title,
-            notes: read.notes,
-            plan,
-        })
+        let (notes, plan) = places_off_thread(read.notes).await?;
+        Ok(ExportSource { title, notes, plan })
     }
+}
+
+/// The places of `notes` and their days ([`extract_trip_note_places`]), read on a
+/// blocking thread: the notes' bodies are text their writers chose, up to 8 MiB each,
+/// and are not read on a thread that serves requests. Gives the notes back with them.
+///
+/// # Errors
+///
+/// Returns an internal error if the thread that reads them panicked.
+pub(crate) async fn places_off_thread(
+    notes: Vec<TripNote>,
+) -> Result<(Vec<TripNote>, TripPlan), AppError> {
+    tokio::task::spawn_blocking(move || {
+        let plan = extract_trip_note_places(&notes);
+        (notes, plan)
+    })
+    .await
+    .map_err(|error| AppError::internal(format_args!("reading a trip's places panicked: {error}")))
 }
 
 /// The name a place is shown by: its label, or its number in its note.

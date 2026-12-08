@@ -428,7 +428,8 @@ impl App {
         if !read.settings.allow_external_geo {
             return Err(external_geo_disabled());
         }
-        let markers: Vec<GeoPoint> = fvoci_model::extract_trip_note_places(&read.notes)
+        let (_, plan) = super::trip_exports::places_off_thread(read.notes).await?;
+        let markers: Vec<GeoPoint> = plan
             .places
             .into_iter()
             .filter(|place| day_date.is_none_or(|day| place.day_date.as_deref() == Some(day)))

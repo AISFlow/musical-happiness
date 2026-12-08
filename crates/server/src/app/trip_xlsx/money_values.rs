@@ -67,27 +67,63 @@ pub(super) fn traveler_export_labels(travelers: &[TripTraveler]) -> HashMap<&str
     labels
 }
 
-/// Splits an `EqualSelected` detail cell into traveler tokens: prefers `;`/`\n`
-/// separators so names containing commas (`"Kim, Min"`) stay intact, falling back to `,`
-/// only when `;`/`\n` are absent and the whole text does not match a known traveler.
-pub(super) fn split_equal_tokens(raw: &str, known: impl Fn(&str) -> bool) -> Vec<&str> {
-    if !raw.contains([';', '\n']) {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return Vec::new();
+/// A traveler's name as a split detail cell writes it: `\` and `;` escaped (`\\`,
+/// `\;`), so that a name with a `;` in it is read back as one name.
+pub(super) fn detail_name(name: &str) -> String {
+    let mut written = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if matches!(ch, '\\' | ';') {
+            written.push('\\');
         }
-        if known(trimmed) || !trimmed.contains(',') {
-            return vec![trimmed];
-        }
-        return raw
-            .split(',')
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .collect();
+        written.push(ch);
     }
-    raw.split([';', '\n'])
+    written
+}
+
+/// The parts of a split detail cell, trimmed, the empty left out: it is split at each
+/// `;` and line break that is not escaped, and `\;` is a `;` of a name and `\\` a
+/// `\`; any other `\` is itself.
+fn detail_parts(raw: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => match chars.next_if(|next| matches!(next, '\\' | ';')) {
+                Some(escaped) => part.push(escaped),
+                None => part.push('\\'),
+            },
+            ';' | '\n' => parts.push(std::mem::take(&mut part)),
+            _ => part.push(ch),
+        }
+    }
+    parts.push(part);
+    parts
+        .into_iter()
+        .map(|part| part.trim().to_owned())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// Splits an `EqualSelected` detail cell into traveler names ([`detail_parts`]): at
+/// `;` and line breaks, so that names with commas (`"Kim, Min"`) stay whole, and at `,`
+/// only where there are none and the whole cell is no traveler's name.
+pub(super) fn split_equal_tokens(raw: &str, known: impl Fn(&str) -> bool) -> Vec<String> {
+    let parts = detail_parts(raw);
+    if raw.contains([';', '\n']) {
+        return parts;
+    }
+    let Some(whole) = parts.into_iter().next() else {
+        return Vec::new();
+    };
+    if known(&whole) || !whole.contains(',') {
+        return vec![whole];
+    }
+    whole
+        .split(',')
         .map(str::trim)
         .filter(|part| !part.is_empty())
+        .map(str::to_owned)
         .collect()
 }
 
@@ -124,7 +160,8 @@ fn pick_traveler<'a>(
 }
 
 /// The splits a cell names: `Alice; Bob` between the named, or `Alice=12.50; Bob=7.50`
-/// in amounts; an error names a traveler the sheet has not.
+/// in amounts, a name's `;` and `\` escaped ([`detail_name`]); an error names a
+/// traveler the sheet has not.
 pub(super) fn splits_of(
     raw: &str,
     mode: TripExpenseSplitMode,
@@ -134,22 +171,19 @@ pub(super) fn splits_of(
     if mode == TripExpenseSplitMode::AllActiveOnDate || raw.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let parts: Vec<&str> = if mode == TripExpenseSplitMode::ExactAmounts {
-        raw.split([';', '\n'])
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .collect()
+    let parts = if mode == TripExpenseSplitMode::ExactAmounts {
+        detail_parts(raw)
     } else {
         split_equal_tokens(raw, |name| traveler_named(travelers, name).is_some())
     };
     let mut splits = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
-    for part in parts {
+    for part in &parts {
         let (name, amount) = match mode {
             TripExpenseSplitMode::ExactAmounts => {
                 part.rsplit_once(['=', ':']).unwrap_or((part, ""))
             }
-            _ => (part, ""),
+            _ => (part.as_str(), ""),
         };
         let traveler = pick_traveler(travelers, name, &seen)
             .ok_or_else(|| format!("no traveler {:?}", name.trim()))?;

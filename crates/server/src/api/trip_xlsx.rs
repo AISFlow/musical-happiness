@@ -114,7 +114,8 @@ async fn handle_export_trip_xlsx(
 ///
 /// It is an import as `importArchive` is: a user runs one import at a time, and the
 /// server as many as its setting `max_concurrent_imports` (2 unless set). Over either it
-/// is 429 with the reason `import_running` or `server_imports_busy`.
+/// is 429 with the reason `import_running` or `server_imports_busy`, before the workbook
+/// is read.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/trips/import-xlsx",
@@ -129,7 +130,14 @@ async fn handle_import_trip_xlsx(
     headers: HeaderMap,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> ApiResult {
-    ws.require_container_maker("access denied to import trip")?;
+    // Who may not import, or not now, is told so before the workbook is read.
+    let slot = match ws
+        .require_container_maker("access denied to import trip")
+        .and_then(|()| ws.app.start_import(&ws.caller.user_id))
+    {
+        Ok(slot) => slot,
+        Err(err) => return Err(refuse_unread(&headers, multipart, err).await),
+    };
     let (filename, bytes, title) = read_upload(&headers, multipart).await?;
     let fallback_title = title
         .filter(|t| !t.trim().is_empty())
@@ -142,6 +150,7 @@ async fn handle_import_trip_xlsx(
             bytes,
             fallback_title,
             accept_language(&headers),
+            slot,
         )
         .await?;
     Ok(created(&result))
@@ -155,8 +164,12 @@ async fn handle_import_trip_xlsx(
 /// notes, each over the trip's note of the same section and day, the rest added, and
 /// the trip's notes the workbook has none for moved to the trash. What the notes'
 /// editors typed is written first and kept as a version, and they are sent the new
-/// bodies. The trip keeps its title and its privacy settings. Requires editor access;
-/// an import as `importTripXlsx` is.
+/// bodies. The trip keeps its title, its privacy settings and the settings the workbook
+/// leaves out. A workbook with two sheets of notes or of money is 422, and so is one
+/// whose note's lines cannot be its body, or that changes the home currency of a trip
+/// with a budget without saying the budget. Requires editor access, checked again where
+/// the workbook is written (404 for an editor demoted or removed meanwhile); an import
+/// as `importTripXlsx` is.
 #[utoipa::path(
     put,
     path = "/w/{workspaceId}/trips/{tripId}/import-xlsx",
@@ -172,20 +185,34 @@ async fn handle_replace_trip_from_xlsx(
     headers: HeaderMap,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> ApiResult {
-    if let Err(err) = ws.app.editing_trip(&trip_id, &ws.caller.user_id).await {
-        if let Ok(mut multipart) = multipart
-            && !limits::waits_to_send(&headers)
-        {
-            limits::discard(&mut multipart, 0).await;
-        }
-        return Err(err);
-    }
+    // Who may not write over the trip, or not now, is told so before the workbook is read.
+    let user_id = &ws.caller.user_id;
+    let ready = match ws.app.trip_to_write_over(&trip_id, user_id).await {
+        Ok(on) => ws.app.start_import(user_id).map(|slot| (on, slot)),
+        Err(err) => Err(err),
+    };
+    let (on, slot) = match ready {
+        Ok(ready) => ready,
+        Err(err) => return Err(refuse_unread(&headers, multipart, err).await),
+    };
     let (_, bytes, _) = read_upload(&headers, multipart).await?;
-    let result = ws
-        .app
-        .replace_trip_from_xlsx(&trip_id, &ws.caller.user_id, bytes)
-        .await?;
+    let result = ws.app.replace_trip_from_xlsx(&on, bytes, slot).await?;
     Ok(json_response(&result))
+}
+
+/// `refused`, sent after the form of the request is read to be thrown away, unless the
+/// client waits to be told it may send it (`Expect: 100-continue`): none of it is kept.
+async fn refuse_unread(
+    headers: &HeaderMap,
+    multipart: Result<Multipart, MultipartRejection>,
+    refused: AppError,
+) -> AppError {
+    if let Ok(mut multipart) = multipart
+        && !limits::waits_to_send(headers)
+    {
+        limits::discard(&mut multipart, 0).await;
+    }
+    refused
 }
 
 /// The workbook a form carries, its name and the title it gives, refused past

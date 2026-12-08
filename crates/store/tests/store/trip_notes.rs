@@ -1,13 +1,16 @@
 //! Store tests for trips: the notes a trip starts with and where a new note goes, what
-//! else a trip refuses to hold, the one statement that reads a trip and its plan, and a
-//! workbook written over a trip.
+//! else a trip refuses to hold, the snapshot that reads a trip and its plan, a change of
+//! the home currency and the budget, and a workbook written over a trip.
+
+use std::collections::BTreeMap;
 
 use fvoci_model::{
-    Block, BlockError, BlockType, Body, Container, ContainerKind, ContainerVisibility, JsonMap,
-    NewTripExpense, NewTripNote, NewTripTraveler, TripNote, TripNoteSeed, TripSectionKind,
-    TripSeedLanguage, TripSettings, TripTraveler, new_id, note_field_map, seed_trip_notes,
+    Block, BlockError, BlockType, Body, Container, ContainerKind, ContainerMember, ContainerRole,
+    ContainerVisibility, JsonMap, NewTripExpense, NewTripNote, NewTripTraveler, TripNote,
+    TripNoteSeed, TripSectionKind, TripSeedLanguage, TripSettings, TripSettingsUpdate,
+    TripTraveler, WorkspaceRole, new_id, note_field_map, seed_trip_notes,
 };
-use fvoci_store::{ExternalGeoDefault, Store, StoreError, TripImportBundle};
+use fvoci_store::{ExternalGeoDefault, Standing, Store, StoreError, TripImportBundle};
 use serde_json::json;
 
 use crate::boards::new_board;
@@ -232,10 +235,11 @@ async fn a_workbook_written_over_a_trip_keeps_each_matching_note_in_the_workbook
     };
     let bundle = TripImportBundle {
         title: "Ignored".to_owned(),
-        settings: TripSettings {
-            start_date: Some("2026-07-10".to_owned()),
-            end_date: Some("2026-07-12".to_owned()),
-            ..TripSettings::default()
+        settings: TripSettings::default(),
+        settings_update: TripSettingsUpdate {
+            start_date: Some(Some("2026-07-10".to_owned())),
+            end_date: Some(Some("2026-07-12".to_owned())),
+            ..TripSettingsUpdate::default()
         },
         travelers: vec![TripTraveler {
             id: "alice".to_owned(),
@@ -251,15 +255,25 @@ async fn a_workbook_written_over_a_trip_keeps_each_matching_note_in_the_workbook
         expenses: Vec::new(),
     };
     let held: Vec<String> = before.iter().map(|note| note.id.clone()).collect();
+    let admin = test
+        .get_member_for_container(&trip.id, &user_id)
+        .await
+        .expect("the trip's admin");
+    let asked = Standing {
+        user_id: &user_id,
+        workspace_role: Some(WorkspaceRole::Member),
+        member: Some(&admin),
+        team_role: None,
+    };
     let refused = test
-        .replace_trip_from_bundle(&trip.id, &bundle, &held[1..], &user_id)
+        .replace_trip_from_bundle(&trip.id, &bundle, &held[1..], asked)
         .await;
     assert!(
         matches!(&refused, Err(StoreError::Stale { id, .. }) if id == overview),
         "a note the caller does not hold the room of is not written over: {refused:?}"
     );
     let (written, trashed) = test
-        .replace_trip_from_bundle(&trip.id, &bundle, &held, &user_id)
+        .replace_trip_from_bundle(&trip.id, &bundle, &held, asked)
         .await
         .expect("workbook written over the trip");
     assert_eq!(written.len(), 4);
@@ -290,5 +304,269 @@ async fn a_workbook_written_over_a_trip_keeps_each_matching_note_in_the_workbook
         "the trip keeps its own map setting"
     );
     assert!(read.settings.allow_external_geo);
+    test.teardown().await;
+}
+
+/// A trip of the starter notes of three days, each body `bytes` long, and its notes.
+async fn a_trip_of_long_notes(
+    test: &Store,
+    workspace_id: &str,
+    user_id: &str,
+    bytes: usize,
+) -> (Container, Vec<TripNote>) {
+    let trip = a_trip(test, workspace_id, user_id).await;
+    let (start, end) = (Some("2026-07-10"), Some("2026-07-12"));
+    let seeds: Vec<TripNoteSeed> = seed_trip_notes(start, end, TripSeedLanguage::English)
+        .into_iter()
+        .enumerate()
+        .map(|(at, seed)| TripNoteSeed {
+            body: Some(said(&format!("{at}{}", "x".repeat(bytes)))),
+            ..seed
+        })
+        .collect();
+    let geo = ExternalGeoDefault::Blocked;
+    test.init_trip(&trip.id, geo, (start, end), &seeds, user_id)
+        .await
+        .expect("trip begun");
+    let notes = test.read_trip(&trip.id).await.expect("trip read").notes;
+    (trip, notes)
+}
+
+/// The text of a note's body as [`said`] writes it.
+fn text_of(note: &TripNote) -> String {
+    let body = serde_json::to_value(&note.body).expect("a body");
+    body["content"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn a_trip_is_read_in_one_snapshot_with_each_note_a_row_of_its_own() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "traveler").await;
+    let workspace_id = common::workspace_of(&test, &[&user_id]).await;
+    // Notes are no longer one aggregate: their bodies are read as they are, whole.
+    let long = 512 * 1024;
+    let (trip, notes) = a_trip_of_long_notes(&test, &workspace_id, &user_id, long).await;
+    assert_eq!(
+        sections(&notes),
+        [
+            (TripSectionKind::Overview, None),
+            (DAY, Some("2026-07-10")),
+            (DAY, Some("2026-07-11")),
+            (DAY, Some("2026-07-12")),
+            (TripSectionKind::PlanB, None),
+        ],
+        "the notes in their order"
+    );
+    for (at, note) in notes.iter().enumerate() {
+        assert_eq!(text_of(note), format!("{at}{}", "x".repeat(long)), "{at}");
+    }
+    let again = test.read_trip(&trip.id).await.expect("trip read again");
+    assert_eq!(ids(&again.notes), ids(&notes), "the same order every read");
+    let plan = test
+        .plan_of_the_trip_read(&trip.id)
+        .await
+        .expect("explained")
+        .join("\n");
+    assert!(!plan.contains("Seq Scan"), "no table read whole:\n{plan}");
+    assert_eq!(
+        plan.matches("Planning Time").count(),
+        2,
+        "two statements:\n{plan}"
+    );
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn a_new_home_currency_says_the_budget_in_it_or_none() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "traveler").await;
+    let workspace_id = common::workspace_of(&test, &[&user_id]).await;
+    let trip = a_trip(&test, &workspace_id, &user_id).await;
+    let put = async |update: TripSettingsUpdate| test.put_trip_settings(&trip.id, &update).await;
+    let home = |code: &str| Some(code.to_owned());
+    let set = put(TripSettingsUpdate {
+        home_currency: home("KRW"),
+        budget_home_minor: Some(Some(100_000)),
+        ..TripSettingsUpdate::default()
+    })
+    .await
+    .expect("a budget in won");
+    assert_eq!(set.budget_home_minor, Some(100_000));
+
+    let refused = put(TripSettingsUpdate {
+        home_currency: home("usd"),
+        ..TripSettingsUpdate::default()
+    })
+    .await;
+    let Err(StoreError::Refused(refused)) = refused else {
+        panic!("100000 won are not 1000.00 dollars: {refused:?}");
+    };
+    let pointers: Vec<&str> = refused.iter().map(|r| r.pointer.as_str()).collect();
+    assert_eq!(pointers, ["/budgetHomeMinor"]);
+    let kept = test.get_trip_settings(&trip.id).await.expect("settings");
+    assert_eq!(
+        (kept.home_currency.as_str(), kept.budget_home_minor),
+        ("KRW", Some(100_000)),
+        "nothing written"
+    );
+
+    let same = put(TripSettingsUpdate {
+        home_currency: home(" krw "),
+        default_trip_currency: home("JPY"),
+        ..TripSettingsUpdate::default()
+    })
+    .await
+    .expect("the same home currency keeps the budget");
+    assert_eq!(same.budget_home_minor, Some(100_000));
+    let dollars = put(TripSettingsUpdate {
+        home_currency: home("USD"),
+        budget_home_minor: Some(Some(75_000)),
+        ..TripSettingsUpdate::default()
+    })
+    .await
+    .expect("a budget in dollars");
+    assert_eq!(
+        (dollars.home_currency.as_str(), dollars.budget_home_minor),
+        ("USD", Some(75_000))
+    );
+    let cleared = put(TripSettingsUpdate {
+        home_currency: home("EUR"),
+        budget_home_minor: Some(None),
+        ..TripSettingsUpdate::default()
+    })
+    .await
+    .expect("no budget");
+    assert_eq!(cleared.budget_home_minor, None);
+    let free = put(TripSettingsUpdate {
+        home_currency: home("GBP"),
+        ..TripSettingsUpdate::default()
+    })
+    .await
+    .expect("a trip without a budget changes its home currency alone");
+    assert_eq!(free.home_currency, "GBP");
+    test.teardown().await;
+}
+
+/// A workbook of an overview and the day `2026-07-10`, saying `settings_update` of the
+/// trip's settings.
+fn a_workbook_of_two_notes(settings_update: TripSettingsUpdate) -> TripImportBundle {
+    let seed = |section, day: Option<&str>| TripNoteSeed {
+        title: "from the workbook".to_owned(),
+        section_kind: section,
+        day_date: day.map(str::to_owned),
+        body: Some(said("from the workbook")),
+    };
+    TripImportBundle {
+        title: "Ignored".to_owned(),
+        settings: TripSettings::default(),
+        settings_update,
+        travelers: Vec::new(),
+        notes: vec![
+            seed(TripSectionKind::Overview, None),
+            seed(DAY, Some("2026-07-10")),
+        ],
+        expenses: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn a_workbook_is_written_only_by_its_writer_as_checked_over_the_settings_under_the_lock() {
+    let test = common::setup().await;
+    let owner = common::user(&test, "owner").await;
+    let editor = common::user(&test, "editor").await;
+    let workspace_id = common::workspace_of(&test, &[&owner, &editor]).await;
+    let (trip, before) = a_trip_of_long_notes(&test, &workspace_id, &owner, 8).await;
+    let as_editor = ContainerMember::new(&trip.id, &editor, ContainerRole::Editor);
+    test.save_member(&as_editor).await.expect("an editor");
+    // What the check of the request found, before the workbook was read.
+    let asked = Standing {
+        user_id: &editor,
+        workspace_role: Some(WorkspaceRole::Member),
+        member: Some(&as_editor),
+        team_role: None,
+    };
+    let mut bundle = a_workbook_of_two_notes(TripSettingsUpdate {
+        home_currency: Some("KRW".to_owned()),
+        ..TripSettingsUpdate::default()
+    });
+    let held: Vec<String> = before.iter().map(|note| note.id.clone()).collect();
+
+    // Demoted, then removed, while the workbook was read: nothing is written.
+    let as_viewer = ContainerMember::new(&trip.id, &editor, ContainerRole::Viewer);
+    test.save_member(&as_viewer).await.expect("demoted");
+    let demoted = test
+        .replace_trip_from_bundle(&trip.id, &bundle, &held, asked)
+        .await;
+    assert!(
+        matches!(demoted, Err(StoreError::NotFound(_))),
+        "{demoted:?}"
+    );
+    test.delete_member(&trip.id, &editor)
+        .await
+        .expect("removed");
+    let removed = test
+        .replace_trip_from_bundle(&trip.id, &bundle, &held, asked)
+        .await;
+    assert!(
+        matches!(removed, Err(StoreError::NotFound(_))),
+        "{removed:?}"
+    );
+    let read = test.read_trip(&trip.id).await.expect("trip read");
+    assert_eq!(ids(&read.notes), ids(&before), "no note written or trashed");
+    assert_eq!(text_of(&read.notes[0]), text_of(&before[0]));
+
+    // Settings changed after the trip was read for the workbook: what the workbook
+    // leaves out stays as the trip has it under the lock.
+    test.save_member(&as_editor).await.expect("an editor again");
+    let rates = BTreeMap::from([("JPY".to_owned(), 9.1)]);
+    test.put_trip_settings(
+        &trip.id,
+        &TripSettingsUpdate {
+            default_trip_currency: Some("JPY".to_owned()),
+            exchange_rates: Some(rates.clone()),
+            budget_home_minor: Some(Some(500_000)),
+            share_hide_expenses: Some(true),
+            ..TripSettingsUpdate::default()
+        },
+    )
+    .await
+    .expect("settings changed meanwhile");
+    let (written, _) = test
+        .replace_trip_from_bundle(&trip.id, &bundle, &held, asked)
+        .await
+        .expect("written by the editor the check let in");
+    assert_eq!(written.len(), 2);
+    let settings = test.read_trip(&trip.id).await.expect("trip read").settings;
+    assert_eq!(settings.default_trip_currency, "JPY");
+    assert_eq!(settings.exchange_rates, rates);
+    assert_eq!(settings.budget_home_minor, Some(500_000));
+    assert!(settings.share_hide_expenses, "its privacy stays its own");
+    assert_eq!(
+        (settings.start_date.as_deref(), settings.end_date.as_deref()),
+        (Some("2026-07-10"), Some("2026-07-12")),
+        "dates the workbook leaves out stay"
+    );
+
+    // A workbook that clears the budget and changes the home currency clears it.
+    bundle.settings_update = TripSettingsUpdate {
+        home_currency: Some("USD".to_owned()),
+        budget_home_minor: Some(None),
+        end_date: Some(None),
+        ..TripSettingsUpdate::default()
+    };
+    let held: Vec<String> = written.iter().map(|note| note.id.clone()).collect();
+    test.replace_trip_from_bundle(&trip.id, &bundle, &held, asked)
+        .await
+        .expect("written again");
+    let settings = test.read_trip(&trip.id).await.expect("trip read").settings;
+    assert_eq!(
+        (settings.home_currency.as_str(), settings.budget_home_minor),
+        ("USD", None)
+    );
+    assert_eq!(settings.end_date, None, "cleared as the workbook says");
+    assert_eq!(settings.default_trip_currency, "JPY");
     test.teardown().await;
 }

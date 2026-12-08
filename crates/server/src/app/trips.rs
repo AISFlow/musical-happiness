@@ -9,21 +9,21 @@ mod notes;
 use fvoci_model::{
     Container, ContainerKind, NewTripTraveler, SharedTripSnapshot, TripExpense, TripNote,
     TripSeedLanguage, TripSettings, TripSettingsUpdate, TripSnapshot, TripTraveler,
-    TripTravelerPatch, WorkspaceRole, compute_trip_settlement, extract_trip_note_places,
-    seed_trip_notes,
+    TripTravelerPatch, WorkspaceRole, compute_trip_settlement, seed_trip_notes,
 };
 use fvoci_store::ExternalGeoDefault;
 
 use super::App;
 use super::containers::CreatorMembership;
 use super::language::Language;
+use super::trip_exports::places_off_thread;
 use crate::error::{AppError, OrMissing as _};
 use crate::permissions::ContainerPermission;
 
 /// Denial text for reading a trip container.
 pub(super) const READ_DENIED: &str = "access denied to trip";
 /// Denial text for modifying a trip container's notes, expenses or settings.
-const EDIT_DENIED: &str = "access denied to edit trip";
+pub(super) const EDIT_DENIED: &str = "access denied to edit trip";
 
 /// Puts trips in the order [`App::list_trips`] lists them: `(createdAt DESC, id ASC)`.
 pub(super) fn newest_trip_first(trips: &mut [Container]) {
@@ -143,14 +143,14 @@ impl App {
         let on = self.reach(user_id, container_id).await?;
         let container = on.require(ContainerPermission::View, READ_DENIED)?.clone();
         let read = self.store().read_trip(container_id).await?;
-        let plan = extract_trip_note_places(&read.notes);
+        let (notes, plan) = places_off_thread(read.notes).await?;
         let settlement = compute_trip_settlement(&read.settings, &read.travelers, &read.expenses);
         let geo_status = self.trip_geo_status(&read.settings).await?;
         Ok(TripSnapshot {
             container,
             settings: read.settings,
             travelers: read.travelers,
-            notes: read.notes,
+            notes,
             extracted_places: plan.places,
             day_summaries: plan.days,
             expenses: read.expenses,
@@ -188,7 +188,7 @@ impl App {
             traveler.user_id = None;
         }
         let notes = shared_notes(read.notes, &read.settings);
-        let plan = extract_trip_note_places(&notes);
+        let (notes, plan) = places_off_thread(notes).await?;
         let (expenses, settlement) = if read.settings.share_hide_expenses {
             read.settings.budget_home_minor = None;
             read.settings.exchange_rates.clear();
