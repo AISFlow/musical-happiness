@@ -32,6 +32,29 @@ pub enum ImportFormat {
     Trello,
     /// Notion Markdown and CSV ZIP export.
     Notion,
+    /// Evernote notebook export (`.enex`): its notes become the pages of a wiki.
+    Evernote,
+    /// Google Keep in a Google Takeout `.zip`: its notes become the pages of a wiki.
+    Keep,
+    /// Bear backup (`.bear2bk`), a `TextPack`, or a `.zip` of `TextBundles` and Markdown notes.
+    Bear,
+    /// Apple Notes exported as HTML or Markdown files in a `.zip`, its folders kept.
+    AppleNotes,
+    /// Logseq graph `.zip`: `pages/` and `journals/`, the journals by day.
+    Logseq,
+    /// Roam Research graph: its JSON export, or a `.zip` of its JSON or Markdown export.
+    Roam,
+}
+
+/// How the pages of an export of notes are grouped in the wiki they are imported into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum NoteGrouping {
+    /// As the export has them: its folders and notebooks, the journals of an outliner by day.
+    #[default]
+    None,
+    /// Each note under the year and the month it was made in (`2024` › `2024-03`).
+    Month,
 }
 
 impl ImportFormat {
@@ -42,14 +65,38 @@ impl ImportFormat {
             Self::Fvoci => "fvoci",
             Self::Trello => "trello",
             Self::Notion => "notion",
+            Self::Evernote => "evernote",
+            Self::Keep => "keep",
+            Self::Bear => "bear",
+            Self::AppleNotes => "applenotes",
+            Self::Logseq => "logseq",
+            Self::Roam => "roam",
         }
     }
 
-    /// Validates that an uploaded file name and byte size match this import format.
-    ///
-    /// - `fvoci`: requires `.fvoci` or `.zip` and non-empty bytes.
-    /// - `trello`: requires `.json` and non-empty bytes.
-    /// - `notion`: requires `.zip` and non-empty bytes.
+    /// The extensions of the files this format is read from, in small letters.
+    const fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::Fvoci => &["fvoci", "zip"],
+            Self::Trello => &["json"],
+            Self::Notion | Self::Keep | Self::AppleNotes | Self::Logseq => &["zip"],
+            Self::Evernote => &["enex"],
+            Self::Bear => &["bear2bk", "textpack", "textbundle", "zip"],
+            Self::Roam => &["json", "zip"],
+        }
+    }
+
+    /// Whether the format is one of notes, whose pages [`NoteGrouping`] arranges.
+    #[must_use]
+    pub const fn is_notes(self) -> bool {
+        matches!(
+            self,
+            Self::Evernote | Self::Keep | Self::Bear | Self::AppleNotes | Self::Logseq | Self::Roam
+        )
+    }
+
+    /// Validates that an uploaded file name and byte size match this import format: a
+    /// file of one of its extensions ([`Self::extensions`]) that is not empty.
     ///
     /// # Errors
     ///
@@ -63,17 +110,13 @@ impl ImportFormat {
             .extension()
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase);
-        let ok = match self {
-            Self::Fvoci => matches!(ext.as_deref(), Some("fvoci" | "zip")),
-            Self::Trello => matches!(ext.as_deref(), Some("json")),
-            Self::Notion => matches!(ext.as_deref(), Some("zip")),
-        };
-        if !ok {
-            let expected = match self {
-                Self::Fvoci => ".fvoci or .zip",
-                Self::Trello => ".json",
-                Self::Notion => ".zip",
-            };
+        let known = self.extensions();
+        if !ext.is_some_and(|ext| known.contains(&ext.as_str())) {
+            let expected = known
+                .iter()
+                .map(|ext| format!(".{ext}"))
+                .collect::<Vec<_>>()
+                .join(" or ");
             return Err(AppError::bad_request(format_args!(
                 "import format `{self}` requires a {expected} file"
             )));
@@ -101,6 +144,12 @@ impl FromStr for ImportFormat {
             "fvoci" => Ok(Self::Fvoci),
             "trello" => Ok(Self::Trello),
             "notion" => Ok(Self::Notion),
+            "evernote" => Ok(Self::Evernote),
+            "keep" => Ok(Self::Keep),
+            "bear" => Ok(Self::Bear),
+            "applenotes" => Ok(Self::AppleNotes),
+            "logseq" => Ok(Self::Logseq),
+            "roam" => Ok(Self::Roam),
             other => Err(ParseImportFormatError(other.to_owned())),
         }
     }

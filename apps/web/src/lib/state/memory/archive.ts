@@ -259,7 +259,7 @@ interface TrelloListLike {
   closed?: unknown;
 }
 
-/** Reads an import file in `format` (`fvoci`, `trello`, or `notion`) for the memory backend. */
+/** Reads an import file in `format` (`fvoci`, `trello`, `notion`, or notes) for the memory backend. */
 export async function readImportFile(
   file: File,
   format: ImportFormat,
@@ -275,6 +275,13 @@ export async function readImportFile(
     return { ...parsed, skipped: [] };
   }
   if (file.size === 0) fail(400, 'cannot import an empty file');
+  if (format !== 'trello' && format !== 'notion') {
+    // The notes of the other formats are read by the server: here the export is one
+    // wiki named after it.
+    const title = file.name.replace(/\.[^.]+$/, '') || format;
+    const wiki: Container = { ...createBoard(), workspaceId, title, kind: 'wiki' };
+    return { containers: [wiki], blocks: [], schedules: new Map(), skipped: [] };
+  }
   if (format === 'trello') {
     return { ...(await readTrelloImport(file, workspaceId)), schedules: new Map() };
   }

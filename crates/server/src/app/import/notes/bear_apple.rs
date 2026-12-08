@@ -1,0 +1,367 @@
+//! Bear and Apple Notes. Bear backs its notes up as `TextBundles` (`.bear2bk`, or one note
+//! as `.textpack`/`.textbundle`): a `text.md` with its `assets/` and an `info.json` of
+//! dates and flags. Bear's Markdown export, and the exports of Apple Notes, are folders
+//! of `.md`, `.html` or `.txt` notes beside their attachments, in a `.zip`.
+//!
+//! A note's `#tags`, `#nested/tags` and `#multi word tags#` stay in its text and are
+//! listed at the top of its page; the folders of an export become pages; a note in the
+//! trash is left out and an archived one is put under its own page.
+
+use std::time::{Duration, Instant};
+
+use fvoci_model::new_id;
+use serde_json::Value;
+
+use super::super::bundle::{BundleEntry, SafeBundle, check_json_safety};
+use super::super::summary::{BundleLimits, ImportFormat, ImportWarningCode};
+use super::google_keep::has_extension;
+use super::html::note_markdown;
+use super::markdown_text::plain_text;
+use super::pages::page_title;
+use super::{Exported, Note};
+use crate::error::AppError;
+
+/// The folder of the notes archived in Bear.
+const ARCHIVED: &str = "보관됨 / Archived";
+/// The longest the HTML of one note is read for.
+const MOST_NOTE_TIME: Duration = Duration::from_secs(10);
+/// The most tags of a note listed at the top of its page.
+const MOST_TAGS: usize = 64;
+/// The longest a tag is.
+const MOST_TAG_CHARS: usize = 128;
+
+/// What kind of note an entry is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// The `text.md` of a `TextBundle`, its title on its first line.
+    Bundle,
+    Markdown,
+    Html,
+    Text,
+}
+
+/// Reads the notes of a Bear backup or a Bear or Apple Notes export in `bundle`.
+pub(super) async fn read_notes(
+    bundle: &SafeBundle,
+    format: ImportFormat,
+    limits: &BundleLimits,
+    deadline: Instant,
+) -> Result<Exported, AppError> {
+    let mut exported = Exported::new(format);
+    let mut notes: Vec<(&BundleEntry, Kind)> = Vec::new();
+    for entry in bundle.entries() {
+        match note_kind(&entry.path) {
+            Some(kind) => notes.push((entry, kind)),
+            None => exported.assets.offer(entry),
+        }
+    }
+    let root = common_root(notes.iter().map(|(entry, _)| entry.path.as_str()));
+    for (entry, kind) in notes {
+        let text = bundle
+            .read_text_before(entry, limits.max_text_entry_bytes, deadline)
+            .await?;
+        let info = if kind == Kind::Bundle {
+            bundle_info(bundle, &entry.path, limits, deadline).await?
+        } else {
+            Value::Null
+        };
+        add_note(&mut exported, entry, kind, &text, &info, &root, deadline);
+    }
+    if exported.notes.is_empty() {
+        return Err(AppError::bad_request(
+            "the file holds no notes (TextBundles, or .md, .html or .txt files)",
+        ));
+    }
+    Ok(exported)
+}
+
+fn note_kind(path: &str) -> Option<Kind> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let in_bundle = path
+        .split('/')
+        .rev()
+        .nth(1)
+        .is_some_and(|dir| has_extension(dir, "textbundle") || has_extension(dir, "textpack"))
+        || !path.contains('/') && name.starts_with("text.");
+    if in_bundle
+        && (name.eq_ignore_ascii_case("text.md")
+            || name.eq_ignore_ascii_case("text.markdown")
+            || name.eq_ignore_ascii_case("text.txt"))
+    {
+        return Some(Kind::Bundle);
+    }
+    if path.contains(".textbundle/") || path.contains(".textpack/") {
+        return None;
+    }
+    if has_extension(name, "md") || has_extension(name, "markdown") {
+        Some(Kind::Markdown)
+    } else if has_extension(name, "html") || has_extension(name, "htm") {
+        Some(Kind::Html)
+    } else if has_extension(name, "txt") {
+        Some(Kind::Text)
+    } else {
+        None
+    }
+}
+
+/// The `info.json` beside the `text.md` at `path`, or null where there is none.
+async fn bundle_info(
+    bundle: &SafeBundle,
+    path: &str,
+    limits: &BundleLimits,
+    deadline: Instant,
+) -> Result<Value, AppError> {
+    let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let info_path = if dir.is_empty() {
+        "info.json".to_owned()
+    } else {
+        format!("{dir}/info.json")
+    };
+    let Some(entry) = bundle
+        .entries()
+        .iter()
+        .find(|entry| entry.path == info_path)
+    else {
+        return Ok(Value::Null);
+    };
+    let text = bundle
+        .read_text_before(
+            entry,
+            limits.max_text_entry_bytes.min(1024 * 1024),
+            deadline,
+        )
+        .await?;
+    check_json_safety(text.as_bytes(), limits.max_json_nesting_depth)?;
+    Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
+}
+
+fn add_note(
+    exported: &mut Exported,
+    entry: &BundleEntry,
+    kind: Kind,
+    text: &str,
+    info: &Value,
+    root: &str,
+    deadline: Instant,
+) {
+    let path = entry.path.as_str();
+    let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let bear = info.get("net.shinyfrog.bear").unwrap_or(&Value::Null);
+    let (title, markdown) = match kind {
+        Kind::Html => {
+            let time = deadline
+                .saturating_duration_since(Instant::now())
+                .min(MOST_NOTE_TIME);
+            let html = note_markdown(text, time, &mut |_| None);
+            if html.inline_images > 0 {
+                let reason = "images written into the note's HTML (data:) are not imported";
+                exported
+                    .summary
+                    .push_warning(ImportWarningCode::MarkdownDegraded, path, reason);
+            }
+            (html.title, html.markdown)
+        }
+        Kind::Text => (None, plain_text(text)),
+        Kind::Bundle | Kind::Markdown => {
+            let (front, body) = split_front_matter(text);
+            let (heading, rest) = first_heading(body);
+            (front.or(heading), rest.to_owned())
+        }
+    };
+    let title = page_title(&title.unwrap_or_else(|| file_title(path, kind)));
+    if flag(bear, "trashed") {
+        let reason = "the note is in Bear's trash";
+        exported
+            .summary
+            .push_skipped(ImportWarningCode::ClosedItemSkipped, &title, reason);
+        return;
+    }
+    let mut folders = if kind == Kind::Bundle {
+        Vec::new()
+    } else {
+        folders_of(dir, root)
+    };
+    if flag(bear, "archived") {
+        folders.insert(0, ARCHIVED.to_owned());
+    }
+    let tags = if kind == Kind::Html {
+        Vec::new()
+    } else {
+        hashtags(&markdown)
+    };
+    exported.notes.push(Note {
+        id: new_id(),
+        title,
+        markdown,
+        base_dir: dir.to_owned(),
+        path: Some(path.to_owned()),
+        folders,
+        created: date(bear, "creationDate"),
+        updated: date(bear, "modificationDate"),
+        tags,
+        icon: flag(bear, "pinned").then_some("📌"),
+        ..Note::default()
+    });
+}
+
+/// The folders of a note at `dir`, below the folder every note of the export is in.
+fn folders_of(dir: &str, root: &str) -> Vec<String> {
+    let below = dir
+        .strip_prefix(root)
+        .unwrap_or(dir)
+        .trim_start_matches('/');
+    below
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(page_title)
+        .collect()
+}
+
+/// The folder every path of `paths` is in, if they share one.
+pub(super) fn common_root<'a>(mut paths: impl Iterator<Item = &'a str>) -> String {
+    let Some(first) = paths.next() else {
+        return String::new();
+    };
+    let mut root = first.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned();
+    for path in paths {
+        while !root.is_empty() && !path.starts_with(&format!("{root}/")) {
+            root = root.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned();
+        }
+    }
+    root
+}
+
+/// The title a note's file gives: its name, or its bundle's, without the extension.
+fn file_title(path: &str, kind: Kind) -> String {
+    let mut parts = path.rsplit('/');
+    let name = parts.next().unwrap_or(path);
+    let name = if kind == Kind::Bundle {
+        parts.next().unwrap_or(name)
+    } else {
+        name
+    };
+    name.rsplit_once('.')
+        .map_or(name, |(stem, _)| stem)
+        .to_owned()
+}
+
+/// A YAML front matter's `title`, and the text after the front matter.
+fn split_front_matter(text: &str) -> (Option<String>, &str) {
+    let Some(rest) = text
+        .strip_prefix("---\n")
+        .or_else(|| text.strip_prefix("---\r\n"))
+    else {
+        return (None, text);
+    };
+    let Some(end) = rest.find("\n---") else {
+        return (None, text);
+    };
+    let body = rest[end + 4..].trim_start_matches(['\r', '\n']);
+    let title = rest[..end].lines().find_map(|line| {
+        let value = line
+            .strip_prefix("title:")?
+            .trim()
+            .trim_matches(['"', '\'']);
+        (!value.is_empty()).then(|| value.to_owned())
+    });
+    (title, body)
+}
+
+/// The text of a note's first line if it is a heading, and the text after it.
+fn first_heading(text: &str) -> (Option<String>, &str) {
+    let trimmed = text.trim_start_matches(['\r', '\n']);
+    let (line, rest) = trimmed.split_once('\n').unwrap_or((trimmed, ""));
+    let heading = line.trim_start_matches('#');
+    if line.starts_with('#') && heading.starts_with(' ') && line.len() - heading.len() <= 6 {
+        let heading = heading.trim().trim_end_matches('#').trim();
+        if !heading.is_empty() {
+            return (
+                Some(heading.to_owned()),
+                rest.trim_start_matches(['\r', '\n']),
+            );
+        }
+    }
+    (None, text)
+}
+
+/// The tags of Bear's Markdown: `#tag`, `#nested/tag` and `#multi word tag#`, outside
+/// code. A `#` after a letter, or before a space (a heading), is no tag.
+pub(super) fn hashtags(markdown: &str) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    let mut fenced = false;
+    for line in markdown.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let chars: Vec<char> = line.chars().collect();
+        let mut at = 0;
+        while at < chars.len() && tags.len() < MOST_TAGS {
+            let before_ok = at == 0 || chars[at - 1].is_whitespace();
+            if chars[at] != '#' || !before_ok {
+                at += 1;
+                continue;
+            }
+            let (tag, next) = read_tag(&chars, at + 1);
+            if !tag.is_empty() && !tags.contains(&tag) {
+                tags.push(tag);
+            }
+            at = next.max(at + 1);
+        }
+    }
+    tags
+}
+
+/// The tag that starts at `start` of `chars`, and where it ends.
+fn read_tag(chars: &[char], start: usize) -> (String, usize) {
+    let stops = |c: char| c.is_whitespace() || matches!(c, '#' | ',' | ';' | ')' | ']' | '`');
+    // `#multi word tag#`: a closing `#` on the same line, after a letter.
+    if let Some(close) = chars[start..].iter().position(|&c| c == '#')
+        && close > 0
+        && !chars[start].is_whitespace()
+        && !chars[start + close - 1].is_whitespace()
+        && chars[start..start + close]
+            .iter()
+            .any(|c| c.is_whitespace())
+    {
+        let tag: String = chars[start..start + close].iter().collect();
+        return (tidy_tag(&tag), start + close + 1);
+    }
+    let end = chars[start..]
+        .iter()
+        .position(|&c| stops(c))
+        .map_or(chars.len(), |len| start + len);
+    let tag: String = chars[start..end].iter().collect();
+    let tag = tag.trim_end_matches(['.', ':', '!', '?', '/']);
+    if tag.chars().all(|c| c.is_ascii_digit()) {
+        return (String::new(), end);
+    }
+    (tidy_tag(tag), end)
+}
+
+fn tidy_tag(tag: &str) -> String {
+    let tag = tag.trim();
+    if tag.chars().any(char::is_control) {
+        return String::new();
+    }
+    tag.chars().take(MOST_TAG_CHARS).collect()
+}
+
+/// Whether Bear's `info.json` sets `key` (a number or a boolean).
+fn flag(bear: &Value, key: &str) -> bool {
+    match bear.get(key) {
+        Some(Value::Bool(set)) => *set,
+        Some(Value::Number(number)) => number.as_i64().is_some_and(|n| n != 0),
+        _ => false,
+    }
+}
+
+/// A date of Bear's `info.json` (RFC 3339), in milliseconds.
+fn date(bear: &Value, key: &str) -> Option<i64> {
+    let text = bear.get(key)?.as_str()?;
+    let stamp: jiff::Timestamp = text.trim().parse().ok()?;
+    Some(stamp.as_millisecond()).filter(|ms| *ms > 0)
+}

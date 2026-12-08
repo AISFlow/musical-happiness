@@ -15,7 +15,7 @@
 
 mod article;
 mod charset;
-mod dom;
+pub(super) mod dom;
 mod feed;
 mod fetch;
 mod limits;

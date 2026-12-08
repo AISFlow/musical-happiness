@@ -1399,6 +1399,7 @@ dependencies = [
  "libc",
  "mail-builder",
  "mail-parser",
+ "md-5",
  "object_store",
  "percent-encoding",
  "prometheus",

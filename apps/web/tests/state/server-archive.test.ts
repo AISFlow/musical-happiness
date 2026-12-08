@@ -225,6 +225,23 @@ describe('an import', () => {
     expect(calls.at(-1)?.json).toEqual({ uploadId: 'up9', format: 'notion' });
   });
 
+  it('forwards the grouping of notes with their format', async () => {
+    const calls = importServer(100);
+    await serverBackend('').importArchive(
+      't1',
+      new File(['PK123456'], 'takeout.zip', { type: 'application/zip' }),
+      { format: 'keep', grouping: 'month' },
+    );
+    expect(calls.at(-1)?.json).toEqual({ uploadId: 'up9', format: 'keep', grouping: 'month' });
+
+    await serverBackend('').importArchive(
+      't1',
+      new File(['<en-export/>'], 'Recipes.enex', { type: 'application/xml' }),
+      { format: 'evernote' },
+    );
+    expect(calls.at(-1)?.json).toEqual({ uploadId: 'up9', format: 'evernote' });
+  });
+
   it('refuses an archive over the server’s limit before sending anything', async () => {
     const calls = importServer(5);
     const refused = await serverBackend('')

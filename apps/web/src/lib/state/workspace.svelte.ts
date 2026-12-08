@@ -22,6 +22,7 @@ import type {
   DownloadedFile,
   ImportFormat,
   ImportSummary,
+  NoteGrouping,
   User,
   WorkspaceInfo,
 } from './backend.ts';
@@ -302,7 +303,11 @@ export class Workspace {
   exportWorkspace(): Promise<DownloadedFile | undefined> {
     return exportWorkspaceArchive(this.transfers, this.backend, this.info);
   }
-  importArchive(file: File, format: ImportFormat = 'fvoci'): Promise<ImportSummary | undefined> {
+  importArchive(
+    file: File,
+    format: ImportFormat = 'fvoci',
+    grouping?: NoteGrouping,
+  ): Promise<ImportSummary | undefined> {
     return importWorkspaceArchive(
       this.transfers,
       this.backend,
@@ -311,6 +316,7 @@ export class Workspace {
       () => this.#refresh(),
       file,
       format,
+      grouping,
     );
   }
   deleteContainer(containerId: string): Promise<void> {

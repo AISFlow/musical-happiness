@@ -3851,7 +3851,9 @@ export interface paths {
          *     `import_running` or `server_imports_busy`; the upload stays open, to be named again.
          *
          *     Optional `format` selects `"fvoci"` (default, `.fvoci`/`.zip`), `"trello"`
-         *     (`.json`), or `"notion"` (`.zip`). External formats commit all boards, wikis, blocks,
+         *     (`.json`), `"notion"` (`.zip`), or one of notes (`"evernote"`, `"keep"`, `"bear"`,
+         *     `"applenotes"`, `"logseq"`, `"roam"`), whose notes become the pages of one wiki,
+         *     grouped as `grouping` says. External formats commit all boards, wikis, blocks,
          *     and bundled local files atomically: any validation, limit, or storage failure leaves
          *     nothing stored. Returns a structured `ImportSummary` with counts, newly created
          *     container identifiers, native `membersLeftOut`, and bounded `skipped` / `warnings`.
@@ -13867,7 +13869,7 @@ export interface components {
          * @description The source format of an import.
          * @enum {string}
          */
-        ImportFormat: "fvoci" | "trello" | "notion";
+        ImportFormat: "fvoci" | "trello" | "notion" | "evernote" | "keep" | "bear" | "applenotes" | "logseq" | "roam";
         /**
          * @description A multipart form uploading a `.hwp`, `.hwpx`, or `.docx` document to import as a wiki
          *     page.
@@ -13893,10 +13895,17 @@ export interface components {
         ImportRequest: {
             /**
              * @description Source format of the uploaded file: `fvoci` (native archive `.fvoci`/`.zip`,
-             *     default when omitted), `trello` (Trello board `.json`), or `notion` (Notion
-             *     Markdown & CSV `.zip`).
+             *     default when omitted), `trello` (Trello board `.json`), `notion` (Notion
+             *     Markdown & CSV `.zip`), or notes: `evernote` (`.enex`), `keep` (Google Takeout
+             *     `.zip`), `bear` (`.bear2bk`/`.textpack`/`.zip`), `applenotes` (`.zip`), `logseq`
+             *     (`.zip`) or `roam` (`.json`/`.zip`).
              */
             format?: components["schemas"]["ImportFormat"];
+            /**
+             * @description How the pages of notes are grouped: `none` (default) or `month`, under the year
+             *     and month each note was made. Ignored for formats other than notes.
+             */
+            grouping?: components["schemas"]["NoteGrouping"];
             /**
              * @description The TUS upload identifier of the archive, once every byte has been uploaded. It is
              *     removed by the import, whether the import succeeds or not.
@@ -15402,6 +15411,11 @@ export interface components {
              */
             visibility: components["schemas"]["ContainerVisibility"];
         };
+        /**
+         * @description How the pages of an export of notes are grouped in the wiki they are imported into.
+         * @enum {string}
+         */
+        NoteGrouping: "none" | "month";
         /** @description One thing a person was told. */
         Notification: {
             /**

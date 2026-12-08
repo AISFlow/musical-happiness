@@ -21,7 +21,9 @@ use super::contract::tag;
 use super::disposition::{Disposition, content_disposition};
 use super::workspace::{InContainer, InWorkspace};
 use super::{ApiResult, RequiredSession, json_response};
-use crate::app::{App, ExportedArchive, ImportFormat, ImportSummary, Slot, download, utc_day};
+use crate::app::{
+    App, ExportedArchive, ImportFormat, ImportSummary, NoteGrouping, Slot, download, utc_day,
+};
 use crate::connection::{Breaker, Connection};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
@@ -34,10 +36,16 @@ struct ImportRequest {
     /// removed by the import, whether the import succeeds or not.
     upload_id: String,
     /// Source format of the uploaded file: `fvoci` (native archive `.fvoci`/`.zip`,
-    /// default when omitted), `trello` (Trello board `.json`), or `notion` (Notion
-    /// Markdown & CSV `.zip`).
+    /// default when omitted), `trello` (Trello board `.json`), `notion` (Notion
+    /// Markdown & CSV `.zip`), or notes: `evernote` (`.enex`), `keep` (Google Takeout
+    /// `.zip`), `bear` (`.bear2bk`/`.textpack`/`.zip`), `applenotes` (`.zip`), `logseq`
+    /// (`.zip`) or `roam` (`.json`/`.zip`).
     #[serde(default)]
     format: ImportFormat,
+    /// How the pages of notes are grouped: `none` (default) or `month`, under the year
+    /// and month each note was made. Ignored for formats other than notes.
+    #[serde(default)]
+    grouping: NoteGrouping,
 }
 
 pub(super) fn routes() -> OpenApiRouter<App> {
@@ -324,7 +332,9 @@ async fn handle_export_workspace(
 /// `import_running` or `server_imports_busy`; the upload stays open, to be named again.
 ///
 /// Optional `format` selects `"fvoci"` (default, `.fvoci`/`.zip`), `"trello"`
-/// (`.json`), or `"notion"` (`.zip`). External formats commit all boards, wikis, blocks,
+/// (`.json`), `"notion"` (`.zip`), or one of notes (`"evernote"`, `"keep"`, `"bear"`,
+/// `"applenotes"`, `"logseq"`, `"roam"`), whose notes become the pages of one wiki,
+/// grouped as `grouping` says. External formats commit all boards, wikis, blocks,
 /// and bundled local files atomically: any validation, limit, or storage failure leaves
 /// nothing stored. Returns a structured `ImportSummary` with counts, newly created
 /// container identifiers, native `membersLeftOut`, and bounded `skipped` / `warnings`.
@@ -353,7 +363,11 @@ async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
     let ws = ws.require_no_guest()?;
     let user_id = ws.caller.user_id.clone();
     // Membership is checked before reading the body; the upload belongs to this workspace.
-    let ImportRequest { upload_id, format } = decode_object(&body)?;
+    let ImportRequest {
+        upload_id,
+        format,
+        grouping,
+    } = decode_object(&body)?;
     // Verify ownership, workspace, liveness, and purpose BEFORE acquiring an import slot
     // so another user's upload is always 404 even when the server is busy, and a 429
     // refusal never closes the caller's uploaded archive.
@@ -380,7 +394,7 @@ async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
         .app
         .spawn_tracked(async move {
             let _slot = slot;
-            app.import_upload_with_format(&upload, &archive_path, format)
+            app.import_upload_grouped(&upload, &archive_path, format, grouping)
                 .await
         })
         .await

@@ -302,9 +302,11 @@ export async function importInParts(
     },
     options,
   );
-  const request: Schemas['ImportRequest'] = options.format
-    ? { uploadId, format: options.format }
-    : { uploadId };
+  const request: Schemas['ImportRequest'] = {
+    uploadId,
+    ...(options.format ? { format: options.format } : {}),
+    ...(options.grouping ? { grouping: options.grouping } : {}),
+  };
   try {
     return await http.request<Schemas['ImportSummary']>(
       underWorkspace('/archive/import'),

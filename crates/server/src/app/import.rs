@@ -1,5 +1,6 @@
 //! Importing boards and wikis from the native `.fvoci` archive format of version 1
-//! (`super::export`) and external exports (Trello JSON, Notion Markdown & CSV ZIP).
+//! (`super::export`) and external exports (Trello JSON, Notion Markdown & CSV ZIP, and
+//! the notes of Evernote, Google Keep, Bear, Apple Notes, Logseq and Roam: [`notes`]).
 //!
 //! Native `fvoci` imports stream each `container.jsonl` in two passes (`native_stream`):
 //! Pass 1 scans and validates line by line without holding block bodies in RAM, files
@@ -14,7 +15,7 @@ use std::sync::Arc;
 
 use fvoci_model::{
     ArchiveHeader, CardPropertyDefinition, CleanFilename, ContainerKind, ContainerMember,
-    ContainersAndBlocks, PageLimits, Upload, WorkspaceRole,
+    ContainersAndBlocks, PageLimits, WorkspaceRole,
 };
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization as _;
@@ -61,99 +62,8 @@ pub(crate) struct ImportOptions {
 }
 
 impl App {
-    /// Imports a completed TUS archive upload (`purpose == Import`) and always cleans up
-    /// the upload session and staged archive file afterward.
-    ///
-    /// # Errors
-    ///
-    /// Returns validation, storage, or database errors from archive import.
-    pub async fn import_upload_with_format(
-        &self,
-        upload: &Upload,
-        path: &Path,
-        format: ImportFormat,
-    ) -> Result<ImportSummary, AppError> {
-        if let Err(error) = format.validate_upload(&upload.name, upload.size) {
-            self.finish_import_upload(upload).await;
-            return Err(error);
-        }
-        let result = self
-            .import_external_archive(path, format, &upload.workspace_id, &upload.user_id)
-            .await;
-        self.finish_import_upload(upload).await;
-        result
-    }
-
-    /// Imports an archive or external export file (`fvoci`, `trello`, or `notion`) at
-    /// `path` into `workspace_id` on behalf of `modified_by`, returning a structured
-    /// summary of created items, skipped items, and non-fatal warnings.
-    ///
-    /// # Errors
-    ///
-    /// Returns 404 if `workspace_id` does not exist in this organization or `modified_by`
-    /// is not a non-guest member; 400 or 413 if the input fails security, format, size,
-    /// depth, or allowlist validation; and 500 on storage or database failure. Any error
-    /// leaves zero containers, blocks, and files stored.
-    pub async fn import_external_archive(
-        &self,
-        path: &Path,
-        format: ImportFormat,
-        workspace_id: &str,
-        modified_by: &str,
-    ) -> Result<ImportSummary, AppError> {
-        let largest_file = self.file_limits().await?.largest_file;
-        let limits = BundleLimits::for_largest_file(largest_file);
-        self.import_external_archive_with_limits(path, format, workspace_id, modified_by, limits)
-            .await
-    }
-
-    /// Like [`App::import_external_archive`], with caller-supplied [`BundleLimits`] applied
-    /// to external formats (`trello` and `notion`). Native `fvoci` archives use the
-    /// server's fixed native archive bounds and organization file limit.
-    ///
-    /// # Errors
-    ///
-    /// Returns the errors of [`App::import_external_archive`].
-    pub async fn import_external_archive_with_limits(
-        &self,
-        path: &Path,
-        format: ImportFormat,
-        workspace_id: &str,
-        modified_by: &str,
-        limits: BundleLimits,
-    ) -> Result<ImportSummary, AppError> {
-        self.require_import_workspace(workspace_id, modified_by)
-            .await?;
-        let largest_file = self.file_limits().await?.largest_file;
-        let limits = BundleLimits {
-            max_file_bytes: limits.max_file_bytes.min(largest_file),
-            ..limits
-        };
-        let options = ImportOptions {
-            workspace_id: workspace_id.to_owned(),
-            modified_by: modified_by.to_owned(),
-            page_limits: self.limits().pages,
-        };
-        match format {
-            ImportFormat::Fvoci => self.import_native_summary(path, &options).await,
-            ImportFormat::Trello => {
-                let staged = trello::convert_trello_file(path, &limits).await?;
-                self.commit_staged_archive(staged, None, &options, &limits)
-                    .await
-            }
-            ImportFormat::Notion => {
-                let temp_root = self.config().tmp_dir();
-                let bundle = bundle::SafeBundle::open(path, &temp_root, limits).await?;
-                let staged =
-                    notion::convert_notion_bundle(&bundle, &limits, options.page_limits).await?;
-                self.commit_staged_archive(staged, Some(&bundle), &options, &limits)
-                    .await
-            }
-        }
-    }
-
     /// Runs the native fvoci v1 archive import and wraps its outcome in [`ImportSummary`].
-    async fn import_native_summary(
+    pub(super) async fn import_native_summary(
         &self,
         path: &Path,
         options: &ImportOptions,
@@ -467,6 +377,7 @@ mod bundle;
 mod bundle_path;
 mod bundle_stream;
 mod document;
+mod entry;
 #[cfg(test)]
 mod external_tests;
 mod files;
@@ -475,6 +386,7 @@ mod markdown_nodes;
 mod native_atomic;
 mod native_stream;
 mod native_stream_write;
+pub(super) mod notes;
 mod notion;
 mod notion_csv;
 mod places;
@@ -493,7 +405,8 @@ pub use spreadsheet::{
     IMPORT_PROPERTIES_DENIED, IMPORT_SPREADSHEET_DENIED, SpreadsheetUpload,
     require_spreadsheet_board,
 };
+pub use notes::NoteImport;
 pub use summary::{
     BundleLimits, ImportCounts, ImportFormat, ImportSummary, ImportWarning, ImportWarningCode,
-    MAX_REPORTED_WARNINGS, ParseImportFormatError,
+    MAX_REPORTED_WARNINGS, NoteGrouping, ParseImportFormatError,
 };

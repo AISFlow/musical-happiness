@@ -1,14 +1,39 @@
 /**
- * Types for importing archives and external exports (`fvoci`, `trello`, `notion`)
- * through the backend boundary.
+ * Types for importing archives and external exports (`fvoci`, `trello`, `notion`, and
+ * the notes of `evernote`, `keep`, `bear`, `applenotes`, `logseq`, `roam`) through the
+ * backend boundary.
  */
 import type { UploadOptions } from './backend.ts';
 
 /** Source format accepted by `importArchive`. */
-export type ImportFormat = 'fvoci' | 'trello' | 'notion';
+export type ImportFormat =
+  'fvoci' | 'trello' | 'notion' | 'evernote' | 'keep' | 'bear' | 'applenotes' | 'logseq' | 'roam';
 
 /** Supported import formats in display order. */
-export const IMPORT_FORMATS: readonly ImportFormat[] = ['fvoci', 'trello', 'notion'];
+export const IMPORT_FORMATS: readonly ImportFormat[] = [
+  'fvoci',
+  'trello',
+  'notion',
+  'evernote',
+  'keep',
+  'bear',
+  'applenotes',
+  'logseq',
+  'roam',
+];
+
+/** The formats whose notes become the pages of one wiki, which may be grouped by month. */
+export const NOTE_FORMATS: ReadonlySet<ImportFormat> = new Set([
+  'evernote',
+  'keep',
+  'bear',
+  'applenotes',
+  'logseq',
+  'roam',
+]);
+
+/** How the pages of imported notes are grouped: as they are, or by the month each was made. */
+export type NoteGrouping = 'none' | 'month';
 
 /** Counts of entities created by an import. */
 export interface ImportCounts {
@@ -64,4 +89,6 @@ export type Imported = ImportSummary;
 export interface ImportOptions extends UploadOptions {
   /** Source format; defaults to `'fvoci'` when omitted. */
   format?: ImportFormat;
+  /** How the pages of notes are grouped; `'none'` when omitted. */
+  grouping?: NoteGrouping;
 }

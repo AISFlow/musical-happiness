@@ -522,7 +522,7 @@ describe('an import from the settings', () => {
     await settle();
     await tick();
 
-    expect(spy).toHaveBeenCalledWith(file, 'trello');
+    expect(spy).toHaveBeenCalledWith(file, 'trello', undefined);
     expect(screen.getByTestId('import-summary')).toBeInTheDocument();
     expect(screen.getByTestId('import-counts')).toHaveTextContent(/Boards: 1/);
     expect(screen.getByTestId('import-counts')).toHaveTextContent(/Cards: 3/);
@@ -543,6 +543,44 @@ describe('an import from the settings', () => {
       workspaceId: created.workspaceId,
       kind: created.kind,
     });
+  });
+
+  it('offers the formats of notes with their files, and groups their pages by month when asked', async () => {
+    const { workspace } = setup(await loadTemplates());
+    await workspace.load();
+    const spy = vi.spyOn(workspace, 'importArchive').mockResolvedValue(
+      summaryOf({
+        format: 'keep',
+        imported: { boards: 0, wikis: 1, cards: 0, pages: 3, comments: 0, files: 1 },
+      }),
+    );
+    render(SettingsDialog, { props: { open: true, workspace } });
+    const field = await screen.findByTestId<HTMLInputElement>('import-archive');
+    expect(screen.queryByTestId('import-group-by-month')).toBeNull();
+
+    await fireEvent.click(screen.getByRole('radio', { name: /Evernote/i }));
+    await tick();
+    expect(field.accept).toContain('.enex');
+    expect(screen.getByTestId('import-hint')).toHaveTextContent(/\.enex/);
+
+    await fireEvent.click(screen.getByRole('radio', { name: /Bear/i }));
+    await tick();
+    expect(field.accept).toContain('.bear2bk');
+
+    await fireEvent.click(screen.getByRole('radio', { name: /Google Keep/i }));
+    await tick();
+    await fireEvent.click(screen.getByTestId('import-group-by-month'));
+    const file = new File(['PK'], 'takeout.zip', { type: 'application/zip' });
+    Object.defineProperty(field, 'files', { value: [file], configurable: true });
+    await fireEvent.change(field);
+    await settle();
+    await tick();
+    expect(spy).toHaveBeenCalledWith(file, 'keep', 'month');
+    expect(screen.getByTestId('import-counts')).toHaveTextContent(/Wikis: 1/);
+
+    await fireEvent.click(screen.getByRole('radio', { name: /Trello/i }));
+    await tick();
+    expect(screen.queryByTestId('import-group-by-month')).toBeNull();
   });
 
   it('does not leak an in-flight import summary after the settings dialog closes', async () => {

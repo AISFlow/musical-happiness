@@ -1,8 +1,10 @@
 <!--
-  Archive export and multi-format import (`fvoci`, `trello`, `notion`) inside the
-  workspace settings dialog. Shows inline upload progress while an import runs,
-  then renders a structured result summary with created counts, skipped/warning
-  details, members left out, and direct links to newly created boards or wikis.
+  Archive export and multi-format import (`fvoci`, `trello`, `notion`, and the notes
+  of Evernote, Google Keep, Bear, Apple Notes, Logseq and Roam, which may be grouped
+  by month) inside the workspace settings dialog. Shows inline upload progress while
+  an import runs, then renders a structured result summary with created counts,
+  skipped/warning details, members left out, and direct links to newly created boards
+  or wikis.
 -->
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
@@ -15,6 +17,7 @@
   import { saveBlob } from '$lib/save.ts';
   import {
     IMPORT_FORMATS,
+    NOTE_FORMATS,
     type ImportFormat,
     type ImportSummary,
   } from '$lib/state/import-types.ts';
@@ -48,6 +51,7 @@
 
   const uid = $props.id();
   let format = $state<ImportFormat>('fvoci');
+  let groupByMonth = $state(false);
   let packingFolder = $state(false);
   let folderError = $state<string | undefined>(undefined);
   let importField: HTMLInputElement | null = null;
@@ -69,12 +73,24 @@
     fvoci: '.fvoci,.zip,application/zip',
     trello: '.json,application/json',
     notion: '.zip,application/zip',
+    evernote: '.enex,application/enex+xml,application/xml,text/xml',
+    keep: '.zip,application/zip',
+    bear: '.bear2bk,.textpack,.textbundle,.zip,application/zip',
+    applenotes: '.zip,application/zip',
+    logseq: '.zip,application/zip',
+    roam: '.json,.zip,application/json,application/zip',
   };
 
   const FORMAT_LABELS: Record<ImportFormat, () => string> = {
     fvoci: m.shell_import_format_fvoci,
     trello: m.shell_import_format_trello,
     notion: m.shell_import_format_notion,
+    evernote: m.shell_import_format_evernote,
+    keep: m.shell_import_format_keep,
+    bear: m.shell_import_format_bear,
+    applenotes: m.shell_import_format_applenotes,
+    logseq: m.shell_import_format_logseq,
+    roam: m.shell_import_format_roam,
   };
 
   const hintText = $derived.by(() => {
@@ -83,6 +99,18 @@
         return m.shell_import_hint_trello({ workspace: workspaceName });
       case 'notion':
         return m.shell_import_hint_notion({ workspace: workspaceName });
+      case 'evernote':
+        return m.shell_import_hint_evernote({ workspace: workspaceName });
+      case 'keep':
+        return m.shell_import_hint_keep({ workspace: workspaceName });
+      case 'bear':
+        return m.shell_import_hint_bear({ workspace: workspaceName });
+      case 'applenotes':
+        return m.shell_import_hint_applenotes({ workspace: workspaceName });
+      case 'logseq':
+        return m.shell_import_hint_logseq({ workspace: workspaceName });
+      case 'roam':
+        return m.shell_import_hint_roam({ workspace: workspaceName });
       default:
         return m.shell_import_hint({ workspace: workspaceName });
     }
@@ -165,8 +193,9 @@
     const workspaceId = workspace.info?.id;
     if (!file || workspaceId === undefined) return;
     const chosenFormat = format;
+    const grouping = NOTE_FORMATS.has(chosenFormat) && groupByMonth ? 'month' : undefined;
     const session = onStartImport();
-    void workspace.importArchive(file, chosenFormat).then((result) => {
+    void workspace.importArchive(file, chosenFormat, grouping).then((result) => {
       if (result) onImported(workspaceId, result, session);
     });
   }
@@ -239,6 +268,17 @@
         format = next;
       }}
     />
+    {#if NOTE_FORMATS.has(format)}
+      <label class="flex items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          class="accent-primary"
+          bind:checked={groupByMonth}
+          data-testid="import-group-by-month"
+        />
+        {m.shell_import_group_by_month()}
+      </label>
+    {/if}
   {/if}
 
   <div class="flex flex-wrap gap-2">

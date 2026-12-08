@@ -1,0 +1,227 @@
+//! The notes of long-kept note apps and outliners imported as the pages of a wiki:
+//! Evernote's `.enex` ([`evernote_enex`]), Google Keep in a Takeout ([`google_keep`]),
+//! Bear and Apple Notes ([`bear_apple`]), and Logseq and Roam Research ([`outliners`]).
+//!
+//! Each reader turns its export into [`Note`]s: a title and Markdown, where the note sits
+//! (folders, a journal's day), when it was made and changed, and its tags, with the files
+//! of the export it may show ([`resolve::Assets`]). [`pages`] lays the notes out as the
+//! tree of one wiki and makes their bodies with the importers' Markdown converter, under
+//! the bounds of the import, before anything is stored; the staged wiki is then
+//! committed as every external import is (`staged`), its files streamed into blobs and
+//! the times the notes came with kept.
+
+mod bear_apple;
+mod enex_data;
+mod enex_note;
+mod evernote_enex;
+mod google_keep;
+mod html;
+mod html_parts;
+mod markdown_text;
+mod outline;
+mod outliners;
+mod pages;
+mod resolve;
+mod roam;
+#[cfg(test)]
+mod tests;
+
+use std::io::Read as _;
+use std::path::Path;
+use std::time::Instant;
+
+use jiff::civil::Date;
+
+pub(crate) use enex_data::Base64Span;
+
+use super::ImportOptions;
+use super::bundle::SafeBundle;
+use super::staged::FileOrigin;
+use super::summary::{BundleLimits, ImportFormat, ImportSummary, NoteGrouping};
+use crate::app::App;
+use crate::error::AppError;
+use resolve::Assets;
+
+/// What an import of notes is asked beyond its format.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NoteImport {
+    /// How the pages are grouped in the wiki.
+    pub grouping: NoteGrouping,
+    /// The name of the uploaded file, which names the wiki where the export does not (an
+    /// `.enex` is named after its notebook).
+    pub file_name: Option<String>,
+}
+
+/// One note of an export, before it is a page.
+#[derive(Debug, Default)]
+struct Note {
+    /// The identifier of its page, given before the pages are laid out so that a note
+    /// may name another (a block reference of an outliner).
+    id: String,
+    title: String,
+    markdown: String,
+    /// The directory of the bundle its relative links and images are read against.
+    base_dir: String,
+    /// The path of the note in the bundle, which a relative link of another may name.
+    path: Option<String>,
+    /// The folders it sits in, outermost first: they become pages of the wiki.
+    folders: Vec<String>,
+    /// The day of a journal's note, which sits under the journals by year and month.
+    day: Option<Date>,
+    /// When it was made and last changed, in milliseconds since the Unix epoch.
+    created: Option<i64>,
+    updated: Option<i64>,
+    /// Its tags or labels, shown at the top of its page.
+    tags: Vec<String>,
+    /// The emoji of its page (a pinned note's 📌).
+    icon: Option<&'static str>,
+    /// Other names `[[links]]` may reach it by.
+    aliases: Vec<String>,
+}
+
+/// What a reader read of an export: its notes, the files they may show, and what it
+/// skipped or changed on the way.
+#[derive(Debug)]
+struct Exported {
+    /// The title the export gives its wiki, if any (a Logseq graph's folder).
+    title: Option<String>,
+    notes: Vec<Note>,
+    assets: Assets,
+    summary: ImportSummary,
+}
+
+impl Exported {
+    fn new(format: ImportFormat) -> Self {
+        Self {
+            title: None,
+            notes: Vec::new(),
+            assets: Assets::default(),
+            summary: ImportSummary::new(format),
+        }
+    }
+}
+
+impl App {
+    /// Imports the notes of an export of `format` (Evernote, Google Keep, Bear, Apple
+    /// Notes, Logseq or Roam) at `path` into `workspace_id` on behalf of `modified_by`, as
+    /// the pages of one wiki laid out as `notes` asks.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 if the workspace is outside reach or `modified_by` is not a non-guest
+    /// member of it; 400 or 413 if the export is malformed, unsafe (an XML document type
+    /// that declares entities, a path that leaves the bundle) or past the bounds of the
+    /// import or the wiki; 400 if `format` is not one of notes; and 500 on storage or
+    /// database failure. Any error leaves nothing stored.
+    pub async fn import_notes(
+        &self,
+        path: &Path,
+        format: ImportFormat,
+        workspace_id: &str,
+        modified_by: &str,
+        notes: &NoteImport,
+    ) -> Result<ImportSummary, AppError> {
+        let largest_file = self.file_limits().await?.largest_file;
+        let limits = BundleLimits::for_largest_file(largest_file);
+        let (options, limits) = self
+            .import_bounds(workspace_id, modified_by, limits)
+            .await?;
+        self.import_notes_within(path, format, notes, &options, &limits)
+            .await
+    }
+
+    /// Imports the notes of `path` as [`App::import_notes`] does, once the importer was
+    /// checked and the limits set.
+    pub(super) async fn import_notes_within(
+        &self,
+        path: &Path,
+        format: ImportFormat,
+        notes: &NoteImport,
+        options: &ImportOptions,
+        limits: &BundleLimits,
+    ) -> Result<ImportSummary, AppError> {
+        let deadline = Instant::now() + limits.parse_timeout;
+        let named = notes.file_name.as_deref().map(file_stem);
+        if format == ImportFormat::Evernote {
+            let exported = evernote_enex::read_enex(path, limits, deadline).await?;
+            let staged =
+                pages::stage(exported, named, notes.grouping, limits, options, deadline).await?;
+            return self
+                .commit_staged_archive(staged, FileOrigin::Upload(path), options, limits)
+                .await;
+        }
+        if format == ImportFormat::Roam && !is_zip(path).await? {
+            let exported = roam::read_roam_file(path, limits).await?;
+            let staged =
+                pages::stage(exported, named, notes.grouping, limits, options, deadline).await?;
+            return self
+                .commit_staged_archive(staged, FileOrigin::Nowhere, options, limits)
+                .await;
+        }
+        let bundle = SafeBundle::open(path, &self.config().tmp_dir(), *limits).await?;
+        let exported = match format {
+            ImportFormat::Keep => google_keep::read_keep(&bundle, limits, deadline).await?,
+            ImportFormat::Bear | ImportFormat::AppleNotes => {
+                bear_apple::read_notes(&bundle, format, limits, deadline).await?
+            }
+            ImportFormat::Logseq | ImportFormat::Roam => {
+                outliners::read_outliner(&bundle, format, limits, deadline).await?
+            }
+            ImportFormat::Fvoci
+            | ImportFormat::Trello
+            | ImportFormat::Notion
+            | ImportFormat::Evernote => {
+                return Err(AppError::bad_request(format_args!(
+                    "import format `{format}` is not one of notes"
+                )));
+            }
+        };
+        let staged =
+            pages::stage(exported, named, notes.grouping, limits, options, deadline).await?;
+        self.commit_staged_archive(staged, FileOrigin::Bundle(&bundle), options, limits)
+            .await
+    }
+}
+
+/// The name of an uploaded file without its extension (`Recipes.enex` → `Recipes`).
+fn file_stem(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let stem = match last.rsplit_once('.') {
+        Some((stem, _)) if !stem.trim().is_empty() => stem,
+        _ => last,
+    };
+    stem.trim().to_owned()
+}
+
+/// Whether the file at `path` begins as a ZIP archive does.
+async fn is_zip(path: &Path) -> Result<bool, AppError> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let mut head = [0_u8; 4];
+        let mut file = std::fs::File::open(&path).map_err(|error| {
+            AppError::internal(format_args!("cannot open import file: {error}"))
+        })?;
+        match file.read_exact(&mut head) {
+            Ok(()) => Ok(&head == b"PK\x03\x04"),
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+            Err(error) => Err(AppError::internal(format_args!(
+                "cannot read import file: {error}"
+            ))),
+        }
+    })
+    .await
+    .map_err(|error| AppError::internal(format_args!("import file read task failed: {error}")))?
+}
+
+/// The default title of the wiki of an import of `format`.
+const fn default_title(format: ImportFormat) -> &'static str {
+    match format {
+        ImportFormat::Evernote => "Evernote",
+        ImportFormat::Keep => "Google Keep",
+        ImportFormat::Bear => "Bear",
+        ImportFormat::AppleNotes => "Apple Notes",
+        ImportFormat::Logseq => "Logseq",
+        ImportFormat::Roam => "Roam Research",
+        ImportFormat::Fvoci | ImportFormat::Trello | ImportFormat::Notion => "Notes",
+    }
+}
