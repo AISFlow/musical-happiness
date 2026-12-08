@@ -2555,6 +2555,7 @@ CREATE UNIQUE INDEX booking_slots_one_booking_idx
     ON booking_slots (org_id, page_id, slot_start) WHERE status = 'booked';
 CREATE INDEX booking_slots_page_idx ON booking_slots (org_id, page_id, slot_start);
 CREATE INDEX booking_slots_host_idx ON booking_slots (host_id, slot_start);
+CREATE INDEX booking_slots_card_idx ON booking_slots (org_id, card_id) WHERE card_id IS NOT NULL;
 ALTER TABLE booking_slots ENABLE ROW LEVEL SECURITY;
 ALTER TABLE booking_slots FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON booking_slots USING (

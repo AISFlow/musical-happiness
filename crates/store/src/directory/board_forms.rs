@@ -194,7 +194,9 @@ async fn booking_opened_by(
         "SELECT p.org_id, p.id, p.container_id, p.token, p.host_id FROM booking_pages AS p \
          JOIN containers AS b ON b.id = p.container_id \
          JOIN workspaces AS t ON t.id = b.workspace_id \
-         JOIN organizations AS o ON o.id = t.org_id WHERE p.token = ",
+         JOIN organizations AS o ON o.id = t.org_id \
+         JOIN workspace_members AS wm ON wm.workspace_id = b.workspace_id AND wm.user_id = p.host_id \
+         JOIN users AS u ON u.id = p.host_id WHERE p.token = ",
     );
     sql.bind(token)
         .push_bind(" AND p.enabled = ", true)
@@ -202,8 +204,12 @@ async fn booking_opened_by(
         .push_bind(" AND b.is_template = ", false)
         .push_bind(" AND o.kind = ", "shared")
         .push_bind(" AND o.public_links = ", true)
+        .push(
+            " AND wm.role <> 'guest' AND u.deleted_at IS NULL \
+             AND u.erased_at IS NULL AND u.processing_suspended_at IS NULL",
+        )
         .push(IN_USE)
-        .push(&scope.same_organization(&[("p", "b"), ("b", "t")]));
+        .push(&scope.same_organization(&[("p", "b"), ("b", "t"), ("wm", "b")]));
     let Some(row) = scope.fetch_optional(sql).await? else {
         return Ok(None);
     };

@@ -686,3 +686,102 @@ async fn purging_a_card_clears_booking_slot_card_id_and_cross_board_create_enfor
     );
     test.teardown().await;
 }
+
+#[tokio::test]
+async fn guest_demotion_and_suspended_or_deleting_hosts_cannot_serve_or_book() {
+    let test = common::setup().await;
+    let admin = common::user(&test, "admin").await;
+    let host = common::user(&test, "host").await;
+    let deleting = common::user(&test, "deleting").await;
+    let suspended = common::user(&test, "suspended").await;
+    let b1 = board(&test, &test.workspace_id, &host).await;
+    let b2 = board(&test, &test.workspace_id, &deleting).await;
+    let b3 = board(&test, &test.workspace_id, &suspended).await;
+    let p_host = test
+        .create_booking_page(&page(&b1, &host, &token('m')))
+        .await
+        .expect("host page");
+    let p_del = test
+        .create_booking_page(&page(&b2, &deleting, &token('n')))
+        .await
+        .expect("deleting page");
+    let p_sus = test
+        .create_booking_page(&page(&b3, &suspended, &token('o')))
+        .await
+        .expect("suspended page");
+
+    let changed = test
+        .change_workspace_role(
+            &test.workspace_id,
+            &host,
+            (WorkspaceRole::Member, WorkspaceRole::Guest),
+            &admin,
+        )
+        .await
+        .expect("demote to guest");
+    assert!(
+        matches!(changed, MembershipChange::Done { .. }),
+        "expected Member->Guest demotion: {changed:?}"
+    );
+    assert_eq!(
+        count(
+            &test,
+            &format!("SELECT count(*) FROM booking_pages WHERE host_id = '{host}'")
+        )
+        .await,
+        0,
+        "demotion to Guest must wipe host booking pages"
+    );
+    assert!(
+        test.open_booking_page(&p_host.token)
+            .await
+            .expect("open demoted")
+            .is_none(),
+        "demoted Guest token must not open"
+    );
+    assert!(
+        matches!(
+            test.create_booking_page(&page(&b1, &host, &token('r')))
+                .await,
+            Err(StoreError::NotFound(_))
+        ),
+        "Guest-Editor must not create a booking page"
+    );
+
+    test.system()
+        .execute_unchecked(&format!(
+            "UPDATE users SET deleted_at = NOW() WHERE id = '{deleting}'"
+        ))
+        .await
+        .expect("mark deleting");
+    test.system()
+        .execute_unchecked(&format!(
+            "UPDATE users SET processing_suspended_at = NOW(), \
+             processing_suspended_reason = 'PIPA Art. 37' WHERE id = '{suspended}'"
+        ))
+        .await
+        .expect("mark suspended");
+    for (label, p) in [("deleting", &p_del), ("suspended", &p_sus)] {
+        assert!(
+            test.open_booking_page(&p.token)
+                .await
+                .expect("open check")
+                .is_none(),
+            "{label} host page must not open"
+        );
+        assert!(
+            matches!(
+                book(
+                    &test,
+                    &opened(&test.org_id, p),
+                    &p.token,
+                    &claim("ada", TWO_PM)
+                )
+                .await,
+                Err(StoreError::NotFound(_))
+            ),
+            "{label} host page must refuse slot claims"
+        );
+    }
+    test.teardown().await;
+}
