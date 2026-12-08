@@ -1,7 +1,6 @@
 //! The HTTP API, all of it under `/api/v1`.
 //!
-//! One module per area. Each module exposes a `routes()` function, and [`router`] puts
-//! them together.
+//! One module per area, each with a `routes()` function; [`router`] puts them together.
 
 mod access;
 mod account_deletion;
@@ -78,6 +77,7 @@ mod page_versions;
 mod password_reset;
 mod plans;
 mod public_links;
+mod public_sites;
 mod query;
 mod reactions;
 mod reader;
@@ -241,6 +241,7 @@ fn routes() -> Routes {
         .merge(search::routes())
         .merge(content_search::routes())
         .merge(public_links::routes())
+        .merge(public_sites::routes())
         .merge(board_forms::routes())
         .merge(automations::routes())
         .merge(reactions::routes())
@@ -263,7 +264,8 @@ fn routes() -> Routes {
         uploads,
         shared: shared::routes()
             .merge(calendar_feed::feed_routes())
-            .merge(board_forms::public_routes()),
+            .merge(board_forms::public_routes())
+            .merge(public_sites::public_routes()),
         mail_events: mail_events::routes(),
     }
 }

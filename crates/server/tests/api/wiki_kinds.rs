@@ -8,6 +8,8 @@
 //! reach every kind. [`REACHED`] says which is which; the test asks every operation of the
 //! contract that names a container or something of one, and one without a row fails it.
 
+mod naming;
+
 use std::collections::BTreeSet;
 
 use fvoci_model::{ContainerKind, ContainerKinds};
@@ -18,6 +20,7 @@ use serde_json::{Value, json};
 use crate::common::{
     ApiResponse, Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer, UNKNOWN_ID,
 };
+use naming::NAMING;
 
 /// The set of container kinds an operation reaches by what it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +44,8 @@ impl Reaches {
     const LINKED: Self = Self(ContainerKinds::LINKED);
     /// Boards, wikis and courses alike; a diary named there is not there.
     const COPIED: Self = Self(ContainerKinds::COPIED);
+    /// Boards and wikis: what is published as a site.
+    const PUBLISHED: Self = Self(ContainerKinds::PUBLISHED);
     /// Boards, wikis, diaries and courses alike.
     const EVERY: Self = Self(ContainerKinds::EVERY);
 
@@ -74,6 +79,10 @@ const REACHED: &[(&str, Reaches)] = &[
     // Its sharing: a board's link reads its cards, a wiki's its pages.
     ("getPublicLink", Reaches::LINKED),
     ("setPublicLink", Reaches::LINKED),
+    // Its site: a board's or a wiki's (`/s/{slug}`).
+    ("getPublicSiteSettings", Reaches::PUBLISHED),
+    ("setPublicSiteSettings", Reaches::PUBLISHED),
+    ("deletePublicSiteSettings", Reaches::PUBLISHED),
     // Its files.
     ("uploadFile", Reaches::EVERY),
     ("getFile", Reaches::EVERY),
@@ -315,35 +324,6 @@ const REACHED: &[(&str, Reaches)] = &[
     ("getSharedUnitTree", Reaches::COURSES),
     ("getSharedUnit", Reaches::COURSES),
     ("getSharedTrip", Reaches::TRIPS),
-];
-
-/// The parameters of a path that name a container or something that is of one.
-const NAMING: [&str; 25] = [
-    "{diaryId}",
-    "{entryId}",
-    "{courseId}",
-    "{unitId}",
-    "{meetingId}",
-    "{examId}",
-    "{reviewId}",
-    "{noteId}",
-    "{tripId}",
-    "{travelerId}",
-    "{stopId}",
-    "{itemId}",
-    "{bookingId}",
-    "{expenseId}",
-    "{taskId}",
-    "{contactId}",
-    "{containerId}",
-    "{boardId}",
-    "{wikiId}",
-    "{cardId}",
-    "{blockId}",
-    "{pageId}",
-    "{commentId}",
-    "{uploadId}",
-    "{fileId}",
 ];
 
 #[derive(Debug, Clone)]
@@ -1153,8 +1133,10 @@ fn operations_that_name_one() -> Vec<(Method, String, String)> {
     .expect("the contract is JSON");
     let mut found = Vec::new();
     for (path, methods) in contract["paths"].as_object().expect("paths") {
-        // Personal time entry routes use `{entryId}` for a time entry, not a diary entry.
+        // Personal time entry routes use `{entryId}` for a time entry, not a diary entry;
+        // a site's pages and files are named by the site, which reaches no other kind.
         if path.starts_with("/api/v1/users/me/time/")
+            || path.starts_with("/api/v1/public/sites/")
             || !NAMING.iter().any(|parameter| path.contains(parameter))
         {
             continue;

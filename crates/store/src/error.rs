@@ -295,6 +295,8 @@ pub enum Taken {
     TeamName,
     /// The last use of a link of an invitation: it was used as often as it may be.
     LinkUse,
+    /// The address of a site: another site, of any organization, has it.
+    SiteSlug,
 }
 
 impl std::fmt::Display for Taken {
@@ -306,6 +308,7 @@ impl std::fmt::Display for Taken {
             Self::WorkspaceName => "the name of the workspace",
             Self::TeamName => "the name of the team",
             Self::LinkUse => "the last use of the invitation",
+            Self::SiteSlug => "the address of the site",
         })
     }
 }

@@ -139,6 +139,7 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "organization_members",
     "organizations",
     "public_links",
+    "public_sites",
     "reactions",
     "reader_feeds",
     "reader_highlights",

@@ -72,6 +72,12 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     // An intake form's address the member was never given.
     "getPublicForm",
     "submitPublicForm",
+    // A site's address the member was never given.
+    "clonePublicSite",
+    "getPublicSite",
+    "getPublicSiteFile",
+    "getPublicSitePage",
+    "searchPublicSite",
     // A link the member did not make, and the empty body of the sweep.
     "acceptInvitation",
     "revokeInvitation",

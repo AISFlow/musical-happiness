@@ -24,6 +24,7 @@ mod geo;
 mod plans;
 mod seals;
 mod sign_in;
+mod sites;
 
 /// What a kind of problem is the kind of: every error either has a reason, and is the
 /// problem of that reason whatever its status, or has none and is the problem of its
@@ -216,7 +217,6 @@ fn describe_reason(reason: Reason) -> &'static str {
         | Reason::TeamSelfJoining
         | Reason::GuestRoleLimit
         | Reason::GuestCannotJoinTeam
-        | Reason::SharingDisabled
         | Reason::TokenForbiddenEndpoint
         | Reason::TokenScopeInsufficient
         | Reason::ApiTokensDisallowed
@@ -257,14 +257,15 @@ fn describe_reason(reason: Reason) -> &'static str {
 }
 
 /// The description of a reason of uploads and archives, of a spreadsheet's import, of the
-/// geo proxy, a plan, a page's seals, the search of bodies, a wiki's tree or editing together.
+/// geo proxy, a plan, a page's seals, sharing, the search of bodies, a wiki's tree or
+/// editing together.
 fn describe_the_rest(reason: Reason) -> &'static str {
     sign_in::describe_sign_in(reason)
         .or_else(|| geo::describe_geo(reason).or_else(|| geo::describe_reader(reason)))
         .or_else(|| plans::describe_plans(reason))
         .or_else(|| describe_transfer(reason))
         .or_else(|| archive::describe_archive(reason))
-        .or_else(|| seals::describe_seals(reason))
+        .or_else(|| seals::describe_seals(reason).or_else(|| sites::describe_sites(reason)))
         .or_else(|| describe_spreadsheet(reason))
         .or_else(|| describe_search(reason))
         .or_else(|| describe_page_tree(reason))
@@ -872,9 +873,6 @@ fn describe_access(reason: Reason) -> Option<&'static str> {
         Reason::GuestRoleLimit => "Status 403. A guest of a workspace has no role above editor.",
         Reason::GuestCannotJoinTeam => {
             "Status 409. A guest of a workspace cannot be added to a team: only workspace members who work there belong to one."
-        }
-        Reason::SharingDisabled => {
-            "Status 403. Sharing a board with whoever has its link is turned off in the configuration of this server."
         }
         Reason::TokenForbiddenEndpoint => {
             "Status 403, for a request with a personal API token (`Authorization: Bearer fvoci_pat_...`) to an operation that is not open to one: what is of the account (its password, sessions, tokens, notifications and settings), of who is on what (members, invitations, groups), of what is shared (public links), and of an administrator (`/org/...`). Status 401 for the handshake of the websocket, which a token opens for nothing. A token is sent in the `Authorization` header alone; in the session cookie it opens nothing. Sign in, or do it in the app."

@@ -1,10 +1,8 @@
 //! SQL storage for the fvoci server, on PostgreSQL 17 or later.
 //!
 //! [`Store`] is the one entry point. It is cheap to clone and safe to share between
-//! tasks. Every method that writes more than one statement runs in a transaction.
-//!
-//! The schema is this server's own: a list of migrations applied by sqlx's migrator.
-//!
+//! tasks. Every method that writes more than one statement runs in a transaction. The
+//! schema is this server's own: a list of migrations applied by sqlx's migrator.
 //! No `unsafe` here: what reaches the database as SQL text is held to `&'static str` by
 //! the types of `db.rs`, and `clippy.toml` refuses the `leak`s that would make one of a
 //! string at run time. One door stays open to safe code: a string borrowed from a
@@ -112,6 +110,7 @@ mod person_names;
 mod privacy_notices;
 mod product_stats;
 mod public_links;
+mod public_sites;
 mod reactions;
 mod revisions;
 mod schema;
@@ -195,7 +194,7 @@ pub use course_exams::{
 pub use course_meetings::{MeetingNotificationPlace, MeetingNotified};
 pub use diaries::{DiaryMade, EntryMade};
 pub use directory::{
-    Looking, Making, OpenForm, Reach, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, SessionTaken,
+    Looking, Making, OpenForm, OpenSite, Reach, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, SessionTaken,
     SharedContainer, Sight, WorkspaceAccess,
 };
 pub use edu::{
@@ -254,6 +253,7 @@ pub use pages::Written;
 pub use password_reset::PASSWORD_RESET_LIFETIME_MILLIS;
 pub use person_names::ChangedName;
 pub use privacy_notices::{NOTICE_WINDOW_MOST, NoticeBatch, NoticeClaim, NoticeRecipient};
+pub use public_sites::SiteSearch;
 pub use reactions::Reacted;
 #[cfg(feature = "test-util")]
 pub use revisions::HeldWrite;

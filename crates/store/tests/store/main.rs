@@ -109,6 +109,7 @@ mod privacy_notice_sources;
 mod privacy_notices;
 mod provider_tokens;
 mod public_links;
+mod public_sites;
 mod reactions;
 mod reader;
 mod reader_marks;

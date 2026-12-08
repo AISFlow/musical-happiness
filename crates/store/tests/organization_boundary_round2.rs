@@ -600,6 +600,8 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     ("privacy_destruction_log", "privacy_destruction_log_is_kept"),
     // Nor that no link leads into a diary.
     ("public_links", "public_links_of_no_diary"),
+    // Nor that a site is a board or a wiki of a shared organization.
+    ("public_sites", "public_sites_of_shared_containers"),
     ("unit_notes", "unit_notes_course_of_its_organization"),
     ("unit_progress", "unit_progress_course_of_its_organization"),
     ("unit_reviews", "unit_reviews_course_of_its_organization"),
@@ -726,6 +728,9 @@ async fn every_key_without_the_organization_is_one_of_the_few_that_need_none() {
             ("public_links", "(container_id)"),
             // A secret the server makes.
             ("public_links", "(token)"),
+            // A site's address is one over the server; it is read before its
+            // organization is known.
+            ("public_sites", "(slug)"),
             ("subscriptions", "(block_id, user_id)"),
             // Server-generated identifier for each personal time entry.
             ("time_entries", "(id)"),

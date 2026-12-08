@@ -3,6 +3,7 @@
 // Method, path suffix, operation ID: every operation under `/w/{workspaceId}`, also
 // compared against the published contract. A parameter of the path is filled in with an
 // identifier of nothing; `{partNumber}` with 1, `{emoji}` with 👍.
+const SITE: &str = "/containers/{containerId}/public-site";
 pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "", "getWorkspace"),
     (
@@ -180,6 +181,9 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
         "/containers/{containerId}/public-link",
         "setPublicLink",
     ),
+    ("GET", SITE, "getPublicSiteSettings"),
+    ("PUT", SITE, "setPublicSiteSettings"),
+    ("DELETE", SITE, "deletePublicSiteSettings"),
     ("GET", "/boards/{boardId}/trash/cards", "getDeletedCards"),
     (
         "POST",

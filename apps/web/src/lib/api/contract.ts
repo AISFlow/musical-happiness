@@ -2429,6 +2429,135 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/sites/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A published site
+         * @description The site at `/s/{slug}` as anybody reads it, without a session: its title (its own,
+         *     or else its container's), description and icon, whether it is a wiki's or a board's,
+         *     what it lets readers do, and a wiki's pages without their bodies or a board's
+         *     properties, views and first 500 cards without their bodies (`cardsComplete` says
+         *     whether that is all). Nothing names a user: makers, writers and the people of cards
+         *     and of views' filters are empty. `allowTemplateClone` is `true` only where the
+         *     organization lets what is in it be copied out. 404 for an address that opens no
+         *     enabled site, of an organization in use whose public links are on; 429 for a client
+         *     address that has had many such answers within a minute.
+         */
+        get: operations["getPublicSite"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/sites/{slug}/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy a published site into a workspace of your own
+         * @description Copies the site's wiki (its pages, their tree and bodies) or board (its properties,
+         *     views and cards) with their attachments and the files their bodies show into
+         *     `workspaceId`, where the user becomes the copy's admin: a template, holding nothing
+         *     of the people it came from. Comments, versions, reactions and members are not
+         *     copied; makers and writers become the user; mentions become plain text; the values
+         *     of person properties and the people of views' filters are emptied; a reference to
+         *     anything outside the copy becomes plain text. The copy is held to the target
+         *     organization's limits (pages, and storage: 507 with the reason `storage_full`). 404
+         *     for an address that opens no site, or a site that is not to be copied
+         *     (`allowTemplateClone`, or its organization's `allowCopyOut`); 400 without
+         *     `workspaceId`; 404 for a workspace the user does not work in, or only as a guest.
+         */
+        post: operations["clonePublicSite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/sites/{slug}/files/{fileId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A file of a published site
+         * @description What `getFile` gives of a file of the site's board or wiki, read as `getPublicSite`
+         *     is: a file of another container is not there.
+         */
+        get: operations["getPublicSiteFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/sites/{slug}/pages/{pageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A page of a published site
+         * @description A page of the site's wiki, or a card of the site's board, with its body, read as
+         *     `getPublicSite` is. Nothing names a user: `createdBy` and `modifiedBy` are empty, and
+         *     so is the `userId` of every mention in its body. A reference in the body keeps its
+         *     `id` if it names a page or a card of the site, and has an empty one for anything
+         *     else. Its comments and its versions are not read. Anything but a live page or card of
+         *     the site is 404.
+         */
+        get: operations["getPublicSitePage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/sites/{slug}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search a published site
+         * @description The pages of the site's wiki, or the cards of its board, whose title or text holds
+         *     every word of `q` (the first 8), in any letter case: of that one container and
+         *     nothing else. Those whose title holds every word first, then the most recently
+         *     changed; each with a piece of its text around the first word. 404 where the site does
+         *     not let readers search it (`allowSearch`), as for an address that opens nothing; 400
+         *     for a `q` longer than 200 characters or a `limit` outside 1 to 30.
+         */
+        get: operations["searchPublicSite"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ready": {
         parameters: {
             query?: never;
@@ -6151,6 +6280,52 @@ export interface paths {
          */
         post: operations["setPublicLink"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/containers/{containerId}/public-site": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The site of a board or a wiki
+         * @description The settings of the container's site: its address, whether it is enabled, its title
+         *     and description, and what it lets readers do. A container that was never published
+         *     is not enabled and has no address (`slug` is empty); so is one that went to the trash
+         *     and came back, as the trash takes the site with it and frees its address. For the
+         *     container's admins; a diary, a course or a trip is 404.
+         */
+        get: operations["getPublicSiteSettings"];
+        /**
+         * Publish a board or a wiki as a site, or change its site
+         * @description Keeps the settings of the container's site, whole: `slug` is its address, 4 to 64
+         *     small ASCII letters, digits and hyphens, not at its ends, one over the server, and not
+         *     one the server keeps for itself (`api`, `shared`, `static` and such); `siteTitle` (at
+         *     most 120 characters; empty for the container's title) and `siteDescription` (at most
+         *     300) are what the site and link previews show. `enabled` publishes it at
+         *     `/s/{slug}`; `allowSearch` lets readers search it (on unless sent `false`);
+         *     `allowTemplateClone` lets a signed-in reader copy it into a workspace of their own
+         *     (`clonePublicSite`); `allowIndexing` lets search engines index it, which it is not
+         *     (`noindex`) otherwise. 409 with the reason `slug_taken` for an address another site
+         *     has. Where the server is configured without public links every request is 403
+         *     (`sharing_disabled`); while the organization has its public links off, enabling a
+         *     site is 403 (`public_links_off`). A board or a wiki of the user's own space is not
+         *     published (403). For the container's admins; a diary, a course or a trip is 404.
+         */
+        put: operations["setPublicSiteSettings"];
+        post?: never;
+        /**
+         * Take a board's or a wiki's site down
+         * @description Takes the container's site down and forgets its settings and address, which another
+         *     site may take then. A container without a site is left as it is (204 too). For the
+         *     container's admins; a diary, a course or a trip is 404.
+         */
+        delete: operations["deletePublicSiteSettings"];
         options?: never;
         head?: never;
         patch?: never;
@@ -16933,6 +17108,95 @@ export interface components {
             regenerate?: boolean | null;
         };
         /**
+         * @description The site of a board or a wiki, as its admins read and write it.
+         *
+         *     A container that was never published reads as a site that is not enabled, with no
+         *     address. Search in the site is allowed unless turned off; copying it as a template
+         *     and indexing by search engines are not, unless turned on.
+         */
+        PublicSite: {
+            /** @description Whether search engines are let index the site; otherwise it is `noindex`. */
+            allowIndexing: boolean;
+            /** @description Whether readers search the site's pages or cards. */
+            allowSearch: boolean;
+            /** @description Whether a signed-in reader copies the site into a workspace of their own. */
+            allowTemplateClone: boolean;
+            /** @description Whether anybody reads the site. */
+            enabled: boolean;
+            /** @description What the site says of itself to readers and link previews, at most 300 characters. */
+            siteDescription: string;
+            /** @description The site's title, at most 120 characters; empty for the container's own. */
+            siteTitle: string;
+            /** @description The address of the site, `/s/{slug}`: one over the server (`PublicSite::is_address`). */
+            slug: string;
+            /**
+             * Format: int64
+             * @description When the settings last changed, in milliseconds since the Unix epoch; left out
+             *     for a container that was never published.
+             */
+            updatedAt?: number;
+        };
+        /** @description What `clonePublicSite` takes. */
+        PublicSiteCloneRequest: {
+            /** @description The copy's title; left out or blank for the site's container's, with `copy`. */
+            title?: string | null;
+            /** @description The workspace the copy is made in: one the user works in, not as a guest. */
+            workspaceId: string;
+        };
+        /** @description A page or a card a search of a site finds. */
+        PublicSiteHit: {
+            /** @description The page's or the card's identifier, which `getPublicSitePage` reads. */
+            id: string;
+            /**
+             * @description A piece of its text around the first word found; empty where only the title
+             *     holds it.
+             */
+            snippet: string;
+            /** @description Its title. */
+            title: string;
+        };
+        /**
+         * @description A site as anybody reads it, without signing in: its words, what it lets readers do,
+         *     and the tree of a wiki's pages or a board's views and cards. Nothing of it names a
+         *     user: no member, no maker, no person of a card.
+         */
+        PublicSiteShell: {
+            /** @description Whether search engines are let index the site. */
+            allowIndexing: boolean;
+            /** @description Whether readers search the site (`searchPublicSite`). */
+            allowSearch: boolean;
+            /** @description Whether a signed-in reader copies the site (`clonePublicSite`). */
+            allowTemplateClone: boolean;
+            /** @description A board's properties of cards; empty for a wiki. */
+            cardProperties: components["schemas"]["CardPropertyDefinition"][];
+            /**
+             * @description A board's cards without their bodies, oldest first: at most 500
+             *     (`PublicSiteShell::CARDS_MAX`); empty for a wiki.
+             */
+            cards: components["schemas"]["Card"][];
+            /** @description Whether `cards` holds every card of the board. */
+            cardsComplete: boolean;
+            /** @description Whether the site is a wiki's or a board's. */
+            containerKind: components["schemas"]["ContainerKind"];
+            /** @description The container's icon; empty for none. */
+            icon: string;
+            /** @description A wiki's pages without their bodies, by `order`; empty for a board. */
+            pages: components["schemas"]["PageNode"][];
+            /** @description What the site says of itself. */
+            siteDescription: string;
+            /** @description The site's title: its own, or else the container's. */
+            siteTitle: string;
+            /** @description The site's address. */
+            slug: string;
+            /**
+             * Format: int64
+             * @description When the container or the site last changed, in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+            /** @description A board's views, naming nobody; empty for a wiki. */
+            views: components["schemas"]["Block"][];
+        };
+        /**
          * @description An option of a `select` property that the server draws for every card a form makes,
          *     from a source of secrets: the group a respondent is put in, which they are not told.
          */
@@ -24000,6 +24264,193 @@ export interface operations {
             };
         };
     };
+    getPublicSite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The address of the site (`/s/{slug}`), as `setPublicSiteSettings` keeps it. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The site. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSiteShell"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    clonePublicSite: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
+                "Accept-Language"?: string;
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
+            path: {
+                /** @description The address of the site (`/s/{slug}`), as `setPublicSiteSettings` keeps it. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicSiteCloneRequest"];
+            };
+        };
+        responses: {
+            /** @description The copy, and how many of the site's files it lacks. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CopiedContainerResult"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPublicSiteFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The address of the site (`/s/{slug}`), as `setPublicSiteSettings` keeps it. */
+                slug: string;
+                /** @description The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension. */
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The range of the file that was asked for, as `getFile` answers it. */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPublicSitePage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The address of the site (`/s/{slug}`), as `setPublicSiteSettings` keeps it. */
+                slug: string;
+                /** @description The identifier of a page of the site's wiki, or of a card of the site's board. */
+                pageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page or the card. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    searchPublicSite: {
+        parameters: {
+            query?: {
+                /** @description The words to find, at most 200 characters; the first 8 are looked for. Without one nothing is found. */
+                q?: string;
+                /** @description How many hits to answer with at most, from 1 to 30; 20 if left out. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The address of the site (`/s/{slug}`), as `setPublicSiteSettings` keeps it. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hits, the best first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSiteHit"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     ready: {
         parameters: {
             query?: never;
@@ -30103,6 +30554,110 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PublicLink"];
                 };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPublicSiteSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board or the wiki. A diary, a course or a trip is 404, as an identifier of nothing is. */
+                containerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The site's settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSite"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setPublicSiteSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board or the wiki. A diary, a course or a trip is 404, as an identifier of nothing is. */
+                containerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicSite"];
+            };
+        };
+        responses: {
+            /** @description The site's settings as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSite"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deletePublicSiteSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board or the wiki. A diary, a course or a trip is 404, as an identifier of nothing is. */
+                containerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The site is down. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {

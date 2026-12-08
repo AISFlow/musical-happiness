@@ -257,6 +257,7 @@ impl Named {
             // an administrator's.
             .replace("{tokenId}", "a-token-never-made")
             .replace("{token}", "a-token-never-made")
+            .replace("{slug}", "a-site-never-made")
             // The instance's suppression list of outgoing mail, which no member reads.
             .replace("{suppressionId}", "a-suppression-never-made")
             // An endpoint, event, and domain never made: the routes are the administrators'.

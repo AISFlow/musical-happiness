@@ -148,6 +148,25 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION board_forms_of_shared_boards() FROM PUBLIC;
 
+-- A public site is a board or a wiki of an organization that people work in together,
+-- published to anyone: never a diary, a course or a trip, nor anything of the space of
+-- one account.
+CREATE FUNCTION public_sites_of_shared_containers() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM containers AS c
+                   JOIN organizations AS o ON o.id = c.org_id
+                   WHERE c.id = NEW.container_id AND c.org_id = NEW.org_id
+                     AND c.kind IN ('board', 'wiki') AND o.kind = 'shared') THEN
+        RAISE EXCEPTION 'a public site is a board or a wiki of a shared organization'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public_sites_of_shared_containers() FROM PUBLIC;
+
 -- An automation runs on the cards of a board that people work on together: never on a
 -- diary, a page tree or a template, nor in the space of one account.
 CREATE FUNCTION board_automations_of_shared_boards() RETURNS trigger
@@ -1962,6 +1981,38 @@ CREATE TRIGGER public_links_of_no_diary
 ALTER TABLE public_links ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public_links FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON public_links USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- A board or a wiki published as a site at `/s/{slug}`. The slug is one address over
+-- the whole server, whichever organization holds it; it is read before the
+-- organization is known. A site is shown while `enabled` and its organization has its
+-- public links on; it is indexed by search engines only with `allow_indexing`.
+CREATE TABLE public_sites (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    slug text NOT NULL,
+    enabled boolean NOT NULL DEFAULT false,
+    site_title text NOT NULL DEFAULT '',
+    site_description text NOT NULL DEFAULT '',
+    allow_search boolean NOT NULL DEFAULT true,
+    allow_template_clone boolean NOT NULL DEFAULT false,
+    allow_indexing boolean NOT NULL DEFAULT false,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT public_sites_pkey PRIMARY KEY (org_id, container_id),
+    CONSTRAINT public_sites_slug_check CHECK (slug ~ '^[a-z0-9][a-z0-9-]{2,62}[a-z0-9]$'),
+    CONSTRAINT public_sites_site_title_check CHECK (char_length(site_title) <= 120),
+    CONSTRAINT public_sites_site_description_check CHECK (char_length(site_description) <= 300),
+    CONSTRAINT public_sites_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX public_sites_slug_key ON public_sites (slug);
+CREATE TRIGGER public_sites_of_shared_containers
+    BEFORE INSERT OR UPDATE OF org_id, container_id ON public_sites
+    FOR EACH ROW EXECUTE FUNCTION public_sites_of_shared_containers();
+ALTER TABLE public_sites ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public_sites FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON public_sites USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 

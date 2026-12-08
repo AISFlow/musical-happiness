@@ -1,0 +1,30 @@
+//! The parameters of a path that the table of [`super::REACHED`] is about.
+
+/// The parameters of a path that name a container or something that is of one.
+pub(super) const NAMING: [&str; 25] = [
+    "{diaryId}",
+    "{entryId}",
+    "{courseId}",
+    "{unitId}",
+    "{meetingId}",
+    "{examId}",
+    "{reviewId}",
+    "{noteId}",
+    "{tripId}",
+    "{travelerId}",
+    "{stopId}",
+    "{itemId}",
+    "{bookingId}",
+    "{expenseId}",
+    "{taskId}",
+    "{contactId}",
+    "{containerId}",
+    "{boardId}",
+    "{wikiId}",
+    "{cardId}",
+    "{blockId}",
+    "{pageId}",
+    "{commentId}",
+    "{uploadId}",
+    "{fileId}",
+];

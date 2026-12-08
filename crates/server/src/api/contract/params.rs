@@ -75,6 +75,11 @@ parameter!(BoardId: Path "boardId", String, True, "The identifier of the board."
 parameter!(ContainerId: Path "containerId", String, True, "The identifier of the board, the wiki, the diary or the course.");
 parameter!(PeopleContainerId: Path "containerId", String, True, "The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is: it is its owner's alone, with nobody to put on it.");
 parameter!(LinkedContainerId: Path "containerId", String, True, "The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is.");
+parameter!(PublishedContainerId: Path "containerId", String, True, "The identifier of the board or the wiki. A diary, a course or a trip is 404, as an identifier of nothing is.");
+parameter!(SiteSlug: Path "slug", String, True, "The address of the site (`/s/{slug}`), as `setPublicSiteSettings` keeps it.");
+parameter!(SitePageId: Path "pageId", String, True, "The identifier of a page of the site's wiki, or of a card of the site's board.");
+parameter!(SiteSearchText: Query "q", String, False, "The words to find, at most 200 characters; the first 8 are looked for. Without one nothing is found.");
+parameter!(SiteSearchLimit: Query "limit", i64, False, "How many hits to answer with at most, from 1 to 30; 20 if left out.");
 parameter!(CopiedContainerId: Path "containerId", String, True, "The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is.");
 parameter!(OwnWorkspaceId: Path "workspaceId", String, True, "The identifier of the workspace of the user's own space. 404 for any other workspace, which has no diaries, as for one the user of the session is no member of.");
 parameter!(DiaryId: Path "diaryId", String, True, "The identifier of the diary: a board of the `kind` `diary`. A board of another kind is 404, as an identifier of nothing is.");

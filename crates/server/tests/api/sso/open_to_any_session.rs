@@ -92,6 +92,14 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     // session; a token that opens no form answers as nothing (`board_form_submissions`).
     "getPublicForm",
     "submitPublicForm",
+    // A published site is read and found by anybody, with no session; its copy is made
+    // in a workspace the session opens, and holds nothing of the people of the site's
+    // organization (`public_sites`).
+    "clonePublicSite",
+    "getPublicSite",
+    "getPublicSiteFile",
+    "getPublicSitePage",
+    "searchPublicSite",
     "getUserSettings",
     "hello",
     // Leaving an organization is the account's own, as deleting the account takes it
