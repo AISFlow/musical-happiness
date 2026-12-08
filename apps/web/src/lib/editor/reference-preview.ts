@@ -45,6 +45,7 @@ export function watchPreviewIntent(root: HTMLElement, intent: PreviewIntent): ()
   let shown: HTMLElement | undefined;
 
   const open = (anchor: HTMLElement): void => {
+    if (anchor.dataset.state === 'unseen') return;
     const id = anchor.getAttribute(REFERENCE_ID_ATTRIBUTE);
     if (!id || !isBlockId(id) || !view || !previewsHere(view)) return;
     shown = anchor;

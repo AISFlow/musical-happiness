@@ -20,7 +20,7 @@
  */
 import { markdownToBlocks } from './markdown.ts';
 import type { DocMark, DocNode } from './schema.ts';
-import { isBlockId } from './schema-rules.ts';
+import { isBlockId, isTransclusionHeading } from './schema-rules.ts';
 
 /** The line that stands for a block that is not written as Markdown. */
 const TOKEN = /^%%fvoci:(\d+)%%$/;
@@ -149,7 +149,7 @@ class Writer {
     switch (node.type) {
       case 'paragraph': {
         const text = this.line(node);
-        if (text.trim() === '') throw new Unwritable();
+        if (text.trim() === '' || TOKEN.test(text.trim())) throw new Unwritable();
         return text;
       }
       case 'heading': {
@@ -182,6 +182,12 @@ class Writer {
       }
       case 'transclusion': {
         const heading = attr(node, 'heading');
+        if (
+          heading !== '' &&
+          (!isTransclusionHeading(heading) || heading.includes('\0') || /[\]\n]/.test(heading))
+        ) {
+          throw new Unwritable();
+        }
         const label = this.label(attr(node, 'id'), true);
         return `![[${label}${heading === '' ? '' : `#${heading}`}]]`;
       }
@@ -245,7 +251,12 @@ function asTransclusion(
   const label = at < 0 ? whole[1] : whole[1].slice(0, at);
   const heading = at < 0 ? undefined : whole[1].slice(at + 1);
   const id = resolve(label.trim());
-  if (id === undefined || heading === '') return undefined;
+  if (
+    id === undefined ||
+    (heading !== undefined && (!isTransclusionHeading(heading) || heading.includes('\0')))
+  ) {
+    return undefined;
+  }
   return { type: 'transclusion', attrs: heading === undefined ? { id } : { id, heading } };
 }
 
@@ -302,7 +313,7 @@ export function readSource(text: string, from: Pick<Source, 'blocks' | 'labels'>
   return content.map((node) => {
     const only =
       node.type === 'paragraph' && node.content?.length === 1 ? node.content[0] : undefined;
-    const token = only?.type === 'text' ? TOKEN.exec(only.text ?? '') : null;
+    const token = only?.type === 'text' && !only.marks?.length ? TOKEN.exec(only.text ?? '') : null;
     const kept = token ? from.blocks[Number(token[1])] : undefined;
     if (kept) return kept;
     return asTransclusion(node, resolve) ?? withReferences(node, resolve)[0] ?? node;

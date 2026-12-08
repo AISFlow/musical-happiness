@@ -17,13 +17,20 @@
 </script>
 
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
 
   import { watchPreviewIntent } from '$lib/editor/reference-preview.ts';
-  import { headingsOf, previewText, type BodyHeading } from '$lib/editor/transclusion-parts.ts';
+  import {
+    headingsOf,
+    PREVIEW_LETTERS,
+    previewText,
+    type BodyHeading,
+  } from '$lib/editor/transclusion-parts.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import type { LinkedBlock } from '$lib/state/references.ts';
-  import { Transcluded } from '$lib/state/transcluded.svelte.ts';
+  import { acquireTranscluded, type TranscludedLease } from '$lib/state/transcluded.svelte.ts';
+  import { mentionedIn } from '$lib/state/user-names.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   let { workspace }: { workspace: Workspace } = $props();
@@ -40,12 +47,19 @@
     text: string;
   }
 
-  let shown = $state.raw<(Read & { rect: DOMRect }) | undefined>(undefined);
+  let shown = $state.raw<(Read & { id: string; key: string; rect: DOMRect }) | undefined>(
+    undefined,
+  );
   /** The reading asked last: an answer to another is dropped. */
-  let asking: Transcluded | undefined;
+  let asking: TranscludedLease | undefined;
+  /** Monotonic token for `show()` / `hide()` ordering, guarding cache-hit microtasks. */
+  let turn = 0;
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a cache of answers, never drawn
   const kept = new Map<string, { read: Read; at: number }>();
   let described: HTMLElement | undefined;
+
+  const mentionLabel = (userId: string): string =>
+    workspace.userName(userId) ?? m['centerPanel.unknown-user']();
 
   function kindOf(block: LinkedBlock): string {
     if (block.kind === 'page') return m.editor_reference_page();
@@ -53,35 +67,77 @@
     return m.editor_preview_card();
   }
 
-  async function readOf(id: string): Promise<Read | undefined> {
-    const hit = kept.get(id);
-    if (hit && Date.now() - hit.at < KEPT_MS) return hit.read;
-    const reading = new Transcluded(workspace, id);
-    asking?.stop();
-    asking = reading;
-    await reading.read();
-    reading.stop();
-    if (asking !== reading) return undefined;
-    const state = reading.state;
-    if (state.status !== 'shown') return undefined;
+  const activeWorkspace = (): { id: string | undefined; ready: boolean } => ({
+    id: workspace.info?.id,
+    ready: workspace.entered === 'ready',
+  });
+
+  async function readOf(id: string): Promise<{ key: string; read: Read } | undefined> {
+    const start = activeWorkspace();
+    if (!start.id || !start.ready) return undefined;
+    const workspaceId = start.id;
+    const key = `${workspaceId}/${id}`;
+    const titles = referenceTitles(workspace);
+    const live = titles.of(id);
+    if (live === null) {
+      kept.delete(key);
+      return undefined;
+    }
+    const hit = kept.get(key);
+    if (hit && live !== undefined && Date.now() - hit.at < KEPT_MS) {
+      return { key, read: hit.read };
+    }
+    const lease = acquireTranscluded(workspace, id);
+    asking?.release();
+    asking = lease;
+    await lease.ensure();
+    const state = lease.read.state;
+    lease.release();
+    if (asking === lease) asking = undefined;
+    const afterRead = activeWorkspace();
+    if (afterRead.id !== workspaceId || !afterRead.ready) return undefined;
+    if (state.status !== 'shown') {
+      kept.delete(key);
+      return undefined;
+    }
+    const users = mentionedIn(state.body);
+    if (users.length > 0) await workspace.learnUsers(users);
+    const afterUsers = activeWorkspace();
+    if (afterUsers.id !== workspaceId || !afterUsers.ready) return undefined;
+    if (titles.of(id) === null) {
+      kept.delete(key);
+      return undefined;
+    }
     const where = workspace.containers.find((each) => each.id === state.block.containerId);
     const read: Read = {
       title: state.block.title || m.editor_reference_untitled(),
       icon: state.block.icon,
       path: [where?.title ?? '', kindOf(state.block)].filter((part) => part !== ''),
-      headings: headingsOf(state.body),
-      text: previewText(state.body),
+      headings: headingsOf(state.body, mentionLabel),
+      text: previewText(state.body, PREVIEW_LETTERS, mentionLabel),
     };
-    kept.set(id, { read, at: Date.now() });
-    return read;
+    kept.set(key, { read, at: Date.now() });
+    return { key, read };
+  }
+
+  function clearShown(): void {
+    asking?.release();
+    asking = undefined;
+    shown = undefined;
+    described?.removeAttribute('aria-describedby');
+    described = undefined;
   }
 
   async function show(anchor: HTMLElement, id: string): Promise<void> {
+    if (anchor.dataset.state === 'unseen') return;
+    const mine = ++turn;
     popoverChunk.load();
-    const read = await readOf(id);
-    if (!read || !anchor.isConnected) return;
-    hide();
-    shown = { ...read, rect: anchor.getBoundingClientRect() };
+    const loaded = await readOf(id);
+    if (mine !== turn || !loaded || !anchor.isConnected || anchor.dataset.state === 'unseen') {
+      return;
+    }
+    clearShown();
+    shown = { ...loaded.read, id, key: loaded.key, rect: anchor.getBoundingClientRect() };
     // The reference is what it describes, for whoever reads the screen aloud.
     const link = anchor.querySelector('a') ?? anchor;
     link.setAttribute('aria-describedby', POPOVER_ID);
@@ -89,22 +145,56 @@
   }
 
   function hide(): void {
-    asking?.stop();
-    asking = undefined;
-    shown = undefined;
-    described?.removeAttribute('aria-describedby');
-    described = undefined;
+    turn += 1;
+    clearShown();
   }
 
-  onMount(() =>
-    watchPreviewIntent(document.body, {
+  // Clear preview cache and dismiss popover on workspace switch, exit, or personal-space lock.
+  $effect(() => {
+    const current = activeWorkspace();
+    if (current.id === '' && !current.ready) {
+      /* track both workspace ID and readiness */
+    }
+    untrack(() => {
+      kept.clear();
+      hide();
+    });
+  });
+
+  // Immediately dismiss and purge if the currently shown reference is revoked or deleted.
+  $effect(() => {
+    const current = shown;
+    if (!current) return;
+    if (referenceTitles(workspace).of(current.id) === null) {
+      untrack(() => {
+        kept.delete(current.key);
+        hide();
+      });
+    }
+  });
+
+  onMount(() => {
+    const stop = watchPreviewIntent(document.body, {
       show: (anchor, id) => void show(anchor, id),
       hide,
-    }),
-  );
+    });
+    return () => {
+      stop();
+      kept.clear();
+      hide();
+    };
+  });
 </script>
 
 {#if shown && popoverChunk.value}
   {@const Popover = popoverChunk.value}
-  <Popover {...shown} id={POPOVER_ID} />
+  <Popover
+    title={shown.title}
+    icon={shown.icon}
+    path={shown.path}
+    headings={shown.headings}
+    text={shown.text}
+    rect={shown.rect}
+    id={POPOVER_ID}
+  />
 {/if}

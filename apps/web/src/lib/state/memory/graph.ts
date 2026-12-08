@@ -210,9 +210,18 @@ function localGraph(walk: Walk, focusId: string, depth: 1 | 2): WorkspaceGraph {
   for (let hop = 0; hop < depth && frontier.length > 0; hop += 1) {
     const at = new Set(frontier);
     const weight = new Map<string, number>();
-    const related = frontier.flatMap((id) =>
-      relationsOf(world, id).map((link) => ({ source: id, target: link.card })),
-    );
+    const seenRelations = new Set<string>();
+    const related: Link[] = [];
+    for (const block of candidates.values()) {
+      if (block.type !== 'card') continue;
+      for (const link of relationsOf(world, block.id)) {
+        if (!at.has(block.id) && !at.has(link.card)) continue;
+        const key = `${block.id}\0${link.card}`;
+        if (seenRelations.has(key)) continue;
+        seenRelations.add(key);
+        related.push({ source: block.id, target: link.card });
+      }
+    }
     for (const { source, target } of [...links, ...related]) {
       const other = at.has(source) ? target : at.has(target) ? source : undefined;
       if (other === undefined || source === target || nodes.has(other)) continue;

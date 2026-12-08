@@ -117,6 +117,45 @@ describe('a body as Markdown', () => {
       undefined,
     );
   });
+
+  it('preserves literal placeholder paragraphs without duplicating block 0 and rejects invalid transclusion headings', () => {
+    const editor = create({
+      type: 'doc',
+      content: [
+        {
+          type: 'table',
+          content: [
+            {
+              type: 'tableRow',
+              content: [{ type: 'tableCell', content: [paragraph(text('cell'))] }],
+            },
+          ],
+        },
+        paragraph(text('%%fvoci:0%%')),
+        paragraph(text('%%fvoci:0%%', [{ type: 'bold' }])),
+      ],
+    });
+    const blocks = editor.getJSON().content as DocNode[];
+    const names = namesOf(editor);
+    const source = sourceOf(blocks, names);
+    expect(source.text).toContain('%%fvoci:0%%');
+    expect(source.text).toContain('%%fvoci:1%%');
+    const back = readSource(source.text, source);
+    expect(back.map(names.canonical)).toEqual(blocks.map(names.canonical));
+
+    // Over-long (>300 chars) or NUL-containing headings are rejected instead of building invalid transclusion nodes.
+    const overlong = `![[Plan#${'a'.repeat(301)}]]`;
+    const [rejected] = readSource(overlong, {
+      blocks: [],
+      labels: new Map([['Plan', PLAN]]),
+    });
+    expect(rejected?.type).toBe('paragraph');
+    const [withNul] = readSource('![[Plan#Bad\0Heading]]', {
+      blocks: [],
+      labels: new Map([['Plan', PLAN]]),
+    });
+    expect(withNul?.type).toBe('paragraph');
+  });
 });
 
 describe('what the text changed, beside what others changed meanwhile', () => {
@@ -226,5 +265,47 @@ describe('the switch between rich text and Markdown', () => {
     await fireEvent.keyDown(area, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
     await tick();
     expect(flush).toBeUndefined();
+  });
+
+  it('rejects documents exceeding MAX_TRANSCLUSIONS on commit, exits source when enabled turns false, and scopes first Escape to textarea', async () => {
+    const editor = create(BODY);
+    const parentEsc = { count: 0 };
+    const { rerender } = render(MarkdownSourceEditor, {
+      props: {
+        editor,
+        references: {
+          shown: (id: string) => ({ title: TITLES[id] ?? '', icon: '', kind: 'page' as const }),
+        },
+        enabled: true,
+        children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
+      },
+    });
+    const host = screen.getByTestId('rich');
+    host.parentElement?.parentElement?.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') parentEsc.count += 1;
+    });
+    await fireEvent.keyDown(host, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
+    await tick();
+    const area = screen.getByTestId<HTMLTextAreaElement>('markdown-source');
+
+    // First Escape unlocks Tab without closing an enclosing dialog; second Escape bubbles.
+    await fireEvent.keyDown(area, { key: 'Escape', code: 'Escape' });
+    expect(parentEsc.count).toBe(0);
+    await fireEvent.keyDown(area, { key: 'Escape', code: 'Escape' });
+    expect(parentEsc.count).toBe(1);
+
+    // 21 transclusions fail `validateDoc` before dispatching to TipTap/Yjs.
+    const tooMany = Array.from({ length: 21 }, () => `![[${PLAN}]]`).join('\n\n');
+    await fireEvent.input(area, { target: { value: tooMany } });
+    await fireEvent.keyDown(area, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
+    await tick();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.getByTestId('markdown-source')).toBeTruthy();
+
+    // Losing edit permission while in source mode returns cleanly to rich view.
+    await rerender({ enabled: false });
+    await tick();
+    expect(screen.queryByTestId('markdown-source')).toBeNull();
+    expect(host.parentElement?.hidden).toBe(false);
   });
 });

@@ -35,6 +35,7 @@
   import './board-view.css';
   import { drawEmbeds } from './embeds.ts';
   import { drawFileBlocks } from './file-view.ts';
+  import type { FileSource } from './files.ts';
   import ImageLightbox from './ImageLightbox.svelte';
   import { zoomImagesOf, type LightboxImage } from './image-zoom.ts';
   import { attachReferences, type ReferenceDrawing } from './reference-chip.ts';
@@ -54,6 +55,8 @@
     boardViews?: BoardViewHost | undefined;
     /** What draws what the transclusions of a card's, a page's or a unit's body show. */
     transclusions?: TransclusionHost | undefined;
+    /** Optional file source override for images and file blocks from another container. */
+    files?: FileSource | undefined;
     /** Shown in place of a body that cannot be shown; gets what is wrong with it. */
     invalid?: Snippet<[problems: string[]]>;
     /** Shown in place of an empty body. */
@@ -70,6 +73,7 @@
     references,
     boardViews,
     transclusions,
+    files,
     invalid,
     empty,
     zoomImages = true,
@@ -90,7 +94,7 @@
   }
 
   const body = $derived.by(() => {
-    const rendered = renderBody(doc, { resolveUser, taskLabel });
+    const rendered = renderBody(doc, { resolveUser, taskLabel, files });
     // A fragment gives its nodes away once; the list can be placed again.
     return rendered.ok ? { ...rendered, nodes: [...rendered.fragment.childNodes] } : rendered;
   });
@@ -107,7 +111,7 @@
     {@attach (element: HTMLElement) => {
       element.replaceChildren(...nodes);
       // Each file block's name, size and link, drawn as in the editor (file-view.ts).
-      drawFileBlocks(element);
+      drawFileBlocks(element, files);
       // Gives back what stops the drawing when the body changes or goes away.
       return drawEmbeds(element);
     }}

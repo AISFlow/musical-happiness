@@ -10,8 +10,10 @@
 import { headingsOf } from '$lib/editor/transclusion-parts.ts';
 import { splitQuery, transclusionValue } from '$lib/editor/transclusion-read.ts';
 import { isTransclusionHeading } from '$lib/editor/schema-rules.ts';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
-import { Transcluded } from '$lib/state/transcluded.svelte.ts';
+import { acquireTranscluded } from '$lib/state/transcluded.svelte.ts';
+import { mentionedIn } from '$lib/state/user-names.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { offered } from './body-references.ts';
@@ -38,22 +40,27 @@ export async function transclusionChoices(
   }
   const first = found[0];
   if (!first) return [];
-  const read = new Transcluded(workspace, first.id);
+  const lease = acquireTranscluded(workspace, first.id);
   try {
-    await read.read();
+    await lease.ensure();
+    if (lease.read.state.status !== 'shown') return [];
+    const { body } = lease.read.state;
+    const users = mentionedIn(body);
+    if (users.length > 0) await workspace.learnUsers(users);
+    const mentionLabel = (userId: string): string =>
+      workspace.userName(userId) ?? m['centerPanel.unknown-user']();
+    const wanted = heading.toLocaleLowerCase();
+    const whole = offered(place, first);
+    const headings = headingsOf(body, mentionLabel)
+      .filter((each) => isTransclusionHeading(each.text))
+      .filter((each) => each.text.toLocaleLowerCase().includes(wanted))
+      .slice(0, HEADINGS_OFFERED)
+      .map((each) => ({
+        value: transclusionValue({ id: first.id, heading: each.text }),
+        label: `${whole} › ${each.text}`,
+      }));
+    return [{ value: first.id, label: whole }, ...headings];
   } finally {
-    read.stop();
+    lease.release();
   }
-  if (read.state.status !== 'shown') return [];
-  const wanted = heading.toLocaleLowerCase();
-  const whole = offered(place, first);
-  const headings = headingsOf(read.state.body)
-    .filter((each) => isTransclusionHeading(each.text))
-    .filter((each) => each.text.toLocaleLowerCase().includes(wanted))
-    .slice(0, HEADINGS_OFFERED)
-    .map((each) => ({
-      value: transclusionValue({ id: first.id, heading: each.text }),
-      label: `${whole} › ${each.text}`,
-    }));
-  return [{ value: first.id, label: whole }, ...headings];
 }

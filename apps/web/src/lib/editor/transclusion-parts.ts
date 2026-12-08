@@ -31,9 +31,12 @@ export interface BodyHeading {
   readonly text: string;
 }
 
+/** Turns a mentioned user's identifier into the words shown for them. */
+export type MentionLabel = (userId: string) => string;
+
 /** The words of a heading, as the reader sees them. */
-function wordsOf(node: DocNode): string {
-  return plainText(node).replace(/\s+/g, ' ').trim();
+function wordsOf(node: DocNode, mentionLabel?: MentionLabel): string {
+  return plainText(node, mentionLabel).replace(/\s+/g, ' ').trim();
 }
 
 function levelOf(node: DocNode): number {
@@ -42,10 +45,13 @@ function levelOf(node: DocNode): number {
 }
 
 /** The headings of the document itself that have words, in order. */
-export function headingsOf(doc: DocNode | null | undefined): BodyHeading[] {
+export function headingsOf(
+  doc: DocNode | null | undefined,
+  mentionLabel?: MentionLabel,
+): BodyHeading[] {
   return (doc?.content ?? [])
     .filter((node) => node.type === 'heading')
-    .map((node) => ({ level: levelOf(node), text: wordsOf(node) }))
+    .map((node) => ({ level: levelOf(node), text: wordsOf(node, mentionLabel) }))
     .filter((heading) => heading.text !== '');
 }
 
@@ -54,10 +60,16 @@ export function headingsOf(doc: DocNode | null | undefined): BodyHeading[] {
  * level or above; nothing where the document has no such heading. Words are
  * compared as the reader sees them, the spaces at their edges left out.
  */
-export function sectionOf(doc: DocNode | null | undefined, heading: string): DocNode[] | undefined {
+export function sectionOf(
+  doc: DocNode | null | undefined,
+  heading: string,
+  mentionLabel?: MentionLabel,
+): DocNode[] | undefined {
   const blocks = doc?.content ?? [];
   const wanted = heading.replace(/\s+/g, ' ').trim();
-  const start = blocks.findIndex((node) => node.type === 'heading' && wordsOf(node) === wanted);
+  const start = blocks.findIndex(
+    (node) => node.type === 'heading' && wordsOf(node, mentionLabel) === wanted,
+  );
   const found = blocks[start];
   if (!found || wanted === '') return undefined;
   const level = levelOf(found);
@@ -85,9 +97,13 @@ export function transclusionVerdict(
 }
 
 /** The words of a body a preview shows: about `letters` of them, cut at a word where it can be. */
-export function previewText(doc: DocNode | null | undefined, letters = PREVIEW_LETTERS): string {
+export function previewText(
+  doc: DocNode | null | undefined,
+  letters = PREVIEW_LETTERS,
+  mentionLabel?: MentionLabel,
+): string {
   if (!doc) return '';
-  const text = plainText(doc)
+  const text = plainText(doc, mentionLabel)
     .replace(/\n{2,}/g, '\n')
     .trim();
   if (text.length <= letters) return text;

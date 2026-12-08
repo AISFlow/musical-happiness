@@ -15,12 +15,13 @@
   the wiki changes, and not shown while it is the page shown.
 -->
 <script lang="ts">
-  import { tick, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
 
   import { REFERENCE_ID_ATTRIBUTE } from '$lib/editor/drawing.ts';
   import { REFERENCE_SELECTOR } from '$lib/editor/reference-chip.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
   import { clampWidth } from '$lib/layout/pane-widths.svelte.ts';
   import PaneResizer from '$lib/layout/PaneResizer.svelte';
   import { asksBeside, splitOpener } from '$lib/state/split-pane.svelte.ts';
@@ -42,11 +43,15 @@
   /** The narrowest each of the two is drawn side by side, in pixels. */
   const NARROWEST = 320;
 
-  const narrow = new MediaQuery('max-width: 767px');
+  const narrow = new MediaQuery('max-width: 1023px');
   const wide = new MediaQuery('min-width: 1600px');
 
   /** The page asked to be beside, and of which wiki. */
   let asked = $state.raw<{ wikiId: string; pageId: string } | undefined>();
+  /** Target page of an in-flight `swap()`, guarding `asked` until `shownId` updates. */
+  let swappingTo: string | undefined;
+  /** Previous `shownId`, to switch back from the `beside` tab when main-pane navigation happens. */
+  let lastShownId: string | undefined;
   /** The width of the screen, and the one the handle gave the page beside; none until moved. */
   let width = $state(0);
   let chosen = $state<number | undefined>();
@@ -76,6 +81,7 @@
   /** Opens a page of this wiki beside the one shown; says whether it is one. */
   function openBeside(id: string): boolean {
     if (!wiki.page(id)) return false;
+    swappingTo = undefined;
     if (id !== shownId) {
       asked = { wikiId: wiki.wikiId, pageId: id };
       tab = 'beside';
@@ -88,6 +94,7 @@
   }
 
   async function close(): Promise<void> {
+    swappingTo = undefined;
     asked = undefined;
     tab = 'shown';
     await tick();
@@ -97,6 +104,7 @@
   function swap(): void {
     const [next, was] = [besideId, shownId];
     if (next === undefined || was === undefined) return;
+    swappingTo = next;
     asked = { wikiId: wiki.wikiId, pageId: was };
     tab = 'shown';
     router.openPage(next);
@@ -140,6 +148,36 @@
       if (opener.open === openBeside) opener.open = undefined;
     };
   });
+
+  // Clear `asked` once invalidated so a closed/trashed/navigated split page never resurrects later.
+  $effect(() => {
+    const currentShown = shownId;
+    if (
+      swappingTo !== undefined &&
+      (currentShown === swappingTo || (wiki.pagesReady && wiki.page(swappingTo) === undefined))
+    ) {
+      swappingTo = undefined;
+    }
+    if (!asked) return;
+    const wrongWiki = asked.wikiId !== wiki.wikiId;
+    const samePage = asked.pageId === currentShown && swappingTo === undefined;
+    const gone = wiki.pagesReady && wiki.page(asked.pageId) === undefined;
+    if (wrongWiki || samePage || gone) {
+      asked = undefined;
+      tab = 'shown';
+      swappingTo = undefined;
+    }
+  });
+
+  // In tabbed mode, navigating the main pane while viewing `beside` switches focus to the `shown` tab.
+  $effect(() => {
+    const currentShown = shownId;
+    const moved = lastShownId !== undefined && currentShown !== lastShownId;
+    lastShownId = currentShown;
+    if (moved && untrack(() => tab) === 'beside') {
+      tab = 'shown';
+    }
+  });
 </script>
 
 <div
@@ -154,6 +192,7 @@
       class="tabs"
       role="tablist"
       tabindex="-1"
+      inert={paneCovered()}
       aria-label={m.wiki_split_panes()}
       onkeydown={tabKey}
     >

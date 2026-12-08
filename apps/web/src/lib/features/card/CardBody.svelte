@@ -360,7 +360,8 @@
       editor={currentEditor}
       {references}
       enabled={writable && of !== 'entry'}
-      leaving={(flush: () => void) => card.beforeBodyCloses?.(flush)}
+      leaving={(flush: () => void, hasDraft?: () => boolean) =>
+        card.beforeBodyCloses?.(flush, hasDraft)}
     >
       <!-- Made anew for another document, and when one it could not draw fits again. -->
       {#key made}

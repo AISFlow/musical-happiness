@@ -18,7 +18,10 @@ function opened(order: string[]): CollaborativeBodyState {
   const doc: BodyDoc = {
     state: { status: 'joining' } as BodyDoc['state'],
     retry: () => undefined,
-    settle: () => Promise.resolve(),
+    settle: () => {
+      order.push('settled');
+      return Promise.resolve();
+    },
     close: () => {
       order.push('left');
     },
@@ -36,6 +39,23 @@ describe('before the room of a body is left', () => {
     });
     body.close();
     expect(order).toEqual(['put in', 'left']);
+  });
+
+  it('flushes drafts before settling and reports pending while an uncommitted draft exists', async () => {
+    const order: string[] = [];
+    const body = opened(order);
+    let dirty = true;
+    body.beforeClose(
+      () => {
+        order.push('flushed');
+        dirty = false;
+      },
+      () => dirty,
+    );
+    expect(body.pending).toBe(true);
+    await body.settle();
+    expect(order).toEqual(['flushed', 'settled']);
+    expect(body.pending).toBe(false);
   });
 
   it('runs nothing once stopped', () => {

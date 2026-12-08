@@ -97,4 +97,18 @@ describe('the words of a preview', () => {
     expect(shown.length).toBeGreaterThan(480);
     expect(previewText(null)).toBe('');
   });
+
+  it('resolves user mentions through mentionLabel in headings, sections and preview text', () => {
+    const ALICE = '01930000-0000-7000-8000-00000000a001';
+    const mention: DocNode = { type: 'mention', attrs: { userId: ALICE } };
+    const withMention = doc(
+      { type: 'heading', attrs: { level: 2 }, content: [text('Owner '), mention] },
+      { type: 'paragraph', content: [text('Ask '), mention, text(' first.')] },
+    );
+    const label = (id: string) => (id === ALICE ? 'Alice' : 'Unknown');
+    expect(headingsOf(withMention, label)).toEqual([{ level: 2, text: 'Owner @Alice' }]);
+    expect(sectionOf(withMention, 'Owner @Alice', label)).toHaveLength(2);
+    expect(previewText(withMention, 600, label)).toBe('Owner @Alice\nAsk @Alice first.');
+    expect(previewText(withMention, 600, label)).not.toContain(ALICE);
+  });
 });

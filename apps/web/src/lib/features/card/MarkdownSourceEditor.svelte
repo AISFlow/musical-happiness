@@ -21,7 +21,7 @@
 
   import { changedRange, readSource, sourceOf, type Source } from '$lib/editor/markdown-source.ts';
   import type { ReferenceDrawing } from '$lib/editor/reference-chip.ts';
-  import type { DocNode } from '$lib/editor/schema.ts';
+  import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
 
   interface Props {
@@ -30,8 +30,9 @@
     references?: ReferenceDrawing | undefined;
     /** The body may be written in: the switch is offered. */
     enabled: boolean;
-    /** Runs `flush` just before the body's room is left, while what it puts in still reaches the server. */
-    leaving?: ((flush: () => void) => (() => void) | undefined) | undefined;
+    /** Runs `flush` just before the body's room is left or settled; optional `hasDraft` tells whether uncommitted text awaits. */
+    leaving?:
+      ((flush: () => void, hasDraft?: () => boolean) => (() => void) | undefined) | undefined;
     children: Snippet;
   }
 
@@ -109,6 +110,10 @@
         const paragraph = shown.schema.nodes.paragraph;
         if (tr.doc.childCount === 0 && paragraph) tr.insert(0, paragraph.create());
         tr.doc.check();
+        if (validateDoc(toStoredDoc(tr.doc.toJSON() as DocNode)).length > 0) {
+          problem = 'invalid';
+          return false;
+        }
         shown.view.dispatch(tr);
       } catch {
         problem = 'invalid';
@@ -170,7 +175,10 @@
 
   function keyed(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
-      tabMoves = true;
+      if (!tabMoves) {
+        tabMoves = true;
+        event.stopPropagation();
+      }
       return;
     }
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 's') {
@@ -195,13 +203,26 @@
     });
   });
 
+  // If editing is revoked while in source mode, return cleanly to rich view so focus is never trapped.
+  $effect(() => {
+    if (!enabled && mode === 'source') {
+      mode = 'rich';
+      source = undefined;
+      problem = undefined;
+      tabMoves = false;
+    }
+  });
+
   // Leaving the page or the card with text not yet in the body puts it in first: the
   // store leaves the room before this goes away (another page shown, the card closed).
   $effect(() => {
     if (mode !== 'source' || !leaving) return;
-    return leaving(() => {
-      if (dirty) commit();
-    });
+    return leaving(
+      () => {
+        if (dirty) commit();
+      },
+      () => dirty,
+    );
   });
 
   // Where this goes and the room stays, the same: a pre-effect is torn down before the
@@ -229,7 +250,10 @@
       aria-label={m.editor_source_label()}
       aria-describedby="{uid}-hint"
       data-testid="markdown-source"
-      onkeydown={keyed}
+      {@attach (element: HTMLTextAreaElement) => on(element, 'keydown', keyed)}
+      onfocus={() => {
+        tabMoves = false;
+      }}
       rows={Math.min(40, Math.max(8, text.split('\n').length + 1))}></textarea>
     <p class="hint" id="{uid}-hint">{m.editor_source_hint()}</p>
   {/if}

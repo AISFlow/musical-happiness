@@ -27,8 +27,8 @@
     /** The card, page or unit the graph is around. */
     focusId: string;
     hrefOf: (node: GraphNode) => string;
-    /** Opens a node, beside the page shown where `beside`. */
-    onOpen: (node: GraphNode, beside: boolean) => void;
+    /** Opens a node, beside the page shown where `beside`. Returning `false` keeps the browser's default click handling. */
+    onOpen: (node: GraphNode, beside: boolean) => boolean;
     /** The address of the whole graph. */
     fullHref: string;
   }
@@ -85,9 +85,11 @@
 
   function press(event: MouseEvent, node: GraphNode): void {
     if (event.button !== 0 || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    if (node.id === focusId) return;
-    onOpen(node, asksBeside(event));
+    if (node.id === focusId) {
+      event.preventDefault();
+      return;
+    }
+    if (onOpen(node, asksBeside(event))) event.preventDefault();
   }
 </script>
 

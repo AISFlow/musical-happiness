@@ -19,6 +19,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
 
+  import { viewerLinkOf } from '$lib/components/file-viewer/viewing.svelte.ts';
   import BodyView from '$lib/editor/BodyView.svelte';
   import type { DocNode } from '$lib/editor/schema.ts';
   import { sectionOf, type TransclusionVerdict } from '$lib/editor/transclusion-parts.ts';
@@ -26,9 +27,10 @@
   import { bodyReferences } from '$lib/features/card/body-references.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
+  import { fileSourceOf } from '$lib/state/file-source.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import { asksBeside, splitOpener } from '$lib/state/split-pane.svelte.ts';
-  import { Transcluded } from '$lib/state/transcluded.svelte.ts';
+  import { acquireTranscluded, type TranscludedLease } from '$lib/state/transcluded.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   interface Props {
@@ -41,35 +43,122 @@
 
   let { workspace, target, verdict, nested }: Props = $props();
 
-  const read = untrack(() => new Transcluded(workspace, target.id));
   const titles = $derived(referenceTitles(workspace));
+  const resolveUser = (userId: string): string =>
+    workspace.userName(userId) ?? m['centerPanel.unknown-user']();
 
-  // Read once drawn (a cycle reads nothing), and no more once gone: `read` follows its changes.
+  let held = $state.raw<TranscludedLease | undefined>(undefined);
+  let deepState = $state<'loading' | 'shown' | 'unseen' | 'failed'>('loading');
+  let deepTurn = 0;
+  let stopped = false;
+
+  /** Resolves title-only metadata for depth-capped (`deep`) transclusions without fetching the body. */
+  async function loadDeep(): Promise<void> {
+    const mine = ++deepTurn;
+    deepState = 'loading';
+    const seen = await titles.seen(target.id);
+    if (stopped || mine !== deepTurn) return;
+    const block = titles.of(target.id);
+    if (!seen || !block || !['card', 'page', 'unit'].includes(block.kind)) {
+      deepState = !seen && titles.isUnanswered(target.id) ? 'failed' : 'unseen';
+      return;
+    }
+    deepState = 'shown';
+  }
+
+  // Read once drawn (a cycle reads nothing; depth-capped reads title only), and release on unmount.
   onMount(() => {
-    if (untrack(() => verdict) !== 'cycle') void read.read();
-    return () => {
-      read.stop();
-    };
+    const initial = untrack(() => verdict);
+    if (initial === 'deep') {
+      void loadDeep();
+      return () => {
+        stopped = true;
+        deepTurn += 1;
+      };
+    }
+    if (initial === 'shown') {
+      const lease = acquireTranscluded(workspace, target.id);
+      held = lease;
+      void lease.ensure();
+      return () => {
+        stopped = true;
+        lease.release();
+        held = undefined;
+      };
+    }
+    return undefined;
   });
 
-  const state = $derived(read.state);
-  /** What it names, as the workspace knows it now: a title changed elsewhere shows. */
-  const linked = $derived(
-    state.status === 'shown' ? (titles.of(target.id) ?? state.block) : undefined,
-  );
+  const readState = $derived(held?.read.state);
+  const live = $derived(verdict === 'cycle' ? undefined : titles.of(target.id));
+  const revoked = $derived(verdict !== 'cycle' && live === null && !titles.isUnanswered(target.id));
+  const status = $derived.by(() => {
+    if (verdict === 'cycle') return 'cycle';
+    if (revoked) return 'unseen';
+    if (verdict === 'deep') return deepState;
+    return readState?.status ?? 'loading';
+  });
+  /** Live target metadata; never falls back to stale `state.block` once revoked. */
+  const linked = $derived(status === 'shown' ? (live ?? undefined) : undefined);
   const title = $derived(linked ? linked.title || m.editor_reference_untitled() : '');
   const href = $derived(linked ? titles.places?.href(linked) : undefined);
 
+  // Immediately clear and stop watching when access to the target or container is revoked.
+  $effect(() => {
+    if (!revoked) return;
+    untrack(() => {
+      held?.read.unsee();
+      if (verdict === 'deep') deepState = 'unseen';
+    });
+  });
+
+  // Automatically recover a transiently failed transclusion once `referenceTitles` resolves it.
+  let hadLive = false;
+  $effect(() => {
+    if (!live) {
+      hadLive = false;
+      return;
+    }
+    if (hadLive) return;
+    hadLive = true;
+    const kind = live.kind;
+    untrack(() => {
+      if (verdict === 'deep' && deepState === 'failed') {
+        deepState = ['card', 'page', 'unit'].includes(kind) ? 'shown' : 'unseen';
+      } else if (verdict === 'shown' && held?.read.state.status === 'failed') {
+        void held.retry();
+      }
+    });
+  });
+
   /** The document shown: the whole body, the part below the heading, or `missing` for a heading it has not. */
   const shown = $derived.by((): DocNode | null | 'missing' => {
-    if (state.status !== 'shown') return null;
-    if (target.heading === undefined) return state.body;
-    const part = sectionOf(state.body, target.heading);
+    if (status !== 'shown' || readState?.status !== 'shown') return null;
+    if (target.heading === undefined) return readState.body;
+    const part = sectionOf(readState.body, target.heading, resolveUser);
     return part ? { type: 'doc', content: part } : 'missing';
+  });
+
+  const files = $derived.by(() => {
+    const containerId = linked?.containerId;
+    if (!containerId) return undefined;
+    const base = fileSourceOf(
+      workspace.backend,
+      () => containerId,
+      (error) => {
+        workspace.report('load', error);
+      },
+    );
+    return { ...base, view: viewerLinkOf(base) };
   });
 
   const references = $derived(bodyReferences({ workspace }, target.id));
   const host = $derived({ mount: nested });
+
+  function retry(): void {
+    if (verdict === 'deep') void loadDeep();
+    else void held?.retry();
+  }
 
   function open(event: MouseEvent): void {
     if (!linked) return;
@@ -86,24 +175,24 @@
 <section
   class="transclusion"
   data-testid="transclusion"
-  data-transclusion-state={verdict === 'cycle' ? 'cycle' : state.status}
+  data-transclusion-state={status}
   aria-label={linked ? m.editor_transclusion_label({ title }) : undefined}
 >
-  {#if verdict === 'cycle'}
+  {#if status === 'cycle'}
     <p class="said">{m.editor_transclusion_cycle()}</p>
-  {:else if state.status === 'loading'}
-    <p class="said" role="status">{m.app_loading()}</p>
-  {:else if state.status === 'unseen'}
+  {:else if status === 'unseen'}
     <p class="said" data-transclusion-state="unseen">{m.editor_transclusion_unseen()}</p>
-  {:else if state.status === 'failed'}
+  {:else if status === 'failed'}
     <p class="said" role="alert">
       {m.app_problem_load()}
-      <button type="button" class="retry" onclick={() => void read.read()}>{m.app_retry()}</button>
+      <button type="button" class="retry" onclick={retry}>{m.app_retry()}</button>
     </p>
+  {:else if status === 'loading' || !linked}
+    <p class="said" role="status">{m.app_loading()}</p>
   {:else}
     <header class="bar">
       <span class="title">
-        {#if linked?.icon}<span aria-hidden="true">{linked.icon}</span>{/if}
+        {#if linked.icon}<span aria-hidden="true">{linked.icon}</span>{/if}
         {title}
       </span>
       {#if target.heading !== undefined}
@@ -120,6 +209,8 @@
     {:else}
       <BodyView
         doc={shown}
+        {resolveUser}
+        {files}
         {references}
         boardViews={embeddedBoards(workspace).host}
         transclusions={host}

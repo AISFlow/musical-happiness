@@ -42,8 +42,9 @@
           focusId={pageId}
           hrefOf={(node: GraphNode) => router.href(routeOf(id, node))}
           onOpen={(node: GraphNode, beside: boolean) => {
-            if (beside && splitOpener(workspace).open?.(node.id)) return;
+            if (beside) return Boolean(splitOpener(workspace).open?.(node.id));
             router.go(routeOf(id, node));
+            return true;
           }}
           fullHref={router.href({ kind: 'graph', workspaceId: id })}
         />

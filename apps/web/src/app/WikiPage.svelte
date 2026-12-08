@@ -53,6 +53,7 @@
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { holdSaveKey } from '$lib/editor/save-key.ts';
   import { firstPage, withDescendants } from '$lib/logic/page-tree.ts';
+  import { isOwnSpace } from '$lib/state/backend.ts';
   import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
   import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
   import type { PageStore } from '$lib/state/page.svelte.ts';
@@ -92,6 +93,7 @@
 
   const wikiId = $derived(router.route.kind === 'wiki' ? router.route.wikiId : undefined);
   const pageId = $derived(router.route.kind === 'wiki' ? router.route.pageId : undefined);
+  const hasGraph = $derived(Boolean(workspace.backend.graph) && !isOwnSpace(workspace.info));
 
   /** The wiki of the address, made anew for another one. */
   const wiki = $derived(wikiId ? new WikiStore(workspace, wikiId) : undefined);
@@ -298,12 +300,16 @@
     <div data-print-document-title data-testid="print-document-title" class="hidden">
       {store.wiki?.title || m.wiki_untitled()}
     </div>
+    {#snippet localGraphAside(page: PageStore)}
+      <LocalGraphAside {workspace} {router} {wiki} pageId={page.pageId} />
+    {/snippet}
     <WikiWorkbench {workspace} {wiki} {router}>
       <WikiScreen
         {wiki}
         page={wiki.openPage}
         {notice}
         takeFocus={joined}
+        aside={hasGraph ? localGraphAside : undefined}
         onDismissNotice={() => {
           notice = undefined;
         }}
@@ -318,9 +324,6 @@
       >
         {#snippet missingPage()}
           <NotFound {router} />
-        {/snippet}
-        {#snippet aside(page: PageStore)}
-          <LocalGraphAside {workspace} {router} {wiki} pageId={page.pageId} />
         {/snippet}
         {#snippet body(page: PageStore, outlined: Attachment<HTMLElement>)}
           <!-- The page's body is edited together as a card's is, in the page's own room; its headings are the outline. -->

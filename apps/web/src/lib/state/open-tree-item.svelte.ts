@@ -254,9 +254,9 @@ export abstract class OpenTreeItem<
     );
   }
 
-  /** Runs `flush` just before the body's room is left (`CollaborativeBodyState.beforeClose`). */
-  beforeBodyCloses(flush: () => void): () => void {
-    return this.#collab.beforeClose(flush);
+  /** Runs `flush` just before the body's room is left or settled (`CollaborativeBodyState.beforeClose`). */
+  beforeBodyCloses(flush: () => void, hasDraft?: () => boolean): () => void {
+    return this.#collab.beforeClose(flush, hasDraft);
   }
 
   closeBody(): void {

@@ -13,6 +13,7 @@ import { answer } from '$lib/editor/code-highlight-worker.ts';
 import { useHighlighter, type Highlighter } from '$lib/editor/code-highlighter.ts';
 import { CODE_COPY_TEXTS } from '$lib/editor/code-copy-texts.ts';
 import { drawCodeBlocks } from '$lib/editor/code-view.ts';
+import DiffBlocks from '$lib/editor/DiffBlocks.svelte';
 import { DIFF_STOP, drawDiffBlocks } from '$lib/editor/render-diff.ts';
 import { renderBody } from '$lib/editor/render.ts';
 import { DIAGRAM_LANGUAGE, type DocNode } from '$lib/editor/schema.ts';
@@ -352,5 +353,18 @@ describe('things that are not text, marked', () => {
     expect(root.querySelector('.doc-diff-note')?.textContent).toBe(
       'Language: TypeScript → JavaScript',
     );
+  });
+
+  it('mounts transclusion placeholders inside DiffBlocks instead of leaving empty boxes', () => {
+    const targetId = '01930000-0000-7000-8000-00000000b001';
+    const blocks = diffBodies(
+      doc(paragraph(text('Before'))),
+      doc(paragraph(text('Before')), { type: 'transclusion', attrs: { id: targetId } }),
+      { diagramLanguage: DIAGRAM_LANGUAGE },
+    ).blocks;
+    const { container } = render(DiffBlocks, { props: { blocks } });
+    const placeholder = container.querySelector('[data-transclusion] [data-transclusion-state]');
+    expect(placeholder?.getAttribute('data-transclusion-state')).toBe('unseen');
+    expect(placeholder?.textContent).toBeTruthy();
   });
 });
