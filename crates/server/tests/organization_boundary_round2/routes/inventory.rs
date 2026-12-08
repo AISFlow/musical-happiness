@@ -1,5 +1,15 @@
 //! Inventory of every operation under `/w/{workspaceId}`.
 
+#[path = "inventory_tail.rs"]
+mod inventory_tail;
+
+pub(in super::super) fn workspace_routes()
+-> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
+    WORKSPACE_ROUTES_HEAD
+        .iter()
+        .chain(inventory_tail::WORKSPACE_ROUTES_TAIL.iter())
+}
+
 // Method, path suffix, operation ID: every operation under `/w/{workspaceId}`, also
 // compared against the published contract. A parameter of the path is filled in with an
 // identifier of nothing; `{partNumber}` with 1, `{emoji}` with 👍.
