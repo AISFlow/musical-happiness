@@ -126,6 +126,7 @@ parameter!(CategoryId: Path "categoryId", String, True, "The identifier of the c
 parameter!(TeamId: Path "teamId", String, True, "The identifier of a team within this workspace.");
 parameter!(UserId: Path "userId", String, True, "The identifier of the user.");
 parameter!(ApiTokenId: Path "tokenId", String, True, "The identifier of the personal API token.");
+parameter!(DavTokenId: Path "tokenId", String, True, "The identifier of the WebDAV device token.");
 parameter!(CalendarFeedToken: Path "token", String, True, "The secret subscription token issued by `createCalendarFeed`.");
 parameter!(InvitationId: Path "invitationId", String, True, "The identifier of the invitation, as making it and the list answer it. It is not the link's token.");
 parameter!(FileId: Path "fileId", String, True, "The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension.");
@@ -176,6 +177,8 @@ parameter!(CardSort: Query "sort", String, False, "The order: `created_asc` (the
 parameter!(Compact: Query "compact", bool, False, "`true` gives each card in short (`CompactCard`). Any other value does not.");
 parameter!(GraphKindsFilter: Query "kinds", String, False, "The kinds of node the graph shows, separated by commas: `board`, `card`, `wiki`, `page`, `course` and `unit`. Left out or empty, every kind. Any other word is refused (400).");
 parameter!(GraphCenter: Query "containerId", String, False, "Centers the graph on this board, wiki or course: what is on it, and what links with that. 404 unless it is one of the workspace the user reads, of the kinds asked for: a diary, a container in the trash or of another workspace, one the user does not read and an identifier of nothing are answered alike.");
+parameter!(GraphFocusId: Query "focusId", String, False, "Makes the graph local: this card, page or unit, and what is one or two links away from it (`depth`), at most 120 nodes. 404 unless it is one on a board, wiki or course of the workspace the user reads, of the kinds asked for: one in a diary, in the trash, of another workspace, one the user does not read and an identifier of nothing are answered alike. Not with `containerId` (400).");
+parameter!(GraphDepthParam: Query "depth", i64, False, "How many links away from `focusId` a local graph reaches: 1 or 2; left out, 1. Any other value, or a depth without `focusId`, is refused (400).");
 parameter!(GraphLimit: Query "limit", i64, False, "The most nodes the graph has, from 1 to 500; left out, 250. Any other value is refused (400).");
 parameter!(ContainerKindFilter: Query "kind", String, False, "Only the containers of this kind: `board`, `wiki`, `course`, `trip` or `diary` (a personal API token reaches no diary).");
 parameter!(ContainerVisibilityFilter: Query "visibility", String, False, "Only the containers of this visibility: `open` or `private`.");
@@ -223,7 +226,7 @@ parameter!(TripStaticMapHeight: Query "height", u16, False, "Image height in pix
 parameter!(FsrsCardId: Path "fsrsCardId", String, True, "The identifier of a personal FSRS flashcard owned by the caller in the workspace.");
 parameter!(FsrsDueOnly: Query "dueOnly", bool, False, "`true` returns only FSRS flashcards currently due (`dueAt <= now`); `false` or omitted returns all matching cards.");
 parameter!(FsrsDeckContainerId: Query "deckContainerId", String, False, "Optional course, wiki, or board container UUID to narrow FSRS cards or TSV export to one deck.");
-parameter!(FsrsSourceKindParam: Query "sourceKind", String, False, "Optional source anchor kind filter: `wiki`, `card`, `unit`, `file`, or `paper`.");
+parameter!(FsrsSourceKindParam: Query "sourceKind", String, False, "Optional source anchor kind filter: `wiki`, `card`, `unit`, `file`, `paper`, or `reader`.");
 parameter!(FsrsSourceTargetId: Query "sourceTargetId", String, False, "Optional source target identifier filter (page/card/unit/paper UUID or attachment `fileId`).");
 parameter!(FsrsTagFilter: Query "tag", String, False, "Optional exact tag filter for personal FSRS flashcards.");
 parameter!(FsrsLimit: Query "limit", u32, False, "Maximum number of FSRS flashcards returned (1-500, default 100).");
@@ -234,3 +237,15 @@ parameter!(RoutineId: Path "routineId", String, True, "The identifier of a routi
 parameter!(RoutineLogDate: Path "logDate", String, True, "A day, `YYYY-MM-DD`: today or one of the 13 days before it, in the reader's time zone.");
 parameter!(RoutineFrom: Query "from", String, False, "The first day of the logs read, `YYYY-MM-DD`; with `to`, at most 371 days before it. Without both, this ISO week and the 52 before it, to today.");
 parameter!(RoutineTo: Query "to", String, False, "The last day of the logs read, `YYYY-MM-DD`; with `from`.");
+parameter!(ReaderWorkspaceId: Path "workspaceId", String, True, "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.");
+parameter!(ReaderFeedId: Path "readerFeedId", String, True, "The identifier of a feed the workspace subscribes to.");
+parameter!(ReaderItemId: Path "readerItemId", String, True, "The identifier of an item of the workspace's reader.");
+parameter!(ReaderHighlightId: Path "highlightId", String, True, "The identifier of a highlight of the item of the path.");
+parameter!(ReaderViewParam: Query "view", String, False, "Which items: `inbox` (not archived; also when left out), `starred`, `archive` or `all`. Anything else is 400.");
+parameter!(ReaderFeedFilter: Query "feedId", String, False, "Only the entries of this feed of the workspace.");
+parameter!(ReaderTagFilter: Query "tag", String, False, "Only the items with this tag.");
+parameter!(ReaderSearch: Query "q", String, False, "Only the items whose title, excerpt or text holds every word of this, in any letter case: at most 8 words and 200 characters.");
+parameter!(ReaderUnreadOnly: Query "unread", bool, False, "`true` lists only the items not read.");
+parameter!(ReaderCursor: Query "cursor", String, False, "`nextCursor` of the page before. Anything else is 400.");
+parameter!(ReaderLimit: Query "limit", u32, False, "The most items of the page, 1 to 100; 30 if left out.");
+parameter!(ReaderForce: Query "force", bool, False, "`true` reads the feed before its 15 minutes have passed: at most once a minute (429 sooner).");

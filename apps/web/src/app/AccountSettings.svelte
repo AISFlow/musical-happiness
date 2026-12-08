@@ -18,11 +18,13 @@
   import LegalLinks from '$lib/features/account/LegalLinks.svelte';
   import ApiTokensSection from '$lib/features/account/ApiTokensSection.svelte';
   import { tokenWorkspaces } from '$lib/features/account/api-tokens.ts';
+  import DavTokensSection from '$lib/features/account/DavTokensSection.svelte';
   import LinkedSignIns from '$lib/features/account/LinkedSignIns.svelte';
   import OrganizationLeaving from '$lib/features/account/OrganizationLeaving.svelte';
   import { leavableOrganizations } from '$lib/features/account/organization-leaving.ts';
   import PersonalPrivacySection from '$lib/features/account/PersonalPrivacySection.svelte';
   import type { NewApiToken } from '$lib/state/api-tokens.ts';
+  import type { NewDavToken } from '$lib/state/dav-tokens.ts';
   import {
     isBackendError,
     isOwnSpace,
@@ -155,6 +157,16 @@
     currentWorkspaceId={isOwnSpace(workspace.info) ? undefined : workspace.info?.id}
     hasOwnSpace={workspace.workspaces.some(isOwnSpace)}
     hasPassword={workspace.me?.hasPassword !== false}
+    origin={location.origin}
+  />
+  <DavTokensSection
+    read={() => signedIn(() => currentAccount.davTokens().then((api) => api.list()))}
+    issue={(token: NewDavToken) =>
+      signedIn(() => currentAccount.davTokens().then((api) => api.issue(token)))}
+    revoke={(tokenId: string) =>
+      signedIn(() => currentAccount.davTokens().then((api) => api.revoke(tokenId)))}
+    workspaces={tokenWorkspaces(workspace.workspaces)}
+    hasOwnSpace={workspace.workspaces.some(isOwnSpace)}
     origin={location.origin}
   />
   <CalendarFeedSection

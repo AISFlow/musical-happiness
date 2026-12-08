@@ -113,6 +113,30 @@ impl CleanFilename {
         Self::fitted(&last.nfc().collect::<String>())
     }
 
+    /// Reads one path segment in NFC without stripping `/` or `\` and without silently
+    /// truncating past [`MAX_FILENAME_BYTES`] bytes (used by WebDAV path handling).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UnfitFilename::TooLong`] if the NFC form exceeds [`MAX_FILENAME_BYTES`],
+    /// or the same [`UnfitFilename`] errors as [`Self::parse`].
+    pub fn parse_exact_segment(segment: &str) -> Result<Self, UnfitFilename> {
+        if segment.len() > MAX_SENT_FILENAME_BYTES {
+            return Err(UnfitFilename::TooLong);
+        }
+        if segment.chars().any(char::is_control) {
+            return Err(UnfitFilename::Control);
+        }
+        if segment.chars().any(is_invisible_or_control) {
+            return Err(UnfitFilename::Hidden);
+        }
+        let nfc: String = segment.nfc().collect();
+        if nfc.len() > MAX_FILENAME_BYTES {
+            return Err(UnfitFilename::TooLong);
+        }
+        Self::fitted(&nfc)
+    }
+
     /// The name of a file fvoci writes from a title (a page, a card, a trip), which may
     /// hold anything a person typed: a separator of lines is a space, a control character,
     /// `/` and `\` are `_` (a title is one segment), the characters that show nothing go,

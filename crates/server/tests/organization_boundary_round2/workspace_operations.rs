@@ -10,6 +10,8 @@ mod fsrs;
 mod identity;
 #[path = "workspace_operations/mail_events.rs"]
 mod mail_events;
+#[path = "workspace_operations/reader.rs"]
+mod reader;
 #[path = "workspace_operations/routines.rs"]
 mod routines;
 #[path = "workspace_operations/seals.rs"]
@@ -33,7 +35,7 @@ use super::fake_anthropic::FakeAnthropic;
 use super::fake_geo::FakeGeo;
 use super::fake_search::{FakeSearch, document};
 use super::open;
-use super::routes::WORKSPACE_ROUTES;
+use super::routes::workspace_routes;
 
 type Parameters<'a> = &'a [(&'a str, &'a str)];
 
@@ -139,9 +141,8 @@ impl Case {
     }
 
     fn request(&self, operation: &str, parameters: Parameters<'_>) -> RequestBuilder {
-        let (method, mut path) = if let Some((method, suffix, _)) = WORKSPACE_ROUTES
-            .iter()
-            .find(|(_, _, name)| *name == operation)
+        let (method, mut path) = if let Some((method, suffix, _)) =
+            workspace_routes().find(|(_, _, name)| *name == operation)
         {
             (
                 (*method).to_owned(),
@@ -313,7 +314,9 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     let anthropic = FakeAnthropic::start().await;
     let geo = FakeGeo::start().await;
     let sns = super::fake_sns::FakeSns::start().await;
+    let site = super::fake_web::FakeWeb::start().await;
     let server = parity_setup(&fake, &smtp, &index, &anthropic, &geo, &sns)
+        .configure(|config| config.webhooks.reader_allow_private_addresses = true)
         .start()
         .await;
     fvoci_server::search::tend(&server.app).await;
@@ -325,6 +328,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     keep_webhooks(&mut first).await;
     trips::exercise(&mut first).await;
     fsrs::exercise(&mut first).await;
+    reader::exercise(&mut first, &site.url).await;
     seals::exercise(&mut first, &server).await;
     routines::exercise(&mut first).await;
     service::exercise(&mut first, &server, &fake, &smtp).await;
@@ -340,6 +344,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     keep_webhooks(&mut second).await;
     trips::exercise(&mut second).await;
     fsrs::exercise(&mut second).await;
+    reader::exercise(&mut second, &site.url).await;
     seals::exercise(&mut second, &server).await;
     routines::exercise(&mut second).await;
     service::exercise(&mut second, &server, &fake, &smtp).await;
@@ -588,6 +593,9 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
         Value::Number(_) if field.ends_with("At") || field == "deleteAfter" => json!("<time>"),
         Value::String(text)
             if uuid::Uuid::try_parse(text).is_ok()
+                || text
+                    .strip_prefix("hl-")
+                    .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
                 || matches!(
                     field,
                     "token"

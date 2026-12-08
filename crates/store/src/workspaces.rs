@@ -4,6 +4,7 @@
 //! ([`Tenant::Org`](crate::Tenant::Org)), and does not count on the wall alone to keep
 //! the workspaces of the system organization out of an answer.
 
+mod reader;
 pub(crate) mod routines;
 
 use fvoci_model::{

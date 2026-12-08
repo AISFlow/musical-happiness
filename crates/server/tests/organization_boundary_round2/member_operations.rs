@@ -4,6 +4,8 @@
 
 #[path = "member_operations/lists.rs"]
 mod lists;
+#[path = "member_operations/reader.rs"]
+mod reader;
 
 use std::collections::BTreeMap;
 
@@ -71,6 +73,7 @@ struct Named {
     notification: String,
     /// A running time entry the member started on the card.
     time_entry: String,
+    reader: reader::ReaderFixtures,
 }
 
 /// The identifier of a comment that `founder` writes on `card` of `board`.
@@ -129,6 +132,9 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteUnitReview"
         | "deleteUnitNote"
         | "deleteFsrsCard"
+        | "deleteReaderFeed"
+        | "deleteReaderItem"
+        | "deleteReaderHighlight"
         | "deleteRoutine"
         | "deleteCourseSchedule"
         | "deleteTripTraveler"
@@ -196,6 +202,9 @@ impl Named {
             .replace("{automationId}", &self.automation)
             .replace("{cardId}", &self.card)
             .replace("{fsrsCardId}", &self.fsrs_card)
+            .replace("{readerFeedId}", &self.reader.feed)
+            .replace("{readerItemId}", self.reader.item_of(&template))
+            .replace("{highlightId}", &self.reader.highlight)
             .replace("{routineId}", &self.routine)
             .replace("{logDate}", &today_in_utc())
             .replace("{attachmentId}", &self.attachment)
@@ -307,7 +316,7 @@ impl Named {
                 "destination": { "lat": 36.2, "lng": -112.2 },
                 "transitMode": "drive"
             }),
-            _ => json!({}),
+            _ => self.reader.body(operation),
         }
     }
 
@@ -410,7 +419,7 @@ async fn view_form_and_rule(
 
 /// Signs up `name` with an organization of that name, and makes, as its founder, what the sweep
 /// names; then lets a plain member in by a link for members.
-async fn organization(server: &TestServer, name: &str) -> Named {
+async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let founder = sign_up(server, name).await;
     let workspaces = founder.get("/users/me/workspaces").await.value();
     let workspace = text(&workspaces[0], "id");
@@ -462,6 +471,7 @@ async fn organization(server: &TestServer, name: &str) -> Named {
             .check_ok();
     }
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
+    let reader = reader::ReaderFixtures::kept_by(&member, &at, site, name).await;
     let routine = routine_of(&member, &at).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
@@ -506,6 +516,7 @@ async fn organization(server: &TestServer, name: &str) -> Named {
         team,
         notification,
         time_entry,
+        reader,
     }
 }
 
@@ -916,15 +927,17 @@ async fn log_in(server: &TestServer, name: &str) -> Client {
 #[tokio::test]
 async fn every_contract_operation_answers_a_plain_member_alike_in_both_organizations() {
     let geo = super::fake_geo::FakeGeo::start().await;
+    let site = super::fake_web::FakeWeb::start().await;
     let server = Setup::local_mode()
         .geo(geo.settings())
         .configure(open)
+        .configure(|config| config.webhooks.reader_allow_private_addresses = true)
         .on_an_empty_database()
         .with_templates()
         .start()
         .await;
-    let first = organization(&server, "member-first").await;
-    let second = organization(&server, "member-other").await;
+    let first = organization(&server, "member-first", &site.url).await;
+    let second = organization(&server, "member-other", &site.url).await;
     assert_ne!(first.org, second.org, "two organizations");
     let of_first = first.sweep().await;
     let of_second = second.sweep().await;

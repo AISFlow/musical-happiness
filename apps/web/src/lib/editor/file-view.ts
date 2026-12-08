@@ -27,6 +27,7 @@ import {
   fileViewer,
   forgetFile,
   type FileDetails,
+  type FileSource,
 } from './files.ts';
 import { keepTouchFromText } from './touch-press.ts';
 
@@ -135,7 +136,13 @@ function span(page: Document, name: string, text: string): HTMLElement {
  * why): the block is drawn again from what the server says of the file
  * now, so that one gone meanwhile says so.
  */
-function onPress(event: MouseEvent, link: HTMLAnchorElement, fileId: string, name: string): void {
+function onPress(
+  event: MouseEvent,
+  link: HTMLAnchorElement,
+  fileId: string,
+  name: string,
+  files?: FileSource,
+): void {
   if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
     return;
   }
@@ -144,21 +151,21 @@ function onPress(event: MouseEvent, link: HTMLAnchorElement, fileId: string, nam
     event.preventDefault();
     return;
   }
-  const bytes = fileBytes(fileId);
+  const bytes = fileBytes(fileId, files);
   if (!bytes) return;
   event.preventDefault();
   link.setAttribute('aria-busy', 'true');
   // Pressed before the file's record came (or after it could not be read), the bytes are
   // saved under its name once that is known, and under the drawn one only failing that.
-  void Promise.all([bytes, fileDetails(fileId)])
+  void Promise.all([bytes, fileDetails(fileId, files)])
     .then(
       ([blob, details]) => {
         saveBlob(blob, details?.name ?? name);
       },
       () => {
         const block = link.closest<HTMLElement>(FILE_BLOCK_SELECTOR);
-        forgetFile(fileId);
-        if (block) drawFileBlock(block);
+        forgetFile(fileId, files);
+        if (block) drawFileBlock(block, files);
       },
     )
     .finally(() => {
@@ -215,8 +222,9 @@ function nameOf(
   fileId: string,
   details: FileDetails | null | undefined,
   name: string,
+  files?: FileSource,
 ): HTMLElement {
-  const viewer = fileViewer();
+  const viewer = fileViewer(files);
   if (!details || !viewer?.opens(details)) return span(page, 'doc-file-name', name);
   const button = page.createElement('button');
   button.setAttribute('type', 'button');
@@ -261,7 +269,12 @@ function nameOf(
 }
 
 /** Draws the block as its file is known now: `undefined` while that is being asked. */
-function draw(element: HTMLElement, fileId: string, details: FileDetails | null | undefined): void {
+function draw(
+  element: HTMLElement,
+  fileId: string,
+  details: FileDetails | null | undefined,
+  files?: FileSource,
+): void {
   const page = element.ownerDocument;
   const missing = details === null;
   const name = (details ? details.name : missing ? m.file_block_missing() : fileId).normalize(
@@ -276,10 +289,10 @@ function draw(element: HTMLElement, fileId: string, details: FileDetails | null 
   );
   const parts: Element[] = [
     icon(page, missing ? 'other' : kindOf(details?.name ?? fileId), 'doc-file-icon'),
-    nameOf(page, fileId, details, name),
+    nameOf(page, fileId, details, name, files),
   ];
   if (size !== '') parts.push(span(page, 'doc-file-size', size));
-  const href = missing ? undefined : fileUrl(fileId);
+  const href = missing ? undefined : fileUrl(fileId, files);
   if (href !== undefined) {
     const link = page.createElement('a');
     link.setAttribute('class', 'doc-file-download');
@@ -291,7 +304,7 @@ function draw(element: HTMLElement, fileId: string, details: FileDetails | null 
     link.setAttribute('title', m.file_block_download({ name }));
     link.append(icon(page, 'download', 'doc-file-download-icon'));
     link.addEventListener('click', (event) => {
-      onPress(event, link, fileId, name);
+      onPress(event, link, fileId, name, files);
     });
     holdTyping(page, link);
     parts.push(link);
@@ -304,23 +317,23 @@ function draw(element: HTMLElement, fileId: string, details: FileDetails | null 
  * been read. The place keeps its identifier; a place without one is left as
  * it is.
  */
-export function drawFileBlock(element: HTMLElement): void {
+export function drawFileBlock(element: HTMLElement, files?: FileSource): void {
   const fileId = element.getAttribute(FILE_ID_ATTRIBUTE);
   if (fileId === null || fileId === '') return;
   element.setAttribute(DRAWN, '');
-  draw(element, fileId, undefined);
-  void fileDetails(fileId).then((details) => {
+  draw(element, fileId, undefined, files);
+  void fileDetails(fileId, files).then((details) => {
     // Drawn again for another file meanwhile (the editor reuses its element): not this answer's.
     if (details !== undefined && element.getAttribute(FILE_ID_ATTRIBUTE) === fileId) {
-      draw(element, fileId, details);
+      draw(element, fileId, details, files);
     }
   });
 }
 
 /** Draws every file block under `root` that has not been drawn. */
-export function drawFileBlocks(root: HTMLElement): void {
+export function drawFileBlocks(root: HTMLElement, files?: FileSource): void {
   for (const element of root.querySelectorAll<HTMLElement>(FILE_BLOCK_SELECTOR)) {
-    if (!element.hasAttribute(DRAWN)) drawFileBlock(element);
+    if (!element.hasAttribute(DRAWN)) drawFileBlock(element, files);
   }
 }
 
