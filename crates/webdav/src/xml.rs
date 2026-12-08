@@ -19,8 +19,9 @@ pub use request::{
     LockInfo, LockRequest, Mkcol, MkcolType, PropertyChange, PropertyUpdate, Propfind,
 };
 pub use response::{
-    MultiStatus, MultiStatusTooLarge, Precondition, Prop, PropResult, Status, lock_response,
-    mkcol_response,
+    LockResponseError, MULTISTATUS_CLOSE, MULTISTATUS_OPEN, MultiStatus, MultiStatusTooLarge,
+    Precondition, Prop, PropResult, ResponseTooLarge, Status, encode_properties_response,
+    lock_response, mkcol_response,
 };
 pub use value::Property;
 
@@ -47,6 +48,18 @@ pub const MAX_MULTISTATUS_BYTES: usize = 256 * MAX_BODY_BYTES;
 /// The most bytes of one dead property as the store keeps it: [`Property::as_xml`],
 /// the property's element included. A lock's owner is held to the same.
 pub const MAX_PROPERTY_BYTES: usize = 16 * 1024;
+
+/// The most bytes of one streamed `<D:response>` chunk in a chunked `207 Multi-Status`
+/// (`PROPFIND`). Sized to hold up to [`MAX_SHARED_LOCKS`] locks with full 16 KiB owners
+/// plus dead properties, while keeping streaming memory strictly O(1) regardless of
+/// collection size.
+pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+
+/// The most active shared locks a single resource may hold at once.
+pub const MAX_SHARED_LOCKS: usize = 64;
+
+/// The most bytes of a `LOCK` response (`<D:prop><D:lockdiscovery>…</D:lockdiscovery></D:prop>`).
+pub const MAX_LOCK_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 #[cfg(test)]
 mod tests;

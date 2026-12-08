@@ -855,15 +855,12 @@ pub(crate) async fn leave_organization<'c>(
     // Their stars on every workspace of it, as soon as they leave it: not only once
     // the account is erased for good (`PERSONAL_DELETES`).
     crate::favorites::forget_user_in_organization(scope, user_id).await?;
-    let mut due_sql = scope.sql("DELETE FROM due_reminder_sent WHERE user_id = ");
-    due_sql
-        .bind(Id(user_id))
-        .push_bind(" AND org_id = ", scope.org()?);
-    scope.execute(due_sql).await?;
-    let mut sql = scope.sql("DELETE FROM time_entries WHERE user_id = ");
-    sql.bind(Id(user_id))
-        .push_bind(" AND org_id = ", scope.org()?);
-    scope.execute(sql).await?;
+    for table in ["due_reminder_sent", "time_entries"] {
+        let mut sql = scope.sql(["DELETE FROM ", table, " WHERE user_id = "]);
+        sql.bind(Id(user_id))
+            .push_bind(" AND org_id = ", scope.org()?);
+        scope.execute(sql).await?;
+    }
     crate::api_tokens::forget_organization_of_user(scope, user_id).await?;
     let mut sql = scope.sql("DELETE FROM organization_members WHERE user_id = ");
     sql.bind(Id(user_id))
@@ -880,7 +877,8 @@ pub(crate) async fn leave_organization<'c>(
             .push(UNLIKE_ANY);
         scope.execute(sql).await?;
     }
-    Ok(())
+    // Last, past every other rank: their WebDAV tokens, locks, library and personal drive.
+    crate::dav::tree::forget_member_in_tx(scope, user_id).await
 }
 
 /// No link was made like the one of the statement.
@@ -924,7 +922,9 @@ pub(crate) async fn remove_organization<'c>(
     sql.bind(scope.org()?).push(" RETURNING id");
     let sessions: Vec<String> = scope.all(sql).await?;
     let held = scope.take_held_blob_refs();
-    crate::blobs::dec_refs_in_tx(scope, &held).await?;
+    crate::blobs::adjust_refs_in_tx(scope, &held).await?;
+    // The objects of the personal drives' blobs, which go with the rows below.
+    crate::dav::tree::doom_blobs_of_organization_in_tx(scope).await?;
     let mut sql = scope.sql("DELETE FROM organizations WHERE id = ");
     sql.bind(scope.org()?);
     scope.execute(sql).await?;

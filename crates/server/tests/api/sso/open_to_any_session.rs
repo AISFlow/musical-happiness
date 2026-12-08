@@ -1,5 +1,5 @@
-//! The operations a session that does not open an organization still asks: the
-//! account's own, those before a session, and the public links'.
+//! The operations of the contract that a session which does not open the organization
+//! still reaches, for the sweep of `nothing_of_the_organization_is_reached_around_the_wall`.
 
 /// The operations of the contract that are the account's own, come before there is a
 /// session, or read a board or wiki by its public link, which asks for none: what a session
@@ -53,6 +53,10 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "getCalendarFeed",
     "getCalendarFeedIcs",
     "getClientState",
+    // The account's WebDAV device tokens are the account's own, as its API tokens are:
+    // one is made for an organization the session opens alone (`createDavToken`, asked
+    // below with the organization named), and the list names no content of any.
+    "getDavTokens",
     "getLoginOptions",
     "getMe",
     "getMyIdentities",
@@ -172,6 +176,7 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     // link mailed to that address uses it (`email_revert`).
     "revertEmailChange",
     "revokeApiToken",
+    "revokeDavToken",
     // The first password of an account that has none is the account's own, as
     // changing one is.
     "setPassword",

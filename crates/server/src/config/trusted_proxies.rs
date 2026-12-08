@@ -96,8 +96,11 @@ impl TrustedProxies {
             .map(Self)
     }
 
-    fn trusts(&self, address: IpAddr) -> bool {
-        self.0.iter().any(|range| range.contains(address))
+    /// Whether `address` (canonicalized) belongs to a configured trusted reverse proxy.
+    #[must_use]
+    pub fn trusts(&self, address: IpAddr) -> bool {
+        let canonical = address.to_canonical();
+        self.0.iter().any(|range| range.contains(canonical))
     }
 
     /// The address of the client of a request that arrived from `peer`, the lines of its

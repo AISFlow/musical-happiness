@@ -126,6 +126,12 @@ pub struct Sha256Digest([u8; 32]);
 pub struct ParseSha256Error;
 
 impl Sha256Digest {
+    /// Constructs a digest from raw 32 bytes in a `const` context.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
     /// Returns the raw 32-byte digest.
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; 32] {
