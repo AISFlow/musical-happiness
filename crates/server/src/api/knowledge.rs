@@ -22,7 +22,7 @@ use super::disposition::{Disposition, content_disposition};
 use super::query::QueryParams;
 use super::wikis::{READ_DENIED, page_reached, page_with_permission};
 use super::workspace::{InLinked, InWiki, InWorkspace};
-use super::{ApiResult, created, decode_json, json_response};
+use super::{ApiResult, created, decode_object, json_response};
 use super::{Delegated, Read, Write};
 use crate::app::{App, PUT_PROPERTIES_DENIED};
 use crate::error::AppError;
@@ -106,7 +106,7 @@ async fn handle_put_page_properties(
     Path((_, wiki_id, page_id)): Path<(String, String, String)>,
     body: Bytes,
 ) -> ApiResult {
-    let written: PageFrontmatter = decode_json(&body)?;
+    let written: PageFrontmatter = decode_object(&body)?;
     let (on, page) = page_reached(
         &ws,
         &wiki_id,
@@ -149,9 +149,9 @@ async fn handle_create_page_from_stub(
     Path((_, wiki_id)): Path<(String, String)>,
     body: Bytes,
 ) -> ApiResult {
-    let stub: StubPage = decode_json(&body)?;
+    let stub: StubPage = decode_object(&body)?;
     let on = ws.app.reach(&ws.caller.user_id, &wiki_id).await?;
-    let made = ws.app.page_from_stub(&on, stub).await?;
+    let made = ws.app.page_from_stub(&on, stub, ws.caller.agent()).await?;
     tracing::debug!(wiki_id, created = made.created, "CreatePageFromStub");
     Ok(if made.created {
         created(&made)
@@ -214,13 +214,13 @@ async fn handle_link_unlinked_mention(
     Path((_, block_id)): Path<(String, String)>,
     body: Bytes,
 ) -> ApiResult {
-    let link: UnlinkedMentionLink = decode_json(&body)?;
+    let link: UnlinkedMentionLink = decode_object(&body)?;
     if !fvoci_model::is_id(&block_id) || !fvoci_model::is_id(&link.source_id) {
         return Err(AppError::not_found("block"));
     }
     let linked = ws
         .app
-        .link_unlinked_mention(&ws.caller.user_id, &block_id, &link)
+        .link_unlinked_mention(&ws.caller.user_id, &block_id, &link, ws.caller.agent())
         .await?;
     Ok(json_response(&linked))
 }
@@ -247,7 +247,7 @@ async fn handle_query_notes(
     Delegated(InWiki(ws), ..): Delegated<Read, InWiki>,
     body: Bytes,
 ) -> ApiResult {
-    let query: NoteQuery = decode_json(&body)?;
+    let query: NoteQuery = decode_object(&body)?;
     let found = ws
         .app
         .query_notes(&ws.caller.user_id, &ws.workspace_id, query)
@@ -342,7 +342,7 @@ async fn handle_import_canvas(
             limit,
         ));
     }
-    let canvas: JsonCanvas = decode_json(&body)?;
+    let canvas: JsonCanvas = decode_object(&body)?;
     let on = ws.app.reach(&ws.caller.user_id, &board_id).await?;
     let imported: CanvasImported = ws
         .app

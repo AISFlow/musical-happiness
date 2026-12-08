@@ -45,7 +45,7 @@ impl App {
         self.write_container_bodies(&container.id).await?;
         let blocks = self.blocks_for_container(&container.id).await?;
         let root = vec![name_of(&container.title, kind_name(container.kind))];
-        let entries = layout(container.kind, &root, &blocks);
+        let entries = layout(container.kind, &root, &blocks, VAULT_FILES_FOLDER);
         let records = self.store().get_files_of_container(&container.id).await?;
         let files = file_places(
             &root,
@@ -229,7 +229,9 @@ fn restore_text(text: &str, bar: &str, out: &mut String) {
     while let Some(open) = rest.find("\\[\\[") {
         let inside = &rest[open + 4..];
         let Some(close) = closing_of(inside) else {
-            break;
+            out.push_str(&rest[..open + 2]);
+            rest = &rest[open + 2..];
+            continue;
         };
         out.push_str(&rest[..open]);
         out.push_str("[[");
@@ -303,6 +305,14 @@ mod tests {
         assert_eq!(
             title_links_restored("\\[\\[\\]\\] \\[\\[a\\[b\\]\\]\n"),
             "\\[\\[\\]\\] \\[\\[a\\[b\\]\\]\n"
+        );
+        assert_eq!(
+            title_links_restored("\\[\\[\\]\\] and \\[\\[Roadmap\\]\\]\n"),
+            "\\[\\[\\]\\] and [[Roadmap]]\n"
+        );
+        assert_eq!(
+            title_links_restored("\\[\\[\\[Roadmap\\]\\]\n"),
+            "\\[[[Roadmap]]\n"
         );
         // What is code stays as it was written.
         let code = "`\\[\\[x\\]\\]` \\` \\[\\[y\\]\\]\n```\n\\[\\[z\\]\\]\n```\n\\[\\[w\\]\\]\n";

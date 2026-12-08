@@ -13,7 +13,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use fvoci_model::knowledge::{
-    PAGE_FRONTMATTER_FIELD, PageFrontmatter, PageProperty, PropertyKind, PropertyScalar, is_address,
+    ALIASES_MAX, PAGE_FRONTMATTER_FIELD, PROPERTIES_MAX, PageFrontmatter, PageProperty,
+    PropertyKind, PropertyScalar, TAGS_MAX, check_alias, check_property, check_tag, is_address,
 };
 use fvoci_model::{
     Block, BlockType, Container, ContainerKind, ContainerVisibility, DiaryDate, JsonMap,
@@ -24,6 +25,7 @@ use serde_json::Value;
 use self::front_matter::Yaml;
 use self::links::VaultIndex;
 use super::bundle::SafeBundle;
+use super::bundle_stream::{parse_timeout_error, remaining_timeout};
 use super::markdown_nodes::BodyBudget;
 use super::notion::{
     AssetLookup, LogicalEntry, PlannedPage, build_asset_lookup, build_wiki_plan,
@@ -49,6 +51,20 @@ pub(super) async fn convert_bundle(
     } else {
         super::notion::convert_notion_bundle(bundle, limits, page_limits).await
     }
+}
+
+/// Runs CPU-bound parsing off the async runtime within the bundle's parse deadline.
+async fn run_blocking_before<T: Send + 'static>(
+    deadline: Instant,
+    limits: &BundleLimits,
+    task: &'static str,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
+    let timeout = remaining_timeout(deadline, limits.parse_timeout)?;
+    tokio::time::timeout(timeout, tokio::task::spawn_blocking(work))
+        .await
+        .map_err(|_| parse_timeout_error(limits.parse_timeout))?
+        .map_err(|error| AppError::internal(format_args!("{task} task failed: {error}")))
 }
 
 /// What a note's front matter gives its page.
@@ -83,6 +99,8 @@ pub(super) async fn convert_vault(
     for item in &logical {
         let path = item.logical_path.as_str();
         if path.split('/').any(|part| part.starts_with('.')) {
+            let why = "hidden vault metadata or trash entry";
+            summary.push_skipped(ImportWarningCode::UnsupportedEntrySkipped, path, why);
             continue;
         }
         if path.to_ascii_lowercase().ends_with(".canvas") {
@@ -111,6 +129,7 @@ pub(super) async fn convert_vault(
         page_limits,
     )?;
     let mut metas = notes_named(bundle, &notes, &mut index, limits, deadline, &mut summary).await?;
+    let index = Arc::new(index);
     let lookup = Arc::new(build_asset_lookup(&kept, md_to_block_id));
     let wiki_id = fvoci_model::new_id();
     let mut converted = Converted {
@@ -174,7 +193,15 @@ async fn notes_named(
         let text = bundle
             .read_text_before(note.entry, limits.max_text_entry_bytes, deadline)
             .await?;
-        let meta = note_meta(&text, &note.logical_path, summary);
+        let path = note.logical_path.clone();
+        let (meta, warnings) =
+            run_blocking_before(deadline, limits, "front matter parsing", move || {
+                note_meta(&text, &path)
+            })
+            .await?;
+        for (target, reason) in warnings {
+            summary.push_warning(ImportWarningCode::ContentTruncated, target, reason);
+        }
         for name in meta.title.iter().chain(&meta.frontmatter.aliases) {
             index.named(name, &note.logical_path);
         }
@@ -204,7 +231,7 @@ impl Converted {
         bundle: &SafeBundle,
         source: &LogicalEntry<'_>,
         title: &str,
-        index: &VaultIndex,
+        index: &Arc<VaultIndex>,
         lookup: &Arc<AssetLookup>,
         limits: &BundleLimits,
         summary: &mut ImportSummary,
@@ -212,23 +239,35 @@ impl Converted {
         let text = bundle
             .read_text_before(source.entry, limits.max_text_entry_bytes, self.deadline)
             .await?;
-        let (_, rest) = front_matter::split(&text);
-        let rest = without_title_heading(rest, title);
         let base_dir = source
             .logical_path
             .rsplit_once('/')
             .map_or("", |(dir, _)| dir)
             .to_owned();
-        let markdown = links::rewrite(rest, &base_dir, index);
-        let (body, notices, placeholders, files) = convert_markdown_off_thread(
-            markdown,
-            base_dir,
-            limits.max_markdown_depth,
-            Arc::clone(lookup),
-            std::mem::take(&mut self.placeholders),
-            std::mem::take(&mut self.files),
+        let title = title.to_owned();
+        let rewrite_base = base_dir.clone();
+        let index = Arc::clone(index);
+        let markdown =
+            run_blocking_before(self.deadline, limits, "vault link rewrite", move || {
+                let (_, rest) = front_matter::split(&text);
+                let rest = without_title_heading(rest, &title);
+                links::rewrite(rest, &rewrite_base, &index)
+            })
+            .await?;
+        let timeout = remaining_timeout(self.deadline, limits.parse_timeout)?;
+        let (body, notices, placeholders, files) = tokio::time::timeout(
+            timeout,
+            convert_markdown_off_thread(
+                markdown,
+                base_dir,
+                limits.max_markdown_depth,
+                Arc::clone(lookup),
+                std::mem::take(&mut self.placeholders),
+                std::mem::take(&mut self.files),
+            ),
         )
-        .await?;
+        .await
+        .map_err(|_| parse_timeout_error(limits.parse_timeout))??;
         self.budget.charge(body.as_ref())?;
         self.placeholders = placeholders;
         self.files = files;
@@ -285,24 +324,30 @@ fn page_block(
 }
 
 /// What the front matter of the note at `path` gives its page; what it does not keep is
-/// told of.
-fn note_meta(text: &str, path: &str, summary: &mut ImportSummary) -> NoteMeta {
+/// returned as `(target, reason)` truncation warnings.
+fn note_meta(text: &str, path: &str) -> (NoteMeta, Vec<(String, String)>) {
     let mut meta = NoteMeta::default();
+    let mut warnings = Vec::new();
     let Some(yaml) = front_matter::split(text).0 else {
-        return meta;
+        return (meta, warnings);
     };
+    let parsed = front_matter::read(yaml);
+    if parsed.truncated {
+        warnings.push((
+            path.to_owned(),
+            "front matter truncated past the size or key limit".to_owned(),
+        ));
+    }
     let mut wanted = PageFrontmatter::default();
-    for (key, value) in front_matter::read(yaml) {
-        let left_out = |summary: &mut ImportSummary, why: &str| {
-            summary.push_warning(
-                ImportWarningCode::ContentTruncated,
-                format!("{path}: {key}"),
-                why,
-            );
-        };
-        match (key.as_str(), value) {
-            ("title", Yaml::Plain(text) | Yaml::Quoted(text)) => meta.title = Some(text),
-            ("icon", Yaml::Plain(text) | Yaml::Quoted(text)) => meta.icon = Some(text),
+    for (key, value) in parsed.entries {
+        let mut left_out = |why: &str| warnings.push((format!("{path}: {key}"), why.to_owned()));
+        match (key.to_ascii_lowercase().as_str(), value) {
+            ("title", Yaml::Plain(text) | Yaml::Quoted(text)) => {
+                meta.title.get_or_insert(text);
+            }
+            ("icon", Yaml::Plain(text) | Yaml::Quoted(text)) => {
+                meta.icon.get_or_insert(text);
+            }
             ("aliases" | "alias", value) => wanted.aliases.extend(list_of(value)),
             ("tags" | "tag", value) => wanted.tags.extend(list_of(value)),
             ("created" | "updated" | "cssclasses" | "cssclass" | "publish", _)
@@ -313,12 +358,12 @@ fn note_meta(text: &str, path: &str, summary: &mut ImportSummary) -> NoteMeta {
                 kind: PropertyKind::Text,
                 value: PropertyScalar::Text(text),
             }),
-            (_, Yaml::List(_)) => left_out(summary, "a list of values is no property of a page"),
-            (_, Yaml::Unread) => left_out(summary, "front matter this import does not read"),
+            (_, Yaml::List(_)) => left_out("a list of values is no property of a page"),
+            (_, Yaml::Unread) => left_out("front matter this import does not read"),
         }
     }
-    meta.frontmatter = kept_front_matter(wanted, path, summary);
-    meta
+    meta.frontmatter = kept_front_matter(wanted, path, &mut warnings);
+    (meta, warnings)
 }
 
 /// The texts of a list, or of a scalar that names several, divided by commas.
@@ -365,39 +410,49 @@ fn property(key: &str, text: String) -> PageProperty {
 fn kept_front_matter(
     wanted: PageFrontmatter,
     path: &str,
-    summary: &mut ImportSummary,
+    warnings: &mut Vec<(String, String)>,
 ) -> PageFrontmatter {
     let wanted = wanted.normalized();
     let mut kept = PageFrontmatter::default();
-    let refused = |summary: &mut ImportSummary, what: &str, kept: &mut PageFrontmatter| {
-        if let Err(refusal) = kept.check() {
-            summary.push_warning(
-                ImportWarningCode::ContentTruncated,
-                format!("{path}: {what}"),
-                format!("left out of the page's front matter: {refusal}"),
-            );
-            return true;
-        }
-        false
+    let mut warn = |what: &str, why: &str| {
+        warnings.push((
+            format!("{path}: {what}"),
+            format!("left out of the page's front matter: {why}"),
+        ));
     };
     for alias in wanted.aliases {
-        kept.aliases.push(alias.clone());
-        if refused(summary, &alias, &mut kept) {
-            kept.aliases.pop();
+        if kept.aliases.len() >= ALIASES_MAX {
+            warn(&alias, "at most 20 other names");
+            break;
+        }
+        match check_alias(&alias) {
+            Ok(()) => kept.aliases.push(alias),
+            Err(why) => warn(&alias, why),
         }
     }
     for tag in wanted.tags {
-        kept.tags.push(tag.clone());
-        if refused(summary, &tag, &mut kept) {
-            kept.tags.pop();
+        if kept.tags.len() >= TAGS_MAX {
+            warn(&tag, "at most 30 tags");
+            break;
+        }
+        match check_tag(&tag) {
+            Ok(()) => kept.tags.push(tag),
+            Err(why) => warn(&tag, why),
         }
     }
     for property in wanted.properties {
-        let key = property.key.clone();
-        kept.properties.push(property);
-        if refused(summary, &key, &mut kept) {
-            kept.properties.pop();
+        if kept.properties.len() >= PROPERTIES_MAX {
+            warn(&property.key, "at most 40 properties");
+            break;
         }
+        match check_property(&property) {
+            Ok(()) => kept.properties.push(property),
+            Err((_, why)) => warn(&property.key, why),
+        }
+    }
+    if let Err(refusal) = kept.check() {
+        tracing::warn!(path, %refusal, "normalized front matter failed final check");
+        return PageFrontmatter::default();
     }
     kept
 }
@@ -408,14 +463,13 @@ mod tests {
 
     #[test]
     fn front_matter_gives_the_page_its_names_tags_and_typed_properties() {
-        let mut summary = ImportSummary::new(ImportFormat::Obsidian);
         let text = concat!(
-            "---\ntitle: \"Plan: Q3\"\naliases: [Roadmap, roadmap]\ntags: \"#work/q3, idea\"\n",
+            "---\nTitle: \"Plan: Q3\"\nAliases: [Roadmap, roadmap]\nTags: \"#work/q3, idea\"\n",
             "due: 2026-12-08\ndone: true\nscore: 3\nsite: https://example.com\n",
             "note: \"42\"\ncssclasses: [wide]\nauthors: [a, b]\nbad key: [x\n",
             "created: 2026-01-01T00:00:00Z\n---\n# Plan: Q3\n\nBody\n",
         );
-        let meta = note_meta(text, "Plan.md", &mut summary);
+        let (meta, warnings) = note_meta(text, "Plan.md");
         assert_eq!(meta.title.as_deref(), Some("Plan: Q3"));
         assert_eq!(meta.frontmatter.aliases, ["Roadmap"]);
         assert_eq!(meta.frontmatter.tags, ["work/q3", "idea"]);
@@ -435,7 +489,7 @@ mod tests {
                 ("note", PropertyKind::Text),
             ]
         );
-        assert_eq!(summary.warnings.len(), 2, "{:?}", summary.warnings);
+        assert_eq!(warnings.len(), 2);
         let rest = front_matter::split(text).1;
         assert_eq!(without_title_heading(rest, "Plan: Q3"), "Body\n");
     }

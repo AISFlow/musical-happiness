@@ -4,6 +4,25 @@
 //! text (`|`, `>`). A map, an anchor, a tag and what else YAML has is not read, and its
 //! key is told of as unread ([`Yaml::Unread`]).
 
+//! What is not read, or past the size or key bound, is told of.
+
+use std::collections::HashSet;
+
+/// The most bytes of YAML front matter read from one note.
+pub(super) const FRONT_MATTER_MAX_BYTES: usize = 64 * 1024;
+
+/// The most distinct keys read from one note's front matter.
+pub(super) const FRONT_MATTER_MAX_KEYS: usize = 1000;
+
+/// What [`read`] took from a note's front matter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ReadFrontMatter {
+    /// The keys and values in their order, each key once (the first).
+    pub(super) entries: Vec<(String, Yaml)>,
+    /// Whether the front matter went past [`FRONT_MATTER_MAX_BYTES`] or [`FRONT_MATTER_MAX_KEYS`].
+    pub(super) truncated: bool,
+}
+
 /// A value of front matter as it is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Yaml {
@@ -40,10 +59,26 @@ pub(super) fn split(text: &str) -> (Option<&str>, &str) {
     (None, text)
 }
 
-/// The keys of front matter and their values, in their order, each key once (the first).
-pub(super) fn read(yaml: &str) -> Vec<(String, Yaml)> {
+/// Slices `yaml` to at most [`FRONT_MATTER_MAX_BYTES`] at a line break.
+fn bounded_yaml(yaml: &str) -> (&str, bool) {
+    if yaml.len() <= FRONT_MATTER_MAX_BYTES {
+        return (yaml, false);
+    }
+    // `b'\n'` is ASCII and never sits inside a multi-byte UTF-8 sequence.
+    let end = yaml.as_bytes()[..FRONT_MATTER_MAX_BYTES]
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .map_or(0, |pos| pos + 1);
+    (&yaml[..end], true)
+}
+
+/// The keys of front matter and their values, in their order, each key once (the first),
+/// bounded by [`FRONT_MATTER_MAX_BYTES`] and [`FRONT_MATTER_MAX_KEYS`].
+pub(super) fn read(yaml: &str) -> ReadFrontMatter {
+    let (yaml, mut truncated) = bounded_yaml(yaml);
     let lines: Vec<&str> = yaml.lines().collect();
-    let mut read: Vec<(String, Yaml)> = Vec::new();
+    let mut entries: Vec<(String, Yaml)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
     let mut at = 0;
     while at < lines.len() {
         let line = lines[at];
@@ -60,11 +95,17 @@ pub(super) fn read(yaml: &str) -> Vec<(String, Yaml)> {
             .count();
         let value = value_of(rest.trim(), &lines[at..at + below]);
         at += below;
-        if !read.iter().any(|(known, _)| *known == key) {
-            read.push((key, value));
+        if seen.contains(&key) {
+            continue;
         }
+        if entries.len() >= FRONT_MATTER_MAX_KEYS {
+            truncated = true;
+            break;
+        }
+        seen.insert(key.clone());
+        entries.push((key, value));
     }
-    read
+    ReadFrontMatter { entries, truncated }
 }
 
 fn indented(line: &str) -> bool {
@@ -269,7 +310,7 @@ mod tests {
             "title: second\n",
         ));
         assert_eq!(
-            read,
+            read.entries,
             [
                 ("title".to_owned(), quoted_text("Plan \"B\" é")),
                 (
@@ -289,17 +330,38 @@ mod tests {
                 ("url".to_owned(), plain_text("https://example.com/a#b")),
             ]
         );
+        assert!(!read.truncated);
     }
 
     #[test]
     fn what_is_not_read_says_so() {
+        let parsed = read("a: {b: 1}\nc: [d, [e]]\nf: [g\n");
         assert_eq!(
-            read("a: {b: 1}\nc: [d, [e]]\nf: [g\n"),
+            parsed.entries,
             [
                 ("a".to_owned(), Yaml::Unread),
                 ("c".to_owned(), Yaml::Unread),
                 ("f".to_owned(), Yaml::Unread),
             ]
+        );
+        assert!(!parsed.truncated);
+    }
+
+    #[test]
+    fn hostile_large_front_matter_is_bounded_and_fast() {
+        use std::fmt::Write as _;
+        let mut yaml = String::with_capacity(2_400_000);
+        for index in 0..200_000 {
+            let _ = writeln!(yaml, "k{index:06}: 1");
+        }
+        let started = std::time::Instant::now();
+        let parsed = read(&yaml);
+        assert!(parsed.truncated);
+        assert_eq!(parsed.entries.len(), FRONT_MATTER_MAX_KEYS);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "took {:?}",
+            started.elapsed()
         );
     }
 }

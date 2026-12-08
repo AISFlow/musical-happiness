@@ -7,10 +7,12 @@
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::common::{Client, Setup, TEST_WS};
+use crate::api_tokens::agent_writing;
+use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
 use crate::diaries::{a_diary, in_a_space, text_of, write_body, written};
 use crate::obsidian_vault::{page_of, says, text, wiki_of};
 use crate::references_to::card_of;
+use crate::rooms::Peer;
 
 /// The sources of the mentions of the block, sorted, with the term each said.
 async fn mentions_of(client: &Client, ws: &str, block: &str) -> Vec<(String, String)> {
@@ -254,5 +256,99 @@ async fn a_note_is_told_of_fifty_mentions_at_most() {
         Some(55)
     );
     assert_eq!(mentions_of(client, TEST_WS, &ledger).await.len(), 50);
+    th.teardown().await;
+}
+
+#[tokio::test]
+async fn mentions_skip_code_hide_private_blocks_and_respect_collab_and_agents() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let client = &th.client;
+    let wiki = wiki_of(client, TEST_WS, "Research").await;
+    let ledger = page_of(client, TEST_WS, &wiki, "Ledger").await;
+    let pages = format!("{TEST_WS}/wikis/{wiki}/pages");
+
+    // Mentions inside code blocks, inline code, links and formulas are never returned.
+    let code_only = page_of(client, TEST_WS, &wiki, "CodeOnly").await;
+    let read_at = client.get(&format!("{pages}/{code_only}")).await.value()["updatedAt"].clone();
+    client
+        .patch(
+            &format!("{pages}/{code_only}"),
+            &json!({"readAt": read_at, "body": {"type": "doc", "content": [
+                {"type": "codeBlock", "content": [{"type": "text", "text": "SELECT * FROM Ledger;"}]},
+                {"type": "paragraph", "content": [
+                    {"type": "text", "text": "Ledger", "marks": [{"type": "code"}]},
+                    {"type": "text", "text": " "},
+                    {"type": "text", "text": "Ledger", "marks": [{"type": "link", "attrs": {"href": "https://example.com"}}]},
+                    {"type": "inlineMath", "attrs": {"latex": "Ledger"}},
+                ]},
+            ]}}),
+        )
+        .await
+        .check_ok();
+    assert_eq!(mentions_of(client, TEST_WS, &ledger).await, Vec::new());
+
+    // Private block existence oracle: inaccessible private card matches random missing UUID.
+    let secret_board = client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({"title": "Secret", "visibility": "private"}),
+        )
+        .await;
+    secret_board.check_created();
+    let secret_board = text_of(&secret_board.value(), "id");
+    let secret_card = card_of(client, TEST_WS, &secret_board, "SecretCard").await;
+
+    let other_wiki = wiki_of(&th.client2, TEST_WS, "Other").await;
+    let own_page = page_of(&th.client2, TEST_WS, &other_wiki, "Own").await;
+    let own_link = format!("{TEST_WS}/blocks/{own_page}/unlinked-mentions/link");
+    let secret_res = th
+        .client2
+        .post(&own_link, &json!({"sourceId": secret_card, "term": "Own"}))
+        .await;
+    let missing_res = th
+        .client2
+        .post(
+            &own_link,
+            &json!({"sourceId": fvoci_model::new_id(), "term": "Own"}),
+        )
+        .await;
+    assert_eq!(secret_res.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing_res.status, StatusCode::NOT_FOUND);
+    assert_eq!(secret_res.value()["detail"], missing_res.value()["detail"]);
+
+    // Positional JSON arrays are refused.
+    let bad_array = client
+        .post(
+            &format!("{TEST_WS}/blocks/{ledger}/unlinked-mentions/link"),
+            &json!([code_only, "Ledger"]),
+        )
+        .await;
+    assert_eq!(bad_array.status, StatusCode::BAD_REQUEST);
+
+    // Collab room open with unflushed edits: agent is refused (room_has_active_editors),
+    // human succeeds via 409 retry after room flush.
+    let live = page_of(client, TEST_WS, &wiki, "Live").await;
+    says(
+        client,
+        &format!("{pages}/{live}"),
+        json!([text("see Ledger")]),
+    )
+    .await;
+    let mut peer = Peer::connect(client, 1).await;
+    peer.join(TEST_WORKSPACE_ID, &live).await;
+    peer.write_acked("unflushed line").await;
+
+    let agent = agent_writing(&th, client).await;
+    let link = format!("{TEST_WS}/blocks/{ledger}/unlinked-mentions/link");
+    let refused = agent
+        .post(&link, &json!({"sourceId": live, "term": "Ledger"}))
+        .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text());
+    assert_eq!(refused.value()["reason"], "room_has_active_editors");
+
+    let linked = client
+        .post(&link, &json!({"sourceId": live, "term": "Ledger"}))
+        .await;
+    linked.check_ok();
     th.teardown().await;
 }

@@ -8,14 +8,15 @@
 //! it ([`App::resolve_references`]): one the asker does not read is not there.
 
 use fvoci_model::knowledge::{
-    ALIASES_MAX, UNLINKED_MENTIONS_MAX, UnlinkedMention, UnlinkedMentionLink, find_mention,
+    ALIASES_MAX, UNLINKED_MENTIONS_MAX, UnlinkedMention, UnlinkedMentionLink, find_body_mention,
     frontmatter_of, link_mention, name_key,
 };
 use fvoci_model::{Block, BlockPatch, BodyChange, ContainerKind, LinkedBlock, LinkedKind};
+use fvoci_store::ByAgent;
 
 use super::super::App;
 use super::super::blocks::ChangeNotification;
-use crate::error::AppError;
+use crate::error::{AppError, ErrorKind, Reason};
 use crate::permissions::ContainerPermission;
 
 /// The most names of a note a search for its mentions looks for: its title and its other
@@ -80,9 +81,12 @@ impl App {
             ) else {
                 continue;
             };
-            let Some((term, (start, end))) = terms
+            let Some(body) = block.body.as_ref() else {
+                continue;
+            };
+            let Some((term, (run, (start, end)))) = terms
                 .iter()
-                .find_map(|term| Some((term, find_mention(&candidate.text, term)?)))
+                .find_map(|term| Some((term, find_body_mention(body, term)?)))
             else {
                 continue;
             };
@@ -92,7 +96,7 @@ impl App {
                 source_title: block.title,
                 container_id: block.container_id,
                 container_title: container.title.clone(),
-                snippet: snippet(&candidate.text, start, end),
+                snippet: snippet(&run, start, end),
                 matched_term: term.clone(),
             });
         }
@@ -115,6 +119,7 @@ impl App {
         user_id: &str,
         block_id: &str,
         link: &UnlinkedMentionLink,
+        agent: Option<ByAgent<'_>>,
     ) -> Result<LinkedBlock, AppError> {
         let target = self
             .mention_target(user_id, block_id)
@@ -129,25 +134,48 @@ impl App {
                 AppError::bad_request("the term is no name of the note").with_pointer("/term")
             );
         }
-        let source = self.block(&link.source_id).await?;
-        let on = self.reach(user_id, &source.container_id).await?;
-        let container = on.require(ContainerPermission::ManageCards, LINK_MENTION_DENIED)?;
-        let linked = LinkedBlock::of(&source, container)
-            .filter(|_| looked_in(container.kind) && source.id != target.id)
-            .ok_or_else(|| AppError::not_found("block"))?;
-        let body = source
-            .body
-            .as_ref()
-            .and_then(|body| link_mention(body, link.term.trim(), &target.id))
-            .ok_or_else(|| AppError::conflict("the text no longer mentions the note"))?;
-        let patch = BlockPatch {
-            body: BodyChange::Set(body),
-            read_at: Some(source.updated_at),
-            ..BlockPatch::default()
-        };
-        self.patch_block_as(&source.id, &patch, user_id, ChangeNotification::Send, None)
-            .await?;
-        Ok(linked)
+        let mut retried = false;
+        loop {
+            let source = self.block(&link.source_id).await?;
+            let on = self.reach(user_id, &source.container_id).await?;
+            let container = on
+                .container()
+                .filter(|container| {
+                    on.grant().reads() && looked_in(container.kind) && source.id != target.id
+                })
+                .ok_or_else(|| AppError::not_found("block"))?;
+            let linked =
+                LinkedBlock::of(&source, container).ok_or_else(|| AppError::not_found("block"))?;
+            on.require_through(
+                ContainerPermission::ManageCards,
+                LINK_MENTION_DENIED,
+                "block",
+            )?;
+            let body = source
+                .body
+                .as_ref()
+                .and_then(|body| link_mention(body, link.term.trim(), &target.id))
+                .ok_or_else(|| AppError::conflict("the text no longer mentions the note"))?;
+            let patch = BlockPatch {
+                body: BodyChange::Set(body),
+                read_at: Some(source.updated_at),
+                ..BlockPatch::default()
+            };
+            match self
+                .patch_block_as(&source.id, &patch, user_id, ChangeNotification::Send, agent)
+                .await
+            {
+                Ok(_) => return Ok(linked),
+                Err(error)
+                    if !retried
+                        && error.kind() == ErrorKind::Conflict
+                        && error.reason() != Some(Reason::RoomHasActiveEditors) =>
+                {
+                    retried = true;
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     /// The card, page or unit `block_id`, where the asker reads it; never a diary's entry.

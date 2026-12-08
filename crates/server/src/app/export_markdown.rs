@@ -57,7 +57,7 @@ impl App {
         self.write_container_bodies(&container.id).await?;
         let blocks = self.blocks_for_container(&container.id).await?;
         let root = vec![name_of(&container.title, kind_name(container.kind))];
-        let entries = layout(container.kind, &root, &blocks);
+        let entries = layout(container.kind, &root, &blocks, FILES_FOLDER);
         let attachments = attachments_of(&entries, &blocks);
         let records = self.store().get_files_of_container(&container.id).await?;
         let files = file_places(&root, &entries, &attachments, &records, FILES_FOLDER);

@@ -18,7 +18,7 @@ use fvoci_store::{ByAgent, StubOutcome};
 use super::blocks::{ChangeAction, ChangeNotification, log_notification};
 use super::changes::Changes;
 use super::{App, Reached};
-use crate::error::AppError;
+use crate::error::{AppError, ErrorKind, Reason};
 use crate::permissions::ContainerPermission;
 
 pub use canvas::{EXPORT_CANVAS_DENIED, IMPORT_CANVAS_DENIED};
@@ -97,6 +97,7 @@ impl App {
         &self,
         on: &Reached,
         stub: StubPage,
+        agent: Option<ByAgent<'_>>,
     ) -> Result<StubPageMade, AppError> {
         let wiki = on.require(
             ContainerPermission::ManageCards,
@@ -114,6 +115,7 @@ impl App {
             );
         }
         new.check_request()?;
+        self.write_container_bodies(&wiki.id).await?;
         let limits = self.limits().pages;
         let outcome = {
             let _structure = self.collab().changing_structure(self, &wiki.id).await;
@@ -121,47 +123,47 @@ impl App {
                 .page_for_stub(&wiki.id, &new, limits, on.user_id())
                 .await?
         };
-        let (written, sources) = match outcome {
-            StubOutcome::Found(page) => {
-                return Ok(StubPageMade {
-                    page: Page::from(page),
-                    created: false,
-                    resolved_stubs: 0,
-                    linked_sources: 0,
-                });
+        let (page, created, sources) = match outcome {
+            StubOutcome::Found { page, sources } => (page, false, sources),
+            StubOutcome::Made { written, sources } => {
+                log_notification(
+                    ChangeNotification::Send,
+                    ChangeAction::Add,
+                    &written.first.id,
+                );
+                let page = written.first.clone();
+                self.tell(Changes::in_workspace(&wiki.workspace_id).changed(written.into_blocks()));
+                (page, true, sources)
             }
-            StubOutcome::Made { written, sources } => (written, sources),
         };
-        log_notification(
-            ChangeNotification::Send,
-            ChangeAction::Add,
-            &written.first.id,
-        );
-        let page = written.first.clone();
-        self.tell(Changes::in_workspace(&wiki.workspace_id).changed(written.into_blocks()));
         let mut linked = 0;
         for source in sources.iter().take(STUB_SOURCES_LINKED_MAX) {
-            if self.link_title_in(on, source, &new.title, &page.id).await? {
+            if self
+                .link_title_in(on, source, &new.title, &page.id, agent)
+                .await?
+            {
                 linked += 1;
             }
         }
         Ok(StubPageMade {
             page: Page::from(page),
-            created: true,
+            created,
             resolved_stubs: u32::try_from(sources.len()).unwrap_or(u32::MAX),
             linked_sources: linked,
         })
     }
 
     /// Makes the links by `title` of the page `source_id` of the wiki references to
-    /// `target_id`, as the editor of `on` writes; whether it did. A page gone, or one
-    /// changed twice while it was read, keeps its links by title, which name the page.
+    /// `target_id`, as the editor of `on` writes; whether it did. A page gone, one with
+    /// active human editors when an agent writes, or one changed twice while it was read,
+    /// keeps its links by title, which name the page.
     async fn link_title_in(
         &self,
         on: &Reached,
         source_id: &str,
         title: &str,
         target_id: &str,
+        agent: Option<ByAgent<'_>>,
     ) -> Result<bool, AppError> {
         for _ in 0..2 {
             let Ok(source) = self.page_of(on.container_id(), source_id).await else {
@@ -185,12 +187,20 @@ impl App {
                     &patch,
                     on.user_id(),
                     ChangeNotification::Send,
-                    None,
+                    agent,
                 )
                 .await
             {
                 Ok(_) => return Ok(true),
-                Err(error) if error.kind() == crate::error::ErrorKind::Conflict => {}
+                Err(error) if error.reason() == Some(Reason::RoomHasActiveEditors) => {
+                    tracing::info!(
+                        source_id,
+                        target_id,
+                        "a link by title stayed text: editors are active in its page"
+                    );
+                    return Ok(false);
+                }
+                Err(error) if error.kind() == ErrorKind::Conflict => {}
                 Err(error) => return Err(error),
             }
         }

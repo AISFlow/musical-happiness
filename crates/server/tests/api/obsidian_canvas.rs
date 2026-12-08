@@ -6,8 +6,9 @@
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::common::{Client, Setup, TEST_WS};
+use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
 use crate::references_to::card_of;
+use crate::rooms::Peer;
 
 /// A board with a property of relations (`rel`) and a canvas view: the board and the view.
 async fn board_with_canvas(client: &Client, title: &str) -> (String, String) {
@@ -50,6 +51,9 @@ async fn a_canvas_goes_out_and_comes_back_onto_another_board() {
     let (board, view) = board_with_canvas(client, "Plan").await;
     let first = card_of(client, TEST_WS, &board, "First").await;
     let second = card_of(client, TEST_WS, &board, "Second").await;
+    let mut peer = Peer::connect(client, 1).await;
+    peer.join(TEST_WORKSPACE_ID, &first).await;
+    peer.write_acked("unflushed collab note").await;
     client
         .patch(
             &format!("{TEST_WS}/cards/{second}"),
@@ -76,7 +80,7 @@ async fn a_canvas_goes_out_and_comes_back_onto_another_board() {
         (&placed["x"], &placed["y"], &placed["type"]),
         (&json!(10), &json!(-20), &json!("text"))
     );
-    assert_eq!(placed["text"], "# First");
+    assert_eq!(placed["text"], "# First\n\nunflushed collab note");
     // The second was placed nowhere: it is drawn in the second slot of the grid.
     let drawn = node(&canvas, &second);
     assert_eq!(
@@ -133,7 +137,7 @@ async fn a_canvas_goes_out_and_comes_back_onto_another_board() {
         (&first_again["x"], &first_again["y"]),
         (&json!(10), &json!(-20))
     );
-    assert_eq!(first_again["text"], "# First");
+    assert_eq!(first_again["text"], "# First\n\nunflushed collab note");
     let edges = again["edges"].as_array().expect("edges");
     assert_eq!(
         (&edges[0]["fromNode"], &edges[0]["toNode"]),
@@ -167,6 +171,10 @@ async fn an_import_is_refused_past_its_limits_and_to_whom_may_not_add_cards() {
         refused.text()
     );
     assert!(refused.text().contains("/nodes/1/id"), "{}", refused.text());
+    assert_eq!(
+        client.post(&import, &json!([[], []])).await.status,
+        StatusCode::BAD_REQUEST
+    );
     let huge = json!({"nodes": [], "padding": "x".repeat(5 * 1024 * 1024)});
     let too_large = client.post(&import, &huge).await;
     let fits = json!({"nodes": [], "padding": "x".repeat(5 * 1024 * 1024 - 64)});
