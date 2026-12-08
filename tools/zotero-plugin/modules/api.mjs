@@ -42,6 +42,17 @@ async function readError(resp) {
   return { detail: `HTTP ${resp.status}`, reason: null };
 }
 
+// Reads `GET /library/sync/workspaces` once into the shape the plugin relies on. A
+// `pinnedWorkspaceId` means the token reaches that workspace alone (and its WebDAV root).
+function parseWorkspaces(data) {
+  const list = Array.isArray(data?.workspaces) ? data.workspaces : [];
+  const workspaces = list
+    .filter((w) => typeof w?.id === "string" && w.id)
+    .map((w) => ({ id: w.id, title: typeof w.title === "string" ? w.title : "" }));
+  const pin = data?.pinnedWorkspaceId;
+  return { workspaces, pinnedWorkspaceId: typeof pin === "string" && pin ? pin : null };
+}
+
 export function createApiClient({ serverUrl, token, fetchImpl = fetch, sleepImpl = sleep }) {
   const base = serverUrl.replace(/\/+$/, "");
 
@@ -93,7 +104,7 @@ export function createApiClient({ serverUrl, token, fetchImpl = fetch, sleepImpl
 
   return {
     getCursor: (libraryId) => requestJson("GET", `/api/v1/library/sync/cursor?${new URLSearchParams({ libraryId })}`),
-    listWorkspaces: () => requestJson("GET", "/api/v1/library/sync/workspaces"),
+    listWorkspaces: async () => parseWorkspaces(await requestJson("GET", "/api/v1/library/sync/workspaces")),
     syncBatch: (batch) => requestJson("POST", "/api/v1/library/sync", batch),
     searchCards: (wsId, q, limit = 20) =>
       requestJson(

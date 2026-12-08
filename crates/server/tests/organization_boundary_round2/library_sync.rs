@@ -414,6 +414,11 @@ async fn assert_workspace_pinning_refused(
         listed.workspaces[0].id, TEST_WORKSPACE_ID,
         "listed workspace matches pin"
     );
+    assert_eq!(
+        listed.pinned_workspace_id.as_deref(),
+        Some(TEST_WORKSPACE_ID),
+        "pinned token reports its pin"
+    );
 
     let (st, _) = send_sync(
         &ts.base_url,

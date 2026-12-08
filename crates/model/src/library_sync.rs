@@ -310,6 +310,10 @@ pub struct LibrarySyncWorkspace {
 pub struct LibrarySyncWorkspacesResponse {
     /// Non-guest workspaces in the token's organization reachable by this device token.
     pub workspaces: Vec<LibrarySyncWorkspace>,
+    /// The one workspace a workspace-pinned token is restricted to; absent for an unpinned
+    /// token, whose WebDAV root is `/dav/personal` and which alone may run owner-wide sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_workspace_id: Option<String>,
 }
 
 /// Minimal card-picker item returned by `GET /api/v1/w/{workspaceId}/library/sync/cards`.

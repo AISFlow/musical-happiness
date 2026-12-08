@@ -70,25 +70,25 @@ export async function configureZoteroWebDav(env, parsed, token, pinnedWsId) {
   await env.Zotero.Sync.Storage.WebDAV.setPassword(token);
 }
 
-export async function saveConnection(env, { serverUrl, token, workspaceId = "" }) {
+// The WebDAV root follows the token alone: a workspace-pinned token reaches only
+// `/dav/w/{pin}`, and an unpinned one keeps every attachment in the owner's `/dav/personal`,
+// where synced library items link to their files. The target workspace never moves it.
+export async function saveConnection(env, { serverUrl, token, workspaceId = "", pinnedWorkspaceId = null }) {
   const parsed = parseServerUrl(serverUrl);
   const validToken = parseDeviceToken(token);
+  const pin = pinnedWorkspaceId || null;
+  const target = pin ?? (workspaceId || "");
   await storeTokenInLoginManager(env, parsed.serverUrl, validToken);
   env.Zotero.Prefs.set(PREF_SERVER_URL, parsed.serverUrl, true);
-  env.Zotero.Prefs.set(PREF_WORKSPACE_ID, workspaceId || "", true);
-  await configureZoteroWebDav(env, parsed, validToken, workspaceId || null);
-  return { serverUrl: parsed.serverUrl, token: validToken, workspaceId: workspaceId || "" };
+  env.Zotero.Prefs.set(PREF_WORKSPACE_ID, target, true);
+  await configureZoteroWebDav(env, parsed, validToken, pin);
+  return { serverUrl: parsed.serverUrl, token: validToken, workspaceId: target, pinnedWorkspaceId: pin };
 }
 
-export async function updateSelectedWorkspace(env, workspaceId) {
+// Sets the target workspace for sharing collections and citing on cards, and nothing else.
+export function updateSelectedWorkspace(env, workspaceId) {
   const nextWs = String(workspaceId ?? "").trim();
   env.Zotero.Prefs.set(PREF_WORKSPACE_ID, nextWs, true);
-  const savedUrl = getSavedServerUrl(env);
-  if (!savedUrl) return nextWs;
-  const token = await loadStoredToken(env, savedUrl);
-  if (!token) return nextWs;
-  const parsed = parseServerUrl(savedUrl);
-  await configureZoteroWebDav(env, parsed, token, nextWs || null);
   return nextWs;
 }
 

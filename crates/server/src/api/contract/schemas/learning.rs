@@ -102,7 +102,10 @@ pub(in crate::api::contract) const LEARNING: &[(&str, Members)] = &[
     ),
     ("LibrarySyncBatch", Members::Only(&["libraryId"])),
     ("LibrarySyncWorkspace", Members::All),
-    ("LibrarySyncWorkspacesResponse", Members::All),
+    (
+        "LibrarySyncWorkspacesResponse",
+        Members::AllBut(&["pinnedWorkspaceId"]),
+    ),
     ("LibrarySyncCardHit", Members::All),
     ("LibrarySyncCardsResponse", Members::All),
     ("LibrarySyncCursor", Members::AllBut(&["updatedAt"])),

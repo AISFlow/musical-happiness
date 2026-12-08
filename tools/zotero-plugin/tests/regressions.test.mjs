@@ -1,16 +1,9 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import vm from "node:vm";
 import { describe, it, beforeEach } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import * as apiMod from "../modules/api.mjs";
 import * as credentialsMod from "../modules/credentials.mjs";
-import * as l10nMod from "../modules/l10n.mjs";
 import * as syncMod from "../modules/sync.mjs";
-
-const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function createMockEnv({ items = [], collections = {}, userID = 42, fetchImpl } = {}) {
   const prefs = new Map();
@@ -20,6 +13,7 @@ function createMockEnv({ items = [], collections = {}, userID = 42, fetchImpl } 
   const errors = [];
   const itemById = new Map();
   const itemByKey = new Map();
+  const getAllCalls = [];
   for (const it of items) {
     itemById.set(it.id, it);
     itemByKey.set(it.key, it);
@@ -32,7 +26,12 @@ function createMockEnv({ items = [], collections = {}, userID = 42, fetchImpl } 
     Libraries: { userLibraryID: 1, get: (id) => ({ id, libraryType: "user" }) },
     Users: { getCurrentUserID: () => userID },
     Items: {
-      getAll: async () => items,
+      // Zotero.Items.getAll(libraryID, onlyTopLevel = false, includeDeleted = false) leaves
+      // trashed items out unless includeDeleted is true.
+      getAll: async (...args) => {
+        getAllCalls.push(args);
+        return args[2] === true ? items : items.filter((it) => !it.deleted);
+      },
       get: (id) => itemById.get(id) ?? null,
       getByLibraryAndKey: (_libId, key) => itemByKey.get(key) ?? null,
     },
@@ -69,7 +68,7 @@ function createMockEnv({ items = [], collections = {}, userID = 42, fetchImpl } 
     },
   };
   const Ci = { nsILoginInfo: "nsILoginInfo" };
-  return { env: { Zotero, Services, Cc, Ci, fetch: fetchImpl }, prefs, logins, webdavPasswords, alerts, errors };
+  return { env: { Zotero, Services, Cc, Ci, fetch: fetchImpl }, prefs, logins, webdavPasswords, alerts, errors, getAllCalls };
 }
 
 function makeRegularItem({ id, key, version, dateModified, deleted = false, title = "Paper", tags = [], collections = [], creators }) {
@@ -84,62 +83,6 @@ function makeRegularItem({ id, key, version, dateModified, deleted = false, titl
     getBestAttachment: async () => null,
     getAttachments: () => [],
   };
-}
-
-function createFakeDom(readyState = "complete") {
-  const listeners = new Map();
-  const makeEl = (id, init = {}) => {
-    const elListeners = new Map();
-    const attrs = new Set();
-    const el = {
-      id,
-      value: "",
-      disabled: false,
-      textContent: "",
-      options: [],
-      ...init,
-      addEventListener: (type, fn) => {
-        if (!elListeners.has(type)) elListeners.set(type, []);
-        elListeners.get(type).push(fn);
-      },
-      dispatch: async (type) => {
-        for (const fn of elListeners.get(type) ?? []) await fn({ target: el });
-      },
-      toggleAttribute: (name, on) => { if (on) attrs.add(name); else attrs.delete(name); },
-      hasAttribute: (name) => attrs.has(name),
-    };
-    return el;
-  };
-  const wsSelect = makeEl("fvoci-workspace-id", {
-    options: [{ value: "", textContent: "Personal Space" }],
-    remove(idx) { this.options.splice(idx, 1); },
-    appendChild(opt) { this.options.push(opt); },
-  });
-  const byId = new Map([
-    ["fvoci-server-url", makeEl("fvoci-server-url")],
-    ["fvoci-device-token", makeEl("fvoci-device-token")],
-    ["fvoci-workspace-id", wsSelect],
-    ["fvoci-connect-btn", makeEl("fvoci-connect-btn")],
-    ["fvoci-sync-btn", makeEl("fvoci-sync-btn")],
-    ["fvoci-disconnect-btn", makeEl("fvoci-disconnect-btn")],
-    ["fvoci-status", makeEl("fvoci-status")],
-  ]);
-  const document = {
-    readyState,
-    getElementById: (id) => byId.get(id) ?? null,
-    createElementNS: (_ns, _tag) => ({ value: "", textContent: "" }),
-  };
-  const windowObj = {
-    document,
-    addEventListener: (type, fn) => {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
-    },
-    dispatchLoad: () => {
-      for (const fn of listeners.get("load") ?? []) fn();
-    },
-  };
-  return { document, window: windowObj, byId };
 }
 
 describe("Wave 25C Blue-Team R1 plugin regressions", () => {
@@ -249,67 +192,6 @@ describe("Wave 25C Blue-Team R1 plugin regressions", () => {
     assert.ok(syncedKeys.has("HIGH0099"));
   });
 
-  it("P1-5 & P3-4: preferences.js validates before saving, persists pinned workspace + WebDAV URL, handles change & reload", async () => {
-    let failAuth = false;
-    let workspaces = [{ id: "ws-pinned-123", title: "Lab WS" }];
-    const mock = createMockEnv({
-      fetchImpl: async (url) => {
-        if (url.includes("/library/sync/workspaces")) {
-          if (failAuth) return new Response(JSON.stringify({ detail: "invalid token" }), { status: 401 });
-          return new Response(JSON.stringify({ workspaces }), { status: 200 });
-        }
-        return new Response(JSON.stringify({}), { status: 200 });
-      },
-    });
-    const dom = createFakeDom("complete");
-    const prefsCode = fs.readFileSync(path.join(PLUGIN_ROOT, "preferences.js"), "utf8");
-    const runtime = { env: mock.env, credentials: credentialsMod, syncMod, l10n: l10nMod };
-
-    // P3-4: initialized immediately even when document.readyState === "complete".
-    vm.runInNewContext(prefsCode, {
-      document: dom.document,
-      window: dom.window,
-      Zotero: { FvociPlugin: runtime },
-    });
-
-    dom.byId.get("fvoci-server-url").value = "https://fvoci.example.com";
-    dom.byId.get("fvoci-device-token").value = "fvoci_dav_pinned_good";
-    await dom.byId.get("fvoci-connect-btn").dispatch("click");
-
-    assert.equal(dom.byId.get("fvoci-workspace-id").value, "ws-pinned-123");
-    assert.equal(mock.prefs.get(credentialsMod.PREF_WORKSPACE_ID), "ws-pinned-123");
-    assert.equal(mock.prefs.get("sync.storage.url"), "fvoci.example.com/dav/w/ws-pinned-123");
-    assert.equal(await credentialsMod.loadStoredToken(mock.env), "fvoci_dav_pinned_good");
-
-    // Failed connect (401) must NEVER overwrite valid saved credentials or WebDAV password.
-    failAuth = true;
-    dom.byId.get("fvoci-device-token").value = "fvoci_dav_bad_token";
-    await dom.byId.get("fvoci-connect-btn").dispatch("click");
-    assert.equal(await credentialsMod.loadStoredToken(mock.env), "fvoci_dav_pinned_good");
-    assert.deepEqual(mock.webdavPasswords, ["fvoci_dav_pinned_good"]);
-    assert.ok(dom.byId.get("fvoci-status").hasAttribute("data-error"));
-
-    // Workspace <select> change listener updates pref and WebDAV URL.
-    failAuth = false;
-    workspaces = [{ id: "ws-pinned-123", title: "Lab WS" }, { id: "ws-other-456", title: "Second WS" }];
-    dom.byId.get("fvoci-workspace-id").value = "ws-other-456";
-    await dom.byId.get("fvoci-workspace-id").dispatch("change");
-    assert.equal(mock.prefs.get(credentialsMod.PREF_WORKSPACE_ID), "ws-other-456");
-    assert.equal(mock.prefs.get("sync.storage.url"), "fvoci.example.com/dav/w/ws-other-456");
-
-    // Re-opening Preferences pane while already connected populates workspace dropdown.
-    const dom2 = createFakeDom("complete");
-    vm.runInNewContext(prefsCode, {
-      document: dom2.document,
-      window: dom2.window,
-      Zotero: { FvociPlugin: runtime },
-    });
-    await new Promise((r) => setTimeout(r, 10));
-    assert.equal(dom2.byId.get("fvoci-workspace-id").value, "ws-other-456");
-    assert.ok(dom2.byId.get("fvoci-workspace-id").options.some((o) => o.value === "ws-pinned-123"));
-    assert.ok(dom2.byId.get("fvoci-workspace-id").options.some((o) => o.value === "ws-other-456"));
-  });
-
   it("P2-3 & P2-4: guards orphan/malformed annotations, strips NUL/clamps oversize fields, and syncs trashed deletions", async () => {
     const deletedParent = makeRegularItem({ id: 1, key: "DELP0001", version: 5, deleted: true });
     const attOfDeleted = { id: 2, key: "ATTA0001", parentID: 1, deleted: false, isRegularItem: () => false, isAnnotation: () => false };
@@ -366,6 +248,7 @@ describe("Wave 25C Blue-Team R1 plugin regressions", () => {
     await credentialsMod.saveConnection(mock.env, { serverUrl: "https://fvoci.example.com", token: "fvoci_dav_p24_test" });
 
     const res = await syncMod.syncLibrary(mock.env);
+    assert.deepEqual(mock.getAllCalls, [[1, false, true]], "trashed items are read with includeDeleted");
     assert.equal(batches.length, 1);
     const b = batches[0];
     assert.deepEqual(b.deletedItemKeys, ["DELP0001"]);

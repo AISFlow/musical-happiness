@@ -8770,6 +8770,13 @@
       "LibrarySyncWorkspacesResponse": {
         "description": "Response of `GET /api/v1/library/sync/workspaces`.",
         "properties": {
+          "pinnedWorkspaceId": {
+            "description": "The one workspace a workspace-pinned token is restricted to; absent for an unpinned\ntoken, whose WebDAV root is `/dav/personal` and which alone may run owner-wide sync.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "workspaces": {
             "description": "Non-guest workspaces in the token's organization reachable by this device token.",
             "items": {

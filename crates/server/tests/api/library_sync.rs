@@ -317,6 +317,10 @@ async fn revoking_device_token_cuts_off_webdav_and_library_sync_at_once() {
     let listed: LibrarySyncWorkspacesResponse =
         serde_json::from_slice(&ws_body).expect("workspaces");
     assert!(listed.workspaces.iter().any(|w| w.id == TEST_WORKSPACE_ID));
+    assert_eq!(
+        listed.pinned_workspace_id, None,
+        "an unpinned token reports no pin, so the plugin keeps WebDAV on /dav/personal"
+    );
 
     ts.client
         .delete(&format!("/users/me/dav-tokens/{}", both.dav_token.id))

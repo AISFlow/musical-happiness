@@ -65,7 +65,8 @@ impl App {
     }
 
     /// Lists non-guest workspaces in the token's organization accessible to `verified.user_id`
-    /// (restricted to `verified.workspace_id` if the token is workspace-pinned).
+    /// (restricted to `verified.workspace_id` if the token is workspace-pinned), and reports
+    /// that pin so the Zotero plugin never points WebDAV at a workspace on its own guess.
     ///
     /// # Errors
     ///
@@ -79,7 +80,10 @@ impl App {
             .store()
             .list_library_sync_workspaces(&verified.user_id, verified.workspace_id.as_deref())
             .await?;
-        Ok(LibrarySyncWorkspacesResponse { workspaces })
+        Ok(LibrarySyncWorkspacesResponse {
+            workspaces,
+            pinned_workspace_id: verified.workspace_id.clone(),
+        })
     }
 
     /// Applies one bounded, idempotent incremental Zotero sync batch atomically inside a

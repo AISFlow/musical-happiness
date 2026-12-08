@@ -71,4 +71,18 @@ export default [
       },
     },
   },
+  // The same zero-exception length gate `tools/lint/lengths.ts` holds `apps/web/src` to
+  // (tests are left unmeasured as in `apps/web/tests`), with every line counted and an
+  // IIFE measured like any other function.
+  {
+    files: ['**/*.js', '**/*.mjs'],
+    ignores: ['**/tests/**'],
+    rules: {
+      'max-lines': ['error', { max: 500, skipBlankLines: false, skipComments: false }],
+      'max-lines-per-function': [
+        'error',
+        { max: 100, skipBlankLines: false, skipComments: false, IIFEs: true },
+      ],
+    },
+  },
 ];

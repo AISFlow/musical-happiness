@@ -216,7 +216,8 @@ describe("fvoci Zotero plugin", () => {
     assert.equal(loaded, "fvoci_dav_secret_token_value");
     assert.equal(mock.logins.length, 1);
 
-    // Updating replaces in place via modifyLoginAsync.
+    // Updating replaces in place via modifyLoginAsync; a target workspace leaves WebDAV
+    // on /dav/personal, and only the token's own pin moves it.
     await credentialsMod.saveConnection(mock.env, {
       serverUrl: "https://fvoci.example.com/app",
       token: "fvoci_dav_rotated_token",
@@ -224,6 +225,15 @@ describe("fvoci Zotero plugin", () => {
     });
     assert.equal(mock.logins.length, 1);
     assert.equal(await credentialsMod.loadStoredToken(mock.env), "fvoci_dav_rotated_token");
+    assert.equal(mock.prefs.get("extensions.fvoci.workspaceId"), "ws-123");
+    assert.equal(mock.prefs.get("sync.storage.url"), "fvoci.example.com/app/dav/personal");
+    await credentialsMod.saveConnection(mock.env, {
+      serverUrl: "https://fvoci.example.com/app",
+      token: "fvoci_dav_rotated_token",
+      workspaceId: "ws-other",
+      pinnedWorkspaceId: "ws-123",
+    });
+    assert.equal(mock.prefs.get("extensions.fvoci.workspaceId"), "ws-123", "a pin is the target");
     assert.equal(mock.prefs.get("sync.storage.url"), "fvoci.example.com/app/dav/w/ws-123");
 
     // Rejects cleartext HTTP for non-localhost servers.

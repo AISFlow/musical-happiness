@@ -294,108 +294,111 @@ export function createClient(env, { serverUrl, token }) {
   return createApiClient({ serverUrl, token, fetchImpl: env.fetch });
 }
 
+// A trashed record is a deletion to sync; anything else is an item or an annotation.
+function deltaKind(item) {
+  if (item.deleted) {
+    if (item.isRegularItem?.()) return "del-item";
+    return item.isAnnotation?.() ? "del-ann" : null;
+  }
+  if (item.isRegularItem?.()) return "item";
+  return item.isAnnotation?.() ? "ann" : null;
+}
+
+// A local-only (version 0) record has no Zotero version to compare with the cursor, so its
+// `dateModified` stamp from the last sync says whether it changed since.
+function unchangedLocally(marks, wmKey, stamp) {
+  if (!stamp) return false;
+  marks.next[wmKey] = stamp;
+  return marks.prev[wmKey] === stamp;
+}
+
+// An annotation needs its parent item on the server, so an unchanged parent goes along.
+async function addMissingParents(env, libID, delta) {
+  const seen = new Set(delta.items.map((s) => s.itemKey));
+  for (const ann of delta.annotations) {
+    if (seen.has(ann.itemKey)) continue;
+    const parent = env.Zotero.Items.getByLibraryAndKey?.(libID, ann.itemKey);
+    const s = parent && !parent.deleted && parent.isRegularItem?.() ? await serializeRegularItem(env, parent) : null;
+    if (s) {
+      delta.items.push(s);
+      seen.add(s.itemKey);
+    }
+  }
+}
+
+async function collectSyncDelta(env, { libID, libraryId, cursor, marks }) {
+  const delta = { items: [], annotations: [], deletedItems: new Set(), deletedAnnotations: new Set(), maxCloudVersion: cursor };
+  // includeDeleted: without it Zotero leaves trashed items out and no deletion is ever seen.
+  for (const item of await env.Zotero.Items.getAll(libID, false, true)) {
+    const ver = effectiveItemVersion(item);
+    if (ver > delta.maxCloudVersion) delta.maxCloudVersion = ver;
+    const kind = deltaKind(item);
+    if (!kind || (ver > 0 && cursor > 0 && ver <= cursor)) continue;
+    if (item.deleted && !KEY_RE.test(item.key)) continue;
+    const stamp = String(item.dateModified ?? "").trim();
+    if (ver === 0 && KEY_RE.test(item.key) && unchangedLocally(marks, `${libraryId}:${kind}:${item.key}`, stamp)) continue;
+    if (kind === "del-item") delta.deletedItems.add(item.key);
+    else if (kind === "del-ann") delta.deletedAnnotations.add(item.key);
+    else if (kind === "item") {
+      const s = await serializeRegularItem(env, item);
+      if (s) delta.items.push(s);
+    } else {
+      const s = serializeAnnotationItem(env, item);
+      if (s) delta.annotations.push(s);
+    }
+  }
+  await addMissingParents(env, libID, delta);
+  return delta;
+}
+
+function planFromDelta(delta) {
+  const byVersion = (keyOf) => (a, b) => (a.itemVersion - b.itemVersion) || keyOf(a).localeCompare(keyOf(b));
+  return buildSyncPlan({
+    changedItems: [...delta.items].sort(byVersion((r) => r.itemKey)),
+    changedAnns: [...delta.annotations].sort(byVersion((r) => r.annotationKey)),
+    deletedItemKeys: [...delta.deletedItems].sort(),
+    deletedAnnotationKeys: [...delta.deletedAnnotations].sort(),
+  });
+}
+
+// Sends the plan in order; only the last batch carries `cursorVersion`, so a failed batch
+// leaves the server cursor where it was and the next sync resends everything after it.
+async function sendSyncPlan(client, { libraryId, plan, cursor, finalCursor }) {
+  const totals = { cursorVersion: cursor, upsertedItems: 0, upsertedAnnotations: 0, deletedItems: 0, deletedAnnotations: 0 };
+  for (let i = 0; i < plan.length; i += 1) {
+    const step = plan[i];
+    const payload = { libraryId, items: step.items, annotations: step.annotations };
+    if (step.deletedItemKeys.length) payload.deletedItemKeys = step.deletedItemKeys;
+    if (step.deletedAnnotationKeys.length) payload.deletedAnnotationKeys = step.deletedAnnotationKeys;
+    if (i === plan.length - 1 && finalCursor > cursor) payload.cursorVersion = finalCursor;
+    const res = await client.syncBatch(payload);
+    totals.upsertedItems += Number(res.upsertedItems ?? step.items.length);
+    totals.upsertedAnnotations += Number(res.upsertedAnnotations ?? step.annotations.length);
+    totals.deletedItems += Number(res.deletedItems ?? step.deletedItemKeys.length);
+    totals.deletedAnnotations += Number(res.deletedAnnotations ?? step.deletedAnnotationKeys.length);
+    if (res.cursorVersion !== undefined && res.cursorVersion !== null) {
+      totals.cursorVersion = Number(res.cursorVersion);
+    }
+  }
+  return totals;
+}
+
 export async function syncLibrary(env, { libraryID, apiClient } = {}) {
   try {
     const libID = libraryID ?? env.Zotero.Libraries.userLibraryID;
     const libraryId = resolveLibraryId(env, libID);
     const client = apiClient ?? await buildClientFromStored(env);
-    let cursor = Number((await client.getCursor(libraryId)).cursorVersion ?? 0);
-    const prevWatermarks = readLocalWatermarks(env);
-    const nextWatermarks = {};
-    for (const [k, v] of Object.entries(prevWatermarks)) {
-      if (!k.startsWith(`${libraryId}:`)) nextWatermarks[k] = v;
+    const cursor = Number((await client.getCursor(libraryId)).cursorVersion ?? 0);
+    const marks = { prev: readLocalWatermarks(env), next: {} };
+    for (const [k, v] of Object.entries(marks.prev)) {
+      if (!k.startsWith(`${libraryId}:`)) marks.next[k] = v;
     }
-
-    const changedItems = [];
-    const changedAnns = [];
-    const deletedItemSet = new Set();
-    const deletedAnnSet = new Set();
-    const seen = new Set();
-    let maxCloudVersion = cursor;
-
-    for (const item of await env.Zotero.Items.getAll(libID)) {
-      const ver = effectiveItemVersion(item);
-      if (ver > maxCloudVersion) maxCloudVersion = ver;
-      const isCloud = ver > 0;
-      const stamp = String(item.dateModified ?? "").trim();
-
-      if (item.deleted) {
-        if (!KEY_RE.test(item.key)) continue;
-        const kind = item.isRegularItem?.() ? "del-item" : (item.isAnnotation?.() ? "del-ann" : null);
-        if (!kind) continue;
-        if (isCloud) {
-          if (cursor > 0 && ver <= cursor) continue;
-        } else {
-          const wmKey = `${libraryId}:${kind}:${item.key}`;
-          if (stamp) {
-            nextWatermarks[wmKey] = stamp;
-            if (prevWatermarks[wmKey] === stamp) continue;
-          }
-        }
-        if (kind === "del-item") deletedItemSet.add(item.key);
-        else deletedAnnSet.add(item.key);
-        continue;
-      }
-
-      if (isCloud && cursor > 0 && ver <= cursor) continue;
-      if (item.isRegularItem?.()) {
-        if (!isCloud && stamp && KEY_RE.test(item.key)) {
-          const wmKey = `${libraryId}:item:${item.key}`;
-          nextWatermarks[wmKey] = stamp;
-          if (prevWatermarks[wmKey] === stamp) continue;
-        }
-        const s = await serializeRegularItem(env, item);
-        if (s) { changedItems.push(s); seen.add(s.itemKey); }
-      } else if (item.isAnnotation?.()) {
-        if (!isCloud && stamp && KEY_RE.test(item.key)) {
-          const wmKey = `${libraryId}:ann:${item.key}`;
-          nextWatermarks[wmKey] = stamp;
-          if (prevWatermarks[wmKey] === stamp) continue;
-        }
-        const s = serializeAnnotationItem(env, item);
-        if (s) changedAnns.push(s);
-      }
-    }
-
-    for (const ann of changedAnns) {
-      if (!seen.has(ann.itemKey)) {
-        const parent = env.Zotero.Items.getByLibraryAndKey?.(libID, ann.itemKey);
-        const s = parent && !parent.deleted && parent.isRegularItem?.() ? await serializeRegularItem(env, parent) : null;
-        if (s) { changedItems.push(s); seen.add(s.itemKey); }
-      }
-    }
-
-    changedItems.sort((a, b) => (a.itemVersion - b.itemVersion) || a.itemKey.localeCompare(b.itemKey));
-    changedAnns.sort((a, b) => (a.itemVersion - b.itemVersion) || a.annotationKey.localeCompare(b.annotationKey));
-    const deletedItemKeys = [...deletedItemSet].sort();
-    const deletedAnnotationKeys = [...deletedAnnSet].sort();
-    const plan = buildSyncPlan({ changedItems, changedAnns, deletedItemKeys, deletedAnnotationKeys });
-
-    let upsertedItems = 0;
-    let upsertedAnnotations = 0;
-    let deletedItems = 0;
-    let deletedAnnotations = 0;
-    const finalCursor = maxCloudVersion > cursor ? maxCloudVersion : 0;
-
-    for (let i = 0; i < plan.length; i += 1) {
-      const step = plan[i];
-      const payload = { libraryId, items: step.items, annotations: step.annotations };
-      if (step.deletedItemKeys.length) payload.deletedItemKeys = step.deletedItemKeys;
-      if (step.deletedAnnotationKeys.length) payload.deletedAnnotationKeys = step.deletedAnnotationKeys;
-      if (i === plan.length - 1 && finalCursor > cursor) payload.cursorVersion = finalCursor;
-      const res = await client.syncBatch(payload);
-      upsertedItems += Number(res.upsertedItems ?? step.items.length);
-      upsertedAnnotations += Number(res.upsertedAnnotations ?? step.annotations.length);
-      deletedItems += Number(res.deletedItems ?? step.deletedItemKeys.length);
-      deletedAnnotations += Number(res.deletedAnnotations ?? step.deletedAnnotationKeys.length);
-      if (res.cursorVersion !== undefined && res.cursorVersion !== null) {
-        cursor = Number(res.cursorVersion);
-      }
-    }
-
-    writeLocalWatermarks(env, nextWatermarks);
+    const delta = await collectSyncDelta(env, { libID, libraryId, cursor, marks });
+    const finalCursor = delta.maxCloudVersion > cursor ? delta.maxCloudVersion : 0;
+    const totals = await sendSyncPlan(client, { libraryId, plan: planFromDelta(delta), cursor, finalCursor });
+    writeLocalWatermarks(env, marks.next);
     resetErrorNoticeState();
-    return { libraryId, cursorVersion: cursor, upsertedItems, upsertedAnnotations, deletedItems, deletedAnnotations };
+    return { libraryId, ...totals };
   } catch (error) {
     reportSyncErrorOnce(env, error);
     throw error;

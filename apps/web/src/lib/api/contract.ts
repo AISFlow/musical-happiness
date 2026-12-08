@@ -14539,6 +14539,11 @@ export interface components {
         };
         /** @description Response of `GET /api/v1/library/sync/workspaces`. */
         LibrarySyncWorkspacesResponse: {
+            /**
+             * @description The one workspace a workspace-pinned token is restricted to; absent for an unpinned
+             *     token, whose WebDAV root is `/dav/personal` and which alone may run owner-wide sync.
+             */
+            pinnedWorkspaceId?: string | null;
             /** @description Non-guest workspaces in the token's organization reachable by this device token. */
             workspaces: components["schemas"]["LibrarySyncWorkspace"][];
         };

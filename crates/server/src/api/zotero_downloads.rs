@@ -246,7 +246,7 @@ pub(crate) fn router() -> Router<App> {
 /// Renders the update manifest JSON for `server_url`.
 fn build_updates_manifest(server_url: &str) -> ZoteroUpdateManifest {
     let info = served_bundle(server_url);
-    let base = server_url.trim_end_matches('/');
+    let base = server_url.trim().trim_end_matches('/');
     let entry = ZoteroUpdateEntry {
         version: info.version.clone(),
         update_link: format!("{base}{PREFIX}/{XPI_FILENAME}"),
@@ -383,6 +383,21 @@ mod tests {
             "https://lab.example.edu/fvoci/downloads/zotero/fvoci.xpi"
         );
         assert_eq!(entry.update_hash, format!("sha256:{}", first.sha256_hex));
+    }
+
+    #[test]
+    fn padded_server_url_yields_the_same_update_links_as_the_trimmed_one() {
+        let padded = build_updates_manifest("  https://lab.example.edu/fvoci/ \n");
+        let trimmed = build_updates_manifest("https://lab.example.edu/fvoci");
+        assert_eq!(
+            padded, trimmed,
+            "whitespace around server_url never reaches a link"
+        );
+        let entry = padded.addons.values().next().expect("one add-on entry");
+        assert_eq!(
+            entry.updates[0].update_link,
+            "https://lab.example.edu/fvoci/downloads/zotero/fvoci.xpi"
+        );
     }
 
     #[test]
