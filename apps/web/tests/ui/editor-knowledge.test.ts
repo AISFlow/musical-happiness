@@ -89,6 +89,15 @@ describe('links by title that wait for their page', () => {
     expect(make).toHaveBeenCalledTimes(1);
   });
 
+  it('takes no press where the body is only read', () => {
+    const make = vi.fn();
+    const target = create(body, { reference: { stubs: { maker: () => make, hint: '' } } });
+    target.setEditable(false);
+    expect(stubs(target)).toHaveLength(1);
+    expect(press(target, 1 + 'see [['.length)).toBe(false);
+    expect(make).not.toHaveBeenCalled();
+  });
+
   it('draws none, and takes no press, where no page can be made', () => {
     const target = create(body, { reference: { stubs: { maker: () => undefined, hint: '' } } });
     expect(stubs(target)).toEqual([]);
@@ -118,8 +127,8 @@ describe('questions of the notes', () => {
   });
 
   it('draws what one finds in the editor, and keeps the block a code block', async () => {
-    const { asked: asking, ask } = questions();
-    const host = noteQueryHost(asking);
+    const { asked: questioned, ask } = questions();
+    const host = noteQueryHost(questioned);
     const target = create(doc(asked), { notes: () => host });
     expect(target.view.dom.querySelector('[data-note-query-block]')).not.toBeNull();
     await vi.waitFor(
@@ -157,8 +166,8 @@ describe('questions of the notes', () => {
     if (!rendered.ok) throw new Error('the body does not render');
     const element = document.body.appendChild(document.createElement('div'));
     element.append(rendered.fragment);
-    const { asked } = questions();
-    const undo = mountNoteQueries(element, noteQueryHost(asked));
+    const { asked: questioned } = questions();
+    const undo = mountNoteQueries(element, noteQueryHost(questioned));
     const pre = element.querySelector('pre');
     expect(pre?.hidden).toBe(true);
     await vi.waitFor(

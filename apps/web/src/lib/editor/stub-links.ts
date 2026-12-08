@@ -74,7 +74,8 @@ export function stubLinks(options: StubLinkOptions): Plugin<DecorationSet> {
     props: {
       decorations: (state) => key.getState(state),
       handleClick: (view, pos, event) => {
-        if (event.button !== 0 || event.shiftKey || event.altKey) return false;
+        // Making a page writes the wiki: a body that is only read leaves the press to the link's text.
+        if (!view.editable || event.button !== 0 || event.shiftKey || event.altKey) return false;
         const pressed = key
           .getState(view.state)
           ?.find(pos, pos)
