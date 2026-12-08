@@ -186,7 +186,7 @@ async fn a_writer_makes_changes_and_deletes_by_role() {
     test.delete_catalog(&ws, &catalog.id, &other)
         .await
         .expect("an administrator deletes it");
-    assert!(test.list_catalogs(&ws).await.expect("listed").is_empty());
+    assert_eq!(test.list_catalogs(&ws).await.expect("listed"), Vec::new());
     test.teardown().await;
 }
 

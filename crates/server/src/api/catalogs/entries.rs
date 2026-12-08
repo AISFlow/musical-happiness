@@ -143,12 +143,9 @@ async fn handle_list_catalog_entries(
     }
     let mut filter = filter_of(&query)?;
     filter.catalog_id = Some(catalog_id.clone());
-    let store = ws.app.store();
-    store
-        .catalog(&ws.workspace_id, &catalog_id)
-        .await
-        .map_err(|error| AppError::from(error).context(CATALOG))?;
-    let page = store.catalog_entries(&ws.workspace_id, &filter).await?;
+    // A catalog that is not there is 404, and not an empty page.
+    ws.app.catalog(&ws.workspace_id, &catalog_id).await?;
+    let page = ws.app.catalog_entries(&ws.workspace_id, &filter).await?;
     Ok(json_response(&page))
 }
 
@@ -184,11 +181,7 @@ async fn handle_list_workspace_catalog_entries(
     if let Some(catalog_id) = &filter.catalog_id {
         checked_id(catalog_id, CATALOG)?;
     }
-    let page = ws
-        .app
-        .store()
-        .catalog_entries(&ws.workspace_id, &filter)
-        .await?;
+    let page = ws.app.catalog_entries(&ws.workspace_id, &filter).await?;
     Ok(json_response(&page))
 }
 
@@ -220,7 +213,6 @@ async fn handle_create_catalog_entry(
     let draft = request.check()?;
     let entry = ws
         .app
-        .store()
         .create_catalog_entry(
             &ws.workspace_id,
             &catalog_id,
@@ -228,8 +220,7 @@ async fn handle_create_catalog_entry(
             &draft,
             now_millis(),
         )
-        .await
-        .map_err(|error| AppError::from(error).context(CATALOG))?;
+        .await?;
     Ok(created(&entry))
 }
 
@@ -251,10 +242,8 @@ async fn handle_get_catalog_entry(
     checked_id(&entry_id, ENTRY)?;
     let entry = ws
         .app
-        .store()
         .catalog_entry(&ws.workspace_id, &catalog_id, &entry_id)
-        .await
-        .map_err(|error| AppError::from(error).context(ENTRY))?;
+        .await?;
     Ok(json_response(&entry))
 }
 
@@ -285,7 +274,6 @@ async fn handle_update_catalog_entry(
     let change = patch.check()?;
     let entry = ws
         .app
-        .store()
         .update_catalog_entry(
             &ws.workspace_id,
             &catalog_id,
@@ -294,8 +282,7 @@ async fn handle_update_catalog_entry(
             &change,
             now_millis(),
         )
-        .await
-        .map_err(|error| AppError::from(error).context(ENTRY))?;
+        .await?;
     Ok(json_response(&entry))
 }
 
@@ -320,9 +307,7 @@ async fn handle_delete_catalog_entry(
     checked_id(&catalog_id, CATALOG)?;
     checked_id(&entry_id, ENTRY)?;
     ws.app
-        .store()
         .delete_catalog_entry(&ws.workspace_id, &catalog_id, &entry_id, &ws.caller.user_id)
-        .await
-        .map_err(|error| AppError::from(error).context(ENTRY))?;
+        .await?;
     Ok(no_content())
 }

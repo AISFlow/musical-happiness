@@ -3873,6 +3873,8 @@ CREATE TRIGGER wiki_revision_seal_signoffs_are_kept
 ALTER TABLE wiki_revision_seal_signoffs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wiki_revision_seal_signoffs FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON wiki_revision_seal_signoffs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
 -- Taste and place catalogs of a workspace (`/w/{workspaceId}/catalog`): a team's or one
 -- person's collections of restaurants, cafes, books, films and exhibitions. Each entry has
 -- a half-star rating (`rating_half` 1..=10 is 0.5..=5.0), a one-line review, an optional

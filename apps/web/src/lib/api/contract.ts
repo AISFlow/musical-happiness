@@ -5282,8 +5282,8 @@ export interface paths {
         };
         /**
          * List the catalogs of a workspace
-         * @description The catalogs of the workspace in their order, each with how many entries it has and
-         *     how many of them are on the map.
+         * @description The catalogs of the workspace by `sortOrder`, then the oldest first, each with how
+         *     many entries it has and how many of them are on the map.
          */
         get: operations["listCatalogs"];
         put?: never;

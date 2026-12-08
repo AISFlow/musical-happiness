@@ -18,7 +18,6 @@ use futures_util::StreamExt as _;
 use fvoci_model::catalog::{
     CATALOG_COVER_MAX_BYTES, COVER_SNIFF_BYTES, CatalogCoverTarget, CatalogEntry, CoverImageType,
 };
-use fvoci_store::BlobAttach;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -32,7 +31,7 @@ use crate::api::contract::tag;
 use crate::api::etag;
 use crate::api::workspace::InWorkspace;
 use crate::api::{ApiResult, json_response};
-use crate::app::{App, BlobCapture, PART_IDLE_TIMEOUT, StreamingBlobSink};
+use crate::app::{App, BlobCapture, PART_IDLE_TIMEOUT, StoredCover, StreamingBlobSink};
 use crate::error::AppError;
 use crate::metrics::UploadAbortReason;
 
@@ -139,12 +138,10 @@ async fn handle_put_catalog_entry_cover(
     if declared.is_some_and(|length| length > CATALOG_COVER_MAX_BYTES) {
         return Err(too_large());
     }
-    let store = ws.app.store();
     // Not one byte is stored for an entry that is not there.
-    store
+    ws.app
         .catalog_entry(&ws.workspace_id, &catalog_id, &entry_id)
-        .await
-        .map_err(|error| AppError::from(error).context(ENTRY))?;
+        .await?;
     let mut sink =
         Some(StreamingBlobSink::begin(ws.app.clone(), declared, BlobCapture::Disabled).await?);
     let (head, total) = stream_photo(&mut sink, body).await?;
@@ -164,13 +161,7 @@ async fn handle_put_catalog_entry_cover(
         user_id: ws.caller.user_id.clone(),
         content_type,
     };
-    sink.finish_attached(BlobAttach::CatalogCover(&target))
-        .await
-        .map_err(|error| error.context(ENTRY))?;
-    let entry = store
-        .catalog_entry(&ws.workspace_id, &catalog_id, &entry_id)
-        .await
-        .map_err(|error| AppError::from(error).context(ENTRY))?;
+    let entry = ws.app.attach_catalog_cover(sink, &target).await?;
     Ok(json_response(&entry))
 }
 
@@ -194,12 +185,10 @@ async fn handle_get_catalog_entry_cover(
     let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     checked_id(&entry_id, ENTRY)?;
-    let (path, size, kind) = ws
+    let StoredCover { path, size, kind } = ws
         .app
-        .store()
         .catalog_cover(&ws.workspace_id, &catalog_id, &entry_id)
-        .await
-        .map_err(|error| AppError::from(error).context(ENTRY))?
+        .await?
         .ok_or_else(|| AppError::not_found("cover"))?;
     let tag = etag::strong(&[path.as_bytes()]);
     let mut headers = HeaderMap::new();
@@ -219,7 +208,6 @@ async fn handle_get_catalog_entry_cover(
     if etag::if_none_match_matches(&request, &tag) {
         return Ok((StatusCode::NOT_MODIFIED, headers, Body::empty()).into_response());
     }
-    let size = u64::try_from(size).map_err(|_| AppError::internal("negative cover size"))?;
     let opened = ws
         .app
         .files()
@@ -256,14 +244,9 @@ async fn handle_delete_catalog_entry_cover(
     let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     checked_id(&entry_id, ENTRY)?;
-    let store = ws.app.store();
-    store
+    let entry = ws
+        .app
         .remove_catalog_cover(&ws.workspace_id, &catalog_id, &entry_id, &ws.caller.user_id)
-        .await
-        .map_err(|error| AppError::from(error).context(ENTRY))?;
-    let entry = store
-        .catalog_entry(&ws.workspace_id, &catalog_id, &entry_id)
-        .await
-        .map_err(|error| AppError::from(error).context(ENTRY))?;
+        .await?;
     Ok(json_response(&entry))
 }

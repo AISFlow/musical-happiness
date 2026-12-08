@@ -1,5 +1,10 @@
 //! Inventory of every operation under `/w/{workspaceId}`.
 
+// The paths of a catalog's entries, of one entry and of its cover.
+const CATALOG_ENTRIES: &str = "/catalogs/{catalogId}/entries";
+const CATALOG_ENTRY: &str = "/catalogs/{catalogId}/entries/{entryId}";
+const CATALOG_COVER: &str = "/catalogs/{catalogId}/entries/{entryId}/cover";
+
 // Method, path suffix, operation ID: every operation under `/w/{workspaceId}`, also
 // compared against the published contract. A parameter of the path is filled in with an
 // identifier of nothing; `{partNumber}` with 1, `{emoji}` with 👍.
@@ -627,42 +632,14 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/catalog-recap", "getWorkspaceCatalogRecap"),
     ("POST", "/catalog-location/parse", "parseCatalogLocation"),
     ("GET", "/catalog-entries", "listWorkspaceCatalogEntries"),
-    ("GET", "/catalogs/{catalogId}/entries", "listCatalogEntries"),
-    (
-        "POST",
-        "/catalogs/{catalogId}/entries",
-        "createCatalogEntry",
-    ),
-    (
-        "GET",
-        "/catalogs/{catalogId}/entries/{entryId}",
-        "getCatalogEntry",
-    ),
-    (
-        "PATCH",
-        "/catalogs/{catalogId}/entries/{entryId}",
-        "updateCatalogEntry",
-    ),
-    (
-        "DELETE",
-        "/catalogs/{catalogId}/entries/{entryId}",
-        "deleteCatalogEntry",
-    ),
-    (
-        "PUT",
-        "/catalogs/{catalogId}/entries/{entryId}/cover",
-        "putCatalogEntryCover",
-    ),
-    (
-        "GET",
-        "/catalogs/{catalogId}/entries/{entryId}/cover",
-        "getCatalogEntryCover",
-    ),
-    (
-        "DELETE",
-        "/catalogs/{catalogId}/entries/{entryId}/cover",
-        "deleteCatalogEntryCover",
-    ),
+    ("GET", CATALOG_ENTRIES, "listCatalogEntries"),
+    ("POST", CATALOG_ENTRIES, "createCatalogEntry"),
+    ("GET", CATALOG_ENTRY, "getCatalogEntry"),
+    ("PATCH", CATALOG_ENTRY, "updateCatalogEntry"),
+    ("DELETE", CATALOG_ENTRY, "deleteCatalogEntry"),
+    ("PUT", CATALOG_COVER, "putCatalogEntryCover"),
+    ("GET", CATALOG_COVER, "getCatalogEntryCover"),
+    ("DELETE", CATALOG_COVER, "deleteCatalogEntryCover"),
     ("GET", "/courses/{courseId}/schedule", "getCourseSchedule"),
     ("PUT", "/courses/{courseId}/schedule", "putCourseSchedule"),
     (

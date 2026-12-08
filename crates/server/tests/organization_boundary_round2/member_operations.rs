@@ -49,6 +49,9 @@ struct Named {
     review: String,
     note: String,
     fsrs_card: String,
+    /// A catalog the member made, and an entry of it with a cover photo.
+    catalog: String,
+    catalog_entry: String,
     /// A trip for everybody in the workspace, which the member joined, with seeded items.
     trip: TripFixtures,
     file: String,
@@ -110,12 +113,15 @@ fn operations() -> Vec<(String, String, String)> {
             }
         }
     }
-    // What takes the member off the board, or a thing away, goes after the rest, then
-    // the member's leaving the organization, whose session stays, and what ends the
-    // member's session last, so that everything else is asked first.
+    // What takes the member off the board, or a thing away, goes after the rest (a
+    // catalog entry's cover before the entry, the entry before its catalog), then the
+    // member's leaving the organization, whose session stays, and what ends the member's
+    // session last, so that everything else is asked first.
     let rank = |id: &str| match id {
-        "logout" => 3,
-        "changePassword" | "leaveOrganization" => 2,
+        "logout" => 5,
+        "changePassword" | "leaveOrganization" => 4,
+        "deleteCatalog" => 3,
+        "deleteCatalogEntry" => 2,
         "leaveContainer"
         | "deleteContainer"
         | "deleteBoardView"
@@ -127,6 +133,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteUnitReview"
         | "deleteUnitNote"
         | "deleteFsrsCard"
+        | "deleteCatalogEntryCover"
         | "deleteCourseSchedule"
         | "deleteTripTraveler"
         | "deleteTripStop"
@@ -172,6 +179,8 @@ impl Named {
         };
         let entry_id = if template.starts_with("/api/v1/users/me/time/") {
             &self.time_entry
+        } else if template.contains("/catalogs/") {
+            &self.catalog_entry
         } else {
             &self.card
         };
@@ -186,6 +195,7 @@ impl Named {
             .replace("{automationId}", &self.automation)
             .replace("{cardId}", &self.card)
             .replace("{fsrsCardId}", &self.fsrs_card)
+            .replace("{catalogId}", &self.catalog)
             .replace("{attachmentId}", &self.attachment)
             .replace("{blockId}", &self.card)
             .replace("{targetId}", &self.card)
@@ -447,6 +457,7 @@ async fn organization(server: &TestServer, name: &str) -> Named {
             .check_ok();
     }
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
+    let (catalog, catalog_entry) = member_catalog(&member, &at).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
     let (upload, time_entry) =
@@ -486,10 +497,45 @@ async fn organization(server: &TestServer, name: &str) -> Named {
         review,
         note,
         fsrs_card,
+        catalog,
+        catalog_entry,
         team,
         notification,
         time_entry,
     }
+}
+
+/// The leading bytes of a PNG, which is what the server knows a cover photo by.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0";
+
+/// A catalog the member makes, and an entry of it with a cover photo: the member's own,
+/// which the member may also take away.
+async fn member_catalog(member: &Client, at: &str) -> (String, String) {
+    let catalog = member
+        .post(
+            &format!("{at}/catalogs"),
+            &json!({"title": "Coffee", "category": "cafe_drink"}),
+        )
+        .await
+        .value();
+    let catalog = text(&catalog, "id");
+    let entry = member
+        .post(
+            &format!("{at}/catalogs/{catalog}/entries"),
+            &json!({"title": "Onion"}),
+        )
+        .await
+        .value();
+    let entry = text(&entry, "id");
+    let cover = member
+        .request(
+            Method::PUT,
+            &format!("{at}/catalogs/{catalog}/entries/{entry}/cover"),
+        )
+        .header("content-type", "image/png")
+        .body(PNG.to_vec());
+    Client::send(cover).await.check_ok();
+    (catalog, entry)
 }
 
 async fn member_card_activity(

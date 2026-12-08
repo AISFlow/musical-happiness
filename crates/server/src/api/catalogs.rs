@@ -87,8 +87,8 @@ fn recap_year(text: &str) -> Result<Option<i32>, AppError> {
 
 /// List the catalogs of a workspace
 ///
-/// The catalogs of the workspace in their order, each with how many entries it has and
-/// how many of them are on the map.
+/// The catalogs of the workspace by `sortOrder`, then the oldest first, each with how
+/// many entries it has and how many of them are on the map.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/catalogs",
@@ -99,7 +99,7 @@ fn recap_year(text: &str) -> Result<Option<i32>, AppError> {
 )]
 async fn handle_list_catalogs(ws: InWorkspace) -> ApiResult {
     let ws = worker(ws)?;
-    let catalogs = ws.app.store().list_catalogs(&ws.workspace_id).await?;
+    let catalogs = ws.app.list_catalogs(&ws.workspace_id).await?;
     Ok(json_response(&catalogs))
 }
 
@@ -124,7 +124,6 @@ async fn handle_create_catalog(ws: InWorkspace, body: Bytes) -> ApiResult {
     let new = request.check()?;
     let catalog = ws
         .app
-        .store()
         .create_catalog(&ws.workspace_id, &ws.caller.user_id, &new, now_millis())
         .await?;
     Ok(created(&catalog))
@@ -145,12 +144,7 @@ async fn handle_get_catalog(
 ) -> ApiResult {
     let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
-    let catalog = ws
-        .app
-        .store()
-        .catalog(&ws.workspace_id, &catalog_id)
-        .await
-        .map_err(|error| AppError::from(error).context(CATALOG))?;
+    let catalog = ws.app.catalog(&ws.workspace_id, &catalog_id).await?;
     Ok(json_response(&catalog))
 }
 
@@ -178,7 +172,6 @@ async fn handle_update_catalog(
     let change = patch.check()?;
     let catalog = ws
         .app
-        .store()
         .update_catalog(
             &ws.workspace_id,
             &catalog_id,
@@ -210,7 +203,6 @@ async fn handle_delete_catalog(
     let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     ws.app
-        .store()
         .delete_catalog(&ws.workspace_id, &catalog_id, &ws.caller.user_id)
         .await?;
     Ok(no_content())
@@ -243,10 +235,8 @@ async fn handle_get_catalog_recap(
     let year = recap_year(&query.year)?;
     let recap = ws
         .app
-        .store()
         .catalog_recap(&ws.workspace_id, Some(&catalog_id), year)
-        .await
-        .map_err(|error| AppError::from(error).context(CATALOG))?;
+        .await?;
     Ok(json_response(&recap))
 }
 
@@ -274,10 +264,8 @@ async fn handle_get_workspace_catalog_recap(
     }
     let recap = ws
         .app
-        .store()
         .catalog_recap(&ws.workspace_id, catalog_id, year)
-        .await
-        .map_err(|error| AppError::from(error).context(CATALOG))?;
+        .await?;
     Ok(json_response(&recap))
 }
 
