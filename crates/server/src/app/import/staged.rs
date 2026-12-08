@@ -152,11 +152,23 @@ impl App {
     /// database failure.
     pub(super) async fn commit_staged_archive(
         &self,
-        staged: StagedArchive,
+        mut staged: StagedArchive,
         origin: FileOrigin<'_>,
         options: &ImportOptions,
         limits: &BundleLimits,
     ) -> Result<ImportSummary, AppError> {
+        // Only the notes of an export keep the times they came with: what the other
+        // formats bring (a Trello comment's date) is made now, as it always was.
+        let keeps_times = staged.summary.format.is_notes();
+        if !keeps_times {
+            for block in staged
+                .containers
+                .iter_mut()
+                .flat_map(|item| &mut item.blocks)
+            {
+                block.created_at = 0;
+            }
+        }
         let org_id = self
             .require_import_workspace(&options.workspace_id, &options.modified_by)
             .await?;
@@ -173,7 +185,7 @@ impl App {
                 .await?;
 
         let records: Vec<FileRecord> = prepared_files.into_iter().map(|file| file.record).collect();
-        let commit_result = if combined.blocks.iter().any(|block| block.created_at > 0) {
+        let commit_result = if keeps_times {
             self.store()
                 .create_containers_keeping_times(&mut combined, &records, &options.modified_by)
                 .await
