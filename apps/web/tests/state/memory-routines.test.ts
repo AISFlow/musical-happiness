@@ -75,4 +75,34 @@ describe('memory routines', () => {
     expect(list.routines[0]?.team).toBeUndefined();
     expect(await status(mine.participants(own, sleep.id))).toBe(404);
   });
+
+  it('allows multi-line notes, excludes future/archived team logs, and refuses archived participants', async () => {
+    const { world, backend, mine } = await apis();
+    const at = world.workspace.id;
+    const run = await mine.create(at, { title: 'Run', kind: 'check', targetDaysPerWeek: 1 });
+    const { today } = await mine.list(at);
+
+    const multiline = await mine.putLog(at, run.id, today, { value: 1, note: 'line 1\nline 2' });
+    expect(multiline.todayLog?.note).toBe('line 1\nline 2');
+    expect(await status(mine.putLog(at, run.id, today, { value: 1, note: 'a\tb' }))).toBe(400);
+
+    // Move clock back 1 day so the logged date is now in the future within the same week.
+    world.now = () => Date.now() - 86_400_000;
+    const shifted = await mine.list(at);
+    const shiftedRun = shifted.routines.find((one) => one.id === run.id);
+    expect(shiftedRun?.thisWeekDone).toBe(0);
+    expect(shiftedRun?.currentWeeklyStreak).toBe(0);
+    expect(shiftedRun?.team).toEqual({ participants: 0, checkedInToday: 0 });
+
+    // Restore clock, archive routine, verify zero team counts and 404 participants.
+    world.now = () => Date.now();
+    await mine.patch(at, run.id, { archived: true });
+    const afterArchive = await mine.list(at);
+    expect(afterArchive.routines.find((one) => one.id === run.id)?.team).toEqual({
+      participants: 0,
+      checkedInToday: 0,
+    });
+    expect(await status(mine.participants(at, run.id))).toBe(404);
+    expect(backend.userId).toBeTruthy();
+  });
 });

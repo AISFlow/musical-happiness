@@ -88,7 +88,7 @@ export function weeklyStreak(
   /** Days done in each week, by how many weeks before this one it is. */
   const done = new Map<number, number>();
   for (const one of days) {
-    if (!isDone(kind, target, one.value)) continue;
+    if (one.date > today || !isDone(kind, target, one.value)) continue;
     const back = daysBetween(mondayOf(one.date), thisMonday) / 7;
     if (back < 0) continue;
     done.set(back, (done.get(back) ?? 0) + 1);

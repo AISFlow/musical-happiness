@@ -31,7 +31,7 @@
     today: string;
     locale: string;
     onEdit: (routine: RoutineView, from: HTMLElement) => void;
-    onPickDay: (routine: RoutineView, date: string, from?: HTMLElement) => void;
+    onPickDay: (routine: RoutineView, date: string, from?: HTMLElement | SVGElement) => void;
   }
 
   let { store, routine, today, locale, onEdit, onPickDay }: Props = $props();
@@ -164,8 +164,8 @@
     {routine}
     {today}
     {locale}
-    onPick={(date: string) => {
-      onPickDay(routine, date);
+    onPick={(date: string, from: SVGElement) => {
+      onPickDay(routine, date, from);
     }}
   />
 

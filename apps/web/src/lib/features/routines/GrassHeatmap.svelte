@@ -28,7 +28,7 @@
     today: string;
     locale: string;
     /** Opens a day the reader may write (today and the 13 before). */
-    onPick?: ((date: string) => void) | undefined;
+    onPick?: ((date: string, from: SVGElement) => void) | undefined;
   }
 
   let { routine, today, locale, onPick }: Props = $props();
@@ -44,8 +44,9 @@
   let active = $state<string | undefined>();
   let tip = $state<{ date: string; x: number; y: number; below: boolean } | undefined>();
 
-  const focused = $derived(active ?? today);
   const cells = $derived(grassCells(today));
+  const first = $derived(cells[0]?.date ?? today);
+  const focused = $derived(active && active >= first && active <= today ? active : today);
   const rows = $derived.by(() => {
     const grouped: GrassCell[][] = [[], [], [], [], [], [], []];
     for (const item of cells) {
@@ -58,7 +59,6 @@
   const pitch = $derived(cell + GAP);
   const svgWidth = $derived(LABEL + GRASS_WEEKS * pitch);
   const svgHeight = $derived(TOP + 7 * pitch);
-  const first = $derived(cells[0]?.date ?? today);
   const months = $derived.by(() => {
     const shown: { week: number; label: string }[] = [];
     for (const start of monthStarts(cells)) {
@@ -91,7 +91,9 @@
     if (!host) return;
     const box = target.getBoundingClientRect();
     const frame = host.getBoundingClientRect();
-    const x = Math.min(Math.max(box.left - frame.left + box.width / 2, 72), frame.width - 72);
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const edge = Math.min(8 * rem, frame.width / 2);
+    const x = Math.min(Math.max(box.left - frame.left + box.width / 2, edge), frame.width - edge);
     const below = box.top - frame.top < 44;
     tip = { date, x, y: below ? box.bottom - frame.top : box.top - frame.top, below };
   }
@@ -105,7 +107,7 @@
     if (target) show(next, target);
   }
 
-  function onkeydown(event: KeyboardEvent): void {
+  function onkeydown(event: KeyboardEvent & { currentTarget: SVGRectElement }): void {
     const steps: Record<string, number> = {
       ArrowLeft: -7,
       ArrowRight: 7,
@@ -116,7 +118,7 @@
     else if (event.key === 'Home') void move(first);
     else if (event.key === 'End') void move(today);
     else if ((event.key === 'Enter' || event.key === ' ') && onPick && isWritable(focused, today)) {
-      onPick(focused);
+      onPick(focused, event.currentTarget);
     } else return;
     event.preventDefault();
   }
@@ -176,9 +178,9 @@
               onblur={() => {
                 tip = undefined;
               }}
-              onclick={() => {
+              onclick={(event) => {
                 active = day.date;
-                if (writable && onPick) onPick(day.date);
+                if (writable && onPick) onPick(day.date, event.currentTarget);
               }}
             />
           {/each}
@@ -276,7 +278,7 @@
     position: absolute;
     z-index: 10;
     display: grid;
-    max-width: 16rem;
+    max-width: min(16rem, 100%);
     padding: 0.375rem 0.5rem;
     border: 1px solid var(--border);
     border-radius: 0.375rem;

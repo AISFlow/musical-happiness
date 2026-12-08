@@ -17,6 +17,7 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
+  import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import type { RoutineView } from '$lib/state/routine-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -49,14 +50,15 @@
   let opener: HTMLElement | undefined;
   let dayOpen = $state(false);
   let day = $state<{ routineId: string; date: string } | undefined>();
-  let dayOpener: HTMLElement | undefined;
+  let dayOpener: HTMLElement | SVGElement | undefined;
 
-  let lastZone: string | undefined;
+  const deviceToday = new DeviceToday(() => workspace.regional.timeZone);
+  let lastDayKey: string | undefined;
   $effect(() => {
-    const zone = workspace.settings.timeZone;
+    const key = `${workspace.settings.timeZone}|${workspace.regional.timeZone}|${deviceToday.date}`;
     untrack(() => {
-      if (lastZone !== undefined && lastZone !== zone) void store.load();
-      lastZone = zone;
+      if (lastDayKey !== undefined && lastDayKey !== key) void store.load();
+      lastDayKey = key;
     });
   });
 
@@ -94,6 +96,7 @@
       </div>
       <Button
         class="roomy:min-h-touch"
+        disabled={!list}
         data-testid="routine-new"
         onclick={(event: MouseEvent) => {
           edit(undefined, event.currentTarget as HTMLElement);
@@ -134,7 +137,11 @@
                   today={list.today}
                   {locale}
                   onEdit={edit}
-                  onPickDay={(picked: RoutineView, date: string, from?: HTMLElement) => {
+                  onPickDay={(
+                    picked: RoutineView,
+                    date: string,
+                    from?: HTMLElement | SVGElement,
+                  ) => {
                     day = { routineId: picked.id, date };
                     dayOpener = from;
                     dayOpen = true;

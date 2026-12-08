@@ -54,6 +54,8 @@
         if (turn !== asked) return;
         rows = answer;
         status = 'ready';
+        const ids = answer.participants.map((row) => row.userId);
+        if (ids.length > 0) void workspace.learnUsers(ids, { members: true });
       },
       () => {
         if (turn === asked && !stop.signal.aborted) status = 'failed';

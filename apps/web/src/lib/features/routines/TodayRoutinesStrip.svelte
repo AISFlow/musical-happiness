@@ -8,7 +8,7 @@
 <script lang="ts">
   import './routine-hues.css';
 
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
 
   import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
   import CheckIcon from '@lucide/svelte/icons/check';
@@ -16,12 +16,13 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isDone } from '$lib/logic/routine-days.ts';
+  import { DeviceToday } from '$lib/state/device-today.svelte.ts';
   import type { TodayRoutine, TodayRoutines } from '$lib/state/routine-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import { DayWrites } from './day-writes.ts';
   import { amountText } from './routine-text.ts';
-  import { stepOf, valueText } from './routine-view.ts';
+  import { stepOf, todayMismatch, valueText } from './routine-view.ts';
 
   interface Props {
     workspace: Workspace;
@@ -30,18 +31,53 @@
     onOpenAll: () => void;
   }
 
+  interface PendingTap {
+    readonly workspaceId: string;
+    readonly routineId: string;
+    readonly today: string;
+    readonly todayValue: number;
+    readonly thisWeekDone: number;
+  }
+
   let { workspace, workspaceId, href, onOpenAll }: Props = $props();
 
   const locale = $derived(workspace.locale);
-  const writes = new DayWrites();
+  const writes = new DayWrites<PendingTap>();
+  const deviceToday = new DeviceToday(() => workspace.regional.timeZone);
   let strip = $state.raw<TodayRoutines | undefined>();
   let loadedFor: string | undefined;
   let reloadTurn = $state(0);
+  let settled = 0;
+  let disposed = false;
+
+  onDestroy(() => {
+    disposed = true;
+  });
+
+  function applyPending(answer: TodayRoutines, id: string): TodayRoutines {
+    const pending = new Map(
+      [...writes.tapped()]
+        .filter((one) => one.workspaceId === id && one.today === answer.today)
+        .map((one) => [one.routineId, one] as const),
+    );
+    if (pending.size === 0) return answer;
+    return {
+      ...answer,
+      routines: answer.routines.map((one) => {
+        const queued = pending.get(one.id);
+        return queued
+          ? { ...one, todayValue: queued.todayValue, thisWeekDone: queued.thisWeekDone }
+          : one;
+      }),
+    };
+  }
 
   $effect(() => {
     const load = workspace.backend.routines;
     const id = workspaceId;
     const _zone = workspace.settings.timeZone;
+    const _regional = workspace.regional.timeZone;
+    const _today = deviceToday.date;
     const _turn = reloadTurn;
     if (!load) {
       strip = undefined;
@@ -53,15 +89,22 @@
         loadedFor = id;
       }
     });
+    const settledAtStart = settled;
     const stop = new AbortController();
     load()
       .then((api) => api.today(id, stop.signal))
       .then(
         (answer) => {
-          if (!stop.signal.aborted) strip = answer;
+          if (disposed || stop.signal.aborted) return;
+          if (settled !== settledAtStart && strip?.today === answer.today) {
+            reloadTurn += 1;
+            return;
+          }
+          strip = applyPending(answer, id);
+          if (settled !== settledAtStart) reloadTurn += 1;
         },
         () => {
-          if (!stop.signal.aborted) strip = undefined;
+          if (!disposed && !stop.signal.aborted) strip = undefined;
         },
       );
     return () => {
@@ -82,26 +125,30 @@
     const today = strip?.today;
     if (!load || !today) return;
     const before = routine.todayValue;
+    const raw = before + stepOf(routine.targetValue);
     const value =
       routine.kind === 'check'
         ? before > 0
           ? 0
           : 1
-        : Math.min(1_000_000, before + stepOf(routine.targetValue));
+        : Math.min(1_000_000, Math.round(raw * 100) / 100);
     const was = isDone(routine.kind, routine.targetValue, before);
     const now = isDone(routine.kind, routine.targetValue, value);
-    show(routine.id, {
-      todayValue: value,
-      thisWeekDone: Math.max(0, routine.thisWeekDone + Number(now) - Number(was)),
-    });
+    const thisWeekDone = Math.max(0, routine.thisWeekDone + Number(now) - Number(was));
+    show(routine.id, { todayValue: value, thisWeekDone });
     const id = workspaceId;
-    const outcome = await writes.run(`${routine.id} ${today}`, undefined, async () => {
-      const api = await load();
-      return value > 0
-        ? api.putLog(id, routine.id, today, { value })
-        : api.deleteLog(id, routine.id, today);
-    });
-    if (!outcome.latest || id !== workspaceId || strip?.today !== today) return;
+    const outcome = await writes.run(
+      `${id} ${routine.id}`,
+      { workspaceId: id, routineId: routine.id, today, todayValue: value, thisWeekDone },
+      async () => {
+        const api = await load();
+        return value > 0
+          ? api.putLog(id, routine.id, today, { value })
+          : api.deleteLog(id, routine.id, today);
+      },
+    );
+    settled += 1;
+    if (disposed || !outcome.latest || id !== workspaceId || strip?.today !== today) return;
     if (outcome.ok) {
       const view = outcome.value;
       show(routine.id, {
@@ -109,6 +156,7 @@
         thisWeekDone: view.thisWeekDone,
         currentWeeklyStreak: view.currentWeeklyStreak,
       });
+      if (todayMismatch(view, today)) reloadTurn += 1;
     } else {
       workspace.report('save', outcome.error);
       show(routine.id, { todayValue: before, thisWeekDone: routine.thisWeekDone });

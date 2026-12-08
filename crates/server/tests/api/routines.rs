@@ -75,6 +75,10 @@ async fn archiving_leaves_today(client: &Client, run_id: &str, today: &str) {
         )
         .await
         .check_not_found();
+    client
+        .get(&format!("{TEST_WS}/routines/{run_id}/participants"))
+        .await
+        .check_not_found();
     let strip: TodayRoutines = client
         .get(&format!("{TEST_WS}/today/routines"))
         .await
@@ -323,6 +327,10 @@ async fn a_users_own_space_has_routines_and_no_team() {
         .check_not_found();
     th.client
         .get(&format!("{at}/routines?from=2026-01-01&to=2027-01-10"))
+        .await
+        .check_bad_request();
+    th.client
+        .get(&format!("{at}/routines?from=0000-01-01&to=0000-01-02"))
         .await
         .check_bad_request();
     // A routine of one workspace is nothing under another, the reader's as both are.

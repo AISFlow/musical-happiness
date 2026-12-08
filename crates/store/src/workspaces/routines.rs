@@ -106,7 +106,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NotFound`] when the workspace has no such routine.
+    /// Returns [`StoreError::NotFound`] when the workspace has no such routine, or it is
+    /// archived.
     pub async fn routine_team_days(
         &self,
         workspace_id: &str,
@@ -121,6 +122,9 @@ impl Store {
             let scope = snapshot.scope();
             let org = scope.org()?;
             let routine = fetch_routine(scope, workspace_id, routine_id, org.clone()).await?;
+            if routine.archived_at.is_some() {
+                return Err(StoreError::not_found("routine"));
+            }
             let mut sql = scope.sql(
                 "WITH people AS (SELECT l.user_id, MAX(l.log_date) AS last_day \
                  FROM routine_logs AS l JOIN workspace_members AS m \

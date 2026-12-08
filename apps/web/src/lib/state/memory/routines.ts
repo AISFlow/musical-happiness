@@ -67,9 +67,16 @@ function keptOf(world: World): Kept {
   return kept;
 }
 
-function text(raw: unknown, field: string, max: number, required: boolean): string {
+function text(
+  raw: unknown,
+  field: string,
+  max: number,
+  required: boolean,
+  allowNewline = false,
+): string {
   const value = typeof raw === 'string' ? raw.trim() : '';
-  if ((required && !value) || Array.from(value).length > max || /\p{Cc}/u.test(value)) {
+  const badControl = allowNewline ? /(?!\n)\p{Cc}/u : /\p{Cc}/u;
+  if ((required && !value) || Array.from(value).length > max || badControl.test(value)) {
     fail(400, `${field} is not allowed`, { field });
   }
   return value;
@@ -157,15 +164,22 @@ export class MemoryRoutines implements RoutinesApi {
     };
     if (todayDay) view.todayLog = strip(todayDay);
     if (place.shared) {
-      const since = addDays(today, -(TEAM_DAYS - 1));
-      const recent = this.#daysOf(routine.id).filter(
-        (day) => day.date >= since && !this.#world.workspaceGuests.has(day.userId),
-      );
-      const doneToday = recent.filter((day) => day.date === today && isDone(kind, goal, day.value));
-      view.team = {
-        participants: new Set(recent.map((day) => day.userId)).size,
-        checkedInToday: new Set(doneToday.map((day) => day.userId)).size,
-      };
+      if (archived) {
+        view.team = { participants: 0, checkedInToday: 0 };
+      } else {
+        const since = addDays(today, -(TEAM_DAYS - 1));
+        const recent = this.#daysOf(routine.id).filter(
+          (day) =>
+            day.date >= since && day.date <= today && !this.#world.workspaceGuests.has(day.userId),
+        );
+        const doneToday = recent.filter(
+          (day) => day.date === today && isDone(kind, goal, day.value),
+        );
+        view.team = {
+          participants: new Set(recent.map((day) => day.userId)).size,
+          checkedInToday: new Set(doneToday.map((day) => day.userId)).size,
+        };
+      }
     }
     return view;
   }
@@ -343,7 +357,7 @@ export class MemoryRoutines implements RoutinesApi {
     const kept = keptOf(this.#world);
     const existing = kept.days.get(key);
     const note = given(request?.note)
-      ? text(request.note, 'note', 280, false)
+      ? text(request.note, 'note', 280, false, true)
       : (existing?.note ?? '');
     if (value === 0) kept.days.delete(key);
     else kept.days.set(key, { routineId, userId: this.#userId, date, value, note });
@@ -356,6 +370,7 @@ export class MemoryRoutines implements RoutinesApi {
     const place = this.#enter(workspaceId);
     if (!place.shared) fail(404, 'no team in an own space');
     const routine = this.#routine(workspaceId, routineId);
+    if (routine.archivedAt) fail(404, 'no such routine');
     const today = this.#today();
     const from = addDays(today, -(TEAM_DAYS - 1));
     const monday = mondayOf(today);

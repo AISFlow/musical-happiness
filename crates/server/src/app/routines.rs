@@ -312,7 +312,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 404 for a routine the workspace has not, and the store's error.
+    /// Returns 404 for a routine the workspace has not or that is archived, and the
+    /// store's error.
     pub(crate) async fn routine_participants(
         &self,
         reader: &RoutineReader<'_>,

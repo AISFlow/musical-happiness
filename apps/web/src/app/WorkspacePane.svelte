@@ -31,6 +31,7 @@
   import { confirmPassword } from '$lib/state/account.ts';
   import { isOwnSpace, type WorkspaceInfo } from '$lib/state/backend.ts';
   import { newKinds } from '$lib/state/new-container.ts';
+  import { isGuest } from '$lib/state/people.ts';
   import { followDeviceTimeZone } from '$lib/state/time-zone-sync.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -285,7 +286,7 @@
     <NotFound {router} />
   {/if}
 {:else if router.route.kind === 'routines'}
-  {#if workspace.backend.routines}
+  {#if workspace.backend.routines && !isGuest(workspace)}
     {@const workspaceId = router.route.workspaceId}
     <LazyView chunk={routinesPageChunk}>
       {#snippet children(RoutinesPage)}

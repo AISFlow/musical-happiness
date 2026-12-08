@@ -12,6 +12,7 @@
 
   import RoutineSurface from './RoutineSurface.svelte';
   import { dateText } from './routine-text.ts';
+  import { cleanNote } from './routine-view.ts';
   import type { RoutinesStore } from './routines.svelte.ts';
 
   interface Props {
@@ -20,7 +21,7 @@
     routine: RoutineView | undefined;
     date: string;
     locale: string;
-    returnFocus?: () => HTMLElement | null | undefined;
+    returnFocus?: () => HTMLElement | SVGElement | null | undefined;
   }
 
   let { open = $bindable(), store, routine, date, locale, returnFocus }: Props = $props();
@@ -28,13 +29,23 @@
   let done = $state(false);
   let value = $state(0);
   let note = $state('');
+  let initializedFor: string | undefined;
 
   const kept = $derived(routine?.logs.find((log) => log.date === date));
+  const bounded = $derived(Math.min(1_000_000, Math.max(0, Number.isFinite(value) ? value : 0)));
+  const amount = $derived(routine?.kind === 'check' ? (done ? 1 : 0) : bounded);
+  const noteDisabled = $derived(amount <= 0);
 
   $effect(() => {
-    if (!open) return;
-    const log = kept;
+    if (!open) {
+      initializedFor = undefined;
+      return;
+    }
+    const targetKey = routine ? `${routine.id} ${date}` : undefined;
+    if (!targetKey || initializedFor === targetKey) return;
+    initializedFor = targetKey;
     untrack(() => {
+      const log = routine?.logs.find((one) => one.date === date);
       done = (log?.value ?? 0) > 0;
       value = log?.value ?? 0;
       note = log?.note ?? '';
@@ -44,9 +55,7 @@
   function save(event: SubmitEvent): void {
     event.preventDefault();
     if (!routine) return;
-    const bounded = Math.min(1_000_000, Math.max(0, Number.isFinite(value) ? value : 0));
-    const amount = routine.kind === 'check' ? (done ? 1 : 0) : bounded;
-    void store.setDay(routine.id, date, amount, note.trim());
+    void store.setDay(routine.id, date, amount, amount > 0 ? cleanNote(note) : undefined);
     open = false;
   }
 </script>
@@ -80,10 +89,11 @@
           />
         </label>
       {/if}
-      <label class="field">
+      <label class="field" class:muted={noteDisabled}>
         <span>{m.routine_field_note()}</span>
         <textarea
           bind:value={note}
+          disabled={noteDisabled}
           maxlength="280"
           rows="3"
           placeholder={m.routine_field_note_placeholder()}
@@ -134,6 +144,10 @@
     display: grid;
     gap: 0.375rem;
     font-size: 0.875rem;
+  }
+
+  .field.muted {
+    opacity: 0.55;
   }
 
   .field > span {

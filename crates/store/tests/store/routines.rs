@@ -359,6 +359,23 @@ async fn the_team_sees_values_of_members_never_notes_nor_guests() {
         .await
         .expect("checked under member lock");
     assert_eq!(member_delete, RoutineWrite::Forbidden);
+
+    let archive = RoutineChange {
+        archived: Some(true),
+        ..RoutineChange::default()
+    };
+    let archived = test
+        .patch_routine(&ws, &alice, &run.id, &archive, T0 + 2)
+        .await
+        .expect("archived");
+    assert!(matches!(archived, RoutineWrite::Applied(_)), "{archived:?}");
+    let archived_team = test
+        .routine_team_days(&ws, &run.id, "2026-11-09", "2026-12-08")
+        .await;
+    assert!(
+        matches!(archived_team, Err(StoreError::NotFound(_))),
+        "archived routine has no team rows: {archived_team:?}"
+    );
 }
 
 #[tokio::test]

@@ -1,12 +1,12 @@
 //! The bodies a client sends for routines and their days, and how they are checked.
 
-use jiff::civil::Date;
 use serde::Deserialize;
 
 use super::{
     ROUTINE_BACKFILL_DAYS, ROUTINE_ICON_MAX_CHARS, ROUTINE_NOTE_MAX_CHARS, ROUTINE_RANGE_MAX_DAYS,
     ROUTINE_TITLE_MAX_CHARS, ROUTINE_UNIT_MAX_CHARS, ROUTINE_VALUE_MAX, RoutineColor, RoutineKind,
 };
+use crate::date_value::days_between;
 use crate::refusal::{RefusalReason, Refusals};
 
 /// A routine to make.
@@ -340,28 +340,14 @@ impl PutRoutineLog {
     }
 }
 
-/// The days from `from` to `to`, negative when `to` is before.
-fn days_between(from: Date, to: Date) -> Option<i64> {
-    from.until(to).ok().map(|span| i64::from(span.get_days()))
-}
-
 /// Whether `date` is a day a member may write on `today`: a day of the calendar from
 /// [`ROUTINE_BACKFILL_DAYS`] − 1 days before today to today.
 pub fn check_log_date(date: &str, today: &str) -> bool {
-    let (Ok(day), Ok(today)) = (date.parse::<Date>(), today.parse::<Date>()) else {
-        return false;
-    };
-    date.len() == 10
-        && days_between(day, today).is_some_and(|back| (0..ROUTINE_BACKFILL_DAYS).contains(&back))
+    days_between(date, today).is_some_and(|back| (0..ROUTINE_BACKFILL_DAYS).contains(&back))
 }
 
 /// The days `from..=to` of a list of logs, both days of the calendar, `from` not after
 /// `to`, spanning at most [`ROUTINE_RANGE_MAX_DAYS`] days.
 pub fn check_range(from: &str, to: &str) -> bool {
-    let (Ok(start), Ok(end)) = (from.parse::<Date>(), to.parse::<Date>()) else {
-        return false;
-    };
-    from.len() == 10
-        && to.len() == 10
-        && days_between(start, end).is_some_and(|days| (0..ROUTINE_RANGE_MAX_DAYS).contains(&days))
+    days_between(from, to).is_some_and(|days| (0..ROUTINE_RANGE_MAX_DAYS).contains(&days))
 }

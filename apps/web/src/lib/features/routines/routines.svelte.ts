@@ -11,7 +11,6 @@ import type {
   CreateRoutineRequest,
   PatchRoutineRequest,
   RoutineList,
-  RoutineLog,
   RoutineParticipants,
   RoutinesApi,
   RoutineView,
@@ -19,12 +18,10 @@ import type {
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { DayWrites } from './day-writes.ts';
-import { merged, ordered, withDay } from './routine-view.ts';
+import { ordered, reconciled, todayMismatch, withDay, type PendingDay } from './routine-view.ts';
 
-interface Tapped {
+interface Tapped extends PendingDay {
   readonly routineId: string;
-  readonly date: string;
-  readonly log: RoutineLog | undefined;
 }
 
 export class RoutinesStore {
@@ -37,8 +34,9 @@ export class RoutinesStore {
 
   readonly #workspace: Workspace;
   readonly #workspaceId: string;
-  readonly #writes = new DayWrites<Tapped>();
+  readonly #writes = new DayWrites<Tapped | undefined>();
   #asked = 0;
+  #settled = 0;
   #disposed = false;
   #stop: AbortController | undefined;
 
@@ -68,23 +66,39 @@ export class RoutinesStore {
     this.list = { ...list, routines: ordered(routines) };
   }
 
+  #pendingOf(routineId: string): Tapped[] {
+    const list: Tapped[] = [];
+    for (const one of this.#writes.tapped()) {
+      if (one?.routineId === routineId) list.push(one);
+    }
+    return list;
+  }
+
+  #mergeAnswer(routineId: string, answer: RoutineView, date: string, today: string): void {
+    const pending = this.#pendingOf(routineId);
+    this.#change(routineId, (view) => reconciled(view, answer, date, pending, today));
+  }
+
   async load(): Promise<void> {
     if (this.#disposed) return;
     this.#stop?.abort();
     const stop = new AbortController();
     this.#stop = stop;
     const turn = (this.#asked += 1);
+    const settledAtStart = this.#settled;
     if (!this.list) this.status = 'loading';
     try {
       const list = await (await this.#api()).list(this.#workspaceId, undefined, stop.signal);
       if (turn !== this.#asked) return;
       this.list = { ...list, routines: ordered(list.routines) };
       for (const tapped of this.#writes.tapped()) {
+        if (!tapped) continue;
         this.#change(tapped.routineId, (view) =>
           withDay(view, tapped.date, tapped.log, list.today),
         );
       }
       this.status = 'ready';
+      if (this.#settled !== settledAtStart) void this.load();
     } catch {
       if (turn === this.#asked && !stop.signal.aborted) this.status = 'failed';
     }
@@ -102,56 +116,90 @@ export class RoutinesStore {
     const before = this.routine(routineId);
     const today = this.list?.today;
     if (!before || !today) return;
+    const itemKey = `${routineId} ${date}`;
     const kept = before.logs.find((one) => one.date === date);
+    const baseline = this.#writes.pending(itemKey)?.before ?? kept;
     const log = value > 0 ? { date, value, note: note ?? kept?.note ?? '' } : undefined;
-    const key = `${routineId} ${date}`;
     this.writeFailed = false;
     this.#change(routineId, (view) => withDay(view, date, log, today));
     const workspaceId = this.#workspaceId;
-    const outcome = await this.#writes.run(key, { routineId, date, log }, async () => {
-      const api = await this.#api();
-      return log
-        ? api.putLog(workspaceId, routineId, date, { value: log.value, note: log.note })
-        : api.deleteLog(workspaceId, routineId, date);
-    });
-    if (this.#disposed || !outcome.latest) return;
+    const outcome = await this.#writes.run(
+      routineId,
+      { routineId, date, before: baseline, log },
+      async () => {
+        const api = await this.#api();
+        return log
+          ? api.putLog(
+              workspaceId,
+              routineId,
+              date,
+              note === undefined ? { value: log.value } : { value: log.value, note: log.note },
+            )
+          : api.deleteLog(workspaceId, routineId, date);
+      },
+      itemKey,
+    );
+    this.#settled += 1;
+    if (this.#disposed) return;
+    const currentToday = this.list?.today ?? today;
     if (outcome.ok) {
-      this.#change(routineId, (view) => {
-        let next = merged(view, outcome.value, date);
-        for (const tapped of this.#writes.tapped()) {
-          if (tapped.routineId === routineId && tapped.date !== date) {
-            next = withDay(next, tapped.date, tapped.log, today);
-          }
+      const answerLog = outcome.value.logs.find((one) => one.date === date);
+      if (!outcome.itemLatest) {
+        const pending = this.#writes.pending(itemKey);
+        if (pending) this.#writes.updatePending(itemKey, { ...pending, before: answerLog });
+      }
+      this.#mergeAnswer(routineId, outcome.value, date, currentToday);
+      if (outcome.latest) {
+        this.writesDone += 1;
+        const reloadNeeded = this.#writes.takeReload(routineId);
+        if (reloadNeeded || (date === this.list?.today && todayMismatch(outcome.value, date))) {
+          void this.load();
         }
-        return next;
-      });
-      this.writesDone += 1;
+      }
     } else {
-      // What the server kept of the writes before is not known: shown as before the tap,
-      // then read again.
-      this.writeFailed = true;
-      this.#change(routineId, (view) => withDay(view, date, kept, today));
-      void this.load();
+      if (outcome.itemLatest) {
+        // What the server kept of the writes before is not known: shown as before the tap,
+        // then read again once the routine's queue settles.
+        this.writeFailed = true;
+        this.#change(routineId, (view) => withDay(view, date, baseline, currentToday));
+        this.#writes.markReload(routineId);
+      }
+      if (outcome.latest && this.#writes.takeReload(routineId)) void this.load();
     }
   }
 
   async create(request: CreateRoutineRequest): Promise<RoutineView> {
     const view = await (await this.#api()).create(this.#workspaceId, request);
+    this.#settled += 1;
+    if (this.#disposed) return view;
     const list = this.list;
     if (list) this.list = { ...list, routines: ordered([...list.routines, view]) };
+    else void this.load();
     return view;
   }
 
   async patch(routineId: string, request: PatchRoutineRequest): Promise<void> {
-    const answer = await (await this.#api()).patch(this.#workspaceId, routineId, request);
+    const outcome = await this.#writes.run(routineId, undefined, async () =>
+      (await this.#api()).patch(this.#workspaceId, routineId, request),
+    );
+    this.#settled += 1;
+    if (!outcome.ok) throw outcome.error;
+    if (this.#disposed) return;
     const today = this.list?.today ?? '';
-    this.#change(routineId, (view) => merged(view, answer, today));
+    this.#mergeAnswer(routineId, outcome.value, today, today);
+    if (outcome.latest && this.#writes.takeReload(routineId)) void this.load();
     // An archived routine keeps no days on the screen; one brought back reads them again.
     if (request.archived === false) await this.load();
   }
 
   async remove(routineId: string): Promise<void> {
-    await (await this.#api()).remove(this.#workspaceId, routineId);
+    const outcome = await this.#writes.run(routineId, undefined, async () =>
+      (await this.#api()).remove(this.#workspaceId, routineId),
+    );
+    this.#settled += 1;
+    if (!outcome.ok) throw outcome.error;
+    if (this.#disposed) return;
+    this.#writes.takeReload(routineId);
     this.#change(routineId, () => undefined);
   }
 

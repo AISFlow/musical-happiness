@@ -53,6 +53,54 @@ export function merged(view: RoutineView, answer: RoutineView, date: string): Ro
   return { ...answer, logs: answer.archivedAt ? [] : withLog(view.logs, date, log) };
 }
 
+export interface PendingDay {
+  readonly date: string;
+  readonly before: RoutineLog | undefined;
+  readonly log: RoutineLog | undefined;
+}
+
+/**
+ * Merges `answer` for `date` while preserving any still-pending day writes on
+ * the same routine without double-counting their streak deltas.
+ */
+export function reconciled(
+  view: RoutineView,
+  answer: RoutineView,
+  date: string,
+  pending: readonly PendingDay[],
+  today: string,
+): RoutineView {
+  let baseLogs = view.logs;
+  for (const one of pending) {
+    baseLogs = withLog(baseLogs, one.date, one.before);
+  }
+  let next = merged({ ...view, logs: baseLogs }, answer, date);
+  if (next.archivedAt) return next;
+  for (const one of pending) {
+    next = withDay(next, one.date, one.log, today);
+  }
+  return next;
+}
+
+/** Whether `answer` from writing `date` disagrees that `date` is still today on the server. */
+export function todayMismatch(answer: RoutineView, date: string): boolean {
+  const written = answer.logs.find((one) => one.date === date);
+  const todayLog = answer.todayLog;
+  return todayLog ? todayLog.date !== date : written !== undefined;
+}
+
+/** Normalizes a day note to the characters the server accepts (newlines kept, tabs to spaces). */
+export function cleanNote(raw: string): string {
+  const cleaned = raw
+    .replaceAll('\r\n', '\n')
+    .replaceAll('\r', '\n')
+    .replaceAll('\t', ' ')
+    .replace(/(?!\n)\p{Cc}/gu, '')
+    .trim();
+  const chars = Array.from(cleaned);
+  return chars.length > 280 ? chars.slice(0, 280).join('').trimEnd() : cleaned;
+}
+
 /** The order of the list: those not archived by their place, then the archived. */
 export function ordered(routines: readonly RoutineView[]): RoutineView[] {
   return [...routines].sort(

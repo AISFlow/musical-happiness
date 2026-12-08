@@ -18,7 +18,7 @@
     subtitle?: string;
     hue?: string | undefined;
     testId: string;
-    returnFocus?: () => HTMLElement | null | undefined;
+    returnFocus?: () => HTMLElement | SVGElement | null | undefined;
     children: Snippet;
   }
 
@@ -37,6 +37,14 @@
   <Dialog.Root bind:open>
     <Dialog.Content
       class="max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))] max-w-xl overflow-y-auto"
+      onCloseAutoFocus={(event: Event) => {
+        const back = returnFocus?.();
+        if (back?.isConnected && !(back instanceof HTMLButtonElement && back.disabled)) {
+          event.preventDefault();
+          back.getBoundingClientRect();
+          back.focus({ preventScroll: true });
+        }
+      }}
     >
       <Dialog.Header>
         <Dialog.Title>{title}</Dialog.Title>

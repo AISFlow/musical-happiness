@@ -67,6 +67,7 @@ fn days_are_written_today_and_thirteen_days_back() {
     assert!(!check_log_date("2026-12-09", "2026-12-08"));
     assert!(!check_log_date("2026-2-1", "2026-12-08"));
     assert!(!check_log_date("not-a-day!", "2026-12-08"));
+    assert!(!check_log_date("0000-12-31", "0001-01-01"));
 }
 
 #[test]
@@ -75,6 +76,9 @@ fn a_range_spans_at_most_fifty_three_weeks() {
     assert!(!check_range("2025-12-01", "2026-12-07"));
     assert!(!check_range("2026-12-08", "2026-12-07"));
     assert!(check_range("2026-12-07", "2026-12-07"));
+    assert!(check_range("0001-01-01", "0001-01-02"));
+    assert!(!check_range("0000-01-01", "0000-01-02"));
+    assert!(!check_range("0000-12-31", "0001-01-01"));
 }
 
 #[test]
