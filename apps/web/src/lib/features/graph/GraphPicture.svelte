@@ -70,6 +70,8 @@
     page: 'var(--option-green)',
     course: 'var(--option-orange)',
     unit: 'var(--option-orange)',
+    journal: 'var(--option-purple)',
+    journal_entry: 'var(--option-purple)',
   };
 
   function at(event: PointerEvent | WheelEvent, surface: Element): Point {

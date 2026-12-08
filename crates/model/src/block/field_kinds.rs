@@ -13,6 +13,10 @@ use crate::diary::{
     ENTRY_BODY_UPDATED_AT_FIELD, ENTRY_DATE_FIELD, ENTRY_MOOD_FIELD, ENTRY_PLACE_FIELD,
     ENTRY_WEATHER_FIELD, is_body_updated_at_value, is_date_value, is_mood_value, is_note_value,
 };
+use crate::journal::{
+    JOURNAL_BODY_UPDATED_AT_FIELD, JOURNAL_RECORDED_AT_FIELD, JOURNAL_TAGS_FIELD,
+    is_recorded_at_value, is_tags_value,
+};
 use crate::page::{PAGE_ICON_FIELD, PAGE_ORDER_FIELD, is_order_value};
 use crate::recurrence::{
     RECURRED_TO_NUMBER_FIELD, is_recurred_to_number_value, is_recurred_to_value,
@@ -68,6 +72,29 @@ pub(super) const ENTRY_FIELD_KINDS: [FieldKind; 5] = [
         "a time in milliseconds",
         is_body_updated_at_value,
     ),
+];
+
+/// The fields of a journal entry whose value has one kind; diary fields are forbidden.
+pub(super) const JOURNAL_ENTRY_FIELD_KINDS: [FieldKind; 7] = [
+    (
+        JOURNAL_RECORDED_AT_FIELD,
+        "a timestamp in milliseconds between years 0001 and 9999",
+        is_recorded_at_value,
+    ),
+    (
+        JOURNAL_TAGS_FIELD,
+        "at most 10 tags of at most 40 characters",
+        is_tags_value,
+    ),
+    (
+        JOURNAL_BODY_UPDATED_AT_FIELD,
+        "a time in milliseconds",
+        is_body_updated_at_value,
+    ),
+    (ENTRY_DATE_FIELD, "absent on a journal entry", |_| false),
+    (ENTRY_MOOD_FIELD, "absent on a journal entry", |_| false),
+    (ENTRY_WEATHER_FIELD, "absent on a journal entry", |_| false),
+    (ENTRY_PLACE_FIELD, "absent on a journal entry", |_| false),
 ];
 
 /// The fields of a page whose value has one kind, as [`CARD_FIELD_KINDS`] has a card's.

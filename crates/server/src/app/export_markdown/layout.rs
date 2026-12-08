@@ -48,6 +48,7 @@ pub(super) fn layout<'a>(
         ContainerKind::Wiki => tree(root, blocks, &[BlockType::Page]),
         ContainerKind::Course => tree(root, blocks, &[BlockType::Chapter, BlockType::Unit]),
         ContainerKind::Diary => entries(root, blocks),
+        ContainerKind::Journal => journal_entries(root, blocks),
         ContainerKind::Trip => Vec::new(),
     }
 }
@@ -97,6 +98,58 @@ fn entries<'a>(root: &[String], blocks: &'a [Block]) -> Vec<Placed<'a>> {
             } else {
                 entry.title.clone()
             },
+        })
+        .collect()
+}
+
+/// A journal's entries in `entries/`, ordered chronologically by `(recordedAt, id)`.
+fn journal_entries<'a>(root: &[String], blocks: &'a [Block]) -> Vec<Placed<'a>> {
+    let mut items: Vec<(i64, &Block)> = blocks
+        .iter()
+        .filter(|block| block.block_type == BlockType::JournalEntry)
+        .map(|entry| {
+            (
+                fvoci_model::journal::journal_entry_recorded_at(entry),
+                entry,
+            )
+        })
+        .collect();
+    items.sort_by_key(|(recorded_at, entry)| (*recorded_at, entry.id.as_str()));
+    let folder = with(root, "entries");
+    let mut names = Folder::default();
+    items
+        .into_iter()
+        .map(|(recorded_at, entry)| {
+            let stamp = jiff::Timestamp::from_millisecond(recorded_at).map_or_else(
+                |_| "entry".to_owned(),
+                |ts| {
+                    let dt = jiff::tz::TimeZone::UTC.to_datetime(ts);
+                    format!(
+                        "{:04}-{:02}-{:02}-{:02}{:02}",
+                        dt.year(),
+                        dt.month(),
+                        dt.day(),
+                        dt.hour(),
+                        dt.minute()
+                    )
+                },
+            );
+            let title_part = name_of(&entry.title, "entry");
+            let stem = if entry.title.trim().is_empty() {
+                stamp.clone()
+            } else {
+                format!("{stamp}-{title_part}")
+            };
+            Placed {
+                block: entry,
+                folder: folder.clone(),
+                name: names.take(&stem, ".md"),
+                title: if entry.title.is_empty() {
+                    stamp
+                } else {
+                    entry.title.clone()
+                },
+            }
         })
         .collect()
 }

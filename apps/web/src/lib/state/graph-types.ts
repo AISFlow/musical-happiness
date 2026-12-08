@@ -6,7 +6,8 @@
  */
 
 /** What a node is. */
-export type GraphNodeKind = 'board' | 'card' | 'wiki' | 'page' | 'course' | 'unit';
+export type GraphNodeKind =
+  'board' | 'card' | 'wiki' | 'page' | 'course' | 'unit' | 'journal' | 'journal_entry';
 
 /** Every kind of node, in the order a filter lists them. */
 export const GRAPH_NODE_KINDS: readonly GraphNodeKind[] = [
@@ -16,6 +17,8 @@ export const GRAPH_NODE_KINDS: readonly GraphNodeKind[] = [
   'page',
   'course',
   'unit',
+  'journal',
+  'journal_entry',
 ];
 
 export interface GraphNode {
@@ -25,7 +28,7 @@ export interface GraphNode {
   /** The container it is of; a container's own. */
   readonly containerId: string;
   readonly containerTitle: string;
-  readonly containerKind: 'board' | 'wiki' | 'course';
+  readonly containerKind: 'board' | 'wiki' | 'course' | 'journal';
   /** How many edges of the graph it is an end of. */
   readonly degree: number;
 }

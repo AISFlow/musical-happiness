@@ -51,17 +51,24 @@ pub enum GraphNodeKind {
     Course,
     /// A unit of a course.
     Unit,
+    /// A journal.
+    Journal,
+    /// An entry of a journal.
+    #[serde(rename = "journal_entry")]
+    JournalEntry,
 }
 
 impl GraphNodeKind {
     /// Every kind of node, in wire order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Board,
         Self::Card,
         Self::Wiki,
         Self::Page,
         Self::Course,
         Self::Unit,
+        Self::Journal,
+        Self::JournalEntry,
     ];
 
     /// The wire spelling.
@@ -74,6 +81,8 @@ impl GraphNodeKind {
             Self::Page => "page",
             Self::Course => "course",
             Self::Unit => "unit",
+            Self::Journal => "journal",
+            Self::JournalEntry => "journal_entry",
         }
     }
 
@@ -85,17 +94,19 @@ impl GraphNodeKind {
             ContainerKind::Board => Some(Self::Board),
             ContainerKind::Wiki => Some(Self::Wiki),
             ContainerKind::Course => Some(Self::Course),
+            ContainerKind::Journal => Some(Self::Journal),
             ContainerKind::Diary | ContainerKind::Trip => None,
         }
     }
 
-    /// The node a block of `block_type` is: a card, a page or a unit, and nothing else.
+    /// The node a block of `block_type` is: a card, a page, a unit or a journal entry.
     #[must_use]
     pub const fn of_block(block_type: BlockType) -> Option<Self> {
         match block_type {
             BlockType::Card => Some(Self::Card),
             BlockType::Page => Some(Self::Page),
             BlockType::Unit => Some(Self::Unit),
+            BlockType::JournalEntry => Some(Self::JournalEntry),
             _ => None,
         }
     }
@@ -107,6 +118,7 @@ impl GraphNodeKind {
             Self::Board | Self::Card => GraphContainerKind::Board,
             Self::Wiki | Self::Page => GraphContainerKind::Wiki,
             Self::Course | Self::Unit => GraphContainerKind::Course,
+            Self::Journal | Self::JournalEntry => GraphContainerKind::Journal,
         }
     }
 
@@ -117,7 +129,8 @@ impl GraphNodeKind {
             Self::Card => Some(BlockType::Card),
             Self::Page => Some(BlockType::Page),
             Self::Unit => Some(BlockType::Unit),
-            Self::Board | Self::Wiki | Self::Course => None,
+            Self::JournalEntry => Some(BlockType::JournalEntry),
+            Self::Board | Self::Wiki | Self::Course | Self::Journal => None,
         }
     }
 
@@ -130,6 +143,8 @@ impl GraphNodeKind {
             Self::Page => 1 << 3,
             Self::Course => 1 << 4,
             Self::Unit => 1 << 5,
+            Self::Journal => 1 << 6,
+            Self::JournalEntry => 1 << 7,
         }
     }
 }
@@ -151,6 +166,8 @@ pub enum GraphContainerKind {
     Wiki,
     /// A course.
     Course,
+    /// A journal.
+    Journal,
 }
 
 impl GraphContainerKind {
@@ -161,6 +178,7 @@ impl GraphContainerKind {
             ContainerKind::Board => Some(Self::Board),
             ContainerKind::Wiki => Some(Self::Wiki),
             ContainerKind::Course => Some(Self::Course),
+            ContainerKind::Journal => Some(Self::Journal),
             ContainerKind::Diary | ContainerKind::Trip => None,
         }
     }
@@ -168,7 +186,9 @@ impl GraphContainerKind {
 
 /// A word of `kinds` that names no kind of node.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("{0:?} is no kind of graph node: kinds are board, card, wiki, page, course and unit")]
+#[error(
+    "{0:?} is no kind of graph node: kinds are board, card, wiki, page, course, unit, journal and journal_entry"
+)]
 pub struct ParseGraphNodeKindError(String);
 
 impl FromStr for GraphNodeKind {
@@ -188,7 +208,7 @@ pub struct GraphKinds(u8);
 
 impl GraphKinds {
     /// Every kind of node.
-    pub const ALL: Self = Self(0b11_1111);
+    pub const ALL: Self = Self(0b1111_1111);
 
     /// Whether the set holds `kind`.
     #[must_use]

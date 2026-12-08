@@ -31,6 +31,7 @@ const BLOCK_KIND: Record<ContainerKind, GraphNodeKind> = {
   board: 'card',
   wiki: 'page',
   course: 'unit',
+  journal: 'journal_entry',
 };
 
 /** What a body names: its references and the views of boards it shows. */
@@ -47,7 +48,7 @@ function linkedIn(node: DocNode | null | undefined): string[] {
 }
 
 function isContainerKind(kind: string): kind is ContainerKind {
-  return kind === 'board' || kind === 'wiki' || kind === 'course';
+  return kind === 'board' || kind === 'wiki' || kind === 'course' || kind === 'journal';
 }
 
 /** The containers of the workspace a graph of `kinds` shows to the reader. */

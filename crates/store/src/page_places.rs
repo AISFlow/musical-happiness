@@ -24,13 +24,17 @@ pub(crate) fn check(
     let below_page = parent_type.is_none_or(|parent| *parent == BlockType::Page);
     let below_chapter = parent_type.is_none_or(|parent| *parent == BlockType::Chapter);
     let refused = match (kind, &block.block_type) {
-        (ContainerKind::Diary, BlockType::Entry) | (ContainerKind::Course, BlockType::Chapter)
+        (ContainerKind::Diary, BlockType::Entry)
+        | (ContainerKind::Course, BlockType::Chapter)
+        | (ContainerKind::Journal, BlockType::JournalEntry)
             if parent_type.is_none() =>
         {
             return Ok(());
         }
         (ContainerKind::Diary, BlockType::Entry) => BlockError::EntryBelowBlock,
         (ContainerKind::Diary, _) => BlockError::NotEntryOnDiary,
+        (ContainerKind::Journal, BlockType::JournalEntry) => BlockError::JournalEntryBelowBlock,
+        (ContainerKind::Journal, _) => BlockError::NotJournalEntryOnJournal,
         (ContainerKind::Course, BlockType::Chapter) => BlockError::ChapterBelowBlock,
         (ContainerKind::Course, BlockType::Unit) if below_chapter => return Ok(()),
         (ContainerKind::Course, BlockType::Unit) => BlockError::UnitParentNotChapter,
@@ -39,6 +43,9 @@ pub(crate) fn check(
         (ContainerKind::Course, BlockType::Comment) => return Ok(()),
         (ContainerKind::Course, _) => BlockError::NotUnitOnCourse,
         (ContainerKind::Board | ContainerKind::Wiki, BlockType::Entry) => BlockError::EntryOffDiary,
+        (ContainerKind::Board | ContainerKind::Wiki, BlockType::JournalEntry) => {
+            BlockError::JournalEntryOffJournal
+        }
         (ContainerKind::Board | ContainerKind::Wiki, BlockType::Unit | BlockType::Chapter) => {
             BlockError::UnitOffCourse
         }

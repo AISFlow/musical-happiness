@@ -21,12 +21,11 @@ pub(super) enum Members {
     Only(&'static [&'static str]),
 }
 
-/// Every schema of the document, with the members that are always there.
-///
-/// The types the server answers with are decoded leniently where they are read, so
-/// their derived schemas call every member optional. In an answer every member is
-/// there, and that is what the contract says. A schema that is not listed here fails
-/// [`super::document`], so that a new type is looked at once.
+const LEAVING_COUNTS: &[&str] = &[
+    "boards", "wikis", "diaries", "journals", "courses", "trips", "files",
+];
+
+/// Every schema of the API and its required members; missing schemas fail [`super::document`].
 pub(super) const SCHEMAS: &[(&str, Members)] = &[
     // What the server answers with.
     (
@@ -38,10 +37,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
         Members::AllBut(&["requestedAt", "deleteAfter"]),
     ),
     ("AccountDeletionAsked", Members::All),
-    (
-        "LeavingOrganization",
-        Members::AllBut(&["boards", "wikis", "diaries", "courses", "trips", "files"]),
-    ),
+    ("LeavingOrganization", Members::AllBut(LEAVING_COUNTS)),
     ("OrganizationName", Members::All),
     (
         "EmailVerified",

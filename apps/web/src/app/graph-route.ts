@@ -24,5 +24,8 @@ export function routeOf(workspaceId: string, node: GraphNode): Route {
       return { kind: 'course', workspaceId, courseId: node.id };
     case 'unit':
       return { kind: 'course', workspaceId, courseId: node.containerId, unitId: node.id };
+    case 'journal':
+    case 'journal_entry':
+      return { kind: 'workspace', workspaceId };
   }
 }

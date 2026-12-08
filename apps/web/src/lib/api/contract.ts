@@ -10723,10 +10723,11 @@ export interface components {
          * @description The type of a block.
          *
          *     A block of a board is `card`, `view`, `comment` or `attachment`, a wiki has `page`
-         *     and `comment`, a diary has `entry`, and a course has `chapter`, `unit` and `comment`.
+         *     and `comment`, a diary has `entry`, a course has `chapter`, `unit` and `comment`,
+         *     and a journal has `journal_entry`.
          * @enum {string}
          */
-        BlockType: "card" | "view" | "comment" | "attachment" | "page" | "entry" | "unit" | "chapter";
+        BlockType: "card" | "view" | "comment" | "attachment" | "page" | "entry" | "unit" | "chapter" | "journal_entry";
         /** @description A form as the admins of its board read it. */
         BoardForm: {
             /** @description Whether the form is not sent without agreeing to `consentText`. */
@@ -11936,11 +11937,12 @@ export interface components {
         /**
          * @description What a container of a workspace is for: a board holds cards and their views, a wiki
          *     holds pages, a diary holds the entries of its days, a course holds chapters and
-         *     units, and a trip holds travel plans, bookings, expenses and checklists. A container
-         *     is of one kind from when it is made and never of another.
+         *     units, a trip holds travel plans, bookings, expenses and checklists, and a journal
+         *     holds reverse-chronological multi-entry logs. A container is of one kind from when
+         *     it is made and never of another.
          * @enum {string}
          */
-        ContainerKind: "board" | "wiki" | "diary" | "course" | "trip";
+        ContainerKind: "board" | "wiki" | "diary" | "course" | "trip" | "journal";
         /** @description A user's membership of a board. */
         ContainerMember: {
             /** @description The identifier of the board. */
@@ -12861,7 +12863,7 @@ export interface components {
          * @description What a star is on.
          * @enum {string}
          */
-        FavoriteKind: "container" | "card" | "page" | "unit";
+        FavoriteKind: "container" | "card" | "page" | "unit" | "journal_entry";
         /**
          * @description When a field is shown: while an earlier field of the form, a `select` or a
          *     `checkbox`, has this value.
@@ -13373,7 +13375,7 @@ export interface components {
          *     trip, which no graph names, so that no node can say it is of one.
          * @enum {string}
          */
-        GraphContainerKind: "board" | "wiki" | "course";
+        GraphContainerKind: "board" | "wiki" | "course" | "journal";
         /** @description An edge of the graph, between two of its nodes. */
         GraphEdge: {
             /** @description What the edge stands for. */
@@ -13414,7 +13416,7 @@ export interface components {
          * @description What a node of the graph is.
          * @enum {string}
          */
-        GraphNodeKind: "board" | "card" | "wiki" | "page" | "course" | "unit";
+        GraphNodeKind: "board" | "card" | "wiki" | "page" | "course" | "unit" | "journal" | "journal_entry";
         /** @description A request to turn the invitations of guests to a workspace's boards on or off. */
         GuestInvitationsChange: {
             /** @description Whether the admins of the workspace's boards may invite guests to them. */
@@ -13454,6 +13456,10 @@ export interface components {
             courses: number;
             /** @description Number of files stored. */
             files: number;
+            /** @description Number of journal entries created (`BlockType::JournalEntry`). */
+            journalEntries: number;
+            /** @description Number of journals created (`ContainerKind::Journal`). */
+            journals: number;
             /** @description Number of wiki pages created (`BlockType::Page`). */
             pages: number;
             /** @description Number of course units created (`BlockType::Unit`). */
@@ -13798,11 +13804,16 @@ export interface components {
             diaries?: number;
             /**
              * Format: int64
-             * @description How many files its boards, wikis, diaries, courses and trips in use hold.
+             * @description How many files its boards, wikis, diaries, courses, trips and journals in use hold.
              */
             files?: number;
             /** @description The organization's identifier. */
             id: string;
+            /**
+             * Format: int64
+             * @description How many journals it has in use.
+             */
+            journals?: number;
             /** @description What it is: `personal` for the account's own space, which always goes with it. */
             kind: components["schemas"]["OrgKind"];
             /** @description Its name; empty if it was given none, as the account's own space always is. */
@@ -13874,7 +13885,7 @@ export interface components {
          *     and the view of a board a board view shows, which no reference names.
          * @enum {string}
          */
-        LinkedKind: "card" | "page" | "unit" | "view";
+        LinkedKind: "card" | "page" | "unit" | "journal_entry" | "view";
         /** @description A file of a board or a wiki as a list of them gives it. */
         ListedFile: {
             /**
@@ -16924,7 +16935,7 @@ export interface components {
          * @description The kind of thing a search finds.
          * @enum {string}
          */
-        SearchKind: "card" | "page" | "entry" | "unit" | "trip";
+        SearchKind: "card" | "page" | "entry" | "unit" | "trip" | "journal_entry";
         /** @description What `ping` reports about the server. */
         ServerMetadata: {
             /** @description The build date; empty unless set at build time. */

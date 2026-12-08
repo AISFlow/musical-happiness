@@ -452,7 +452,6 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     told_and_to_be_told(store, &board_id, &user_id).await;
     a_time_entry(store, &board, &comment.parent_id, &user_id).await;
     a_card_assignee_and_due_notice(store, &board, &comment.parent_id, &user_id).await;
-    // The trash: a card of the live board, and a whole board.
     let mut card = fvoci_model::Block {
         id: new_id(),
         container_id: board_id.clone(),
@@ -478,10 +477,10 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     a_trip_with_all_tabs(store, &board.workspace_id, &user_id).await;
     crate::edu_and_stats::seed_for_tenancy(store, &user_id).await;
     crate::wiki_seals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
+    crate::journals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     (card.id, user_id)
 }
 
-/// The user sets its AI assistant with a key of its own.
 async fn ai_settings_set(store: &Store, user_id: &str, username: &str) {
     store
         .execute_unchecked(&format!(

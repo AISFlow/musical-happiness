@@ -19,332 +19,10 @@ use crate::common::{
     ApiResponse, Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer, UNKNOWN_ID,
 };
 
-/// The set of container kinds an operation reaches by what it names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Reaches(ContainerKinds);
+#[path = "wiki_kinds_table.rs"]
+mod table;
 
-impl Reaches {
-    const BOARDS: Self = Self(ContainerKinds::BOARDS);
-    const WIKIS: Self = Self(ContainerKinds::WIKIS);
-    const DIARIES: Self = Self(ContainerKinds::DIARIES);
-    const COURSES: Self = Self(ContainerKinds::COURSES);
-    const TRIPS: Self = Self(ContainerKinds::TRIPS);
-    /// Boards, wikis and courses: containers that hold blocks (cards, pages, units).
-    const WITH_BLOCKS: Self = Self(
-        ContainerKinds::BOARDS
-            .union(ContainerKinds::WIKIS)
-            .union(ContainerKinds::COURSES),
-    );
-    /// Boards, wikis, courses and trips alike; a diary named there is not there.
-    const SHARED: Self = Self(ContainerKinds::SHARED);
-    /// Boards, wikis and courses alike; a diary named there is not there.
-    const LINKED: Self = Self(ContainerKinds::LINKED);
-    /// Boards, wikis and courses alike; a diary named there is not there.
-    const COPIED: Self = Self(ContainerKinds::COPIED);
-    /// Boards, wikis, diaries and courses alike.
-    const EVERY: Self = Self(ContainerKinds::EVERY);
-
-    /// Whether `kind` is reached by an operation with this set.
-    fn holds(self, kind: ContainerKind) -> bool {
-        self.0.holds(kind)
-    }
-}
-
-/// Every operation whose path names a board, a wiki, a diary, a course, or something that
-/// is of one (a block, a file, an upload), and the set of kinds it reaches. What names one
-/// in its body or its query is asked in
-/// [`what_names_a_wiki_in_a_body_or_a_query_is_refused_as_what_names_nothing`].
-const REACHED: &[(&str, Reaches)] = &[
-    // The container itself, in the trash too.
-    ("getContainer", Reaches::EVERY),
-    ("getMyContainerPermissions", Reaches::EVERY),
-    ("patchContainer", Reaches::EVERY),
-    ("deleteContainer", Reaches::EVERY),
-    ("restoreContainer", Reaches::EVERY),
-    // Who is on it (boards, wikis and courses; diaries have no people).
-    ("getMembers", Reaches::SHARED),
-    ("addMember", Reaches::SHARED),
-    ("updateMember", Reaches::SHARED),
-    ("removeMember", Reaches::SHARED),
-    ("joinContainer", Reaches::SHARED),
-    ("leaveContainer", Reaches::SHARED),
-    ("getContainerTeams", Reaches::SHARED),
-    ("setContainerTeam", Reaches::SHARED),
-    ("removeContainerTeam", Reaches::SHARED),
-    // Its sharing: a board's link reads its cards, a wiki's its pages.
-    ("getPublicLink", Reaches::LINKED),
-    ("setPublicLink", Reaches::LINKED),
-    // Its files.
-    ("uploadFile", Reaches::EVERY),
-    ("getFile", Reaches::EVERY),
-    ("getFileRecord", Reaches::EVERY),
-    ("listContainerFiles", Reaches::EVERY),
-    ("getFileVersions", Reaches::EVERY),
-    ("getFileVersion", Reaches::EVERY),
-    ("getFileVersionDiff", Reaches::EVERY),
-    ("addFileVersion", Reaches::EVERY),
-    ("restoreFileVersion", Reaches::EVERY),
-    ("getFileLease", Reaches::EVERY),
-    ("holdFileLease", Reaches::EVERY),
-    ("releaseFileLease", Reaches::EVERY),
-    ("tusHead", Reaches::EVERY),
-    ("tusPatch", Reaches::EVERY),
-    ("tusTerminate", Reaches::EVERY),
-    // Whoever writes a card or a page watches it, and may stop.
-    ("deleteSubscription", Reaches::WITH_BLOCKS),
-    // Who may comment answers a card, a page, a unit or a comment with an emoji; a
-    // diary's entries are their owner's, and a trip holds no blocks.
-    ("addReaction", Reaches::WITH_BLOCKS),
-    ("removeReaction", Reaches::WITH_BLOCKS),
-    // Its place in the sidebar.
-    ("setContainerCategory", Reaches::EVERY),
-    ("putCategoryContainer", Reaches::EVERY),
-    ("hideContainer", Reaches::EVERY),
-    ("unhideContainer", Reaches::EVERY),
-    // A copy of it whole, and its archive, and its Markdown.
-    ("duplicateContainer", Reaches::COPIED),
-    // A trip is duplicated in its workspace, never copied to another: its plan is not blocks.
-    ("copyContainerToWorkspace", Reaches::WITH_BLOCKS),
-    ("exportContainerArchive", Reaches::EVERY),
-    ("exportContainerMarkdown", Reaches::EVERY),
-    // What a board holds.
-    ("reorderCardProperties", Reaches::BOARDS),
-    ("importSpreadsheetCards", Reaches::BOARDS),
-    ("createBoardView", Reaches::BOARDS),
-    // Its intake forms.
-    ("listBoardForms", Reaches::BOARDS),
-    ("createBoardForm", Reaches::BOARDS),
-    ("updateBoardForm", Reaches::BOARDS),
-    ("deleteBoardForm", Reaches::BOARDS),
-    ("rotateBoardFormToken", Reaches::BOARDS),
-    // Its automations.
-    ("listBoardAutomations", Reaches::BOARDS),
-    ("createBoardAutomation", Reaches::BOARDS),
-    ("updateBoardAutomation", Reaches::BOARDS),
-    ("deleteBoardAutomation", Reaches::BOARDS),
-    ("enableBoardAutomation", Reaches::BOARDS),
-    ("disableBoardAutomation", Reaches::BOARDS),
-    ("listBoardAutomationRuns", Reaches::BOARDS),
-    ("dryRunBoardAutomations", Reaches::BOARDS),
-    ("getCardFormConsent", Reaches::BOARDS),
-    ("moveBoardView", Reaches::BOARDS),
-    ("duplicateBoardView", Reaches::BOARDS),
-    ("moveViewCards", Reaches::BOARDS),
-    ("createCard", Reaches::BOARDS),
-    ("duplicateCard", Reaches::BOARDS),
-    ("batchDeleteCards", Reaches::BOARDS),
-    ("batchRestoreCards", Reaches::BOARDS),
-    ("getCards", Reaches::BOARDS),
-    ("getCardByNumber", Reaches::BOARDS),
-    ("getCard", Reaches::BOARDS),
-    ("patchCard", Reaches::BOARDS),
-    ("appendCardMarkdown", Reaches::BOARDS),
-    ("listCardFiles", Reaches::BOARDS),
-    ("getCardComments", Reaches::BOARDS),
-    ("createCardComment", Reaches::BOARDS),
-    ("patchCardComment", Reaches::BOARDS),
-    ("deleteCardComment", Reaches::BOARDS),
-    ("restoreCardComment", Reaches::BOARDS),
-    ("getCardCommentVersions", Reaches::BOARDS),
-    ("createCardAttachment", Reaches::BOARDS),
-    ("getCardAttachments", Reaches::BOARDS),
-    ("deleteCardAttachment", Reaches::BOARDS),
-    ("restoreCardAttachment", Reaches::BOARDS),
-    ("batchPatchCards", Reaches::BOARDS),
-    ("revertCards", Reaches::BOARDS),
-    ("getBoardCardPreviews", Reaches::BOARDS),
-    ("getBoardViews", Reaches::BOARDS),
-    ("getBoardSnapshot", Reaches::BOARDS),
-    ("getBoardView", Reaches::BOARDS),
-    ("patchBoardView", Reaches::BOARDS),
-    ("deleteBoardView", Reaches::BOARDS),
-    ("restoreBoardView", Reaches::BOARDS),
-    ("getCardActivity", Reaches::BOARDS),
-    ("getCardBodyVersions", Reaches::BOARDS),
-    ("getCardBodyVersion", Reaches::BOARDS),
-    ("restoreCardBodyVersion", Reaches::BOARDS),
-    ("keepCardBodyVersion", Reaches::BOARDS),
-    ("getDeletedCards", Reaches::BOARDS),
-    // What a wiki holds.
-    ("getPageTree", Reaches::WIKIS),
-    ("createPage", Reaches::WIKIS),
-    ("importPage", Reaches::WIKIS),
-    ("getPage", Reaches::WIKIS),
-    ("patchPage", Reaches::WIKIS),
-    ("deletePage", Reaches::WIKIS),
-    ("getPageComments", Reaches::WIKIS),
-    ("createPageComment", Reaches::WIKIS),
-    ("patchPageComment", Reaches::WIKIS),
-    ("deletePageComment", Reaches::WIKIS),
-    ("getPageCommentVersions", Reaches::WIKIS),
-    ("restorePageComment", Reaches::WIKIS),
-    ("getPageBodyVersions", Reaches::WIKIS),
-    ("getPageBodyVersion", Reaches::WIKIS),
-    ("restorePageBodyVersion", Reaches::WIKIS),
-    ("keepPageBodyVersion", Reaches::WIKIS),
-    ("getPageBodyVersionDiff", Reaches::WIKIS),
-    ("sealPageBodyVersion", Reaches::WIKIS),
-    ("listPageRevisionSeals", Reaches::WIKIS),
-    ("verifyPageRevisionSeal", Reaches::WIKIS),
-    ("downloadPageRevisionSealReceipt", Reaches::WIKIS),
-    ("counterSignPageRevisionSeal", Reaches::WIKIS),
-    ("movePage", Reaches::WIKIS),
-    ("duplicatePage", Reaches::WIKIS),
-    ("getDeletedPages", Reaches::WIKIS),
-    ("restorePage", Reaches::WIKIS),
-    // What a diary holds.
-    ("getDiaryDays", Reaches::DIARIES),
-    ("getDiaryRuns", Reaches::DIARIES),
-    ("getDiaryEntriesOn", Reaches::DIARIES),
-    ("createDiaryEntry", Reaches::DIARIES),
-    ("getDiaryEntry", Reaches::DIARIES),
-    ("patchDiaryEntry", Reaches::DIARIES),
-    ("deleteDiaryEntry", Reaches::DIARIES),
-    ("getDeletedDiaryEntries", Reaches::DIARIES),
-    ("restoreDiaryEntry", Reaches::DIARIES),
-    ("getDiaryEntryBodyVersions", Reaches::DIARIES),
-    ("getDiaryEntryBodyVersion", Reaches::DIARIES),
-    ("restoreDiaryEntryBodyVersion", Reaches::DIARIES),
-    ("keepDiaryEntryBodyVersion", Reaches::DIARIES),
-    // What a course holds.
-    ("getUnitTree", Reaches::COURSES),
-    ("createUnit", Reaches::COURSES),
-    ("getUnit", Reaches::COURSES),
-    ("patchUnit", Reaches::COURSES),
-    ("deleteUnit", Reaches::COURSES),
-    ("getUnitComments", Reaches::COURSES),
-    ("createUnitComment", Reaches::COURSES),
-    ("patchUnitComment", Reaches::COURSES),
-    ("deleteUnitComment", Reaches::COURSES),
-    ("getUnitCommentVersions", Reaches::COURSES),
-    ("restoreUnitComment", Reaches::COURSES),
-    ("getUnitBodyVersions", Reaches::COURSES),
-    ("getUnitBodyVersion", Reaches::COURSES),
-    ("restoreUnitBodyVersion", Reaches::COURSES),
-    ("keepUnitBodyVersion", Reaches::COURSES),
-    ("moveUnit", Reaches::COURSES),
-    ("getDeletedUnits", Reaches::COURSES),
-    ("restoreUnit", Reaches::COURSES),
-    ("getMyCourseProgress", Reaches::COURSES),
-    ("putUnitProgress", Reaches::COURSES),
-    ("getCourseProgressSummary", Reaches::COURSES),
-    ("listCourseMeetings", Reaches::COURSES),
-    ("createCourseMeeting", Reaches::COURSES),
-    ("patchCourseMeeting", Reaches::COURSES),
-    ("deleteCourseMeeting", Reaches::COURSES),
-    ("putMeetingAttendance", Reaches::COURSES),
-    ("listCourseExams", Reaches::COURSES),
-    ("createCourseExam", Reaches::COURSES),
-    ("patchCourseExam", Reaches::COURSES),
-    ("deleteCourseExam", Reaches::COURSES),
-    ("putMyExamScore", Reaches::COURSES),
-    ("deleteMyExamScore", Reaches::COURSES),
-    ("publishCourseExamResults", Reaches::COURSES),
-    ("unpublishCourseExamResults", Reaches::COURSES),
-    ("listMyCourseReviews", Reaches::COURSES),
-    ("scheduleUnitReview", Reaches::COURSES),
-    ("completeUnitReview", Reaches::COURSES),
-    ("deleteUnitReview", Reaches::COURSES),
-    ("listMyUnitNotes", Reaches::COURSES),
-    ("createUnitNote", Reaches::COURSES),
-    ("patchUnitNote", Reaches::COURSES),
-    ("deleteUnitNote", Reaches::COURSES),
-    ("getCourseSchedule", Reaches::COURSES),
-    ("putCourseSchedule", Reaches::COURSES),
-    ("deleteCourseSchedule", Reaches::COURSES),
-    ("redistributeCourseSchedule", Reaches::COURSES),
-    ("redistributeMyCourseSchedule", Reaches::COURSES),
-    ("putUnitSchedule", Reaches::COURSES),
-    // What a trip holds.
-    ("getTrip", Reaches::TRIPS),
-    ("putTripSettings", Reaches::TRIPS),
-    ("listTripTravelers", Reaches::TRIPS),
-    ("createTripTraveler", Reaches::TRIPS),
-    ("patchTripTraveler", Reaches::TRIPS),
-    ("deleteTripTraveler", Reaches::TRIPS),
-    ("listTripStops", Reaches::TRIPS),
-    ("createTripStop", Reaches::TRIPS),
-    ("patchTripStop", Reaches::TRIPS),
-    ("deleteTripStop", Reaches::TRIPS),
-    ("shiftTripDay", Reaches::TRIPS),
-    ("demoteTripStop", Reaches::TRIPS),
-    ("listTripWishlist", Reaches::TRIPS),
-    ("createTripWishlistItem", Reaches::TRIPS),
-    ("patchTripWishlistItem", Reaches::TRIPS),
-    ("deleteTripWishlistItem", Reaches::TRIPS),
-    ("promoteTripWishlistItem", Reaches::TRIPS),
-    ("listTripBookings", Reaches::TRIPS),
-    ("createTripBooking", Reaches::TRIPS),
-    ("patchTripBooking", Reaches::TRIPS),
-    ("deleteTripBooking", Reaches::TRIPS),
-    ("listTripExpenses", Reaches::TRIPS),
-    ("createTripExpense", Reaches::TRIPS),
-    ("patchTripExpense", Reaches::TRIPS),
-    ("deleteTripExpense", Reaches::TRIPS),
-    ("getTripSettlement", Reaches::TRIPS),
-    ("listTripTasks", Reaches::TRIPS),
-    ("createTripTask", Reaches::TRIPS),
-    ("patchTripTask", Reaches::TRIPS),
-    ("deleteTripTask", Reaches::TRIPS),
-    ("listTripPackingItems", Reaches::TRIPS),
-    ("createTripPackingItem", Reaches::TRIPS),
-    ("patchTripPackingItem", Reaches::TRIPS),
-    ("deleteTripPackingItem", Reaches::TRIPS),
-    ("listTripContacts", Reaches::TRIPS),
-    ("createTripContact", Reaches::TRIPS),
-    ("patchTripContact", Reaches::TRIPS),
-    ("deleteTripContact", Reaches::TRIPS),
-    ("parseTripLocation", Reaches::TRIPS),
-    ("searchTripPlaces", Reaches::TRIPS),
-    ("computeTripRoute", Reaches::TRIPS),
-    ("getTripStaticMap", Reaches::TRIPS),
-    ("exportTripGpx", Reaches::TRIPS),
-    ("exportTripGeoJson", Reaches::TRIPS),
-    ("exportTripIcs", Reaches::TRIPS),
-    // What names a card, page or unit from a body.
-    ("getReferencesTo", Reaches::WITH_BLOCKS),
-    // What the holder of a read token reads.
-    ("getSharedContainer", Reaches::LINKED),
-    ("getSharedBlocks", Reaches::BOARDS),
-    ("getSharedCards", Reaches::BOARDS),
-    ("getSharedCardPreviews", Reaches::BOARDS),
-    ("getSharedFile", Reaches::LINKED),
-    ("getSharedFileRecord", Reaches::LINKED),
-    ("getSharedPageTree", Reaches::WIKIS),
-    ("getSharedPage", Reaches::WIKIS),
-    ("getSharedUnitTree", Reaches::COURSES),
-    ("getSharedUnit", Reaches::COURSES),
-    ("getSharedTrip", Reaches::TRIPS),
-];
-
-/// The parameters of a path that name a container or something that is of one.
-const NAMING: [&str; 25] = [
-    "{diaryId}",
-    "{entryId}",
-    "{courseId}",
-    "{unitId}",
-    "{meetingId}",
-    "{examId}",
-    "{reviewId}",
-    "{noteId}",
-    "{tripId}",
-    "{travelerId}",
-    "{stopId}",
-    "{itemId}",
-    "{bookingId}",
-    "{expenseId}",
-    "{taskId}",
-    "{contactId}",
-    "{containerId}",
-    "{boardId}",
-    "{wikiId}",
-    "{cardId}",
-    "{blockId}",
-    "{pageId}",
-    "{commentId}",
-    "{uploadId}",
-    "{fileId}",
-];
+use table::{NAMING, REACHED, Reaches};
 
 #[derive(Debug, Clone)]
 struct TripIds {
@@ -484,22 +162,30 @@ impl World {
     /// and a comment, a wiki a page and a comment, and a course a unit.
     async fn make(&self, kind: ContainerKind) -> Things {
         let client = &self.ts.client;
-        let made_at = match kind {
-            ContainerKind::Wiki => format!("{ROOT_WS}/wikis"),
-            ContainerKind::Course => format!("{ROOT_WS}/courses"),
-            ContainerKind::Trip => format!("{ROOT_WS}/trips"),
-            _ => format!("{ROOT_WS}/boards"),
+        let container = if kind == ContainerKind::Journal {
+            self.seed_journal().await
+        } else {
+            let made_at = match kind {
+                ContainerKind::Wiki => format!("{ROOT_WS}/wikis"),
+                ContainerKind::Course => format!("{ROOT_WS}/courses"),
+                ContainerKind::Trip => format!("{ROOT_WS}/trips"),
+                _ => format!("{ROOT_WS}/boards"),
+            };
+            let made = client
+                .post(&made_at, &json!({"visibility": "private"}))
+                .await;
+            made.check_done();
+            text(&made.value(), "id")
         };
-        let made = client
-            .post(&made_at, &json!({"visibility": "private"}))
-            .await;
-        made.check_done();
-        let container = text(&made.value(), "id");
         let (file, upload, token) = self.seed_container_common(&container, kind).await;
         let (block, view, comment) = match kind {
             ContainerKind::Wiki => {
                 let (b, c) = self.wiki_page_with_a_comment(&container).await;
                 (b, UNKNOWN_ID.to_owned(), c)
+            }
+            ContainerKind::Journal => {
+                let b = self.journal_entry_with_body(&container).await;
+                (b, UNKNOWN_ID.to_owned(), UNKNOWN_ID.to_owned())
             }
             ContainerKind::Course => {
                 let (b, c) = self.course_unit_with_a_comment(&container).await;
@@ -691,6 +377,51 @@ impl World {
         }
     }
 
+    async fn seed_journal(&self) -> String {
+        let user_id = self.ts.client.me().await.id;
+        let mut journal = fvoci_model::Container {
+            id: fvoci_model::new_id(),
+            workspace_id: ROOT_WORKSPACE_ID.to_owned(),
+            visibility: fvoci_model::ContainerVisibility::Private,
+            kind: ContainerKind::Journal,
+            title: "a journal".to_owned(),
+            ..fvoci_model::Container::default()
+        };
+        self.ts
+            .app
+            .store()
+            .insert_container_with_admin(&mut journal, &user_id)
+            .await
+            .expect("journal seeded");
+        journal.id
+    }
+
+    async fn journal_entry_with_body(&self, journal: &str) -> String {
+        let user_id = self.ts.client.me().await.id;
+        let body = fvoci_model::Body::parse(said()).expect("valid body");
+        let new = fvoci_model::journal::NewJournalEntry {
+            title: "a journal entry".to_owned(),
+            recorded_at: Some(1_765_000_000_000),
+            tags: vec!["lab".to_owned()],
+            body,
+        }
+        .check_request(1_765_000_000_000)
+        .expect("valid entry");
+        let entry = self
+            .ts
+            .app
+            .store()
+            .create_journal_entry(
+                journal,
+                new,
+                fvoci_model::journal::ENTRIES_PER_JOURNAL,
+                &user_id,
+            )
+            .await
+            .expect("journal entry seeded");
+        entry.id
+    }
+
     async fn wiki_page_with_a_comment(&self, wiki: &str) -> (String, String) {
         let client = &self.ts.client;
         let pages = format!("{ROOT_WS}/wikis/{wiki}/pages");
@@ -867,6 +598,13 @@ impl World {
                 );
                 self.ts.client.delete(&page).await
             }
+            "restoreJournalEntry" => {
+                let entry = format!(
+                    "{ROOT_WS}/journals/{}/entries/{}",
+                    things.container, things.block
+                );
+                self.ts.client.delete(&entry).await
+            }
             "restorePageComment" => {
                 let comment = format!(
                     "{ROOT_WS}/wikis/{}/pages/{}/comments/{}",
@@ -908,6 +646,7 @@ impl World {
             .replace("{workspaceId}", &things.workspace)
             .replace("{containerId}", &things.container)
             .replace("{diaryId}", &things.container)
+            .replace("{journalId}", &things.container)
             .replace("{entryId}", block)
             .replace("{courseId}", &things.container)
             .replace("{unitId}", block)
@@ -1044,6 +783,8 @@ impl World {
             "putUnitSchedule" => json!({"plannedDate": "2026-11-24"}),
             "createDiaryEntry" => json!({"date": "2020-02-29"}),
             "patchDiaryEntry" => json!({"mood": "good"}),
+            "createJournalEntry" => json!({"title": "another log", "tags": ["lab"]}),
+            "patchJournalEntry" => json!({"title": "changed log"}),
             "addMember" | "updateMember" => {
                 json!({"containerId": things.container, "userId": self.other, "role": "viewer"})
             }
@@ -1197,20 +938,22 @@ async fn every_operation_reaches_the_kinds_of_its_row_and_answers_for_the_other_
         let Some((_, reaches)) = REACHED.iter().find(|(name, _)| *name == operation) else {
             continue;
         };
-        let (board, wiki, course, trip) = (
+        let (board, wiki, journal, course, trip) = (
             world.make(ContainerKind::Board).await,
             world.make(ContainerKind::Wiki).await,
+            world.make(ContainerKind::Journal).await,
             world.make(ContainerKind::Course).await,
             world.make(ContainerKind::Trip).await,
         );
-        for things in [&board, &wiki, &course, &trip] {
+        for things in [&board, &wiki, &journal, &course, &trip] {
             world.prepare(&operation, things).await;
         }
         let ask = async |things: &Things| world.ask(&method, &template, &operation, things).await;
         let nothing = ask(&Things::nothing()).await;
-        let (of_board, of_wiki, of_course, of_trip) = (
+        let (of_board, of_wiki, of_journal, of_course, of_trip) = (
             ask(&board).await,
             ask(&wiki).await,
+            ask(&journal).await,
             ask(&course).await,
             ask(&trip).await,
         );
@@ -1223,10 +966,11 @@ async fn every_operation_reaches_the_kinds_of_its_row_and_answers_for_the_other_
         };
         let right = matches_row(ContainerKind::Board, &of_board)
             && matches_row(ContainerKind::Wiki, &of_wiki)
+            && matches_row(ContainerKind::Journal, &of_journal)
             && matches_row(ContainerKind::Course, &of_course)
             && matches_row(ContainerKind::Trip, &of_trip);
         // A user has only so many uploads open at once.
-        for things in [&board, &wiki, &course, &trip] {
+        for things in [&board, &wiki, &journal, &course, &trip] {
             drop(
                 crate::uploads::tus_terminate(&world.ts.client, ROOT_WORKSPACE_ID, &things.upload)
                     .await,
@@ -1235,9 +979,10 @@ async fn every_operation_reaches_the_kinds_of_its_row_and_answers_for_the_other_
         if !right {
             wrong.push(format!(
                 "{operation} ({method} {template}) reaches {reaches:?}: board={:?}, wiki={:?}, \
-                 course={:?}, trip={:?}, nothing={:?}",
+                 journal={:?}, course={:?}, trip={:?}, nothing={:?}",
                 of_board.problem(),
                 of_wiki.problem(),
+                of_journal.problem(),
                 of_course.problem(),
                 of_trip.problem(),
                 nothing.problem()

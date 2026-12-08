@@ -1961,7 +1961,7 @@
         "type": "object"
       },
       "BlockType": {
-        "description": "The type of a block.\n\nA block of a board is `card`, `view`, `comment` or `attachment`, a wiki has `page`\nand `comment`, a diary has `entry`, and a course has `chapter`, `unit` and `comment`.",
+        "description": "The type of a block.\n\nA block of a board is `card`, `view`, `comment` or `attachment`, a wiki has `page`\nand `comment`, a diary has `entry`, a course has `chapter`, `unit` and `comment`,\nand a journal has `journal_entry`.",
         "enum": [
           "card",
           "view",
@@ -1970,7 +1970,8 @@
           "page",
           "entry",
           "unit",
-          "chapter"
+          "chapter",
+          "journal_entry"
         ],
         "type": "string"
       },
@@ -4155,13 +4156,14 @@
         "type": "object"
       },
       "ContainerKind": {
-        "description": "What a container of a workspace is for: a board holds cards and their views, a wiki\nholds pages, a diary holds the entries of its days, a course holds chapters and\nunits, and a trip holds travel plans, bookings, expenses and checklists. A container\nis of one kind from when it is made and never of another.",
+        "description": "What a container of a workspace is for: a board holds cards and their views, a wiki\nholds pages, a diary holds the entries of its days, a course holds chapters and\nunits, a trip holds travel plans, bookings, expenses and checklists, and a journal\nholds reverse-chronological multi-entry logs. A container is of one kind from when\nit is made and never of another.",
         "enum": [
           "board",
           "wiki",
           "diary",
           "course",
-          "trip"
+          "trip",
+          "journal"
         ],
         "type": "string"
       },
@@ -6239,7 +6241,8 @@
           "container",
           "card",
           "page",
-          "unit"
+          "unit",
+          "journal_entry"
         ],
         "type": "string"
       },
@@ -7223,7 +7226,8 @@
         "enum": [
           "board",
           "wiki",
-          "course"
+          "course",
+          "journal"
         ],
         "type": "string"
       },
@@ -7315,7 +7319,9 @@
           "wiki",
           "page",
           "course",
-          "unit"
+          "unit",
+          "journal",
+          "journal_entry"
         ],
         "type": "string"
       },
@@ -7410,6 +7416,16 @@
             "minimum": 0,
             "type": "integer"
           },
+          "journalEntries": {
+            "description": "Number of journal entries created (`BlockType::JournalEntry`).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "journals": {
+            "description": "Number of journals created (`ContainerKind::Journal`).",
+            "minimum": 0,
+            "type": "integer"
+          },
           "pages": {
             "description": "Number of wiki pages created (`BlockType::Page`).",
             "minimum": 0,
@@ -7432,6 +7448,8 @@
           "comments",
           "courses",
           "files",
+          "journalEntries",
+          "journals",
           "pages",
           "units",
           "wikis"
@@ -8056,13 +8074,18 @@
             "type": "integer"
           },
           "files": {
-            "description": "How many files its boards, wikis, diaries, courses and trips in use hold.",
+            "description": "How many files its boards, wikis, diaries, courses, trips and journals in use hold.",
             "format": "int64",
             "type": "integer"
           },
           "id": {
             "description": "The organization's identifier.",
             "type": "string"
+          },
+          "journals": {
+            "description": "How many journals it has in use.",
+            "format": "int64",
+            "type": "integer"
           },
           "kind": {
             "$ref": "#/components/schemas/OrgKind",
@@ -8185,6 +8208,7 @@
           "card",
           "page",
           "unit",
+          "journal_entry",
           "view"
         ],
         "type": "string"
@@ -14773,7 +14797,8 @@
           "page",
           "entry",
           "unit",
-          "trip"
+          "trip",
+          "journal_entry"
         ],
         "type": "string"
       },

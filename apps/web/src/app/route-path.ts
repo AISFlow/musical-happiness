@@ -344,6 +344,8 @@ export function placeRoute(container: ContainerPlace): Route {
       return { kind: 'course', workspaceId, courseId: id };
     case 'trip':
       return { kind: 'trip', workspaceId, tripId: id };
+    case 'journal':
+      return { kind: 'workspace', workspaceId };
     default:
       return assertNeverContainerKind(kind);
   }

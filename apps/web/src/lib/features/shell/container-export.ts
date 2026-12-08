@@ -43,6 +43,7 @@ export function exportActions(
     board: m.shell_export_board,
     wiki: m.shell_export_wiki,
     diary: m.shell_export_diary,
+    journal: m.shell_export_wiki,
     course: m.shell_export_course,
   }[kind]();
   const archive: MenuAction = {

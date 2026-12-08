@@ -1,9 +1,4 @@
-//! Where the blocks of an archive may be, checked as the store checks a write before
-//! anything of the archive is stored: a block's parent on its own board, a comment on a
-//! card or a page with nothing below it (`fvoci_store`'s `comment_places`), of a board
-//! the types a write of blocks makes, of a wiki its pages and the comments on them, the
-//! pages a tree within the organization's limits (`page_places`, [`PageTree`]). Each
-//! check takes time in proportion to the blocks, whatever their shape.
+//! Archive block placement checks (mirroring store write rules before commit).
 
 use std::collections::{HashMap, HashSet};
 
@@ -30,21 +25,7 @@ pub(super) struct BlockPlace<'a> {
     pub(super) diary_date: Option<DiaryDate>,
 }
 
-/// Checks the blocks of each board of `containers_and_blocks` against the kind of their
-/// board and against each other, as they are read from an archive (each with its board
-/// and its parent by their identifiers in the archive). A block of a board whose parent
-/// the archive does not have is left to the caller, which drops what nothing leads to;
-/// of a wiki, it is refused. A block that is on no board of them is held to a board's
-/// types.
-///
-/// # Errors
-///
-/// Returns a bad request, with the store's message, for a block of a type its board's
-/// kind does not take (a page of a board, anything but a page or a comment of a wiki, a
-/// type no write makes), a parent on another board, a comment on anything but a card or
-/// a page, a block below a comment, a page below anything but a page; and for a wiki, a
-/// parent the archive does not have, two blocks of one identifier, pages that are each
-/// other's parents, and pages more or deeper than `limits` let a wiki have.
+/// Validates all container/block placement rules of an archive before writing.
 pub(super) fn check(
     containers_and_blocks: &ContainersAndBlocks,
     limits: PageLimits,
@@ -106,6 +87,7 @@ pub(super) fn check_places(
             ContainerKind::Diary => check_days(&container.id, &mine)?,
             ContainerKind::Course => check_course(&container.id, &mine)?,
             ContainerKind::Board => check_board_cards(&container.id, &mine)?,
+            ContainerKind::Journal => check_journal(&container.id, &mine)?,
             ContainerKind::Trip => {}
         }
     }
@@ -146,6 +128,9 @@ impl Place<'_> {
         let parent_id = block.parent_id;
         if self.kind == ContainerKind::Diary && !parent_id.is_empty() {
             return Err(refused(block, BlockError::EntryBelowBlock));
+        }
+        if self.kind == ContainerKind::Journal && !parent_id.is_empty() {
+            return Err(refused(block, BlockError::JournalEntryBelowBlock));
         }
         if self.kind == ContainerKind::Course
             && *block.block_type == BlockType::Chapter
@@ -218,18 +203,21 @@ impl Place<'_> {
     }
 }
 
-/// Checks that a block is of a type a board of `kind` takes: of a board, what a write of
-/// blocks makes and no page, entry, unit or chapter; of a wiki, a page or a comment; of a
-/// diary, an entry; of a course, a chapter, a unit or a comment.
+/// Checks that `block` is of a type allowed on a container of `kind`.
 fn check_type(block: BlockPlace<'_>, kind: ContainerKind) -> Result<(), AppError> {
     let refusal = match (kind, block.block_type) {
         (ContainerKind::Course, BlockType::Unit | BlockType::Chapter | BlockType::Comment)
-        | (ContainerKind::Diary, BlockType::Entry) => None,
+        | (ContainerKind::Diary, BlockType::Entry)
+        | (ContainerKind::Journal, BlockType::JournalEntry) => None,
         (ContainerKind::Course, _) => Some(BlockError::NotUnitOnCourse),
         (ContainerKind::Diary, _) => Some(BlockError::NotEntryOnDiary),
+        (ContainerKind::Journal, _) => Some(BlockError::NotJournalEntryOnJournal),
         (ContainerKind::Trip, _) => Some(BlockError::BlockOnTrip),
         (ContainerKind::Board | ContainerKind::Wiki, BlockType::Entry) => {
             Some(BlockError::EntryOffDiary)
+        }
+        (ContainerKind::Board | ContainerKind::Wiki, BlockType::JournalEntry) => {
+            Some(BlockError::JournalEntryOffJournal)
         }
         (ContainerKind::Board | ContainerKind::Wiki, BlockType::Unit | BlockType::Chapter) => {
             Some(BlockError::UnitOffCourse)
@@ -246,10 +234,26 @@ fn check_type(block: BlockPlace<'_>, kind: ContainerKind) -> Result<(), AppError
     refusal.map_or(Ok(()), |source| Err(refused(block, source)))
 }
 
-/// Checks that the entries of the diary are no more than a diary may have, and each of
-/// a day of its own that an entry may be made on today: what the store refuses one
-/// entry at a time and a request for an entry is refused, said of the archive before
-/// anything of it is stored. An entry that says no day is the store's to refuse.
+fn check_journal(journal_id: &str, blocks: &[BlockPlace<'_>]) -> Result<(), AppError> {
+    let limit = fvoci_model::journal::ENTRIES_PER_JOURNAL;
+    if blocks.len() > usize::try_from(limit).unwrap_or(usize::MAX) {
+        return Err(StoreError::InvalidBlock {
+            id: journal_id.to_owned(),
+            source: BlockError::TooManyJournalEntries { limit },
+        }
+        .into());
+    }
+    let mut ids = HashSet::with_capacity(blocks.len());
+    if let Some(twice) = blocks.iter().find(|block| !ids.insert(block.id)) {
+        return Err(AppError::bad_request(format_args!(
+            "the archive's journal {journal_id} has two blocks of the identifier {}",
+            twice.id
+        )));
+    }
+    Ok(())
+}
+
+/// Checks diary entry count and per-day uniqueness for an archive diary.
 fn check_days(diary_id: &str, blocks: &[BlockPlace<'_>]) -> Result<(), AppError> {
     check_days_at(diary_id, blocks, DiaryDate::of_utc_millis(now_millis()))
 }
@@ -291,9 +295,7 @@ fn check_days_at(
     Ok(())
 }
 
-/// Checks that the pages of the wiki are a tree within `limits`: each identifier once,
-/// each page reached from the top, no more and no deeper pages than a wiki may have. The
-/// parents are those [`Place::check`] took: a page of the wiki, or none.
+/// Checks that the pages of a wiki form a tree within `limits`.
 fn check_tree(
     wiki_id: &str,
     blocks: &[BlockPlace<'_>],
@@ -343,9 +345,7 @@ fn check_tree(
     tree.check_whole(limits).map_err(refused_whole)
 }
 
-/// Checks that the cards of a board in an archive have unique identifiers, no parent
-/// cycles, stay within [`MAX_CARD_DEPTH`] levels, and are at most [`CARDS_PER_BOARD`]
-/// that are no templates.
+/// Checks board card ID uniqueness, cycles, depth, and non-template count.
 fn check_board_cards(board_id: &str, blocks: &[BlockPlace<'_>]) -> Result<(), AppError> {
     let mut ids = HashSet::with_capacity(blocks.len());
     if let Some(twice) = blocks.iter().find(|block| !ids.insert(block.id)) {
@@ -400,9 +400,7 @@ fn check_board_cards(board_id: &str, blocks: &[BlockPlace<'_>]) -> Result<(), Ap
     Ok(())
 }
 
-/// Checks that the chapters and units of a course form a valid tree of depth at most
-/// [`COURSE_DEPTH`] within [`UNITS_PER_COURSE`] and [`CHAPTERS_PER_COURSE`], with unique
-/// identifiers and no parent cycles.
+/// Checks course chapter/unit outline limits, depth, uniqueness, and cycles.
 fn check_course(course_id: &str, blocks: &[BlockPlace<'_>]) -> Result<(), AppError> {
     let chapters = blocks
         .iter()

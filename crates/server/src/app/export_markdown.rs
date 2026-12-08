@@ -165,7 +165,15 @@ impl App {
                     .map(|to| relative(&one.folder, to))
                     .collect()
             });
-        let mut text = front_matter(&fields_of(block, &one.title), &[("attachments", linked)]);
+        let tags = if block.block_type == BlockType::JournalEntry {
+            fvoci_model::journal::journal_entry_tags(block)
+        } else {
+            Vec::new()
+        };
+        let mut text = front_matter(
+            &fields_of(block, &one.title),
+            &[("tags", tags), ("attachments", linked)],
+        );
         // A heading is one line: a separator of lines ends it as a line break does.
         let heading = one.title.replace(['\n', '\r', '\u{2028}', '\u{2029}'], " ");
         if !heading.trim().is_empty() {
@@ -232,6 +240,7 @@ fn kind_name(kind: ContainerKind) -> &'static str {
         ContainerKind::Course => "course",
         ContainerKind::Diary => "diary",
         ContainerKind::Trip => "trip",
+        ContainerKind::Journal => "journal",
     }
 }
 
@@ -321,6 +330,10 @@ fn fields_of(block: &Block, title: &str) -> Vec<(&'static str, String)> {
             ("weather", text(ENTRY_WEATHER_FIELD)),
             ("place", text(ENTRY_PLACE_FIELD)),
         ]),
+        BlockType::JournalEntry => fields.push((
+            "recordedAt",
+            utc(fvoci_model::journal::journal_entry_recorded_at(block)),
+        )),
         _ => {}
     }
     fields.extend([

@@ -26,14 +26,17 @@ impl From<BlockError> for AppError {
             | BlockError::InvalidViewField { .. }
             | BlockError::InvalidPageField { .. }
             | BlockError::InvalidEntryField { .. }
+            | BlockError::InvalidJournalEntryField { .. }
             | BlockError::InvalidUnitField { .. }
             | BlockError::EntryDateChanges
             | BlockError::NulInFields
             | BlockError::TemplateCardHasChildren => Self::bad_request(error).with_field("fields"),
             BlockError::DayTaken { .. } => Self::conflict(error).with_reason(Reason::DayTaken),
-            BlockError::TooManyEntries { limit } => Self::bad_request(error)
-                .with_reason(Reason::TooManyEntries)
-                .with_limit(u64::from(limit)),
+            BlockError::TooManyEntries { limit } | BlockError::TooManyJournalEntries { limit } => {
+                Self::bad_request(error)
+                    .with_reason(Reason::TooManyEntries)
+                    .with_limit(u64::from(limit))
+            }
             BlockError::TooManyUnits { limit } => Self::bad_request(error)
                 .with_reason(Reason::TooManyUnits)
                 .with_limit(u64::from(limit)),
@@ -67,6 +70,9 @@ impl From<BlockError> for AppError {
             | BlockError::EntryByBlocks
             | BlockError::EntryOffDiary
             | BlockError::NotEntryOnDiary
+            | BlockError::JournalEntryByBlocks
+            | BlockError::JournalEntryOffJournal
+            | BlockError::NotJournalEntryOnJournal
             | BlockError::UnitByBlocks
             | BlockError::UnitOffCourse
             | BlockError::NotUnitOnCourse
@@ -81,6 +87,7 @@ impl From<BlockError> for AppError {
             | BlockError::ParentIsAttachment
             | BlockError::PageNotBelowPage
             | BlockError::EntryBelowBlock
+            | BlockError::JournalEntryBelowBlock
             | BlockError::UnitParentNotChapter
             | BlockError::ChapterBelowBlock
             | BlockError::CardNotBelowCard
@@ -142,11 +149,13 @@ impl AppError {
         let member = match refused {
             ContainerError::WikiIsTemplate
             | ContainerError::DiaryIsTemplate
-            | ContainerError::TripIsTemplate => "isTemplate",
+            | ContainerError::TripIsTemplate
+            | ContainerError::JournalIsTemplate => "isTemplate",
             ContainerError::WikiHasCardProperties
             | ContainerError::DiaryHasCardProperties
             | ContainerError::CourseHasCardProperties
-            | ContainerError::TripHasCardProperties => "cardProperties",
+            | ContainerError::TripHasCardProperties
+            | ContainerError::JournalHasCardProperties => "cardProperties",
             ContainerError::DiaryNotPrivate => "type",
             _ => "kind",
         };

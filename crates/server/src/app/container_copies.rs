@@ -123,20 +123,7 @@ impl App {
         let changes = changes_of_copy(&source, reader.today.as_deref());
         let kind = source.kind;
         let titles = titles_in(reader.language, kind);
-        if kind == ContainerKind::Diary {
-            // Diaries are not duplicated whole: to what copies a board they are none.
-            return Err(AppError::not_found("board"));
-        }
-        if kind == ContainerKind::Wiki && duplicate_as == DuplicateAs::Template {
-            return Err(
-                AppError::bad_request(ContainerError::WikiIsTemplate).with_parameter("asTemplate")
-            );
-        }
-        if kind == ContainerKind::Trip && duplicate_as == DuplicateAs::Template {
-            return Err(
-                AppError::bad_request(ContainerError::TripIsTemplate).with_parameter("asTemplate")
-            );
-        }
+        check_copy_target(kind, duplicate_as)?;
         self.write_container_bodies(container_id).await?;
         let to_workspace_named = Some(to_workspace).filter(|workspace| !workspace.is_empty());
         let (copies, members) = match kind {
@@ -188,6 +175,17 @@ impl App {
                     },
                     members,
                 )
+            }
+            ContainerKind::Journal => {
+                self.store()
+                    .duplicate_journal(
+                        container_id,
+                        user_id,
+                        to_workspace_named,
+                        fvoci_model::journal::ENTRIES_PER_JOURNAL,
+                        &titles,
+                    )
+                    .await?
             }
             ContainerKind::Diary => {
                 return Err(AppError::not_found("board"));
@@ -348,7 +346,25 @@ pub(super) fn counted_as(kind: ContainerKind) -> Module {
         ContainerKind::Diary => Module::Diary,
         ContainerKind::Course => Module::Course,
         ContainerKind::Trip => Module::Trip,
+        ContainerKind::Journal => Module::Journal,
     }
+}
+
+/// Rejects container kinds that cannot be copied at all or copied as templates.
+fn check_copy_target(kind: ContainerKind, duplicate_as: DuplicateAs) -> Result<(), AppError> {
+    if kind == ContainerKind::Diary {
+        return Err(AppError::not_found("board"));
+    }
+    if duplicate_as != DuplicateAs::Template {
+        return Ok(());
+    }
+    let err = match kind {
+        ContainerKind::Wiki => ContainerError::WikiIsTemplate,
+        ContainerKind::Trip => ContainerError::TripIsTemplate,
+        ContainerKind::Journal => ContainerError::JournalIsTemplate,
+        ContainerKind::Board | ContainerKind::Course | ContainerKind::Diary => return Ok(()),
+    };
+    Err(AppError::bad_request(err).with_parameter("asTemplate"))
 }
 
 /// The titles of a copy in a language the server writes in.
