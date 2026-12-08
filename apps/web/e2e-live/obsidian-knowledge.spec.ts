@@ -8,6 +8,8 @@
  * and one brought in. Then the wiki saved as a vault and brought in again,
  * and the words in Korean.
  */
+import { readFile } from 'node:fs/promises';
+
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 import {
@@ -252,7 +254,12 @@ test('a wiki saved as a vault and brought in again, and the words in Korean', as
   await page.locator('[data-action="export-vault"]').click();
   const saved = await saving;
   expect(saved.suggestedFilename()).toMatch(/\.zip$/);
-  const zip = await saved.path();
+  // Under the name it was saved as: the server takes a vault by its `.zip`.
+  const zip = {
+    name: saved.suggestedFilename(),
+    mimeType: 'application/zip',
+    buffer: await readFile(await saved.path()),
+  };
 
   const inWorkspace = `/api/v1/w/${vault.board.workspaceId}`;
   const wikiCount = async (): Promise<number> =>
