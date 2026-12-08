@@ -320,6 +320,9 @@ pub struct Session {
     /// What the session showed of its account last, and when: its password or a
     /// passkey. `None` for one that has shown nothing since it was made.
     pub step_up: Option<crate::passkey::StepUp>,
+    /// The passkey that stepped this session up last, if its last step-up was by a
+    /// passkey and that passkey still exists.
+    pub step_up_passkey_id: Option<String>,
     /// When processing of the session's account was suspended under PIPA Article 37,
     /// in milliseconds since the Unix epoch; `None` while active.
     pub processing_suspended_at: Option<i64>,

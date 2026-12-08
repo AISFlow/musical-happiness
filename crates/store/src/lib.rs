@@ -248,13 +248,13 @@ pub use operator_compliance::{
 };
 pub use org_admin::{Joining, OrgRoleChange, WorkspaceTrashing};
 pub use org_ai::{AI_PROVIDER_ANTHROPIC, ApiKeyChange, OrgAiChange, OrgAiSettings};
-pub use org_deletion::{OrgDeletionAsked, OrgPurger};
+pub use org_deletion::{OrgDeletionAsked, OrgPasskeyRequirement, OrgPurger};
 pub use org_geo::{GeoApiKeyChange, OrgGeoChange, OrgGeoSettings};
 pub use org_leaving::{Departure, DepartureRefused, MemberRemoval, RemovalRefused};
 pub use pages::Written;
 pub use passkeys::{
-    ChallengeHolder, ChallengePurpose, NewChallenge, PasskeyAdded, PasskeyRemoved, PasskeyToAdd,
-    PasskeyUse, StoredPasskey, TakenChallenge,
+    ChallengeHolder, ChallengePurpose, NewChallenge, PasskeyAdded, PasskeyRemoved, PasskeyStanding,
+    PasskeyToAdd, PasskeyUse, StoredPasskey, TakenChallenge,
 };
 pub use password_reset::PASSWORD_RESET_LIFETIME_MILLIS;
 pub use person_names::ChangedName;

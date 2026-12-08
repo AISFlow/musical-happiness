@@ -46,11 +46,9 @@ pub struct CommitBlobFile<'a> {
 /// Result of atomically deduplicating or registering a freshly uploaded blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlobCommitOutcome {
-    /// No existing blob matched `(org_id, sha256)`; the new UUID blob was inserted with
-    /// `ref_count = 1`.
+    /// No existing blob matched `(org_id, sha256)`; inserted with `ref_count = 1`.
     Inserted(BlobRef),
-    /// An existing blob matched `(org_id, sha256)`; its `ref_count` was incremented and
-    /// `discard_path` (`blobs/{new_blob_id}`) was doomed for post-commit object deletion.
+    /// Matched `(org_id, sha256)`; incremented `ref_count` and doomed `discard_path`.
     Deduplicated {
         /// The canonical existing blob now referenced by the caller.
         existing: BlobRef,
@@ -271,14 +269,9 @@ pub(crate) async fn apply_locked_deltas_in_tx(
     Ok(Some(zeroed_paths))
 }
 
-/// Decrements `ref_count` for each `(blob_id, optional_org_id)` under deterministic
-/// `ORDER BY blob_id FOR UPDATE` locking.
-///
-/// Any blob whose `ref_count` reaches `0` is deleted from `blobs` and recorded in
-/// `loose_objects` (`doomed`) in the same transaction. Returns the `blobs/{blob_id}` paths
-/// that reached `0` so callers can delete them from storage right after commit; none
-/// while the scope holds the references ([`Scope::hold_blob_refs`]), which its holder
-/// lets go of later.
+/// Decrements `ref_count` for each `(blob_id, optional_org_id)` under sorted
+/// `FOR UPDATE` locking, deleting/dooming zeroed blobs (or deferring them while
+/// [`Scope::hold_blob_refs`] is active).
 pub(crate) async fn dec_refs_in_tx(
     scope: &mut Scope<'_>,
     refs: &[(String, Option<String>)],
@@ -299,14 +292,6 @@ pub(crate) async fn dec_refs_in_tx(
     Ok(apply_locked_deltas_in_tx(scope, &locked, &deltas)
         .await?
         .unwrap_or_default())
-}
-
-/// Lets go of the references the scope held ([`Scope::hold_blob_refs`]) in one sorted
-/// pass of their rows, as [`dec_refs_in_tx`] does: none are held from now on.
-pub(crate) async fn let_go_of_held_refs(scope: &mut Scope<'_>) -> Result<(), StoreError> {
-    let held = scope.take_held_blob_refs();
-    dec_refs_in_tx(scope, &held).await?;
-    Ok(())
 }
 
 /// Applies signed `ref_count` deltas (`+inc` / `-dec`) across multiple blobs in one

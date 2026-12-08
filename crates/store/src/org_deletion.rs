@@ -13,6 +13,7 @@
 //! only.
 
 mod policy;
+pub use policy::OrgPasskeyRequirement;
 
 use fvoci_model::org_deletion::{OrgDeletion, OrgDeletionRefusal, ScheduledOrgDeletion};
 use fvoci_model::{

@@ -1771,6 +1771,7 @@ CREATE TABLE oidc_providers (
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX oidc_providers_org_id_key ON oidc_providers (org_id);
+CREATE INDEX oidc_providers_enabled_issuer_idx ON oidc_providers (issuer) WHERE enabled;
 ALTER TABLE oidc_providers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE oidc_providers FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON oidc_providers USING (
@@ -2053,8 +2054,8 @@ CREATE TABLE mail_outbox (
     CONSTRAINT mail_outbox_pkey PRIMARY KEY (id),
     CONSTRAINT mail_outbox_kind_check CHECK (kind IN (
         'password_reset', 'email_verification', 'email_change', 'email_changed',
-        'email_reverted', 'invitation', 'due_reminder', 'privacy_notice', 'form_quota',
-        'edu_verification')),
+        'email_reverted', 'passkey_added', 'invitation', 'due_reminder', 'privacy_notice',
+        'form_quota', 'edu_verification')),
     CONSTRAINT mail_outbox_lane_check CHECK (lane = CASE
         WHEN kind IN ('invitation', 'due_reminder', 'form_quota') THEN 1
         WHEN kind = 'privacy_notice' THEN 2
@@ -3771,6 +3772,7 @@ CREATE TABLE user_passkeys (
     label text NOT NULL,
     backup_eligible boolean NOT NULL,
     backup_state boolean NOT NULL,
+    made_by_step_up text NOT NULL DEFAULT 'password',
     created_at timestamptz NOT NULL,
     last_used_at timestamptz,
     CONSTRAINT user_passkeys_pkey PRIMARY KEY (id),
@@ -3784,6 +3786,8 @@ CREATE TABLE user_passkeys (
     CONSTRAINT user_passkeys_transports_check CHECK (jsonb_typeof(transports) = 'array'),
     CONSTRAINT user_passkeys_label_check CHECK (char_length(label) BETWEEN 1 AND 64),
     CONSTRAINT user_passkeys_backup_check CHECK (backup_eligible OR NOT backup_state),
+    CONSTRAINT user_passkeys_made_by_step_up_check
+        CHECK (made_by_step_up IN ('password', 'passkey', 'bootstrap')),
     CONSTRAINT user_passkeys_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
@@ -3827,16 +3831,23 @@ ALTER TABLE sessions
     ADD COLUMN login_passkey_id uuid,
     ADD COLUMN stepped_up_at timestamptz,
     ADD COLUMN step_up_method text,
+    ADD COLUMN step_up_passkey_id uuid,
     ADD CONSTRAINT sessions_step_up_check
         CHECK ((stepped_up_at IS NULL) = (step_up_method IS NULL)),
     ADD CONSTRAINT sessions_step_up_method_check
         CHECK (step_up_method IN ('password', 'passkey')),
+    ADD CONSTRAINT sessions_step_up_passkey_check
+        CHECK (step_up_passkey_id IS NULL OR step_up_method = 'passkey'),
     ADD CONSTRAINT sessions_login_passkey_check
         CHECK (login_passkey_id IS NULL OR login_provider_id IS NULL),
     ADD CONSTRAINT sessions_login_passkey_id_fkey
-        FOREIGN KEY (login_passkey_id) REFERENCES user_passkeys (id) ON DELETE CASCADE;
+        FOREIGN KEY (login_passkey_id) REFERENCES user_passkeys (id) ON DELETE CASCADE,
+    ADD CONSTRAINT sessions_step_up_passkey_id_fkey
+        FOREIGN KEY (step_up_passkey_id) REFERENCES user_passkeys (id) ON DELETE SET NULL;
 CREATE INDEX sessions_login_passkey_id_idx ON sessions (login_passkey_id)
     WHERE login_passkey_id IS NOT NULL;
+CREATE INDEX sessions_step_up_passkey_id_idx ON sessions (step_up_passkey_id)
+    WHERE step_up_passkey_id IS NOT NULL;
 
 -- An organization its administrator asked to delete is out of use (`deleted_at`) and is
 -- removed for good once `purge_after` passes, unless the asking is taken back: never the
@@ -3846,8 +3857,11 @@ ALTER TABLE organizations
     ADD COLUMN purge_after timestamptz,
     ADD COLUMN deletion_requested_by uuid,
     ADD COLUMN require_passkey boolean NOT NULL DEFAULT false,
+    ADD COLUMN require_passkey_at timestamptz,
     ADD CONSTRAINT organizations_purge_check CHECK (purge_after IS NULL
         OR (deleted_at IS NOT NULL AND kind = 'shared' AND NOT is_system)),
+    ADD CONSTRAINT organizations_require_passkey_at_check
+        CHECK (require_passkey OR require_passkey_at IS NULL),
     ADD CONSTRAINT organizations_deletion_requested_by_fkey
         FOREIGN KEY (deletion_requested_by) REFERENCES users (id) ON DELETE SET NULL;
 CREATE INDEX organizations_purge_after_idx ON organizations (purge_after)

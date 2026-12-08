@@ -4,16 +4,17 @@
 
 use fvoci_model::passkey::{
     NewPasskey, PASSKEY_CEREMONY_MILLIS, PASSKEYS_PER_ACCOUNT_MAX, Passkey, PasskeyAlgorithm,
-    PasskeyAuthenticatorSelection, PasskeyCreationOptions, PasskeyDescriptor, PasskeyRelyingParty,
-    PasskeyRename, PasskeyUser, passkey_label,
+    PasskeyAuthenticatorSelection, PasskeyCreationOptions, PasskeyDescriptor, PasskeyMadeBy,
+    PasskeyRelyingParty, PasskeyRename, PasskeyUser, StepUpMethod, passkey_label,
 };
-use fvoci_model::{Session, User};
+use fvoci_model::{Session, User, new_id};
 use fvoci_store::{
-    ChallengeHolder, ChallengePurpose, NewChallenge, PasskeyAdded, PasskeyRemoved, PasskeyToAdd,
-    TakenChallenge,
+    ChallengeHolder, ChallengePurpose, MailDraft, NewChallenge, PasskeyAdded, PasskeyRemoved,
+    PasskeyToAdd, TakenChallenge,
 };
 
 use super::App;
+use super::mail::{Mailer, PasskeyAddedMail};
 use super::oidc_pending::require_fresh_sign_in;
 use super::step_up::{StepUpRule, require_step_up};
 use crate::auth::now_millis;
@@ -128,28 +129,48 @@ impl App {
             return Err(refused(webauthn::Refused::Malformed("challenge")));
         }
         // The proof is asked again as the account stands now: a passkey made meanwhile
-        // with another challenge of the same session asks for a step-up as any does.
+        // with another challenge of the same session asks for a passkey step-up.
         let user = self.user(&session.user_id).await?;
         let existing = self.store().passkey_credentials_of_user(&user.id).await?;
-        require_proof_to_make(session, &user, &existing)?;
+        let made_by = require_proof_to_make(session, &user, &existing)?;
         let made = webauthn::verify_registration(&party, &new.credential).map_err(refused)?;
+        let notice = if self.config().mail_enabled() {
+            let id = new_id();
+            let payload = Mailer::payload(&PasskeyAddedMail {
+                label: label.clone(),
+            })?;
+            Some((id, payload))
+        } else {
+            None
+        };
+        let draft = notice
+            .as_ref()
+            .map(|(id, payload)| MailDraft { id, payload });
         let added = self
             .store()
-            .add_passkey(PasskeyToAdd {
-                user_id: &session.user_id,
-                credential_id: &made.credential_id,
-                public_key: &made.cose_key,
-                algorithm: made.algorithm,
-                sign_count: made.sign_count,
-                backup_eligible: made.backup_eligible,
-                backed_up: made.backed_up,
-                transports: &transports_of(&new.credential.response.transports),
-                label: &label,
-                now,
-            })
+            .add_passkey(
+                PasskeyToAdd {
+                    user_id: &session.user_id,
+                    credential_id: &made.credential_id,
+                    public_key: &made.cose_key,
+                    algorithm: made.algorithm,
+                    sign_count: made.sign_count,
+                    backup_eligible: made.backup_eligible,
+                    backed_up: made.backed_up,
+                    transports: &transports_of(&new.credential.response.transports),
+                    label: &label,
+                    made_by,
+                    step_up_passkey_id: session.step_up_passkey_id.as_deref(),
+                    now,
+                },
+                draft,
+            )
             .await?;
         match added {
             PasskeyAdded::Added(passkey) => {
+                if notice.is_some() && !user.email.is_empty() {
+                    self.wake_mail();
+                }
                 tracing::info!(user_id = %session.user_id, passkey_id = %passkey.id, "an account made a passkey");
                 Ok(passkey)
             }
@@ -218,19 +239,29 @@ impl App {
 }
 
 /// Refuses to make a passkey for a session that has not proved its account lately: a
-/// step-up, or for an account with no password and no passkey (`existing`), a fresh
-/// sign-in through its provider.
+/// passkey step-up whenever the account already has a passkey (`!existing.is_empty()`),
+/// any step-up when registering the first passkey on an account with a password, or a
+/// fresh sign-in through its provider for a passwordless account without passkeys.
 fn require_proof_to_make<T>(
     session: &Session,
     user: &User,
     existing: &[T],
-) -> Result<(), AppError> {
+) -> Result<PasskeyMadeBy, AppError> {
     let now = now_millis();
+    if !existing.is_empty() {
+        require_step_up(session, now, StepUpRule::PasskeyOnly)?;
+        return Ok(PasskeyMadeBy::Passkey);
+    }
     let has_password = !user.password_hash.is_empty() && user.password_locked_at.is_none();
-    if has_password || !existing.is_empty() || session.step_up.is_some() {
-        require_step_up(session, now, StepUpRule::Any).map(|_| ())
+    if has_password || session.step_up.is_some() {
+        let step_up = require_step_up(session, now, StepUpRule::Any)?;
+        Ok(match step_up.method {
+            StepUpMethod::Password => PasskeyMadeBy::Password,
+            StepUpMethod::Passkey => PasskeyMadeBy::Passkey,
+        })
     } else {
-        require_fresh_sign_in(session, now, "make a passkey")
+        require_fresh_sign_in(session, now, "make a passkey")?;
+        Ok(PasskeyMadeBy::Bootstrap)
     }
 }
 
