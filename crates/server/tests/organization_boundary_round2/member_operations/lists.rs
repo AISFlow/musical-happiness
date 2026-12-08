@@ -88,6 +88,8 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "deleteSubscription",
     // The sweep may take a star off the card before it puts one on.
     "deleteFavorite",
+    // No cover blob was uploaded to the card, and the sweep sends JSON rather than multipart.
+    "getAppearanceCover",
     // The upload asked of is done with by then, or was never begun in parts.
     "completeUpload",
     "putUploadPart",
@@ -178,4 +180,5 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "exportTripGeoJson",
     "exportTripIcs",
     "getSharedTrip",
+    "getAppearance",
 ];

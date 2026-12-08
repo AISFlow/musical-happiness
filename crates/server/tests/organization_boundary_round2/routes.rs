@@ -55,12 +55,12 @@ fn the_workspace_route_inventory_covers_every_operation_in_the_contract() {
 /// 👍 as a path gives it: the emoji of a reaction, which is no identifier.
 pub(super) const THUMBS_UP: &str = "%F0%9F%91%8D";
 
-/// A suffix of `WORKSPACE_ROUTES` with every parameter filled in with an identifier of
-/// nothing, a part number with 1, and an emoji with 👍.
+/// Fills every path parameter of `suffix` with a nonexistent placeholder.
 pub(super) fn fill_with_nothing(suffix: &str) -> String {
     let mut filled = suffix
         .replace("{partNumber}", "1")
         .replace("{dayDate}", "2026-07-10")
+        .replace("{targetKind}", "block")
         .replace("{emoji}", THUMBS_UP);
     while let Some(start) = filled.find('{') {
         let end = filled[start..].find('}').expect("a parameter ends") + start;

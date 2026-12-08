@@ -79,4 +79,8 @@ pub(in crate::api::contract) const WORDS: &[(&str, Members)] = &[
     ("StarterTemplatePreset", Members::AsWritten),
     ("CreateStarterTemplateRequest", Members::AsWritten),
     ("StarterTemplateCreated", Members::All),
+    ("AppearanceTargetKind", Members::AsWritten),
+    ("CoverKind", Members::AsWritten),
+    ("CoverPreset", Members::AsWritten),
+    ("CoverMime", Members::AsWritten),
 ];

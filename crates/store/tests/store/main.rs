@@ -17,6 +17,7 @@ mod account_erasure_tokens;
 mod ai_attachments;
 mod alone;
 mod api_tokens;
+mod appearances;
 mod attachment_search;
 mod block_reads_and_patches;
 mod blocks;

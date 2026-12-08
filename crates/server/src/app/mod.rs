@@ -10,6 +10,7 @@ mod account_deletion;
 mod account_erasure;
 mod ai;
 mod api_tokens;
+mod appearances;
 mod assembly;
 mod audience;
 mod auth;
@@ -23,6 +24,7 @@ mod board_parts;
 mod board_snapshot;
 mod body_markdown;
 mod body_versions;
+pub(crate) mod bookmarks;
 mod calendar_feed;
 mod caller;
 mod card_filters;
@@ -345,6 +347,8 @@ struct Inner {
     geo: crate::geo::GeoProxy,
     /// The client of the reader: the pages and feeds the workspaces' members name.
     reader: reader::ReaderClient,
+    /// Guarded HTTP client and rate limits for SSRF-safe `/북마크` preview unfurls.
+    bookmarks: bookmarks::BookmarkClient,
     /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
     basemap: Option<BasemapStore>,
     /// Per-IP rate limits on failed WebDAV Basic-auth token guesses.
@@ -375,8 +379,7 @@ impl App {
         &self.inner.settings
     }
 
-    /// Current Unix timestamp in milliseconds used by course schedule and review "today"
-    /// lookups, backed by the store's monotonic clock unless overridden in tests.
+    /// Current Unix timestamp in milliseconds used by schedule/review "today" lookups.
     pub(crate) fn schedule_now_millis(&self) -> i64 {
         #[cfg(feature = "test-util")]
         if let Some(fixed) = *self
@@ -390,8 +393,7 @@ impl App {
         self.store.clock().now_millis()
     }
 
-    /// Overrides the clock used by course schedule "today" calculations in tests.
-    /// Pass `None` to restore the real system clock.
+    /// Overrides the clock used by schedule "today" calculations in tests (`None` restores).
     ///
     /// # Panics
     ///

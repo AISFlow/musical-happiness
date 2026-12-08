@@ -49,3 +49,6 @@ where
 {
     Option::<T>::deserialize(deserializer).map(Some)
 }
+
+/// A JSON object with free-form keys, as used for block fields and board properties.
+pub type JsonMap = serde_json::Map<String, serde_json::Value>;

@@ -4333,6 +4333,78 @@ ALTER TABLE wiki_revision_seal_signoffs FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON wiki_revision_seal_signoffs USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- ============================================================================
+-- Page & container appearances (icons, semantic gradient covers, refcounted blob covers)
+-- ============================================================================
+
+CREATE TABLE page_appearances (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    target_kind text NOT NULL,
+    target_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    icon text,
+    cover_kind text NOT NULL DEFAULT 'none',
+    cover_preset text,
+    cover_blob_id uuid,
+    cover_size bigint NOT NULL DEFAULT 0,
+    cover_mime text,
+    cover_position smallint NOT NULL DEFAULT 50,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT page_appearances_pkey PRIMARY KEY (org_id, target_kind, target_id),
+    CONSTRAINT page_appearances_target_kind_check CHECK (target_kind IN ('container', 'block')),
+    CONSTRAINT page_appearances_icon_check
+        CHECK (icon IS NULL OR (char_length(icon) BETWEEN 1 AND 32)),
+    CONSTRAINT page_appearances_cover_kind_check
+        CHECK (cover_kind IN ('none', 'gradient', 'blob')),
+    CONSTRAINT page_appearances_cover_preset_check CHECK (
+        cover_preset IS NULL
+        OR cover_preset IN (
+            'slate', 'sand', 'sunset', 'amber', 'sage',
+            'forest', 'ocean', 'indigo', 'plum', 'rose'
+        )
+    ),
+    CONSTRAINT page_appearances_cover_mime_check CHECK (
+        cover_mime IS NULL
+        OR cover_mime IN (
+            'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'
+        )
+    ),
+    CONSTRAINT page_appearances_cover_shape_check CHECK (
+        (cover_kind = 'none'
+            AND cover_preset IS NULL
+            AND cover_blob_id IS NULL
+            AND cover_size = 0
+            AND cover_mime IS NULL)
+        OR (cover_kind = 'gradient'
+            AND cover_preset IS NOT NULL
+            AND cover_blob_id IS NULL
+            AND cover_size = 0
+            AND cover_mime IS NULL)
+        OR (cover_kind = 'blob'
+            AND cover_preset IS NULL
+            AND cover_blob_id IS NOT NULL
+            AND cover_size BETWEEN 1 AND 5242880
+            AND cover_mime IS NOT NULL)
+    ),
+    CONSTRAINT page_appearances_cover_position_check
+        CHECK (cover_position BETWEEN 0 AND 100),
+    CONSTRAINT page_appearances_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT page_appearances_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT page_appearances_cover_blob_fkey
+        FOREIGN KEY (org_id, cover_blob_id) REFERENCES blobs (org_id, blob_id)
+);
+CREATE INDEX page_appearances_workspace_idx ON page_appearances (org_id, workspace_id);
+CREATE INDEX page_appearances_cover_blob_idx
+    ON page_appearances (org_id, cover_blob_id)
+    WHERE cover_blob_id IS NOT NULL;
+ALTER TABLE page_appearances ENABLE ROW LEVEL SECURITY;
+ALTER TABLE page_appearances FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON page_appearances USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another
 -- build's. The migrator made the record before this file, so a role the owner's default

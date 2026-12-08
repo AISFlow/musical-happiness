@@ -274,4 +274,10 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "exportTripGpx",
     "exportTripGeoJson",
     "exportTripIcs",
+    "getAppearance",
+    "putAppearance",
+    "deleteAppearance",
+    "getAppearanceCover",
+    "uploadAppearanceCover",
+    "unfurlBookmark",
 ];

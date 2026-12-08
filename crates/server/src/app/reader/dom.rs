@@ -36,7 +36,7 @@ const LEFT_OUT: [&str; 25] = [
 
 /// A page: its nodes, the document first (index 0).
 #[derive(Debug, Default)]
-pub(super) struct Page {
+pub(in crate::app) struct Page {
     nodes: Vec<Item>,
 }
 
@@ -83,7 +83,7 @@ impl Page {
     }
 
     /// The value of the attribute `name` of the element at `index`.
-    pub(super) fn attr(&self, index: usize, name: &str) -> Option<&str> {
+    pub(in crate::app) fn attr(&self, index: usize, name: &str) -> Option<&str> {
         match &self.nodes[index].kind {
             Kind::Element { attrs, .. } => attrs
                 .iter()
@@ -94,7 +94,7 @@ impl Page {
     }
 
     /// The elements named `tag`, in the order of the document.
-    pub(super) fn elements(&self, tag: &str) -> Vec<usize> {
+    pub(in crate::app) fn elements(&self, tag: &str) -> Vec<usize> {
         (0..self.nodes.len())
             .filter(|&index| self.tag(index) == tag)
             .collect()
@@ -117,7 +117,7 @@ impl Page {
     }
 
     /// Up to `limit` characters of the text under `index`, its spaces as they are.
-    pub(super) fn text_bounded(&self, index: usize, limit: usize) -> String {
+    pub(in crate::app) fn text_bounded(&self, index: usize, limit: usize) -> String {
         let mut text = String::new();
         let mut count = 0;
         let mut stack = vec![index];
@@ -168,7 +168,7 @@ impl Page {
 
 /// The page of `html`, as a browser would build it, without what [`LEFT_OUT`] names:
 /// of a page that passes a bound of [`Spent`] or [`READING_TIME`], what came before.
-pub(super) fn parse(html: &str) -> Page {
+pub(in crate::app) fn parse(html: &str) -> Page {
     parse_within(html, READING_TIME)
 }
 

@@ -138,6 +138,7 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "org_verified_domains",
     "organization_members",
     "organizations",
+    "page_appearances",
     "public_links",
     "reactions",
     "reader_feeds",

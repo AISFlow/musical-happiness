@@ -455,6 +455,8 @@ async fn reconcile_one_org(scope: &mut Scope<'_>, org_id: &str) -> Result<(i64, 
            COALESCE((SELECT SUM(fv.size) FROM file_versions AS fv WHERE fv.org_id = s.org_id), 0) + \
            COALESCE((SELECT SUM(dn.size) FROM dav_nodes AS dn \
              WHERE dn.org_id = s.org_id AND dn.kind = 'resource'), 0) + \
+           COALESCE((SELECT SUM(pa.cover_size) FROM page_appearances AS pa \
+             WHERE pa.org_id = s.org_id AND pa.cover_kind = 'blob'), 0) + \
            COALESCE((SELECT SUM(COALESCE((tf->>'size')::bigint, 0)) \
              FROM deleted_containers AS d, jsonb_array_elements(d.files) AS tf \
              WHERE d.org_id = s.org_id AND NOT EXISTS (SELECT 1 FROM file_versions AS fv \

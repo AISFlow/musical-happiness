@@ -401,10 +401,8 @@ impl Store {
         .await
     }
 
-    /// Deletes an entry of `diary_id`. A completely empty entry (no body, no mood, no
-    /// weather and no place) is removed for good without entering the trash; an entry
-    /// with any content or metadata moves to the diary's trash so it can be restored.
-    /// Returns whether an entry was deleted.
+    /// Deletes an entry of `diary_id` (empty entries bypass trash; non-empty entries move
+    /// to trash). Returns whether an entry was deleted.
     ///
     /// # Errors
     ///
@@ -436,6 +434,7 @@ impl Store {
                     .push_bind(" AND container_id = ", Id(diary_id));
                 scope.execute(sql).await?;
                 block_derived::forget_block(scope, entry_id, diary_id).await?;
+                crate::appearances::forget_block_in_tx(scope, entry_id).await?;
                 return Ok(true);
             }
             let deleted = trash::delete_block(scope, entry_id, user_id).await?;
