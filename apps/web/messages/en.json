@@ -4467,5 +4467,10 @@
   "reader_problem_busy": "Refreshed a moment ago. Please try again shortly.",
   "reader_problem_invalid": "Please check what you entered.",
   "reader_problem_forbidden": "Only its creator or an admin can do this.",
-  "reader_problem_gone": "Not found. It may have been removed."
+  "reader_problem_gone": "Not found. It may have been removed.",
+  "reader_problem_clipboard": "Could not copy to the clipboard.",
+  "reader_item_delete": "Delete article",
+  "reader_item_delete_title": "Delete this article?",
+  "reader_item_delete_description": "\"{title}\" and its highlights will be removed from this workspace.",
+  "reader_notice_deleted": "Article deleted."
 }

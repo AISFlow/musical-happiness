@@ -273,6 +273,13 @@ test('the reader on a phone: the list, then the article, a sheet, and room for a
   }
   await page.getByTestId('reader-feeds-open').tap();
   await expect(page.locator('[data-presentation="sheet"]')).toBeVisible();
+  // Failed subscription inside the 390px BottomSheet must show an alert inside the sheet.
+  await page.getByTestId('reader-subscribe').tap();
+  await page.getByTestId('reader-subscribe-url').fill(`${SITE}/missing`);
+  await page.getByTestId('reader-subscribe-submit').tap();
+  await expect(
+    page.locator('[data-presentation="sheet"]').getByTestId('reader-feeds-problem'),
+  ).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-presentation="sheet"]')).toBeHidden();
 

@@ -23,6 +23,7 @@
 
   let adding = $state(false);
   let address = $state('');
+  let problem = $state('');
 
   function statusOf(feed: ReaderFeed): string {
     if (feed.lastError) return m.reader_feed_failed();
@@ -33,11 +34,29 @@
   async function subscribe(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (!address.trim() || store.busy) return;
+    problem = '';
     if (await store.subscribe(address)) {
       address = '';
       adding = false;
       onChose?.();
+    } else {
+      problem = store.notice;
     }
+  }
+
+  async function refreshOne(feed: ReaderFeed): Promise<void> {
+    problem = '';
+    if (!(await store.refreshFeed(feed))) problem = store.notice;
+  }
+
+  async function unsubscribeOne(feed: ReaderFeed): Promise<void> {
+    problem = '';
+    if (!(await store.unsubscribe(feed))) problem = store.notice;
+  }
+
+  async function refreshAllFeeds(): Promise<void> {
+    problem = '';
+    if (!(await store.refreshAll())) problem = store.notice;
   }
 </script>
 
@@ -73,14 +92,14 @@
           <IconButton
             label={m.reader_feed_refresh({ title: feed.title })}
             disabled={store.busy}
-            onclick={() => void store.refreshFeed(feed)}
+            onclick={() => void refreshOne(feed)}
           >
             <RefreshCwIcon />
           </IconButton>
           <IconButton
             label={m.reader_feed_unsubscribe({ title: feed.title })}
             disabled={store.busy}
-            onclick={() => void store.unsubscribe(feed)}
+            onclick={() => void unsubscribeOne(feed)}
           >
             <XIcon />
           </IconButton>
@@ -128,12 +147,15 @@
         class="roomy:min-h-touch"
         disabled={store.busy}
         data-testid="reader-refresh-all"
-        onclick={() => void store.refreshAll()}
+        onclick={() => void refreshAllFeeds()}
       >
         {m.reader_feed_refresh_all()}
       </Button>
     {/if}
   </div>
+  {#if problem}
+    <p class="problem" role="alert" data-testid="reader-feeds-problem">{problem}</p>
+  {/if}
 </div>
 
 <style>
@@ -216,6 +238,12 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem;
+  }
+
+  .problem {
+    padding: 0.25rem 0.625rem;
+    color: var(--destructive);
+    font-size: 0.8125rem;
   }
 
   @media (pointer: coarse) {

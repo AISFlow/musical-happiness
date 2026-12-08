@@ -10,12 +10,15 @@
   An address that ends in `#hl-{id}` (the way back from a card) scrolls to it.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import ArchiveIcon from '@lucide/svelte/icons/archive';
   import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
   import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
   import MailIcon from '@lucide/svelte/icons/mail';
   import StarIcon from '@lucide/svelte/icons/star';
+  import Trash2Icon from '@lucide/svelte/icons/trash-2';
 
+  import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
@@ -36,16 +39,24 @@
   let { store, detail, onBack }: Props = $props();
 
   const item = $derived(detail.item);
+  const marksKey = $derived(
+    detail.highlights.map((h) => `${h.id}:${h.color}:${h.startOffset}:${h.endOffset}`).join('|'),
+  );
+  const renderKey = $derived(`${detail.item.id}\0${detail.contentMarkdown}\0${marksKey}`);
   let typography = $state(readTypography());
   let body = $state<HTMLElement | null>(null);
   let wrap = $state<HTMLElement | null>(null);
 
   /** The passage chosen, kept while its popover is open even as the selection goes. */
   let passage = $state.raw<{ start: number; end: number; text: string } | undefined>();
+  let popoverOpen = $state(false);
+  let confirmingDelete = $state(false);
   let at = $state.raw<{ top: number; left: number }>({ top: 0, left: 0 });
 
-  /** The item whose `#hl-` address was followed: once an item. */
-  let followedFor: string | undefined;
+  /** Last rendered content+marks key so metadata-only updates never wipe DOM or selections. */
+  let drawnKey: string | undefined;
+  /** The last `#hl-` fragment scrolled to, allowing same-item jumps to other highlights. */
+  let followedHash: string | undefined;
 
   const published = $derived(
     item.publishedAt === null
@@ -63,20 +74,37 @@
       .join(' · '),
   );
 
-  function draw(node: HTMLElement): void {
-    drawMarkdown(detail.contentMarkdown, node);
-    markHighlights(node, detail.highlights);
+  function followHash(): void {
     const hash = location.hash.slice(1);
-    if (followedFor !== detail.item.id && hash.startsWith('hl-')) {
-      followedFor = detail.item.id;
-      document.getElementById(hash)?.scrollIntoView({ block: 'center' });
-    }
+    if (!hash.startsWith('hl-') || followedHash === hash) return;
+    const mark = document.getElementById(hash);
+    if (!mark) return;
+    followedHash = hash;
+    mark.scrollIntoView({ block: 'center' });
+  }
+
+  function draw(node: HTMLElement): void {
+    const key = renderKey;
+    if (drawnKey === key) return;
+    drawnKey = key;
+    drawMarkdown(
+      untrack(() => detail.contentMarkdown),
+      node,
+    );
+    markHighlights(
+      node,
+      untrack(() => detail.highlights),
+    );
+    followHash();
   }
 
   function chose(): void {
     if (!body || !wrap) return;
     const chosen = selectionIn(body, document.getSelection());
-    if (!chosen) return;
+    if (!chosen) {
+      if (!popoverOpen) passage = undefined;
+      return;
+    }
     const range = document.getSelection()?.getRangeAt(0);
     const rect = range?.getBoundingClientRect();
     const box = wrap.getBoundingClientRect();
@@ -89,15 +117,19 @@
     }
   }
 
-  /** Keeps the passage chosen as a highlight; true once it is kept. */
-  async function keep(note: string, color: HighlightColor): Promise<boolean> {
+  /** Keeps the passage chosen as a highlight; undefined on success or problem text on failure. */
+  async function keep(note: string, color: HighlightColor): Promise<string | undefined> {
     const chosen = passage;
-    if (!chosen) return false;
+    if (!chosen) return m.reader_problem_invalid();
     const made = await store.highlight(chosen, note, color);
-    if (!made) return false;
+    if (!made) return store.notice || m.reader_problem_offline();
     passage = undefined;
     document.getSelection()?.removeAllRanges();
-    return true;
+    return undefined;
+  }
+
+  async function removeItem(): Promise<void> {
+    if (await store.remove(item)) onBack();
   }
 
   /** A press in the text begins another choice: the passage kept is let go. */
@@ -117,6 +149,7 @@
   }
 </script>
 
+<svelte:window onhashchange={followHash} />
 <svelte:document onselectionchange={chose} />
 
 <article
@@ -176,6 +209,16 @@
         >
           <span class="glyph" aria-hidden="true">A+</span>
         </IconButton>
+        <IconButton
+          label={m.reader_item_delete()}
+          disabled={store.busy}
+          data-testid="reader-delete"
+          onclick={() => {
+            confirmingDelete = true;
+          }}
+        >
+          <Trash2Icon />
+        </IconButton>
       </div>
     </div>
     <h2 class="title" data-testid="reader-article-title">{item.title}</h2>
@@ -208,13 +251,28 @@
       ></div>
       {#if passage}
         <div class="mark-at" style:top="{at.top}px" style:left="{at.left}px">
-          <ReaderHighlightPopover onSave={keep} onDismiss={() => (passage = undefined)} />
+          <ReaderHighlightPopover
+            bind:open={popoverOpen}
+            onSave={keep}
+            onDismiss={() => (passage = undefined)}
+          />
         </div>
       {/if}
     </div>
     <ReaderHighlights {store} {detail} />
   </div>
 </article>
+
+<ConfirmDialog
+  bind:open={confirmingDelete}
+  title={m.reader_item_delete_title()}
+  description={m.reader_item_delete_description({ title: item.title })}
+  confirmLabel={m.reader_item_delete()}
+  destructive
+  onConfirm={() => {
+    void removeItem();
+  }}
+/>
 
 <style>
   .head-row {

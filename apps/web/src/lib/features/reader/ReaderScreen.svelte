@@ -54,6 +54,14 @@
     const id = itemId;
     untrack(() => void current.show(id));
   });
+
+  /** Moves the status notice to document.body so it sits above BottomSheet and outside inert. */
+  function topLayer(node: HTMLElement): () => void {
+    document.body.append(node);
+    return () => {
+      node.remove();
+    };
+  }
 </script>
 
 <div class="reader-screen" bind:clientWidth={width} data-testid="reader-screen">
@@ -84,7 +92,7 @@
       {/if}
     </section>
   </div>
-  <p class="notice" role="status" data-testid="reader-notice">{store.notice}</p>
+  <p class="notice" role="status" data-testid="reader-notice" {@attach topLayer}>{store.notice}</p>
 </div>
 
 <style>
@@ -107,9 +115,10 @@
   }
 
   .notice {
-    position: absolute;
+    position: fixed;
     inset-inline: 0;
     bottom: calc(var(--safe-bottom, 0px) + 0.75rem);
+    z-index: 60;
     width: fit-content;
     max-width: calc(100% - 2rem);
     margin-inline: auto;

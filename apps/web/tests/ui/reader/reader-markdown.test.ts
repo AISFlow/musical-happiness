@@ -135,6 +135,9 @@ describe('a quote in Markdown', () => {
     expect(quoteMarkdown('One line.\nAnother.', 'A [title]', 'https://e.com/a (b)')).toBe(
       '> One line.\n> Another. — [A \\[title\\]](https://e.com/a%20%28b%29)',
     );
+    expect(quoteMarkdown('Quoted.', 'Path\\', 'https://e.com/x')).toBe(
+      '> Quoted. — [Path\\\\](https://e.com/x)',
+    );
   });
 });
 

@@ -24,11 +24,19 @@
 
   let { store, openId, hrefOf, onOpen }: Props = $props();
 
-  let words = $state('');
+  // Writable derived resets automatically whenever a view or feed switch replaces store.filter.
+  const activeFilter = $derived(store.filter);
+  let words = $derived(activeFilter.q ?? '');
 
   function search(event: SubmitEvent): void {
     event.preventDefault();
     void store.list({ ...store.filter, q: words.trim() || undefined });
+  }
+
+  function onSearchInput(): void {
+    if (words === '' && store.filter.q) {
+      void store.list({ ...store.filter, q: undefined });
+    }
   }
 
   function open(event: MouseEvent, item: ReaderItem): void {
@@ -58,6 +66,7 @@
     <Input
       type="search"
       bind:value={words}
+      oninput={onSearchInput}
       aria-label={m.reader_search_label()}
       placeholder={m.reader_search_label()}
       maxlength={200}

@@ -15,19 +15,20 @@
   import { Textarea } from '$lib/ui/textarea/index.js';
 
   interface Props {
-    /** Keeps the highlight; true once it is kept, and the surface closes. */
-    onSave: (note: string, color: HighlightColor) => Promise<boolean>;
+    open?: boolean;
+    /** Keeps the highlight; returns undefined on success or an error notice string on failure. */
+    onSave: (note: string, color: HighlightColor) => Promise<string | undefined>;
     /** The surface closed without keeping anything. */
     onDismiss: () => void;
   }
 
-  let { onSave, onDismiss }: Props = $props();
+  let { open = $bindable(false), onSave, onDismiss }: Props = $props();
 
   const presentation = new PickerPresentation();
-  let open = $state(false);
   let note = $state('');
   let color = $state<HighlightColor>('yellow');
   let saving = $state(false);
+  let problem = $state('');
 
   const names: Record<HighlightColor, () => string> = {
     yellow: m.reader_color_yellow,
@@ -40,8 +41,11 @@
     event.preventDefault();
     if (saving) return;
     saving = true;
+    problem = '';
     try {
-      if (await onSave(note.trim(), color)) open = false;
+      const error = await onSave(note.trim(), color);
+      if (error === undefined) open = false;
+      else problem = error;
     } finally {
       saving = false;
     }
@@ -53,6 +57,7 @@
     () => open,
     (next: boolean) => {
       open = next;
+      if (next) problem = '';
       if (!next && !saving) onDismiss();
     }
   }
@@ -92,6 +97,9 @@
       data-picker-focus
       data-testid="reader-highlight-note"
     />
+    {#if problem}
+      <p class="problem" role="alert" data-testid="reader-highlight-problem">{problem}</p>
+    {/if}
     <div class="actions">
       <Button
         type="submit"
@@ -188,6 +196,11 @@
   .actions {
     display: flex;
     justify-content: flex-end;
+  }
+
+  .problem {
+    color: var(--destructive);
+    font-size: 0.8125rem;
   }
 
   @media (pointer: coarse) {

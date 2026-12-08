@@ -255,7 +255,7 @@ export function quoteMarkdown(quote: string, title: string, url: string): string
     .trim()
     .split(/\r?\n/)
     .map((line) => `> ${line}`);
-  const label = title.replaceAll('[', '\\[').replaceAll(']', '\\]');
+  const label = title.replaceAll('\\', '\\\\').replaceAll('[', '\\[').replaceAll(']', '\\]');
   const href = url.replaceAll('(', '%28').replaceAll(')', '%29').replaceAll(' ', '%20');
   const last = lines.pop() ?? '>';
   return [...lines, `${last} — [${label}](${href})`].join('\n');

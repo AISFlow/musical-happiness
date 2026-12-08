@@ -28,7 +28,7 @@
       await navigator.clipboard.writeText(text);
       store.say(m.reader_notice_quote_copied());
     } catch {
-      store.say(text);
+      store.say(m.reader_problem_clipboard());
     }
   }
 

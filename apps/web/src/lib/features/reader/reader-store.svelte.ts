@@ -43,22 +43,29 @@ export function readerProblem(error: unknown): string {
   return m.reader_problem_offline();
 }
 
+function matchesView(item: ReaderItem, view: ReaderView): boolean {
+  if (view === 'inbox') return !item.isArchived;
+  if (view === 'starred') return item.isStarred;
+  if (view === 'archive') return item.isArchived;
+  return true;
+}
+
 export class ReaderStore {
   readonly workspaceId: string;
   readonly #api: () => Promise<ReaderApi>;
 
-  feeds = $state<ReaderFeed[]>([]);
-  counts = $state<ReaderCounts>(NO_COUNTS);
-  filter = $state<ReaderFilter>({ view: 'inbox' });
-  items = $state<ReaderItem[]>([]);
+  feeds = $state.raw<ReaderFeed[]>([]);
+  counts = $state.raw<ReaderCounts>(NO_COUNTS);
+  filter = $state.raw<ReaderFilter>({ view: 'inbox' });
+  items = $state.raw<ReaderItem[]>([]);
   nextCursor = $state<string | null>(null);
   listing = $state(false);
-  open = $state<ReaderItemDetail | undefined>(undefined);
+  open = $state.raw<ReaderItemDetail | undefined>(undefined);
   opening = $state(false);
   /** What the last action said, for the live region; empty when nothing, and again after a while. */
   notice = $state('');
-  busy = $state(false);
 
+  #doingCount = $state(0);
   #listAsked = 0;
   #itemAsked = 0;
   #feedsAsked = 0;
@@ -66,6 +73,7 @@ export class ReaderStore {
   readonly #changeAsked: Partial<Record<string, number>> = {};
   #changes = 0;
   #left = false;
+  #feeding: AbortController | undefined;
   #listing: AbortController | undefined;
   #opening: AbortController | undefined;
   #quiet: ReturnType<typeof setTimeout> | undefined;
@@ -75,10 +83,20 @@ export class ReaderStore {
     this.#api = api;
   }
 
+  /** Whether any mutation is currently in flight (ref-counted across overlapping actions). */
+  get busy(): boolean {
+    return this.#doingCount > 0;
+  }
+
+  /** Whether the reader was disposed (method avoids TS false narrowing across awaits). */
+  #isLeft(): boolean {
+    return this.#left;
+  }
+
   /** Says `text` in the live region, for five seconds. */
   say(text: string): void {
     clearTimeout(this.#quiet);
-    if (this.#left) return;
+    if (this.#isLeft()) return;
     this.notice = text;
     this.#quiet = text
       ? setTimeout(() => {
@@ -91,6 +109,7 @@ export class ReaderStore {
   dispose(): void {
     this.#left = true;
     clearTimeout(this.#quiet);
+    this.#feeding?.abort();
     this.#listing?.abort();
     this.#opening?.abort();
     this.#listAsked += 1;
@@ -100,19 +119,28 @@ export class ReaderStore {
 
   /** Asks the feeds and the counts again; an answer to an earlier asking is dropped. */
   async loadFeeds(): Promise<void> {
+    if (this.#isLeft()) return;
     const asked = ++this.#feedsAsked;
+    this.#feeding?.abort();
+    const feeding = new AbortController();
+    this.#feeding = feeding;
     try {
-      const list = await (await this.#api()).feeds(this.workspaceId);
-      if (asked !== this.#feedsAsked) return;
+      const api = await this.#api();
+      if (this.#isLeft() || asked !== this.#feedsAsked) return;
+      const list = await api.feeds(this.workspaceId, feeding.signal);
+      if (this.#isLeft() || asked !== this.#feedsAsked) return;
       this.feeds = list.feeds;
       this.counts = list.counts;
     } catch (error) {
-      if (asked === this.#feedsAsked) this.say(readerProblem(error));
+      if (!this.#isLeft() && asked === this.#feedsAsked && !feeding.signal.aborted) {
+        this.say(readerProblem(error));
+      }
     }
   }
 
   /** Lists the items of `filter` from the first page, or the next page of the list shown. */
   async list(filter: ReaderFilter = this.filter, more = false): Promise<void> {
+    if (this.#isLeft()) return;
     const asked = ++this.#listAsked;
     this.#listing?.abort();
     const listing = new AbortController();
@@ -121,14 +149,17 @@ export class ReaderStore {
     this.listing = true;
     try {
       const api = await this.#api();
+      if (this.#isLeft() || asked !== this.#listAsked) return;
       const cursor = more ? (this.nextCursor ?? undefined) : undefined;
       const query = { ...filter, cursor, limit: 30 };
       const page = await api.items(this.workspaceId, query, listing.signal);
-      if (asked !== this.#listAsked) return;
+      if (this.#isLeft() || asked !== this.#listAsked) return;
       this.items = more ? [...this.items, ...page.items] : page.items;
       this.nextCursor = page.nextCursor;
     } catch (error) {
-      if (asked === this.#listAsked && !listing.signal.aborted) this.say(readerProblem(error));
+      if (!this.#isLeft() && asked === this.#listAsked && !listing.signal.aborted) {
+        this.say(readerProblem(error));
+      }
     } finally {
       if (asked === this.#listAsked) this.listing = false;
     }
@@ -136,10 +167,12 @@ export class ReaderStore {
 
   /** Opens an item, and marks it read. Undefined closes it. */
   async show(itemId: string | undefined): Promise<void> {
+    if (this.#isLeft()) return;
     const asked = ++this.#itemAsked;
     this.#opening?.abort();
     if (!itemId) {
       this.open = undefined;
+      this.opening = false;
       return;
     }
     if (this.open?.item.id === itemId) {
@@ -151,12 +184,13 @@ export class ReaderStore {
     this.opening = true;
     try {
       const api = await this.#api();
+      if (this.#isLeft() || asked !== this.#itemAsked) return;
       const detail = await api.item(this.workspaceId, itemId, opening.signal);
-      if (asked !== this.#itemAsked) return;
+      if (this.#isLeft() || asked !== this.#itemAsked) return;
       this.open = detail;
       if (!detail.item.isRead) void this.change(detail.item, { isRead: true });
     } catch (error) {
-      if (asked === this.#itemAsked && !opening.signal.aborted) {
+      if (!this.#isLeft() && asked === this.#itemAsked && !opening.signal.aborted) {
         this.open = undefined;
         this.say(readerProblem(error));
       }
@@ -166,53 +200,57 @@ export class ReaderStore {
   }
 
   #replace(item: ReaderItem): void {
-    this.items = this.items.map((one) => (one.id === item.id ? item : one));
+    this.items = matchesView(item, this.filter.view)
+      ? this.items.map((one) => (one.id === item.id ? item : one))
+      : this.items.filter((one) => one.id !== item.id);
     if (this.open?.item.id === item.id) this.open = { ...this.open, item };
   }
 
   /** Changes an item; of two changes of one item, the answer to the later one stays. */
   async change(item: ReaderItem, change: ReaderItemChange): Promise<void> {
+    if (this.#isLeft()) return;
     const asked = ++this.#changes;
     this.#changeAsked[item.id] = asked;
     try {
       const changed = await (await this.#api()).patchItem(this.workspaceId, item.id, change);
-      if (this.#changeAsked[item.id] !== asked) return;
+      if (this.#isLeft() || this.#changeAsked[item.id] !== asked) return;
       this.#replace(changed);
       void this.loadFeeds();
     } catch (error) {
-      this.say(readerProblem(error));
+      if (!this.#isLeft()) this.say(readerProblem(error));
     }
   }
 
   async remove(item: ReaderItem): Promise<boolean> {
-    try {
-      await (await this.#api()).deleteItem(this.workspaceId, item.id);
-      this.items = this.items.filter((one) => one.id !== item.id);
-      if (this.open?.item.id === item.id) this.open = undefined;
-      void this.loadFeeds();
-      return true;
-    } catch (error) {
-      this.say(readerProblem(error));
-      return false;
-    }
+    const done = await this.#doing(
+      (api) => api.deleteItem(this.workspaceId, item.id).then(() => true),
+      () => m.reader_notice_deleted(),
+    );
+    if (!done || this.#isLeft()) return false;
+    this.items = this.items.filter((one) => one.id !== item.id);
+    if (this.open?.item.id === item.id) this.open = undefined;
+    void this.loadFeeds();
+    return true;
   }
 
-  /** Runs `action` as the one thing being done, saying `done` or the problem. */
+  /** Runs `action` while tracking busy state, saying `done` or the problem. */
   async #doing<T>(
     action: (api: ReaderApi) => Promise<T>,
     done: (value: T) => string,
   ): Promise<T | undefined> {
-    this.busy = true;
+    if (this.#isLeft()) return undefined;
+    this.#doingCount += 1;
     this.say('');
     try {
       const value = await action(await this.#api());
+      if (this.#isLeft()) return undefined;
       this.say(done(value));
       return value;
     } catch (error) {
-      this.say(readerProblem(error));
+      if (!this.#isLeft()) this.say(readerProblem(error));
       return undefined;
     } finally {
-      this.busy = false;
+      this.#doingCount = Math.max(0, this.#doingCount - 1);
     }
   }
 
@@ -221,10 +259,9 @@ export class ReaderStore {
       (api) => api.clip(this.workspaceId, url.trim()),
       (detail) => m.reader_notice_clipped({ title: detail.item.title }),
     );
-    if (kept) {
-      void this.loadFeeds();
-      await this.list({ view: 'inbox' });
-    }
+    if (!kept || this.#isLeft()) return undefined;
+    void this.loadFeeds();
+    await this.list({ view: 'inbox' });
     return kept;
   }
 
@@ -233,14 +270,14 @@ export class ReaderStore {
       (api) => api.subscribe(this.workspaceId, url.trim(), folder.trim()),
       (made) => m.reader_notice_subscribed({ title: made.title }),
     );
-    if (feed) {
-      await this.loadFeeds();
-      await this.list({ view: 'inbox', feedId: feed.id });
-    }
+    if (!feed || this.#isLeft()) return undefined;
+    await this.loadFeeds();
+    if (this.#isLeft()) return undefined;
+    await this.list({ view: 'inbox', feedId: feed.id });
     return feed;
   }
 
-  async refreshAll(): Promise<void> {
+  async refreshAll(): Promise<boolean> {
     const all = await this.#doing(
       (api) => api.refreshAll(this.workspaceId),
       (done) =>
@@ -248,13 +285,14 @@ export class ReaderStore {
           added: done.refreshed.reduce((sum, one) => sum + one.added, 0),
         }),
     );
-    if (all) {
-      await this.loadFeeds();
-      await this.list(this.filter);
-    }
+    if (!all || this.#isLeft()) return false;
+    await this.loadFeeds();
+    if (this.#isLeft()) return false;
+    await this.list(this.filter);
+    return true;
   }
 
-  async refreshFeed(feed: ReaderFeed): Promise<void> {
+  async refreshFeed(feed: ReaderFeed): Promise<boolean> {
     const done = await this.#doing(
       (api) => api.refreshFeed(this.workspaceId, feed.id, true),
       (refresh) =>
@@ -262,21 +300,23 @@ export class ReaderStore {
           ? m.reader_problem_unreadable()
           : m.reader_notice_refreshed({ added: refresh.added }),
     );
-    if (done) {
-      await this.loadFeeds();
-      await this.list(this.filter);
-    }
+    if (!done || this.#isLeft()) return false;
+    await this.loadFeeds();
+    if (this.#isLeft()) return false;
+    await this.list(this.filter);
+    return done.outcome !== 'failed';
   }
 
-  async unsubscribe(feed: ReaderFeed): Promise<void> {
+  async unsubscribe(feed: ReaderFeed): Promise<boolean> {
     const done = await this.#doing(
       (api) => api.deleteFeed(this.workspaceId, feed.id).then(() => true),
       () => m.reader_notice_unsubscribed({ title: feed.title }),
     );
-    if (done) {
-      if (this.filter.feedId === feed.id) await this.list({ view: 'inbox' });
-      await this.loadFeeds();
-    }
+    if (!done || this.#isLeft()) return false;
+    if (this.filter.feedId === feed.id) await this.list({ view: 'inbox' });
+    if (this.#isLeft()) return false;
+    await this.loadFeeds();
+    return true;
   }
 
   #withHighlights(itemId: string, update: (all: ReaderHighlight[]) => ReaderHighlight[]): void {
@@ -290,7 +330,7 @@ export class ReaderStore {
     color: HighlightColor,
   ): Promise<ReaderHighlight | undefined> {
     const itemId = this.open?.item.id;
-    if (!itemId) return undefined;
+    if (!itemId || this.#isLeft()) return undefined;
     const made = await this.#doing(
       (api) =>
         api.highlight(this.workspaceId, itemId, {
@@ -302,7 +342,8 @@ export class ReaderStore {
         }),
       () => m.reader_notice_highlighted(),
     );
-    if (made) this.#withHighlights(itemId, (all) => [...all, made]);
+    if (!made || this.#isLeft()) return undefined;
+    this.#withHighlights(itemId, (all) => [...all, made]);
     return made;
   }
 
@@ -312,8 +353,8 @@ export class ReaderStore {
       (api) => api.deleteHighlight(this.workspaceId, place).then(() => true),
       () => m.reader_notice_unhighlighted(),
     );
-    if (done)
-      this.#withHighlights(highlight.itemId, (all) => all.filter((one) => one.id !== highlight.id));
+    if (!done || this.#isLeft()) return;
+    this.#withHighlights(highlight.itemId, (all) => all.filter((one) => one.id !== highlight.id));
   }
 
   async makeCard(highlight: ReaderHighlight, kind: FsrsCardKind = 'qa'): Promise<void> {
@@ -322,10 +363,9 @@ export class ReaderStore {
       (api) => api.makeCard(this.workspaceId, place, kind),
       (card) => (card.created ? m.reader_notice_card_made() : m.reader_notice_card_kept()),
     );
-    if (made) {
-      this.#withHighlights(highlight.itemId, (all) =>
-        all.map((one) => (one.id === made.highlight.id ? made.highlight : one)),
-      );
-    }
+    if (!made || this.#isLeft()) return;
+    this.#withHighlights(highlight.itemId, (all) =>
+      all.map((one) => (one.id === made.highlight.id ? made.highlight : one)),
+    );
   }
 }
