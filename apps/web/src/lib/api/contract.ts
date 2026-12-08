@@ -7773,6 +7773,13 @@ export interface paths {
          *     whether there was more to show than that, of what the user reads: a graph of one
          *     container (`containerId`) or of fewer kinds (`kinds`) shows more of it.
          *
+         *     A local graph (`focusId`) is the card, page or unit it is around and what is one link
+         *     away from it, or two (`depth`): what a body names or is named by, and what a card
+         *     relation names, of the same nodes and edges and under the same rules; a board a body
+         *     shows a view of is a node the graph goes no further from. At most 120 nodes (and no
+         *     more than `limit`), the most linked first at each step; `truncated` says whether a
+         *     step had more.
+         *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
         get: operations["getWorkspaceGraph"];
@@ -11409,7 +11416,7 @@ export interface components {
             /** @description The created, moved, or duplicated view block. */
             view: components["schemas"]["Block"];
         };
-        /** @description A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 7, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes. */
+        /** @description A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 8, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes. */
         Body: {
             [key: string]: unknown;
         };
@@ -12303,7 +12310,7 @@ export interface components {
          * @description Why the Markdown of a body does not hold one of its blocks as it is.
          * @enum {string}
          */
-        ComplexBlockReason: "merged_cell" | "cell_with_blocks" | "uneven_table" | "unwritten_formula" | "heading_with_break" | "markup_in_summary" | "board_view";
+        ComplexBlockReason: "merged_cell" | "cell_with_blocks" | "uneven_table" | "unwritten_formula" | "heading_with_break" | "markup_in_summary" | "board_view" | "transclusion_heading";
         ConfirmEmailChange: {
             /** @description The secret from the confirmation link's fragment. */
             token: string;
@@ -33426,6 +33433,10 @@ export interface operations {
                 kinds?: string;
                 /** @description Centers the graph on this board, wiki or course: what is on it, and what links with that. 404 unless it is one of the workspace the user reads, of the kinds asked for: a diary, a container in the trash or of another workspace, one the user does not read and an identifier of nothing are answered alike. */
                 containerId?: string;
+                /** @description Makes the graph local: this card, page or unit, and what is one or two links away from it (`depth`), at most 120 nodes. 404 unless it is one on a board, wiki or course of the workspace the user reads, of the kinds asked for: one in a diary, in the trash, of another workspace, one the user does not read and an identifier of nothing are answered alike. Not with `containerId` (400). */
+                focusId?: string;
+                /** @description How many links away from `focusId` a local graph reaches: 1 or 2; left out, 1. Any other value, or a depth without `focusId`, is refused (400). */
+                depth?: number;
                 /** @description The most nodes the graph has, from 1 to 500; left out, 250. Any other value is refused (400). */
                 limit?: number;
             };

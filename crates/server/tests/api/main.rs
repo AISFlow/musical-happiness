@@ -140,6 +140,7 @@ mod invitations;
 mod library_sync;
 mod library_sync_access;
 mod limits;
+mod local_graph;
 mod login_limits;
 mod loose_objects;
 mod mail_cloudflare;

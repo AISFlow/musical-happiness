@@ -21,8 +21,8 @@ export function boardViewCount(doc: ProseMirrorNode): number {
   return count;
 }
 
-/** The nodes a board view stands in. */
-const HOLDERS = new Set(['doc', 'detailsContent']);
+/** The nodes a board view, and a transclusion, stands in. */
+export const HOLDERS = new Set(['doc', 'detailsContent']);
 
 /**
  * Where a board view of the selection goes: over an empty line of the

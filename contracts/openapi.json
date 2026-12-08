@@ -2493,7 +2493,7 @@
       },
       "Body": {
         "additionalProperties": true,
-        "description": "A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 7, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes.",
+        "description": "A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 8, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes.",
         "type": "object"
       },
       "BodyVersion": {
@@ -4046,7 +4046,8 @@
           "unwritten_formula",
           "heading_with_break",
           "markup_in_summary",
-          "board_view"
+          "board_view",
+          "transclusion_heading"
         ],
         "type": "string"
       },
@@ -42455,7 +42456,7 @@
     },
     "/api/v1/w/{workspaceId}/graph": {
       "get": {
-        "description": "The boards, wikis and courses of this workspace the user reads (as `getCard`,\n`getPage` and `getUnit` ask), the cards, pages and units on them, and the edges\nbetween those: what the body of one, or of a comment on it, names (`body_link`, to a\ncard, a page or a unit by a reference, or to a board by a board view of one of its\nviews), and what a card relation of a card names (`card_relation`, with its\n`relationKind`). A diary and its entries are never in it, nor a template, a card that\nis a template of its board's cards, or anything in the trash; an edge is told only\nbetween two nodes of the answer. The workspace of the user's own space has no graph\n(404, as a workspace the user is no member of).\n\nAt most `limit` nodes: the cards, pages and units the most linked first, then those\nchanged last, each with its container, then the other containers. `truncated` says\nwhether there was more to show than that, of what the user reads: a graph of one\ncontainer (`containerId`) or of fewer kinds (`kinds`) shows more of it.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "The boards, wikis and courses of this workspace the user reads (as `getCard`,\n`getPage` and `getUnit` ask), the cards, pages and units on them, and the edges\nbetween those: what the body of one, or of a comment on it, names (`body_link`, to a\ncard, a page or a unit by a reference, or to a board by a board view of one of its\nviews), and what a card relation of a card names (`card_relation`, with its\n`relationKind`). A diary and its entries are never in it, nor a template, a card that\nis a template of its board's cards, or anything in the trash; an edge is told only\nbetween two nodes of the answer. The workspace of the user's own space has no graph\n(404, as a workspace the user is no member of).\n\nAt most `limit` nodes: the cards, pages and units the most linked first, then those\nchanged last, each with its container, then the other containers. `truncated` says\nwhether there was more to show than that, of what the user reads: a graph of one\ncontainer (`containerId`) or of fewer kinds (`kinds`) shows more of it.\n\nA local graph (`focusId`) is the card, page or unit it is around and what is one link\naway from it, or two (`depth`): what a body names or is named by, and what a card\nrelation names, of the same nodes and edges and under the same rules; a board a body\nshows a view of is a node the graph goes no further from. At most 120 nodes (and no\nmore than `limit`), the most linked first at each step; `truncated` says whether a\nstep had more.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getWorkspaceGraph",
         "parameters": [
           {
@@ -42483,6 +42484,25 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Makes the graph local: this card, page or unit, and what is one or two links away from it (`depth`), at most 120 nodes. 404 unless it is one on a board, wiki or course of the workspace the user reads, of the kinds asked for: one in a diary, in the trash, of another workspace, one the user does not read and an identifier of nothing are answered alike. Not with `containerId` (400).",
+            "in": "query",
+            "name": "focusId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many links away from `focusId` a local graph reaches: 1 or 2; left out, 1. Any other value, or a depth without `focusId`, is refused (400).",
+            "in": "query",
+            "name": "depth",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
             }
           },
           {
