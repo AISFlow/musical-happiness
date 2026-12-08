@@ -1,11 +1,11 @@
 //! Integration tests for WebDAV storage (`dav_tokens`, `dav_nodes`, `dav_props`, `dav_locks`)
 //! and the shared bibliographic `library_items` base table.
 
+use fvoci_model::dav::library_item::{
+    LibraryAuthor, LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
+};
 use fvoci_model::dav::{
     DAV_MAX_PROPS_BYTES_PER_NODE, DavNodeKind, DavTokenScope, DavTokenScopes, DavWriteGuard,
-};
-use fvoci_model::library_item::{
-    LibraryAuthor, LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
 };
 use fvoci_model::{BlobKey, Sha256Digest, Workspace, new_id};
 use fvoci_store::dav::props::DavLivePropPatch;

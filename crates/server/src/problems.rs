@@ -22,8 +22,8 @@ mod ai;
 mod archive;
 mod geo;
 mod plans;
+mod seals;
 mod sign_in;
-use archive::describe_archive;
 
 /// What a kind of problem is the kind of: every error either has a reason, and is the
 /// problem of that reason whatever its status, or has none and is the problem of its
@@ -257,14 +257,14 @@ fn describe_reason(reason: Reason) -> &'static str {
 }
 
 /// The description of a reason of uploads and archives, of a spreadsheet's import, of the
-/// geo proxy, of an organization's plan, of the search of bodies, of the limits of a wiki's tree or of a body edited
-/// together.
+/// geo proxy, a plan, a page's seals, the search of bodies, a wiki's tree or editing together.
 fn describe_the_rest(reason: Reason) -> &'static str {
     sign_in::describe_sign_in(reason)
         .or_else(|| geo::describe_geo(reason))
         .or_else(|| plans::describe_plans(reason))
         .or_else(|| describe_transfer(reason))
-        .or_else(|| describe_archive(reason))
+        .or_else(|| archive::describe_archive(reason))
+        .or_else(|| seals::describe_seals(reason))
         .or_else(|| describe_spreadsheet(reason))
         .or_else(|| describe_search(reason))
         .or_else(|| describe_page_tree(reason))

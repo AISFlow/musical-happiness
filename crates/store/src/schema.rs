@@ -162,6 +162,9 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "uploads",
     "webhook_deliveries",
     "webhook_endpoints",
+    "wiki_revision_seal_files",
+    "wiki_revision_seal_signoffs",
+    "wiki_revision_seals",
     "workspace_members",
     "workspaces",
 ];

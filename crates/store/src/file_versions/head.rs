@@ -1,6 +1,6 @@
 //! Head-row updates and retention pruning for `file_versions`.
 
-use crate::db::{Id, OptId, Scope, Time};
+use crate::db::{Id, OptId, Scope, Sql, Time};
 use crate::error::StoreError;
 use crate::loose_objects;
 
@@ -53,6 +53,13 @@ pub(super) async fn lock_version_blobs(
 
 /// Deletes versions `<= cutoff` of `file_id`, dooming legacy objects and recording `-1`
 /// blob reference deltas into `blob_deltas`, returning the pruned byte total.
+///
+/// A version a revision seal names stays, past the count kept, as a sealed body version
+/// does: its bytes are what the seal is verified against. It is found by equality on
+/// the key of `wiki_revision_seal_files`, which an index answers behind the wall. The
+/// caller holds the file's board, as the seal's transaction does
+/// ([`crate::Store::create_wiki_revision_seal`]), so a seal either committed before this
+/// statement and is seen, or is made after.
 pub(super) async fn prune_old_versions(
     scope: &mut Scope<'_>,
     file_id: &str,
@@ -60,13 +67,9 @@ pub(super) async fn prune_old_versions(
     cutoff: i64,
     blob_deltas: &mut Vec<(String, Option<String>, i64)>,
 ) -> Result<i64, StoreError> {
-    let mut sql = scope.sql("DELETE FROM file_versions WHERE file_id = ");
-    sql.bind(Id(file_id))
-        .push_bind(" AND version <= ", cutoff)
-        .push(" RETURNING path, size, blob_id");
     let mut doomed = Vec::new();
     let mut pruned_bytes = 0_i64;
-    for row in scope.fetch_all(sql).await? {
+    for row in scope.fetch_all(pruning(scope, file_id, cutoff)).await? {
         pruned_bytes = pruned_bytes.saturating_add(row.int(1)?);
         let row_org = org_id.map(str::to_owned);
         if let Some(blob_id) = row.opt_id(2)? {
@@ -77,6 +80,48 @@ pub(super) async fn prune_old_versions(
     }
     loose_objects::doom(scope, &doomed).await?;
     Ok(pruned_bytes)
+}
+
+/// The statement of [`prune_old_versions`]: the versions `<= cutoff` of `file_id` that
+/// no revision seal names go.
+fn pruning(scope: &Scope<'_>, file_id: &str, cutoff: i64) -> Sql {
+    let mut sql = scope.sql("DELETE FROM file_versions WHERE file_id = ");
+    sql.bind(Id(file_id))
+        .push_bind(" AND version <= ", cutoff)
+        .push(
+            " AND NOT EXISTS (SELECT 1 FROM wiki_revision_seal_files AS f \
+             WHERE f.org_id = file_versions.org_id AND f.file_id = file_versions.file_id \
+             AND f.file_version = file_versions.version)",
+        )
+        .push(" RETURNING path, size, blob_id");
+    sql
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl crate::Store {
+    /// How the database prunes the versions `<= cutoff` of `file_id` through this
+    /// handle, where it is not to scan a table whole (`enable_seqscan` off): the lines of
+    /// the plan of the very statement a write runs, as it ran. The statement runs, and
+    /// what it deletes goes with no object doomed and no byte counted, so the tests ask
+    /// at a cutoff whose versions are all sealed. For the test that a sealed version is
+    /// found by the key of `wiki_revision_seal_files` behind the wall.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub async fn plan_of_a_prune(
+        &self,
+        file_id: &str,
+        cutoff: i64,
+    ) -> Result<Vec<String>, StoreError> {
+        self.transaction(async |scope| {
+            let off = scope.sql_unchecked("SET LOCAL enable_seqscan = off");
+            scope.execute(off).await?;
+            let sql = pruning(scope, file_id, cutoff).explained();
+            scope.all(sql).await
+        })
+        .await
+    }
 }
 
 /// Advances the `files` head record to the newly inserted version row.
