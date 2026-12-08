@@ -1,7 +1,4 @@
-//! The HTTP API, all of it under `/api/v1`.
-//!
-//! One module per area. Each module exposes a `routes()` function, and [`router`] puts
-//! them together.
+//! The HTTP API under `/api/v1`: one module per area with `routes()`, assembled by [`router`].
 
 mod access;
 mod account_deletion;
