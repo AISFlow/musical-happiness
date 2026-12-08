@@ -31,6 +31,18 @@ const heading = (level: number, value: string) => ({
   content: [text(value)],
 });
 
+/** Journal's body: it names Plan, shows Plan's steps and what nobody may see, and holds math in a callout. */
+const journalBlocks = (planId: string): object[] => [
+  paragraph(text('Today see '), { type: 'reference', attrs: { id: planId } }, text('.')),
+  { type: 'transclusion', attrs: { id: planId, heading: 'Steps' } },
+  { type: 'transclusion', attrs: { id: NOBODY } },
+  {
+    type: 'callout',
+    attrs: { tone: 'info' },
+    content: [paragraph(text('Mind '), { type: 'inlineMath', attrs: { latex: 'x^2' } })],
+  },
+];
+
 interface Wiki {
   address: (pageId: string) => string;
   pages: Record<'plan' | 'journal' | 'loop', string>;
@@ -62,16 +74,7 @@ async function wikiOf(base: string, owner: ReturnType<typeof person>): Promise<W
     heading(2, 'Risks'),
     paragraph(text('Spills are hidden here.')),
   ]);
-  await write(journal, [
-    paragraph(text('Today see '), { type: 'reference', attrs: { id: plan.id } }, text('.')),
-    { type: 'transclusion', attrs: { id: plan.id, heading: 'Steps' } },
-    { type: 'transclusion', attrs: { id: NOBODY } },
-    {
-      type: 'callout',
-      attrs: { tone: 'info' },
-      content: [paragraph(text('Mind '), { type: 'inlineMath', attrs: { latex: 'x^2' } })],
-    },
-  ]);
+  await write(journal, journalBlocks(plan.id));
   await write(loop, [{ type: 'transclusion', attrs: { id: loop.id } }]);
   return {
     address: (pageId) => `/w/${workspaceId}/wikis/${wiki.id}/${pageId}`,
@@ -209,11 +212,11 @@ for (const viewport of [
     await expect
       .poll(() => wiki.stored(wiki.pages.journal), { timeout: 20_000 })
       .toContain('Added in source.');
-    const body = await wiki.stored(wiki.pages.journal);
-    expect(body).toContain(`"type":"reference","attrs":{"id":"${wiki.pages.plan}"}`);
-    expect(body).toContain(`"id":"${wiki.pages.plan}","heading":"Steps"`);
-    expect(body).toContain('"latex":"x^2"');
-    expect(body).toContain('"tone":"info"');
+    // What was not text came back as it was: the body is what it was, and the paragraph written.
+    expect(JSON.parse(await wiki.stored(wiki.pages.journal))).toEqual({
+      type: 'doc',
+      content: [...journalBlocks(wiki.pages.plan), paragraph(text('Added in source.'))],
+    });
 
     // A page that shows itself says so, once.
     await page.goto(wiki.address(wiki.pages.loop));
