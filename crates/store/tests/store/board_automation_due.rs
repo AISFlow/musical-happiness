@@ -60,7 +60,8 @@ async fn a_deadline_fires_a_rule_once_whether_the_card_is_as_it_asks_or_not() {
 
 /// A whole day is one deadline whichever zone it ends in: a rule that took it while it
 /// ended in the reader's zone does not take it again once the due property's days end in
-/// `AoE`, nor in UTC, though the card's row now holds the moment each ends.
+/// `AoE`, nor in UTC, though the card's row now holds the moment each ends. Nor does the
+/// sweep choose it again: its SQL keys the day as the rule's claim does.
 #[tokio::test]
 async fn a_day_taken_is_not_taken_again_when_the_due_property_ends_it_elsewhere() {
     let scene = scene().await;
@@ -78,8 +79,17 @@ async fn a_day_taken_is_not_taken_again_when_the_due_property_ends_it_elsewhere(
     let (card, _) = scene
         .card("Late", json!({"status": "doing", "due": {"from": day}}))
         .await;
+    let chosen = async || {
+        scene
+            .test
+            .due_candidates(&scene.board_id, now)
+            .await
+            .expect("chosen")
+    };
+    assert_eq!(chosen().await, std::slice::from_ref(&card.id));
     let fired = scene.test.fire_due_automations(now).await.expect("swept");
     assert_eq!(fired.len(), 1, "taken where the day ends for the reader");
+    assert!(chosen().await.is_empty(), "chosen again once taken");
     for mode in [DeadlineTzMode::Aoe, DeadlineTzMode::Utc] {
         let patch = ContainerPatch {
             updated_card_properties: vec![CardPropertyDefinition {
@@ -93,6 +103,7 @@ async fn a_day_taken_is_not_taken_again_when_the_due_property_ends_it_elsewhere(
             .patch_container(&scene.board_id, &patch, &scene.admin)
             .await
             .expect("the mode is changed");
+        assert!(chosen().await.is_empty(), "{mode:?} chooses it again");
         let again = scene.test.fire_due_automations(now).await.expect("swept");
         assert!(again.is_empty(), "{mode:?} takes it again: {again:?}");
     }
