@@ -24,11 +24,12 @@
     load: () => Promise<AccountingData>;
     boards: readonly Container[];
     cardHref: (boardId: string, cardId: string) => string;
-    /** Opens the academic studio on the rows of a preview, as the CSV file `name`. */
-    openStudio: (csv: string, name: string) => void;
+    onOpenCard?: (boardId: string, cardId: string) => void;
+    /** Opens the academic studio on the rows of a preview, returning a problem code on failure. */
+    openStudio: (csv: string, name: string) => string | undefined;
   }
 
-  let { workspaceId, load, boards, cardHref, openStudio }: Props = $props();
+  let { workspaceId, load, boards, cardHref, onOpenCard, openStudio }: Props = $props();
 
   let bench = $state.raw<AccountingWorkbench | undefined>();
   let unloaded = $state(false);
@@ -67,7 +68,7 @@
 
   {#if unloaded}
     <p class="text-sm text-destructive" role="alert">{m.accounting_problem_failed()}</p>
-  {:else if !bench || (bench.loading && !status)}
+  {:else if !bench || (bench.loading && (!status || (status.configured && Boolean(status.release) && !bench.dictionary)))}
     <p class="text-sm text-muted-foreground" role="status">{m.accounting_loading()}</p>
   {:else if bench.loadProblem}
     <div class="grid justify-items-start gap-2" role="alert">
@@ -90,7 +91,7 @@
       <div class="centre">
         <SpecBuilder {bench} />
         <PreviewPane {bench} {openStudio} />
-        <ExportForm {bench} {boards} {cardHref} />
+        <ExportForm {bench} {boards} {cardHref} {onOpenCard} />
       </div>
       <div class="lineage">
         <LineagePane {bench} />

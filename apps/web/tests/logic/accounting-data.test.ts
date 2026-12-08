@@ -18,6 +18,8 @@ import {
   csvOf,
   draftProblem,
   emptyDraft,
+  isValidPeriod,
+  MAX_VARIABLES,
   specOf,
   tomlOf,
 } from '../../src/lib/features/accounting-data/spec.ts';
@@ -183,11 +185,34 @@ describe('the specification of an extraction', () => {
   it('checks the draft before anything is sent', () => {
     const draft = emptyDraft();
     expect(draftProblem(draft)).toBe('variables');
+    draft.variables = Array.from({ length: MAX_VARIABLES + 1 }, (_, i) => `v_${String(i)}`);
+    expect(draftProblem(draft)).toBe('variables');
     draft.variables = ['v_alpha'];
     expect(draftProblem(draft)).toBeUndefined();
+
+    // Accepts YYYY, YYYY-MM, and YYYY-MM-DD, rejecting non-calendar dates and mismatched order/granularity.
+    expect(isValidPeriod('2024')).toBe(true);
+    expect(isValidPeriod('2024-06')).toBe(true);
+    expect(isValidPeriod('2024-02-29')).toBe(true);
+    expect(isValidPeriod('2025-02-29')).toBe(false);
+    expect(isValidPeriod('2026-02-31')).toBe(false);
+    expect(isValidPeriod('2026-13')).toBe(false);
+    expect(isValidPeriod('0000-01')).toBe(false);
+
     draft.periodFrom = '20';
     expect(draftProblem(draft)).toBe('period');
+    draft.periodFrom = '2024-06';
+    draft.periodTo = '2024-12';
+    expect(draftProblem(draft)).toBeUndefined();
+    draft.periodFrom = '2024-12';
+    draft.periodTo = '2024-06';
+    expect(draftProblem(draft)).toBe('period');
+    draft.periodFrom = '2024';
+    draft.periodTo = '2024-06';
+    expect(draftProblem(draft)).toBe('period');
+
     draft.periodFrom = '2020-01-31';
+    draft.periodTo = '';
     draft.corpCodes = Array.from({ length: 1001 }, (_, index) => `c${String(index)}`).join(',');
     expect(draftProblem(draft)).toBe('corpCodes');
     expect(corpCodesOf(' a, b\nb  c ')).toEqual(['a', 'b', 'c']);

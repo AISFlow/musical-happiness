@@ -62,8 +62,8 @@
     onOpenTime?: (() => void) | undefined;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     graph?: { active: boolean; onOpen: () => void } | undefined;
-    /** The accounting data workbench, where the organization has the module on. */
-    accountingData?: { active: boolean; onOpen: () => void } | undefined;
+    /** Optional lazy sidebar navigation snippet rendered only for enabled modules. */
+    secretNav?: Snippet<[() => void]> | undefined;
     reviewsToday?: boolean;
     learningToday?: boolean;
     containerHref: (container: ContainerPlace) => string;
@@ -102,7 +102,7 @@
     onOpenTime,
     todayHub,
     graph,
-    accountingData,
+    secretNav,
     reviewsToday = false,
     learningToday = false,
     containerHref,
@@ -221,7 +221,9 @@
     };
   const todayHubEntry = $derived(drawerEntry(todayHub));
   const graphEntry = $derived(drawerEntry(graph));
-  const accountingEntry = $derived(drawerEntry(accountingData));
+  const closeDrawer = (): void => {
+    sidebar.drawerOpen = false;
+  };
 
   const handoff = new DrawerHandoff();
   onDestroy(() => void handoff.cancel());
@@ -394,7 +396,8 @@
       onOpenTime={closeDrawerThen(onOpenTime)}
       todayHub={todayHubEntry}
       graph={graphEntry}
-      accountingData={accountingEntry}
+      {secretNav}
+      onSecretNavOpened={closeDrawer}
       {containerHref}
       favoritePlaces={favoritePlaces && {
         href: favoritePlaces.href,

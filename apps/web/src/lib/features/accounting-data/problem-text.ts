@@ -17,6 +17,12 @@ export function problemText(problem: WorkbenchProblem): string {
         : m.accounting_problem_refused_plain();
     case 'invalid':
       return m.accounting_problem_invalid();
+    case 'forbidden':
+      return m.accounting_problem_forbidden();
+    case 'storageFull':
+      return m.accounting_problem_storage_full();
+    case 'rateLimited':
+      return m.accounting_problem_rate_limited();
     case 'tooLarge':
       return m.accounting_problem_too_large();
     case 'unavailable':

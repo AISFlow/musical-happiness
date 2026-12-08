@@ -8,6 +8,9 @@ import type { AccountingSpec } from '$lib/state/accounting-types.ts';
 
 import type { AccountingCell } from './documents.ts';
 
+/** Path segment under `/w/{workspaceId}/` for the secret accounting workbench. */
+export const ACCOUNTING_ROUTE_SLUG = 'accounting-data';
+
 export type AccountingBasis = '' | 'consolidated' | 'separate' | 'both';
 export type AccountingMissing = '' | 'keep_with_status' | 'complete_cases';
 
@@ -23,11 +26,35 @@ export interface SpecDraft {
   missingPolicy: AccountingMissing;
 }
 
+/** At most this many variables per extraction, as the server enforces. */
+export const MAX_VARIABLES = 64;
+
 /** At most this many companies, as the server takes them. */
 export const MAX_CORP_CODES = 1000;
 
-/** A period as the service reads one: a year, or a day of one. */
-const PERIOD = /^\d{4}(?:-\d{2}-\d{2})?$/;
+/** A period as the service reads one: a year, a month, or a calendar day. */
+const PERIOD = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/;
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) {
+    return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
+  }
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+
+/** Whether `text` is a calendar-valid `YYYY`, `YYYY-MM`, or `YYYY-MM-DD` period. */
+export function isValidPeriod(text: string): boolean {
+  const match = PERIOD.exec(text);
+  if (!match) return false;
+  const year = Number(match[1]);
+  if (year < 1) return false;
+  if (match[2] === undefined) return true;
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return false;
+  if (match[3] === undefined) return true;
+  const day = Number(match[3]);
+  return day >= 1 && day <= daysInMonth(year, month);
+}
 
 export const emptyDraft = (): SpecDraft => ({
   variables: [],
@@ -49,10 +76,12 @@ export function corpCodesOf(text: string): string[] {
 export type DraftProblem = 'variables' | 'period' | 'corpCodes';
 
 export function draftProblem(draft: SpecDraft): DraftProblem | undefined {
-  if (draft.variables.length === 0) return 'variables';
-  for (const period of [draft.periodFrom.trim(), draft.periodTo.trim()]) {
-    if (period !== '' && !PERIOD.test(period)) return 'period';
-  }
+  if (draft.variables.length === 0 || draft.variables.length > MAX_VARIABLES) return 'variables';
+  const from = draft.periodFrom.trim();
+  const to = draft.periodTo.trim();
+  if (from !== '' && !isValidPeriod(from)) return 'period';
+  if (to !== '' && !isValidPeriod(to)) return 'period';
+  if (from !== '' && to !== '' && (from.length !== to.length || from > to)) return 'period';
   if (corpCodesOf(draft.corpCodes).length > MAX_CORP_CODES) return 'corpCodes';
   return undefined;
 }

@@ -16,6 +16,13 @@
   }
 
   let { studios, secret }: Props = $props();
+
+  $effect(() => {
+    if (!secret) {
+      studios.academic.open = false;
+      studios.filing.open = false;
+    }
+  });
 </script>
 
 {#if secret}

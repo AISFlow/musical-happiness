@@ -33,6 +33,9 @@ export type WorkbenchProblem =
   | { kind: 'draft'; problem: 'variables' | 'period' | 'corpCodes' }
   | { kind: 'refused'; code: string | undefined }
   | { kind: 'invalid' }
+  | { kind: 'forbidden' }
+  | { kind: 'storageFull' }
+  | { kind: 'rateLimited' }
   | { kind: 'tooLarge' }
   | { kind: 'unavailable' }
   | { kind: 'failed'; error: unknown };
@@ -41,17 +44,23 @@ export type WorkbenchProblem =
 export const PREVIEW_ROWS = 50;
 export const STUDIO_ROWS = 500;
 
-/** The code of the service's refusal the server passed on: `… (licensed_data)`. */
+/** The server's prefix and trailing code for a bridge refusal: `… (licensed_data)`. */
+const REFUSAL_PREFIX = 'the accounting data service refused the extraction';
 const REFUSAL_CODE = /\(([a-z0-9_]{1,64})\)$/;
 
 export function problemOf(error: unknown): WorkbenchProblem {
   if (!isBackendError(error)) return { kind: 'failed', error };
-  if (error.reason === 'accounting_request_refused') {
-    return { kind: 'refused', code: REFUSAL_CODE.exec(error.message)?.[1] };
-  }
-  if (error.reason === 'accounting_bridge_unavailable') return { kind: 'unavailable' };
+  if (error.status === 503) return { kind: 'unavailable' };
+  if (error.status === 429) return { kind: 'rateLimited' };
+  if (error.status === 403) return { kind: 'forbidden' };
+  if (error.status === 507) return { kind: 'storageFull' };
   if (error.status === 413) return { kind: 'tooLarge' };
-  if (error.status === 400) return { kind: 'invalid' };
+  if (error.status === 400) {
+    if (error.errors.length === 0 && error.message.startsWith(REFUSAL_PREFIX)) {
+      return { kind: 'refused', code: REFUSAL_CODE.exec(error.message)?.[1] };
+    }
+    return { kind: 'invalid' };
+  }
   return { kind: 'failed', error };
 }
 
@@ -66,6 +75,8 @@ export class AccountingWorkbench {
   #load: AbortController | undefined;
   #preview: AbortController | undefined;
   #lineage: AbortController | undefined;
+  /** The exact request that produced `this.preview`, so expanding never reads unsaved edits. */
+  #previewAsked: { extraction: AccountingExtraction; allowLicensed: boolean } | undefined;
 
   loading = $state(true);
   loadProblem = $state.raw<WorkbenchProblem | undefined>();
@@ -106,6 +117,7 @@ export class AccountingWorkbench {
     const stale = (): boolean => signal.aborted;
     this.loading = true;
     this.loadProblem = undefined;
+    if (!this.dictionary) this.status = undefined;
     try {
       const status = statusOf(await this.#api.status(this.#workspaceId, signal));
       if (stale()) return;
@@ -132,16 +144,18 @@ export class AccountingWorkbench {
     this.editingToml = false;
   }
 
-  /** Adds the variable `name` to the specification, or takes it away. */
+  /** Adds the variable `name` to the specification, or takes it away. Ignored in TOML mode. */
   toggleVariable(name: string): void {
+    if (this.editingToml) return;
     const chosen = this.draft.variables;
     this.draft.variables = chosen.includes(name)
       ? chosen.filter((one) => one !== name)
       : [...chosen, name];
   }
 
-  /** Switches to editing TOML, starting from the visual specification. */
+  /** Switches to editing TOML, starting from the visual specification; no-op if already in TOML. */
   editAsToml(): void {
+    if (this.editingToml) return;
     this.toml = tomlOf(specOf(this.draft, this.dictionary?.version));
     this.editingToml = true;
   }
@@ -156,13 +170,12 @@ export class AccountingWorkbench {
     return { spec: specOf(this.draft, this.dictionary?.version) };
   }
 
-  /** Previews `limit` rows of the specification, giving up the preview asked before. */
-  async runPreview(limit = PREVIEW_ROWS): Promise<AccountingPreview | undefined> {
-    const extraction = this.#extraction();
-    if ('kind' in extraction) {
-      this.previewProblem = extraction;
-      return undefined;
-    }
+  async #fetchPreview(
+    extraction: AccountingExtraction,
+    allowLicensed: boolean,
+    limit: number,
+  ): Promise<AccountingPreview | undefined> {
+    if (this.#page.signal.aborted) return undefined;
     this.#preview?.abort();
     const asked = new AbortController();
     this.#preview = asked;
@@ -170,13 +183,14 @@ export class AccountingWorkbench {
     this.previewing = true;
     this.previewProblem = undefined;
     try {
-      const request = { extraction, limit, allowLicensed: this.allowLicensed };
+      const request = { extraction, limit, allowLicensed };
       const preview = previewOf(await this.#api.preview(this.#workspaceId, request, signal));
       if (signal.aborted) return undefined;
       this.#lineage?.abort();
       this.#lineage = undefined;
       this.tracing = false;
       this.lineageProblem = undefined;
+      this.#previewAsked = { extraction, allowLicensed };
       [this.preview, this.traced, this.lineage] = [preview, undefined, undefined];
       return preview;
     } catch (error) {
@@ -187,12 +201,39 @@ export class AccountingWorkbench {
     }
   }
 
+  /** Previews `limit` rows of the current specification, giving up the preview asked before. */
+  async runPreview(limit = PREVIEW_ROWS): Promise<AccountingPreview | undefined> {
+    if (this.#page.signal.aborted) return undefined;
+    const extraction = this.#extraction();
+    if ('kind' in extraction) {
+      this.previewProblem = extraction;
+      return undefined;
+    }
+    return this.#fetchPreview(extraction, this.allowLicensed, limit);
+  }
+
+  /**
+   * Re-fetches up to `limit` rows of the currently displayed preview's own specification
+   * (ignoring any unsaved edits made in the draft or TOML box since that preview ran).
+   */
+  async expandPreview(limit = STUDIO_ROWS): Promise<AccountingPreview | undefined> {
+    if (this.#page.signal.aborted || !this.preview) return undefined;
+    const asked = this.#previewAsked;
+    const extraction: AccountingExtraction | undefined =
+      asked?.extraction ??
+      (this.preview.canonicalSpecToml ? { specToml: this.preview.canonicalSpecToml } : undefined);
+    if (!extraction) return this.preview;
+    return this.#fetchPreview(extraction, asked?.allowLicensed ?? this.allowLicensed, limit);
+  }
+
   /** Stores the extraction as `fileName` on a new card of the board `containerId`. */
   async exportTo(
     format: AccountingExportFormat,
     containerId: string,
     fileName: string,
   ): Promise<void> {
+    const gone = (): boolean => this.#page.signal.aborted;
+    if (gone()) return;
     const extraction = this.#extraction();
     if ('kind' in extraction) {
       this.exportProblem = extraction;
@@ -211,9 +252,9 @@ export class AccountingWorkbench {
         allowLicensed: this.allowLicensed,
       };
       const stored = await this.#api.exportToDrive(this.#workspaceId, request);
-      if (!this.#page.signal.aborted) this.exported = stored;
+      if (!gone()) this.exported = stored;
     } catch (error) {
-      if (!this.#page.signal.aborted) this.exportProblem = problemOf(error);
+      if (!gone()) this.exportProblem = problemOf(error);
     } finally {
       this.exporting = false;
     }
@@ -228,6 +269,7 @@ export class AccountingWorkbench {
 
   /** Traces the observation `obsId` of the provenance column `column`. */
   async trace(column: AccountingColumn, obsId: string): Promise<void> {
+    if (this.#page.signal.aborted) return;
     const preview = this.preview;
     const table = preview && provenanceTable(column, this.dictionary, preview);
     if (!table || obsId === '') return;

@@ -284,13 +284,14 @@
   {:else}
     <NotFound {router} />
   {/if}
-{:else if router.route.kind === 'accountingData'}
+{:else if router.route.kind === 'workspaceModule'}
   {@const accounting = workspace.backend.accountingData}
   {#if accounting && workspace.secretAccountingEnabled && !isOwnSpace(shown)}
     {@const workspaceId = router.route.workspaceId}
+    {@const slug = router.route.slug}
     <LazyView chunk={accountingPageChunk}>
       {#snippet children(AccountingDataPage)}
-        <AccountingDataPage {workspace} {router} {workspaceId} load={accounting} />
+        <AccountingDataPage {workspace} {router} {workspaceId} {slug} load={accounting} />
       {/snippet}
     </LazyView>
   {:else}

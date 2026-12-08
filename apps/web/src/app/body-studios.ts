@@ -15,8 +15,8 @@ import { FilingCompareOpener } from '$lib/features/filing-compare/opener.svelte.
 
 /** What a body's `/` offers to open, as the body's props; none where they are off. */
 export interface StudioSlash {
-  academic?: AcademicStudioOpener['show'];
-  filing?: FilingCompareOpener['show'];
+  academic?: AcademicStudioOpener['show'] | undefined;
+  filing?: FilingCompareOpener['show'] | undefined;
 }
 
 export class BodyStudios {
@@ -25,7 +25,9 @@ export class BodyStudios {
 
   /** The studios a body's `/` offers, `secret` saying whether the module is on. */
   readonly slashFor = (secret: boolean): StudioSlash =>
-    secret ? { academic: this.academic.show, filing: this.filing.show } : {};
+    secret
+      ? { academic: this.academic.show, filing: this.filing.show }
+      : { academic: undefined, filing: undefined };
 
   /** Tells every studio that `editor` is the editor of `body` now. */
   readonly adopt = (body: string, editor: Editor): void => {

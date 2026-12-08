@@ -19,9 +19,11 @@
     boards: readonly Container[];
     /** Where the card the file was attached to opens. */
     cardHref: (boardId: string, cardId: string) => string;
+    /** Navigates to the card inside the SPA on unmodified primary clicks. */
+    onOpenCard?: (boardId: string, cardId: string) => void;
   }
 
-  let { bench, boards, cardHref }: Props = $props();
+  let { bench, boards, cardHref, onOpenCard }: Props = $props();
 
   const uid = $props.id();
   const SELECT =
@@ -36,8 +38,28 @@
 
   function save(format: AccountingExportFormat): void {
     if (!board) return;
-    const base = name.trim().replace(/\.(csv|parquet)$/i, '') || 'accounting-extract';
-    void bench.exportTo(format, board.id, `${base}.${format}`);
+    const trimmed = name.trim();
+    const candidate = trimmed === '' ? 'accounting-extract' : trimmed;
+    // Never pre-append extensions onto directory/dot names so server CleanFilename rejects them.
+    const cleaned = /[\\/]$|^\.{1,2}$/.test(candidate)
+      ? candidate
+      : candidate.replace(/\.(csv|parquet)$/i, '') || candidate;
+    void bench.exportTo(format, board.id, cleaned);
+  }
+
+  function handleCardClick(event: MouseEvent, boardId: string, cardId: string): void {
+    if (
+      !onOpenCard ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    onOpenCard(boardId, cardId);
   }
 </script>
 
@@ -113,7 +135,13 @@
         name: stored.name,
         rows: stored.rows === undefined ? '—' : String(stored.rows),
       })}
-      <a class="underline" href={cardHref(stored.containerId, stored.cardId)}>
+      <a
+        class="underline"
+        href={cardHref(stored.containerId, stored.cardId)}
+        onclick={(event) => {
+          handleCardClick(event, stored.containerId, stored.cardId);
+        }}
+      >
         {m.accounting_exported_open()}
       </a>
     </p>

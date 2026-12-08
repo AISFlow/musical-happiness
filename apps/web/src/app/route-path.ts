@@ -76,7 +76,7 @@ export type Route =
       readonly fileId: string;
     }
   | { readonly kind: 'graph'; readonly workspaceId: string }
-  | { readonly kind: 'accountingData'; readonly workspaceId: string };
+  | { readonly kind: 'workspaceModule'; readonly workspaceId: string; readonly slug: string };
 
 /**
  * Shorthand accepted by `settled`, `routePath`, and `Router` navigation methods
@@ -117,6 +117,7 @@ export interface RouteFields {
   /** With `fileId`, the container of a file open in the document studio. */
   readonly containerId?: string | undefined;
   readonly fileId?: string | undefined;
+  readonly slug?: string | undefined;
 }
 
 export type RouteTarget = Route | RouteFields;
@@ -148,7 +149,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'reviewsToday':
     case 'studio':
     case 'graph':
-    case 'accountingData':
+    case 'workspaceModule':
       return route.workspaceId;
     default:
       return undefined;
@@ -318,7 +319,9 @@ export function settled(target: RouteTarget): Route {
     return { kind: 'learningToday', workspaceId };
   }
   if (route.kind === 'graph') return { kind: 'graph', workspaceId };
-  if (route.kind === 'accountingData') return { kind: 'accountingData', workspaceId };
+  if (route.kind === 'workspaceModule' && route.slug) {
+    return { kind: 'workspaceModule', workspaceId, slug: route.slug };
+  }
   if (route.boardId) {
     const viewId = route.viewId || undefined;
     const cardId = viewId ? route.cardId || undefined : undefined;
@@ -410,8 +413,11 @@ export function routePath(target: RouteTarget, basePath: string): string {
     }
     case 'graph':
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/graph`, basePath);
-    case 'accountingData':
-      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/accounting-data`, basePath);
+    case 'workspaceModule':
+      return buildUrl(
+        `/w/${encodeURIComponent(next.workspaceId)}/${encodeURIComponent(next.slug)}`,
+        basePath,
+      );
     case 'board': {
       const rest = encodeParts([next.boardId, next.viewId, next.cardId]);
       return buildUrl(

@@ -11,6 +11,7 @@
   const boardFormsChunk = new LazyChunk(
     () => import('$lib/features/forms/BoardFormsSection.svelte'),
   );
+  const secretNavChunk = new LazyChunk(() => import('./AccountingNavButton.svelte'));
 
   /** The address of the page asked for the privacy settings, and they were opened: once a page. */
   let privacySettingsTaken = false;
@@ -213,9 +214,9 @@
     const workspaceId = workspace.info?.id;
     if (workspaceId) router.go({ kind: 'graph', workspaceId });
   };
-  const openAccountingData = (): void => {
+  const openSecretModule = (slug: string): void => {
     const workspaceId = workspace.info?.id;
-    if (workspaceId) router.go({ kind: 'accountingData', workspaceId });
+    if (workspaceId) router.go({ kind: 'workspaceModule', workspaceId, slug });
   };
   const openOperatorAdmin = (): void => {
     router.go({ operatorAdmin: true });
@@ -283,6 +284,20 @@
   {/if}
 {/snippet}
 
+{#snippet secretModuleNav(afterOpen: () => void)}
+  <LazyView chunk={secretNavChunk} quiet>
+    {#snippet children(SecretNavButton)}
+      <SecretNavButton
+        active={router.route.kind === 'workspaceModule'}
+        onOpen={(slug: string) => {
+          openSecretModule(slug);
+          afterOpen();
+        }}
+      />
+    {/snippet}
+  </LazyView>
+{/snippet}
+
 <AppShell
   {workspace}
   {initialSearch}
@@ -311,8 +326,8 @@
   graph={workspace.backend.graph
     ? { active: router.route.kind === 'graph', onOpen: openGraph }
     : undefined}
-  accountingData={workspace.secretAccountingEnabled && workspace.backend.accountingData
-    ? { active: router.route.kind === 'accountingData', onOpen: openAccountingData }
+  secretNav={workspace.secretAccountingEnabled && workspace.backend.accountingData
+    ? secretModuleNav
     : undefined}
   containerHref={(container: ContainerPlace) => router.href(placeRoute(container))}
   favoritePlaces={workspace.backend.favorites

@@ -93,6 +93,11 @@
       data-testid="accounting-dictionary-search"
       class="roomy:h-touch roomy:text-base"
     />
+    {#if bench.editingToml}
+      <p class="text-xs text-muted-foreground" data-testid="accounting-dictionary-toml-hint">
+        {m.accounting_dictionary_toml_disabled()}
+      </p>
+    {/if}
     {#if matching.length === 0}
       <p class="text-xs text-muted-foreground">{m.accounting_dictionary_empty()}</p>
     {:else}
@@ -102,7 +107,8 @@
             <button
               type="button"
               class="choice"
-              aria-pressed={chosen.has(variable.name)}
+              disabled={bench.editingToml}
+              aria-pressed={!bench.editingToml && chosen.has(variable.name)}
               title={variable.definition || undefined}
               data-testid="accounting-variable"
               data-variable={variable.name}
@@ -142,8 +148,12 @@
     min-height: 2.75rem;
     overflow-wrap: anywhere;
   }
-  .choice:hover {
+  .choice:hover:not(:disabled) {
     background: var(--accent);
+  }
+  .choice:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
   .choice:focus-visible {
     outline: 2px solid var(--ring);

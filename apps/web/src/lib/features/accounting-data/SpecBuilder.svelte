@@ -63,7 +63,7 @@
         bind:value={bench.toml}
         spellcheck={false}
         rows={10}
-        class="font-mono text-sm"
+        class="font-mono text-sm roomy:text-base"
         data-testid="accounting-toml"
       />
       <p class="text-xs text-muted-foreground">{m.accounting_spec_toml_hint()}</p>
@@ -163,7 +163,7 @@
         bind:value={bench.draft.corpCodes}
         rows={2}
         spellcheck={false}
-        class="font-mono text-sm"
+        class="font-mono text-sm roomy:text-base"
         data-testid="accounting-corp-codes"
       />
       <p class="text-xs text-muted-foreground">{m.accounting_corp_codes_hint()}</p>

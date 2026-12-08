@@ -50,6 +50,7 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n-file-versions',
   'i18n-rnr',
   'i18n-fsrs',
+  'i18n-accounting',
 ]);
 
 /** Source module suffixes forbidden inside any pre-authentication entry's static import closure. */
@@ -67,6 +68,9 @@ export const FORBIDDEN_PREAUTH_MODULES = [
   'src/lib/state/memory/operator-shared.ts',
   'src/lib/state/operator-mail.svelte.ts',
   'src/lib/features/operator-admin/MailSuppressionsTab.svelte',
+  'src/lib/features/operator-admin/SecretModulesForm.svelte',
+  'src/lib/state/memory/secret-modules.ts',
+  'src/app/AccountingNavButton.svelte',
   'src/lib/components/file-viewer/FileVersionDiffDialog.svelte',
   'src/lib/components/file-viewer/FileEditor.svelte',
   'src/lib/file-viewer/editing.svelte.ts',
@@ -107,6 +111,9 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/state/memory/operator-shared.ts',
   'src/lib/state/operator-mail.svelte.ts',
   'src/lib/features/operator-admin/MailSuppressionsTab.svelte',
+  'src/lib/features/operator-admin/SecretModulesForm.svelte',
+  'src/lib/state/memory/secret-modules.ts',
+  'src/app/AccountingNavButton.svelte',
   'src/lib/features/academic/AcademicStudio.svelte',
   'src/lib/features/academic/stats/ols.ts',
   'src/lib/features/academic/export/docx.ts',
@@ -144,6 +151,7 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/fsrs.ts',
   'src/lib/state/fsrs.svelte.ts',
   'src/lib/state/memory/fsrs.ts',
+  'src/app/AccountingNavButton.svelte',
   'src/app/AccountingDataPage.svelte',
   'src/lib/api/accounting-data.ts',
   'src/lib/features/accounting-data/AccountingWorkbench.svelte',
@@ -203,6 +211,10 @@ export const LAZY_FEATURES: readonly {
   {
     directory: 'src/lib/features/accounting-data/',
     opens: [],
-    elsewhere: ['src/app/AccountingDataPage.svelte', 'src/lib/api/accounting-data.ts'],
+    elsewhere: [
+      'src/app/AccountingDataPage.svelte',
+      'src/app/AccountingNavButton.svelte',
+      'src/lib/api/accounting-data.ts',
+    ],
   },
 ];

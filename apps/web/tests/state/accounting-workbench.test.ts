@@ -110,7 +110,6 @@ async function loaded(data = new FakeData()) {
 const refused = (code: string) =>
   new BackendError(400, {
     detail: `the accounting data service refused the extraction (${code})`,
-    reason: 'accounting_request_refused',
   });
 
 describe('the accounting data workbench', () => {
@@ -169,17 +168,122 @@ describe('the accounting data workbench', () => {
     expect(bench.previewing).toBe(false);
   });
 
-  it('says the code of a refusal, and an outage as one', async () => {
+  it('says the code of a refusal, and maps 503/429/403/507/413/400 without secret reason codes', async () => {
     const { bench, data } = await loaded();
     bench.toggleVariable('v_alpha');
     const asked = bench.runPreview();
     data.previews[0]?.pending.reject(refused('licensed_data'));
     await asked;
     expect(bench.previewProblem).toEqual({ kind: 'refused', code: 'licensed_data' });
-    const unavailable = new BackendError(503, { reason: 'accounting_bridge_unavailable' });
-    expect(problemOf(unavailable)).toEqual({ kind: 'unavailable' });
+    expect(problemOf(new BackendError(503, {}))).toEqual({ kind: 'unavailable' });
+    expect(problemOf(new BackendError(429, {}))).toEqual({ kind: 'rateLimited' });
+    expect(problemOf(new BackendError(403, {}))).toEqual({ kind: 'forbidden' });
+    expect(problemOf(new BackendError(507, {}))).toEqual({ kind: 'storageFull' });
     expect(problemOf(new BackendError(413, {}))).toEqual({ kind: 'tooLarge' });
     expect(problemOf(new BackendError(400, {}))).toEqual({ kind: 'invalid' });
+    // Validation field errors on 400 stay `invalid` even if the detail matches the refusal prefix.
+    expect(
+      problemOf(
+        new BackendError(400, {
+          detail: 'the accounting data service refused the extraction (bad)',
+          errors: [{ pointer: '/limit', reason: 'range', detail: 'out of range' }],
+        }),
+      ),
+    ).toEqual({ kind: 'invalid' });
+  });
+
+  it('keeps hand-edited TOML intact when editAsToml or toggleVariable is called in TOML mode (P2-4)', async () => {
+    const { bench } = await loaded();
+    bench.toggleVariable('v_alpha');
+    bench.editAsToml();
+    const custom = 'variables = ["v_alpha"]\nperiod_from = "2024-06"\n';
+    bench.toml = custom;
+    bench.editAsToml();
+    expect(bench.toml).toBe(custom);
+    bench.toggleVariable('v_alpha');
+    expect(bench.draft.variables).toEqual(['v_alpha']);
+    expect(bench.toml).toBe(custom);
+  });
+
+  it('expands the currently displayed preview spec rather than unsaved draft/TOML edits (P2-3)', async () => {
+    const { bench, data } = await loaded();
+    bench.toggleVariable('v_alpha');
+    const first = bench.runPreview(50);
+    data.previews[0]?.pending.resolve({
+      ...previewDocument('first-sha'),
+      totalMatchedRows: 200,
+    });
+    await first;
+
+    // Mutate unsaved draft and switch to broken TOML without re-running preview.
+    bench.draft.periodFrom = 'not-a-period';
+    bench.editingToml = true;
+    bench.toml = '   ';
+    bench.allowLicensed = true;
+
+    const expanded = bench.expandPreview(500);
+    expect(data.previews).toHaveLength(2);
+    expect(data.previews[1]?.request).toEqual({
+      extraction: { spec: { variables: ['v_alpha'], dictionaryVersion: 'dict-1' } },
+      limit: 500,
+      allowLicensed: false,
+    });
+    data.previews[1]?.pending.resolve({
+      ...previewDocument('first-sha'),
+      totalMatchedRows: 200,
+    });
+    await expanded;
+  });
+
+  it('clears stale status when retrying load() after dictionary failure (P2-5)', async () => {
+    const data = new FakeData();
+    let dictAttempts = 0;
+    let resolveSecondDict!: (value: AccountingDocument) => void;
+    let markSecondStarted!: () => void;
+    const secondStarted = new Promise<void>((resolve) => {
+      markSecondStarted = resolve;
+    });
+    data.dictionary = () => {
+      dictAttempts += 1;
+      if (dictAttempts === 1) return Promise.reject(new BackendError(503, {}));
+      markSecondStarted();
+      return new Promise((resolve) => {
+        resolveSecondDict = resolve;
+      });
+    };
+    const bench = new AccountingWorkbench(data, WS);
+    await bench.load();
+    expect(bench.status?.release?.releaseId).toBe('rel-1');
+    expect(bench.dictionary).toBeUndefined();
+    expect(bench.loadProblem).toEqual({ kind: 'unavailable' });
+
+    const retry = bench.load();
+    expect(bench.status).toBeUndefined();
+    expect(bench.loading).toBe(true);
+    await secondStarted;
+    resolveSecondDict(DICTIONARY);
+    await retry;
+    expect(bench.dictionary?.version).toBe('dict-1');
+    expect(bench.loadProblem).toBeUndefined();
+  });
+
+  it('ignores runPreview, expandPreview, exportTo, and trace after destroy() (P2-3)', async () => {
+    const { bench, data } = await loaded();
+    bench.toggleVariable('v_alpha');
+    const first = bench.runPreview();
+    data.previews[0]?.pending.resolve(previewDocument('p'));
+    await first;
+    const column = bench.preview?.columns[1];
+    if (!column) throw new Error('a provenance column');
+
+    bench.destroy();
+    expect(await bench.runPreview()).toBeUndefined();
+    expect(await bench.expandPreview()).toBeUndefined();
+    await bench.exportTo('csv', 'board-1', 'extract.csv');
+    await bench.trace(column, 'obs-1');
+    expect(data.previews).toHaveLength(1);
+    expect(data.exports).toHaveLength(0);
+    expect(data.traces).toHaveLength(0);
   });
 
   it('traces a provenance value, dropping a trace overtaken by a later one', async () => {
