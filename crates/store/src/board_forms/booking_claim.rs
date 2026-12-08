@@ -266,6 +266,48 @@ pub(super) async fn host_manages_cards(
     Ok(role.is_some_and(|role| role >= ContainerRole::Editor))
 }
 
+/// Verifies under `WorkspaceMembers -> Users` shared locks (after `Container`/`BookingHost`)
+/// that `host_id` is an active, non-guest, non-suspended workspace worker who may manage
+/// cards on `board_id`.
+pub(super) async fn host_works_and_manages_cards(
+    scope: &mut Scope<'_>,
+    board_id: &str,
+    host_id: &str,
+) -> Result<bool, StoreError> {
+    let mut board_sql = scope.sql("SELECT workspace_id FROM containers WHERE id = ");
+    board_sql.bind(Id(board_id));
+    let Some(board_row) = scope.fetch_optional(board_sql).await? else {
+        return Ok(false);
+    };
+    let workspace_id = board_row.id(0)?;
+    let mut member_sql = scope.sql("SELECT role FROM workspace_members WHERE workspace_id = ");
+    member_sql
+        .bind(Id(&workspace_id))
+        .push_bind(" AND user_id = ", Id(host_id))
+        .push_lock(scope.row_lock(
+            LockRank::WorkspaceMembers,
+            &format!("{workspace_id}:{host_id}"),
+            RowLock::Share,
+        ));
+    let Some(member_row) = scope.fetch_optional(member_sql).await? else {
+        return Ok(false);
+    };
+    if member_row.text(0)? == "guest" {
+        return Ok(false);
+    }
+    let mut user_sql = scope.sql(
+        "SELECT 1 FROM users WHERE deleted_at IS NULL AND erased_at IS NULL \
+         AND processing_suspended_at IS NULL AND id = ",
+    );
+    user_sql
+        .bind(Id(host_id))
+        .push_lock(scope.row_lock(LockRank::Users, host_id, RowLock::Share));
+    if scope.fetch_optional(user_sql).await?.is_none() {
+        return Ok(false);
+    }
+    host_manages_cards(scope, board_id, host_id).await
+}
+
 /// Holds the row of the handle's organization against any change (`FOR SHARE`), at its
 /// rank, before the board's: [`StoreError::NotFound`] unless it is in use, one people
 /// work in together, with its public links on.
@@ -300,7 +342,10 @@ async fn taking_page(
         .push(
             " AND EXISTS (SELECT 1 FROM containers AS b \
              JOIN workspace_members AS wm ON wm.workspace_id = b.workspace_id \
-             WHERE b.id = p.container_id AND wm.user_id = p.host_id AND wm.role <> 'guest')",
+             JOIN users AS u ON u.id = p.host_id \
+             WHERE b.id = p.container_id AND wm.user_id = p.host_id AND wm.role <> 'guest' \
+               AND u.deleted_at IS NULL AND u.erased_at IS NULL \
+               AND u.processing_suspended_at IS NULL)",
         );
     let found = scope
         .fetch_optional(sql)

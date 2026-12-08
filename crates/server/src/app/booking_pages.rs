@@ -220,8 +220,11 @@ impl App {
             .await
             .is_ok_and(|reached| {
                 reached
-                    .require(ContainerPermission::ManageCards, PAGE)
-                    .is_ok()
+                    .access()
+                    .is_some_and(|access| access.actor.works_there())
+                    && reached
+                        .require(ContainerPermission::ManageCards, PAGE)
+                        .is_ok()
             });
         Ok(host_makes_cards.then_some((app, page)))
     }

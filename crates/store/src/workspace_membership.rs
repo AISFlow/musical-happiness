@@ -236,7 +236,7 @@ async fn change_role(
             .await?;
         crate::unit_reviews::forget_user_in_workspace_unjoined(scope, workspace_id, user_id)
             .await?;
-        // And their stars on what a guest is not invited to, as those rows go.
+        crate::board_forms::forget_booking_host_in_workspace(scope, workspace_id, user_id).await?;
         crate::favorites::forget_user_in_workspace_unjoined(scope, workspace_id, user_id).await?;
     }
     Ok(Some(MembershipChange::Done { taken_over }))

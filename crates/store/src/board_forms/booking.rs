@@ -12,7 +12,7 @@ use fvoci_model::scheduling::booking::{
 };
 use fvoci_model::{RefusalReason, Refusals};
 
-use super::booking_claim::{host_manages_cards, take_host_turn};
+use super::booking_claim::{host_works_and_manages_cards, take_host_turn};
 use super::rows::hold_board;
 use crate::Store;
 use crate::db::{Id, Param, Row, Scope, Time};
@@ -59,11 +59,11 @@ impl Store {
         page.settings.validate()?;
         self.transaction(async |scope| {
             hold_board(scope, &page.board_id).await?;
-            if !host_manages_cards(scope, &page.board_id, &page.host_id).await? {
-                return Err(StoreError::not_found("booking page"));
-            }
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
             take_host_turn(scope, &org_id, &page.host_id).await?;
+            if !host_works_and_manages_cards(scope, &page.board_id, &page.host_id).await? {
+                return Err(StoreError::not_found("booking page"));
+            }
             let mut sql = scope.sql("SELECT count(*) FROM booking_pages WHERE host_id = ");
             sql.bind(Id(&page.host_id));
             let held = count(scope, sql).await?;
@@ -150,7 +150,7 @@ impl Store {
             let Some(mut page) = held_page(scope, of).await? else {
                 return Ok(None);
             };
-            if !host_manages_cards(scope, &page.board_id, &page.host_id).await? {
+            if !host_works_and_manages_cards(scope, &page.board_id, &page.host_id).await? {
                 return Ok(None);
             }
             patch.apply(&mut page.settings);
@@ -186,7 +186,7 @@ impl Store {
             let Some(mut page) = held_page(scope, of).await? else {
                 return Ok(None);
             };
-            if !host_manages_cards(scope, &page.board_id, &page.host_id).await? {
+            if !host_works_and_manages_cards(scope, &page.board_id, &page.host_id).await? {
                 return Ok(None);
             }
             let mut sql = scope.sql("UPDATE booking_pages SET token = ");

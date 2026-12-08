@@ -7,7 +7,7 @@
 //! doomed in `loose_objects` in the same transaction; callers also delete the object
 //! immediately after commit so storage is reclaimed without waiting for housekeeping.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use fvoci_model::{BlobKey, BlobRef, FileRecord, Sha256Digest};
 
@@ -19,6 +19,12 @@ use crate::loose_objects::{self, LooseState};
 use crate::storage_quota;
 pub use crate::storage_quota::SettleReservation;
 use crate::uploads;
+
+mod refs;
+
+pub(crate) use refs::{
+    adjust_refs_in_tx, apply_locked_deltas_in_tx, dec_refs_in_tx, lock_blobs_in_tx,
+};
 
 /// Fencing witness for completing a TUS file upload inside the blob commit transaction.
 #[derive(Debug, Clone, Copy)]
@@ -186,132 +192,30 @@ pub(crate) async fn held_blob_paths(
         .collect()
 }
 
-/// Locks the deduplicated sorted set of `blob_ids` under `LockRank::Blob` (`FOR UPDATE`),
-/// returning `(blob_id, org_id, ref_count)` for every row found.
-///
-/// Acquiring this lock before `INSERT`/`UPDATE` on tables with foreign keys to `blobs`
-/// prevents PostgreSQL `FOR KEY SHARE` -> `FOR UPDATE` upgrade deadlocks under concurrency.
-pub(crate) async fn lock_blobs_in_tx(
-    scope: &mut Scope<'_>,
-    blob_ids: &[&str],
-) -> Result<Vec<(String, String, i64)>, StoreError> {
-    let unique: Vec<&str> = blob_ids
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    if unique.is_empty() {
-        return Ok(Vec::new());
+/// Acquires or creates the 0-byte empty blob row (`size = 0`) without touching S3.
+pub(crate) async fn acquire_empty_blob_in_tx(scope: &mut Scope<'_>) -> Result<BlobRef, StoreError> {
+    let sha256 = fvoci_model::dav::empty_blob_sha256();
+    if let Some(existing) = find_and_inc_in_tx(scope, sha256).await? {
+        return Ok(existing);
     }
-    let mut lock = scope.sql("SELECT blob_id, org_id, ref_count FROM blobs WHERE blob_id IN (");
-    lock.bind_list(unique.iter().map(|id| Id(id)))
-        .push(") ORDER BY blob_id")
-        .push_lock(scope.rows_lock(LockRank::Blob, unique.iter().copied(), RowLock::Update));
-    scope
-        .fetch_all(lock)
-        .await?
-        .iter()
-        .map(|row| Ok((row.id(0)?, row.id(1)?, row.int(2)?)))
-        .collect()
-}
-
-/// Applies signed `ref_count` deltas to rows already locked by [`lock_blobs_in_tx`].
-///
-/// Deletes and dooms any blob whose `ref_count` reaches `0`, returning the zeroed
-/// `blobs/{blob_id}` paths, or `Ok(None)` if any blob with a positive net delta was not
-/// present in `locked`.
-pub(crate) async fn apply_locked_deltas_in_tx(
-    scope: &mut Scope<'_>,
-    locked: &[(String, String, i64)],
-    deltas: &[(String, Option<String>, i64)],
-) -> Result<Option<Vec<String>>, StoreError> {
-    let mut net: BTreeMap<&str, i64> = BTreeMap::new();
-    for (blob_id, _, delta) in deltas {
-        *net.entry(blob_id.as_str()).or_default() += *delta;
-    }
-    if net
-        .iter()
-        .any(|(&id, &d)| d > 0 && !locked.iter().any(|(b, _, _)| b == id))
-    {
-        return Ok(None);
-    }
-    let mut zeroed_paths = Vec::new();
-    let mut doomed = Vec::new();
-    for (blob_id, row_org, cur_ref) in locked {
-        let delta: i64 = deltas
-            .iter()
-            .filter(|(id, org, _)| {
-                id == blob_id && org.as_deref().is_none_or(|wanted| wanted == row_org)
-            })
-            .map(|(_, _, d)| *d)
-            .sum();
-        if delta == 0 {
-            continue;
-        }
-        let next_ref = cur_ref.saturating_add(delta).max(0);
-        if next_ref == 0 {
-            let mut del = scope.sql("DELETE FROM blobs WHERE blob_id = ");
-            del.bind(Id(blob_id))
-                .push_bind(" AND org_id = ", Id(row_org));
-            scope.execute(del).await?;
-            let path = BlobKey::for_id(blob_id);
-            let org_for_doom = loose_objects::org_column(scope).map(|_| row_org.clone());
-            doomed.push((path.clone(), org_for_doom));
-            zeroed_paths.push(path);
-        } else {
-            let mut upd = scope.sql("UPDATE blobs SET ref_count = ");
-            upd.bind(next_ref)
-                .push_bind(" WHERE blob_id = ", Id(blob_id))
-                .push_bind(" AND org_id = ", Id(row_org));
-            scope.execute(upd).await?;
-        }
-    }
-    loose_objects::doom(scope, &doomed).await?;
-    Ok(Some(zeroed_paths))
-}
-
-/// Decrements `ref_count` for each `(blob_id, optional_org_id)` under deterministic
-/// `ORDER BY blob_id FOR UPDATE` locking.
-///
-/// Any blob whose `ref_count` reaches `0` is deleted from `blobs` and recorded in
-/// `loose_objects` (`doomed`) in the same transaction. Returns the `blobs/{blob_id}` paths
-/// that reached `0` so callers can delete them from storage right after commit.
-pub(crate) async fn dec_refs_in_tx(
-    scope: &mut Scope<'_>,
-    refs: &[(String, Option<String>)],
-) -> Result<Vec<String>, StoreError> {
-    if refs.is_empty() {
-        return Ok(Vec::new());
-    }
-    let deltas: Vec<(String, Option<String>, i64)> = refs
-        .iter()
-        .map(|(id, org)| (id.clone(), org.clone(), -1))
-        .collect();
-    let ids: Vec<&str> = refs.iter().map(|(id, _)| id.as_str()).collect();
-    let locked = lock_blobs_in_tx(scope, &ids).await?;
-    Ok(apply_locked_deltas_in_tx(scope, &locked, &deltas)
-        .await?
-        .unwrap_or_default())
-}
-
-/// Applies signed `ref_count` deltas (`+inc` / `-dec`) across multiple blobs in one
-/// sorted `ORDER BY blob_id FOR UPDATE` lock acquisition, preventing `(Blob, id)` rank
-/// inversions when a transaction both increments new blobs and decrements old/pruned ones.
-///
-/// Returns `Ok(false)` if any blob with a positive net delta does not exist.
-pub(crate) async fn adjust_refs_in_tx(
-    scope: &mut Scope<'_>,
-    deltas: &[(String, Option<String>, i64)],
-) -> Result<bool, StoreError> {
-    if deltas.is_empty() {
-        return Ok(true);
-    }
-    let ids: Vec<&str> = deltas.iter().map(|(id, _, _)| id.as_str()).collect();
-    let locked = lock_blobs_in_tx(scope, &ids).await?;
-    Ok(apply_locked_deltas_in_tx(scope, &locked, deltas)
-        .await?
-        .is_some())
+    let new_id = fvoci_model::new_id();
+    let now = scope.now_millis();
+    let mut ins =
+        scope.sql("INSERT INTO blobs (blob_id, sha256, size, ref_count, created_at) VALUES (");
+    ins.bind(Id(&new_id))
+        .push_bind(", ", Param::Bytes(sha256.as_slice().to_vec()))
+        .push_bind(", 0, 1, ", Time(now))
+        .push(
+            ") ON CONFLICT (org_id, sha256) DO UPDATE \
+             SET ref_count = blobs.ref_count + 1 \
+             RETURNING blob_id",
+        );
+    let blob_id: String = scope.first(ins).await?.ok_or(StoreError::NoRows)?;
+    Ok(BlobRef {
+        blob_id,
+        sha256,
+        size: 0,
+    })
 }
 
 /// Completes a staged file batch at the end of a transaction: takes one sorted

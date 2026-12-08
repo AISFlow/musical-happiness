@@ -15,13 +15,14 @@
 //! | [`EntityTag`], [`EntityTagError`] | `ETag` of `GET`, `HEAD` and `PUT`, and `DAV:getetag`, made by [`EntityTag::strong`] from what the store keeps |
 //! | [`IfHeader`], [`ResourceTag`], [`ResourceState`] | every method that changes something: the lock tokens it submits, then whether it holds, given the state of the request URI and of each tag the route resolves |
 //! | [`Href`], [`HrefError`] | every `<D:href>` the server writes, and `Location`; an error is a name the store should not hold |
+//! | [`DavSegment`], [`PathMode`], [`PathError`], [`parse_relative_path`] | percent-decoding, NFC canonicalization via [`fvoci_model::CleanFilename`], and Windows-projection refusal |
 //! | [`Propfind`], [`PropertyUpdate`], [`LockRequest`], [`Mkcol`] | the bodies of `PROPFIND`, `PROPPATCH`, `LOCK` and extended `MKCOL` |
 //! | [`PropertyChange`], [`LockInfo`], [`LockScope`], [`MkcolType`] | what those bodies hold, which the route applies |
-//! | [`BodyError`], [`Malformed`], [`Unexpected`] | every body refused: [`BodyError::status`] and [`BodyError::precondition`] are the answer, 415 for a `MKCOL` body that is not a `DAV:mkcol`; [`Malformed`] and [`Unexpected`] name each cause |
+//! | [`BodyError`], [`Malformed`], [`Unexpected`] | every body refused: [`BodyError::status`] and [`BodyError::precondition`] are the answer, 415 for a well-formed `MKCOL` body with a foreign (non-`DAV:`) root element; [`Malformed`] and [`Unexpected`] name each cause |
 //! | [`PropertyName`] | the key the store keeps a dead property under ([`PropertyName::namespace`], [`PropertyName::local_name`]), and which names are live ([`PropertyName::live`]) |
 //! | [`Property`] | a dead property, as `PROPPATCH` sets it, the store keeps it ([`Property::as_xml`], [`Property::from_xml`]) and `PROPFIND` gives it back; also the owner of a lock |
-//! | [`MultiStatus`], [`PropResult`], [`Prop`] | the `207` of `PROPFIND`, `PROPPATCH`, `DELETE`, `COPY`, `MOVE` and `LOCK` |
-//! | [`MultiStatusTooLarge`], [`MAX_MULTISTATUS_BYTES`] | a `207` the route stops writing: [`MultiStatusTooLarge::status`], 507, is the answer instead |
+//! | [`MultiStatus`], [`encode_properties_response`], [`MULTISTATUS_OPEN`], [`MULTISTATUS_CLOSE`] | in-memory `207` for mutations and chunked per-response `207` streaming for `PROPFIND` |
+//! | [`MultiStatusTooLarge`], [`ResponseTooLarge`], [`LockResponseError`] | response bounds ([`MAX_MULTISTATUS_BYTES`], [`MAX_RESPONSE_BYTES`], [`MAX_SHARED_LOCKS`], [`MAX_LOCK_RESPONSE_BYTES`]), each answering 507 |
 //! | [`LiveProperty`], [`LiveName`], [`ActiveLock`], [`ResourceKind`] | the properties the server computes, RFC 4331's quota among them |
 //! | [`HttpTime`], [`TimeError`] | `DAV:creationdate`, `DAV:getlastmodified` and `Last-Modified`, from the store's times |
 //! | [`mkcol_response`], [`lock_response`] | the bodies of extended `MKCOL` and of `LOCK` |
@@ -29,14 +30,15 @@
 //! | [`MAX_BODY_BYTES`] | the most a route reads of a request body before it answers 413 |
 //! | [`MAX_PROPERTY_BYTES`] | the bound of the store's column of dead properties and lock owners |
 //!
-//! Names are not handled here: turning a request path or `Destination` into the names
-//! of the store, and what a name may be, is the server's. [`Href`] only writes a path
-//! whose names are already clean.
+//! Path segments pass through [`DavSegment`] (backed by [`fvoci_model::CleanFilename`])
+//! for UTF-8 percent-decoding, NFC canonicalization and Windows-projection refusals;
+//! [`Href`] writes RFC 3986 percent-encoded NFC paths.
 
 mod condition;
 mod header;
 mod href;
 mod method;
+mod path;
 mod token;
 mod xml;
 
@@ -44,11 +46,14 @@ pub use condition::{IfHeader, ResourceState, ResourceTag};
 pub use header::{Depth, Header, HeaderError, Overwrite, Timeout};
 pub use href::{Href, HrefError};
 pub use method::{Method, UnknownMethod};
+pub use path::{DavSegment, PathError, PathMode, parse_relative_path};
 pub use token::{EntityTag, EntityTagError, LockToken, StateToken};
 pub use xml::{
-    ActiveLock, BodyError, HttpTime, LiveName, LiveProperty, LockInfo, LockRequest, LockScope,
-    MAX_BODY_BYTES, MAX_MULTISTATUS_BYTES, MAX_PROPERTY_BYTES, Malformed, Mkcol, MkcolType,
-    MultiStatus, MultiStatusTooLarge, Precondition, Prop, PropResult, Property, PropertyChange,
-    PropertyName, PropertyUpdate, Propfind, ResourceKind, Status, TimeError, Unexpected,
-    lock_response, mkcol_response,
+    ActiveLock, BodyError, HttpTime, LiveName, LiveProperty, LockInfo, LockRequest,
+    LockResponseError, LockScope, MAX_BODY_BYTES, MAX_LOCK_RESPONSE_BYTES, MAX_MULTISTATUS_BYTES,
+    MAX_PROPERTY_BYTES, MAX_RESPONSE_BYTES, MAX_SHARED_LOCKS, MULTISTATUS_CLOSE, MULTISTATUS_OPEN,
+    Malformed, Mkcol, MkcolType, MultiStatus, MultiStatusTooLarge, Precondition, Prop, PropResult,
+    Property, PropertyChange, PropertyName, PropertyUpdate, Propfind, ResourceKind,
+    ResponseTooLarge, Status, TimeError, Unexpected, encode_properties_response, lock_response,
+    mkcol_response,
 };
