@@ -146,6 +146,8 @@ pub enum ProductStatMetric {
     ActiveOrgsForms,
     /// Live shared organizations with MCP tool activity on that UTC day.
     ActiveOrgsMcp,
+    /// Live shared organizations with WebDAV activity on that UTC day.
+    ActiveOrgsWebdav,
     /// Shared organizations that completed EDU self-service verification on that UTC day.
     EduConversions,
 }
@@ -164,6 +166,7 @@ words!(
     MailUtilization => "mail_utilization",
     ActiveOrgsForms => "active_orgs_forms",
     ActiveOrgsMcp => "active_orgs_mcp",
+    ActiveOrgsWebdav => "active_orgs_webdav",
     EduConversions => "edu_conversions",
 );
 
@@ -275,7 +278,10 @@ impl ProductStatMetric {
             Self::StorageUtilization | Self::FormsUtilization | Self::MailUtilization => {
                 &UTILIZATION_BUCKETS
             }
-            Self::ActiveOrgsForms | Self::ActiveOrgsMcp | Self::EduConversions => &TOTAL_BUCKETS,
+            Self::ActiveOrgsForms
+            | Self::ActiveOrgsMcp
+            | Self::ActiveOrgsWebdav
+            | Self::EduConversions => &TOTAL_BUCKETS,
         }
     }
 }
@@ -371,6 +377,8 @@ pub enum OrgActivitySurface {
     Forms,
     /// Shared-organization MCP workspace tool invocation.
     Mcp,
+    /// Shared-organization WebDAV request.
+    Webdav,
 }
 
 /// Text that names no organization activity surface.
@@ -383,6 +391,7 @@ words!(
     ParseOrgActivitySurfaceError,
     Forms => "forms",
     Mcp => "mcp",
+    Webdav => "webdav",
 );
 
 /// One row of `product_daily_stats`: a UTC day, a metric, a bucket, and its count

@@ -389,3 +389,109 @@ async fn an_attachment_is_called_by_the_name_its_file_is_kept_under() {
     );
     ts.teardown().await;
 }
+
+/// WebDAV stores and serves NFC even when macOS Finder sends decomposed NFD paths, and
+/// refuses (400, never silently renames) any segment the Windows projection would alter.
+#[tokio::test]
+async fn dav_nfd_canonicalizes_to_nfc_and_refuses_windows_unsafe_names() {
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+    const SEG: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+
+    let ts = Setup::native().start().await.init_basic().await;
+    let tok = crate::dav_basic::issue_dav_token(&ts.client, json!({"name": "Finder"})).await;
+    let enc = |s: &str| utf8_percent_encode(s, SEG).to_string();
+
+    let composed = "한글 보고서 2026.pdf";
+    let mac_url = format!("/dav/personal/{}", enc(&decomposed(composed)));
+    let canonical_url = format!("/dav/personal/{}", enc(composed));
+
+    let put = crate::dav_basic::dav_send(
+        &ts.base_url,
+        "PUT",
+        &mac_url,
+        Some(&tok.token),
+        &[],
+        b"korean-pdf".to_vec(),
+    )
+    .await;
+    assert_eq!(put.status, reqwest::StatusCode::CREATED);
+
+    let pf = crate::dav_basic::dav_send(
+        &ts.base_url,
+        "PROPFIND",
+        "/dav/personal/",
+        Some(&tok.token),
+        &[("depth", "1")],
+        vec![],
+    )
+    .await;
+    assert_eq!(pf.status, reqwest::StatusCode::MULTI_STATUS);
+    let xml = pf.text();
+    assert!(
+        xml.contains(&canonical_url),
+        "PROPFIND href must be NFC: {xml}"
+    );
+    assert!(xml.contains(composed), "displayname must be NFC: {xml}");
+
+    for url in [&mac_url, &canonical_url] {
+        let g = crate::dav_basic::dav_send(&ts.base_url, "GET", url, Some(&tok.token), &[], vec![])
+            .await;
+        assert_eq!(g.status, reqwest::StatusCode::OK);
+        assert_eq!(g.body, b"korean-pdf");
+        let cd = g.header("content-disposition").expect("CD");
+        assert!(cd.contains(&enc(composed)), "{cd}");
+    }
+
+    let moved_target = "한글 이동 2026.pdf";
+    let moved_mac = format!("/dav/personal/{}", enc(&decomposed(moved_target)));
+    let moved_canonical = format!("/dav/personal/{}", enc(moved_target));
+    let mv = crate::dav_basic::dav_send(
+        &ts.base_url,
+        "MOVE",
+        &mac_url,
+        Some(&tok.token),
+        &[("destination", &moved_mac)],
+        vec![],
+    )
+    .await;
+    assert_eq!(mv.status, reqwest::StatusCode::CREATED);
+    let pf2 = crate::dav_basic::dav_send(
+        &ts.base_url,
+        "PROPFIND",
+        "/dav/personal/",
+        Some(&tok.token),
+        &[("depth", "1")],
+        vec![],
+    )
+    .await;
+    assert!(pf2.text().contains(&moved_canonical));
+
+    for bad in [
+        "한글 보고서: 2026?.pdf",
+        &decomposed("한글 보고서: 2026?.pdf"),
+        "NUL.pdf",
+        "CON.txt",
+        "colon:name.txt",
+        "query?name.txt",
+        "trailing.",
+        "trailing ",
+    ] {
+        let url = format!("/dav/personal/{}", enc(bad));
+        let resp = crate::dav_basic::dav_send(
+            &ts.base_url,
+            "PUT",
+            &url,
+            Some(&tok.token),
+            &[],
+            b"bad".to_vec(),
+        )
+        .await;
+        assert_eq!(resp.status, reqwest::StatusCode::BAD_REQUEST, "{bad:?}");
+        assert!(!resp.text().is_empty(), "plain reason for {bad:?}");
+    }
+    ts.teardown().await;
+}

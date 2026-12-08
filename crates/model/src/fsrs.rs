@@ -108,6 +108,9 @@ pub enum FsrsSourceKind {
     File,
     /// Forward-compatible academic paper anchor (`targetId` UUID + `pageNumber` + `quote`).
     Paper,
+    /// A reader item of the workspace (`targetId`, no container) and the highlight the
+    /// card was made from (`sectionAnchor` `hl-<highlightId>`).
+    Reader,
 }
 
 impl FsrsSourceKind {
@@ -120,6 +123,7 @@ impl FsrsSourceKind {
             Self::Unit => "unit",
             Self::File => "file",
             Self::Paper => "paper",
+            Self::Reader => "reader",
         }
     }
 }
@@ -132,7 +136,7 @@ impl fmt::Display for FsrsSourceKind {
 
 /// Error returned when a source kind word is unrecognized.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("sourceKind must be one of wiki, card, unit, file, or paper (got {0:?})")]
+#[error("sourceKind must be one of wiki, card, unit, file, paper, or reader (got {0:?})")]
 pub struct ParseFsrsSourceKindError(pub String);
 
 impl FromStr for FsrsSourceKind {
@@ -145,6 +149,7 @@ impl FromStr for FsrsSourceKind {
             "unit" => Ok(Self::Unit),
             "file" => Ok(Self::File),
             "paper" => Ok(Self::Paper),
+            "reader" => Ok(Self::Reader),
             other => Err(ParseFsrsSourceKindError(other.to_owned())),
         }
     }
@@ -154,7 +159,7 @@ impl FromStr for FsrsSourceKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FsrsSourceAnchor {
-    /// Kind of origin (`wiki`, `card`, `unit`, `file`, or `paper`).
+    /// Kind of origin (`wiki`, `card`, `unit`, `file`, `paper`, or `reader`).
     pub kind: FsrsSourceKind,
     /// Owning container ID (wiki, board, or course; optional for `paper`).
     #[serde(default)]
@@ -296,6 +301,24 @@ fn check_anchor_ids(
                     "targetId",
                     RefusalReason::Invalid,
                     "targetId must be a valid UUID for paper anchors",
+                );
+            }
+        }
+        FsrsSourceKind::Reader => {
+            if container_id.is_some() {
+                refused.refuse_within(
+                    "source",
+                    "containerId",
+                    RefusalReason::Invalid,
+                    "a reader anchor names no container",
+                );
+            }
+            if !is_id(target_id) {
+                refused.refuse_within(
+                    "source",
+                    "targetId",
+                    RefusalReason::Invalid,
+                    "targetId must be the UUID of a reader item",
                 );
             }
         }

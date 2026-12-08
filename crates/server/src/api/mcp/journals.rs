@@ -361,34 +361,47 @@ pub(super) async fn update_journal_entry(
         }
         None => BodyChange::Keep,
     };
-    let append_body = match args.append_markdown.as_deref() {
-        Some(md) => match body_of_markdown(None, md)? {
-            BodyChange::Set(doc) => {
-                ws.app
-                    .check_body_files(&args.journal_id, Some(&doc))
-                    .await
-                    .map_err(|error| error.moved("/body", "/appendMarkdown"))?;
-                Some(doc)
-            }
-            BodyChange::Clear | BodyChange::Keep => None,
-        },
-        None => None,
-    };
-    let validated = JournalEntryPatch {
-        title: args.title,
-        recorded_at: args.recorded_at,
-        tags: args.tags,
-        body,
-        append_body,
-        read_at: args.read_at,
+    if let Some(md) = args.append_markdown.as_deref() {
+        ws.app
+            .markdown_to_append(&args.journal_id, md)
+            .await
+            .map_err(|error| error.moved("/markdown", "/appendMarkdown"))?;
     }
-    .check_request()
-    .map_err(AppError::from)?;
-    let patched = ws
-        .app
-        .patch_journal_entry(&on, &existing, &validated, ChangeNotification::Send)
-        .await?;
-    let mut entry = JournalEntry::from(patched);
+    let has_patch = args.title.is_some()
+        || args.recorded_at.is_some()
+        || args.tags.is_some()
+        || !body.is_keep()
+        || args.read_at.is_some();
+    let updated = if has_patch {
+        let validated = JournalEntryPatch {
+            title: args.title,
+            recorded_at: args.recorded_at,
+            tags: args.tags,
+            body,
+            append_body: None,
+            read_at: args.read_at,
+        }
+        .check_request()
+        .map_err(AppError::from)?;
+        ws.app
+            .patch_journal_entry(
+                &on,
+                &existing,
+                &validated,
+                ChangeNotification::Send,
+                ws.caller.agent(),
+            )
+            .await?
+    } else {
+        existing
+    };
+    if let Some(md) = args.append_markdown.as_deref() {
+        ws.app
+            .append_markdown(&ws.caller, &updated.id, &args.journal_id, md)
+            .await
+            .map_err(|error| error.moved("/markdown", "/appendMarkdown"))?;
+    }
+    let mut entry = JournalEntry::from(updated);
     ws.app
         .put_journal_entry_in_markdown(ws.markdown_reader(), &mut entry)
         .await?;

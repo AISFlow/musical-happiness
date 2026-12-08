@@ -15,19 +15,19 @@ use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::body::decode_object;
-use super::body_versions::version_number;
-use super::contract::params::{
+use super::{READ_DENIED, journal_entry_reached};
+use crate::api::body::decode_object;
+use crate::api::body_versions::version_number;
+use crate::api::contract::params::{
     AcceptLanguage, JournalDiffFromVersion, JournalDiffToVersion, JournalEntryId, JournalId,
     JournalVersionNumber, MemberWorkspaceId, SealsBefore, SealsLimit,
 };
-use super::contract::tag;
-use super::disposition::{Disposition, content_disposition};
-use super::items::{ItemOf, JournalEntryItem};
-use super::journals::{READ_DENIED, journal_entry_reached};
-use super::query::QueryParams;
-use super::workspace::InJournal;
-use super::{ApiResult, Delegated, Read, accept_language, created, json_response};
+use crate::api::contract::tag;
+use crate::api::disposition::{Disposition, content_disposition};
+use crate::api::items::{ItemOf, JournalEntryItem};
+use crate::api::query::QueryParams;
+use crate::api::workspace::InJournal;
+use crate::api::{ApiResult, Delegated, Read, accept_language, created, json_response};
 use crate::app::App;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;

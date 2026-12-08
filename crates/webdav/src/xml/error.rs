@@ -39,9 +39,10 @@ pub enum BodyError {
     /// Well-formed, but not what the method takes.
     #[error("the body is not what the method takes: {0}")]
     Invalid(#[from] Unexpected),
-    /// The body of an extended `MKCOL` whose root is not `DAV:mkcol`: a body the server
-    /// does not understand, 415 (RFC 5689 §3), where one that is not XML is 400.
-    #[error("the body of the MKCOL is not a DAV:mkcol")]
+    /// A well-formed extended `MKCOL` body whose root is in a foreign (non-`DAV:`)
+    /// namespace: a media format the server does not understand, 415 (RFC 5689 §3),
+    /// whereas malformed XML or another `DAV:` root element is 400.
+    #[error("the body of the MKCOL has a foreign root element")]
     NotMkcol,
 }
 
@@ -134,8 +135,9 @@ pub enum Unexpected {
     /// An XML declaration of an encoding other than UTF-8.
     #[error("an encoding other than UTF-8")]
     Encoding,
-    /// A root element other than the method's: `DAV:propfind`, `DAV:propertyupdate`
-    /// or `DAV:lockinfo`. `MKCOL`'s is [`BodyError::NotMkcol`].
+    /// A root element other than the method's: `DAV:propfind`, `DAV:propertyupdate`,
+    /// `DAV:lockinfo`, or another `DAV:` root for `MKCOL` (a foreign-namespace `MKCOL`
+    /// root is [`BodyError::NotMkcol`]).
     #[error("a root element other than the method's")]
     Root,
     /// A `DAV:propfind` without `prop`, `propname` or `allprop`.

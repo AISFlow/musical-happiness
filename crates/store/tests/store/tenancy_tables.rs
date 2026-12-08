@@ -462,12 +462,12 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     store
         .delete_block(&card.id, &user_id)
         .await
-        .expect("a card goes to the trash");
+        .expect("card deleted");
     let gone = common::create_test_boards(store, &board.workspace_id, &user_id, 1).await;
     store
         .delete_container(&gone[0].id, &user_id)
         .await
-        .expect("a board goes to the trash");
+        .expect("board deleted");
     common::sign_in_under_way(store, username).await;
     a_link_for_a_guest(store, &board, &user_id).await;
     ai_settings_set(store, &user_id, username).await;
@@ -476,6 +476,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     crate::oidc_domains::seed_domain(store, &user_id, username).await;
     a_trip_with_all_tabs(store, &board.workspace_id, &user_id).await;
     crate::edu_and_stats::seed_for_tenancy(store, &user_id).await;
+    crate::dav::seed_for_tenancy(store, &board.workspace_id, &user_id, username).await;
     crate::wiki_seals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     crate::journals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     (card.id, user_id)

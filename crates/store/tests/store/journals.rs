@@ -4,9 +4,12 @@
 use fvoci_model::journal::{
     ENTRIES_PER_JOURNAL, JOURNAL_TAGS_SUMMARY_MAX, JournalEntry, JournalEntryPatch, NewJournalEntry,
 };
-use fvoci_model::{Body, BodyChange, Container, ContainerKind, ContainerVisibility, new_id};
-use fvoci_store::Store;
+use fvoci_model::{
+    Body, BodyChange, BodyVersionCause, Container, ContainerKind, ContainerVisibility,
+    NotificationKind, new_id,
+};
 use fvoci_store::journals::JournalEntryFilter;
+use fvoci_store::{ByAgent, Store};
 use serde_json::json;
 
 use crate::common;
@@ -228,7 +231,7 @@ async fn journal_tag_patch_and_trash_restore_roundtrip() {
     }
     .check_request()
     .expect("valid patch");
-    test.patch_journal_entry(&journal.id, &e2.id, &patch, &user_id)
+    test.patch_journal_entry(&journal.id, &e2.id, &patch, &user_id, None)
         .await
         .expect("patched");
     let tags_after = test
@@ -256,6 +259,118 @@ async fn journal_tag_patch_and_trash_restore_roundtrip() {
     );
     assert_eq!(restored.id, e1.id);
     assert_eq!(restored.tags, vec!["pcr", "run 1"]);
+
+    test.teardown().await;
+}
+
+fn mention_doc(user_id: &str, text: &str) -> Body {
+    Body::parse(json!({
+        "type": "doc",
+        "content": [{"type": "paragraph", "content": [
+            {"type": "text", "text": text},
+            {"type": "mention", "attrs": {"userId": user_id}}
+        ]}]
+    }))
+    .expect("valid mention body")
+    .expect("non-empty body")
+}
+
+#[tokio::test]
+async fn journal_agent_writes_record_body_version_and_mention_attribution() {
+    let test = common::setup().await;
+    let author = common::user(&test, "agent-author").await;
+    let teammate = common::user(&test, "agent-teammate").await;
+    let watcher = common::user(&test, "agent-watcher").await;
+    let journal = new_journal_container(&test, &author).await;
+    let token_id = new_id();
+    let agent = ByAgent {
+        token_id: &token_id,
+        token_name: "lab-agent",
+        notify_self: true,
+    };
+
+    let ts = 1_765_200_000_000_i64;
+    let entry = test
+        .by_agent(agent)
+        .create_journal_entry(
+            &journal.id,
+            NewJournalEntry {
+                title: "Initial".to_owned(),
+                recorded_at: Some(ts),
+                tags: vec!["pcr".to_owned()],
+                body: Some(mention_doc(&author, "Ping ")),
+            }
+            .check_request(ts)
+            .expect("valid"),
+            ENTRIES_PER_JOURNAL,
+            &author,
+        )
+        .await
+        .expect("entry created by agent");
+
+    let later = test.now_millis() + 1_000_000;
+    let events = test
+        .due_notification_events(later, 100)
+        .await
+        .expect("outbox read");
+    assert!(events.iter().any(|ev| {
+        ev.block_id == entry.id
+            && ev.recipient_id == author
+            && ev.kind == NotificationKind::Mention
+            && ev.actor_token_name.as_deref() == Some("lab-agent")
+    }));
+
+    // Quiet agent patch records BodyVersionCause::Agent but suppresses mention notifications.
+    let quiet_patch = JournalEntryPatch {
+        body: BodyChange::Set(mention_doc(&teammate, "Quiet ")),
+        read_at: Some(entry.updated_at),
+        ..JournalEntryPatch::default()
+    }
+    .check_request()
+    .expect("valid quiet patch");
+    let after_quiet = test
+        .by_agent(agent)
+        .quietly()
+        .patch_journal_entry(&journal.id, &entry.id, &quiet_patch, &author, Some(agent))
+        .await
+        .expect("quiet agent patch");
+
+    let versions = test.body_versions(&entry.id).await.expect("body versions");
+    assert_eq!(versions[0].cause, BodyVersionCause::Agent);
+    assert_eq!(versions[0].agent_token_name.as_deref(), Some("lab-agent"));
+    let quiet_events = test
+        .due_notification_events(later, 100)
+        .await
+        .expect("outbox after quiet");
+    assert!(
+        !quiet_events
+            .iter()
+            .any(|ev| ev.block_id == entry.id && ev.recipient_id == teammate)
+    );
+
+    // Non-quiet agent patch mentioning watcher records agent-attributed notification.
+    let loud_patch = JournalEntryPatch {
+        body: BodyChange::Set(mention_doc(&watcher, "Ping watcher ")),
+        read_at: Some(after_quiet.updated_at),
+        ..JournalEntryPatch::default()
+    }
+    .check_request()
+    .expect("valid loud patch");
+    test.by_agent(agent)
+        .patch_journal_entry(&journal.id, &entry.id, &loud_patch, &author, Some(agent))
+        .await
+        .expect("loud agent patch");
+
+    let loud_events = test
+        .due_notification_events(later, 100)
+        .await
+        .expect("outbox after loud");
+    assert!(loud_events.iter().any(|ev| {
+        ev.block_id == entry.id
+            && ev.recipient_id == watcher
+            && ev.kind == NotificationKind::Mention
+            && ev.actor_token_name.as_deref() == Some("lab-agent")
+    }));
 
     test.teardown().await;
 }

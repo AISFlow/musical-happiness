@@ -616,6 +616,7 @@ const ORDERS: &[(&str, &str)] = &[
         "Ordered by team name in any letter case, by code point, then by identifier",
     ),
     ("getCourses", "Oldest first"),
+    ("getDavTokens", "newest first"),
     (
         "getDeletedCards",
         "The last deleted first; the pages cut that order",

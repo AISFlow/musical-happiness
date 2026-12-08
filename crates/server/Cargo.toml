@@ -23,6 +23,7 @@ fvoci-collab.workspace = true
 fvoci-model.workspace = true
 fvoci-pdf-text.workspace = true
 fvoci-store.workspace = true
+fvoci-webdav.workspace = true
 
 anyhow.workspace = true
 argon2.workspace = true
@@ -37,6 +38,7 @@ flate2.workspace = true
 form_urlencoded.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
+html5ever.workspace = true
 httpdate.workspace = true
 jiff.workspace = true
 jsonwebtoken.workspace = true

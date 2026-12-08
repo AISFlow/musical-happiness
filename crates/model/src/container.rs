@@ -18,7 +18,8 @@ pub use member::{ContainerMember, ContainerMemberPatch, MemberRef};
 pub use patch::ContainerPatch;
 pub use role::{ContainerRole, MinimumRole};
 
-use crate::JsonMap;
+/// A JSON object with free-form keys, as used for block fields and board properties.
+pub type JsonMap = serde_json::Map<String, serde_json::Value>;
 use crate::allowlist::holds_nul;
 use crate::board_ops::DoneWhen;
 use crate::card_property::{
