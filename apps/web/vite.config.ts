@@ -246,6 +246,14 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
+              // The strings of a published site's page (`/s/...`), which is read before
+              // signing in: kept out of the board's group, which a pre-auth page must not load.
+              name: 'i18n-site',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]site_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
               // Personal FSRS flashcard strings, loaded lazily with the FSRS deck & dialogs.
               name: 'i18n-fsrs',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]fsrs_/i,

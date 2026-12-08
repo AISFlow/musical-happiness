@@ -24,6 +24,8 @@ export type Route =
   | { readonly kind: 'emailRevert' }
   /** An intake form's address, filled in without an account. */
   | { readonly kind: 'form'; readonly formToken: string }
+  /** A published site (`/s/<slug>`), and a page or a card of it, read without an account. */
+  | { readonly kind: 'site'; readonly slug: string; readonly pageId?: string }
   | { readonly kind: 'invite'; readonly invitation?: string }
   | { readonly kind: 'org'; readonly orgId: string }
   | { readonly kind: 'operatorAdmin' }
@@ -227,6 +229,10 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
   if (segments[0] === 'forms' && segments.length === 2 && segments[1]) {
     return { kind: 'form', formToken: segments[1] };
   }
+  if (segments[0] === 's' && segments[1] && segments.length <= 3) {
+    const [, slug, pageId] = segments;
+    return pageId ? { kind: 'site', slug, pageId } : { kind: 'site', slug };
+  }
   if (segments[0] === 'invite') {
     if (segments.length === 1) return { kind: 'invite' };
     if (segments.length === 2) return { kind: 'invite', invitation: segments[1] };
@@ -259,6 +265,8 @@ export function settled(target: RouteTarget): Route {
   if (route.kind === 'emailConfirm' || route.emailConfirm) return { kind: 'emailConfirm' };
   if (route.kind === 'emailRevert' || route.emailRevert) return { kind: 'emailRevert' };
   if (route.formToken) return { kind: 'form', formToken: route.formToken };
+  // A site's address is made of nothing a workspace's is.
+  if (route.kind === 'site') return target as Route;
   if (route.kind === 'invite' || route.invitation !== undefined) {
     return route.invitation ? { kind: 'invite', invitation: route.invitation } : { kind: 'invite' };
   }
@@ -381,6 +389,8 @@ export function routePath(target: RouteTarget, basePath: string): string {
       return buildUrl('/revert-email', basePath);
     case 'form':
       return buildUrl(`/forms/${encodeURIComponent(next.formToken)}`, basePath);
+    case 'site':
+      return buildUrl(`/${['s', ...encodeParts([next.slug, next.pageId])].join('/')}`, basePath);
     case 'invite':
       return buildUrl(
         next.invitation ? `/invite/${encodeURIComponent(next.invitation)}` : '/invite',

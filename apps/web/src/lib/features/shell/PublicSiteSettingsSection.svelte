@@ -1,0 +1,261 @@
+<!--
+  The site section inside `ShareDialog.svelte`, for a board or a wiki of a shared space:
+  publishing it at `/s/<address>`, its address with the link it makes, the title and the
+  description readers and link previews see, and what readers may do: search it, copy
+  it as a template, and let search engines index it (off unless turned on). Nothing is
+  kept until Save, the one action of the section.
+-->
+<script lang="ts">
+  import { untrack } from 'svelte';
+
+  import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
+
+  import { readBasePath } from '$lib/chunk-reload.svelte.ts';
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import { buildUrl } from '$lib/logic/urls.ts';
+  import type { Container } from '$lib/logic/wire.ts';
+  import { isBackendError } from '$lib/state/backend.ts';
+  import {
+    NO_SITE,
+    SITE_DESCRIPTION_MAX,
+    SITE_TITLE_MAX,
+    SLUG_MAX,
+    slugFrom,
+    slugProblem,
+    type PublicSite,
+    type SlugProblem,
+  } from '$lib/state/public-site.ts';
+  import type { Workspace } from '$lib/state/workspace.svelte.ts';
+  import { Button } from '$lib/ui/button/index.js';
+  import { Input } from '$lib/ui/input/index.js';
+  import { Switch } from '$lib/ui/switch/index.js';
+  import { Textarea } from '$lib/ui/textarea/index.js';
+
+  interface Props {
+    workspace: Workspace;
+    container: Container;
+    /** Incremented by the dialog each time it opens to read the site again. */
+    openVersion: number;
+  }
+
+  let { workspace, container, openVersion }: Props = $props();
+
+  const uid = $props.id();
+  const base = readBasePath(document);
+
+  /** The settings as the server keeps them; undefined while they are read. */
+  let kept = $state.raw<PublicSite | undefined>(undefined);
+  /** The settings as the section first showed them, to tell whether any changed. */
+  let shown = $state.raw<PublicSite>(NO_SITE);
+  let draft = $state<PublicSite>({ ...NO_SITE });
+  let saving = $state(false);
+  let saved = $state(false);
+  /** Why the server refused the address, or the server or the organization refused it all. */
+  let refused = $state<SlugProblem | 'taken' | 'serverOff' | 'orgOff' | undefined>(undefined);
+  let readings = 0;
+
+  const problem = $derived(slugProblem(draft.slug));
+  const changed = $derived(kept !== undefined && JSON.stringify(shown) !== JSON.stringify(draft));
+  const address = $derived(new URL(buildUrl(`/s/${draft.slug}`, base), location.origin).href);
+  const slugError = $derived.by(() => {
+    const why = refused === 'taken' ? 'taken' : draft.enabled || draft.slug ? problem : undefined;
+    if (why === 'required') return m.share_site_slug_required();
+    if (why === 'format') return m.share_site_slug_format();
+    if (why === 'reserved') return m.share_site_slug_reserved();
+    return why === 'taken' ? m.share_site_slug_taken() : undefined;
+  });
+
+  async function read(id: string): Promise<void> {
+    const reading = ++readings;
+    kept = undefined;
+    refused = undefined;
+    saved = false;
+    try {
+      const site = await workspace.backend.publicSite(id);
+      if (reading !== readings) return;
+      kept = site;
+      shown = { ...site, slug: site.slug || slugFrom(container.title) };
+      draft = { ...shown };
+    } catch (error) {
+      if (reading !== readings) return;
+      if (isBackendError(error) && error.reason === 'sharing_disabled') refused = 'serverOff';
+      else workspace.report('load', error);
+    }
+  }
+
+  function syncSite(): () => void {
+    const id = container.id;
+    const version = openVersion;
+    untrack(() => {
+      if (version >= 0) void read(id);
+    });
+    return () => {
+      readings += 1;
+    };
+  }
+
+  async function save(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (saving || problem !== undefined) return;
+    const id = container.id;
+    const reading = ++readings;
+    saving = true;
+    saved = false;
+    refused = undefined;
+    try {
+      const site = await workspace.backend.setPublicSite(id, $state.snapshot(draft));
+      if (reading !== readings) return;
+      kept = site;
+      shown = site;
+      draft = { ...site };
+      saved = true;
+    } catch (error) {
+      if (reading !== readings) return;
+      refused = refusalOf(error);
+      if (refused === undefined) workspace.report('save', error);
+    } finally {
+      saving = false;
+    }
+  }
+
+  function refusalOf(error: unknown): typeof refused {
+    if (!isBackendError(error)) return undefined;
+    if (error.reason === 'slug_taken') return 'taken';
+    if (error.reason === 'sharing_disabled') return 'serverOff';
+    if (error.reason === 'public_links_off') return 'orgOff';
+    return error.errors.some((one) => one.pointer === '/slug') ? 'format' : undefined;
+  }
+
+  function edited(): void {
+    saved = false;
+    if (refused === 'taken' || refused === 'format') refused = undefined;
+  }
+</script>
+
+{#if container.kind === 'board' || container.kind === 'wiki'}
+  <form
+    class="grid gap-2 border-t pt-4"
+    aria-labelledby="{uid}-site"
+    data-testid="share-site-section"
+    onsubmit={save}
+    {@attach syncSite}
+  >
+    <h3 id="{uid}-site" class="font-medium">{m.share_site()}</h3>
+    {#if refused === 'serverOff'}
+      <p class="text-muted-foreground" role="status">{m.share_public_off()}</p>
+    {:else}
+      <label class="flex min-h-8 items-center gap-3 roomy:min-h-touch">
+        <span class="min-w-0 flex-1 text-muted-foreground">{m.share_site_description()}</span>
+        <Switch
+          bind:checked={draft.enabled}
+          disabled={!kept || saving}
+          aria-label={m.share_site_enabled()}
+          data-testid="share-site-enabled"
+          onCheckedChange={edited}
+        />
+      </label>
+      {#if refused === 'orgOff'}
+        <p class="text-destructive" role="alert">{m.share_site_org_off()}</p>
+      {/if}
+      {#if kept && (draft.enabled || kept.enabled)}
+        <div class="grid gap-1">
+          <label for="{uid}-slug" class="text-muted-foreground">{m.share_site_slug()}</label>
+          <Input
+            id="{uid}-slug"
+            bind:value={draft.slug}
+            maxlength={SLUG_MAX}
+            autocomplete="off"
+            spellcheck="false"
+            aria-invalid={slugError ? true : undefined}
+            aria-describedby="{uid}-slug-note"
+            data-testid="share-site-slug"
+            class="roomy:h-touch"
+            oninput={edited}
+          />
+          <p id="{uid}-slug-note" class={slugError ? 'text-destructive' : 'text-muted-foreground'}>
+            {slugError ?? m.share_site_slug_hint()}
+          </p>
+          <p class="truncate text-muted-foreground" data-testid="share-site-address">{address}</p>
+        </div>
+        <div class="grid gap-1">
+          <label for="{uid}-title" class="text-muted-foreground">{m.share_site_title()}</label>
+          <Input
+            id="{uid}-title"
+            bind:value={draft.siteTitle}
+            maxlength={SITE_TITLE_MAX}
+            placeholder={container.title || m.share_site_title_placeholder()}
+            data-testid="share-site-title"
+            class="roomy:h-touch"
+            oninput={edited}
+          />
+        </div>
+        <div class="grid gap-1">
+          <label for="{uid}-about" class="text-muted-foreground">{m.share_site_about()}</label>
+          <Textarea
+            id="{uid}-about"
+            bind:value={draft.siteDescription}
+            maxlength={SITE_DESCRIPTION_MAX}
+            data-testid="share-site-description"
+            oninput={edited}
+          />
+        </div>
+        {@render toggle('search', m.share_site_allow_search())}
+        {@render toggle('clone', m.share_site_allow_clone())}
+        {@render toggle('indexing', m.share_site_allow_indexing())}
+      {/if}
+      <div class="flex items-center gap-3">
+        <Button
+          type="submit"
+          class="roomy:min-h-touch"
+          disabled={!changed || saving || problem !== undefined}
+          data-testid="share-site-save"
+        >
+          {saving ? m.share_site_saving() : m.share_site_save()}
+        </Button>
+        {#if saved}
+          <span class="text-muted-foreground" role="status">{m.share_site_saved()}</span>
+        {/if}
+        {#if kept?.enabled && !changed}
+          <a
+            class="ml-auto inline-flex min-h-8 items-center gap-1 underline roomy:min-h-touch"
+            href={address}
+            target="_blank"
+            rel="noopener"
+            data-testid="share-site-open"
+          >
+            {m.share_site_open()}
+            <ExternalLinkIcon class="size-4" aria-hidden="true" />
+          </a>
+        {/if}
+      </div>
+    {/if}
+  </form>
+{/if}
+
+{#snippet toggle(which: 'search' | 'clone' | 'indexing', label: string)}
+  <label class="flex min-h-8 items-center gap-3 roomy:min-h-touch">
+    <span class="min-w-0 flex-1">{label}</span>
+    {#if which === 'search'}
+      <Switch
+        bind:checked={draft.allowSearch}
+        disabled={saving}
+        data-testid="share-site-search"
+        onCheckedChange={edited}
+      />
+    {:else if which === 'clone'}
+      <Switch
+        bind:checked={draft.allowTemplateClone}
+        disabled={saving}
+        data-testid="share-site-clone"
+        onCheckedChange={edited}
+      />
+    {:else}
+      <Switch
+        bind:checked={draft.allowIndexing}
+        disabled={saving}
+        data-testid="share-site-indexing"
+        onCheckedChange={edited}
+      />
+    {/if}
+  </label>
+{/snippet}

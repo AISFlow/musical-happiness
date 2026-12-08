@@ -50,7 +50,7 @@
   import { currentLocale, followAccountLanguage } from './locale.ts';
   import { boardPageChunk } from './page-chunks.ts';
   import Problems from './Problems.svelte';
-  import { keepReturn, resume, takeReturn } from './return-to.ts';
+  import { keepReturn, resume, returnToSite, takeReturn } from './return-to.ts';
   import { shownContainerId, workspaceIdOf, type Router } from './router.svelte.ts';
   import { completePasswordSignIn } from './sign-in-flow.ts';
   import { signInWays } from './sign-in-organizations.ts';
@@ -158,6 +158,15 @@
     if (workspace?.status === 'signedOut') {
       forgetUnscoped();
       viewing.forget();
+    }
+  });
+
+  // Signed in to copy a published site, the reader goes back to it.
+  $effect(() => {
+    if (workspace?.status === 'ready') {
+      untrack(() => {
+        returnToSite(router);
+      });
     }
   });
 

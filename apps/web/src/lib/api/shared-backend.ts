@@ -461,6 +461,8 @@ export class SharedBackend implements Backend {
   removeMember: Backend['removeMember'] = refused;
   publicLink: Backend['publicLink'] = refused;
   setPublicLink: Backend['setPublicLink'] = refused;
+  publicSite: Backend['publicSite'] = refused;
+  setPublicSite: Backend['setPublicSite'] = refused;
   joinContainer: Backend['joinContainer'] = refused;
   createCategory: Backend['createCategory'] = refused;
   patchCategory: Backend['patchCategory'] = refused;

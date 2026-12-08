@@ -15,6 +15,7 @@ import type { EmailChange } from '$lib/state/email-change.ts';
 import type { EmailVerification, WaitingAccount } from '$lib/state/email-verification.ts';
 import type { PasswordRecovery } from '$lib/state/password-recovery.ts';
 import type { PublicForms } from '$lib/state/board-form-types.ts';
+import type { SiteReader } from '$lib/state/site-reader.ts';
 import type { Organizations } from '$lib/state/organization.ts';
 
 import { readBasePath } from './router.svelte.ts';
@@ -304,6 +305,18 @@ export async function startPublicForms(): Promise<PublicForms> {
   const base = readBasePath(document);
   // Without cookies: what is sent by a form's link is nobody's, whoever is signed in.
   return new ServerPublicForms(new Http(base === '' ? '' : `/${base}`, 'omit'));
+}
+
+/** A published site is read without an account (`/s/…`); a signed-in reader copies it. */
+export async function startPublicSites(): Promise<SiteReader> {
+  const [{ PublicSiteReader }, { Http }] = await Promise.all([
+    import('$lib/api/public-sites.ts'),
+    import('$lib/api/http.ts'),
+  ]);
+  const base = readBasePath(document);
+  const prefix = base === '' ? '' : `/${base}`;
+  // The reads go without cookies: a site shows the same to whoever reads it.
+  return new PublicSiteReader(new Http(prefix, 'omit'), new Http(prefix), base);
 }
 
 /** Recovery is available before there is an account or a workspace to load. */

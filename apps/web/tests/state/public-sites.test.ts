@@ -1,0 +1,218 @@
+/**
+ * Published sites (`/s/{slug}`) in the web app: the route of a site and of its pages,
+ * the rules of an address, what the reader asks the server (the reads without cookies,
+ * the copy and the workspaces it may go to with the session), a slow answer never
+ * shown over a later one, and the memory backend holding a site to the server's rules.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { PublicSiteReader } from '$lib/api/public-sites.ts';
+import { Http } from '$lib/api/http.ts';
+import { SiteView } from '$lib/features/public-site/site-view.svelte.ts';
+import { isBackendError } from '$lib/state/backend.ts';
+import { NO_SITE, slugFrom, slugProblem } from '$lib/state/public-site.ts';
+import type { SiteReader, SiteShell } from '$lib/state/site-reader.ts';
+
+import { parseRoute, routePath } from '../../src/app/route-path.ts';
+import { setup, SMALL } from './support.ts';
+
+interface Sent {
+  url: string;
+  method: string;
+  credentials: RequestCredentials | undefined;
+  body: unknown;
+}
+
+/** Answers each request with what `answers` gives for its path, and keeps what was sent. */
+function serve(answers: Record<string, { status?: number; body: unknown }>): Sent[] {
+  const sent: Sent[] = [];
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+    sent.push({
+      url,
+      method: init.method ?? 'GET',
+      credentials: init.credentials,
+      body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
+    });
+    const path = new URL(url, 'http://localhost').pathname;
+    const answer = answers[path] ?? { status: 404, body: { status: 404, title: 'Not Found' } };
+    const status = answer.status ?? 200;
+    return Promise.resolve(
+      new Response(JSON.stringify(answer.body), {
+        status,
+        headers: {
+          'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json',
+        },
+      }),
+    );
+  });
+  return sent;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function reader(): PublicSiteReader {
+  return new PublicSiteReader(new Http('', 'omit'), new Http(''), '');
+}
+
+describe('the route of a site', () => {
+  it('is the site at /s/<slug>, and one of its pages under it', () => {
+    expect(parseRoute('/s/team-handbook', '')).toEqual({ kind: 'site', slug: 'team-handbook' });
+    expect(parseRoute('/s/team-handbook/p1', '')).toEqual({
+      kind: 'site',
+      slug: 'team-handbook',
+      pageId: 'p1',
+    });
+    expect(routePath({ kind: 'site', slug: 'team-handbook', pageId: 'p1' }, '')).toBe(
+      '/s/team-handbook/p1',
+    );
+    expect(parseRoute('/s', '').kind).not.toBe('site');
+    expect(parseRoute('/s/a/b/c', '').kind).not.toBe('site');
+  });
+});
+
+describe('the address of a site', () => {
+  it('is 4 to 64 small letters, digits and hyphens, not at its ends, and not kept', () => {
+    expect(slugProblem('')).toBe('required');
+    expect(slugProblem('abc')).toBe('format');
+    expect(slugProblem('-abc')).toBe('format');
+    expect(slugProblem('abc-')).toBe('format');
+    expect(slugProblem('ABCD')).toBe('format');
+    expect(slugProblem('a'.repeat(65))).toBe('format');
+    expect(slugProblem('well-known')).toBe('reserved');
+    expect(slugProblem('admin')).toBe('reserved');
+    expect(slugProblem('team-handbook')).toBeUndefined();
+    expect(slugProblem('a'.repeat(64))).toBeUndefined();
+  });
+
+  it('is made of a title by its ASCII letters and digits', () => {
+    expect(slugFrom('Team Handbook 2026!')).toBe('team-handbook-2026');
+    expect(slugFrom('Café  au lait')).toBe('cafe-au-lait');
+    expect(slugFrom('팀 핸드북')).toBe('');
+    expect(slugFrom('x'.repeat(70)).length).toBe(64);
+  });
+});
+
+describe('the reader of a site', () => {
+  it('reads and searches without cookies, and copies with the session', async () => {
+    const sent = serve({
+      '/api/v1/public/sites/handbook': { body: { slug: 'handbook' } },
+      '/api/v1/public/sites/handbook/search': { body: [] },
+      '/api/v1/public/sites/handbook/clone': {
+        status: 201,
+        body: { container: { id: 'copy' }, missingFiles: 0 },
+      },
+    });
+    const site = reader();
+    await site.shell('handbook');
+    await site.search('handbook', 'x'.repeat(300));
+    expect(await site.clone('handbook', 'w2')).toBe('copy');
+    expect(sent.map(({ method, credentials }) => [method, credentials])).toEqual([
+      ['GET', 'omit'],
+      ['GET', 'omit'],
+      ['POST', 'same-origin'],
+    ]);
+    const searched = new URL(sent[1]?.url ?? '', 'http://localhost');
+    expect(searched.searchParams.get('q')).toHaveLength(200);
+    expect(sent[2]?.body).toEqual({ workspaceId: 'w2' });
+    expect(site.fileUrl('handbook', 'f/1')).toBe('/api/v1/public/sites/handbook/files/f%2F1');
+  });
+
+  it('offers the workspaces the reader works in, and nothing to one not signed in', async () => {
+    serve({
+      '/api/v1/users/me/workspaces': {
+        body: [
+          { id: 'w1', name: 'Acme', kind: 'shared', role: 'member' },
+          { id: 'w2', name: 'Guests', kind: 'shared', role: 'guest' },
+          { id: 'w3', name: '', kind: 'personal', role: 'admin' },
+        ],
+      },
+    });
+    expect(await reader().targets()).toEqual([
+      { id: 'w1', name: 'Acme', kind: 'shared' },
+      { id: 'w3', name: '', kind: 'personal' },
+    ]);
+    serve({
+      '/api/v1/users/me/workspaces': { status: 401, body: { status: 401, title: 'Unauthorized' } },
+    });
+    expect(await reader().targets()).toBeUndefined();
+  });
+});
+
+const SHELL: SiteShell = {
+  slug: 'handbook',
+  siteTitle: 'Handbook',
+  siteDescription: '',
+  icon: '',
+  containerKind: 'wiki',
+  allowSearch: true,
+  allowTemplateClone: false,
+  allowIndexing: false,
+  pages: [
+    { id: 'p2', parentId: 'p1', order: 'a', title: 'Below', icon: '' },
+    { id: 'p1', parentId: '', order: 'a', title: 'Top', icon: '' },
+  ],
+  cards: [],
+};
+
+describe('the view of a site', () => {
+  it('lists the pages as a tree, and shows the later page when an earlier answer comes last', async () => {
+    let answerSlow: (page: { id: string; title: string; icon: string; body: null }) => void = () =>
+      undefined;
+    const slow = new Promise<{ id: string; title: string; icon: string; body: null }>((resolve) => {
+      answerSlow = resolve;
+    });
+    const fake: SiteReader = {
+      shell: () => Promise.resolve(SHELL),
+      page: (_, pageId) =>
+        pageId === 'p1'
+          ? slow
+          : Promise.resolve({ id: pageId, title: 'Below', icon: '', body: null }),
+      search: () => Promise.resolve([]),
+      fileUrl: () => '',
+      targets: () => Promise.resolve([]),
+      clone: () => Promise.resolve(''),
+    };
+    const view = new SiteView(Promise.resolve(fake));
+    await view.open('handbook');
+    expect(view.status).toBe('ready');
+    expect(view.tree.map((node) => [node.page.id, node.children.map((c) => c.page.id)])).toEqual([
+      ['p1', ['p2']],
+    ]);
+    const first = view.openPage('handbook', 'p1');
+    await view.openPage('handbook', 'p2');
+    answerSlow({ id: 'p1', title: 'Top', icon: '', body: null });
+    await first;
+    expect(view.page?.id).toBe('p2');
+  });
+
+  it('says a site that is not there is missing', async () => {
+    serve({});
+    const view = new SiteView(Promise.resolve(reader()));
+    await view.open('nothing-here');
+    expect(view.status).toBe('missing');
+  });
+});
+
+describe('a site in the memory backend', () => {
+  it('is off until published, and keeps an address to one site', async () => {
+    const { backend, world } = setup([
+      SMALL,
+      { ...SMALL, board: { ...SMALL.board, title: 'Second' } },
+    ]);
+    const [first, second] = [...world.containers.values()].filter(
+      (container) => container.kind === 'board',
+    );
+    if (!first || !second) throw new Error('the seed has fewer than two boards');
+    expect(await backend.publicSite(first.id)).toEqual(NO_SITE);
+    const site = { ...NO_SITE, slug: 'our-handbook', enabled: true };
+    expect(await backend.setPublicSite(first.id, site)).toEqual(site);
+    const taken = await backend.setPublicSite(second.id, site).catch((error: unknown) => error);
+    expect(isBackendError(taken) && taken.status === 409 && taken.reason).toBe('slug_taken');
+    const kept = await backend
+      .setPublicSite(second.id, { ...site, slug: 'api' })
+      .catch((error: unknown) => error);
+    expect(isBackendError(kept) && kept.status).toBe(400);
+  });
+});

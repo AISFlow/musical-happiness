@@ -1,0 +1,137 @@
+/**
+ * What the page of a published site shows: the site, the page or the card open in
+ * it, and what a search of it found. A read that a newer one replaced is dropped
+ * when it comes back, so a slow answer never shows over a later one.
+ */
+import { pageTree, type PageTreeNode, type PlacedPage } from '$lib/logic/page-tree.ts';
+import { isBackendError } from '$lib/state/problems.ts';
+import type {
+  SiteHit,
+  SitePage,
+  SiteReader,
+  SiteShell,
+  SiteTarget,
+} from '$lib/state/site-reader.ts';
+
+/** A page of a wiki's site, or a card of a board's, as its table of contents lists it. */
+export interface SiteEntry extends PlacedPage {
+  title: string;
+  icon: string;
+}
+
+export type SiteStatus = 'loading' | 'ready' | 'missing' | 'failed';
+
+/** The entries of the site's table of contents: a wiki's pages, or a board's cards. */
+export function entriesOf(shell: SiteShell): SiteEntry[] {
+  const listed = shell.containerKind === 'wiki' ? shell.pages : shell.cards;
+  return listed.map(({ id, parentId, order, title, icon }) => ({
+    id,
+    parentId,
+    order,
+    title,
+    icon,
+  }));
+}
+
+/** The status a failed read leaves: an address that opens nothing, or a failure. */
+function statusOf(error: unknown): SiteStatus {
+  return isBackendError(error) && error.status === 404 ? 'missing' : 'failed';
+}
+
+export class SiteView {
+  shell = $state.raw<SiteShell | undefined>(undefined);
+  status = $state<SiteStatus>('loading');
+  page = $state.raw<SitePage | undefined>(undefined);
+  pageStatus = $state<SiteStatus>('loading');
+  hits = $state.raw<SiteHit[]>([]);
+  searching = $state(false);
+
+  readonly #reader: Promise<SiteReader>;
+  /** The reader once it is there: the addresses of the site's files are made by it. */
+  #ready: SiteReader | undefined;
+  #shellReads = 0;
+  #pageReads = 0;
+  #searches = 0;
+
+  constructor(reader: Promise<SiteReader>) {
+    this.#reader = reader;
+    void reader.then((ready) => {
+      this.#ready = ready;
+    });
+  }
+
+  /** The table of contents as a tree, a page above the pages below it. */
+  tree: PageTreeNode<SiteEntry>[] = $derived(this.shell ? pageTree(entriesOf(this.shell)) : []);
+
+  /** Reads the site at `slug` anew. */
+  async open(slug: string): Promise<void> {
+    const reading = ++this.#shellReads;
+    this.status = 'loading';
+    try {
+      const shell = await (await this.#reader).shell(slug);
+      if (reading !== this.#shellReads) return;
+      this.shell = shell;
+      this.status = 'ready';
+    } catch (error) {
+      if (reading === this.#shellReads) this.status = statusOf(error);
+    }
+  }
+
+  /** Reads the page or the card `pageId` of the site at `slug`. */
+  async openPage(slug: string, pageId: string): Promise<void> {
+    const reading = ++this.#pageReads;
+    this.pageStatus = 'loading';
+    try {
+      const page = await (await this.#reader).page(slug, pageId);
+      if (reading !== this.#pageReads) return;
+      this.page = page;
+      this.pageStatus = 'ready';
+    } catch (error) {
+      if (reading === this.#pageReads) {
+        this.page = undefined;
+        this.pageStatus = statusOf(error);
+      }
+    }
+  }
+
+  /** Forgets the page that was open: the site's first is shown, or none. */
+  closePage(): void {
+    this.#pageReads += 1;
+    this.page = undefined;
+    this.pageStatus = 'ready';
+  }
+
+  /** Searches the site for `q`; an empty `q` finds nothing and asks nothing. */
+  async search(slug: string, q: string): Promise<void> {
+    const searching = ++this.#searches;
+    if (q.trim() === '') {
+      this.hits = [];
+      this.searching = false;
+      return;
+    }
+    this.searching = true;
+    try {
+      const hits = await (await this.#reader).search(slug, q);
+      if (searching === this.#searches) this.hits = hits;
+    } catch {
+      if (searching === this.#searches) this.hits = [];
+    } finally {
+      if (searching === this.#searches) this.searching = false;
+    }
+  }
+
+  /** The address of a file of the site at `slug`; none before the reader is there. */
+  fileUrl(slug: string, fileId: string): string | undefined {
+    return this.#ready?.fileUrl(slug, fileId);
+  }
+
+  /** The workspaces a copy of the site may go to; `undefined` for nobody signed in. */
+  async targets(): Promise<SiteTarget[] | undefined> {
+    return (await this.#reader).targets();
+  }
+
+  /** Copies the site at `slug` into `workspaceId`; answers the copy's identifier. */
+  async clone(slug: string, workspaceId: string): Promise<string> {
+    return (await this.#reader).clone(slug, workspaceId);
+  }
+}

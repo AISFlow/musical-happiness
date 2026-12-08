@@ -1,0 +1,59 @@
+/**
+ * The sites of boards and wikis in the memory backend, held to the rules the server
+ * holds them to: a board or a wiki only, an address of the right shape that no other
+ * site has, a title and a description no longer than the server keeps.
+ */
+import {
+  NO_SITE,
+  SITE_DESCRIPTION_MAX,
+  SITE_TITLE_MAX,
+  slugProblem,
+  type PublicSite,
+} from '../public-site.ts';
+
+import { containerInWorld, type MemoryContainerContext } from './container-ops.ts';
+import { fail } from './refuse.ts';
+import { copy } from './shapes.ts';
+
+/** Characters as the server counts them: code points (Rust's `chars().count()`). */
+function charCount(text: string): number {
+  let count = 0;
+  for (const _ of text) count += 1;
+  return count;
+}
+
+function publishable(ctx: MemoryContainerContext, id: string): void {
+  const container = containerInWorld(ctx.world, id, 'shared');
+  if (container.kind !== 'board' && container.kind !== 'wiki') fail(404, 'no board');
+}
+
+/** The site of a board or a wiki: one never published is off, with no address. */
+export function memoryPublicSite(ctx: MemoryContainerContext, id: string): PublicSite {
+  publishable(ctx, id);
+  return copy(ctx.world.publicSites.get(id) ?? NO_SITE);
+}
+
+export function setMemoryPublicSite(
+  ctx: MemoryContainerContext,
+  id: string,
+  site: PublicSite,
+): PublicSite {
+  publishable(ctx, id);
+  const problem = slugProblem(site.slug);
+  if (problem !== undefined) fail(400, `the address is ${problem}`, { field: 'slug' });
+  if (charCount(site.siteTitle) > SITE_TITLE_MAX) {
+    fail(400, 'the title is too long', { field: 'siteTitle', limit: SITE_TITLE_MAX });
+  }
+  if (charCount(site.siteDescription) > SITE_DESCRIPTION_MAX) {
+    const limit = SITE_DESCRIPTION_MAX;
+    fail(400, 'the description is too long', { field: 'siteDescription', limit });
+  }
+  for (const [other, kept] of ctx.world.publicSites) {
+    if (other !== id && kept.slug === site.slug) {
+      fail(409, 'another site has the address', { reason: 'slug_taken' });
+    }
+  }
+  const kept: PublicSite = { ...NO_SITE, ...site };
+  ctx.world.publicSites.set(id, kept);
+  return copy(kept);
+}
