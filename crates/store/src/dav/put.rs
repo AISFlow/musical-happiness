@@ -283,7 +283,7 @@ async fn swap_in_blob_in_tx(
     };
     let (node, created) =
         upsert_dav_resource_row_in_tx(scope, &input, &parent, existing.as_ref(), &blob_id).await?;
-    // A blob just recorded has its reference already.
+    crate::paper::jobs::on_dav_resource_written_in_tx(scope, &node, existing.as_ref()).await?;
     let mut deltas = Vec::with_capacity(2);
     if hit.is_some() {
         deltas.push((blob_id.clone(), None, 1));
@@ -297,8 +297,6 @@ async fn swap_in_blob_in_tx(
     if let Some(complete) = input.complete_upload {
         uploads::mark_tus_upload_completed_in_tx(scope, complete, &node.id).await?;
     }
-    // The old bytes go before the new ones are counted: a file saved again near the cap
-    // fits as it did.
     storage_quota::adjust_used_bytes_in_tx(scope, None, -old_size).await?;
     Ok(Some(Swapped {
         node,

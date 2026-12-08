@@ -167,6 +167,43 @@ pub fn analyze_query(text: &str) -> Option<Query> {
     Query::new(tokens(within, None), cut)
 }
 
+/// Counts `n` non-allocating work steps for linearity tests when `test-util` is enabled;
+/// compiles to nothing in production builds.
+#[inline]
+pub(crate) fn count_steps(n: usize) {
+    #[cfg(feature = "test-util")]
+    steps::add(n);
+    #[cfg(not(feature = "test-util"))]
+    let _ = n;
+}
+
+#[cfg(feature = "test-util")]
+mod steps {
+    use std::cell::Cell;
+
+    thread_local! {
+        static STEPS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn add(n: usize) {
+        let delta = u64::try_from(n).unwrap_or(u64::MAX);
+        STEPS.with(|steps| steps.set(steps.get().saturating_add(delta)));
+    }
+
+    pub(super) fn read() -> u64 {
+        STEPS.with(Cell::get)
+    }
+}
+
+/// Returns `(steps, result)` measuring work units on this thread during `run`
+/// (including non-allocating loops and query-only work).
+#[cfg(feature = "test-util")]
+pub fn count_steps_during<T>(run: impl FnOnce() -> T) -> (u64, T) {
+    let before = steps::read();
+    let out = run();
+    (steps::read().saturating_sub(before), out)
+}
+
 /// The tokens of `text`, made uniform ([`text::normalize`]), in order, Korean of its
 /// best reading; with `added`, the nouns the next reading adds to it.
 fn tokens(text: &str, mut added: Option<&mut Vec<Lexeme>>) -> Vec<Token> {

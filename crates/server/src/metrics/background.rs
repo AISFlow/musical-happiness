@@ -29,10 +29,12 @@ pub(crate) enum Job {
     /// Posting what the organizations' webhooks are owed, every two seconds. Not a job
     /// of a server that does it only when it is called.
     PostWebhooks,
+    /// Extracting text and indexing pages for uploaded PDFs and Zotero archives.
+    IngestPapers,
 }
 
 impl Job {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::PurgeTrash,
         Self::CleanUpUploads,
         Self::CleanUpSessions,
@@ -40,6 +42,7 @@ impl Job {
         Self::SearchUpkeep,
         Self::TellPeople,
         Self::PostWebhooks,
+        Self::IngestPapers,
     ];
 
     /// The value of the `job` label.
@@ -52,6 +55,7 @@ impl Job {
             Self::SearchUpkeep => "search_upkeep",
             Self::TellPeople => "tell_people",
             Self::PostWebhooks => "post_webhooks",
+            Self::IngestPapers => "ingest_papers",
         }
     }
 }

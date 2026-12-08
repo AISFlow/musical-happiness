@@ -1,9 +1,6 @@
 //! SQL storage for the fvoci server, on PostgreSQL 17 or later.
-//!
-//! [`Store`] is the one entry point. It is cheap to clone and safe to share between
-//! tasks. Every method that writes more than one statement runs in a transaction.
-//!
-//! The schema is this server's own: a list of migrations applied by sqlx's migrator.
+//! [`Store`] is the one entry point (cheap to clone, safe to share); multi-statement
+//! writes run in a transaction, and the schema is applied by sqlx's migrator.
 //!
 //! No `unsafe` here: what reaches the database as SQL text is held to `&'static str` by
 //! the types of `db.rs`, and `clippy.toml` refuses the `leak`s that would make one of a
@@ -107,6 +104,7 @@ mod page_copies;
 mod page_places;
 mod page_trash;
 mod pages;
+pub mod paper;
 mod password_reset;
 mod person_names;
 mod privacy_notices;

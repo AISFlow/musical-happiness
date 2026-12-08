@@ -85,6 +85,11 @@ mod org_admin;
 mod organizations;
 mod overview;
 mod pages;
+mod paper_citations;
+mod paper_ingest;
+mod paper_library;
+mod paper_remote;
+mod paper_zotero;
 mod password_reset;
 mod plans;
 mod presence;
@@ -126,6 +131,14 @@ pub(crate) use mail_events::RelayEvent;
 pub(crate) use mail_upkeep::start as start_mail_upkeep;
 pub(crate) use notifications::start_upkeep as start_notification_upkeep;
 pub use notifications::tend as tend_notifications;
+pub use paper_ingest::tend as tend_paper_ingest;
+pub(crate) use paper_ingest::{
+    start_upkeep as start_paper_ingest_upkeep, warm_analyzer as warm_paper_analyzer,
+};
+pub use paper_library::PaperReader;
+#[cfg(feature = "test-util")]
+pub use paper_remote::PaperRemoteOverride;
+pub use paper_remote::{PAPER_REMOTE_ALLOWED_HOSTS, validate_remote_paper_url};
 pub(crate) use presence::PresenceAccess;
 pub use privacy_notice::NOTICES_WAITING_MOST;
 pub use reader::Refreshing;
@@ -287,23 +300,13 @@ struct Inner {
     mail_events: mail_events::MailEvents,
     password_work: HashQueue,
     files: FileBackend,
-    /// The client of the organizations' webhooks.
     webhooks: WebhookClient,
-    /// Held while the webhooks are posted (`webhook_drain::tend`): one run at a time.
     posting_webhooks: tokio::sync::Mutex<()>,
-    /// The client of the organizations' providers.
     oidc: Fetcher,
-    /// DNS TXT resolver for verifying organization SSO email domains.
     dns_txt: TxtResolver,
-    /// The Prometheus metrics, kept if `metrics_address` is set.
     metrics: Metrics,
-    /// Work that continues after a response was sent: websocket broadcasts and webhooks.
     background: TaskTracker,
-    /// Held while a user's default category is looked for and created, so that two
-    /// requests of a new user do not each create one.
     default_category: tokio::sync::Mutex<()>,
-    /// Held while an upload session is opened (`uploads::create_tus_upload`) so pending
-    /// session-count and byte-share checks stay serialized with row insertion.
     opening_upload: tokio::sync::Mutex<()>,
     /// Held while the list of whom to tell is worked off (`notifications::tend`): one
     /// run at a time.
@@ -347,30 +350,29 @@ struct Inner {
     reader: reader::ReaderClient,
     /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
     basemap: Option<BasemapStore>,
-    /// Per-IP rate limits on failed WebDAV Basic-auth token guesses.
     dav_token_limits: crate::auth::api_token::TokenLimits,
-    /// Optional fixed Unix timestamp in milliseconds for deterministic schedule timezone tests.
+    pdf_extractor: fvoci_pdf_text::Extractor,
+    paper_ingest_turn: tokio::sync::Mutex<()>,
+    #[cfg(feature = "test-util")]
+    paper_remote_override: std::sync::Mutex<Option<paper_remote::PaperRemoteOverride>>,
     #[cfg(feature = "test-util")]
     schedule_now_millis: std::sync::Mutex<Option<i64>>,
 }
 
 impl App {
-    /// The Prometheus metrics; they do nothing unless `metrics_address` is set.
+    /// Application metrics registry.
     pub fn metrics(&self) -> &Metrics {
         &self.inner.metrics
     }
-
-    /// The documents of the bodies being edited together.
+    /// Real-time collaborative document hub.
     pub fn collab(&self) -> &Collab {
         &self.inner.collab
     }
-
-    /// The server configuration.
+    /// Server configuration snapshot.
     pub fn config(&self) -> &Configuration {
         self.inner.settings.config()
     }
-
-    /// What the check of the server configuration read from it.
+    /// Runtime-mutable settings handle.
     pub fn settings(&self) -> &Settings {
         &self.inner.settings
     }
@@ -484,9 +486,12 @@ impl App {
     pub(crate) fn dav_token_limits(&self) -> &crate::auth::api_token::TokenLimits {
         &self.inner.dav_token_limits
     }
-
-    /// Bounded large-upload concurrency slots and in-flight S3 part semaphore.
     pub(crate) fn upload_concurrency(&self) -> &upload_limits::UploadConcurrency {
         &self.inner.upload_concurrency
+    }
+
+    /// Sandboxed child-process PDF text extractor (`fvoci-pdf-text`).
+    pub fn pdf_extractor(&self) -> &fvoci_pdf_text::Extractor {
+        &self.inner.pdf_extractor
     }
 }

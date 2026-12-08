@@ -2,7 +2,6 @@
 
 #[macro_use]
 mod words;
-
 mod account_deletion;
 mod ai;
 mod allowlist;
@@ -69,6 +68,7 @@ mod organization;
 mod overview;
 mod page;
 mod page_tree;
+pub mod paper;
 mod person_name;
 mod personal_data;
 mod problem;
@@ -496,6 +496,5 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;
-
 /// A JSON object with free-form keys, as used for block fields and board properties.
 pub type JsonMap = serde_json::Map<String, serde_json::Value>;

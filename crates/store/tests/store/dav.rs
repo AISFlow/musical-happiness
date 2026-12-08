@@ -133,6 +133,7 @@ pub(crate) async fn seed_for_tenancy(
         })
         .await
         .expect("library item stored");
+    crate::paper_rag::seed_for_tenancy(store, workspace_id, user_id, username).await;
 }
 
 async fn seed_uploaded_pdf(

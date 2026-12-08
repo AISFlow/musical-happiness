@@ -701,9 +701,11 @@ const ORDERS: &[(&str, &str)] = &[
         "getWorkspaceUsersById",
         "Oldest account first, not in the order of the request",
     ),
+    ("listBlockCitations", "oldest first"),
     ("listBoardAutomationRuns", "the newest first"),
     ("listBoardAutomations", "the oldest first"),
     ("listBoardForms", "the oldest first"),
+    ("listCardCitations", "oldest first"),
     ("listCardFiles", "oldest first"),
     ("listContainerFiles", "oldest first"),
     (

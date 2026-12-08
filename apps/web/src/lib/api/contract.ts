@@ -5260,6 +5260,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/cards/{cardId}/citations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List citations on a board card
+         * @description Returns every citation attached to the card, oldest first. Card readers always see the
+         *     bibliographic snapshot, while private item/file links are redacted unless the caller
+         *     can open the backing paper.
+         */
+        get: operations["listCardCitations"];
+        put?: never;
+        /**
+         * Attach a paper citation to a board card
+         * @description Accepts either a browser session or `Authorization: Bearer fvoci_dav_...` with the
+         *     `library_sync` scope (enforcing workspace membership and card write permission).
+         */
+        post: operations["createCardCitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/cards/{cardId}/citations/{citationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a citation from a board card */
+        delete: operations["deleteCardCitation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/categories": {
         parameters: {
             query?: never;
@@ -5552,6 +5596,50 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/containers/{containerId}/blocks/{blockId}/citations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List citations on a board card or wiki page
+         * @description Returns every citation attached to the card or wiki page, oldest first. Readers always
+         *     see the bibliographic snapshot, while private item/file links are redacted unless the
+         *     caller can open the backing paper.
+         */
+        get: operations["listBlockCitations"];
+        put?: never;
+        /**
+         * Attach a paper citation to a board card or wiki page
+         * @description Links a board card or wiki page (never a diary) to a library item or WebDAV file with
+         *     optional page number and bounded quote (`<= 2,000` chars).
+         */
+        post: operations["createBlockCitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/containers/{containerId}/blocks/{blockId}/citations/{citationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a citation from a board card or wiki page */
+        delete: operations["deleteBlockCitation"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8025,6 +8113,199 @@ export interface paths {
         get: operations["getWorkspaceLearningToday"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/library/backlinks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List permission-filtered Lab Citation Backlinks for a paper
+         * @description Returns every board card and wiki page citing the paper that the caller is permitted
+         *     to read (never diaries, never unreadable private containers).
+         */
+        get: operations["listPaperBacklinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/library/files/{davNodeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download or view a visible library file
+         * @description Streams the backing WebDAV PDF/file when the caller owns it or it is shared with the
+         *     workspace. Private files belonging to another member answer 404.
+         */
+        get: operations["downloadLibraryFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/library/import/bibliography": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import a batch `.bib` (BibTeX) or `.ris` bibliography
+         * @description Parses up to 2 MiB and 1,000 entries locally in pure Rust with zero outbound network
+         *     calls, deduplicating per owner by DOI or citekey.
+         */
+        post: operations["importBibliography"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/library/ingest/identifier": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest a paper by DOI or arXiv identifier
+         * @description Fetches bibliographic metadata (and Open-Access PDF when allowlisted) from Crossref or
+         *     arXiv under strict SSRF controls, gated by `can_ingest_doi_arxiv`.
+         */
+        post: operations["ingestPaperIdentifier"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/library/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List visible library items
+         * @description Lists the caller's own library items and items explicitly shared with the workspace
+         *     (`scope`: `all`, `mine`, or `shared`), including extraction state and caller-readable
+         *     Lab Citation Backlink counts.
+         */
+        get: operations["listLibraryItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/library/items/{itemKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one visible library item and its Lab Citation Backlinks
+         * @description Returns bibliographic metadata, extraction state, and every board card or wiki page
+         *     citing this paper that the caller is permitted to read.
+         */
+        get: operations["getLibraryItemDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/library/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read bounded NFC page text from an indexed library document
+         * @description Returns at most 10 pages and 32 KiB of original NFC text per request, along with
+         *     permission-filtered Lab Citation Backlinks for the paper.
+         */
+        get: operations["readLibraryPages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/library/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search visible library papers and indexed pages
+         * @description Searches Korean and multilingual page-level text and bibliographic metadata using
+         *     PostgreSQL 18 `ts_rank_cd` with `pg_trgm` fallback, returning page numbers and
+         *     original NFC snippets mapped by character offsets.
+         */
+        get: operations["searchLibraryPapers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/library/visibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Batch update visibility for the caller's own library items
+         * @description Shares or unshares up to 500 caller-owned items between private (`owner`) and
+         *     shared (`workspace`) visibility. Accepts either a browser session or
+         *     `Authorization: Bearer fvoci_dav_...` with the `library_sync` scope. Only items
+         *     owned by the caller are ever modified.
+         */
+        post: operations["batchUpdateLibraryVisibility"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10951,6 +11232,18 @@ export interface components {
             /** @enum {string} */
             kind: "today";
         };
+        /** @description Request to share or unshare one or more of the caller's own library items. */
+        BatchVisibilityRequest: {
+            /** @description Owned library item references to update (1..=500). */
+            items: components["schemas"]["VisibilityItemRef"][];
+            /** @description Target visibility (`owner` for private, `workspace` to share). */
+            visibility: components["schemas"]["PaperVisibilityKind"];
+        };
+        /** @description Result of a batch visibility update. */
+        BatchVisibilityResponse: {
+            /** @description Number of caller-owned library items updated. */
+            updated: number;
+        };
         /**
          * @description How an organization's resource pools and seat cap are billed.
          * @enum {string}
@@ -11864,6 +12157,11 @@ export interface components {
             /** @description The current password. */
             oldPassword: string;
         };
+        /**
+         * @description Kind of workspace item that cites a paper (`paper_citations.target_kind`).
+         * @enum {string}
+         */
+        CitationTargetKind: "card" | "wiki_page";
         /** @description The part of the server configuration that the web client needs. */
         ClientConfig: {
             /**
@@ -12575,6 +12873,24 @@ export interface components {
             todayCount: number;
             /** @description Live units of the course in outline tree order (chapters and trashed units excluded). */
             units: components["schemas"]["ScheduledUnit"][];
+        };
+        /** @description Request to attach a citation from a board card or wiki page to a library item or DAV file. */
+        CreateCitationRequest: {
+            /** @description Direct WebDAV resource UUID when citing a plain DAV file. */
+            davNodeId?: string | null;
+            /** @description 8-character Zotero item key of the cited library item. */
+            itemKey?: string | null;
+            /** @description Zotero library identifier of the cited item (e.g. `users/12345`). */
+            libraryId?: string | null;
+            /** @description Owner UUID of the cited library item (defaults to caller when omitted/null). */
+            ownerId?: string | null;
+            /**
+             * Format: int32
+             * @description Optional 1-based page number (`1..=100000`).
+             */
+            page?: number | null;
+            /** @description Optional bounded excerpt quote (`<= 2,000` characters). */
+            quote?: string | null;
         };
         /** @description Request body for creating a personal FSRS flashcard. */
         CreateFsrsCard: {
@@ -13844,6 +14160,26 @@ export interface components {
             /** @description Optional course or container deck ID to associate imported cards with. */
             deckContainerId?: string | null;
         };
+        /** @description Result of batch `.bib` / `.ris` metadata import. */
+        ImportBibliographyResponse: {
+            /**
+             * Format: int32
+             * @description Number of new library items inserted.
+             */
+            imported: number;
+            /** @description Resulting items (up to 50 returned for UI refresh). */
+            items: components["schemas"]["LibraryItemView"][];
+            /**
+             * Format: int32
+             * @description Number of malformed or skipped entries.
+             */
+            skipped: number;
+            /**
+             * Format: int32
+             * @description Number of existing items updated/deduplicated by DOI or citekey.
+             */
+            updated: number;
+        };
         /** @description Counts of entities created by an import. */
         ImportCounts: {
             /** @description Number of boards created (`ContainerKind::Board`). */
@@ -13963,6 +14299,25 @@ export interface components {
              */
             target: components["schemas"]["ColumnTarget"];
         };
+        /** @description Request to ingest one paper by DOI or arXiv identifier/URL. */
+        IngestIdentifierRequest: {
+            /** @description Bare DOI, `doi:` URI, `doi.org` URL, bare arXiv ID, `arXiv:` URI, or `arxiv.org` URL. */
+            identifier: string;
+            /** @description Initial visibility (`owner` private by default, or `workspace`). */
+            visibility?: components["schemas"]["PaperVisibilityKind"];
+        };
+        /** @description Result of 1-click DOI / arXiv ingestion. */
+        IngestIdentifierResponse: {
+            /** @description Created or updated library item. */
+            item: components["schemas"]["LibraryItemView"];
+            /** @description True if an Open-Access PDF was downloaded into WebDAV and queued for extraction. */
+            pdfQueued: boolean;
+        };
+        /**
+         * @description Background extraction status for a library document.
+         * @enum {string}
+         */
+        IngestStatus: "none" | "pending" | "running" | "done" | "skipped" | "dead_letter";
         /**
          * @description One thing of a request that was refused, and where in the request it is: exactly
          *     one of `pointer`, `parameter` and `header` says.
@@ -14226,6 +14581,94 @@ export interface components {
              * @description How many wikis it has in use.
              */
             wikis?: number;
+        };
+        /** @description A typed bibliographic author entry stored inside `library_items.authors`. */
+        LibraryAuthor: {
+            /** @description Family / last name (or single-field name when `given` is absent). */
+            family?: string | null;
+            /** @description Given / first name. */
+            given?: string | null;
+            /** @description Literal institutional / corporate author name. */
+            literal?: string | null;
+        };
+        /** @description Detailed view of a paper including its permission-filtered Lab Citation Backlinks. */
+        LibraryItemDetailView: {
+            /**
+             * @description Every board card and wiki page in the organization referencing this paper that the
+             *     caller is permitted to read.
+             */
+            backlinks: components["schemas"]["PaperBacklinkView"][];
+            /** @description The library item summary and metadata. */
+            item: components["schemas"]["LibraryItemView"];
+        };
+        /** @description Paged list of library items visible to the caller. */
+        LibraryItemListResponse: {
+            /** @description Visible library items ordered newest first. */
+            items: components["schemas"]["LibraryItemView"][];
+            /**
+             * Format: int64
+             * @description Total matching visible items.
+             */
+            total: number;
+        };
+        /** @description Summary of a library item returned by listing and detail endpoints. */
+        LibraryItemView: {
+            /** @description Bibliographic authors. */
+            authors?: components["schemas"]["LibraryAuthor"][] | null;
+            /**
+             * Format: int32
+             * @description Count of caller-readable board cards and wiki pages citing this item.
+             */
+            backlinkCount: number;
+            /** @description Whether the caller may open/download the backing file. */
+            canOpenFile: boolean;
+            /** @description Better BibTeX / BibTeX citekey. */
+            citekey?: string | null;
+            /**
+             * Format: int64
+             * @description Creation timestamp (ms since Unix epoch).
+             */
+            createdAt: number;
+            /** @description Linked WebDAV resource node UUID if a file backs this item. */
+            davNodeId?: string | null;
+            /** @description Digital Object Identifier. */
+            doi?: string | null;
+            /** @description Backing file name if available. */
+            fileName?: string | null;
+            /** @description Extraction / indexing state of the backing file. */
+            ingestStatus: components["schemas"]["IngestStatus"];
+            /** @description Whether the caller owns this item and may change its visibility. */
+            isOwner: boolean;
+            /** @description 8-character uppercase Zotero item key. */
+            itemKey: string;
+            /** @description Zotero library identifier (`users/<id>` or `groups/<id>`). */
+            libraryId: string;
+            /** @description Owning member user UUID. */
+            ownerId: string;
+            /**
+             * Format: int32
+             * @description Number of indexed pages in `library_pages`.
+             */
+            pageCount: number;
+            skipReason?: components["schemas"]["SkipReason"] | null;
+            /** @description Publication title (or filename fallback). */
+            title?: string | null;
+            /**
+             * Format: int64
+             * @description Last-modified timestamp (ms since Unix epoch).
+             */
+            updatedAt: number;
+            /** @description Journal, conference, or publisher venue. */
+            venue?: string | null;
+            /** @description Visibility (`owner` or `workspace`). */
+            visibility: components["schemas"]["PaperVisibilityKind"];
+            /** @description Workspace UUID when shared (`visibility == workspace`). */
+            workspaceId?: string | null;
+            /**
+             * Format: int32
+             * @description Publication year.
+             */
+            year?: number | null;
         };
         /** @description A card, a page or a unit as a reference shows it: what it is called, and where it is. */
         LinkedBlock: {
@@ -16415,6 +16858,176 @@ export interface components {
              */
             reactions?: components["schemas"]["Reaction"][];
         };
+        /**
+         * @description One permission-checked Lab Citation Backlink pointing from a board card or wiki page
+         *     to a paper.
+         */
+        PaperBacklinkView: {
+            /** @description Card or wiki page block UUID. */
+            blockId: string;
+            /** @description Title of the citing card or wiki page. */
+            blockTitle: string;
+            /** @description Citation UUID. */
+            citationId: string;
+            /** @description Board or wiki container UUID. */
+            containerId: string;
+            /** @description Title of the citing board or wiki. */
+            containerTitle: string;
+            /**
+             * Format: int64
+             * @description Creation timestamp (ms since Unix epoch).
+             */
+            createdAt: number;
+            /**
+             * Format: int32
+             * @description Optional cited page number.
+             */
+            pageNumber?: number | null;
+            /** @description Optional bounded quote. */
+            quote?: string | null;
+            /** @description `card` or `wiki_page`. */
+            targetKind: components["schemas"]["CitationTargetKind"];
+            /** @description Workspace UUID owning the citing board or wiki. */
+            workspaceId: string;
+        };
+        /** @description Response listing all caller-readable Lab Citation Backlinks for a paper. */
+        PaperBacklinksResponse: {
+            /** @description Backlinks filtered by `org_wall` RLS and caller container read permissions. */
+            backlinks: components["schemas"]["PaperBacklinkView"][];
+        };
+        /** @description One citation displayed on a board card or wiki page. */
+        PaperCitationView: {
+            /** @description Citation authors visible to every reader of the card/wiki page. */
+            authors: components["schemas"]["LibraryAuthor"][] | null;
+            /** @description Citing block UUID (card or wiki page). */
+            blockId: string;
+            /** @description Whether the current caller is permitted to open the backing library item / file. */
+            canOpenFile: boolean;
+            /** @description Board card UUID when `target_kind == card` (`None` for wiki pages). */
+            cardId: string | null;
+            /** @description Citekey visible to every reader of the card/wiki page. */
+            citekey: string | null;
+            /** @description Citing container UUID (board or wiki). */
+            containerId: string;
+            /**
+             * Format: int64
+             * @description Creation timestamp (ms since Unix epoch).
+             */
+            createdAt: number;
+            /** @description Linked DAV node UUID (present only when `can_open_file` is `true`). */
+            davNodeId: string | null;
+            /** @description DOI visible to every reader of the card/wiki page. */
+            doi: string | null;
+            /** @description Citation UUID. */
+            id: string;
+            /** @description Item key (present only when `can_open_file` is `true`). */
+            itemKey: string | null;
+            /** @description Library ID (present only when `can_open_file` is `true`). */
+            libraryId: string | null;
+            /** @description Library item owner UUID (present only when `can_open_file` is `true`). */
+            ownerId: string | null;
+            /**
+             * Format: int32
+             * @description Cited 1-based page number if set.
+             */
+            page: number | null;
+            /** @description Bounded citation quote if set. */
+            quote: string | null;
+            /** @description `card` or `wiki_page`. */
+            targetKind: components["schemas"]["CitationTargetKind"];
+            /** @description Citation title visible to every reader of the card/wiki page. */
+            title: string | null;
+            /** @description Venue visible to every reader of the card/wiki page. */
+            venue: string | null;
+            /**
+             * Format: int32
+             * @description Publication year visible to every reader of the card/wiki page.
+             */
+            year: number | null;
+        };
+        /** @description One page of NFC text returned by `paper_read_pages`. */
+        PaperPageView: {
+            /**
+             * Format: int32
+             * @description 1-based page number.
+             */
+            pageNumber: number;
+            /** @description Original NFC page text (bounded by the 32 KiB per-call ceiling). */
+            text: string;
+        };
+        /** @description Bounded page-level read answer (`<= 10` pages, `<= 32 KiB`). */
+        PaperPagesResponse: {
+            /** @description Permission-filtered Lab Citation Backlinks on item reads. */
+            backlinks?: components["schemas"]["PaperBacklinkView"][];
+            /** @description Linked WebDAV node UUID. */
+            davNodeId: string;
+            item?: components["schemas"]["LibraryItemView"] | null;
+            /** @description Pages in ascending page-number order. */
+            pages: components["schemas"]["PaperPageView"][];
+            /**
+             * Format: int32
+             * @description Total indexed pages for this document.
+             */
+            totalPages: number;
+            /** @description True when output stopped early at the 32 KiB per-call byte ceiling. */
+            truncated: boolean;
+        };
+        /** @description One ranked search hit from `library_pages` or `library_item_search`. */
+        PaperSearchHit: {
+            /** @description Bibliographic authors if known. */
+            authors?: components["schemas"]["LibraryAuthor"][] | null;
+            /** @description Whether the caller may open/download the file. */
+            canOpenFile: boolean;
+            /** @description Citekey if known. */
+            citekey?: string | null;
+            /** @description Linked WebDAV node UUID if backed by a file. */
+            davNodeId?: string | null;
+            /** @description DOI if known. */
+            doi?: string | null;
+            /** @description Character highlight spans inside `snippet`. */
+            highlights: components["schemas"]["SnippetHighlight"][];
+            /** @description 8-character Zotero item key if backed by a `library_items` row. */
+            itemKey?: string | null;
+            /** @description Zotero library identifier if backed by a `library_items` row. */
+            libraryId?: string | null;
+            /** @description Owning user UUID when backed by a `library_items` row (or personal DAV owner). */
+            ownerId?: string | null;
+            /**
+             * Format: int32
+             * @description 1-based page number of the matched page (`None` for metadata-only hits).
+             */
+            pageNumber?: number | null;
+            /**
+             * Format: double
+             * @description Fused ranking score (`ts_rank_cd` primary + `pg_trgm` fallback/tie-breaker).
+             */
+            score: number;
+            /** @description Excerpt cut from the original NFC text (never split morphemes). */
+            snippet: string;
+            /** @description Publication title (or filename fallback). */
+            title: string;
+            /** @description Venue if known. */
+            venue?: string | null;
+            /** @description Visibility (`owner` or `workspace`). */
+            visibility: components["schemas"]["PaperVisibilityKind"];
+            /**
+             * Format: int32
+             * @description Publication year if known.
+             */
+            year?: number | null;
+        };
+        /** @description Paper search response. */
+        PaperSearchResponse: {
+            /** @description Ranked paper hits. */
+            hits: components["schemas"]["PaperSearchHit"][];
+            /** @description Whether the query exceeded the analyzer's 1,024-character bound. */
+            queryCut: boolean;
+        };
+        /**
+         * @description Wire visibility mode requested for a library item.
+         * @enum {string}
+         */
+        PaperVisibilityKind: "owner" | "workspace";
         /** @description Request body for editing an existing personal FSRS flashcard. */
         PatchFsrsCard: {
             /** @description Replacement back text. */
@@ -17713,6 +18326,18 @@ export interface components {
             travelers: components["schemas"]["TripTraveler"][];
             /** @description Plan B wishlist; private notes redacted when configured. */
             wishlist: components["schemas"]["TripWishlistItem"][];
+        };
+        /**
+         * @description Recorded reason a document was skipped during extraction (no OCR).
+         * @enum {string}
+         */
+        SkipReason: "encrypted" | "scanned_no_text" | "over_size" | "unsupported_format" | "os_junk" | "empty_file" | "not_a_pdf";
+        /** @description Character offset range inside a snippet string (`0..snippet.chars().count()`). */
+        SnippetHighlight: {
+            /** @description Exclusive end character offset into `snippet`. */
+            end: number;
+            /** @description Inclusive start character offset into `snippet`. */
+            start: number;
         };
         /** @description A stretch of a snippet: text as it is in the body, never markup. */
         SnippetPart: {
@@ -20036,6 +20661,13 @@ export interface components {
          * @enum {string}
          */
         ViewType: "board" | "table" | "gallery" | "calendar" | "gantt" | "canvas" | "map";
+        /** @description Identifies one owned library item in a batch visibility update. */
+        VisibilityItemRef: {
+            /** @description 8-character uppercase Zotero item key. */
+            itemKey: string;
+            /** @description Zotero library identifier (`users/<id>` or `groups/<id>`), defaults to `users/1`. */
+            libraryId?: string | null;
+        };
         /** @description A card an event is about. */
         WebhookCard: {
             /** @description The board it is on. */
@@ -28399,6 +29031,112 @@ export interface operations {
             };
         };
     };
+    listCardCitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the card. */
+                cardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Citations attached to the card. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperCitationView"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createCardCitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the card. */
+                cardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCitationRequest"];
+            };
+        };
+        responses: {
+            /** @description Created citation. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperCitationView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteCardCitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the card. */
+                cardId: string;
+                /** @description Paper citation UUID. */
+                citationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Citation deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getCategories: {
         parameters: {
             query?: never;
@@ -28960,6 +29698,118 @@ export interface operations {
                 content: {
                     "application/octet-stream": string;
                 };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBlockCitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board, the wiki, the diary or the course. */
+                containerId: string;
+                /** @description The identifier of the block. */
+                blockId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Citations attached to the block. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperCitationView"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createBlockCitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board, the wiki, the diary or the course. */
+                containerId: string;
+                /** @description The identifier of the block. */
+                blockId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCitationRequest"];
+            };
+        };
+        responses: {
+            /** @description Created citation. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperCitationView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteBlockCitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board, the wiki, the diary or the course. */
+                containerId: string;
+                /** @description The identifier of the block. */
+                blockId: string;
+                /** @description Paper citation UUID. */
+                citationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Citation deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
@@ -33427,6 +34277,348 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceLearningToday"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPaperBacklinks: {
+        parameters: {
+            query?: {
+                /** @description 8-character uppercase Zotero item key. */
+                itemKey?: string;
+                /** @description WebDAV resource UUID backing a library document. */
+                davNodeId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Caller-readable citation backlinks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperBacklinksResponse"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    downloadLibraryFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description WebDAV resource UUID backing a library document. */
+                davNodeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description File bytes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    importBibliography: {
+        parameters: {
+            query?: {
+                /** @description Bibliography format: `bibtex` or `ris` (auto-detected if omitted). */
+                format?: string;
+                /** @description Initial visibility: `owner` (private by default) or `workspace`. */
+                visibility?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "text/plain": string;
+            };
+        };
+        responses: {
+            /** @description Import summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportBibliographyResponse"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ingestPaperIdentifier: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestIdentifierRequest"];
+            };
+        };
+        responses: {
+            /** @description Ingested library item. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestIdentifierResponse"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listLibraryItems: {
+        parameters: {
+            query?: {
+                /** @description Visibility filter: `all` (default), `mine`, or `shared`. */
+                scope?: string;
+                /** @description Maximum items or hits returned. */
+                limit?: number;
+                /** @description Zero-based pagination offset. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Visible library items. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryItemListResponse"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getLibraryItemDetail: {
+        parameters: {
+            query?: {
+                /** @description Owning member user UUID when disambiguating shared library items. */
+                ownerId?: string;
+                /** @description Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`. */
+                libraryId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description 8-character uppercase Zotero item key. */
+                itemKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Library item detail and backlinks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryItemDetailView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readLibraryPages: {
+        parameters: {
+            query?: {
+                /** @description 8-character uppercase Zotero item key. */
+                itemKey?: string;
+                /** @description WebDAV resource UUID backing a library document. */
+                davNodeId?: string;
+                /** @description Inclusive 1-based starting page number (default 1). */
+                fromPage?: number;
+                /** @description Inclusive 1-based ending page number (at most 10 pages per request). */
+                toPage?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded page-level NFC text. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperPagesResponse"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    searchLibraryPapers: {
+        parameters: {
+            query: {
+                /** @description Search query in Korean, English, or mixed scripts (1..=400 characters). */
+                q: string;
+                /** @description Visibility filter: `all` (default), `mine`, or `shared`. */
+                scope?: string;
+                /** @description Maximum items or hits returned. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ranked paper hits. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperSearchResponse"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    batchUpdateLibraryVisibility: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchVisibilityRequest"];
+            };
+        };
+        responses: {
+            /** @description Number of caller-owned items updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchVisibilityResponse"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

@@ -54,6 +54,7 @@ mod graph;
 mod invitation_mail;
 mod invitations;
 mod items;
+mod library;
 mod limits;
 mod lists;
 mod mail_events;
@@ -197,6 +198,7 @@ fn routes() -> Routes {
         .merge(unit_reviews::routes())
         .merge(fsrs::routes())
         .merge(reader::routes())
+        .merge(library::routes())
         .merge(unit_versions::routes())
         .merge(board_ops::routes())
         .merge(views::routes())
@@ -254,7 +256,8 @@ fn routes() -> Routes {
         .merge(uploads::routes())
         .merge(wikis::upload_routes())
         .merge(board_spreadsheet::upload_routes())
-        .merge(trips::upload_routes());
+        .merge(trips::upload_routes())
+        .merge(library::upload_routes());
     // What asks whether the server is there needs no session either.
     let unauthenticated = unauthenticated_routes();
     Routes {
@@ -416,8 +419,7 @@ fn is_safe(method: &Method) -> bool {
     matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
-/// The refusal of a request, or of a websocket handshake, that a page of another origin
-/// sent.
+/// Refusal of a request or websocket handshake sent from another origin.
 pub(crate) fn foreign_origin() -> AppError {
     AppError::forbidden("requests from this origin are not accepted")
         .with_reason(Reason::ForeignOrigin)
@@ -457,8 +459,7 @@ pub(crate) fn json_response(value: &impl Serialize) -> Response {
     Json(value).into_response()
 }
 
-/// What an operation that made something new answers with: status 201 and what it
-/// made, as JSON.
+/// Status 201 with the newly created JSON payload.
 pub(crate) fn created(value: &impl Serialize) -> Response {
     (StatusCode::CREATED, Json(value)).into_response()
 }
@@ -475,8 +476,7 @@ pub(crate) fn accept_language(headers: &HeaderMap) -> Option<&str> {
         .and_then(|value| value.to_str().ok())
 }
 
-/// The header in which a page tells the IANA time zone of its device
-/// (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
+/// Client device IANA time zone header (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
 pub(crate) const TIME_ZONE_HEADER: &str = "X-Fvoci-Time-Zone";
 
 /// What the request says of the device it comes from: its `Accept-Language`, and its

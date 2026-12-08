@@ -134,6 +134,7 @@ impl Store {
         &self,
         item: &UpsertLibraryItem,
     ) -> Result<LibraryItem, StoreError> {
+        let analyzed = crate::paper::analyze_item_metadata(item);
         self.transaction(async |scope| {
             check_item_in_tx(scope, item).await?;
             let (vis_str, ws_id) = match &item.visibility {
@@ -181,7 +182,9 @@ impl Store {
                 .await
                 .map_err(|e| e.missing_reference("library_item_target"))?
                 .ok_or(StoreError::NoRows)?;
-            LibraryItem::from_row(&row)
+            let stored = LibraryItem::from_row(&row)?;
+            crate::paper::upsert_item_search_in_tx(scope, &stored, &analyzed).await?;
+            Ok(stored)
         })
         .await
     }

@@ -21,6 +21,7 @@ pub(crate) mod tag {
     pub(crate) const REFERENCES: &str = "references";
     pub(crate) const SIDEBAR: &str = "sidebar";
     pub(crate) const FILES: &str = "files";
+    pub(crate) const LIBRARY: &str = "library";
     pub(crate) const ARCHIVES: &str = "archives";
     pub(crate) const SUBSCRIPTIONS: &str = "subscriptions";
     pub(crate) const NOTIFICATIONS: &str = "notifications";
@@ -34,7 +35,7 @@ pub(crate) mod tag {
 }
 
 /// The tags in the order the document lists them, each with what it is about.
-pub(super) const TAGS: [(&str, &str); 28] = [
+pub(super) const TAGS: [(&str, &str); 29] = [
     (
         tag::SYSTEM,
         "Whether the server is there, and what a client must know before it signs in.",
@@ -129,6 +130,12 @@ pub(super) const TAGS: [(&str, &str); 28] = [
         "A user's categories and the boards filed under them.",
     ),
     (tag::FILES, "The files of a board."),
+    (
+        tag::LIBRARY,
+        "Private-by-default paper library, page-level Korean/multilingual search, DOI/arXiv \
+         ingestion, bibliography import, and card/wiki citations with permission-filtered Lab \
+         Citation Backlinks.",
+    ),
     (tag::ARCHIVES, "Exporting boards and importing them."),
     (tag::SUBSCRIPTIONS, "Subscriptions to blocks."),
     (

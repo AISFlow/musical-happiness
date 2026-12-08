@@ -268,7 +268,7 @@ impl StreamingBlobSink {
             Some(spill) => spill.into_captured().await,
             None => CapturedUpload::NotCandidate,
         };
-        let extraction = extract_captured_upload(captured).await;
+        let extraction = extract_captured_upload(&self.app, captured).await;
         let result = self.finish_inner(None).await;
         match result {
             Ok(outcome) => {
@@ -303,7 +303,7 @@ impl StreamingBlobSink {
             Some(spill) => spill.into_captured().await,
             None => CapturedUpload::NotCandidate,
         };
-        let extraction = extract_captured_upload(captured).await;
+        let extraction = extract_captured_upload(&self.app, captured).await;
         let extension = stored_extension(filename.as_str());
         let stored_name = format!("{}{extension}", new_secret());
         let mut record = FileRecord {

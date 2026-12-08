@@ -603,7 +603,7 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 14] = [
+    const ALLOWED: [&str; 15] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
@@ -619,6 +619,8 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         // The organization of an endpoint its administrator is told was turned off,
         // as the row of the notification names it.
         "app/notifications/webhooks.rs",
+        // Background library PDF/Zotero ingest drain: named from claimed job rows.
+        "app/paper_ingest.rs",
         // The application's own `App::scoped`.
         "app/reach.rs",
         "app/templates.rs",
@@ -673,7 +675,7 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
 /// be as a handler's: it fails here, to be counted in by whoever read it.
 #[test]
 fn the_housekeepings_reach_is_taken_in_few_places() {
-    const TAKEN: [(&str, usize); 11] = [
+    const TAKEN: [(&str, usize); 12] = [
         ("api/admin.rs", 1),
         ("app/account_erasure.rs", 2),
         ("app/course_events.rs", 1),
@@ -681,6 +683,7 @@ fn the_housekeepings_reach_is_taken_in_few_places() {
         ("app/due_reminders.rs", 1),
         ("app/housekeeping.rs", 2),
         ("app/notifications.rs", 2),
+        ("app/paper_ingest.rs", 1),
         ("app/privacy_notice.rs", 2),
         ("app/webhook_drain.rs", 1),
         ("lib.rs", 8),

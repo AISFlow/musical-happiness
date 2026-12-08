@@ -3,7 +3,7 @@
 // Method, path suffix, operation ID: every operation under `/w/{workspaceId}`, also
 // compared against the published contract. A parameter of the path is filled in with an
 // identifier of nothing; `{partNumber}` with 1, `{emoji}` with 👍.
-pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
+pub(super) const BASE_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "", "getWorkspace"),
     (
         "GET",

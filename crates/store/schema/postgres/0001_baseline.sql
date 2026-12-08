@@ -30,6 +30,7 @@
 
 SELECT set_config('fvoci.system', 'on', true);
 SELECT set_config('search_path', format('%I, pg_temp', current_schema()), true);
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 CREATE FUNCTION audit_log_is_kept() RETURNS trigger
     LANGUAGE plpgsql
@@ -4331,6 +4332,203 @@ CREATE TRIGGER wiki_revision_seal_signoffs_are_kept
 ALTER TABLE wiki_revision_seal_signoffs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wiki_revision_seal_signoffs FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON wiki_revision_seal_signoffs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- ============================================================================
+-- Wave 25B: Paper RAG on PostgreSQL 18 (page-level text, bibliographic search,
+-- durable extraction job queue, and card/wiki citations with backlinks)
+-- ============================================================================
+
+-- Page-level NFC text and analyzed full-text vectors for WebDAV documents and Zotero
+-- attachments. Hangs off `dav_nodes` with `ON DELETE CASCADE`; overwrites purge stale
+-- pages in the same transaction as the node's new blob/etag.
+CREATE TABLE library_pages (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    dav_node_id uuid NOT NULL,
+    page_number integer NOT NULL,
+    content_text text NOT NULL,
+    search_vector tsvector NOT NULL,
+    analyzer_version integer NOT NULL,
+    source_etag text NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT library_pages_pkey PRIMARY KEY (org_id, dav_node_id, page_number),
+    CONSTRAINT library_pages_page_number_check CHECK (page_number BETWEEN 1 AND 100000),
+    CONSTRAINT library_pages_analyzer_version_check CHECK (analyzer_version >= 1),
+    CONSTRAINT library_pages_etag_check CHECK (char_length(source_etag) BETWEEN 1 AND 128),
+    CONSTRAINT library_pages_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT library_pages_dav_node_org_fkey
+        FOREIGN KEY (org_id, dav_node_id) REFERENCES dav_nodes (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX library_pages_search_vector_gin_idx
+    ON library_pages USING gin (search_vector);
+CREATE INDEX library_pages_content_trgm_gin_idx
+    ON library_pages USING gin (content_text gin_trgm_ops);
+CREATE INDEX library_pages_analyzer_version_idx
+    ON library_pages (org_id, analyzer_version, dav_node_id);
+ALTER TABLE library_pages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE library_pages FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON library_pages USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Analyzed full-text & trigram search index for bibliographic metadata of `library_items`
+-- (title, authors, venue, DOI, citekey), kept 1:1 with `library_items` without changing
+-- `library_items`' table shape.
+CREATE TABLE library_item_search (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    owner_id uuid NOT NULL,
+    library_id text NOT NULL,
+    item_key text NOT NULL,
+    search_text text NOT NULL,
+    search_vector tsvector NOT NULL,
+    analyzer_version integer NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT library_item_search_pkey PRIMARY KEY (org_id, owner_id, library_id, item_key),
+    CONSTRAINT library_item_search_analyzer_version_check CHECK (analyzer_version >= 1),
+    CONSTRAINT library_item_search_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT library_item_search_item_org_fkey
+        FOREIGN KEY (org_id, owner_id, library_id, item_key)
+        REFERENCES library_items (org_id, owner_id, library_id, item_key) ON DELETE CASCADE
+);
+CREATE INDEX library_item_search_vector_gin_idx
+    ON library_item_search USING gin (search_vector);
+CREATE INDEX library_item_search_text_trgm_gin_idx
+    ON library_item_search USING gin (search_text gin_trgm_ops);
+CREATE INDEX library_item_search_analyzer_version_idx
+    ON library_item_search (org_id, analyzer_version);
+ALTER TABLE library_item_search ENABLE ROW LEVEL SECURITY;
+ALTER TABLE library_item_search FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON library_item_search USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Bounded, durable PostgreSQL job queue for PDF / Zotero archive extraction and analyzer
+-- version reindexing (at most one active row per WebDAV node).
+CREATE TABLE library_ingest_jobs (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    dav_node_id uuid NOT NULL,
+    node_etag text NOT NULL,
+    job_kind text NOT NULL DEFAULT 'extract',
+    status text NOT NULL DEFAULT 'pending',
+    attempts integer NOT NULL DEFAULT 0,
+    max_attempts integer NOT NULL DEFAULT 5,
+    next_attempt_at timestamptz NOT NULL,
+    leased_until timestamptz,
+    skip_reason text,
+    dead_letter_reason text,
+    page_count integer,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT library_ingest_jobs_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT library_ingest_jobs_node_unique UNIQUE (org_id, dav_node_id),
+    CONSTRAINT library_ingest_jobs_kind_check CHECK (job_kind IN ('extract', 'reindex')),
+    CONSTRAINT library_ingest_jobs_status_check
+        CHECK (status IN ('pending', 'running', 'done', 'skipped', 'dead_letter')),
+    CONSTRAINT library_ingest_jobs_skip_reason_check CHECK (
+        skip_reason IS NULL OR skip_reason IN (
+            'encrypted', 'scanned_no_text', 'over_size', 'unsupported_format',
+            'os_junk', 'empty_file', 'not_a_pdf'
+        )),
+    CONSTRAINT library_ingest_jobs_attempts_check
+        CHECK (attempts >= 0 AND max_attempts BETWEEN 1 AND 20),
+    CONSTRAINT library_ingest_jobs_etag_check CHECK (char_length(node_etag) BETWEEN 1 AND 128),
+    CONSTRAINT library_ingest_jobs_dead_letter_len_check
+        CHECK (dead_letter_reason IS NULL OR char_length(dead_letter_reason) <= 1000),
+    CONSTRAINT library_ingest_jobs_page_count_check
+        CHECK (page_count IS NULL OR page_count >= 0),
+    CONSTRAINT library_ingest_jobs_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT library_ingest_jobs_dav_node_org_fkey
+        FOREIGN KEY (org_id, dav_node_id) REFERENCES dav_nodes (org_id, id) ON DELETE CASCADE
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
+CREATE INDEX library_ingest_jobs_due_idx
+    ON library_ingest_jobs (next_attempt_at, id)
+    WHERE status IN ('pending', 'running');
+ALTER TABLE library_ingest_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE library_ingest_jobs FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON library_ingest_jobs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Links board cards and wiki pages to library items or DAV files with optional page and
+-- bounded quote, storing a bibliographic snapshot so card readers see citation metadata
+-- without opening a private item or file they cannot read. Powers Lab Citation Backlinks.
+CREATE TABLE paper_citations (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    block_id uuid NOT NULL,
+    target_kind text NOT NULL,
+    item_owner_id uuid,
+    item_library_id text,
+    item_key text,
+    dav_node_id uuid,
+    page_number integer,
+    quote text,
+    snapshot_title text NOT NULL,
+    snapshot_authors jsonb,
+    snapshot_year integer,
+    snapshot_doi text,
+    snapshot_venue text,
+    snapshot_citekey text,
+    created_by uuid,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT paper_citations_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT paper_citations_target_kind_check CHECK (target_kind IN ('card', 'wiki_page')),
+    CONSTRAINT paper_citations_item_ref_check CHECK (
+        (item_owner_id IS NULL AND item_library_id IS NULL AND item_key IS NULL)
+        OR (item_owner_id IS NOT NULL AND item_library_id IS NOT NULL AND item_key IS NOT NULL)),
+    CONSTRAINT paper_citations_page_number_check
+        CHECK (page_number IS NULL OR page_number BETWEEN 1 AND 100000),
+    CONSTRAINT paper_citations_quote_len_check
+        CHECK (quote IS NULL OR char_length(quote) <= 2000),
+    CONSTRAINT paper_citations_authors_check CHECK (
+        snapshot_authors IS NULL
+        OR (jsonb_typeof(snapshot_authors) = 'array' AND jsonb_array_length(snapshot_authors) <= 500)),
+    CONSTRAINT paper_citations_text_len_check CHECK (
+        (char_length(snapshot_title) BETWEEN 1 AND 2000)
+        AND (snapshot_doi IS NULL OR char_length(snapshot_doi) <= 256)
+        AND (snapshot_venue IS NULL OR char_length(snapshot_venue) <= 1000)
+        AND (snapshot_citekey IS NULL OR char_length(snapshot_citekey) <= 256)),
+    CONSTRAINT paper_citations_year_check
+        CHECK (snapshot_year IS NULL OR snapshot_year BETWEEN 0 AND 9999),
+    CONSTRAINT paper_citations_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT paper_citations_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT paper_citations_block_org_fkey
+        FOREIGN KEY (org_id, block_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT paper_citations_item_org_fkey
+        FOREIGN KEY (org_id, item_owner_id, item_library_id, item_key)
+        REFERENCES library_items (org_id, owner_id, library_id, item_key)
+        ON DELETE SET NULL (item_owner_id, item_library_id, item_key),
+    CONSTRAINT paper_citations_dav_node_org_fkey
+        FOREIGN KEY (org_id, dav_node_id) REFERENCES dav_nodes (org_id, id)
+        ON DELETE SET NULL (dav_node_id),
+    CONSTRAINT paper_citations_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX paper_citations_container_idx
+    ON paper_citations (org_id, container_id);
+CREATE INDEX paper_citations_block_idx
+    ON paper_citations (org_id, block_id, created_at);
+CREATE INDEX paper_citations_item_idx
+    ON paper_citations (org_id, item_owner_id, item_library_id, item_key)
+    WHERE item_key IS NOT NULL;
+CREATE INDEX paper_citations_dav_node_idx
+    ON paper_citations (org_id, dav_node_id)
+    WHERE dav_node_id IS NOT NULL;
+CREATE INDEX paper_citations_created_by_idx
+    ON paper_citations (created_by)
+    WHERE created_by IS NOT NULL;
+ALTER TABLE paper_citations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE paper_citations FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON paper_citations USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 -- The record of the migrations is read, never written, by every role but its owner, the

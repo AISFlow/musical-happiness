@@ -1,0 +1,458 @@
+//! Durable PostgreSQL background worker draining `library_ingest_jobs` (`FOR UPDATE SKIP
+//! LOCKED`) and reindexing stale `analyzer_version` pages.
+
+use std::time::Duration;
+
+use futures_util::StreamExt as _;
+use futures_util::stream::FuturesUnordered;
+use fvoci_model::BlobKey;
+use fvoci_model::dav::library_item::{
+    LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
+};
+use fvoci_model::dav::{DavNode, DavRootKind};
+use fvoci_model::paper::{SkipReason, is_os_junk_filename};
+use fvoci_pdf_text::ExtractError;
+use fvoci_store::Tenant;
+use fvoci_store::paper::{ClaimedIngestJob, IngestJobKind, prepare_pages_for_storage};
+use tokio_util::sync::CancellationToken;
+
+use super::App;
+use super::paper_zotero::{
+    MAX_ZOTERO_PROP_BYTES, ZoteroZipError, extract_pdf_from_zotero_zip, parse_zotero_prop,
+};
+use crate::auth::now_millis;
+use crate::error::AppError;
+use crate::metrics::{Job, JobOutcome};
+use crate::scheduler::RecurringTask;
+
+/// Interval between background extraction sweeps.
+const UPKEEP_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Jobs claimed per sweep.
+const CLAIM_BATCH: i64 = 8;
+
+/// Concurrent extraction jobs per server (matches `fvoci_pdf_text::Limits::concurrent_children`).
+const CONCURRENCY: usize = 2;
+
+/// Lease duration while extracting a single PDF or Zotero archive (2 minutes).
+const LEASE_MILLIS: i64 = 120_000;
+
+/// Per-archive timeout when unpacking a Zotero `.zip`.
+const ZOTERO_ZIP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Base retry delay for transient failures (30 seconds, exponential up to 1 hour).
+const FIRST_RETRY_MILLIS: i64 = 30_000;
+const MAX_RETRY_MILLIS: i64 = 60 * 60 * 1000;
+
+/// Warms the embedded Korean/multilingual analyzer dictionary on a blocking thread.
+pub(crate) fn warm_analyzer() {
+    fvoci_analyzer::load();
+}
+
+/// Starts the recurring paper-ingestion upkeep task (runs only while holding the server lock).
+pub(crate) fn start_upkeep(app: App, stop: CancellationToken) -> RecurringTask {
+    RecurringTask::spawn("ingestPapers", UPKEEP_INTERVAL, move || {
+        let app = app.clone();
+        let stop = stop.clone();
+        async move {
+            if !app.holds_server_lock() {
+                return;
+            }
+            let outcome = match tend(&app, &stop).await {
+                Ok(_) => JobOutcome::Done,
+                Err(error) => {
+                    tracing::error!(%error, "paper ingest upkeep sweep failed");
+                    JobOutcome::Failed
+                }
+            };
+            app.metrics().job_ran(Job::IngestPapers, outcome);
+        }
+    })
+}
+
+/// Drains due `library_ingest_jobs` once (also called directly by integration tests).
+///
+/// # Errors
+///
+/// Returns an error if claiming jobs fails.
+pub async fn tend(app: &App, stop: &CancellationToken) -> Result<usize, AppError> {
+    let Ok(_turn) = app.inner.paper_ingest_turn.try_lock() else {
+        return Ok(0);
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "cross-org background job queue drain"
+    )]
+    let everyone = app.housekeeping();
+
+    // Queue reindex jobs for any pages built by an older analyzer version.
+    if let Ok(stale) = everyone
+        .store()
+        .find_stale_analyzer_nodes(fvoci_analyzer::ANALYZER_VERSION, 16)
+        .await
+    {
+        for node in stale {
+            if let Ok(tenant) = Tenant::org(&node.org_id) {
+                let org_app = app.scoped(tenant);
+                let _ = org_app
+                    .store()
+                    .enqueue_library_ingest_job(
+                        &node.dav_node_id,
+                        &node.node_etag,
+                        IngestJobKind::Reindex,
+                    )
+                    .await;
+            }
+        }
+    }
+
+    let now = now_millis();
+    let jobs = everyone
+        .store()
+        .claim_library_ingest_jobs(now, now.saturating_add(LEASE_MILLIS), CLAIM_BATCH)
+        .await?;
+    let total = jobs.len();
+    if jobs.is_empty() {
+        return Ok(0);
+    }
+
+    let mut queue = jobs.into_iter();
+    let mut in_flight = FuturesUnordered::new();
+    for _ in 0..CONCURRENCY {
+        if let Some(job) = queue.next() {
+            in_flight.push(process_job(app.clone(), job, stop.clone()));
+        }
+    }
+    while in_flight.next().await.is_some() {
+        if stop.is_cancelled() {
+            break;
+        }
+        if let Some(job) = queue.next() {
+            in_flight.push(process_job(app.clone(), job, stop.clone()));
+        }
+    }
+    Ok(total)
+}
+
+async fn process_job(app: App, job: ClaimedIngestJob, stop: CancellationToken) {
+    if stop.is_cancelled() {
+        return;
+    }
+    let Ok(tenant) = Tenant::org(&job.org_id) else {
+        return;
+    };
+    let org_app = app.scoped(tenant);
+    let outcome = match job.job_kind {
+        IngestJobKind::Extract => run_extract_job(&org_app, &job).await,
+        IngestJobKind::Reindex => run_reindex_job(&org_app, &job).await,
+    };
+    match outcome {
+        JobResult::Done(page_count) => {
+            let _ = org_app
+                .store()
+                .complete_library_ingest_job(&job.id, &job.node_etag, page_count)
+                .await;
+        }
+        JobResult::Skip(reason) => {
+            let _ = org_app
+                .store()
+                .skip_library_ingest_job(&job.id, &job.node_etag, reason)
+                .await;
+        }
+        JobResult::DeadLetter(reason) => {
+            let _ = org_app
+                .store()
+                .fail_library_ingest_job(
+                    &job.id,
+                    &job.node_etag,
+                    fvoci_store::paper::IngestFailure::DeadLetter(now_millis()),
+                    &reason,
+                )
+                .await;
+        }
+        JobResult::Retry(reason) => {
+            let next_at = retry_backoff_millis(now_millis(), job.attempts);
+            let _ = org_app
+                .store()
+                .fail_library_ingest_job(
+                    &job.id,
+                    &job.node_etag,
+                    fvoci_store::paper::IngestFailure::RetryAt(next_at),
+                    &reason,
+                )
+                .await;
+        }
+        JobResult::Stale => {}
+    }
+}
+
+enum JobResult {
+    Done(u32),
+    Skip(SkipReason),
+    DeadLetter(String),
+    Retry(String),
+    Stale,
+}
+
+async fn run_reindex_job(org_app: &App, job: &ClaimedIngestJob) -> JobResult {
+    let Ok(Some(node)) = org_app.store().get_dav_node(&job.dav_node_id).await else {
+        return JobResult::Stale;
+    };
+    if node.etag != job.node_etag || node.is_metadata_hidden || is_os_junk_filename(&node.name) {
+        return JobResult::Stale;
+    }
+    let stored = match org_app
+        .store()
+        .load_stored_pages_for_reindex(&job.dav_node_id)
+        .await
+    {
+        Ok(pages) => pages,
+        Err(err) => return JobResult::Retry(format!("load pages for reindex: {err}")),
+    };
+    let prepared =
+        match tokio::task::spawn_blocking(move || prepare_pages_for_storage(&stored)).await {
+            Ok(pages) => pages,
+            Err(err) => return JobResult::Retry(format!("analyze task: {err}")),
+        };
+    let count = u32::try_from(prepared.len()).unwrap_or(u32::MAX);
+    match org_app
+        .store()
+        .replace_library_pages(&job.dav_node_id, &job.node_etag, &prepared)
+        .await
+    {
+        Ok(true) => JobResult::Done(count),
+        Ok(false) => JobResult::Stale,
+        Err(err) => JobResult::Retry(format!("store reindexed pages: {err}")),
+    }
+}
+
+async fn run_extract_job(org_app: &App, job: &ClaimedIngestJob) -> JobResult {
+    let Ok(Some(node)) = org_app.store().get_dav_node(&job.dav_node_id).await else {
+        return JobResult::Stale;
+    };
+    if node.etag != job.node_etag {
+        return JobResult::Stale;
+    }
+    if node.is_metadata_hidden || is_os_junk_filename(&node.name) {
+        return JobResult::Skip(SkipReason::OsJunk);
+    }
+    if node.size == 0 {
+        return JobResult::Skip(SkipReason::EmptyFile);
+    }
+    let max_input = fvoci_pdf_text::Limits::default().input_bytes.get();
+    if u64::try_from(node.size).unwrap_or(u64::MAX) > max_input {
+        return JobResult::Skip(SkipReason::OverSize);
+    }
+    let Some(blob_id) = node.blob_id.as_deref() else {
+        return JobResult::Skip(SkipReason::EmptyFile);
+    };
+    let raw = match read_blob_bounded(org_app, blob_id, node.size, max_input).await {
+        Ok(bytes) => bytes,
+        Err(ReadBlobErr::OverSize) => return JobResult::Skip(SkipReason::OverSize),
+        Err(ReadBlobErr::NotFound) => return JobResult::Stale,
+        Err(ReadBlobErr::Io(msg)) => return JobResult::Retry(msg),
+    };
+
+    let (pdf_bytes, zotero_item_hint) = match resolve_pdf_payload(org_app, &node, raw).await {
+        Ok(pair) => pair,
+        Err(res) => return res,
+    };
+
+    let extraction = match org_app.pdf_extractor().extract(pdf_bytes).await {
+        Ok(ex) => ex,
+        Err(ExtractError::Encrypted) => return JobResult::Skip(SkipReason::Encrypted),
+        Err(ExtractError::NoTextLayer) => return JobResult::Skip(SkipReason::ScannedNoText),
+        Err(ExtractError::TooLarge { .. }) => return JobResult::Skip(SkipReason::OverSize),
+        Err(ExtractError::Malformed(_)) => return JobResult::Skip(SkipReason::NotAPdf),
+        Err(
+            err @ (ExtractError::TimedOut(_) | ExtractError::Killed(_) | ExtractError::Protocol(_)),
+        ) => return JobResult::DeadLetter(err.to_string()),
+        Err(err) => return JobResult::Retry(err.to_string()),
+    };
+
+    let raw_pages: Vec<(u32, String)> = extraction
+        .into_pages()
+        .into_iter()
+        .map(|p| (p.number().get(), p.into_text()))
+        .collect();
+    let prepared =
+        match tokio::task::spawn_blocking(move || prepare_pages_for_storage(&raw_pages)).await {
+            Ok(pages) => pages,
+            Err(err) => return JobResult::Retry(format!("analyze pages: {err}")),
+        };
+    let count = u32::try_from(prepared.len()).unwrap_or(u32::MAX);
+    match org_app
+        .store()
+        .replace_library_pages(&job.dav_node_id, &job.node_etag, &prepared)
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => return JobResult::Stale,
+        Err(err) => return JobResult::Retry(format!("replace_library_pages: {err}")),
+    }
+
+    if let Some((item_key, fallback_title)) = zotero_item_hint {
+        upsert_zotero_item_fallback(org_app, &node, &item_key, &fallback_title).await;
+    }
+    JobResult::Done(count)
+}
+
+async fn resolve_pdf_payload(
+    org_app: &App,
+    node: &DavNode,
+    raw: Vec<u8>,
+) -> Result<(Vec<u8>, Option<(ZoteroItemKey, String)>), JobResult> {
+    if let Some(stem) = node
+        .name
+        .strip_suffix(".zip")
+        .or_else(|| node.name.strip_suffix(".ZIP"))
+        && let Ok(key) = ZoteroItemKey::parse(&stem.to_ascii_uppercase())
+    {
+        // Best-effort read of sibling `<KEY>.prop` XML via `quick-xml` (bounded).
+        let _prop = load_sibling_zotero_prop(org_app, node, key.as_str()).await;
+        let unpacked = tokio::time::timeout(
+            ZOTERO_ZIP_TIMEOUT,
+            tokio::task::spawn_blocking(move || extract_pdf_from_zotero_zip(&raw)),
+        )
+        .await;
+        return match unpacked {
+            Ok(Ok(Ok(pdf))) => Ok((pdf.bytes, Some((key, pdf.filename)))),
+            Ok(Ok(Err(ZoteroZipError::NoPdfFound))) => {
+                Err(JobResult::Skip(SkipReason::UnsupportedFormat))
+            }
+            Ok(Ok(Err(err))) => Err(JobResult::DeadLetter(err.to_string())),
+            Ok(Err(err)) => Err(JobResult::Retry(format!("zotero zip join: {err}"))),
+            Err(_) => Err(JobResult::DeadLetter(
+                "zotero zip extraction timed out".to_owned(),
+            )),
+        };
+    }
+    if !crate::file_text::is_pdf_prefix(&raw) {
+        return Err(JobResult::Skip(SkipReason::NotAPdf));
+    }
+    Ok((raw, None))
+}
+
+async fn load_sibling_zotero_prop(
+    org_app: &App,
+    node: &DavNode,
+    item_key: &str,
+) -> Option<super::paper_zotero::ZoteroProp> {
+    let parent_id = node.parent_id.as_deref()?;
+    let prop_name = format!("{item_key}.prop");
+    let children = org_app
+        .store()
+        .list_dav_children_page(parent_id, None, 1024)
+        .await
+        .ok()?;
+    let prop_node = children
+        .into_iter()
+        .find(|c| c.name.eq_ignore_ascii_case(&prop_name))?;
+    let blob_id = prop_node.blob_id.as_deref()?;
+    let max = u64::try_from(MAX_ZOTERO_PROP_BYTES).unwrap_or(65_536);
+    let bytes = read_blob_bounded(org_app, blob_id, prop_node.size, max)
+        .await
+        .ok()?;
+    parse_zotero_prop(&bytes)
+}
+
+async fn upsert_zotero_item_fallback(
+    org_app: &App,
+    node: &DavNode,
+    item_key: &ZoteroItemKey,
+    filename: &str,
+) {
+    let Some(owner_id) = node.owner_id.as_deref().or(node.created_by.as_deref()) else {
+        return;
+    };
+    let visibility = match (node.root_kind, node.workspace_id.as_deref()) {
+        (DavRootKind::Workspace, Some(ws)) => LibraryVisibility::Workspace(ws.to_owned()),
+        _ => LibraryVisibility::Owner,
+    };
+    let existing = org_app
+        .store()
+        .get_library_item(owner_id, ZoteroLibraryId::User(1), item_key)
+        .await
+        .ok()
+        .flatten();
+    let title_fallback = filename
+        .strip_suffix(".pdf")
+        .or_else(|| filename.strip_suffix(".PDF"))
+        .unwrap_or(filename)
+        .to_owned();
+    let upsert = match existing {
+        Some(prev) => UpsertLibraryItem {
+            owner_id: prev.owner_id,
+            library_id: prev.library_id,
+            item_key: prev.item_key,
+            visibility: prev.visibility,
+            title: prev.title.or(Some(title_fallback)),
+            authors: prev.authors,
+            year: prev.year,
+            doi: prev.doi,
+            venue: prev.venue,
+            citekey: prev.citekey,
+            dav_node_id: Some(node.id.clone()),
+        },
+        None => UpsertLibraryItem {
+            owner_id: owner_id.to_owned(),
+            library_id: ZoteroLibraryId::User(1),
+            item_key: item_key.clone(),
+            visibility,
+            title: Some(title_fallback),
+            authors: None,
+            year: None,
+            doi: None,
+            venue: None,
+            citekey: None,
+            dav_node_id: Some(node.id.clone()),
+        },
+    };
+    let _ = org_app.store().upsert_library_item(&upsert).await;
+}
+
+enum ReadBlobErr {
+    OverSize,
+    NotFound,
+    Io(String),
+}
+
+async fn read_blob_bounded(
+    org_app: &App,
+    blob_id: &str,
+    size: i64,
+    max_bytes: u64,
+) -> Result<Vec<u8>, ReadBlobErr> {
+    let path = BlobKey::for_id(blob_id);
+    let mut stream = match org_app.files().read_sized(&path, size).await {
+        Ok(s) => s,
+        Err(crate::storage::StorageError::NotFound(_)) => return Err(ReadBlobErr::NotFound),
+        Err(err) => return Err(ReadBlobErr::Io(err.to_string())),
+    };
+    let cap = usize::try_from(size.max(0)).unwrap_or(0).min(1024 * 1024);
+    let mut buf = Vec::with_capacity(cap);
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk.map_err(|e| ReadBlobErr::Io(e.to_string()))?;
+        let next = u64::try_from(buf.len().saturating_add(bytes.len())).unwrap_or(u64::MAX);
+        if next > max_bytes {
+            return Err(ReadBlobErr::OverSize);
+        }
+        buf.extend_from_slice(&bytes);
+    }
+    Ok(buf)
+}
+
+fn retry_backoff_millis(now: i64, attempts: i32) -> i64 {
+    let exp = u32::try_from(attempts.saturating_sub(1).clamp(0, 10)).unwrap_or(10);
+    let base = FIRST_RETRY_MILLIS
+        .saturating_mul(1_i64 << exp)
+        .min(MAX_RETRY_MILLIS);
+    let mut rand_bytes = [0_u8; 4];
+    let jitter = if getrandom::fill(&mut rand_bytes).is_ok() {
+        i64::from(u32::from_le_bytes(rand_bytes))
+    } else {
+        0
+    };
+    let cut = (base / 5).saturating_mul(jitter) / i64::from(u32::MAX);
+    now.saturating_add(base - cut)
+}

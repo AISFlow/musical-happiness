@@ -8,6 +8,8 @@ mod files;
 mod fsrs;
 #[path = "workspace_operations/identity.rs"]
 mod identity;
+#[path = "workspace_operations/library.rs"]
+mod library;
 #[path = "workspace_operations/mail_events.rs"]
 mod mail_events;
 #[path = "workspace_operations/reader.rs"]
@@ -328,6 +330,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     trips::exercise(&mut first).await;
     fsrs::exercise(&mut first).await;
     reader::exercise(&mut first, &site.url).await;
+    library::exercise(&mut first, &server).await;
     seals::exercise(&mut first, &server).await;
     service::exercise(&mut first, &server, &fake, &smtp).await;
     mail_events::exercise(&mut first, &server, &sns).await;
@@ -343,6 +346,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     trips::exercise(&mut second).await;
     fsrs::exercise(&mut second).await;
     reader::exercise(&mut second, &site.url).await;
+    library::exercise(&mut second, &server).await;
     seals::exercise(&mut second, &server).await;
     service::exercise(&mut second, &server, &fake, &smtp).await;
     mail_events::exercise(&mut second, &server, &sns).await;

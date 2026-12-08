@@ -1860,6 +1860,42 @@
           }
         ]
       },
+      "BatchVisibilityRequest": {
+        "additionalProperties": false,
+        "description": "Request to share or unshare one or more of the caller's own library items.",
+        "properties": {
+          "items": {
+            "description": "Owned library item references to update (1..=500).",
+            "items": {
+              "$ref": "#/components/schemas/VisibilityItemRef"
+            },
+            "type": "array"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/PaperVisibilityKind",
+            "description": "Target visibility (`owner` for private, `workspace` to share)."
+          }
+        },
+        "required": [
+          "items",
+          "visibility"
+        ],
+        "type": "object"
+      },
+      "BatchVisibilityResponse": {
+        "description": "Result of a batch visibility update.",
+        "properties": {
+          "updated": {
+            "description": "Number of caller-owned library items updated.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "updated"
+        ],
+        "type": "object"
+      },
       "BillingMode": {
         "description": "How an organization's resource pools and seat cap are billed.",
         "enum": [
@@ -3472,6 +3508,14 @@
         ],
         "type": "object"
       },
+      "CitationTargetKind": {
+        "description": "Kind of workspace item that cites a paper (`paper_citations.target_kind`).",
+        "enum": [
+          "card",
+          "wiki_page"
+        ],
+        "type": "string"
+      },
       "ClientConfig": {
         "description": "The part of the server configuration that the web client needs.",
         "properties": {
@@ -4898,6 +4942,57 @@
           "todayCount",
           "units"
         ],
+        "type": "object"
+      },
+      "CreateCitationRequest": {
+        "additionalProperties": false,
+        "description": "Request to attach a citation from a board card or wiki page to a library item or DAV file.",
+        "properties": {
+          "davNodeId": {
+            "description": "Direct WebDAV resource UUID when citing a plain DAV file.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemKey": {
+            "description": "8-character Zotero item key of the cited library item.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "libraryId": {
+            "description": "Zotero library identifier of the cited item (e.g. `users/12345`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerId": {
+            "description": "Owner UUID of the cited library item (defaults to caller when omitted/null).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page": {
+            "description": "Optional 1-based page number (`1..=100000`).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "quote": {
+            "description": "Optional bounded excerpt quote (`<= 2,000` characters).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "CreateFsrsCard": {
@@ -7601,6 +7696,43 @@
         ],
         "type": "object"
       },
+      "ImportBibliographyResponse": {
+        "description": "Result of batch `.bib` / `.ris` metadata import.",
+        "properties": {
+          "imported": {
+            "description": "Number of new library items inserted.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "items": {
+            "description": "Resulting items (up to 50 returned for UI refresh).",
+            "items": {
+              "$ref": "#/components/schemas/LibraryItemView"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Number of malformed or skipped entries.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "updated": {
+            "description": "Number of existing items updated/deduplicated by DOI or citekey.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "imported",
+          "items",
+          "skipped",
+          "updated"
+        ],
+        "type": "object"
+      },
       "ImportCounts": {
         "description": "Counts of entities created by an import.",
         "properties": {
@@ -7852,6 +7984,54 @@
           "target"
         ],
         "type": "object"
+      },
+      "IngestIdentifierRequest": {
+        "additionalProperties": false,
+        "description": "Request to ingest one paper by DOI or arXiv identifier/URL.",
+        "properties": {
+          "identifier": {
+            "description": "Bare DOI, `doi:` URI, `doi.org` URL, bare arXiv ID, `arXiv:` URI, or `arxiv.org` URL.",
+            "type": "string"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/PaperVisibilityKind",
+            "description": "Initial visibility (`owner` private by default, or `workspace`)."
+          }
+        },
+        "required": [
+          "identifier"
+        ],
+        "type": "object"
+      },
+      "IngestIdentifierResponse": {
+        "description": "Result of 1-click DOI / arXiv ingestion.",
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/LibraryItemView",
+            "description": "Created or updated library item."
+          },
+          "pdfQueued": {
+            "description": "True if an Open-Access PDF was downloaded into WebDAV and queued for extraction.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "item",
+          "pdfQueued"
+        ],
+        "type": "object"
+      },
+      "IngestStatus": {
+        "description": "Background extraction status for a library document.",
+        "enum": [
+          "none",
+          "pending",
+          "running",
+          "done",
+          "skipped",
+          "dead_letter"
+        ],
+        "type": "string"
       },
       "InvalidInput": {
         "description": "One thing of a request that was refused, and where in the request it is: exactly\none of `pointer`, `parameter` and `header` says.",
@@ -8324,6 +8504,224 @@
           "id",
           "kind",
           "name"
+        ],
+        "type": "object"
+      },
+      "LibraryAuthor": {
+        "additionalProperties": false,
+        "description": "A typed bibliographic author entry stored inside `library_items.authors`.",
+        "properties": {
+          "family": {
+            "description": "Family / last name (or single-field name when `given` is absent).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "given": {
+            "description": "Given / first name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "literal": {
+            "description": "Literal institutional / corporate author name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "LibraryItemDetailView": {
+        "description": "Detailed view of a paper including its permission-filtered Lab Citation Backlinks.",
+        "properties": {
+          "backlinks": {
+            "description": "Every board card and wiki page in the organization referencing this paper that the\ncaller is permitted to read.",
+            "items": {
+              "$ref": "#/components/schemas/PaperBacklinkView"
+            },
+            "type": "array"
+          },
+          "item": {
+            "$ref": "#/components/schemas/LibraryItemView",
+            "description": "The library item summary and metadata."
+          }
+        },
+        "required": [
+          "backlinks",
+          "item"
+        ],
+        "type": "object"
+      },
+      "LibraryItemListResponse": {
+        "description": "Paged list of library items visible to the caller.",
+        "properties": {
+          "items": {
+            "description": "Visible library items ordered newest first.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryItemView"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "Total matching visible items.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "LibraryItemView": {
+        "description": "Summary of a library item returned by listing and detail endpoints.",
+        "properties": {
+          "authors": {
+            "description": "Bibliographic authors.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryAuthor"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "backlinkCount": {
+            "description": "Count of caller-readable board cards and wiki pages citing this item.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "canOpenFile": {
+            "description": "Whether the caller may open/download the backing file.",
+            "type": "boolean"
+          },
+          "citekey": {
+            "description": "Better BibTeX / BibTeX citekey.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "description": "Creation timestamp (ms since Unix epoch).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "davNodeId": {
+            "description": "Linked WebDAV resource node UUID if a file backs this item.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "doi": {
+            "description": "Digital Object Identifier.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fileName": {
+            "description": "Backing file name if available.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ingestStatus": {
+            "$ref": "#/components/schemas/IngestStatus",
+            "description": "Extraction / indexing state of the backing file."
+          },
+          "isOwner": {
+            "description": "Whether the caller owns this item and may change its visibility.",
+            "type": "boolean"
+          },
+          "itemKey": {
+            "description": "8-character uppercase Zotero item key.",
+            "type": "string"
+          },
+          "libraryId": {
+            "description": "Zotero library identifier (`users/<id>` or `groups/<id>`).",
+            "type": "string"
+          },
+          "ownerId": {
+            "description": "Owning member user UUID.",
+            "type": "string"
+          },
+          "pageCount": {
+            "description": "Number of indexed pages in `library_pages`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skipReason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkipReason",
+                "description": "Reason extraction was skipped (`encrypted`, `scanned_no_text`, `over_size`, ...)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "description": "Publication title (or filename fallback).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "description": "Last-modified timestamp (ms since Unix epoch).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "venue": {
+            "description": "Journal, conference, or publisher venue.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/PaperVisibilityKind",
+            "description": "Visibility (`owner` or `workspace`)."
+          },
+          "workspaceId": {
+            "description": "Workspace UUID when shared (`visibility == workspace`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "year": {
+            "description": "Publication year.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "backlinkCount",
+          "canOpenFile",
+          "createdAt",
+          "ingestStatus",
+          "isOwner",
+          "itemKey",
+          "libraryId",
+          "ownerId",
+          "pageCount",
+          "updatedAt",
+          "visibility"
         ],
         "type": "object"
       },
@@ -12496,6 +12894,454 @@
         ],
         "description": "A page as `getPage` reads it, and the reactions to it."
       },
+      "PaperBacklinkView": {
+        "description": "One permission-checked Lab Citation Backlink pointing from a board card or wiki page\nto a paper.",
+        "properties": {
+          "blockId": {
+            "description": "Card or wiki page block UUID.",
+            "type": "string"
+          },
+          "blockTitle": {
+            "description": "Title of the citing card or wiki page.",
+            "type": "string"
+          },
+          "citationId": {
+            "description": "Citation UUID.",
+            "type": "string"
+          },
+          "containerId": {
+            "description": "Board or wiki container UUID.",
+            "type": "string"
+          },
+          "containerTitle": {
+            "description": "Title of the citing board or wiki.",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "Creation timestamp (ms since Unix epoch).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pageNumber": {
+            "description": "Optional cited page number.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "quote": {
+            "description": "Optional bounded quote.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "targetKind": {
+            "$ref": "#/components/schemas/CitationTargetKind",
+            "description": "`card` or `wiki_page`."
+          },
+          "workspaceId": {
+            "description": "Workspace UUID owning the citing board or wiki.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "blockId",
+          "blockTitle",
+          "citationId",
+          "containerId",
+          "containerTitle",
+          "createdAt",
+          "targetKind",
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "PaperBacklinksResponse": {
+        "description": "Response listing all caller-readable Lab Citation Backlinks for a paper.",
+        "properties": {
+          "backlinks": {
+            "description": "Backlinks filtered by `org_wall` RLS and caller container read permissions.",
+            "items": {
+              "$ref": "#/components/schemas/PaperBacklinkView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "backlinks"
+        ],
+        "type": "object"
+      },
+      "PaperCitationView": {
+        "description": "One citation displayed on a board card or wiki page.",
+        "properties": {
+          "authors": {
+            "description": "Citation authors visible to every reader of the card/wiki page.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryAuthor"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "blockId": {
+            "description": "Citing block UUID (card or wiki page).",
+            "type": "string"
+          },
+          "canOpenFile": {
+            "description": "Whether the current caller is permitted to open the backing library item / file.",
+            "type": "boolean"
+          },
+          "cardId": {
+            "description": "Board card UUID when `target_kind == card` (`None` for wiki pages).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "citekey": {
+            "description": "Citekey visible to every reader of the card/wiki page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "containerId": {
+            "description": "Citing container UUID (board or wiki).",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "Creation timestamp (ms since Unix epoch).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "davNodeId": {
+            "description": "Linked DAV node UUID (present only when `can_open_file` is `true`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "doi": {
+            "description": "DOI visible to every reader of the card/wiki page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Citation UUID.",
+            "type": "string"
+          },
+          "itemKey": {
+            "description": "Item key (present only when `can_open_file` is `true`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "libraryId": {
+            "description": "Library ID (present only when `can_open_file` is `true`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerId": {
+            "description": "Library item owner UUID (present only when `can_open_file` is `true`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page": {
+            "description": "Cited 1-based page number if set.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "quote": {
+            "description": "Bounded citation quote if set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "targetKind": {
+            "$ref": "#/components/schemas/CitationTargetKind",
+            "description": "`card` or `wiki_page`."
+          },
+          "title": {
+            "description": "Citation title visible to every reader of the card/wiki page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "venue": {
+            "description": "Venue visible to every reader of the card/wiki page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "year": {
+            "description": "Publication year visible to every reader of the card/wiki page.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "authors",
+          "blockId",
+          "canOpenFile",
+          "cardId",
+          "citekey",
+          "containerId",
+          "createdAt",
+          "davNodeId",
+          "doi",
+          "id",
+          "itemKey",
+          "libraryId",
+          "ownerId",
+          "page",
+          "quote",
+          "targetKind",
+          "title",
+          "venue",
+          "year"
+        ],
+        "type": "object"
+      },
+      "PaperPageView": {
+        "description": "One page of NFC text returned by `paper_read_pages`.",
+        "properties": {
+          "pageNumber": {
+            "description": "1-based page number.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "description": "Original NFC page text (bounded by the 32 KiB per-call ceiling).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pageNumber",
+          "text"
+        ],
+        "type": "object"
+      },
+      "PaperPagesResponse": {
+        "description": "Bounded page-level read answer (`<= 10` pages, `<= 32 KiB`).",
+        "properties": {
+          "backlinks": {
+            "description": "Permission-filtered Lab Citation Backlinks on item reads.",
+            "items": {
+              "$ref": "#/components/schemas/PaperBacklinkView"
+            },
+            "type": "array"
+          },
+          "davNodeId": {
+            "description": "Linked WebDAV node UUID.",
+            "type": "string"
+          },
+          "item": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryItemView",
+                "description": "Library item metadata when backed by a `library_items` row."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pages": {
+            "description": "Pages in ascending page-number order.",
+            "items": {
+              "$ref": "#/components/schemas/PaperPageView"
+            },
+            "type": "array"
+          },
+          "totalPages": {
+            "description": "Total indexed pages for this document.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "truncated": {
+            "description": "True when output stopped early at the 32 KiB per-call byte ceiling.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "davNodeId",
+          "pages",
+          "totalPages",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "PaperSearchHit": {
+        "description": "One ranked search hit from `library_pages` or `library_item_search`.",
+        "properties": {
+          "authors": {
+            "description": "Bibliographic authors if known.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryAuthor"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "canOpenFile": {
+            "description": "Whether the caller may open/download the file.",
+            "type": "boolean"
+          },
+          "citekey": {
+            "description": "Citekey if known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "davNodeId": {
+            "description": "Linked WebDAV node UUID if backed by a file.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "doi": {
+            "description": "DOI if known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "highlights": {
+            "description": "Character highlight spans inside `snippet`.",
+            "items": {
+              "$ref": "#/components/schemas/SnippetHighlight"
+            },
+            "type": "array"
+          },
+          "itemKey": {
+            "description": "8-character Zotero item key if backed by a `library_items` row.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "libraryId": {
+            "description": "Zotero library identifier if backed by a `library_items` row.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerId": {
+            "description": "Owning user UUID when backed by a `library_items` row (or personal DAV owner).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pageNumber": {
+            "description": "1-based page number of the matched page (`None` for metadata-only hits).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "score": {
+            "description": "Fused ranking score (`ts_rank_cd` primary + `pg_trgm` fallback/tie-breaker).",
+            "format": "double",
+            "type": "number"
+          },
+          "snippet": {
+            "description": "Excerpt cut from the original NFC text (never split morphemes).",
+            "type": "string"
+          },
+          "title": {
+            "description": "Publication title (or filename fallback).",
+            "type": "string"
+          },
+          "venue": {
+            "description": "Venue if known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/PaperVisibilityKind",
+            "description": "Visibility (`owner` or `workspace`)."
+          },
+          "year": {
+            "description": "Publication year if known.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "canOpenFile",
+          "highlights",
+          "score",
+          "snippet",
+          "title",
+          "visibility"
+        ],
+        "type": "object"
+      },
+      "PaperSearchResponse": {
+        "description": "Paper search response.",
+        "properties": {
+          "hits": {
+            "description": "Ranked paper hits.",
+            "items": {
+              "$ref": "#/components/schemas/PaperSearchHit"
+            },
+            "type": "array"
+          },
+          "queryCut": {
+            "description": "Whether the query exceeded the analyzer's 1,024-character bound.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hits",
+          "queryCut"
+        ],
+        "type": "object"
+      },
+      "PaperVisibilityKind": {
+        "description": "Wire visibility mode requested for a library item.",
+        "enum": [
+          "owner",
+          "workspace"
+        ],
+        "type": "string"
+      },
       "PatchFsrsCard": {
         "additionalProperties": false,
         "description": "Request body for editing an existing personal FSRS flashcard.",
@@ -15915,6 +16761,39 @@
           "tasks",
           "travelers",
           "wishlist"
+        ],
+        "type": "object"
+      },
+      "SkipReason": {
+        "description": "Recorded reason a document was skipped during extraction (no OCR).",
+        "enum": [
+          "encrypted",
+          "scanned_no_text",
+          "over_size",
+          "unsupported_format",
+          "os_junk",
+          "empty_file",
+          "not_a_pdf"
+        ],
+        "type": "string"
+      },
+      "SnippetHighlight": {
+        "description": "Character offset range inside a snippet string (`0..snippet.chars().count()`).",
+        "properties": {
+          "end": {
+            "description": "Exclusive end character offset into `snippet`.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start": {
+            "description": "Inclusive start character offset into `snippet`.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "end",
+          "start"
         ],
         "type": "object"
       },
@@ -20919,6 +21798,27 @@
           "map"
         ],
         "type": "string"
+      },
+      "VisibilityItemRef": {
+        "additionalProperties": false,
+        "description": "Identifies one owned library item in a batch visibility update.",
+        "properties": {
+          "itemKey": {
+            "description": "8-character uppercase Zotero item key.",
+            "type": "string"
+          },
+          "libraryId": {
+            "description": "Zotero library identifier (`users/<id>` or `groups/<id>`), defaults to `users/1`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "itemKey"
+        ],
+        "type": "object"
       },
       "WebhookCard": {
         "description": "A card an event is about.",
@@ -34072,6 +34972,174 @@
         "x-fvoci-api-token": "write"
       }
     },
+    "/api/v1/w/{workspaceId}/cards/{cardId}/citations": {
+      "get": {
+        "description": "Returns every citation attached to the card, oldest first. Card readers always see the\nbibliographic snapshot, while private item/file links are redacted unless the caller\ncan open the backing paper.",
+        "operationId": "listCardCitations",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the card.",
+            "in": "path",
+            "name": "cardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PaperCitationView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Citations attached to the card."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List citations on a board card",
+        "tags": [
+          "library"
+        ]
+      },
+      "post": {
+        "description": "Accepts either a browser session or `Authorization: Bearer fvoci_dav_...` with the\n`library_sync` scope (enforcing workspace membership and card write permission).",
+        "operationId": "createCardCitation",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the card.",
+            "in": "path",
+            "name": "cardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCitationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperCitationView"
+                }
+              }
+            },
+            "description": "Created citation."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Attach a paper citation to a board card",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/cards/{cardId}/citations/{citationId}": {
+      "delete": {
+        "operationId": "deleteCardCitation",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the card.",
+            "in": "path",
+            "name": "cardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Paper citation UUID.",
+            "in": "path",
+            "name": "citationId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Citation deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Remove a citation from a board card",
+        "tags": [
+          "library"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/categories": {
       "get": {
         "description": "The user's categories in the workspace, each with the boards filed under it. A user who\nhas none yet gets the default category made. A guest of the workspace has theirs\ntoo, with the boards they are on and no other, whatever they filed before; the\nroutes that change the sidebar are for who works in the workspace.\n\nThe categories come by `sortOrder`, lowest first, and among those with the same one\nthe oldest first. The boards of a category come in the order the user gave them,\nand by identifier among those with the same place.",
@@ -34991,6 +36059,201 @@
         "summary": "Export a board or a wiki",
         "tags": [
           "archives"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/containers/{containerId}/blocks/{blockId}/citations": {
+      "get": {
+        "description": "Returns every citation attached to the card or wiki page, oldest first. Readers always\nsee the bibliographic snapshot, while private item/file links are redacted unless the\ncaller can open the backing paper.",
+        "operationId": "listBlockCitations",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board, the wiki, the diary or the course.",
+            "in": "path",
+            "name": "containerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the block.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PaperCitationView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Citations attached to the block."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List citations on a board card or wiki page",
+        "tags": [
+          "library"
+        ]
+      },
+      "post": {
+        "description": "Links a board card or wiki page (never a diary) to a library item or WebDAV file with\noptional page number and bounded quote (`<= 2,000` chars).",
+        "operationId": "createBlockCitation",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board, the wiki, the diary or the course.",
+            "in": "path",
+            "name": "containerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the block.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCitationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperCitationView"
+                }
+              }
+            },
+            "description": "Created citation."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Attach a paper citation to a board card or wiki page",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/containers/{containerId}/blocks/{blockId}/citations/{citationId}": {
+      "delete": {
+        "operationId": "deleteBlockCitation",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board, the wiki, the diary or the course.",
+            "in": "path",
+            "name": "containerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the block.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Paper citation UUID.",
+            "in": "path",
+            "name": "citationId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Citation deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Remove a citation from a board card or wiki page",
+        "tags": [
+          "library"
         ]
       }
     },
@@ -42409,6 +43672,591 @@
           "courses"
         ],
         "x-fvoci-api-token": "read"
+      }
+    },
+    "/api/v1/w/{workspaceId}/library/backlinks": {
+      "get": {
+        "description": "Returns every board card and wiki page citing the paper that the caller is permitted\nto read (never diaries, never unreadable private containers).",
+        "operationId": "listPaperBacklinks",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "8-character uppercase Zotero item key.",
+            "in": "query",
+            "name": "itemKey",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "WebDAV resource UUID backing a library document.",
+            "in": "query",
+            "name": "davNodeId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperBacklinksResponse"
+                }
+              }
+            },
+            "description": "Caller-readable citation backlinks."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List permission-filtered Lab Citation Backlinks for a paper",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/library/files/{davNodeId}": {
+      "get": {
+        "description": "Streams the backing WebDAV PDF/file when the caller owns it or it is shared with the\nworkspace. Private files belonging to another member answer 404.",
+        "operationId": "downloadLibraryFile",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "WebDAV resource UUID backing a library document.",
+            "in": "path",
+            "name": "davNodeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "File bytes."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Download or view a visible library file",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/library/import/bibliography": {
+      "post": {
+        "description": "Parses up to 2 MiB and 1,000 entries locally in pure Rust with zero outbound network\ncalls, deduplicating per owner by DOI or citekey.",
+        "operationId": "importBibliography",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bibliography format: `bibtex` or `ris` (auto-detected if omitted).",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Initial visibility: `owner` (private by default) or `workspace`.",
+            "in": "query",
+            "name": "visibility",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "text/plain": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBibliographyResponse"
+                }
+              }
+            },
+            "description": "Import summary."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Import a batch `.bib` (BibTeX) or `.ris` bibliography",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/library/ingest/identifier": {
+      "post": {
+        "description": "Fetches bibliographic metadata (and Open-Access PDF when allowlisted) from Crossref or\narXiv under strict SSRF controls, gated by `can_ingest_doi_arxiv`.",
+        "operationId": "ingestPaperIdentifier",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestIdentifierRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestIdentifierResponse"
+                }
+              }
+            },
+            "description": "Ingested library item."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Ingest a paper by DOI or arXiv identifier",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/library/items": {
+      "get": {
+        "description": "Lists the caller's own library items and items explicitly shared with the workspace\n(`scope`: `all`, `mine`, or `shared`), including extraction state and caller-readable\nLab Citation Backlink counts.",
+        "operationId": "listLibraryItems",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Visibility filter: `all` (default), `mine`, or `shared`.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum items or hits returned.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Zero-based pagination offset.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryItemListResponse"
+                }
+              }
+            },
+            "description": "Visible library items."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List visible library items",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/library/items/{itemKey}": {
+      "get": {
+        "description": "Returns bibliographic metadata, extraction state, and every board card or wiki page\nciting this paper that the caller is permitted to read.",
+        "operationId": "getLibraryItemDetail",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "8-character uppercase Zotero item key.",
+            "in": "path",
+            "name": "itemKey",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Owning member user UUID when disambiguating shared library items.",
+            "in": "query",
+            "name": "ownerId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.",
+            "in": "query",
+            "name": "libraryId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryItemDetailView"
+                }
+              }
+            },
+            "description": "Library item detail and backlinks."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Read one visible library item and its Lab Citation Backlinks",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/library/pages": {
+      "get": {
+        "description": "Returns at most 10 pages and 32 KiB of original NFC text per request, along with\npermission-filtered Lab Citation Backlinks for the paper.",
+        "operationId": "readLibraryPages",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "8-character uppercase Zotero item key.",
+            "in": "query",
+            "name": "itemKey",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "WebDAV resource UUID backing a library document.",
+            "in": "query",
+            "name": "davNodeId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive 1-based starting page number (default 1).",
+            "in": "query",
+            "name": "fromPage",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Inclusive 1-based ending page number (at most 10 pages per request).",
+            "in": "query",
+            "name": "toPage",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperPagesResponse"
+                }
+              }
+            },
+            "description": "Bounded page-level NFC text."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Read bounded NFC page text from an indexed library document",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/library/search": {
+      "get": {
+        "description": "Searches Korean and multilingual page-level text and bibliographic metadata using\nPostgreSQL 18 `ts_rank_cd` with `pg_trgm` fallback, returning page numbers and\noriginal NFC snippets mapped by character offsets.",
+        "operationId": "searchLibraryPapers",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Search query in Korean, English, or mixed scripts (1..=400 characters).",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Visibility filter: `all` (default), `mine`, or `shared`.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum items or hits returned.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperSearchResponse"
+                }
+              }
+            },
+            "description": "Ranked paper hits."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Search visible library papers and indexed pages",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/library/visibility": {
+      "post": {
+        "description": "Shares or unshares up to 500 caller-owned items between private (`owner`) and\nshared (`workspace`) visibility. Accepts either a browser session or\n`Authorization: Bearer fvoci_dav_...` with the `library_sync` scope. Only items\nowned by the caller are ever modified.",
+        "operationId": "batchUpdateLibraryVisibility",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchVisibilityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchVisibilityResponse"
+                }
+              }
+            },
+            "description": "Number of caller-owned items updated."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Batch update visibility for the caller's own library items",
+        "tags": [
+          "library"
+        ]
       }
     },
     "/api/v1/w/{workspaceId}/members": {
@@ -50041,6 +51889,10 @@
     {
       "description": "The files of a board.",
       "name": "files"
+    },
+    {
+      "description": "Private-by-default paper library, page-level Korean/multilingual search, DOI/arXiv ingestion, bibliography import, and card/wiki citations with permission-filtered Lab Citation Backlinks.",
+      "name": "library"
     },
     {
       "description": "Exporting boards and importing them.",

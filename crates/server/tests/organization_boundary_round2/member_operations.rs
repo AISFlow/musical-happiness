@@ -2,6 +2,8 @@
 //! workspace or of the organization) of the first organization and of one made later by
 //! signing up: each is answered with the same status in both.
 
+#[path = "member_operations/library.rs"]
+mod library;
 #[path = "member_operations/lists.rs"]
 mod lists;
 #[path = "member_operations/reader.rs"]
@@ -72,6 +74,8 @@ struct Named {
     /// A running time entry the member started on the card.
     time_entry: String,
     reader: reader::ReaderFixtures,
+    /// Library item, DAV file, and card/block citations seeded for Wave 25B.
+    library: library::LibraryFixtures,
 }
 
 /// The identifier of a comment that `founder` writes on `card` of `board`.
@@ -148,6 +152,8 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteCategory"
         | "deleteTimeEntry"
         | "deleteCalendarFeed"
+        | "deleteCardCitation"
+        | "deleteBlockCitation"
         | "removeWorkspaceMember"
         | "removeMember" => 1,
         _ => 0,
@@ -181,88 +187,73 @@ impl Named {
         } else {
             &self.card
         };
-        template
-            .trim_start_matches("/api/v1")
-            .replace("{workspaceId}", &self.workspace)
-            .replace("{orgId}", &self.org)
-            .replace("{containerId}", &self.board)
-            .replace("{boardId}", &self.board)
-            .replace("{viewId}", &self.view)
-            .replace("{formId}", &self.form)
-            .replace("{automationId}", &self.automation)
-            .replace("{cardId}", &self.card)
-            .replace("{fsrsCardId}", &self.fsrs_card)
-            .replace("{readerFeedId}", &self.reader.feed)
-            .replace("{readerItemId}", self.reader.item_of(&template))
-            .replace("{highlightId}", &self.reader.highlight)
-            .replace("{attachmentId}", &self.attachment)
-            .replace("{blockId}", &self.card)
-            .replace("{targetId}", &self.card)
-            .replace("{wikiId}", &self.wiki)
-            .replace("{pageId}", &self.page)
-            .replace("{commentId}", comment)
-            .replace("{courseId}", &self.course)
-            .replace("{unitId}", &self.unit)
-            .replace("{meetingId}", &self.meeting)
-            .replace("{examId}", &self.exam)
-            .replace("{reviewId}", &self.review)
-            .replace("{noteId}", &self.note)
-            .replace("{tripId}", &self.trip.trip)
-            .replace("{travelerId}", &self.trip.traveler)
-            .replace(
-                "{stopId}",
-                if template.ends_with("/demote") {
-                    &self.trip.stop_demote
-                } else {
-                    &self.trip.stop
-                },
-            )
-            .replace("{dayDate}", "2026-07-10")
-            .replace(
-                "{itemId}",
-                if template.contains("/packing/") {
-                    &self.trip.packing
-                } else if template.ends_with("/promote") {
-                    &self.trip.wishlist_promote
-                } else {
-                    &self.trip.wishlist
-                },
-            )
-            .replace("{bookingId}", &self.trip.booking)
-            .replace("{expenseId}", &self.trip.expense)
-            .replace("{taskId}", &self.trip.task)
-            .replace("{contactId}", &self.trip.contact)
-            // No workspace of an organization has a diary: the board named as one is
-            // none, in either organization.
-            .replace("{diaryId}", &self.board)
-            .replace("{entryId}", entry_id)
-            .replace("{monthDay}", "02-29")
-            .replace("{fileId}", &self.file)
-            .replace("{uploadId}", &self.upload)
-            .replace("{userId}", &self.member_id)
-            .replace("{categoryId}", &self.category)
-            .replace("{invitationId}", &self.invitation_id)
-            .replace("{teamId}", &self.team)
-            .replace("{notificationId}", &self.notification)
-            .replace("{partNumber}", "1")
-            .replace("{version}", "1")
-            .replace("{fromVersion}", "1")
-            .replace("{toVersion}", "1")
-            // The board's card is its first.
-            .replace("{number}", "1")
-            // A lease never given: its release is the member's answer as an editor's or not.
-            .replace("{leaseId}", "a-lease-never-given")
-            .replace("{emoji}", "%F0%9F%91%8D")
-            // A token never made: taking it back is the member's answer as its owner's or
-            // an administrator's.
-            .replace("{tokenId}", "a-token-never-made")
-            .replace("{token}", "a-token-never-made")
-            // The instance's suppression list of outgoing mail, which no member reads.
-            .replace("{suppressionId}", "a-suppression-never-made")
-            // An endpoint, event, and domain never made: the routes are the administrators'.
-            .replace("{webhookId}", "a-webhook-never-made")
-            .replace("{eventId}", "an-event-never-made")
-            .replace("{domainId}", "a-domain-never-made")
+        let citation_id = if template.contains("/cards/") {
+            &self.library.card_citation
+        } else {
+            &self.library.block_citation
+        };
+        let stop_id = if template.ends_with("/demote") {
+            &self.trip.stop_demote
+        } else {
+            &self.trip.stop
+        };
+        let item_id = if template.contains("/packing/") {
+            &self.trip.packing
+        } else if template.ends_with("/promote") {
+            &self.trip.wishlist_promote
+        } else {
+            &self.trip.wishlist
+        };
+        let mut out = template.trim_start_matches("/api/v1").to_owned();
+        for (pat, val) in [
+            ("{workspaceId}", self.workspace.as_str()),
+            ("{orgId}", &self.org),
+            ("{containerId}", &self.board),
+            ("{boardId}", &self.board),
+            ("{viewId}", &self.view),
+            ("{formId}", &self.form),
+            ("{automationId}", &self.automation),
+            ("{cardId}", &self.card),
+            ("{fsrsCardId}", &self.fsrs_card),
+            ("{readerFeedId}", &self.reader.feed),
+            ("{readerItemId}", self.reader.item_of(&template)),
+            ("{highlightId}", &self.reader.highlight),
+            ("{attachmentId}", &self.attachment),
+            ("{blockId}", &self.card),
+            ("{targetId}", &self.card),
+            ("{wikiId}", &self.wiki),
+            ("{pageId}", &self.page),
+            ("{commentId}", comment),
+            ("{courseId}", &self.course),
+            ("{unitId}", &self.unit),
+            ("{meetingId}", &self.meeting),
+            ("{examId}", &self.exam),
+            ("{reviewId}", &self.review),
+            ("{noteId}", &self.note),
+            ("{tripId}", &self.trip.trip),
+            ("{travelerId}", &self.trip.traveler),
+            ("{stopId}", stop_id),
+            ("{itemId}", item_id),
+            ("{bookingId}", &self.trip.booking),
+            ("{expenseId}", &self.trip.expense),
+            ("{taskId}", &self.trip.task),
+            ("{contactId}", &self.trip.contact),
+            ("{diaryId}", &self.board),
+            ("{entryId}", entry_id),
+            ("{fileId}", &self.file),
+            ("{uploadId}", &self.upload),
+            ("{userId}", &self.member_id),
+            ("{categoryId}", &self.category),
+            ("{invitationId}", &self.invitation_id),
+            ("{teamId}", &self.team),
+            ("{notificationId}", &self.notification),
+            ("{itemKey}", &self.library.item_key),
+            ("{davNodeId}", &self.library.dav_node_id),
+            ("{citationId}", citation_id),
+        ] {
+            out = out.replace(pat, val);
+        }
+        fill_static_placeholders(&out)
     }
 
     fn body(&self, operation: &str) -> Value {
@@ -301,6 +292,16 @@ impl Named {
                 "destination": { "lat": 36.2, "lng": -112.2 },
                 "transitMode": "drive"
             }),
+            "batchUpdateLibraryVisibility" => json!({
+                "items": [{ "libraryId": "users/1", "itemKey": self.library.item_key }],
+                "visibility": "workspace"
+            }),
+            "createCardCitation" | "createBlockCitation" => json!({
+                "itemKey": self.library.item_key,
+                "page": 1,
+                "quote": "sweep citation"
+            }),
+            "ingestPaperIdentifier" => json!({ "identifier": "not-a-valid-doi" }),
             _ => self.reader.body(operation),
         }
     }
@@ -339,6 +340,25 @@ impl Named {
         }
         answers
     }
+}
+
+/// Fills non-entity path placeholders with deterministic constants.
+fn fill_static_placeholders(path: &str) -> String {
+    path.replace("{dayDate}", "2026-07-10")
+        .replace("{monthDay}", "02-29")
+        .replace("{partNumber}", "1")
+        .replace("{version}", "1")
+        .replace("{fromVersion}", "1")
+        .replace("{toVersion}", "1")
+        .replace("{number}", "1")
+        .replace("{leaseId}", "a-lease-never-given")
+        .replace("{emoji}", "%F0%9F%91%8D")
+        .replace("{tokenId}", "a-token-never-made")
+        .replace("{token}", "a-token-never-made")
+        .replace("{suppressionId}", "a-suppression-never-made")
+        .replace("{webhookId}", "a-webhook-never-made")
+        .replace("{eventId}", "an-event-never-made")
+        .replace("{domainId}", "a-domain-never-made")
 }
 
 /// Writes a body to the card: a version of it, which the member reads.
@@ -444,17 +464,8 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let token = text(&invitation, "token");
     let member_id = member.me().await.id;
     let categories = member.get(&format!("{at}/categories")).await.value();
-    let read_token = share_token(&founder, &at, &board).await;
-    let wiki_token = share_token(&founder, &at, &wiki).await;
-    let course_token = share_token(&founder, &at, &course).await;
-    let trip_token = share_token(&founder, &at, &trip.trip).await;
-    // On the board, wiki, course and trip, the member asks what their members are asked.
-    for joined in [&board, &wiki, &course, &trip.trip] {
-        member
-            .post(&format!("{at}/containers/{joined}/join"), &json!({}))
-            .await
-            .check_ok();
-    }
+    let [read_token, wiki_token, course_token, trip_token] =
+        share_and_join(&founder, &member, &at, [&board, &wiki, &course, &trip.trip]).await;
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
     let reader = reader::ReaderFixtures::kept_by(&member, &at, site, name).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
@@ -462,6 +473,13 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let (upload, time_entry) =
         member_card_activity(&member, &at, &workspace, &board, &card_id, &member_id).await;
     let team = team_on_board(&founder, &at, &board, &member_id).await;
+    let library = library::seed(
+        server,
+        &founder,
+        &member,
+        (&org, &at, &board, &card_id, name),
+    )
+    .await;
     plain_member(server, &member_id, &workspace).await;
     Named {
         member,
@@ -500,7 +518,25 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         notification,
         time_entry,
         reader,
+        library,
     }
+}
+
+async fn share_and_join(
+    founder: &Client,
+    member: &Client,
+    at: &str,
+    ids: [&String; 4],
+) -> [String; 4] {
+    let mut tokens = Vec::with_capacity(4);
+    for id in ids {
+        tokens.push(share_token(founder, at, id).await);
+        member
+            .post(&format!("{at}/containers/{id}/join"), &json!({}))
+            .await
+            .check_ok();
+    }
+    tokens.try_into().expect("four share tokens")
 }
 
 async fn member_card_activity(

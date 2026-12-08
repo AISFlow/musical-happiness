@@ -276,7 +276,7 @@ impl TusStreamState<'_> {
             let mut spill =
                 CaptureSpill::with_declared_len(self.app.config().tmp_dir(), Some(size));
             spill.observe(&self.buffer).await;
-            return extract_captured_upload(spill.into_captured().await).await;
+            return extract_captured_upload(self.app, spill.into_captured().await).await;
         }
         if size > u64::try_from(MAX_EXTRACT_INPUT_BYTES).unwrap_or(u64::MAX) {
             return StoredTextExtraction::Completed(ExtractedText {

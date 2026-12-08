@@ -28,6 +28,20 @@ pub(super) fn guest_fsrs_empty(
                 && absent_status == StatusCode::NOT_FOUND,
         );
     }
+    if operation == "listLibraryItems" {
+        return Some(
+            hidden.status == StatusCode::OK
+                && answer(hidden).1 == json!({"items": [], "total": 0})
+                && absent_status == StatusCode::NOT_FOUND,
+        );
+    }
+    if operation == "searchLibraryPapers" {
+        return Some(
+            hidden.status == StatusCode::OK
+                && answer(hidden).1 == json!({"hits": [], "queryCut": false})
+                && absent_status == StatusCode::NOT_FOUND,
+        );
+    }
     None
 }
 
@@ -274,4 +288,82 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "exportTripGpx",
     "exportTripGeoJson",
     "exportTripIcs",
+    "getLibraryItemDetail",
+    "batchUpdateLibraryVisibility",
+    "readLibraryPages",
+    "downloadLibraryFile",
+    "ingestPaperIdentifier",
+    "importBibliography",
+    "listPaperBacklinks",
+    "listCardCitations",
+    "createCardCitation",
+    "deleteCardCitation",
+    "listBlockCitations",
+    "createBlockCitation",
+    "deleteBlockCitation",
 ];
+
+const LIBRARY_ROUTES: &[(&str, &str, &str)] = &[
+    ("GET", "/library/items", "listLibraryItems"),
+    ("GET", "/library/items/{itemKey}", "getLibraryItemDetail"),
+    (
+        "POST",
+        "/library/visibility",
+        "batchUpdateLibraryVisibility",
+    ),
+    ("GET", "/library/search?q=secret", "searchLibraryPapers"),
+    ("GET", "/library/pages", "readLibraryPages"),
+    ("GET", "/library/files/{davNodeId}", "downloadLibraryFile"),
+    (
+        "POST",
+        "/library/ingest/identifier",
+        "ingestPaperIdentifier",
+    ),
+    ("POST", "/library/import/bibliography", "importBibliography"),
+    ("GET", "/library/backlinks", "listPaperBacklinks"),
+    ("GET", "/cards/{cardId}/citations", "listCardCitations"),
+    ("POST", "/cards/{cardId}/citations", "createCardCitation"),
+    (
+        "DELETE",
+        "/cards/{cardId}/citations/{citationId}",
+        "deleteCardCitation",
+    ),
+    (
+        "GET",
+        "/containers/{containerId}/blocks/{blockId}/citations",
+        "listBlockCitations",
+    ),
+    (
+        "POST",
+        "/containers/{containerId}/blocks/{blockId}/citations",
+        "createBlockCitation",
+    ),
+    (
+        "DELETE",
+        "/containers/{containerId}/blocks/{blockId}/citations/{citationId}",
+        "deleteBlockCitation",
+    ),
+];
+
+const ALL_ROUTES_LEN: usize = super::inventory::BASE_ROUTES.len() + LIBRARY_ROUTES.len();
+
+const fn all_workspace_routes() -> [(&'static str, &'static str, &'static str); ALL_ROUTES_LEN] {
+    let base = super::inventory::BASE_ROUTES;
+    let mut out = [("", "", ""); ALL_ROUTES_LEN];
+    let mut i = 0;
+    while i < base.len() {
+        out[i] = base[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < LIBRARY_ROUTES.len() {
+        out[i + j] = LIBRARY_ROUTES[j];
+        j += 1;
+    }
+    out
+}
+
+const ALL_WORKSPACE_ROUTES: [(&str, &str, &str); ALL_ROUTES_LEN] = all_workspace_routes();
+
+/// Every operation under `/w/{workspaceId}`, combining `inventory::BASE_ROUTES` and library routes.
+pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &ALL_WORKSPACE_ROUTES;

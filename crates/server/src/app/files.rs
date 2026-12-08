@@ -1,12 +1,6 @@
 //! Files attached to boards: storing uploads, finding them again and copying them when
-//! cards are duplicated.
-//!
-//! A file is one board's. It is stored at a key the server makes up
-//! ([`FileKey`]: the organization, the board, a secret), is asked for by a stored name,
-//! the secret with the upload's extension, and its record names the board, the stored
-//! name and the key. A file is given out, copied and exported only through the board
-//! of its record: whoever may read one board cannot fetch another board's file by
-//! knowing its name. A file without a record is given out through no board.
+//! cards are duplicated. A file belongs to one board (`FileKey`), is fetched by stored name,
+//! and is never served without a record on that board.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -27,8 +21,8 @@ use crate::auth::secret::new_secret;
 use crate::error::{AppError, OrMissing};
 use crate::file_text::{
     CapturedUpload, ExtractedText, ExtractionClass, MAGIC_PREFIX_LEN, MAX_EXTRACT_INPUT_BYTES,
-    extract_file_text_async_with_status, extract_file_text_from_spill_async, extraction_class,
-    may_have_extractable_text,
+    extract_file_text_async_with_status, extract_path_with_pdf_async, extract_pdf_bytes_async,
+    extraction_class, is_pdf_prefix, may_have_extractable_text,
 };
 use crate::storage::{FileStream, StorageError};
 
@@ -41,15 +35,23 @@ pub(super) enum StoredTextExtraction {
 }
 
 /// Extracts searchable plain text and truncation state from a streaming upload capture.
-pub(super) async fn extract_captured_upload(captured: CapturedUpload) -> StoredTextExtraction {
+pub(super) async fn extract_captured_upload(
+    app: &App,
+    captured: CapturedUpload,
+) -> StoredTextExtraction {
     match captured {
-        CapturedUpload::Spilled(spill) => match extract_file_text_from_spill_async(spill).await {
-            Ok(extracted) => StoredTextExtraction::Completed(extracted),
-            Err(error) => {
-                tracing::warn!(%error, "attachment text extraction task failed; leaving unextracted");
-                StoredTextExtraction::TransientFailure
+        CapturedUpload::Spilled(spill) => {
+            let len = u64::try_from(spill.len()).unwrap_or(u64::MAX);
+            match extract_path_with_pdf_async(app.pdf_extractor(), spill.path().to_path_buf(), len)
+                .await
+            {
+                Ok(extracted) => StoredTextExtraction::Completed(extracted),
+                Err(error) => {
+                    tracing::warn!(%error, "attachment text extraction task failed");
+                    StoredTextExtraction::TransientFailure
+                }
             }
-        },
+        }
         CapturedUpload::TooLarge => StoredTextExtraction::Completed(ExtractedText {
             text: String::new(),
             truncated: true,
@@ -371,6 +373,9 @@ impl App {
             return StoredTextExtraction::TransientFailure;
         };
         match read_stream_bounded(full_stream, MAX_EXTRACT_INPUT_BYTES).await {
+            ReadBounded::Bytes(bytes) if is_pdf_prefix(&bytes) => StoredTextExtraction::Completed(
+                extract_pdf_bytes_async(self.pdf_extractor(), &bytes).await,
+            ),
             ReadBounded::Bytes(bytes) => match extract_file_text_async_with_status(bytes).await {
                 Ok(extracted) => StoredTextExtraction::Completed(extracted),
                 Err(error) => {
@@ -477,23 +482,12 @@ impl App {
         }
     }
 
-    /// Copies the files that duplicated blocks show or attach, and points each block at
-    /// its copies.
-    ///
-    /// `container_id` is the board the blocks were copied from; `blocks` are the copies, as
-    /// they are stored already, and are changed along with what is stored. The store left
-    /// out of them the attachments whose file the board has no record of
-    /// (`Store::drop_attachments_of_no_record`); an attachment whose file is the board's
-    /// but could not be copied ends up naming no file, and the failure is logged, as the
-    /// copy is stored already. The bodies pointed at their copies
-    /// are part of the copy, not a change of it: a copy begins without versions of its
-    /// body, as a copied page does. For blocks that are not stored yet, see
-    /// [`App::copy_card_files_into`].
+    /// Copies files attached to or referenced in `blocks` from `container_id` and updates
+    /// their stored references (copy failures are logged and cleared rather than failing).
     ///
     /// # Errors
     ///
-    /// Returns the store's error if the updated blocks cannot be written. Copy failures
-    /// are logged and do not fail the call.
+    /// Returns the store's error if the updated blocks cannot be written.
     pub async fn copy_and_update_card_files(
         &self,
         container_id: &str,

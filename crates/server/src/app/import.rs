@@ -487,7 +487,7 @@ mod summary;
 mod tests;
 mod trello;
 mod trello_wire;
-mod zip_name;
+pub(super) mod zip_name;
 
 pub use spreadsheet::{
     IMPORT_PROPERTIES_DENIED, IMPORT_SPREADSHEET_DENIED, SpreadsheetUpload,

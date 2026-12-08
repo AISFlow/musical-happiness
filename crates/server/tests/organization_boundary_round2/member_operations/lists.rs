@@ -178,4 +178,10 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "exportTripGeoJson",
     "exportTripIcs",
     "getSharedTrip",
+    "listLibraryItems",
+    "getLibraryItemDetail",
+    "searchLibraryPapers",
+    "downloadLibraryFile",
+    "listCardCitations",
+    "listBlockCitations",
 ];

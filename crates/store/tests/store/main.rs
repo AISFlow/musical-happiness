@@ -101,6 +101,7 @@ mod page_copies;
 mod page_moves;
 mod page_trash;
 mod pages;
+mod paper_rag;
 mod password_reset;
 mod person_names;
 mod postgres_catalog_security;
