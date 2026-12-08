@@ -55,7 +55,9 @@
     busy = true;
     said = '';
     try {
-      const made = await knowledge.importCanvas(board.boardId, view.id, file);
+      const made = await board.writeJoined(() =>
+        knowledge.importCanvas(board.boardId, view.id, file),
+      );
       said = m.canvas_imported({
         cards: made.createdCardIds.length,
         relations: made.relations,

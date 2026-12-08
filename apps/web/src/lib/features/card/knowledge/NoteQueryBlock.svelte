@@ -58,16 +58,28 @@
     };
   });
 
+  const propertySort = $derived(
+    parsed.ok &&
+      typeof parsed.query.sortBy === 'string' &&
+      parsed.query.sortBy.startsWith('property:')
+      ? parsed.query.sortBy
+      : undefined,
+  );
+
   /** The names of the properties the pages found have, those the question names first. */
   const columns = $derived.by(() => {
-    const named = parsed.ok
-      ? [
-          ...(parsed.query.propertyFilters ?? []).map((filter) => filter.key),
-          ...(parsed.query.sortBy?.startsWith('property:')
-            ? [parsed.query.sortBy.slice('property:'.length)]
-            : []),
-        ]
-      : [];
+    const filterKeys =
+      parsed.ok && Array.isArray(parsed.query.propertyFilters)
+        ? parsed.query.propertyFilters.flatMap((filter: unknown) => {
+            if (!filter || typeof filter !== 'object') return [];
+            const key = (filter as { key?: unknown }).key;
+            return typeof key === 'string' && key !== '' ? [key] : [];
+          })
+        : [];
+    const named = [
+      ...filterKeys,
+      ...(propertySort ? [propertySort.slice('property:'.length)] : []),
+    ];
     const all = [
       ...named,
       ...(found?.notes ?? []).flatMap((row) => row.properties.map((p) => p.key)),
@@ -138,7 +150,7 @@
         <span class="text-muted-foreground">{m.knowledge_tags()}</span>
         <input
           class={fieldClass}
-          value={parsed.query.tagPrefix ?? ''}
+          value={typeof parsed.query.tagPrefix === 'string' ? parsed.query.tagPrefix : ''}
           data-testid="note-query-tag"
           onchange={(event) => {
             changed({ tagPrefix: event.currentTarget.value.trim() });
@@ -149,7 +161,7 @@
         <span class="text-muted-foreground">{m.knowledge_note_query_sort()}</span>
         <select
           class="{fieldClass} pr-8"
-          value={parsed.query.sortBy ?? 'updated_at'}
+          value={typeof parsed.query.sortBy === 'string' ? parsed.query.sortBy : 'updated_at'}
           onchange={(event) => {
             sorted(event.currentTarget.value);
           }}
@@ -157,9 +169,9 @@
           <option value="updated_at">{m.knowledge_sort_updated()}</option>
           <option value="created_at">{m.knowledge_sort_created()}</option>
           <option value="title">{m.knowledge_sort_title()}</option>
-          {#if parsed.query.sortBy?.startsWith('property:')}
-            <option value={parsed.query.sortBy}>
-              {parsed.query.sortBy.slice('property:'.length)}
+          {#if propertySort}
+            <option value={propertySort}>
+              {propertySort.slice('property:'.length)}
             </option>
           {/if}
         </select>

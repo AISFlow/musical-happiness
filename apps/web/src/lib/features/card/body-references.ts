@@ -24,6 +24,7 @@ export interface WikiBodiesPlace {
   readonly canEdit: boolean;
   readonly openPage?: { readonly pageId: string } | undefined;
   settleBody?: () => Promise<void>;
+  writeJoined?: <T>(write: () => Promise<T>) => Promise<T>;
 }
 
 /** Where the bodies are: a board, whose cards `[[` offers before anything is typed, or a wiki. */
@@ -125,9 +126,9 @@ export function bodyReferences(place: BodiesPlace, around?: string): BodyReferen
           const wasActive = Object.is(place.workspace.activeContainer, wiki);
           const currentPageId = (): string | undefined => wiki.openPage?.pageId;
           const startPageId = currentPageId();
-          const settle = wiki.settleBody ? wiki.settleBody() : Promise.resolve();
-          void settle
-            .then(() => knowledge.pageFromStub(wiki.wikiId, title))
+          const create = () => knowledge.pageFromStub(wiki.wikiId, title);
+          void (wiki.settleBody ? wiki.settleBody() : Promise.resolve())
+            .then(() => (wiki.writeJoined ? wiki.writeJoined(create) : create()))
             .then(
               (made) => {
                 if (wasActive && !Object.is(place.workspace.activeContainer, wiki)) return;

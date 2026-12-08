@@ -29,9 +29,11 @@
     pageId: string;
     /** Whether the reader may write the page. */
     canEdit: boolean;
+    /** Joins an open wiki on first write before sending the mutation. */
+    container?: { writeJoined: <T>(write: () => Promise<T>) => Promise<T> };
   }
 
-  let { workspace, wikiId, pageId, canEdit }: Props = $props();
+  let { workspace, wikiId, pageId, canEdit, container }: Props = $props();
 
   const uid = $props.id();
   const knowledge = $derived(workspace.backend.knowledge);
@@ -160,11 +162,13 @@
     saving = true;
     problem = '';
     try {
-      kept = await knowledge.putProperties(wikiId, pageId, {
-        aliases: front.aliases.filter((name) => name !== ''),
-        tags: front.tags.filter((tag) => tag !== ''),
-        properties: front.properties,
-      });
+      const run = (): Promise<PageFrontmatter> =>
+        knowledge.putProperties(wikiId, pageId, {
+          aliases: front.aliases.filter((name) => name !== ''),
+          tags: front.tags.filter((tag) => tag !== ''),
+          properties: front.properties,
+        });
+      kept = await (container ? container.writeJoined(run) : run());
       editing = false;
     } catch (error) {
       problem = m.knowledge_not_saved({ detail: detailOf(error) });

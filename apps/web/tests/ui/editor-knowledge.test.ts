@@ -21,6 +21,7 @@ import { renderBody } from '$lib/editor/render.ts';
 import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
 import { STUB_CLASS } from '$lib/editor/stub-links.ts';
 import { bodyReferences, type WikiBodiesPlace } from '$lib/features/card/body-references.ts';
+import CanvasFiles from '$lib/features/canvas/CanvasFiles.svelte';
 import NoteQueryBlock from '$lib/features/card/knowledge/NoteQueryBlock.svelte';
 import PagePropertiesBar from '$lib/features/card/knowledge/PagePropertiesBar.svelte';
 import UnlinkedMentions from '$lib/features/card/knowledge/UnlinkedMentions.svelte';
@@ -268,8 +269,20 @@ describe('knowledge components and stub handlers', () => {
       properties: vi.fn(() => Promise.resolve({ aliases: [], tags: [], properties: [] })),
       putProperties,
     });
+    const joined = vi.fn();
     render(PagePropertiesBar, {
-      props: { workspace, wikiId: 'wiki-1', pageId: 'page-1', canEdit: true },
+      props: {
+        workspace,
+        wikiId: 'wiki-1',
+        pageId: 'page-1',
+        canEdit: true,
+        container: {
+          writeJoined: <T>(write: () => Promise<T>) => {
+            joined();
+            return write();
+          },
+        },
+      },
     });
     await vi.waitFor(() => {
       expect(screen.getByRole('button', { name: /add properties/i })).toBeTruthy();
@@ -301,6 +314,7 @@ describe('knowledge components and stub handlers', () => {
     await vi.waitFor(() => {
       expect(putProperties).toHaveBeenCalledTimes(1);
     });
+    expect(joined).toHaveBeenCalledTimes(1);
     expect(saved?.properties).toEqual([
       { key: 'score', type: 'number', value: 42 },
       { key: 'weight', type: 'number', value: 2.5 },
@@ -390,12 +404,17 @@ describe('knowledge components and stub handlers', () => {
     expect(bodyReferences(viewerWiki, 'page-1').stub).toBeUndefined();
 
     const settleBody = vi.fn(() => Promise.resolve());
+    const joined = vi.fn();
     const editorWiki: WikiBodiesPlace & { openPage: { pageId: string } | undefined } = {
       workspace,
       wikiId: 'wiki-1',
       canEdit: true,
       openPage: { pageId: 'page-1' },
       settleBody,
+      writeJoined: <T>(write: () => Promise<T>) => {
+        joined();
+        return write();
+      },
     };
     const refs = bodyReferences(editorWiki, 'page-1');
     refs.stub?.('Roadmap');
@@ -404,6 +423,7 @@ describe('knowledge components and stub handlers', () => {
       expect(pageFromStub).toHaveBeenCalledTimes(1);
     });
     expect(settleBody).toHaveBeenCalledTimes(1);
+    expect(joined).toHaveBeenCalledTimes(1);
     // Navigate to another page before stub finishes: should not hijack navigation.
     editorWiki.openPage = { pageId: 'page-2' };
     resolveStub({
@@ -416,5 +436,65 @@ describe('knowledge components and stub handlers', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it('NoteQueryBlock survives malformed JSON fields during live edits and CanvasFiles uses writeJoined', async () => {
+    const { asked: questioned } = questions();
+    const { rerender } = render(NoteQueryBlock, {
+      props: {
+        questions: questioned,
+        source: '{"sortBy": 1, "tagPrefix": 42}',
+        editable: true,
+        rewrite: vi.fn(),
+      },
+    });
+    expect(screen.getByTestId('note-query')).toBeTruthy();
+
+    await rerender({
+      questions: questioned,
+      source: '{"propertyFilters": [{}]}',
+      editable: true,
+      rewrite: vi.fn(),
+    });
+    await rerender({
+      questions: questioned,
+      source: '{"propertyFilters": {}}',
+      editable: true,
+      rewrite: vi.fn(),
+    });
+    await rerender({
+      questions: questioned,
+      source: '{"propertyFilters": [null]}',
+      editable: true,
+      rewrite: vi.fn(),
+    });
+    expect(screen.getByTestId('note-query')).toBeTruthy();
+
+    cleanup();
+    const importCanvas = vi.fn(() =>
+      Promise.resolve({
+        createdCardIds: ['c1'],
+        placed: true,
+        relations: 0,
+        skippedNodes: 0,
+        skippedEdges: 0,
+      }),
+    );
+    const writeJoined = vi.fn(<T>(write: () => Promise<T>) => write());
+    const board = {
+      boardId: 'board-1',
+      canEdit: true,
+      workspace: fakeWorkspace({ importCanvas }),
+      writeJoined,
+    };
+    const view = { id: 'view-1' };
+    render(CanvasFiles, { props: { board: board as never, view: view as never } });
+    const input = screen.getByTestId<HTMLInputElement>('canvas-import-file');
+    const file = new File(['{"nodes":[],"edges":[]}'], 'test.canvas', { type: 'application/json' });
+    await fireEvent.change(input, { target: { files: [file] } });
+    await vi.waitFor(() => {
+      expect(importCanvas).toHaveBeenCalledTimes(1);
+    });
+    expect(writeJoined).toHaveBeenCalledTimes(1);
   });
 });

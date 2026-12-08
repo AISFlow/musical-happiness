@@ -325,6 +325,7 @@
               wikiId={wiki.wikiId}
               pageId={page.pageId}
               canEdit={wiki.canEdit}
+              container={wiki}
             />
           {/key}
           <!-- The page's body is edited together as a card's is, in the page's own room; its headings are the outline. -->
