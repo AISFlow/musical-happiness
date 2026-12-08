@@ -8903,7 +8903,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * One note of a trip
+         * @description The note as it is stored, with its body: what its editors type in its room is
+         *     written to it a little after they stop. For who reads the trip.
+         */
+        get: operations["getTripNote"];
         put?: never;
         post?: never;
         /**
@@ -33386,6 +33391,42 @@ export interface operations {
         responses: {
             /** @description The note that was added. */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripNote"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTripNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the note belonging to the trip of the path. */
+                noteId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The note. */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

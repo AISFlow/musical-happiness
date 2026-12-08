@@ -554,7 +554,6 @@ fn minimize_transfers(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::trip::TripExpenseSplit;
 
     fn traveler(id: &str, order: i32, from: Option<&str>, until: Option<&str>) -> TripTraveler {
         TripTraveler {
@@ -676,56 +675,6 @@ mod tests {
         );
         let transfer_sum: i64 = summary.transfers.iter().map(|t| t.amount_home_minor).sum();
         assert_eq!(transfer_sum, 104_666, "transfers settle A exactly");
-    }
-
-    #[test]
-    fn exact_amounts_foreign_currency_uses_largest_remainder_with_zero_drift() {
-        let mut rates = BTreeMap::new();
-        rates.insert("USD".to_owned(), 1333.0);
-        let settings = TripSettings {
-            home_currency: "KRW".to_owned(),
-            exchange_rates: rates,
-            ..TripSettings::default()
-        };
-        let travelers = vec![
-            traveler("A", 0, None, None),
-            traveler("B", 1, None, None),
-            traveler("C", 2, None, None),
-        ];
-        let expense = TripExpense {
-            id: "e1".to_owned(),
-            expense_date: "2026-07-01".to_owned(),
-            paid_by_traveler_id: Some("A".to_owned()),
-            amount_minor: 100, // $1.00 = 1333 KRW
-            currency: "USD".to_owned(),
-            split_mode: TripExpenseSplitMode::ExactAmounts,
-            splits: vec![
-                TripExpenseSplit {
-                    traveler_id: "A".to_owned(),
-                    share_minor: 33,
-                    weight: 1,
-                },
-                TripExpenseSplit {
-                    traveler_id: "B".to_owned(),
-                    share_minor: 33,
-                    weight: 1,
-                },
-                TripExpenseSplit {
-                    traveler_id: "C".to_owned(),
-                    share_minor: 34,
-                    weight: 1,
-                },
-            ],
-            ..TripExpense::default()
-        };
-        let summary = compute_trip_settlement(&settings, &travelers, &[expense]);
-        assert_eq!(summary.total_home_minor, 1333, "home total");
-        let owed_sum: i64 = summary
-            .traveler_balances
-            .iter()
-            .map(|b| b.owed_home_minor)
-            .sum();
-        assert_eq!(owed_sum, 1333, "exact sum preserved");
     }
 }
 

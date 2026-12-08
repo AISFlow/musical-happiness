@@ -15,6 +15,7 @@ use fvoci_model::{
 use fvoci_store::ExternalGeoDefault;
 
 use super::App;
+use super::containers::CreatorMembership;
 use super::language::Language;
 use crate::error::{AppError, OrMissing as _};
 use crate::permissions::ContainerPermission;
@@ -46,6 +47,22 @@ pub struct TripStart {
 }
 
 impl App {
+    /// Creates a trip as [`App::create_container_with_admin`] does, starting as `start`
+    /// says: its dates, and the language of its starter notes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`App::create_container`].
+    pub async fn create_trip_with_admin(
+        &self,
+        container: Container,
+        user_id: &str,
+        start: TripStart,
+    ) -> Result<Container, AppError> {
+        self.create_container_as(container, user_id, CreatorMembership::Admin, Some(start))
+            .await
+    }
+
     /// Lists the `ContainerKind::Trip` containers `user_id` reads in `workspace_id` as `role`,
     /// ordered by `(createdAt DESC, id ASC)`: those it is on and, unless it is a guest, the
     /// open ones, read as every other kind is ([`App::readable_workspace_containers`]).
@@ -145,7 +162,7 @@ impl App {
     /// The trip as a verified public link shows it (`GET /shared/{id}/trip`), with what
     /// its notes' editors typed written first: no user's identifier, no external map
     /// request, and what `shareHideExpenses` and `shareHideSensitiveNotes` hide left out
-    /// ([`shared_notes`], [`shared_expenses`]).
+    /// (`shared_notes`, `shared_expenses`).
     ///
     /// # Errors
     ///

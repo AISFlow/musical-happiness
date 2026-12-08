@@ -149,8 +149,7 @@ pub fn extract_trip_note_places(notes: &[TripNote]) -> TripPlan {
         let found = note
             .body
             .as_ref()
-            .map(|body| extract_note_places(body.document()))
-            .unwrap_or_default();
+            .map_or_default(|body| extract_note_places(body.document()));
         if note.section_kind == TripSectionKind::Day {
             plan.days.push(day_summary(note, &found));
         }

@@ -324,7 +324,7 @@ pub fn seed_trip_notes(
         .to_owned(),
         section_kind: TripSectionKind::Overview,
         day_date: None,
-        body: Some(starter_checklist(korean)),
+        body: Some(starter_checklist(language)),
     }];
     let days = match (start, end) {
         (Some(start), Some(end)) => days_between(start, end).filter(|days| *days >= 0),
@@ -368,8 +368,8 @@ pub fn seed_trip_notes(
 }
 
 /// The overview's starting checklist: what most trips book and prepare.
-fn starter_checklist(korean: bool) -> Body {
-    let items: [&str; 4] = if korean {
+fn starter_checklist(language: TripSeedLanguage) -> Body {
+    let items: [&str; 4] = if language == TripSeedLanguage::Korean {
         ["항공권 예약", "숙소 예약", "여권·비자 확인", "여행자 보험"]
     } else {
         [

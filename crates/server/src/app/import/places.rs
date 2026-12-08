@@ -219,16 +219,14 @@ impl Place<'_> {
 }
 
 /// Checks that a block is of a type a board of `kind` takes: of a board, what a write of
-/// blocks makes and no page, entry, unit or chapter; of a wiki, a page or a comment; of a
-/// diary, an entry; of a course, a chapter, a unit or a comment.
+/// blocks makes and no page, entry, unit or chapter; of a wiki or a trip, a page or a
+/// comment; of a diary, an entry; of a course, a chapter, a unit or a comment.
 fn check_type(block: BlockPlace<'_>, kind: ContainerKind) -> Result<(), AppError> {
     let refusal = match (kind, block.block_type) {
         (ContainerKind::Course, BlockType::Unit | BlockType::Chapter | BlockType::Comment)
         | (ContainerKind::Diary, BlockType::Entry) => None,
         (ContainerKind::Course, _) => Some(BlockError::NotUnitOnCourse),
         (ContainerKind::Diary, _) => Some(BlockError::NotEntryOnDiary),
-        (ContainerKind::Trip, BlockType::Page | BlockType::Comment) => None,
-        (ContainerKind::Trip, _) => Some(BlockError::NotNoteOnTrip),
         (ContainerKind::Board | ContainerKind::Wiki, BlockType::Entry) => {
             Some(BlockError::EntryOffDiary)
         }
@@ -239,10 +237,10 @@ fn check_type(block: BlockPlace<'_>, kind: ContainerKind) -> Result<(), AppError
         (ContainerKind::Board, block_type) if !block_type.is_current() => {
             Some(BlockError::TypeNotCurrent)
         }
-        (ContainerKind::Wiki, BlockType::Page | BlockType::Comment) | (ContainerKind::Board, _) => {
-            None
-        }
+        (ContainerKind::Wiki | ContainerKind::Trip, BlockType::Page | BlockType::Comment)
+        | (ContainerKind::Board, _) => None,
         (ContainerKind::Wiki, _) => Some(BlockError::NotPageOnWiki),
+        (ContainerKind::Trip, _) => Some(BlockError::NotNoteOnTrip),
     };
     refusal.map_or(Ok(()), |source| Err(refused(block, source)))
 }

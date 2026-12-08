@@ -120,23 +120,7 @@ impl App {
             .await
     }
 
-    /// Creates a trip as [`App::create_container_with_admin`] does, starting as `start`
-    /// says: its dates, and the language of its starter notes.
-    ///
-    /// # Errors
-    ///
-    /// Returns the errors of [`App::create_container`].
-    pub async fn create_trip_with_admin(
-        &self,
-        container: Container,
-        user_id: &str,
-        start: TripStart,
-    ) -> Result<Container, AppError> {
-        self.create_container_as(container, user_id, CreatorMembership::Admin, Some(start))
-            .await
-    }
-
-    async fn create_container_as(
+    pub(super) async fn create_container_as(
         &self,
         mut container: Container,
         user_id: &str,

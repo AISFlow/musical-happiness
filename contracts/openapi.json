@@ -41992,6 +41992,65 @@
           "trips"
         ]
       },
+      "get": {
+        "description": "The note as it is stored, with its body: what its editors type in its room is\nwritten to it a little after they stop. For who reads the trip.",
+        "operationId": "getTripNote",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is.",
+            "in": "path",
+            "name": "tripId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the note belonging to the trip of the path.",
+            "in": "path",
+            "name": "noteId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TripNote"
+                }
+              }
+            },
+            "description": "The note."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "One note of a trip",
+        "tags": [
+          "trips"
+        ]
+      },
       "patch": {
         "description": "Changes its title, section and day, moves it right after the note `after` names, or\nwrites its whole body: a body is sent with `readAt`, the `updatedAt` it was read at,\nand is refused with 409 if the note changed since. What its editors typed is written\nfirst, and they are sent the new body. Requires editor access.",
         "operationId": "patchTripNote",
