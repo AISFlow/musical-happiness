@@ -46,7 +46,7 @@ use crate::db::{
 };
 use crate::error::StoreError;
 use crate::operator_compliance::{self, ErasureAudit, NewOperatorAudit};
-use crate::sessions::{self, EndedSessionScope, SessionsEnded};
+use crate::sessions::{self, SessionsEnded};
 use crate::trash::{self, Purged, TrashedRoles};
 use crate::{
     Store, email_revert, link_locks, members, org_admin, password_reset, users,
@@ -349,13 +349,15 @@ impl Store {
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
             let mut erased = LeftFrom::default();
             if is_own_space_of(scope, user_id).await? {
-                erased.removed = Some(remove_organization(scope, held_org).await?);
+                erased.removed =
+                    Some(crate::org_erasure::remove_organization(scope, held_org).await?);
                 erased.removed_own_space = true;
                 return Ok(erased);
             }
             if is_out_of_use(scope).await? && administers_organization(scope, user_id).await? {
                 if !account_deletion::has_other_people(scope, &org_id, user_id).await? {
-                    erased.removed = Some(remove_organization(scope, held_org).await?);
+                    erased.removed =
+                        Some(crate::org_erasure::remove_organization(scope, held_org).await?);
                     return Ok(erased);
                 }
                 // Somebody came in between the question and the mark: the
@@ -879,58 +881,6 @@ pub(crate) async fn leave_organization<'c>(
 /// No link was made like the one of the statement.
 const UNLIKE_ANY: &str = " AND NOT EXISTS (SELECT 1 FROM invitations AS made_like \
                           WHERE made_like.parent_id = invitations.id)";
-
-/// Hard-purges the scope's organization and all of its workspaces, Trash, WebDAV trees,
-/// sessions, and doomed blobs, bypassing Trash.
-pub(crate) async fn remove_organization<'c>(
-    scope: &mut Scope<'c>,
-    held_org: OrganizationHeld<'c>,
-) -> Result<RemovedOrganization, StoreError> {
-    let mut sql = scope.sql("UPDATE organizations SET default_workspace_id = NULL WHERE id = ");
-    sql.bind(scope.org()?);
-    scope.execute(sql).await?;
-    let org_id = scope.org_id().unwrap_or_default();
-    let mut sql = scope.sql("SELECT id FROM workspaces WHERE org_id = ");
-    sql.bind(scope.org()?)
-        .push(" ORDER BY id")
-        .push_lock(scope.row_lock(LockRank::Organization, &org_id, RowLock::Update));
-    let workspaces: Vec<String> = scope.all(sql).await?;
-    let mut removed = Purged::default();
-    for workspace_id in &workspaces {
-        scope.record_lock(LockRank::Workspace, workspace_id, RowLock::Update);
-        let of_workspace = org_admin::remove_workspace(scope, held_org, workspace_id).await?;
-        removed.records += of_workspace.records;
-        removed.files.extend(of_workspace.files);
-        removed
-            .zeroed_blob_paths
-            .extend(of_workspace.zeroed_blob_paths);
-    }
-    let mut sql = scope.sql("DELETE FROM time_entries WHERE org_id = ");
-    sql.bind(scope.org()?);
-    scope.execute(sql).await?;
-    crate::api_tokens::revoke_of_organization_providers(scope).await?;
-    let mut sql = scope.sql("SELECT id FROM sessions WHERE login_org_id = ");
-    sql.bind(scope.org()?);
-    let sessions: Vec<String> = scope.all(sql).await?;
-    let mut sql = scope.sql("DELETE FROM sessions WHERE login_org_id = ");
-    sql.bind(scope.org()?);
-    scope.execute(sql).await?;
-    let org_blobs = crate::dav::tree::doom_blobs_of_organization_in_tx(scope).await?;
-    removed.zeroed_blob_paths.extend(org_blobs);
-    removed.zeroed_blob_paths.sort_unstable();
-    removed.zeroed_blob_paths.dedup();
-    let mut sql = scope.sql("DELETE FROM organizations WHERE id = ");
-    sql.bind(scope.org()?);
-    scope.execute(sql).await?;
-    Ok(RemovedOrganization {
-        purged: removed,
-        ended: if sessions.is_empty() {
-            SessionsEnded::none()
-        } else {
-            SessionsEnded::new(EndedSessionScope::Sessions(sessions))
-        },
-    })
-}
 
 /// Whether the account still has a place in an organization, whichever.
 async fn has_a_place(scope: &mut Scope<'_>, user_id: &str) -> Result<bool, StoreError> {

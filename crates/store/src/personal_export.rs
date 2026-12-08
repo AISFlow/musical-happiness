@@ -1,10 +1,12 @@
 //! Bounded keyset-paginated organization-scoped reads powering PIPA Art. 35
 //! self-service portable data export (`GET /users/me/personal-data/export`).
 
+use fvoci_model::{Block, BlockType};
 use serde::Serialize;
 
 use crate::Store;
-use crate::db::Id;
+use crate::blocks;
+use crate::db::{Id, Time};
 use crate::error::StoreError;
 
 /// Portable JSON row for one user-owned time entry in a PIPA Art. 35 export.
@@ -277,6 +279,38 @@ impl Store {
                 });
             }
             Ok(out)
+        })
+        .await
+    }
+
+    /// Reads one keyset-paginated page of live blocks of `block_type` in `container_id`
+    /// ordered by `(created_at ASC, id ASC)` via `blocks_container_type_created_at_idx`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] or [`StoreError::InvalidId`] on failure.
+    pub async fn blocks_for_container_page(
+        &self,
+        container_id: &str,
+        block_type: BlockType,
+        after: Option<(i64, &str)>,
+        limit: i64,
+    ) -> Result<Vec<Block>, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = blocks::select_blocks(scope);
+            sql.push_bind(" WHERE container_id = ", Id(container_id))
+                .push_bind(" AND type = ", block_type.as_str());
+            if let Some((created_at, block_id)) = after {
+                sql.push_bind(" AND (created_at > ", Time(created_at))
+                    .push_bind(" OR (created_at = ", Time(created_at))
+                    .push_bind(" AND id > ", Id(block_id))
+                    .push("))");
+            }
+            sql.push_bind(
+                " ORDER BY created_at ASC, id ASC LIMIT ",
+                limit.clamp(1, 500),
+            );
+            blocks::fetch_blocks(scope, sql).await
         })
         .await
     }

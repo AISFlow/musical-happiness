@@ -159,7 +159,7 @@ impl Store {
             let held =
                 hold_unchanged_account(scope, confirmed.user_id, confirmed.seen_password_hash)
                     .await?;
-            if held != Some(SignedInto::InUse) {
+            if !matches!(held, Some(SignedInto::InUse | SignedInto::Suspended)) {
                 return Ok(false);
             }
             let mut sql = scope.sql(["UPDATE sessions SET ", CONFIRMED_COLUMN, " = "]);

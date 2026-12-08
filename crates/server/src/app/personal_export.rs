@@ -22,17 +22,20 @@ use unicode_normalization::UnicodeNormalization as _;
 
 pub(super) use self::support::PersonalExportLimiter;
 use self::support::UniqueNames;
-use super::App;
 use super::body_markdown::{ExportPlaces, Exported, MarkdownReader};
 use super::export::{ArchiveWriter, ExportedArchive, utc};
 use super::oidc_pending::require_fresh_sign_in;
 use super::operator_compliance::OPERATOR_STEP_UP_WINDOW_MILLIS;
 use super::sso::Asker;
+use super::{App, Slot};
 use crate::auth::now_millis;
 use crate::error::AppError;
 
 /// Page size for streaming study/time entries without unbounded memory use.
 const STREAM_PAGE_SIZE: i64 = 500;
+
+/// Page size for streaming container blocks (cards/pages/entries) in bounded RAM.
+const BLOCK_EXPORT_PAGE_SIZE: i64 = 200;
 
 #[derive(Debug, Default)]
 struct ExportCounts {
@@ -122,8 +125,9 @@ impl App {
     pub async fn export_my_personal_data(
         &self,
         session: &Session,
-    ) -> Result<ExportedArchive, AppError> {
+    ) -> Result<(ExportedArchive, Slot), AppError> {
         self.require_personal_export_step_up(session).await?;
+        let slot = self.start_export(&session.user_id)?;
         self.personal_exports().take(&session.user_id)?;
         let exported_at = now_millis();
         let package = self.my_personal_data(&session.user_id).await?;
@@ -180,7 +184,7 @@ impl App {
             .map_err(|e| AppError::internal(format_args!("cannot serialize manifest: {e}")))?;
         writer.write(&manifest_bytes).await?;
         writer.finish().await?;
-        ExportedArchive::open(path).await
+        Ok((ExportedArchive::open(path).await?, slot))
     }
 
     async fn export_workspace_for_user(
@@ -256,7 +260,6 @@ impl App {
         entry_path: &str,
     ) -> Result<u64, AppError> {
         self.write_container_bodies(&container.id).await?;
-        let blocks = self.blocks_for_container(&container.id).await?;
         writer.start_entry(entry_path).await?;
         let header = serde_json::to_vec(&json!({
             "id": container.id,
@@ -269,19 +272,51 @@ impl App {
         writer.write(&header).await?;
         writer.write(b",\"cards\":[").await?;
         let mut count = 0_u64;
-        for block in &blocks {
-            if block.block_type != BlockType::Card || block.is_template() {
-                continue;
+        let mut cursor: Option<(i64, String)> = None;
+        loop {
+            let after = cursor.as_ref().map(|(at, id)| (*at, id.as_str()));
+            let page = self
+                .store()
+                .blocks_for_container_page(
+                    &container.id,
+                    BlockType::Card,
+                    after,
+                    BLOCK_EXPORT_PAGE_SIZE,
+                )
+                .await?;
+            if page.is_empty() {
+                break;
             }
-            if let Ok(card) = Card::from_block(block, 0) {
-                if count > 0 {
-                    writer.write(b",\n").await?;
+            let done = i64::try_from(page.len()).unwrap_or(0) < BLOCK_EXPORT_PAGE_SIZE;
+            for block in &page {
+                if block.is_template() {
+                    continue;
                 }
-                let bytes = serde_json::to_vec(&card)
-                    .map_err(|e| AppError::internal(format_args!("card json failed: {e}")))?;
-                writer.write(&bytes).await?;
-                count += 1;
+                match Card::from_block(block, 0) {
+                    Ok(card) => {
+                        if count > 0 {
+                            writer.write(b",\n").await?;
+                        }
+                        let bytes = serde_json::to_vec(&card).map_err(|e| {
+                            AppError::internal(format_args!("card json failed: {e}"))
+                        })?;
+                        writer.write(&bytes).await?;
+                        count += 1;
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            container_id = %container.id,
+                            block_id = %block.id,
+                            %error,
+                            "skipping malformed card block during personal data export"
+                        );
+                    }
+                }
             }
+            if done {
+                break;
+            }
+            cursor = page.last().map(|b| (b.created_at, b.id.clone()));
         }
         writer.write(b"]}\n").await?;
         Ok(count)
@@ -296,32 +331,44 @@ impl App {
         kind: BlockType,
     ) -> Result<u64, AppError> {
         self.write_container_bodies(&container.id).await?;
-        let blocks = self.blocks_for_container(&container.id).await?;
         let places = Arc::new(ExportPlaces::default());
         let mut names = UniqueNames::default();
         let mut count = 0_u64;
-        for block in &blocks {
-            if block.block_type != kind {
-                continue;
-            }
-            let stem = if kind == BlockType::Entry {
-                block
-                    .fields
-                    .get(ENTRY_DATE_FIELD)
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(&block.title)
-            } else {
-                &block.title
-            };
-            let file = names.claim(stem, "untitled");
-            let text = self
-                .render_block_markdown(reader, container, block, &places)
+        let mut cursor: Option<(i64, String)> = None;
+        loop {
+            let after = cursor.as_ref().map(|(at, id)| (*at, id.as_str()));
+            let page = self
+                .store()
+                .blocks_for_container_page(&container.id, kind, after, BLOCK_EXPORT_PAGE_SIZE)
                 .await?;
-            let full = format!("{prefix}/{file}.md");
-            writer.start_entry(&full).await?;
-            writer.write(text.as_bytes()).await?;
-            count += 1;
+            if page.is_empty() {
+                break;
+            }
+            let done = i64::try_from(page.len()).unwrap_or(0) < BLOCK_EXPORT_PAGE_SIZE;
+            for block in &page {
+                let stem = if kind == BlockType::Entry {
+                    block
+                        .fields
+                        .get(ENTRY_DATE_FIELD)
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&block.title)
+                } else {
+                    &block.title
+                };
+                let file = names.claim(stem, "untitled");
+                let text = self
+                    .render_block_markdown(reader, container, block, &places)
+                    .await?;
+                let full = format!("{prefix}/{file}.md");
+                writer.start_entry(&full).await?;
+                writer.write(text.as_bytes()).await?;
+                count += 1;
+            }
+            if done {
+                break;
+            }
+            cursor = page.last().map(|b| (b.created_at, b.id.clone()));
         }
         Ok(count)
     }

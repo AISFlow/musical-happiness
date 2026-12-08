@@ -113,6 +113,38 @@ async fn lock_target_roots_in_tx(
     Ok(locked)
 }
 
+/// Locks and deletes every WebDAV tree root (`parent_id IS NULL`) in the scope's
+/// organization in ascending [`LockRank::DavTree`] order, returning blob deltas and
+/// freed logical bytes for the caller's single `Blob -> OrgStorage` pass.
+pub(crate) async fn take_organization_trees_in_tx(
+    scope: &mut Scope<'_>,
+) -> Result<(tree::BlobDeltas, i64), StoreError> {
+    let sql = scope.sql("SELECT id FROM dav_nodes WHERE parent_id IS NULL ORDER BY id");
+    let root_ids: Vec<String> = scope.all(sql).await?;
+    if root_ids.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    let mut lock_sql = scope.sql("SELECT id FROM dav_nodes WHERE id IN (");
+    lock_sql
+        .bind_list(root_ids.iter().map(|id| Id(id)))
+        .push(") ORDER BY id")
+        .push_lock(scope.rows_lock(
+            LockRank::DavTree,
+            root_ids.iter().map(String::as_str),
+            RowLock::Update,
+        ));
+    let locked: Vec<String> = scope.all(lock_sql).await?;
+    if locked.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    let refs: Vec<&str> = locked.iter().map(String::as_str).collect();
+    let held = tree::held_by_subtrees_in_tx(scope, &refs).await?;
+    let mut del = scope.sql("DELETE FROM dav_nodes WHERE id IN (");
+    del.bind_list(refs.iter().map(|id| Id(id))).push(")");
+    scope.execute(del).await?;
+    Ok(tree::dropping(&held))
+}
+
 /// Permanently removes all trashed WebDAV nodes matching `target` under `LockRank::DavTree`
 /// and returns `(deleted_nodes, blob_deltas, freed_bytes)` so the caller can merge them
 /// into a single `LockRank::Blob -> LockRank::OrgStorage` pass.
@@ -325,7 +357,9 @@ impl Store {
                 let mut sql = scope.sql(
                     "SELECT n.org_id, n.id FROM dav_nodes AS n \
                      JOIN dav_nodes AS p ON p.org_id = n.org_id AND p.id = n.parent_id \
-                     WHERE n.deleted_at IS NOT NULL AND ",
+                     LEFT JOIN workspaces AS w ON w.org_id = n.org_id AND w.id = n.workspace_id \
+                     WHERE n.deleted_at IS NOT NULL \
+                       AND (n.workspace_id IS NULL OR w.deleted_at IS NULL) AND ",
                 );
                 cutoff.push_expired(&mut sql, "n.org_id", "n.deleted_at");
                 sql.push(" AND (p.deleted_at IS NULL OR NOT (");

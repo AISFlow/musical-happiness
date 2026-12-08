@@ -26,6 +26,7 @@ import type { Node as ProseMirrorNode, Slice } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, type EditorState, type Transaction } from '@tiptap/pm/state';
 
 import { boardViewPlace } from './board-view-place.ts';
+import type { SuggestionRenderer } from './extensions.ts';
 import {
   drawTransclusion,
   HEADING_ATTRIBUTE,
@@ -38,6 +39,7 @@ import {
 import { isBlockId, MAX_TRANSCLUSIONS } from './schema-rules.ts';
 import { fromShared } from './shared-place.ts';
 import { DOCUMENT_ONLY } from './table.ts';
+import { transclusionSuggestion } from './transclusion-suggest.ts';
 
 import './transclusion.css';
 
@@ -81,6 +83,8 @@ const withinTransclusions = (): Plugin =>
   });
 
 export interface TransclusionOptions extends Partial<TransclusionHost> {
+  /** Draws the list of what `![[` offers (`choices`, transclusion-suggest.ts). */
+  render?: SuggestionRenderer;
   /**
    * Whether a transclusion may be written here; true unless given, and false
    * where the body's editor is given no options. The editor of a comment and
@@ -199,7 +203,10 @@ export const Transclusion = Node.create<TransclusionOptions>({
   },
 
   addProseMirrorPlugins() {
-    return [withinTransclusions()];
+    const { allowed, choices, render } = this.options;
+    return allowed === false || !choices
+      ? [withinTransclusions()]
+      : [withinTransclusions(), transclusionSuggestion(this.editor, choices, render)];
   },
 
   addCommands() {

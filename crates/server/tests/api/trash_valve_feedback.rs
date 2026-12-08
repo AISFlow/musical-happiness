@@ -21,6 +21,8 @@ use crate::common::{
 };
 use crate::dav_client::{dav_send, issue_dav_token};
 use crate::diaries::{a_diary, write_body, written};
+use crate::email_verification::{SIGNUP_PASSWORD, complete_elsewhere, link_token, registration};
+use crate::fake_smtp::FakeSmtp;
 use crate::own_space::own_workspace;
 
 async fn confirm_password(ts: &TestServer, client: &Client) -> Client {
@@ -648,6 +650,283 @@ async fn native_feedback_persists_lists_in_operator_and_rate_limits() {
         limited.status,
         StatusCode::TOO_MANY_REQUESTS,
         "11th feedback submission in window returns 429"
+    );
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn pipa_art35_export_handles_non_portable_names_and_suspended_password_user() {
+    let ts = Setup::native().start().await.init_basic().await;
+
+    // Seed tricky titles that used to crash ZIP export with HTTP 500 (F-02).
+    let a79_space = format!("{} x", "a".repeat(79));
+    let emoji65 = "🎉".repeat(65);
+    for title in [
+        "CON",
+        "nul.txt",
+        ". .",
+        a79_space.as_str(),
+        emoji65.as_str(),
+    ] {
+        let board = ts
+            .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
+            .await;
+        ts.client
+            .patch(
+                &format!("{ROOT_WS}/containers/{}", board.id),
+                &json!({"title": title}),
+            )
+            .await
+            .check_ok();
+        ts.client
+            .post(
+                &format!("{ROOT_WS}/boards/{}/cards", board.id),
+                &json!({"title": "Card inside tricky board"}),
+            )
+            .await
+            .check_created();
+    }
+
+    // Suspend user2 under PIPA Art. 37 and log in fresh (F-03).
+    let user2_id = ts.client2.me().await.id;
+    let operator = confirm_password(&ts, &ts.client).await;
+    operator
+        .post(
+            &format!("/operator/users/{user2_id}/suspension"),
+            &json!({"suspended": true, "reason": "PIPA Art 37 suspension"}),
+        )
+        .await
+        .check_ok();
+
+    let suspended = ts.login(USER2_USERNAME, PASSWORD).await;
+    let unconfirmed = suspended.get("/users/me/personal-data/export").await;
+    unconfirmed.check_forbidden();
+    assert_eq!(
+        unconfirmed.error_reason(),
+        "password_confirmation_required",
+        "suspended user still requires step-up"
+    );
+
+    // Suspended user can confirm password via RightsSession and download ZIP export.
+    let confirmed_suspended = confirm_password(&ts, &suspended).await;
+    let exported = confirmed_suspended
+        .get("/users/me/personal-data/export")
+        .await;
+    exported.check_ok();
+    let entries = read_zip_entries(&exported.body);
+    assert!(
+        entries.keys().any(|k| k.contains("/_CON/cards.json")),
+        "Windows reserved device name CON sanitized to _CON: {:?}",
+        entries.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        entries.keys().any(|k| k.contains("/_nul.txt/cards.json")),
+        "Windows reserved device name nul.txt sanitized to _nul.txt: {:?}",
+        entries.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        entries
+            .keys()
+            .filter(|k| k.starts_with("boards/") && k.ends_with("/cards.json"))
+            .count()
+            >= 5,
+        "all 5 tricky boards exported cleanly: {:?}",
+        entries.keys().collect::<Vec<_>>()
+    );
+
+    // Normal product endpoints remain blocked for the suspended user.
+    let blocked_ws = confirmed_suspended.get(&format!("{ROOT_WS}/boards")).await;
+    blocked_ws.check_forbidden();
+    assert_eq!(
+        blocked_ws.error_reason(),
+        "processing_suspended",
+        "normal endpoints stay blocked under PIPA Art 37 suspension"
+    );
+    ts.teardown().await;
+}
+
+async fn set_valve(operator: &Client, valve: &str, reason: &str) {
+    operator
+        .put(
+            "/operator/signup-valve",
+            &json!({"valve": valve, "reason": reason}),
+        )
+        .await
+        .check_ok();
+}
+
+#[tokio::test]
+async fn signup_valve_rechecked_on_email_verification_complete() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let ts = Setup::native()
+        .smtp(smtp.settings())
+        .configure(|cfg| {
+            "open".clone_into(&mut cfg.org_creation);
+            cfg.mail.email_verification = true;
+        })
+        .start()
+        .await;
+
+    // Bootstrap first admin (ada) while valve is open.
+    ts.anonymous()
+        .post("/register", &registration("ada", "en"))
+        .await
+        .check_status(StatusCode::ACCEPTED);
+    let ada_done = complete_elsewhere(
+        &ts,
+        &link_token(&smtp.received(1).await[0]),
+        SIGNUP_PASSWORD,
+    )
+    .await;
+    ada_done.check_ok();
+    let ada = ts.client_with_token(&ada_done.session_cookie().expect("ada session"));
+    let ada_ws = ada_done.value()["workspaceId"]
+        .as_str()
+        .expect("ada ws")
+        .to_owned();
+
+    // Queue a pending non-EDU registration and an invited registration while valve is open.
+    ts.anonymous()
+        .post(
+            "/register",
+            &json!({
+                "email": "late@gmail.com",
+                "password": SIGNUP_PASSWORD,
+                "username": "lateuser",
+                "displayName": "Late User",
+                "organizationName": "Late Org"
+            }),
+        )
+        .await
+        .check_status(StatusCode::ACCEPTED);
+    let late_token = link_token(&smtp.received(2).await[1]);
+    let inv = ada
+        .post(
+            &format!("/w/{ada_ws}/invitations"),
+            &json!({"role": "member"}),
+        )
+        .await
+        .value();
+    ts.anonymous()
+        .post(
+            "/invitations/accept",
+            &json!({
+                "token": inv["token"].as_str().expect("inv token"),
+                "account": {
+                    "username": "invitedwait",
+                    "email": "invitedwait@gmail.com",
+                    "password": SIGNUP_PASSWORD,
+                    "displayName": "Invited Wait"
+                }
+            }),
+        )
+        .await
+        .check_status(StatusCode::ACCEPTED);
+    let invited_token = link_token(&smtp.received(3).await[2]);
+
+    let confirm_res = ada
+        .post(
+            "/users/me/password/confirm",
+            &json!({"password": SIGNUP_PASSWORD}),
+        )
+        .await;
+    confirm_res.check_no_content();
+    let operator = ts.client_with_token(&confirm_res.session_cookie().expect("op cookie"));
+
+    // Pending self-signup MUST be rejected on confirmation under waitlist and edu_and_invite.
+    set_valve(&operator, "waitlist", "Emergency pause").await;
+    let blocked_waitlist = complete_elsewhere(&ts, &late_token, SIGNUP_PASSWORD).await;
+    blocked_waitlist.check_forbidden();
+    assert_eq!(
+        blocked_waitlist.error_reason(),
+        "waitlist_only",
+        "pending self-signup blocked under waitlist valve"
+    );
+
+    set_valve(&operator, "edu_and_invite", "EDU only").await;
+    let blocked_edu = complete_elsewhere(&ts, &late_token, SIGNUP_PASSWORD).await;
+    blocked_edu.check_forbidden();
+    assert_eq!(
+        blocked_edu.error_reason(),
+        "edu_or_invitation_required",
+        "pending non-EDU self-signup blocked under edu_and_invite valve"
+    );
+
+    // Pending invited signup MUST still confirm even when valve is waitlist.
+    set_valve(&operator, "waitlist", "Back to waitlist").await;
+    complete_elsewhere(&ts, &invited_token, SIGNUP_PASSWORD)
+        .await
+        .check_ok();
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn native_feedback_intake_forwarding_omits_contact_email_pii() {
+    let ts = Setup::native()
+        .configure(|cfg| cfg.allow_public_links = true)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let board = ts
+        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let form = ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/boards/{}/forms", board.id),
+            &json!({
+                "title": "Intake",
+                "description": "",
+                "fields": [],
+                "defaultProperties": {},
+                "consentRequired": false,
+                "consentText": "",
+                "thankYouMessage": ""
+            }),
+        )
+        .await;
+    form.check_created();
+    let token = form.value()["token"]
+        .as_str()
+        .expect("form token")
+        .to_owned();
+
+    let mut cfg = ts.config.clone();
+    cfg.feedback_form_token = token;
+    let (settings, _) = cfg.check().expect("valid settings");
+    let forwarded_app =
+        fvoci_server::app::App::new(settings, ts.app.store().clone(), ts.app.files().clone())
+            .expect("forwarded app");
+    forwarded_app
+        .submit_feedback(
+            &ts.client.me().await.id,
+            &fvoci_model::feedback::FeedbackSubmissionRequest {
+                category: fvoci_model::feedback::FeedbackCategory::Bug,
+                summary: "Intake check".to_owned(),
+                message: "Body without contact email.".to_owned(),
+                contact_email: "private-reply@example.edu".to_owned(),
+            },
+            None,
+        )
+        .await
+        .expect("submit feedback with forwarding");
+
+    let cards = ts
+        .client
+        .get(&format!("{ROOT_WS}/boards/{}/cards", board.id))
+        .await
+        .value();
+    let arr = cards.as_array().expect("cards array");
+    assert_eq!(arr.len(), 1, "one forwarded intake card created");
+    let card_json = serde_json::to_string(&arr[0]).expect("json");
+    assert!(
+        card_json.contains("Intake check"),
+        "forwarded card carries summary: {card_json}"
+    );
+    assert!(
+        !card_json.contains("private-reply@example.edu"),
+        "forwarded card must never copy contact_email PII: {card_json}"
     );
     ts.teardown().await;
 }

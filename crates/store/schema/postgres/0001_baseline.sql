@@ -244,9 +244,14 @@ BEGIN
                 MESSAGE = 'the workspace of an import is not one of its organization';
         END IF;
     ELSIF NEW.purpose = 'dav' THEN
-        IF NOT EXISTS (
+        IF (TG_OP = 'INSERT'
+            OR NEW.org_id IS DISTINCT FROM OLD.org_id
+            OR NEW.container_id IS DISTINCT FROM OLD.container_id
+            OR NEW.purpose IS DISTINCT FROM OLD.purpose)
+           AND NOT EXISTS (
             SELECT 1 FROM dav_nodes
-            WHERE id = NEW.container_id AND org_id = NEW.org_id AND kind = 'collection'
+            WHERE id = NEW.container_id AND org_id = NEW.org_id
+              AND kind = 'collection' AND deleted_at IS NULL
         ) THEN
             RAISE foreign_key_violation USING
                 MESSAGE = 'the WebDAV collection of an upload is not one of its organization';
