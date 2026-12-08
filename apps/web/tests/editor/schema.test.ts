@@ -11,6 +11,7 @@ import {
   MAX_DEPTH,
   MAX_LATEX,
   MAX_NODES,
+  MAX_TRANSCLUSIONS,
   NODE_SPECS,
   storedSize,
   toStoredDoc,
@@ -24,8 +25,8 @@ const paragraph = (...content: DocNode[]): DocNode => ({ type: 'paragraph', cont
 const doc = (...content: DocNode[]): DocNode => ({ type: 'doc', content });
 
 describe('the list of what a body may contain', () => {
-  it('has the twenty-eight nodes and five marks of version 7', () => {
-    expect(BODY_VERSION).toBe(7);
+  it('has the twenty-nine nodes and five marks of version 8', () => {
+    expect(BODY_VERSION).toBe(8);
     expect(Object.keys(NODE_SPECS).sort()).toEqual([
       'blockMath',
       'blockquote',
@@ -55,6 +56,7 @@ describe('the list of what a body may contain', () => {
       'taskItem',
       'taskList',
       'text',
+      'transclusion',
     ]);
     expect(Object.keys(MARK_SPECS).sort()).toEqual(['bold', 'code', 'italic', 'link', 'strike']);
   });
@@ -188,6 +190,28 @@ describe('validating a document', () => {
     // Each paragraph is two nodes with its text.
     const many = doc(...Array.from({ length: MAX_NODES / 2 }, () => paragraph(text('x'))));
     expect(validateDoc(many).join('\n')).toContain(`more than ${MAX_NODES} nodes`);
+  });
+
+  it('refuses a document with more transclusions than the limit', () => {
+    const embed = (at: number): DocNode => ({
+      type: 'transclusion',
+      attrs: { id: `01930000-0000-7000-8000-00000000${at.toString(16).padStart(4, '0')}` },
+    });
+    const twenty = Array.from({ length: MAX_TRANSCLUSIONS }, (_, i) => embed(i + 1));
+    expect(validateDoc(doc(...twenty))).toEqual([]);
+    const twentyOne = [
+      ...twenty,
+      {
+        type: 'details',
+        content: [
+          { type: 'detailsSummary' },
+          { type: 'detailsContent', content: [embed(MAX_TRANSCLUSIONS + 1)] },
+        ],
+      },
+    ];
+    expect(validateDoc(doc(...twentyOne))).toEqual([
+      `more than ${MAX_TRANSCLUSIONS} transclusions`,
+    ]);
   });
 });
 

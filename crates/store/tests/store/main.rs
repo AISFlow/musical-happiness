@@ -112,6 +112,8 @@ mod privacy_notices;
 mod provider_tokens;
 mod public_links;
 mod reactions;
+mod reader;
+mod reader_marks;
 mod registration;
 mod restored_boards;
 mod restored_dependencies;

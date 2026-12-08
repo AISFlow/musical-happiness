@@ -2,7 +2,6 @@
 
 #[macro_use]
 mod words;
-
 mod account_deletion;
 mod ai;
 mod allowlist;
@@ -78,6 +77,7 @@ pub mod product_stats;
 mod public_containers;
 mod public_link;
 mod reaction;
+pub mod reader;
 mod recurrence;
 mod refusal;
 mod relation;
@@ -107,7 +107,6 @@ mod webhook;
 pub mod wiki_seal;
 mod workspace;
 mod workspace_entry;
-
 pub use account_deletion::{
     ACCOUNT_DELETION_GRACE_DAYS, AccountDeletion, AccountDeletionAsked, DeleteAccountRequest,
     DeletionProof, Leaving, LeavingOrganization, OrganizationName,
@@ -175,8 +174,8 @@ pub use board_ops::{
 };
 pub use board_snapshot::{BoardSnapshot, SNAPSHOT_USERS_MAX};
 pub use body::{
-    BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, BODY_VERSION, Body,
-    BodyChange, BodyError, BodySummary, TaskCount,
+    BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, BODY_MAX_TRANSCLUSIONS,
+    BODY_VERSION, Body, BodyChange, BodyError, BodySummary, TaskCount,
 };
 pub use body_markdown::{ComplexBlock, ComplexBlockReason};
 pub use body_version::{
@@ -315,8 +314,9 @@ pub use geo::{
     is_geo_api_key,
 };
 pub use graph::{
-    GRAPH_DEFAULT_LIMIT, GRAPH_MAX_LIMIT, GraphContainerKind, GraphEdge, GraphEdgeKind, GraphKinds,
-    GraphNode, GraphNodeKind, ParseGraphNodeKindError, WorkspaceGraph,
+    GRAPH_DEFAULT_LIMIT, GRAPH_LOCAL_MAX_NODES, GRAPH_MAX_LIMIT, GraphContainerKind, GraphDepth,
+    GraphEdge, GraphEdgeKind, GraphKinds, GraphNode, GraphNodeKind, ParseGraphDepthError,
+    ParseGraphNodeKindError, WorkspaceGraph,
 };
 pub use handle::{
     FALLBACK_HANDLE, HANDLE_BASE_MAX_LENGTH, LAST_NUMBERED_HANDLE, chooses_handle,

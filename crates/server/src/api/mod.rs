@@ -81,6 +81,7 @@ mod plans;
 mod public_links;
 mod query;
 mod reactions;
+mod reader;
 mod recovery;
 mod references;
 mod search;
@@ -196,6 +197,7 @@ fn routes() -> Routes {
         .merge(unit_progress::routes())
         .merge(unit_reviews::routes())
         .merge(fsrs::routes())
+        .merge(reader::routes())
         .merge(unit_versions::routes())
         .merge(board_ops::routes())
         .merge(views::routes())

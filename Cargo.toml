@@ -51,6 +51,10 @@ futures-util = "0.3"
 getrandom = "0.4"
 # RFC 1123 date formatting and parsing for Last-Modified / If-Modified-Since. License: MIT OR Apache-2.0.
 httpdate = "1"
+# The HTML parser of the browsers' algorithm (WHATWG), for the reader's snapshots of web
+# pages: the server builds its own tree and writes Markdown of it, never HTML. Pure Rust.
+# License: MIT OR Apache-2.0.
+html5ever = "0.40"
 # UTS #46 IDNA ASCII normalization for verified SSO email domains and academic domain rules
 # (`crates/model/src/edu.rs`). Already in the dependency graph through `url`.
 # License: MIT OR Apache-2.0.
