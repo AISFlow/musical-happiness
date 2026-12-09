@@ -4,6 +4,8 @@
 //! import noted of it; Google Maps' saved places land on the map once; and what an import
 //! made stays through its workspace going to the Trash and back.
 
+use std::fmt::Write as _;
+
 use reqwest::StatusCode;
 use reqwest::multipart::{Form, Part};
 use serde_json::{Value, json};
@@ -631,7 +633,7 @@ async fn a_place_past_a_full_catalog_named_twice_is_past_it_twice() {
     let path = (TEST_WS, "/catalogs/import-places");
     let list = |from: usize| {
         (from..from + 5_000).fold(String::from("Title,URL\n"), |mut all, n| {
-            all.push_str(&format!("Place {n},\n"));
+            writeln!(all, "Place {n},").expect("a String takes any text");
             all
         })
     };
