@@ -19,9 +19,9 @@ use fvoci_model::{Block, Body, CleanFilename};
 use fvoci_store::paper::VisibleLibraryItemRow;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
-use super::App;
-use super::body_markdown::MarkdownReader;
-use super::paper_library::PaperReader;
+use super::PaperReader;
+use crate::app::App;
+use crate::app::body_markdown::MarkdownReader;
 use crate::error::AppError;
 
 /// A bibliography written for download: its text, the extension and type of its file.

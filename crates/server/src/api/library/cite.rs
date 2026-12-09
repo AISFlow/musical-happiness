@@ -34,7 +34,8 @@ use crate::api::disposition::{Disposition, content_disposition};
 use crate::api::query::{QueryParams, non_empty_opt};
 use crate::api::workspace::{InLinked, InWorkspace};
 use crate::api::{ApiResult, json_response, require_container_permission};
-use crate::app::{App, WrittenBibliography};
+use crate::app::App;
+use crate::app::bibliography::{WrittenBibliography, write_bibliography};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
@@ -81,7 +82,7 @@ struct FormatQuery {
 
 fn format_of(raw: &str) -> Result<BibliographyFormat, AppError> {
     match raw {
-        "bibtex" | "bib" => Ok(BibliographyFormat::BibTex),
+        "" | "bibtex" | "bib" => Ok(BibliographyFormat::BibTex),
         "ris" => Ok(BibliographyFormat::Ris),
         _ => Err(AppError::bad_request("format must be bibtex or ris").with_parameter("format")),
     }
@@ -171,7 +172,7 @@ async fn handle_export_library_bibliography(
         let rows = ws.app.scoped_items(reader, scope).await?;
         (rows, "library".to_owned())
     };
-    bibliography_download(crate::app::write_bibliography(&rows, format), &stem)
+    bibliography_download(write_bibliography(&rows, format), &stem)
 }
 
 /// The wiki page or card `block_id` of `container_id`, which the caller reads.

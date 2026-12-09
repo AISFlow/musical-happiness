@@ -171,9 +171,10 @@ async fn a_key_names_only_what_its_reader_sees() {
         (&json!(false), &json!("workspace")),
         "shared first: {shared}"
     );
+    // BibTeX is what a bibliography is written in when no format is asked for.
     let bib = bob
         .get(&format!(
-            "{TEST_WS}/containers/{board}/blocks/{card_id}/bibliography?format=bibtex"
+            "{TEST_WS}/containers/{board}/blocks/{card_id}/bibliography"
         ))
         .await;
     assert!(

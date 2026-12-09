@@ -17,6 +17,9 @@ use super::App;
 use crate::error::AppError;
 use crate::storage::FileStream;
 
+pub mod bibliography;
+mod cite;
+
 /// Caller context inside a workspace needed for library reads, writes, and permission-
 /// filtered Lab Citation Backlinks.
 #[derive(Debug, Clone, Copy)]

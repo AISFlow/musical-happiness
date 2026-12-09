@@ -18,7 +18,8 @@ use utoipa::ToSchema;
 
 use super::reads::to_json;
 use super::tools::{ToolError, enter};
-use crate::app::{App, Caller, LibraryItemLocator, PaperReader, write_bibliography};
+use crate::app::bibliography::write_bibliography;
+use crate::app::{App, Caller, LibraryItemLocator, PaperReader};
 
 /// Arguments for `paper_search`.
 #[derive(Debug, Deserialize, ToSchema)]
