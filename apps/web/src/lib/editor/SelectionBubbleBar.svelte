@@ -2,9 +2,11 @@
   The bubble over what is chosen in a body (bubble-place.ts places it).
 
   Over chosen text: bold, italic, strikethrough, code, a link and a formula
-  (format-actions.ts), each pressed again to take it off. "Link" asks for
-  the address in the bubble itself (LinkField.svelte). Over a chosen image:
-  "View larger" (ImageLightbox.svelte, which the caller opens).
+  (format-actions.ts), each pressed again to take it off, and a comment on
+  it where comments are taken (`onComment`; all that is offered over text
+  of a body that is only read). "Link" asks for the address in the bubble
+  itself (LinkField.svelte). Over a chosen image: "View larger"
+  (ImageLightbox.svelte, which the caller opens).
 
   A press anywhere on it but the address keeps the focus and the selection in
   the editor, a press of a button that cannot be pressed now too. Tab from
@@ -25,6 +27,7 @@
   import { focusedFormat, keepEditorFocus, moveAlongBar, tabStop } from './bar-keys.ts';
   import type { InlineCommentSelection } from './body-editor.ts';
   import { placeBubble, selectionRect } from './bubble-place.ts';
+  import { commentSelectionOf } from './inline-comment-mark.ts';
   import { FORMULA_ACTION, MARK_ACTIONS, type FormatAction } from './format-actions.ts';
   import { selectedImageOf } from './image-alt.ts';
   import ImageAltField from './ImageAltField.svelte';
@@ -85,27 +88,11 @@
   }
   const imageState = $derived(imageStateNow(changes));
 
-  /** Reads the selected text range & fallback quote (<= 500 chars) from ProseMirror or DOM. */
-  function currentCommentSelection(): InlineCommentSelection | undefined {
-    const { selection, doc } = editor.state;
-    if (selection instanceof TextSelection && !selection.empty) {
-      const quote = doc.textBetween(selection.from, selection.to, ' ').trim().slice(0, 500);
-      if (quote !== '') return { from: selection.from, to: selection.to, quote };
-    }
-    const domSel = editor.view.dom.ownerDocument.getSelection();
-    if (!domSel || domSel.isCollapsed || !domSel.anchorNode || !domSel.focusNode) return undefined;
-    if (
-      !editor.view.dom.contains(domSel.anchorNode) ||
-      !editor.view.dom.contains(domSel.focusNode)
-    ) {
-      return undefined;
-    }
-    const quote = domSel.toString().trim().slice(0, 500);
-    if (quote === '') return undefined;
-    return { from: selection.from, to: selection.to, quote };
-  }
-
-  /** What the bubble is over: chosen text, comment-only selection, an image, or nothing. */
+  /**
+   * What the bubble is over: chosen text, text chosen in a body that is only read (a
+   * comment is all that is offered there), an image, or nothing. A phone writing in
+   * the body has its marks and the comment on the bar over its keyboard instead.
+   */
   function kindNow(
     showing: boolean,
     ..._changed: unknown[]
@@ -117,7 +104,7 @@
       const code = selection.$from.parent.type.spec.code || selection.$to.parent.type.spec.code;
       return code ? undefined : 'text';
     }
-    if (onComment && currentCommentSelection()) return 'comment-only';
+    if (!editable && onComment && commentSelectionOf(editor)) return 'comment-only';
     return undefined;
   }
   const kind = $derived(kindNow(shown, changes, editable, onComment));
@@ -278,7 +265,7 @@
         aria-label={m.inline_review_comment_add_label()}
         tabindex={stop === 'inline-comment' ? 0 : -1}
         onclick={() => {
-          const picked = currentCommentSelection();
+          const picked = commentSelectionOf(editor);
           if (picked) onComment?.(picked);
         }}
       >
@@ -304,21 +291,20 @@
       </button>
       {@render button(states.formula)}
       {#if onComment}
-        <span class="doc-bubble-sep" aria-hidden="true"></span>
+        <!-- An icon as the marks are: the bubble stays as narrow as they keep it. -->
         <button
           type="button"
-          class="doc-bubble-word"
           data-format="inline-comment"
           data-testid="bubble-inline-comment"
           aria-label={m.inline_review_comment_add_label()}
+          title={m.inline_review_comment_add_label()}
           tabindex={stop === 'inline-comment' ? 0 : -1}
           onclick={() => {
-            const picked = currentCommentSelection();
+            const picked = commentSelectionOf(editor);
             if (picked) onComment(picked);
           }}
         >
           <MessageSquarePlusIcon aria-hidden="true" />
-          {m.inline_review_comment_action()}
         </button>
       {/if}
     {/if}
@@ -375,12 +361,6 @@
   .doc-bubble button:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 1px;
-  }
-  .doc-bubble-sep {
-    width: 1px;
-    height: 1.25rem;
-    margin-inline: 0.125rem;
-    background: var(--border);
   }
   .doc-bubble button :global(svg) {
     width: 1rem;

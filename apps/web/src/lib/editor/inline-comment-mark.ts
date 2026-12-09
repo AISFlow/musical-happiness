@@ -5,10 +5,36 @@
  * text is edited or deleted, the thread record on the server keeps its fallback
  * `anchorQuote` so discussion stays readable in the right-margin rail.
  */
-import { Mark, mergeAttributes } from '@tiptap/core';
+import { Mark, mergeAttributes, type Editor } from '@tiptap/core';
 import type { Mark as ProseMirrorMark, Node as ProseMirrorNode } from '@tiptap/pm/model';
+import { TextSelection } from '@tiptap/pm/state';
 
+import type { InlineCommentSelection } from './body-editor.ts';
 import { isBlockId } from './schema-rules.ts';
+
+/** The longest quote a thread keeps of the text it is anchored to (the server's limit). */
+const QUOTE_MAX = 500;
+
+/**
+ * What is chosen in `editor` to comment on, with its quote: the editor's own selection,
+ * or, in a read-only editor, the page's selection inside it. Nothing for a selection
+ * with no text.
+ */
+export function commentSelectionOf(editor: Editor): InlineCommentSelection | undefined {
+  const { selection, doc } = editor.state;
+  if (selection instanceof TextSelection && !selection.empty) {
+    const quote = doc.textBetween(selection.from, selection.to, ' ').trim().slice(0, QUOTE_MAX);
+    if (quote !== '') return { from: selection.from, to: selection.to, quote };
+  }
+  const chosen = editor.view.dom.ownerDocument.getSelection();
+  if (!chosen || chosen.isCollapsed || !chosen.anchorNode || !chosen.focusNode) return undefined;
+  if (!editor.view.dom.contains(chosen.anchorNode) || !editor.view.dom.contains(chosen.focusNode)) {
+    return undefined;
+  }
+  const quote = chosen.toString().trim().slice(0, QUOTE_MAX);
+  if (quote === '') return undefined;
+  return { from: selection.from, to: selection.to, quote };
+}
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {

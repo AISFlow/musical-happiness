@@ -8,7 +8,7 @@
   A phone is a screen of touch and of the compact width (app.css
   `--container-medium`): there the bar shows while the editor has the
   focus, and the bubble offers only what it does with a chosen image, since
-  the marks, the link and the formula are on the bar. Elsewhere the bubble offers the marks over
+  the marks, the link, the formula and a comment are on the bar. Elsewhere the bubble offers the marks over
   chosen text, once a press of the mouse that is choosing it has ended. On
   a touch screen it stands under the text, away from the screen's own menu.
 -->
@@ -141,6 +141,6 @@
   onZoom={zoom}
 />
 {#if phone && editable && (focused || inBar)}
-  <MobileEditorToolbar {editor} {changes} {uploads} bind:within={inBar} />
+  <MobileEditorToolbar {editor} {changes} {uploads} bind:within={inBar} {onComment} />
 {/if}
 <ImageLightbox image={zoomed} onclose={() => (zoomed = undefined)} />

@@ -339,26 +339,10 @@
     class={review.layout.docked ? 'grid items-start gap-5' : 'flex flex-col gap-3'}
     style:grid-template-columns={review.layout.docked ? 'minmax(0, 1fr) 19rem' : undefined}
   >
-    {#if reviewEnabled && inlineReviewChunk.value && blockId && workspaceId && inlineCommentsApi && of !== 'entry'}
-      {@const InlineReviewHost = inlineReviewChunk.value}
-      <InlineReviewHost
-        {workspaceId}
-        {blockId}
-        loadApi={inlineCommentsApi}
-        editor={currentEditor}
-        bridge={review}
-        {of}
-        canEdit={writable}
-        {canComment}
-        canAdmin={canAdminComments}
-        currentUserId={workspace.me?.id}
-        {resolveUser}
-      />
-    {/if}
     <div
       class="min-w-0"
       style:grid-column={review.layout.docked ? '1' : undefined}
-      style:grid-row={review.layout.docked ? '2' : undefined}
+      style:grid-row={review.layout.docked ? '1' : undefined}
       inert={review.layout.overlayOpen || undefined}
     >
       {#if Editor && doc && !holding}
@@ -455,6 +439,23 @@
         </div>
       {/if}
     </div>
+    <!-- Under the body, which it does not push down: the caret and the scroll stay where they were. -->
+    {#if reviewEnabled && inlineReviewChunk.value && blockId && workspaceId && inlineCommentsApi && of !== 'entry'}
+      {@const InlineReviewHost = inlineReviewChunk.value}
+      <InlineReviewHost
+        {workspaceId}
+        {blockId}
+        loadApi={inlineCommentsApi}
+        editor={currentEditor}
+        bridge={review}
+        {of}
+        canEdit={writable}
+        {canComment}
+        canAdmin={canAdminComments}
+        currentUserId={workspace.me?.id}
+        {resolveUser}
+      />
+    {/if}
   </div>
   {#if room && editorChunk.failed}
     <p class="flex flex-wrap items-center gap-2 text-muted-foreground" role="alert">

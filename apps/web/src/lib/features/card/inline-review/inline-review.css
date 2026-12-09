@@ -161,8 +161,8 @@
   max-height: 80dvh;
   overflow-y: auto;
   border-top: 1px solid var(--border);
-  border-top-left-radius: var(--radius-xl);
-  border-top-right-radius: var(--radius-xl);
+  border-top-left-radius: calc(var(--radius) * 1.4);
+  border-top-right-radius: calc(var(--radius) * 1.4);
   background: var(--background);
   padding: 0.75rem 1rem calc(1rem + var(--safe-bottom, 0px));
 }
@@ -408,7 +408,7 @@
   inset-inline: 0;
   inset-block-end: 0;
   width: 100%;
-  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  border-radius: calc(var(--radius) * 1.4) calc(var(--radius) * 1.4) 0 0;
   padding: 0.875rem 1rem calc(1rem + var(--safe-bottom, 0px));
 }
 

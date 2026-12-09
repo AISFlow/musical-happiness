@@ -268,7 +268,7 @@
 <div
   class="ir-bar"
   style:grid-column="1 / -1"
-  style:grid-row="1"
+  style:grid-row="2"
   inert={(presentation !== 'docked' && effectiveOpen) || undefined}
   data-testid="inline-review-bar"
 >
@@ -328,7 +328,7 @@
 
 <div
   style:grid-column={dockedVisible ? '2' : undefined}
-  style:grid-row={dockedVisible ? '2' : undefined}
+  style:grid-row={dockedVisible ? '1' : undefined}
 >
   <InlineCommentsRail
     {presentation}
