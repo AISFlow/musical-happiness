@@ -4735,11 +4735,12 @@ export interface paths {
          *     `import_running` or `server_imports_busy`; the upload stays open, to be named again.
          *
          *     Optional `format` selects `"fvoci"` (default, `.fvoci`/`.zip`), `"trello"`
-         *     (`.json`), `"notion"` (`.zip`), `"ics"` (`.ics`), or `"todoist"`, `"ticktick"` and
-         *     `"mstodo"` (`.csv`/`.json`); `"dayone"` is 403 here: a Day One export goes into a
-         *     diary of the user's own space by `importDiaryDayOne`. External formats commit all
-         *     boards, wikis, blocks, and bundled local files atomically: any validation, limit, or
-         *     storage failure leaves nothing stored. Returns a structured `ImportSummary` with
+         *     (`.json`), `"notion"` or `"confluence"` (`.zip`), `"ics"` (`.ics`), `"todoist"`,
+         *     `"ticktick"` and `"mstodo"` (`.csv`/`.json`), `"jira"`, `"linear"` or `"asana"`
+         *     (`.csv`/`.json`), or `"github"` (`.json`); `"dayone"` is 403 here: a Day One export
+         *     goes into a diary of the user's own space by `importDiaryDayOne`. External formats
+         *     commit all boards, wikis, blocks, and bundled local files atomically: any validation,
+         *     limit, or storage failure leaves nothing stored. Returns a structured `ImportSummary` with
          *     counts, newly created container identifiers, native `membersLeftOut`, and bounded
          *     `skipped` / `warnings`.
          *
@@ -18035,7 +18036,7 @@ export interface components {
          * @description The source format of an import.
          * @enum {string}
          */
-        ImportFormat: "fvoci" | "trello" | "notion" | "obsidian" | "ics" | "todoist" | "ticktick" | "mstodo" | "dayone";
+        ImportFormat: "fvoci" | "trello" | "notion" | "obsidian" | "ics" | "todoist" | "ticktick" | "mstodo" | "dayone" | "confluence" | "jira" | "linear" | "github" | "asana";
         /**
          * @description A multipart form uploading a `.hwp`, `.hwpx`, or `.docx` document to import as a wiki
          *     page.
@@ -18067,8 +18068,10 @@ export interface components {
             /**
              * @description Source format of the uploaded file: `fvoci` (native archive `.fvoci`/`.zip`,
              *     default when omitted), `trello` (Trello board `.json`), `notion` (Notion Markdown
-             *     & CSV `.zip`), `obsidian` (Obsidian vault `.zip`), `ics` (iCalendar `.ics`), or
-             *     `todoist`, `ticktick` or `mstodo` (task export `.csv` or `.json`).
+             *     & CSV `.zip`), `obsidian` (Obsidian vault `.zip`), `confluence` (Confluence space
+             *     `.zip`), `ics` (iCalendar `.ics`), `todoist`, `ticktick` or `mstodo` (task export
+             *     `.csv` or `.json`), or an issue tracker's export: `jira`, `linear`, `asana`
+             *     (`.csv`/`.json`), `github` (`.json`).
              */
             format?: components["schemas"]["ImportFormat"];
             /**
