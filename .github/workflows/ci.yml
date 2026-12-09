@@ -88,7 +88,9 @@ jobs:
   rust-check:
     name: cargo xtask check, the S3 tests and the workflows
     runs-on: ubuntu-26.04
-    timeout-minutes: 35
+    # The check takes 20 to 29 minutes and the S3 tests 6 to 8 more: 35 left no room for a
+    # build cache restored only in part (a pull request that changes Cargo.lock).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
