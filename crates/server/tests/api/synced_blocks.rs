@@ -642,3 +642,145 @@ async fn the_blocks_that_embed_a_synced_block_follow_their_bodies_and_the_trash(
     assert_eq!(embedders(&th.client, sb_id).await, [card_id]);
     th.teardown().await;
 }
+
+/// A ZIP archive of version 1 with one `container.jsonl` of `lines` per board.
+fn archive_of(boards: &[&[Value]]) -> Vec<u8> {
+    use std::io::{Cursor, Write as _};
+
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    writer.start_file("version.json", options).expect("start");
+    writer
+        .write_all(br#"{"version":1,"date":1}"#)
+        .expect("write");
+    for (at, lines) in boards.iter().enumerate() {
+        writer
+            .start_file(format!("b{at}/container.jsonl"), options)
+            .expect("start");
+        for line in *lines {
+            writer
+                .write_all(format!("{line}\n").as_bytes())
+                .expect("write");
+        }
+    }
+    writer.finish().expect("finish").into_inner()
+}
+
+/// An archive's line of a block of `block_type` titled `title` on `container`.
+fn archived_block(id: &str, container: &str, block_type: &str, title: &str, body: &Value) -> Value {
+    json!({"type": "block", "data": {
+        "id": id, "containerId": container, "parentId": "", "type": block_type,
+        "title": title, "body": body, "createdAt": 1, "updatedAt": 1,
+    }})
+}
+
+/// A body of one action button labelled "Go" with the steps `actions`.
+fn button_body(actions: &Value) -> Value {
+    json!({"type": "doc", "content": [
+        {"type": "actionButton", "attrs": {"label": "Go", "actionsJson": actions.to_string()}}
+    ]})
+}
+
+/// The steps of the button that `body` begins with.
+fn steps_in(body: &Value) -> Value {
+    let raw = body["content"][0]["attrs"]["actionsJson"]
+        .as_str()
+        .expect("an action button");
+    serde_json::from_str(raw).expect("its steps")
+}
+
+#[tokio::test]
+async fn an_imported_archive_acts_on_what_came_with_it_and_on_nothing_else() {
+    use crate::common::{TEST_WORKSPACE_ID, TEST_WS};
+
+    let th = Setup::native().start().await.init_basic().await;
+    let client = &th.client;
+    // Imported again into the workspace that holds its board, and another board.
+    let original = th
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let outside = th
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let (wiki, first, second) = (new_id(), new_id(), new_id());
+    let open_second =
+        json!({"type": "open_target", "targetKind": "page", "containerId": wiki, "pageId": second});
+    let card_steps = json!([
+        {"type": "create_card", "boardId": original.id, "title": "Bug"},
+        open_second,
+        {"type": "create_card", "boardId": outside.id, "title": "Elsewhere"}
+    ]);
+    let container = |id: &str, kind: &str, title: &str| {
+        json!({"type": "container", "data": {
+            "id": id, "workspaceId": TEST_WORKSPACE_ID, "visibility": "private", "kind": kind,
+            "title": title, "createdAt": 1, "updatedAt": 1,
+        }})
+    };
+    let board_lines = [
+        container(&original.id, "board", "Archived sprint"),
+        archived_block(
+            &new_id(),
+            &original.id,
+            "card",
+            "Report",
+            &button_body(&card_steps),
+        ),
+    ];
+    let wiki_lines = [
+        container(&wiki, "wiki", "Archived handbook"),
+        archived_block(
+            &first,
+            &wiki,
+            "page",
+            "First",
+            &button_body(&json!([open_second])),
+        ),
+        archived_block(&second, &wiki, "page", "Second", &doc_with_text("Here")),
+    ];
+    let before: Vec<String> = crate::export::boards_of(&th)
+        .await
+        .into_iter()
+        .map(|board| board.id)
+        .collect();
+    crate::export::import(
+        client,
+        TEST_WORKSPACE_ID,
+        &archive_of(&[&board_lines, &wiki_lines]),
+    )
+    .await
+    .check_ok();
+
+    let board = crate::export::boards_of(&th)
+        .await
+        .into_iter()
+        .find(|board| !before.contains(&board.id))
+        .expect("the board is made")
+        .id;
+    let wikis: Vec<fvoci_model::Container> =
+        client.get(&format!("{TEST_WS}/wikis")).await.ok_json();
+    let made_wiki = &wikis
+        .iter()
+        .find(|one| one.title == "Archived handbook")
+        .expect("the wiki is made")
+        .id;
+    let tree = crate::wiki_copies::tree_of(client, TEST_WS, made_wiki).await;
+    let made_first = crate::wiki_copies::titled_id(&tree, "First");
+    let made_second = crate::wiki_copies::titled_id(&tree, "Second");
+    let opens_made = json!({"type": "open_target", "targetKind": "page", "containerId": made_wiki, "pageId": made_second});
+
+    let cards: Vec<Value> = client
+        .get(&format!("{TEST_WS}/boards/{board}/cards"))
+        .await
+        .ok_json();
+    let card = cards[0]["id"].as_str().expect("the card is made");
+    let card_body = client.get(&format!("{TEST_WS}/cards/{card}")).await.value()["body"].clone();
+    assert_eq!(
+        steps_in(&card_body),
+        json!([{"type": "create_card", "boardId": board, "title": "Bug"}, opens_made]),
+        "the card makes cards on the board made, opens the page made, and leaves out the \
+         board that did not come with it"
+    );
+    let first_body = crate::wiki_copies::body_of(client, TEST_WS, made_wiki, &made_first).await;
+    assert_eq!(steps_in(&first_body), json!([opens_made]));
+    th.teardown().await;
+}

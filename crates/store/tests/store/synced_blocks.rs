@@ -2,16 +2,17 @@
 //! optimistic version conflict, which blocks embed one following their bodies, the trash
 //! of the container that owns one and of a block that embeds one, the per-workspace cap,
 //! and the DB triggers refusing a diary as source or host and a host of another
-//! workspace.
+//! workspace; and what a copied board's action buttons act on.
 
 use fvoci_model::{
     Block, BlockPatch, BlockType, Body, BodyChange, Container, ContainerKind, ContainerVisibility,
-    DiaryMaking, Workspace, WorkspaceRole, new_id,
+    DiaryMaking, DuplicateAs, Workspace, WorkspaceRole, new_id,
 };
 use fvoci_store::synced_blocks::{
     CreateSyncedBlockOutcome, NewSyncedBlock, StoredSyncedBlock, UpdateSyncedBlockOutcome,
 };
-use fvoci_store::{Store, StoreError};
+use fvoci_store::{CopyChanges, CopyTitles, Store, StoreError};
+use serde_json::{Value, json};
 
 use crate::common;
 
@@ -474,4 +475,110 @@ async fn a_host_of_another_workspace_is_refused_and_not_derived() {
         .await
         .expect_err("DB trigger must refuse cross-workspace usage");
     assert!(is_restrict_violation(&cross_ws_err), "got {cross_ws_err:?}");
+}
+
+/// The titles of copies, as a caller of the store brings them.
+const TITLES: CopyTitles = CopyTitles {
+    copy_of: |title| format!("{title} copy"),
+    new_template: "New board template",
+};
+
+/// An action button labelled `label` with the steps `actions`.
+fn button(label: &str, actions: &Value) -> Value {
+    json!({"type": "actionButton", "attrs": {"label": label, "actionsJson": actions.to_string()}})
+}
+
+/// The steps of the action button at `index` of the top of `body`.
+fn steps_of(body: &Body, index: usize) -> Value {
+    let raw = body.document()["content"][index]["attrs"]["actionsJson"]
+        .as_str()
+        .expect("an action button");
+    serde_json::from_str(raw).expect("its steps")
+}
+
+/// Copies `board_id` as `duplicate_as`: the copy's identifier and its card's body.
+async fn copy_board(
+    store: &Store,
+    board_id: &str,
+    user_id: &str,
+    duplicate_as: DuplicateAs,
+) -> (String, Body) {
+    let (copies, _) = store
+        .duplicate_container(
+            board_id,
+            user_id,
+            None,
+            duplicate_as,
+            &TITLES,
+            CopyChanges::default(),
+        )
+        .await
+        .expect("the board is copied");
+    let card = copies
+        .blocks
+        .iter()
+        .find(|block| block.block_type == BlockType::Card)
+        .expect("the card is copied");
+    let stored = store.get_block(&card.id).await.expect("the copy is stored");
+    (
+        copies.containers[0].id.clone(),
+        stored.body.expect("the copy has its body"),
+    )
+}
+
+#[tokio::test]
+async fn a_copied_board_acts_on_its_copy_and_on_nothing_it_did_not_copy() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "button-copy").await;
+    let ws = test.workspace_id.clone();
+    common::works_in(&test, &ws, &user_id).await;
+    let (board, card) =
+        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
+    let (other, _) =
+        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
+    let body = Body::from_stored(json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": "Sprint 12"}]},
+        button("New bug", &json!([
+            {"type": "create_card", "boardId": board.id, "title": "Bug"},
+            {"type": "open_target", "targetKind": "board", "containerId": other.id}
+        ])),
+        button("Backlog", &json!([
+            {"type": "create_card", "boardId": other.id, "title": "Later"}
+        ]))
+    ]}));
+    write_body(&test, &card.id, body, &user_id).await;
+
+    let (copy, copied) = copy_board(&test, &board.id, &user_id, DuplicateAs::Copy).await;
+    assert_eq!(
+        steps_of(&copied, 1),
+        json!([{"type": "create_card", "boardId": copy, "title": "Bug"}]),
+        "the button makes cards on the copy, and leaves out the board it did not copy"
+    );
+    assert_eq!(
+        copied.document()["content"][2],
+        json!({"type": "paragraph", "content": [{"type": "text", "text": "Backlog"}]}),
+        "a button that acted only on what was not copied is its label alone"
+    );
+
+    // A template, and a board made from it, each act on themselves.
+    let (template, templated) = copy_board(&test, &board.id, &user_id, DuplicateAs::Template).await;
+    assert_eq!(steps_of(&templated, 1)[0]["boardId"], json!(template));
+    let (made, made_body) = copy_board(&test, &template, &user_id, DuplicateAs::Copy).await;
+    assert_eq!(
+        steps_of(&made_body, 1),
+        json!([{"type": "create_card", "boardId": made, "title": "Bug"}]),
+        "a board made from a template makes cards on itself"
+    );
+
+    let original = test
+        .get_block(&card.id)
+        .await
+        .expect("the original is there")
+        .body
+        .expect("its body");
+    assert_eq!(
+        steps_of(&original, 1)[0]["boardId"],
+        json!(board.id),
+        "the original acts where it did"
+    );
 }

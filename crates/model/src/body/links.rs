@@ -184,3 +184,79 @@ pub(super) fn rename_files_in(node: &mut Value, rename: &impl Fn(&str) -> Option
         }
     }
 }
+
+impl super::Body {
+    /// The boards, containers and pages the action buttons of the body act on, each
+    /// once, in the order they come. A copy renames them as it renames what the body
+    /// names ([`Self::rename_links`]).
+    #[must_use]
+    pub fn action_target_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        super::visit(&self.document, &mut |node| {
+            if !is_action_button(node) {
+                return;
+            }
+            let raw = node
+                .get("attrs")
+                .and_then(|attrs| attrs.get("actionsJson"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            for id in crate::action_button::action_targets(raw) {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        });
+        ids
+    }
+
+    /// Points the action buttons of a copy at the copies of what they act on: `copy_of`
+    /// gives the copy of a board, container or page, or `None` for one that was not
+    /// copied, whose steps go ([`crate::action_button::copy_actions`]). A button left
+    /// with no step becomes a paragraph of its label: a copy acts on nothing it did not
+    /// copy, as a board view of a view that was not copied shows nothing.
+    pub fn point_actions_at_copies(&mut self, copy_of: impl Fn(&str) -> Option<String>) {
+        point_actions_in(&mut self.document, &copy_of);
+    }
+}
+
+/// [`super::Body::point_actions_at_copies`] below and at `node`.
+fn point_actions_in(node: &mut Value, copy_of: &impl Fn(&str) -> Option<String>) {
+    use crate::action_button::{CopiedActions, copy_actions};
+
+    if is_action_button(node) {
+        let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) else {
+            return;
+        };
+        let raw = attrs
+            .get("actionsJson")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        match copy_actions(raw, copy_of) {
+            CopiedActions::Same => {}
+            CopiedActions::Changed(actions) => {
+                attrs.insert("actionsJson".to_owned(), Value::String(actions));
+            }
+            CopiedActions::Gone => {
+                let label = attrs
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .filter(|label| !label.is_empty())
+                    .map(str::to_owned);
+                *node = match label {
+                    Some(text) => serde_json::json!({
+                        "type": "paragraph",
+                        "content": [{"type": "text", "text": text}]
+                    }),
+                    None => serde_json::json!({"type": "paragraph"}),
+                };
+            }
+        }
+        return;
+    }
+    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+        for child in children {
+            point_actions_in(child, copy_of);
+        }
+    }
+}
