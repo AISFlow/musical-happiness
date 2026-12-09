@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use fvoci_model::reader::IMPORT_MAX_BOOKMARKS;
+use fvoci_model::reader::{FOLDER_MAX_CHARS, IMPORT_MAX_BOOKMARKS, plain_line};
 
 use super::bookmarks;
 use super::drafts::noted;
@@ -680,5 +680,75 @@ fn a_place_off_the_map_is_skipped_and_said() {
             code: ColdStartWarningCode::RefusedEntry,
             entry: "Upside down".to_owned(),
         }]
+    );
+}
+
+#[test]
+fn csv_rows_past_five_thousand_are_counted_not_read() {
+    let mut rows = String::from("url\n");
+    for index in 0..=IMPORT_MAX_BOOKMARKS {
+        writeln!(rows, "https://example.com/{index}").expect("a String takes any text");
+    }
+    let read = bookmark_rows::read(rows.as_bytes(), PUBLIC).expect("a CSV of bookmarks");
+    assert_eq!(read.bookmarks.len(), IMPORT_MAX_BOOKMARKS);
+    assert_eq!(read.report.skipped, 1);
+    assert_eq!(
+        codes(&read.report.warnings),
+        [ColdStartWarningCode::LeftOut]
+    );
+}
+
+#[test]
+fn a_folder_line_made_one_title_at_a_time_is_the_titles_joined() {
+    let long = "word ".repeat(30);
+    let cut = "x".repeat(59);
+    let chains: [&[&str]; 5] = [
+        &["Tech", "Rust", "Async"],
+        &["   ", "Rust"],
+        &["", "Tech", "", "Rust"],
+        &[long.as_str(), "Tail"],
+        &["a\tb", cut.as_str(), "after the cut"],
+    ];
+    for chain in chains {
+        let mut file = String::from("<opml><body>");
+        for title in chain {
+            write!(file, "<outline text=\"{title}\">").expect("a String takes any text");
+        }
+        file.push_str("<outline xmlUrl=\"https://example.com/feed\"/>");
+        file.push_str(&"</outline>".repeat(chain.len()));
+        file.push_str("</body></opml>");
+        let read = opml::read_until(file.as_bytes(), unhurried()).expect("an OPML file");
+        let named: Vec<&str> = chain
+            .iter()
+            .copied()
+            .filter(|title| !title.is_empty())
+            .collect();
+        let joined = plain_line(&named.join(" / "), FOLDER_MAX_CHARS);
+        assert_eq!(read.feeds[0].folder, joined, "{chain:?}");
+    }
+}
+
+#[test]
+fn a_folder_named_by_bytes_that_are_not_utf8_keeps_none_of_its_bookmarks() {
+    let mut file = b"<DL><p><DT><H3>".to_vec();
+    file.extend_from_slice("f".repeat(60).as_bytes());
+    file.extend_from_slice(
+        b"\xE9</H3><DL><p><DT><A HREF=\"https://example.com/in\">in</A></DL><p>",
+    );
+    file.extend_from_slice(b"<DT><A HREF=\"https://example.com/out\">out</A></DL>");
+    let read = super::read_bookmarks(&file, PUBLIC).expect("a bookmarks export");
+    let titles: Vec<&str> = read
+        .bookmarks
+        .iter()
+        .map(|kept| kept.item.title.as_str())
+        .collect();
+    assert_eq!(
+        titles,
+        ["out"],
+        "past the 40 characters of its tag, all the same"
+    );
+    assert_eq!(
+        codes(&read.report.warnings),
+        [ColdStartWarningCode::Unreadable]
     );
 }

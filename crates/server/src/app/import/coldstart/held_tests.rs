@@ -193,10 +193,9 @@ fn a_column_of_folders_or_highlights_holds_what_can_be_kept() {
 }
 
 /// What reading the `GeoJSON` file `file` held at most, the file read as a collection.
-fn geojson_held(file: &str) -> usize {
+fn geojson_held(file: &str) -> (usize, gmaps::Places) {
     let (most, _, read) = cost_of(|| gmaps::read(file.as_bytes()));
-    assert!(read.is_ok(), "a collection");
-    most
+    (most, read.expect("a collection"))
 }
 
 /// Two million numbers, apart by commas, and one more.
@@ -210,11 +209,22 @@ fn geojson_holds_the_features_a_catalog_takes_and_counts_the_rest() {
         r#"{{"type":"FeatureCollection","features":[{}]}}"#,
         numbers()
     );
-    let most = geojson_held(&file);
+    let (most, read) = geojson_held(&file);
     assert!(
         most < 4 * file.len(),
         "reading {} bytes held {most}",
         file.len()
+    );
+    // Each of the 5,000 read is no place; the rest are counted, never read.
+    assert_eq!(
+        read.report.skipped,
+        2 * 1024 * 1024 + 1,
+        "every feature is counted"
+    );
+    let codes: Vec<_> = read.report.warnings.iter().map(|one| one.code).collect();
+    assert!(
+        codes.contains(&super::ColdStartWarningCode::LeftOut),
+        "{codes:?}"
     );
 }
 
@@ -224,7 +234,7 @@ fn a_position_holds_the_two_numbers_it_is() {
         r#"{{"type":"FeatureCollection","features":[{{"geometry":{{"coordinates":[{}]}}}}]}}"#,
         numbers()
     );
-    let most = geojson_held(&file);
+    let (most, _) = geojson_held(&file);
     assert!(
         most < 4 * file.len(),
         "reading {} bytes held {most}",
@@ -239,7 +249,7 @@ fn degrees_that_are_neither_a_number_nor_a_text_are_refused_as_they_are_met() {
           "Location":{{"Geo Coordinates":{{"Latitude":[{}]}}}}}}}}]}}"#,
         numbers()
     );
-    let most = geojson_held(&file);
+    let (most, _) = geojson_held(&file);
     assert!(
         most < 4 * file.len(),
         "reading {} bytes held {most}",
