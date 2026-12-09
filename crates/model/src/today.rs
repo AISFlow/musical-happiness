@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::course_schedule::LearningTodayItem;
 use crate::goal::TodayGoalCheckin;
 use crate::recurrence::Recurrence;
+use crate::scheduling::deadline::DeadlineTzMode;
 use crate::unit_review::TodayReviewItem;
 
 /// Maximum items returned per section (`cards`, `units`, `reviews`, `meetings`).
@@ -52,6 +53,10 @@ pub struct TodayCardItem {
     /// calendar date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_at_millis: Option<i64>,
+    /// Where a whole day it is due on ends: `utc` or `aoe` (its `dueAtMillis` is then
+    /// that moment); the reader's (`local`) is left out.
+    #[serde(default, skip_serializing_if = "DeadlineTzMode::is_local")]
+    pub deadline_tz_mode: DeadlineTzMode,
     /// Days relative to `today`: `> 0` overdue, `0` due today, `< 0` due tomorrow / soon.
     pub overdue_days: i32,
     /// Recurrence rule configured on this card, if any.

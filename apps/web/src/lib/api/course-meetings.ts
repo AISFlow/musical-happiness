@@ -63,6 +63,7 @@ export function courseExamOf(exam: Schemas['CourseExam']): CourseExam {
     containerId: exam.containerId,
     title: exam.title,
     examDate: exam.examDate ?? null,
+    deadlineTzMode: exam.deadlineTzMode,
     maxScore: exam.maxScore,
     description: exam.description,
     createdAt: exam.createdAt,
@@ -194,6 +195,7 @@ export async function createCourseExam(
     title: draft.title,
     maxScore: draft.maxScore,
     ...(draft.examDate === undefined ? {} : { examDate: draft.examDate }),
+    ...(draft.deadlineTzMode === undefined ? {} : { deadlineTzMode: draft.deadlineTzMode }),
     ...(draft.description === undefined ? {} : { description: draft.description }),
   };
   const created = await request<Schemas['CourseExam']>(
@@ -215,6 +217,7 @@ export async function patchCourseExam(
   const json: Schemas['CourseExamPatch'] = {
     ...(patch.title === undefined ? {} : { title: patch.title }),
     ...(patch.examDate === undefined ? {} : { examDate: patch.examDate }),
+    ...(patch.deadlineTzMode === undefined ? {} : { deadlineTzMode: patch.deadlineTzMode }),
     ...(patch.maxScore === undefined ? {} : { maxScore: patch.maxScore }),
     ...(patch.description === undefined ? {} : { description: patch.description }),
   };

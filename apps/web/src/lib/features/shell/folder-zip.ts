@@ -49,14 +49,31 @@ interface EntryRecord {
 export type PackFolderError = 'empty' | 'too_large';
 
 /**
+ * What becomes of the files and folders inside the chosen folder whose names begin
+ * with a dot: `leave-out` for a vault, whose `.obsidian/` (plugin settings, some
+ * with tokens), `.git/` and `.trash/` are no notes and which the server's import
+ * skips too. They are then neither counted toward the bounds nor sent.
+ */
+export type HiddenEntries = 'keep' | 'leave-out';
+
+function packed(rel: string, hidden: HiddenEntries): boolean {
+  if (rel === '') return false;
+  const segments = rel.split('/');
+  if (segments.some((seg) => seg === '.DS_Store' || seg === '__MACOSX')) return false;
+  // The first is the chosen folder itself, which the server takes away as the
+  // vault's wrapper before it looks for dots.
+  return hidden === 'keep' || !segments.slice(1).some((seg) => seg.startsWith('.'));
+}
+
+/**
  * Packs a browser `FileList` from `<input webkitdirectory>` into a stored `.zip`
  * `File`, preserving nested folder hierarchy and UTF-8 names.
  */
-export async function packFolderAsZip(files: FileList): Promise<File | PackFolderError> {
-  const list = Array.from(files).filter((file) => {
-    const rel = cleanRelativePath(file);
-    return rel !== '' && !rel.split('/').some((seg) => seg === '.DS_Store' || seg === '__MACOSX');
-  });
+export async function packFolderAsZip(
+  files: FileList,
+  hidden: HiddenEntries = 'keep',
+): Promise<File | PackFolderError> {
+  const list = Array.from(files).filter((file) => packed(cleanRelativePath(file), hidden));
   if (list.length === 0) return 'empty';
   if (list.length > MAX_FOLDER_FILES) return 'too_large';
 

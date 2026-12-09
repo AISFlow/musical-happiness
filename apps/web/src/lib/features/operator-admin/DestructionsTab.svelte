@@ -38,6 +38,9 @@
   const KIND_LABELS: Record<PrivacyDestructionKind, () => string> = {
     account_erased_grace: m.operator_destruction_kind_grace,
     account_erased_operator: m.operator_destruction_kind_operator,
+    account_erased_self: m.operator_destruction_kind_self,
+    organization_erased: m.operator_destruction_kind_org,
+    waitlist_erased: m.operator_destruction_kind_waitlist,
     expired_signup_purged: m.operator_destruction_kind_signup,
     org_purged_grace: m.operator_destruction_kind_org_grace,
     org_purged_operator: m.operator_destruction_kind_org_operator,

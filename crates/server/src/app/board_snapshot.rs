@@ -9,6 +9,8 @@ use crate::auth::now_millis;
 use crate::error::AppError;
 use crate::permissions::{self, Actor, ContainerFacts, ContainerPermission, ContainerScope, Grant};
 
+mod computed;
+
 /// The page of a board's cards its reader opens it with: the first, as long as
 /// `getCards` makes one ([`MAX_PER_PAGE`]), which is how the web reads a board's cards.
 const FIRST_CARDS: Paging = Paging {

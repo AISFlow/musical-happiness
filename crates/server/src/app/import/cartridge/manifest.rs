@@ -103,7 +103,7 @@ impl Reading {
         self.path.last().map_or("", String::as_str)
     }
 
-    fn in_organization(&self) -> bool {
+    fn within_first_organization(&self) -> bool {
         !self.organization_done && self.path.iter().any(|name| name == "organization")
     }
 
@@ -121,7 +121,7 @@ impl Reading {
                         .nth(1)
                         .is_some_and(|g| g == "general")
             }
-            "title" => self.parent() == "item" && self.in_organization(),
+            "title" => self.parent() == "item" && self.within_first_organization(),
             _ => false,
         }
     }
@@ -141,7 +141,7 @@ impl Reading {
 
     fn open(&mut self, element: XmlElement) {
         match element.name.as_str() {
-            "item" if self.in_organization() => {
+            "item" if self.within_first_organization() => {
                 let depth = self.open_items.len() + 1;
                 let index = if self.manifest.items.len() < MAX_ITEMS {
                     self.manifest.items.push(OrgItem {

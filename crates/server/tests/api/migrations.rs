@@ -385,6 +385,9 @@ async fn obsidian_docx_csv_and_fvoci_formats_sniff_and_commit() {
     );
     assert_eq!(obs_commit["createdContainers"][0]["kind"], "wiki");
     assert_eq!(obs_commit["summary"]["format"], "obsidian");
+    // The vault's own converter reads it: its settings folder is told of as left out.
+    let skipped = obs_commit["summary"]["skipped"].to_string();
+    assert!(skipped.contains("hidden vault metadata"), "{obs_commit}");
 
     let docx = minimal_docx("주간 회의록", "소프트 랜딩 마법사 점검");
     let doc_upload =

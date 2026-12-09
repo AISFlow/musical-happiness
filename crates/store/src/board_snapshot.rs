@@ -25,6 +25,8 @@ use crate::directory::{Looking, Reach, Sight, push_seen};
 use crate::error::StoreError;
 use crate::users_by_id::found_users_by_ids;
 
+mod computed;
+
 /// How many identifiers one statement looks people up by: as many as
 /// `getWorkspaceUsersById` takes at once.
 const PEOPLE_AT_ONCE: usize = 200;
