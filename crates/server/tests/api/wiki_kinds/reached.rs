@@ -4,6 +4,14 @@
 
 use fvoci_model::{ContainerKind, ContainerKinds};
 
+/// `path` with the parameters of what no test makes, a paper's citation and a board's
+/// card template, filled with an identifier that names nothing.
+pub(super) fn never_made(path: &str) -> String {
+    const NOTHING: &str = "0190c0de-0000-7000-8000-000000000000";
+    path.replace("{citationId}", NOTHING)
+        .replace("{templateId}", NOTHING)
+}
+
 /// The set of container kinds an operation reaches by what it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Reaches(ContainerKinds);
