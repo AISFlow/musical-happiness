@@ -388,6 +388,8 @@ describe('UnitView metadata row, CourseHeader empty guard, and CourseUnitContent
       openings,
       outlined: () => undefined,
     });
+    // A unit is reviewed as a page is: its body has the bar of comments and suggestions.
+    expect(await screen.findByTestId('inline-review-bar')).toBeInTheDocument();
     const footer = screen.getByTestId('unit-footer-actions');
     expect(footer.querySelector('[data-testid="unit-notes-add"]')).not.toBeNull();
     expect(screen.queryByTestId('unit-notes-panel')).toBeNull();
