@@ -28,6 +28,12 @@ pub const INLINE_COMMENT_THREADS_PER_BLOCK_MAX: usize = 300;
 /// Most messages allowed inside a single inline comment thread.
 pub const INLINE_COMMENT_MESSAGES_PER_THREAD_MAX: usize = 100;
 
+/// Most messages all threads of one block hold together, so that listing them is bounded.
+pub const INLINE_COMMENT_MESSAGES_PER_BLOCK_MAX: usize = 2_000;
+
+/// Most characters the messages of all threads of one block hold together.
+pub const INLINE_COMMENT_CHARS_PER_BLOCK_MAX: usize = 500_000;
+
 /// Most distinct mentions accepted or extracted per inline comment message.
 pub const INLINE_COMMENT_MENTIONS_PER_MESSAGE_MAX: usize = 50;
 

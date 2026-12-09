@@ -4453,8 +4453,11 @@ CREATE POLICY org_wall ON wiki_revision_seal_signoffs USING (
 
 -- Anchored inline text-range comment threads on live Wiki pages, Board cards, and Course
 -- units (`inline_comment_threads`) and their ordered messages (`inline_comment_messages`).
--- Threads stay bounded (<= 300 per block, <= 100 messages per thread) and cascade away
--- cleanly with their block, container, or workspace; erased accounts leave NULL actor IDs.
+-- Threads stay bounded (<= 300 per block, <= 100 messages per thread). Like body versions
+-- they name their block and container without a key: a thread waits in the trash with its
+-- block or container and comes back with it, and goes when the block is gone for good
+-- (`block_derived::forget_gone_blocks`, `forget_block`) or with its workspace. Erased
+-- accounts leave NULL actor IDs.
 CREATE TABLE inline_comment_threads (
     id uuid NOT NULL,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
@@ -4478,10 +4481,6 @@ CREATE TABLE inline_comment_threads (
             OR (status = 'resolved' AND resolved_at IS NOT NULL)),
     CONSTRAINT inline_comment_threads_workspace_org_fkey
         FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
-    CONSTRAINT inline_comment_threads_container_org_fkey
-        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
-    CONSTRAINT inline_comment_threads_block_org_fkey
-        FOREIGN KEY (org_id, block_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE,
     CONSTRAINT inline_comment_threads_created_by_fkey
         FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT inline_comment_threads_resolved_by_fkey
@@ -4489,8 +4488,6 @@ CREATE TABLE inline_comment_threads (
 );
 CREATE INDEX inline_comment_threads_block_status_idx
     ON inline_comment_threads (org_id, block_id, status, created_at ASC, id ASC);
-CREATE INDEX inline_comment_threads_container_idx
-    ON inline_comment_threads (org_id, container_id);
 CREATE INDEX inline_comment_threads_workspace_idx
     ON inline_comment_threads (org_id, workspace_id);
 CREATE INDEX inline_comment_threads_created_by_idx

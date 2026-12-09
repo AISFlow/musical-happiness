@@ -96,7 +96,8 @@ async fn handle_list_inline_comment_threads(
 ///
 /// Atomically creates an anchored inline comment thread (`<= 300` per block), its initial
 /// message (`1..=4,000` characters), and `@mention` notifications for shared non-diary
-/// containers. Commenters without full edit rights may create threads. Diaries and
+/// containers. The threads of a block hold at most 2,000 messages and 500,000 characters
+/// together. Commenters without full edit rights may create threads. Diaries and
 /// unreadable blocks answer 404.
 #[utoipa::path(
     post,
@@ -127,7 +128,8 @@ async fn handle_create_inline_comment_thread(
 
 /// Reply to an inline comment thread
 ///
-/// Appends a message (`<= 100` per thread) to an existing inline comment thread and
+/// Appends a message (`<= 100` per thread; the threads of a block hold at most 2,000
+/// messages and 500,000 characters together) to an existing inline comment thread and
 /// enqueues `@mention` notifications on shared non-diary containers.
 #[utoipa::path(
     post,
@@ -163,7 +165,8 @@ async fn handle_create_inline_comment_message(
 /// Edit an inline comment message
 ///
 /// Replaces the text of an inline comment message and sets `editedAt`. Only the message
-/// author (with comment permission) may edit it (403 otherwise).
+/// author (with comment permission) may edit it (403 otherwise). Only users the edit
+/// names anew are notified; the block's 500,000-character budget counts the new text.
 #[utoipa::path(
     patch,
     path = "/w/{workspaceId}/blocks/{blockId}/inline-threads/{threadId}/messages/{messageId}",

@@ -24,14 +24,26 @@ const NOTED_AGAIN: &str = " ORDER BY u.id ON CONFLICT (org_id, recipient_id, kin
      automation_name = excluded.automation_name, block_id = excluded.block_id, \
      container_id = excluded.container_id";
 
+/// Who a message names: users by identifier and by `@handle`, and for an edit the
+/// handles of the text it replaces, whose users were told when that was written.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Named<'a> {
+    /// Users named by identifier.
+    pub(super) ids: &'a [String],
+    /// `@handle` tokens of the message.
+    pub(super) handles: &'a [String],
+    /// `@handle` tokens of the text an edit replaces; empty for a new message.
+    pub(super) before: &'a [String],
+}
+
 /// Inserts `NotificationKind::Mention` rows into `notification_outbox` for explicit
-/// mentioned user IDs and `@handle` workspace members.
+/// mentioned user IDs and `@handle` workspace members, but for those the text before an
+/// edit named already: fixing a typo tells nobody again.
 pub(super) async fn note_inline_mentions(
     scope: &mut Scope<'_>,
     place: InlineCommentPlace<'_>,
     author_id: &str,
-    explicit_ids: &[String],
-    handles: &[String],
+    named: Named<'_>,
     now: i64,
 ) -> Result<(), StoreError> {
     if !matches!(scope.notes(), Noting::Named) {
@@ -41,25 +53,11 @@ pub(super) async fn note_inline_mentions(
     let notify_self = agent.as_ref().is_some_and(|a| a.by().notify_self);
     let token_name = agent.as_ref().map(|a| a.by().token_name.to_owned());
 
-    let mut recipients: BTreeSet<String> = explicit_ids
-        .iter()
-        .filter(|id| is_id(id))
-        .cloned()
-        .collect();
-    if !handles.is_empty() {
-        let mut lookup = scope.sql(
-            "SELECT DISTINCT u.id FROM workspace_members AS wm \
-             JOIN users AS u ON u.id = wm.user_id \
-             WHERE wm.workspace_id = ",
-        );
-        lookup
-            .bind(Id(place.workspace_id))
-            .push(" AND u.erased_at IS NULL AND lower(u.username) IN (")
-            .bind_list(handles.iter().map(String::as_str))
-            .push(")");
-        for row in &scope.fetch_all(lookup).await? {
-            recipients.insert(row.id(0)?);
-        }
+    let mut recipients: BTreeSet<String> =
+        named.ids.iter().filter(|id| is_id(id)).cloned().collect();
+    recipients.extend(members_of_handles(scope, place, named.handles).await?);
+    for told in members_of_handles(scope, place, named.before).await? {
+        recipients.remove(&told);
     }
     if !notify_self {
         recipients.remove(author_id);
@@ -100,4 +98,31 @@ pub(super) async fn note_inline_mentions(
         .push(NOTED_AGAIN);
     scope.execute(sql).await?;
     Ok(())
+}
+
+/// The members of the place's workspace whose handles are among `handles`.
+async fn members_of_handles(
+    scope: &mut Scope<'_>,
+    place: InlineCommentPlace<'_>,
+    handles: &[String],
+) -> Result<Vec<String>, StoreError> {
+    if handles.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut lookup = scope.sql(
+        "SELECT DISTINCT u.id FROM workspace_members AS wm \
+         JOIN users AS u ON u.id = wm.user_id \
+         WHERE wm.workspace_id = ",
+    );
+    lookup
+        .bind(Id(place.workspace_id))
+        .push(" AND u.erased_at IS NULL AND lower(u.username) IN (")
+        .bind_list(handles.iter().map(String::as_str))
+        .push(")");
+    scope
+        .fetch_all(lookup)
+        .await?
+        .iter()
+        .map(|row| row.id(0))
+        .collect()
 }
