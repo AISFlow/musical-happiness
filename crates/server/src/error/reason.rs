@@ -85,6 +85,12 @@ reasons! {
     /// A webhook's address is not one the server posts to: not `https`, with
     /// credentials, or at an address that is not public.
     WebhookUrlRefused => "webhook_url_refused", "Webhook address refused";
+    /// An address given to the reader is not one it fetches: not a URL, too long, with
+    /// credentials, or at an address that is not public; or a redirect led to one.
+    ReaderUrlRefused => "reader_url_refused", "Reader address refused";
+    /// The reader could not read the page or the feed: it did not answer in time, sent
+    /// too much, answered with an error, or sent what is no page or no feed.
+    ReaderFetchFailed => "reader_fetch_failed", "Page or feed could not be read";
     /// The organization has as many webhook deliveries asked for again, and not yet
     /// settled, as it may.
     WebhookRedeliveriesPending => "webhook_redeliveries_pending", "Too many webhook deliveries asked again";
@@ -368,6 +374,19 @@ reasons! {
     EduNotEligible => "edu_not_eligible", "Organization not eligible for EDU";
     /// The verified account or academic email address has reached the active EDU organization cap.
     EduLimitReached => "edu_limit_reached", "EDU organization limit reached";
+    /// The session has not shown its password or a passkey recently enough for what it
+    /// asks.
+    StepUpRequired => "step_up_required", "Step-up required";
+    /// The organization takes a passkey, and no password, to step up its administration.
+    PasskeyStepUpRequired => "passkey_step_up_required", "Passkey step-up required";
+    /// The answer of a passkey's ceremony does not hold.
+    PasskeyRefused => "passkey_refused", "Passkey refused";
+    /// The server is at an address browsers make no passkeys for.
+    PasskeysUnavailable => "passkeys_unavailable", "Passkeys unavailable";
+    /// The account has as many passkeys as one may.
+    TooManyPasskeys => "too_many_passkeys", "Too many passkeys";
+    /// The organization is not one its administrators delete themselves.
+    OrgDeletionRefused => "org_deletion_refused", "Organization deletion refused";
 }
 
 impl Reason {

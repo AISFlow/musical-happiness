@@ -21,24 +21,42 @@ import type { StoredBlock, World } from './world.ts';
 /** The most cards a search finds (the server's). */
 const FOUND_AT_MOST = 20;
 
-/** The identifiers the references of a body hold, in the order they stand. */
+/** Whether a node names a block by its `id`: a reference, or a transclusion (a reference shown whole). */
+const names = (node: DocNode): boolean =>
+  (node.type === 'reference' || node.type === 'transclusion') && typeof node.attrs?.id === 'string';
+
+/** The identifiers the references and the transclusions of a body hold, in the order they stand. */
 export function namedIn(node: DocNode | null | undefined): string[] {
   if (!node) return [];
-  const own =
-    node.type === 'reference' && typeof node.attrs?.id === 'string' ? [node.attrs.id] : [];
+  const own = names(node) ? [node.attrs?.id as string] : [];
   return [...own, ...(node.content ?? []).flatMap(namedIn)];
 }
 
-/** The body with what its references name renamed, where `rename` has another name. */
-export function renameNamed(node: DocNode, rename: (id: string) => string): DocNode {
-  const attrs =
-    node.type === 'reference' && typeof node.attrs?.id === 'string'
-      ? { attrs: { ...node.attrs, id: rename(node.attrs.id) } }
-      : {};
+/**
+ * The body with what its references and transclusions name renamed, where `rename` gives
+ * another name. When `externalTransclusion` is given, any transclusion whose target is not
+ * renamed is replaced by what it returns (matching cross-workspace sanitization on the server).
+ */
+export function renameNamed(
+  node: DocNode,
+  rename: (id: string) => string | undefined,
+  externalTransclusion?: (id: string) => DocNode,
+): DocNode {
+  if (names(node)) {
+    const oldId = node.attrs?.id as string;
+    const nextId = rename(oldId);
+    if (nextId !== undefined) {
+      return { ...node, attrs: { ...node.attrs, id: nextId } };
+    }
+    if (node.type === 'transclusion' && externalTransclusion) {
+      return externalTransclusion(oldId);
+    }
+    return node;
+  }
   const content = node.content
-    ? { content: node.content.map((each) => renameNamed(each, rename)) }
+    ? { content: node.content.map((each) => renameNamed(each, rename, externalTransclusion)) }
     : {};
-  return { ...node, ...attrs, ...content };
+  return { ...node, ...content };
 }
 
 /** Who asks, and of which world. */

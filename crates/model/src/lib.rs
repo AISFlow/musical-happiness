@@ -1,5 +1,4 @@
-//! Wire types shared by the fvoci server and web client (camelCase / `snake_case` JSON,
-//! no I/O). Functions take timestamps in ms since Unix epoch; only [`new_id`] reads a clock.
+//! Wire types of the fvoci server and web client: no I/O, times in ms, [`new_id`] the clock.
 
 #[macro_use]
 mod words;
@@ -39,6 +38,7 @@ mod course_meeting;
 mod course_schedule;
 mod csv_cell;
 mod date_value;
+pub mod dav;
 mod deleted_item;
 mod diary;
 mod digest;
@@ -64,11 +64,13 @@ mod notification;
 mod oidc;
 mod oidc_domains;
 mod org_admin;
+pub mod org_deletion;
 mod org_kind;
 mod organization;
 mod overview;
 mod page;
 mod page_tree;
+pub mod passkey;
 mod person_name;
 mod personal_data;
 mod problem;
@@ -76,6 +78,7 @@ pub mod product_stats;
 mod public_containers;
 mod public_link;
 mod reaction;
+pub mod reader;
 mod recurrence;
 mod refusal;
 mod relation;
@@ -173,8 +176,8 @@ pub use board_ops::{
 };
 pub use board_snapshot::{BoardSnapshot, SNAPSHOT_USERS_MAX};
 pub use body::{
-    BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, BODY_VERSION, Body,
-    BodyChange, BodyError, BodySummary, TaskCount,
+    BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, BODY_MAX_TRANSCLUSIONS,
+    BODY_VERSION, Body, BodyChange, BodyError, BodySummary, TaskCount,
 };
 pub use body_markdown::{ComplexBlock, ComplexBlockReason};
 pub use body_version::{
@@ -313,8 +316,9 @@ pub use geo::{
     is_geo_api_key,
 };
 pub use graph::{
-    GRAPH_DEFAULT_LIMIT, GRAPH_MAX_LIMIT, GraphContainerKind, GraphEdge, GraphEdgeKind, GraphKinds,
-    GraphNode, GraphNodeKind, ParseGraphNodeKindError, WorkspaceGraph,
+    GRAPH_DEFAULT_LIMIT, GRAPH_LOCAL_MAX_NODES, GRAPH_MAX_LIMIT, GraphContainerKind, GraphDepth,
+    GraphEdge, GraphEdgeKind, GraphKinds, GraphNode, GraphNodeKind, ParseGraphDepthError,
+    ParseGraphNodeKindError, WorkspaceGraph,
 };
 pub use handle::{
     FALLBACK_HANDLE, HANDLE_BASE_MAX_LENGTH, LAST_NUMBERED_HANDLE, chooses_handle,
@@ -395,6 +399,7 @@ pub use relation::{
     relation_links_to_value, relation_property_ids, tidy_copied_relations,
 };
 pub use search::{SearchHit, SearchKind, SnippetPart, UnknownSearchKind};
+pub use serde_util::JsonMap;
 pub use settings::{
     CLIENT_STATE_MAX_ENTRIES, CLIENT_STATE_MAX_NAME_LENGTH, CLIENT_STATE_MAX_VALUE_BYTES, CardOpen,
     ClientStateError, Density, HourCycle, Language, ParseSettingError, SettingName, SettingsError,
@@ -495,6 +500,3 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;
-
-/// A JSON object with free-form keys, as used for block fields and board properties.
-pub type JsonMap = serde_json::Map<String, serde_json::Value>;

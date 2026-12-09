@@ -309,20 +309,42 @@ fn mkcol_takes_sets_alone() {
 }
 
 #[test]
-fn a_body_of_another_root_is_400_but_415_for_mkcol() {
+fn a_body_of_another_root_is_400_and_only_a_well_formed_foreign_root_is_415_for_mkcol() {
     let set = "<D:set><D:prop/></D:set>";
+    // Well-formed foreign (non-DAV:) roots answer 415 Unsupported Media Type.
     for refused in [
-        Mkcol::parse(&body("propertyupdate", set)),
         Mkcol::parse(b"<foo/>"),
         Mkcol::parse(b"<mkcol xmlns='urn:not-dav'><set/></mkcol>"),
     ] {
-        let refused = refused.expect_err("not a DAV:mkcol");
+        let refused = refused.expect_err("foreign root");
         assert!(matches!(refused, BodyError::NotMkcol), "{refused:?}");
         assert_eq!(refused.status(), Status::UnsupportedMediaType);
         assert_eq!(refused.status().code(), 415);
     }
-    let not_xml = Mkcol::parse(b"<mkcol").expect_err("not XML");
-    assert_eq!(not_xml.status(), Status::BadRequest);
+    // A well-formed DAV: root other than DAV:mkcol answers 400 (not 415).
+    let wrong_dav_root = Mkcol::parse(&body("propertyupdate", set)).expect_err("wrong DAV root");
+    assert!(
+        matches!(wrong_dav_root, BodyError::Invalid(Unexpected::Root)),
+        "{wrong_dav_root:?}"
+    );
+    assert_eq!(wrong_dav_root.status(), Status::BadRequest);
+    // Unclosed or otherwise malformed roots (even foreign ones!) MUST answer 400, never 415.
+    for malformed in [
+        b"<mkcol".as_slice(),
+        b"<D:mkcol xmlns:D='DAV:'>".as_slice(),
+        b"<foo>".as_slice(),
+        b"<foo><bar></foo>".as_slice(),
+        b"<foo/>trailing".as_slice(),
+        b"<mkcol xmlns='urn:not-dav'>".as_slice(),
+    ] {
+        let err = Mkcol::parse(malformed).expect_err("malformed");
+        assert_eq!(
+            err.status(),
+            Status::BadRequest,
+            "{}: {err:?}",
+            String::from_utf8_lossy(malformed)
+        );
+    }
     for refused in [
         Propfind::parse(&body("mkcol", "<D:allprop/>")).map(drop),
         PropertyUpdate::parse(&body("mkcol", set)).map(drop),

@@ -9,6 +9,7 @@ import FilePlusIcon from '@lucide/svelte/icons/file-plus';
 import FileUpIcon from '@lucide/svelte/icons/file-up';
 import FolderInputIcon from '@lucide/svelte/icons/folder-input';
 import ListPlusIcon from '@lucide/svelte/icons/list-plus';
+import PanelRightOpenIcon from '@lucide/svelte/icons/panel-right-open';
 import PencilIcon from '@lucide/svelte/icons/pencil';
 import Trash2Icon from '@lucide/svelte/icons/trash-2';
 
@@ -98,6 +99,8 @@ export interface RowActionContext<P extends TreeItem> {
   onDuplicate?: ((item: P) => Promise<string | undefined>) | undefined;
   onCopied: (title: string) => void;
   onDelete?: ((item: P) => void) | undefined;
+  /** Opens a page beside the one shown; left out where nothing is opened so. */
+  onOpenBeside?: ((id: string) => void) | undefined;
 }
 
 function moveActions<P extends TreeItem>(
@@ -152,6 +155,17 @@ export function buildTreeActions<P extends TreeItem>(ctx: RowActionContext<P>): 
   const isChapter = item.kind === 'chapter';
   const actions: MenuAction[] = [];
 
+  if (ctx.onOpenBeside && item.kind === undefined) {
+    const beside = ctx.onOpenBeside;
+    actions.push({
+      id: 'open-beside',
+      label: m.wiki_open_beside(),
+      icon: PanelRightOpenIcon,
+      run: () => {
+        beside(item.id);
+      },
+    });
+  }
   if (isChapter || item.kind === undefined) {
     actions.push({
       id: 'add-child',

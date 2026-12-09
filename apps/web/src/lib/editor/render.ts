@@ -35,8 +35,9 @@ import {
   REFERENCE_ID_ATTRIBUTE,
   type MathNodeName,
 } from './drawing.ts';
-import { fileUrl } from './files.ts';
+import { fileUrl, type FileSource } from './files.ts';
 import { drawBoardViewPlace } from './board-view-read.ts';
+import { drawTransclusionPlace } from './transclusion-read.ts';
 import { drawBlock } from './render-blocks.ts';
 import { drawTable } from './render-table.ts';
 import {
@@ -59,6 +60,8 @@ export interface RenderBodyOptions {
    * (its first paragraph). Without it the name is that text.
    */
   taskLabel?: ((text: string, checked: boolean) => string) | undefined;
+  /** Optional file source override (e.g. a transcluded body from another container). */
+  files?: FileSource | undefined;
   /** The document the nodes are created in; the page's own unless given. */
   document?: Document | undefined;
   /**
@@ -349,7 +352,7 @@ class BodyDrawing {
     // Before the address, so that the browser knows not to fetch at once.
     for (const [name, value] of Object.entries(IMAGE_ATTRIBUTES)) element.setAttribute(name, value);
     // Without an address the image still takes up room (editor.css), as in the editor.
-    const src = fileId === undefined ? undefined : fileUrl(fileId);
+    const src = fileId === undefined ? undefined : fileUrl(fileId, this.#options.files);
     if (src) element.setAttribute('src', src);
     return element;
   }
@@ -421,6 +424,8 @@ class BodyDrawing {
         return drawTable(this.#page, node, childrenOf, (tag, cell) => this.#container(tag, cell));
       case 'boardView':
         return drawBoardViewPlace(this.#page, node.attrs?.viewId);
+      case 'transclusion':
+        return drawTransclusionPlace(this.#page, node.attrs?.id, node.attrs?.heading);
       case 'details':
       case 'callout':
         return drawBlock(this.#page, node, childrenOf, (tag, part, line) =>

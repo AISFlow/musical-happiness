@@ -1,11 +1,13 @@
 //! The schema member-presence table for the OpenAPI contract document.
 
 mod learning;
+mod passkeys;
 mod words;
+use {learning::LEARNING, passkeys::PASSKEYS, words::WORDS};
 
 /// Every schema table combined for [`super::document`].
 pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
-    SCHEMAS.iter().chain(words::WORDS).chain(learning::LEARNING)
+    [SCHEMAS, WORDS, LEARNING, PASSKEYS].into_iter().flatten()
 }
 
 /// Which members of a schema are always there.
@@ -23,10 +25,8 @@ pub(super) enum Members {
 
 /// Every schema of the document, with the members that are always there.
 ///
-/// The types the server answers with are decoded leniently where they are read, so
-/// their derived schemas call every member optional. In an answer every member is
-/// there, and that is what the contract says. A schema that is not listed here fails
-/// [`super::document`], so that a new type is looked at once.
+/// The types the server answers with decode leniently, so their derived schemas call every
+/// member optional; an answer has every one. A schema listed nowhere fails [`super::document`].
 pub(super) const SCHEMAS: &[(&str, Members)] = &[
     // What the server answers with.
     (
@@ -87,10 +87,8 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("ContainerTeamRole", Members::AsWritten),
     ("ContainersAndBlocks", Members::All),
     ("BodyVersion", Members::AllBut(&["agentTokenName"])),
-    ("BodyVersionCause", Members::AsWritten),
     ("BodyVersionContent", Members::AllBut(&["agentTokenName"])),
     ("KeptBodyVersion", Members::All),
-    ("KeptOutcome", Members::AsWritten),
     (
         "Card",
         Members::AllBut(&[
@@ -132,7 +130,11 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("Reaction", Members::All),
     ("DeletedItem", Members::AllBut(&["kind"])),
     ("Favorite", Members::AllBut(&["number"])),
-    ("FavoriteKind", Members::AsWritten),
+    (
+        "DavToken",
+        Members::AllBut(&["workspaceId", "workspaceName", "lastUsedAt", "expiresAt"]),
+    ),
+    ("IssuedDavToken", Members::All),
     ("FileRecord", Members::All),
     ("ListedFile", Members::All),
     ("FileLease", Members::All),
@@ -145,10 +147,8 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("FileVersionDiffLineKind", Members::AsWritten),
     ("HeldFileLease", Members::All),
     ("ImportCounts", Members::All),
-    ("ImportFormat", Members::AsWritten),
     ("ImportSummary", Members::AllBut(&["warningsOmitted"])),
     ("ImportWarning", Members::All),
-    ("ImportWarningCode", Members::AsWritten),
     ("InferredColumn", Members::All),
     ("InvalidInput", Members::Only(&["detail", "reason"])),
     ("LinkedIdentity", Members::All),
@@ -196,7 +196,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("Readiness", Members::All),
     ("ReadinessCheck", Members::AsWritten),
     ("SearchHit", Members::AllBut(&["number"])),
-    ("SearchKind", Members::AsWritten),
     ("ServerMetadata", Members::AsWritten),
     ("PublicLink", Members::AllBut(&["token", "updatedAt"])),
     ("Automation", Members::AllBut(&["paused"])),
@@ -540,7 +539,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("BoardViewMove", Members::Only(&[])),
     ("BoardViewPatch", Members::Only(&[])),
     ("BoardViewDuplicate", Members::Only(&[])),
-    ("ViewType", Members::AsWritten),
     ("NewCard", Members::AsWritten),
     ("NewCategory", Members::AsWritten),
     ("NewFileVersion", Members::AsWritten),
@@ -551,6 +549,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("RequestEduVerification", Members::Only(&["email"])),
     ("CompleteEduVerification", Members::Only(&["token"])),
     ("NewApiToken", Members::Only(&["name", "scope"])),
+    ("NewDavToken", Members::Only(&["name"])),
     ("MarkdownAppend", Members::Only(&["markdown"])),
     ("OrgRoleChange", Members::AsWritten),
     ("WorkspaceName", Members::AsWritten),

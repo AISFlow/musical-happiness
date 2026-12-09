@@ -15,6 +15,8 @@ pub enum UploadPurpose {
     File,
     /// An archive to import into a workspace.
     Import,
+    /// A file uploaded into a WebDAV collection via oCIS/TUS v1.0.0.
+    Dav,
 }
 
 impl UploadPurpose {
@@ -24,6 +26,7 @@ impl UploadPurpose {
         match self {
             Self::File => "file",
             Self::Import => "import",
+            Self::Dav => "dav",
         }
     }
 
@@ -33,6 +36,7 @@ impl UploadPurpose {
         match name {
             "file" => Some(Self::File),
             "import" => Some(Self::Import),
+            "dav" => Some(Self::Dav),
             _ => None,
         }
     }
@@ -104,6 +108,8 @@ pub struct Upload {
     pub tail_sha256: Option<Sha256Digest>,
     /// Stored `files.name` (`Fvoci-File-Id`) once a file upload has completed, for `HEAD` recovery.
     pub completed_file_id: String,
+    /// Optional client-supplied modification time (ms since Unix epoch) from TUS `Upload-Metadata` `mtime`.
+    pub client_mtime: Option<i64>,
 }
 
 impl Default for Upload {
@@ -134,6 +140,7 @@ impl Default for Upload {
             tail_lease: None,
             tail_sha256: None,
             completed_file_id: String::new(),
+            client_mtime: None,
         }
     }
 }
@@ -149,6 +156,7 @@ mod tests {
             UploadPurpose::from_name("import"),
             Some(UploadPurpose::Import)
         );
+        assert_eq!(UploadPurpose::from_name("dav"), Some(UploadPurpose::Dav));
         assert_eq!(UploadPurpose::from_name("other"), None);
     }
 }

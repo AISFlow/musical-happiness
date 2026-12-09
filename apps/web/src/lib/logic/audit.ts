@@ -44,6 +44,10 @@ export const AUDIT_ACTIONS = [
   'edu_verified',
   'form_badge_hidden',
   'form_badge_shown',
+  'org_deletion_scheduled',
+  'org_deletion_cancelled',
+  'passkey_required',
+  'passkey_released',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

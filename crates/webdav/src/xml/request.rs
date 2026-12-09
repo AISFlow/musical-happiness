@@ -3,7 +3,7 @@
 //! or name than the method's is passed over where it stands (RFC 4918 §17).
 
 use super::live::LockScope;
-use super::name::PropertyName;
+use super::name::{DAV, PropertyName};
 use super::read::{Reader, Start};
 use super::value::{Node, Property};
 use super::{BodyError, MAX_PROPERTY_BYTES, Unexpected};
@@ -145,15 +145,25 @@ impl Mkcol {
     /// Reads the body of an extended `MKCOL`. Whether a body is one (an XML media type)
     /// is the route's to tell first: any other body is 415.
     ///
+    /// Reads the entire document for well-formedness before deciding 415, so an
+    /// unclosed or malformed root always answers 400.
+    ///
     /// # Errors
     ///
-    /// A [`BodyError`]: [`BodyError::NotMkcol`] (415) for a root other than
-    /// `DAV:mkcol`; [`BodyError::Invalid`] for one without a `set` or with a `remove`.
+    /// A [`BodyError`]: [`BodyError::NotMkcol`] (415) for a well-formed document with
+    /// a foreign (non-`DAV:`) root element; [`BodyError::Invalid`] (400) for another
+    /// `DAV:` root, no `set`, or a `remove`.
     pub fn parse(body: &[u8]) -> Result<Mkcol, BodyError> {
         let mut reader = Reader::new(body)?;
-        match expect_root(&mut reader, "mkcol") {
-            Err(BodyError::Invalid(Unexpected::Root)) => return Err(BodyError::NotMkcol),
-            other => other?,
+        let root = reader.root()?;
+        if !root.name.is_dav("mkcol") {
+            reader.skip()?;
+            reader.finish()?;
+            return if root.name.namespace() == DAV {
+                Err(BodyError::Invalid(Unexpected::Root))
+            } else {
+                Err(BodyError::NotMkcol)
+            };
         }
         let changes = instructions(&mut reader, Instructions::SetOnly)?;
         let plain = changes.iter().all(|change| match change {

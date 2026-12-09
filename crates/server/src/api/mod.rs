@@ -1,7 +1,4 @@
-//! The HTTP API, all of it under `/api/v1`.
-//!
-//! One module per area. Each module exposes a `routes()` function, and [`router`] puts
-//! them together.
+//! The HTTP API under `/api/v1`: one module per area with `routes()`, assembled by [`router`].
 
 mod access;
 mod account_deletion;
@@ -33,6 +30,8 @@ pub mod contract;
 mod course_events;
 mod course_schedules;
 mod courses;
+pub(crate) mod dav;
+mod dav_tokens;
 pub(crate) mod delegated;
 mod diaries;
 mod diary_versions;
@@ -66,6 +65,7 @@ mod operator_mail;
 mod org;
 mod org_admin;
 mod org_ai;
+mod org_deletion;
 mod org_geo;
 mod org_oidc_domains;
 mod org_webhooks;
@@ -73,11 +73,13 @@ mod organizations;
 mod overview;
 mod page_comments;
 mod page_versions;
+mod passkeys;
 mod password_reset;
 mod plans;
 mod public_links;
 mod query;
 mod reactions;
+mod reader;
 mod recovery;
 mod references;
 mod search;
@@ -178,6 +180,7 @@ fn routes() -> Routes {
         .merge(operator_mail::routes())
         .merge(plans::routes())
         .merge(api_tokens::routes())
+        .merge(dav_tokens::routes())
         .merge(calendar_feed::routes())
         .merge(archive::routes())
         .merge(auth::routes())
@@ -195,6 +198,7 @@ fn routes() -> Routes {
         .merge(unit_progress::routes())
         .merge(unit_reviews::routes())
         .merge(fsrs::routes())
+        .merge(reader::routes())
         .merge(unit_versions::routes())
         .merge(board_ops::routes())
         .merge(views::routes())
@@ -224,6 +228,8 @@ fn routes() -> Routes {
         .merge(onboarding::routes())
         .merge(org::routes())
         .merge(org_admin::routes())
+        .merge(org_deletion::routes())
+        .merge(passkeys::routes())
         .merge(org_ai::routes())
         .merge(org_geo::routes())
         .merge(org_oidc_domains::routes())

@@ -10,6 +10,7 @@ mod form_quota;
 mod mime;
 mod outbound;
 mod pace;
+mod passkey;
 mod privacy;
 mod provider;
 mod quota;
@@ -39,6 +40,7 @@ use crate::metrics::Metrics;
 pub(super) use content::{Content, DueReminderMail, Invited, Place};
 pub(super) use drain::{Drain, GuestLink, Written};
 use outbound::{Mailbox, Outbound, Outgoing};
+pub(super) use passkey::PasskeyAddedMail;
 pub(super) use privacy::{AnnualNotice, PrivacyContact, Provision};
 pub(super) use quota::Reservation;
 pub(super) use secret_link::{SecretLink, SecretPage};
@@ -46,11 +48,8 @@ pub(crate) use suppression::AddressDigests;
 
 /// One attempt, including connecting and every command or request, gets ten seconds.
 const ATTEMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// Maximum due-reminder emails queued per user per hour so bulk deadlines do not flood
-/// mailboxes or starve invitations.
+/// Maximum due-reminder emails queued per user per hour.
 const DUE_REMINDER_MAIL_PER_USER_HOUR: u32 = 60;
-
 /// What the key that seals the secrets of the outbox is derived for, from the server's.
 const SEALING_PURPOSE: &str = "mail-outbox/v1";
 

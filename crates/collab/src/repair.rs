@@ -186,6 +186,7 @@ fn deleting(doc: &Doc, writer: Option<u64>) -> Result<Repair, BodyError> {
         blocks: survey.kept_blocks,
         nodes: survey.kept_nodes,
         board_views: survey.kept_board_views,
+        transclusions: survey.kept_transclusions,
         json_bytes: survey.kept_json_bytes,
         is_empty_doc: survey.only_empty_paragraph,
     })?;
@@ -281,6 +282,7 @@ fn deleting_with_cache(
         blocks: survey.kept_blocks,
         nodes: survey.kept_nodes,
         board_views: survey.kept_board_views,
+        transclusions: survey.kept_transclusions,
         json_bytes: survey.kept_json_bytes,
         is_empty_doc: survey.only_empty_paragraph,
     })?;

@@ -2,7 +2,8 @@
 
 use bytes::Bytes;
 use fvoci_model::{
-    BLOB_PART_BYTES, BlobRef, CleanFilename, FileRecord, Sha256Digest, UploadPartEtag, new_id,
+    BLOB_PART_BYTES, BlobRef, CleanFilename, FileRecord, Sha256Digest, UploadPartEtag,
+    UploadPurpose, new_id,
 };
 use fvoci_store::{CommitBlobFile, CompleteTusUpload, TusPatchAdvance};
 use sha2::{Digest as _, Sha256};
@@ -91,10 +92,14 @@ impl TusStreamState<'_> {
                 offset: self.new_offset,
                 expires_at: self.upload.expires_at,
                 completed_file: None,
+                completed_dav_etag: None,
             });
         }
         if self.new_offset < self.upload.size {
             return self.commit_intermediate(lease).await;
+        }
+        if self.upload.purpose == UploadPurpose::Dav {
+            return self.commit_final_dav(lease).await;
         }
         self.commit_final_file(lease).await
     }
@@ -170,6 +175,7 @@ impl TusStreamState<'_> {
             offset: self.new_offset,
             expires_at: self.upload.expires_at,
             completed_file: None,
+            completed_dav_etag: None,
         })
     }
 
@@ -183,8 +189,7 @@ impl TusStreamState<'_> {
         let stored_name = format!("{}{extension}", new_secret());
         let part_i64 = i64::try_from(BLOB_PART_BYTES).unwrap_or(10 * 1024 * 1024);
 
-        // Extract searchable text BEFORE moving `self.buffer` into storage so completion
-        // performs ZERO post-upload S3 `GET` (Class B) re-reads.
+        // Extract searchable text before moving `self.buffer` into storage (zero S3 GET).
         let extraction = self.extract_text_without_reread(&extension, part_i64).await;
 
         let mut final_hasher = self.part_hasher.clone();
@@ -254,6 +259,7 @@ impl TusStreamState<'_> {
                 file_id: stored_name,
                 name: record.name,
             }),
+            completed_dav_etag: None,
         })
     }
 
