@@ -9,14 +9,9 @@
  * `data-suggestion-id`, `data-author-id`, and `data-created-at` DOM attributes.
  */
 import { Extension, Mark, mergeAttributes } from '@tiptap/core';
-import type { Node as ProseMirrorNode, Slice } from '@tiptap/pm/model';
-import {
-  Plugin,
-  PluginKey,
-  TextSelection,
-  type EditorState,
-  type Transaction,
-} from '@tiptap/pm/state';
+import type { Slice } from '@tiptap/pm/model';
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
+import { Mapping } from '@tiptap/pm/transform';
 import type { EditorView } from '@tiptap/pm/view';
 
 import {
@@ -25,7 +20,17 @@ import {
   parseSuggestionMeta,
   type ParsedSuggestionMeta,
 } from './schema-rules.ts';
-import { metaOfSuggestionMark, SUGGEST_META } from './suggestion-actions.ts';
+import { SUGGEST_META } from './suggestion-actions.ts';
+import {
+  adjacentSameAuthorMeta,
+  applyTrackedDeletion,
+  generateId,
+  graphemeRange,
+  isInCodeBlock,
+  localChanges,
+  trackLocalChanges,
+  type Removal,
+} from './suggestion-tracking.ts';
 
 export {
   acceptAllSuggestions,
@@ -53,13 +58,6 @@ export interface SuggestEditsOptions {
 }
 
 const SUGGEST_PLUGIN_KEY = new PluginKey('fvociSuggestEdits');
-
-function generateId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return '01930000-0000-7000-8000-000000000001';
-}
 
 function readMetaFromElement(element: HTMLElement): string | null {
   const suggestionId = element.getAttribute('data-suggestion-id');
@@ -142,69 +140,6 @@ export const SuggestionDelete = Mark.create({
   },
 });
 
-function adjacentSameAuthorMeta(
-  doc: ProseMirrorNode,
-  pos: number,
-  markName: 'suggestionInsert' | 'suggestionDelete',
-  authorId: string,
-  side: 'before' | 'after',
-): { suggestionId: string; createdAt: string } | undefined {
-  const $pos = doc.resolve(pos);
-  const probe = side === 'before' ? $pos.nodeBefore : $pos.nodeAfter;
-  if (!probe?.isText) return undefined;
-  for (const mark of probe.marks) {
-    if (mark.type.name !== markName) continue;
-    const parsed = metaOfSuggestionMark(mark);
-    if (parsed?.authorId === authorId) {
-      return { suggestionId: parsed.suggestionId, createdAt: parsed.createdAt };
-    }
-  }
-  return undefined;
-}
-
-function isInCodeBlock(doc: ProseMirrorNode, from: number, to: number): boolean {
-  return Boolean(doc.resolve(from).parent.type.spec.code || doc.resolve(to).parent.type.spec.code);
-}
-
-function applyTrackedDeletion(
-  tr: Transaction,
-  from: number,
-  to: number,
-  authorId: string,
-  suggestionId: string,
-  createdAt: string,
-): number {
-  const delMark = tr.doc.type.schema.marks.suggestionDelete?.create({
-    meta: formatSuggestionMeta({ suggestionId, authorId, createdAt }),
-  });
-  if (!delMark) return from;
-  const segments: { from: number; to: number; ownInsert: boolean; alreadyDeleted: boolean }[] = [];
-  tr.doc.nodesBetween(from, to, (node, pos) => {
-    if (!node.isText) return;
-    const segFrom = Math.max(from, pos);
-    const segTo = Math.min(to, pos + node.nodeSize);
-    if (segFrom >= segTo) return;
-    const ownInsert = node.marks.some((m) => {
-      if (m.type.name !== 'suggestionInsert') return false;
-      return metaOfSuggestionMark(m)?.authorId === authorId;
-    });
-    const alreadyDeleted = node.marks.some((m) => m.type.name === 'suggestionDelete');
-    segments.push({ from: segFrom, to: segTo, ownInsert, alreadyDeleted });
-  });
-  let shift = 0;
-  for (let i = segments.length - 1; i >= 0; i -= 1) {
-    const seg = segments[i];
-    if (!seg) continue;
-    if (seg.ownInsert) {
-      tr.delete(seg.from, seg.to);
-      shift += seg.to - seg.from;
-    } else if (!seg.alreadyDeleted) {
-      tr.addMark(seg.from, seg.to, delMark);
-    }
-  }
-  return to - shift;
-}
-
 function insertTrackedText(
   view: EditorView,
   from: number,
@@ -267,16 +202,11 @@ function handleSuggestDeleteKey(
   let from = selection.from;
   let to = selection.to;
   if (selection.empty) {
-    const $pos = selection.$from;
-    if (direction === 'backward') {
-      if ($pos.parentOffset === 0) return true;
-      from = selection.from - 1;
-      to = selection.from;
-    } else {
-      if ($pos.parentOffset >= $pos.parent.content.size) return true;
-      from = selection.from;
-      to = selection.from + 1;
-    }
+    // A whole grapheme: half of an emoji's pair of UTF-16 units would corrupt the text.
+    // At the start or the end of a line nothing is joined: that would not be a suggestion.
+    const grapheme = graphemeRange(doc, selection.from, direction);
+    if (!grapheme) return true;
+    ({ from, to } = grapheme);
   }
 
   const side = direction === 'backward' ? 'after' : 'before';
@@ -302,78 +232,6 @@ function slicePlainText(slice: Slice): string {
   return parts.join('');
 }
 
-function appendTrackedImeMarks(
-  transactions: readonly Transaction[],
-  newState: EditorState,
-  opts: SuggestEditsOptions,
-): Transaction | null {
-  if (opts.getMode() !== 'suggest') return null;
-  const authorId = opts.getAuthorId();
-  if (!authorId || !isUserId(authorId)) return null;
-  const insType = newState.schema.marks.suggestionInsert;
-  if (!insType) return null;
-
-  // Catch IME composition commits (Hangul/CJK) that bypass handleTextInput.
-  const localInsertion = transactions.some(
-    (tr) =>
-      tr.docChanged &&
-      !tr.getMeta(SUGGEST_META) &&
-      !tr.getMeta('y-sync$') &&
-      !tr.getMeta('y-undo$') &&
-      !tr.getMeta('history$') &&
-      tr.getMeta('addToHistory') !== false,
-  );
-  if (!localInsertion) return null;
-
-  const tr = newState.tr;
-  const createdAt = (opts.nowIso ?? (() => new Date().toISOString()))();
-  const makeId = opts.newId ?? generateId;
-
-  for (const src of transactions) {
-    if (
-      !src.docChanged ||
-      src.getMeta(SUGGEST_META) ||
-      src.getMeta('y-sync$') ||
-      src.getMeta('y-undo$')
-    ) {
-      continue;
-    }
-    for (const stepMap of src.mapping.maps) {
-      stepMap.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
-        if (newEnd <= newStart || isInCodeBlock(tr.doc, newStart, newEnd)) return;
-        const adjacent = adjacentSameAuthorMeta(
-          tr.doc,
-          newStart,
-          'suggestionInsert',
-          authorId,
-          'before',
-        );
-        const mark = insType.create({
-          meta: formatSuggestionMeta({
-            suggestionId: adjacent?.suggestionId ?? makeId(),
-            authorId,
-            createdAt: adjacent?.createdAt ?? createdAt,
-          }),
-        });
-        tr.doc.nodesBetween(newStart, newEnd, (node, pos) => {
-          if (!node.isText) return;
-          const segFrom = Math.max(newStart, pos);
-          const segTo = Math.min(newEnd, pos + node.nodeSize);
-          if (segFrom >= segTo) return;
-          const hasSug = node.marks.some(
-            (m) => m.type.name === 'suggestionInsert' || m.type.name === 'suggestionDelete',
-          );
-          if (!hasSug) tr.addMark(segFrom, segTo, mark);
-        });
-      });
-    }
-  }
-
-  if (tr.steps.length === 0) return null;
-  tr.setMeta(SUGGEST_META, true);
-  return tr;
-}
-
 /** ProseMirror plugin extension that tracks insertions & deletions while `getMode() === 'suggest'`. */
 export const SuggestEdits = Extension.create<SuggestEditsOptions>({
   name: 'suggestEdits',
@@ -387,13 +245,37 @@ export const SuggestEdits = Extension.create<SuggestEditsOptions>({
 
   addProseMirrorPlugins() {
     const opts = this.options;
+    let editorView: EditorView | undefined;
+    // What a composition (Hangul, an IME) took out, put back once it ends: putting text
+    // back next to what is being composed would break the composition.
+    let deferred: Removal[] = [];
     return [
       new Plugin({
         key: SUGGEST_PLUGIN_KEY,
+        view: (view) => {
+          editorView = view;
+          return {
+            destroy: () => {
+              editorView = undefined;
+            },
+          };
+        },
         props: {
           handleTextInput: (view, from, to, text) => {
             if (opts.getMode() !== 'suggest' || view.composing) return false;
             return insertTrackedText(view, from, to, text, opts);
+          },
+          handleDOMEvents: {
+            compositionend: (view) => {
+              // Once the composition's last change is in: a transaction of no change
+              // that the tracking above takes the deferred removals back with.
+              setTimeout(() => {
+                if (deferred.length > 0 && !view.isDestroyed && !view.composing) {
+                  view.dispatch(view.state.tr);
+                }
+              }, 0);
+              return false;
+            },
           },
           handleKeyDown: (view, event) => {
             if (opts.getMode() !== 'suggest' || view.composing) return false;
@@ -414,8 +296,23 @@ export const SuggestEdits = Extension.create<SuggestEditsOptions>({
             return insertTrackedText(view, from, to, text, opts);
           },
         },
-        appendTransaction: (transactions, _oldState, newState) =>
-          appendTrackedImeMarks(transactions, newState, opts),
+        appendTransaction: (transactions, oldState, newState) => {
+          const authorId = opts.getAuthorId();
+          if (opts.getMode() !== 'suggest' || !authorId || !isUserId(authorId)) {
+            deferred = [];
+            return null;
+          }
+          const later = new Mapping(transactions.flatMap((tr) => tr.mapping.maps));
+          deferred = deferred.map((removal) => ({ ...removal, at: later.map(removal.at, -1) }));
+          const { removals, insertions } = localChanges(transactions, oldState, authorId);
+          if (editorView?.composing) {
+            deferred.push(...removals);
+            return trackLocalChanges(newState, [], insertions, opts);
+          }
+          const due = [...deferred, ...removals];
+          deferred = [];
+          return trackLocalChanges(newState, due, insertions, opts);
+        },
       }),
     ];
   },
