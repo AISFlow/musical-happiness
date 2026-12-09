@@ -137,6 +137,8 @@ export async function saveConnection(env, { serverUrl, token, workspaceId = "", 
     restore();
     throw err;
   }
+  // Which collections were shared means nothing on another server.
+  if (getSavedServerUrl(env) !== parsed.serverUrl) env.Zotero.Prefs.set(PREF_SHARED_COLLECTIONS, "[]", true);
   env.Zotero.Prefs.set(PREF_SERVER_URL, parsed.serverUrl, true);
   env.Zotero.Prefs.set(PREF_WORKSPACE_ID, target, true);
   env.Zotero.Prefs.set(PREF_SYNC_EPOCH, newSyncEpoch(), true);

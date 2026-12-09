@@ -1,6 +1,6 @@
 let chromeHandle = null;
 let state = null;
-const env = () => ({ Zotero, Services, Cc, Ci, fetch });
+const env = () => ({ Zotero, Services, Cc, Ci, fetch, setTimeout });
 const attachFtl = (w) => w?.MozXULElement?.insertFTLIfNeeded?.("fvoci.ftl");
 const detachFtl = (w) => w?.document?.querySelector('link[href="fvoci.ftl"]')?.remove();
 

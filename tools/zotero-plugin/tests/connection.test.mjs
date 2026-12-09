@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import * as credentialsMod from "../modules/credentials.mjs";
+import * as syncMod from "../modules/sync.mjs";
 import { SERVER, createUpstreamEnv } from "./upstream-fakes.mjs";
 
 const connect = (env, over = {}) =>
@@ -62,4 +63,31 @@ describe("Connect and Disconnect against Zotero 10 and Gecko 140 ESR", () => {
       assert.equal(z.prefs.get(credentialsMod.PREF_SERVER_URL), "");
     });
   }
+
+  it("Connect to another server forgets which collections were shared on the old one", async () => {
+    const z = createUpstreamEnv();
+    await connect(z.env);
+    const shared = JSON.stringify(["users/42:COLL1234"]);
+    z.prefs.set(credentialsMod.PREF_SHARED_COLLECTIONS, shared);
+    await connect(z.env, { token: "fvoci_dav_rotated" });
+    assert.equal(z.prefs.get(credentialsMod.PREF_SHARED_COLLECTIONS), shared, "a new token for the same server keeps them");
+    await connect(z.env, { serverUrl: "https://next.example.com", token: "fvoci_dav_next" });
+    assert.equal(z.prefs.get(credentialsMod.PREF_SHARED_COLLECTIONS), "[]");
+  });
+
+  // Modules load into Gecko's shared system global, which defines no timers
+  // (`mozJSModuleLoader.cpp@esr140:141-143,409`); the plugin scope has them (`plugins.js:172-176`).
+  it("retries wait on the plugin scope's setTimeout, not a module global", async () => {
+    let calls = 0;
+    const fetchImpl = async () => {
+      calls += 1;
+      return calls === 1
+        ? new Response(JSON.stringify({ detail: "busy" }), { status: 503 })
+        : new Response(JSON.stringify({ cursorVersion: 3 }), { status: 200 });
+    };
+    const z = createUpstreamEnv({ fetchImpl });
+    const client = syncMod.createClient(z.env, { serverUrl: SERVER, token: "fvoci_dav_timer" });
+    assert.equal((await client.getCursor("users/42")).cursorVersion, 3);
+    assert.deepEqual(z.timers, [300]);
+  });
 });

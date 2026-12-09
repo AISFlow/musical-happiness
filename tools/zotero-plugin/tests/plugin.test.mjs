@@ -458,6 +458,8 @@ describe("fvoci Zotero plugin", () => {
       Cc: mock.env.Cc,
       Ci: mock.env.Ci,
       fetch: mock.env.fetch,
+      // Zotero's plugin scope carries the timers (`plugins.js:172-176`).
+      setTimeout,
       ChromeUtils: {
         importESModule: (uri) => {
           if (uri.endsWith("credentials.mjs")) return credentialsMod;

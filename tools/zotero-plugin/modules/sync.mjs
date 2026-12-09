@@ -28,8 +28,11 @@ export function resolveLibraryId(env, libraryID) {
   return `users/${Number.isInteger(uid) && uid > 0 ? uid : 1}`;
 }
 
+// Retries wait on the plugin scope's timer: the shared module global has none
+// (`mozJSModuleLoader.cpp@esr140:141-143`), while Zotero gives the plugin scope `setTimeout`.
 export function createClient(env, { serverUrl, token }) {
-  return createApiClient({ serverUrl, token, fetchImpl: env.fetch });
+  const sleepImpl = env.setTimeout ? (ms) => new Promise((resolve) => env.setTimeout(resolve, ms)) : undefined;
+  return createApiClient({ serverUrl, token, fetchImpl: env.fetch, sleepImpl });
 }
 
 // A record too large for any request is left out of this sync and logged; the next sync
