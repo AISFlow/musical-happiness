@@ -1,6 +1,6 @@
 //! Canonical mark validation and compact JSON byte sizing for [`super::prefill_block_cache`].
 
-use fvoci_model::{is_allowed_href, is_id, is_suggestion_meta};
+use fvoci_model::{inline_comment::is_suggestion_meta, is_allowed_href, is_id};
 use serde_json::Value;
 
 use crate::schema;

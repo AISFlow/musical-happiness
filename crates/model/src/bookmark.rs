@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::hidden::is_invisible_or_control;
 
+/// Whether a bookmark card's `url` is an absolute web address the allowlist takes.
+pub use crate::allowlist::is_bookmark_url;
+
 /// Maximum input/output URL length, in bytes (a URL as the server writes it is ASCII).
 pub const BOOKMARK_URL_MAX_CHARS: usize = 2048;
 

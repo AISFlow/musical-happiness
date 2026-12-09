@@ -184,10 +184,8 @@ mod today;
 mod trash;
 mod tree;
 mod trip_exports;
-pub use trip_exports::TripExport;
 mod trip_xlsx;
 mod trips;
-pub use trips::TripStart;
 mod unit_progress;
 mod unit_reviews;
 mod upload_limits;
@@ -277,13 +275,11 @@ pub use uploads::{
     UPLOAD_LIFETIME_MILLIS,
 };
 pub(crate) use uploads::{PART_IDLE_TIMEOUT, TusPatchAt};
-pub use users::sanitize;
-pub use workspace_graph::{GraphAsked, GraphFocus};
-pub use workspaces::Entered;
 pub use {blocks::ChangeNotification, cards::CardPreviews, catalogs::StoredCover};
-pub use {board_forms::OpenBoardForm, booking_pages::PageOfHost};
+pub use {board_forms::OpenBoardForm, booking_pages::PageOfHost, trip_exports::TripExport};
 pub use {dav::VerifiedDavToken, export::ExportedArchive, geo::geo_key_context};
-pub use {housekeeping::TrashPurged, limits::OrgLimits};
+pub use {housekeeping::TrashPurged, limits::OrgLimits, trips::TripStart, users::sanitize};
+pub use {workspace_graph::GraphAsked, workspace_graph::GraphFocus, workspaces::Entered};
 
 use std::sync::Arc;
 

@@ -43,7 +43,7 @@
   import BodyView from '$lib/editor/BodyView.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { searchedNames } from '$lib/logic/person-names.ts';
-  import type { BodyReferences, InlineCommentSelection } from '$lib/editor/body-editor.ts';
+  import type { BodyReferences } from '$lib/editor/body-editor.ts';
   import type { BoardViewHost } from '$lib/editor/board-view-read.ts';
   import type { TransclusionHost } from '$lib/editor/transclusion-read.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
@@ -392,21 +392,7 @@
               canWrite={container.canEdit && room?.mode === 'write'}
               reviewMode={reviewEnabled ? review.mode : 'edit'}
               authorId={workspace.me?.id}
-              onRequestInlineComment={reviewEnabled && canComment
-                ? (picked: InlineCommentSelection) => {
-                    review.requestComment(picked);
-                  }
-                : undefined}
-              onClickInlineThread={reviewEnabled
-                ? (id: string) => {
-                    review.openThread(id);
-                  }
-                : undefined}
-              onClickSuggestion={reviewEnabled
-                ? (id: string, anchor: HTMLElement) => {
-                    review.openSuggestion(id, anchor);
-                  }
-                : undefined}
+              {...review.editorHooks(reviewEnabled, canComment)}
               onEditorDocChange={() => {
                 review.bumpEditor();
               }}

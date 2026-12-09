@@ -2,7 +2,7 @@
 //! `<details>`/`<summary>`, callouts as GitHub alerts (`> [!NOTE]`), multi-column rows as
 //! `:::columns` / `:::column` / `:::`, and bookmark cards as `[title](<url>)`.
 
-use fvoci_model::{ComplexBlock, ComplexBlockReason, is_suggested_insertion};
+use fvoci_model::{ComplexBlock, ComplexBlockReason, inline_comment::is_suggested_insertion};
 use serde_json::Value;
 
 use super::{FILE_SCHEME, USER_SCHEME, VIEW_SCHEME};

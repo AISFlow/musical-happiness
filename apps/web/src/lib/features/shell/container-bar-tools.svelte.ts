@@ -133,9 +133,7 @@ interface DocBarSpec {
   deleteId: string;
   deleteLabel: string;
   shareTestId: ContainerBarShareTool['testId'];
-  trashTestId: ContainerBarTrashTool['testId'];
-  trashNarrowId: ContainerBarTrashTool['narrowId'];
-  trashLabel: string;
+  trash: Omit<ContainerBarTrashTool, 'onOpen'>;
   menuTestId: ContainerBarMenuTool['testId'];
   menuLabel: string;
 }
@@ -183,15 +181,7 @@ function docBarTools(options: DocBarOptions, spec: DocBarSpec): ContainerBarTool
       label: canManage ? m.shell_share() : m.share_members_title(),
       onOpen: onShare,
     },
-    trash:
-      canEdit && !joinable
-        ? {
-            testId: spec.trashTestId,
-            narrowId: spec.trashNarrowId,
-            label: spec.trashLabel,
-            onOpen: onTrash,
-          }
-        : undefined,
+    trash: canEdit && !joinable ? { ...spec.trash, onOpen: onTrash } : undefined,
     menu: { testId: spec.menuTestId, title, label: spec.menuLabel, actions },
   };
 }
@@ -205,9 +195,7 @@ export function wikiBarTools(options: DocBarOptions): ContainerBarTools {
     deleteId: 'delete-wiki',
     deleteLabel: m.shell_delete_wiki(),
     shareTestId: 'share-wiki',
-    trashTestId: 'open-page-trash',
-    trashNarrowId: 'page-trash',
-    trashLabel: m.wiki_trash(),
+    trash: { testId: 'open-page-trash', narrowId: 'page-trash', label: m.wiki_trash() },
     menuTestId: 'wiki-menu',
     menuLabel: m.wiki_menu({ title: options.title }),
   });
@@ -333,9 +321,7 @@ export function journalBarTools(options: DocBarOptions): ContainerBarTools {
     deleteId: 'delete-journal',
     deleteLabel: m.shell_delete_journal(),
     shareTestId: 'share-journal',
-    trashTestId: 'open-journal-trash',
-    trashNarrowId: 'journal-trash',
-    trashLabel: m.journal_trash(),
+    trash: { testId: 'open-journal-trash', narrowId: 'journal-trash', label: m.journal_trash() },
     menuTestId: 'journal-menu',
     menuLabel: m.journal_menu({ title: options.title }),
   });

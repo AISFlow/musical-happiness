@@ -4,7 +4,8 @@
 
 use std::collections::HashSet;
 
-use fvoci_model::{BODY_MAX_DEPTH, TableGrid, is_bookmark_url, is_id};
+use fvoci_model::bookmark::is_bookmark_url;
+use fvoci_model::{BODY_MAX_DEPTH, TableGrid, is_id};
 use serde_json::{Map, Value};
 use yrs::{ID, Number};
 

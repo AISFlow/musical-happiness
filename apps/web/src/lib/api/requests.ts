@@ -48,7 +48,7 @@ import { ServerApiTokens } from './api-tokens.ts';
 import { ServerBodyVersions } from './body-versions.ts';
 import { ServerCalendarFeed } from './calendar-feed.ts';
 import { ServerCardActivity } from './card-activity.ts';
-import { categoryOf, containerOf, userOf, type Schemas } from './convert.ts';
+import { categoryOf, containerOf, deletedItemsOf, userOf, type Schemas } from './convert.ts';
 import { ServerCourses } from './courses.ts';
 import { ServerDiaries } from './diaries.ts';
 import { downloadWithProgress } from './download.ts';
@@ -84,11 +84,6 @@ export type WorkspacePath = ApiPath extends infer P
  */
 export function underWorkspace<P extends WorkspacePath>(path: P): `/api/v1/w/{workspaceId}${P}` {
   return `/api/v1/w/{workspaceId}${path}`;
-}
-
-/** The trash as the contract lists it: a board's `kind` where it says one. */
-function deletedItemsOf(items: readonly Schemas['DeletedItem'][]): DeletedItem[] {
-  return items.map(({ kind, ...item }) => (kind ? { ...item, kind } : item));
 }
 
 export class ServerRequests extends AccountRequests implements TrashReads {
