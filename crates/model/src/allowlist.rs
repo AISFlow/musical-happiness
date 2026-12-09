@@ -309,13 +309,17 @@ pub fn is_file_id(name: &str) -> bool {
 /// Whether a suggestion mark's `meta` attribution (`<suggestionId>|<authorId>|<createdAt>`) is valid.
 #[must_use]
 pub fn is_suggestion_meta(text: &str) -> bool {
-    let mut parts = text.split('|');
-    let (Some(sid), Some(author), Some(at), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    is_id(sid) && is_id(author) && (1..=40).contains(&utf16_len(at))
+    let parts: Vec<&str> = text.split('|').collect();
+    matches!(parts[..], [sid, author, at]
+        if is_id(sid) && is_id(author) && (1..=40).contains(&utf16_len(at)))
+}
+
+/// Whether a text node is a suggested insertion: not the text until it is accepted, so what
+/// reads a body as text leaves it out (a suggested deletion is the text until then).
+#[must_use]
+pub fn is_suggested_insertion(node: &Value) -> bool {
+    let marks = node["marks"].as_array().map_or(&[][..], Vec::as_slice);
+    marks.iter().any(|mark| mark["type"] == "suggestionInsert")
 }
 
 impl Rule {
@@ -654,6 +658,7 @@ pub(crate) fn plain_text(document: &Value) -> String {
 fn collect_lines(node: &Value, lines: &mut Vec<String>) -> String {
     let latex = || node["attrs"]["latex"].as_str().unwrap_or("").to_owned();
     match node["type"].as_str().unwrap_or("") {
+        "text" if is_suggested_insertion(node) => String::new(),
         "text" => node["text"].as_str().unwrap_or("").to_owned(),
         "hardBreak" => "\n".to_owned(),
         "inlineMath" => latex(),
