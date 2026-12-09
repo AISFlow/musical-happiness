@@ -32,6 +32,8 @@ pub enum ImportFormat {
     Trello,
     /// Notion Markdown and CSV ZIP export.
     Notion,
+    /// An Obsidian vault as a ZIP: its notes become a wiki.
+    Obsidian,
     /// Confluence space export ZIP (HTML, storage-format XML or Markdown) into a wiki.
     Confluence,
     /// Jira issues (CSV or JSON) into a board.
@@ -46,10 +48,11 @@ pub enum ImportFormat {
 
 impl ImportFormat {
     /// Every format, in the order the import dialog offers them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Fvoci,
         Self::Trello,
         Self::Notion,
+        Self::Obsidian,
         Self::Confluence,
         Self::Jira,
         Self::Linear,
@@ -64,6 +67,7 @@ impl ImportFormat {
             Self::Fvoci => "fvoci",
             Self::Trello => "trello",
             Self::Notion => "notion",
+            Self::Obsidian => "obsidian",
             Self::Confluence => "confluence",
             Self::Jira => "jira",
             Self::Linear => "linear",
@@ -78,7 +82,7 @@ impl ImportFormat {
         match self {
             Self::Fvoci => &["fvoci", "zip"],
             Self::Trello | Self::Github => &["json"],
-            Self::Notion | Self::Confluence => &["zip"],
+            Self::Notion | Self::Obsidian | Self::Confluence => &["zip"],
             Self::Jira | Self::Linear | Self::Asana => &["csv", "json"],
         }
     }

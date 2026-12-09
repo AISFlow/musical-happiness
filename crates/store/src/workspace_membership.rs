@@ -236,7 +236,7 @@ async fn change_role(
             .await?;
         crate::unit_reviews::forget_user_in_workspace_unjoined(scope, workspace_id, user_id)
             .await?;
-        // And their stars on what a guest is not invited to, as those rows go.
+        crate::board_forms::forget_booking_host_in_workspace(scope, workspace_id, user_id).await?;
         crate::favorites::forget_user_in_workspace_unjoined(scope, workspace_id, user_id).await?;
     }
     Ok(Some(MembershipChange::Done { taken_over }))
@@ -291,22 +291,20 @@ async fn remove(
     crate::container_team_membership::remove_workspace_teams(scope, workspace_id, user_id).await?;
     crate::api_tokens::forget_workspace_of_user(scope, workspace_id, user_id).await?;
     crate::favorites::forget_user_in_workspace(scope, workspace_id, user_id).await?;
+    crate::board_forms::forget_booking_host_in_workspace(scope, workspace_id, user_id).await?;
     let mut sql = scope.sql("DELETE FROM workspace_members WHERE workspace_id = ");
     sql.bind(Id(workspace_id))
         .push_bind(" AND user_id = ", Id(user_id));
     scope.execute(sql).await?;
-    // A workspace guest is never in `organization_members`: once removed from their last
-    // workspace in this organization, they can no longer leave the organization, so wipe
-    // what they leave in it to prevent orphans: their time entries (including any active
-    // timer) and their reactions, those its trash keeps too, as a leaving takes them
-    // (`reactions::forget_user_in_organization`). Hold the user's row first to serialize
-    // with concurrent `start_time_entry` / `create_time_entry` and `add_reaction`.
+    // A workspace guest has no `organization_members` row: once out of their last
+    // workspace in this organization, wipe their org-scoped rows under `users` lock.
     crate::users::hold_user_for_cleanup(scope, user_id).await?;
     if !in_organization(scope, user_id).await? {
         let mut sql = scope.sql("DELETE FROM time_entries WHERE user_id = ");
         sql.bind(Id(user_id))
             .push_bind(" AND org_id = ", scope.org()?);
         scope.execute(sql).await?;
+        crate::board_forms::forget_booking_host_in_organization(scope, user_id).await?;
         crate::reactions::forget_user_in_organization(scope, user_id).await?;
     }
     Ok(Some(MembershipChange::Done { taken_over }))

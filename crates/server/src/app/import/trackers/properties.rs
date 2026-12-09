@@ -248,10 +248,8 @@ fn choice<'a>(
         options.push(PropertyOption::new(option_id, label, color));
     }
     let definition = CardPropertyDefinition {
-        id,
-        name: name.to_owned(),
-        property_type: PropertyType::Select,
         options,
+        ..CardPropertyDefinition::new(id, name, PropertyType::Select)
     };
     (choice, definition)
 }

@@ -1,19 +1,28 @@
 /**
  * Types for importing archives and external exports (`fvoci`, `trello`, `notion`,
- * `confluence`, and the issue trackers `jira`, `linear`, `github`, `asana`) through the
- * backend boundary.
+ * `obsidian`, `confluence`, and the issue trackers `jira`, `linear`, `github`, `asana`)
+ * through the backend boundary; `obsidian` is a vault as a ZIP.
  */
 import type { UploadOptions } from './backend.ts';
 
 /** Source format accepted by `importArchive`. */
 export type ImportFormat =
-  'fvoci' | 'trello' | 'notion' | 'confluence' | 'jira' | 'linear' | 'github' | 'asana';
+  | 'fvoci'
+  | 'trello'
+  | 'notion'
+  | 'obsidian'
+  | 'confluence'
+  | 'jira'
+  | 'linear'
+  | 'github'
+  | 'asana';
 
 /** Supported import formats in display order. */
 export const IMPORT_FORMATS: readonly ImportFormat[] = [
   'fvoci',
   'trello',
   'notion',
+  'obsidian',
   'confluence',
   'jira',
   'linear',

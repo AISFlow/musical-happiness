@@ -282,6 +282,7 @@ pub(crate) fn convert_export(
             ImportFormat::Fvoci
             | ImportFormat::Trello
             | ImportFormat::Notion
+            | ImportFormat::Obsidian
             | ImportFormat::Confluence,
             _,
         ) => {

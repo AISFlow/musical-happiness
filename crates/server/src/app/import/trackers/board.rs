@@ -138,6 +138,7 @@ pub(crate) const fn tracker_name(format: ImportFormat) -> &'static str {
         ImportFormat::Fvoci => "fvoci",
         ImportFormat::Trello => "Trello",
         ImportFormat::Notion => "Notion",
+        ImportFormat::Obsidian => "Obsidian",
         ImportFormat::Confluence => "Confluence",
     }
 }

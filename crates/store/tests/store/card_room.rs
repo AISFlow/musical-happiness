@@ -30,13 +30,15 @@ async fn a_board(test: &TestStore, user_id: &str) -> String {
         title: "room".to_owned(),
         card_properties: vec![
             CardPropertyDefinition {
-                id: STATUS.to_owned(),
-                name: "Status".to_owned(),
-                property_type: PropertyType::Select,
                 options: vec![
                     PropertyOption::new(TODO.to_owned(), "Todo", PropertyColor::Gray),
                     PropertyOption::new(DONE.to_owned(), "Done", PropertyColor::Green),
                 ],
+                ..CardPropertyDefinition::new(
+                    STATUS.to_owned(),
+                    "Status".to_owned(),
+                    PropertyType::Select,
+                )
             },
             CardPropertyDefinition::new(DUE, "Due", PropertyType::Date),
         ],

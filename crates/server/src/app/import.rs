@@ -84,7 +84,7 @@ impl App {
         result
     }
 
-    /// Imports an archive or external export file (`fvoci`, `trello`, or `notion`) at
+    /// Imports an archive or external export (`fvoci`, `trello`, `notion`, `obsidian`) at
     /// `path` into `workspace_id` on behalf of `modified_by`, returning a structured
     /// summary of created items, skipped items, and non-fatal warnings.
     ///
@@ -142,11 +142,11 @@ impl App {
                 self.commit_staged_archive(staged, None, &options, &limits)
                     .await
             }
-            ImportFormat::Notion => {
+            ImportFormat::Notion | ImportFormat::Obsidian => {
                 let temp_root = self.config().tmp_dir();
                 let bundle = bundle::SafeBundle::open(path, &temp_root, limits).await?;
                 let staged =
-                    notion::convert_notion_bundle(&bundle, &limits, options.page_limits).await?;
+                    obsidian::convert_bundle(format, &bundle, &limits, options.page_limits).await?;
                 self.commit_staged_archive(staged, Some(&bundle), &options, &limits)
                     .await
             }
@@ -437,6 +437,7 @@ pub(crate) mod native_stream;
 mod native_stream_write;
 pub(crate) mod notion;
 pub(crate) mod notion_csv;
+mod obsidian;
 pub(crate) mod places;
 mod pointing;
 pub(crate) mod spreadsheet;

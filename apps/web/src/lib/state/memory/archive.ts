@@ -259,7 +259,10 @@ interface TrelloListLike {
   closed?: unknown;
 }
 
-/** Reads an import file in `format` (`fvoci`, `trello`, or `notion`) for the memory backend. */
+/**
+ * Reads an import file in `format` for the memory backend: an archive, a Trello board,
+ * a wiki of a ZIP (`notion`, `obsidian`, `confluence`), or an empty board of a tracker's.
+ */
 export async function readImportFile(
   file: File,
   format: ImportFormat,
@@ -278,7 +281,7 @@ export async function readImportFile(
   if (format === 'trello') {
     return { ...(await readTrelloImport(file, workspaceId)), schedules: new Map() };
   }
-  if (format !== 'notion' && format !== 'confluence') {
+  if (format !== 'notion' && format !== 'obsidian' && format !== 'confluence') {
     // An issue tracker's export: the memory backend reads none, and makes its board empty.
     const title = file.name.replace(/\.(csv|json)$/i, '') || 'Issues';
     const board: Container = { ...createBoard(), workspaceId, title };
@@ -286,7 +289,9 @@ export async function readImportFile(
   }
   const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
   if (head[0] !== 0x50 || head[1] !== 0x4b) fail(400, 'invalid zip archive');
-  const title = file.name.replace(/\.zip$/i, '') || 'Notion Import';
+  const title =
+    file.name.replace(/\.zip$/i, '') ||
+    (format === 'obsidian' ? 'Obsidian Import' : 'Notion Import');
   const wiki: Container = { ...createBoard(), workspaceId, title, kind: 'wiki' };
   return { containers: [wiki], blocks: [], schedules: new Map(), skipped: [] };
 }

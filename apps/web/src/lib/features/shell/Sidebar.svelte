@@ -33,7 +33,12 @@
   import { whileHere } from '$lib/state/here.ts';
   import { organizationNames } from '$lib/state/organization-names.svelte.ts';
   import { isGuest, peopleOf } from '$lib/state/people.ts';
-  import { containerTrash, type Trash } from '$lib/state/trash.svelte.ts';
+  import {
+    containerTrash,
+    davTrash as createDavTrash,
+    type DavTrash,
+    type Trash,
+  } from '$lib/state/trash.svelte.ts';
   import { workspaceFavorites } from '$lib/state/workspace-favorites.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -181,9 +186,12 @@
   const people = peopleOpener() ?? new PeopleOpener();
   let trashOpen = $state(false);
   let trash = $state.raw<Trash | undefined>(undefined);
+  let filesTrash = $state.raw<DavTrash | undefined>(undefined);
+  let feedbackOpen = $state(false);
 
   function openTrash(): void {
     trash = containerTrash(workspace);
+    filesTrash = workspace.backend.deletedDavNodes ? createDavTrash(workspace) : undefined;
     trashOpen = true;
     void trash.read();
   }
@@ -315,6 +323,9 @@
     {orgHref}
     onOpenDiary={() => void openFirstDiary()}
     onOpenTrash={openTrash}
+    onOpenFeedback={() => {
+      feedbackOpen = true;
+    }}
     onOpenPeople={() => {
       people.open = true;
     }}
@@ -415,7 +426,9 @@
   {access}
   bind:peopleOpen={people.open}
   {trash}
+  davTrash={filesTrash}
   bind:trashOpen
+  bind:feedbackOpen
   {naming}
   bind:namingOpen
   onSubmitName={submitName}

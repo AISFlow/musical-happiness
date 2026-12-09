@@ -136,6 +136,8 @@ describe('TopBar container tools registry and narrow folding', () => {
       'edit-wiki',
       'export',
       'export-markdown',
+      // A vault brought in as a wiki of its own; the backend in memory saves none.
+      'import-vault',
       'print',
       'delete-wiki',
     ]);

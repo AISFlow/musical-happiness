@@ -75,6 +75,9 @@ async function loadEntryComponent(): Promise<Component<{ router: Router }>> {
   if (router.route.kind === 'form') {
     return (await import('./FormEntry.svelte')).default;
   }
+  if (router.route.kind === 'book') {
+    return (await import('./BookEntry.svelte')).default;
+  }
   if (isSharedRoute(router.route)) {
     return (await import('./SharedApp.svelte')).default;
   }
