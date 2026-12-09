@@ -216,14 +216,6 @@ impl App {
         } else {
             "body"
         };
-        if let Some(candidate) = patch.append_body.as_ref().or(patch.body.new_body())
-            && (candidate.has_synced_blocks() || candidate.action_button_count() > 0)
-        {
-            return Err(AppError::bad_request(
-                "diary entries cannot embed synced blocks or action buttons",
-            )
-            .with_field(body_field));
-        }
         let patched = if patch.has_body_write() {
             let (diary_id, entry_id, patch, modified_by) = (
                 diary_id.to_owned(),

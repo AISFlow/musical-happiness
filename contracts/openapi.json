@@ -1034,24 +1034,6 @@
         ],
         "type": "string"
       },
-      "AttachSyncedBlockUsageRequest": {
-        "description": "Request payload to attach a synced block usage to a host block.",
-        "properties": {
-          "blockId": {
-            "description": "Host block (page, card, or unit) embedding this synced block.",
-            "type": "string"
-          },
-          "containerId": {
-            "description": "Host container (wiki, board, or course — never diary) containing `blockId`.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "blockId",
-          "containerId"
-        ],
-        "type": "object"
-      },
       "AttendanceStatus": {
         "description": "A member's attendance status for a course study meeting.",
         "enum": [
@@ -6074,22 +6056,19 @@
         "type": "object"
       },
       "CreateSyncedBlockRequest": {
+        "additionalProperties": false,
         "description": "Request payload to create a new synced block owned by `sourceContainerId`.",
         "properties": {
-          "blockId": {
-            "description": "Optional initial host block inside `sourceContainerId` to record in `usages`.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "bodyJson": {
-            "$ref": "#/components/schemas/Body",
-            "description": "Initial rich-text document body (must not contain nested `syncedBlock` nodes)."
-          },
-          "bodyMarkdown": {
-            "description": "Optional Markdown representation (`<= 120,000` chars).",
-            "type": "string"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Body",
+                "description": "The initial body (no nested `syncedBlock` node); left out, `null` or an empty\ndocument makes an empty synced block."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sourceContainerId": {
             "description": "Container that owns this synced block and governs its view/edit permissions.",
@@ -6101,8 +6080,7 @@
           }
         },
         "required": [
-          "sourceContainerId",
-          "bodyJson"
+          "sourceContainerId"
         ],
         "type": "object"
       },
@@ -18570,7 +18548,7 @@
             "type": "string"
           },
           "updatedAt": {
-            "description": "Last updated timestamp in milliseconds since Unix epoch.",
+            "description": "When the host block's body began to embed the synced block, in milliseconds\nsince the Unix epoch.",
             "format": "int64",
             "type": "integer"
           }
@@ -18587,15 +18565,18 @@
         "type": "object"
       },
       "SyncedBlockView": {
-        "description": "A bi-directional synced block returned to an authorized reader.",
+        "description": "A synced block returned to an authorized reader.",
         "properties": {
           "bodyJson": {
-            "$ref": "#/components/schemas/Body",
-            "description": "Canonical rich-text document body of the synced block."
-          },
-          "bodyMarkdown": {
-            "description": "Cached plain Markdown rendering of the synced block.",
-            "type": "string"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Body",
+                "description": "The rich-text body of the synced block; `null` when it is empty."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "canEdit": {
             "description": "Whether the caller holds `Edit` permission on `source_container_id`.",
@@ -18628,7 +18609,7 @@
             "type": "integer"
           },
           "usages": {
-            "description": "Host blocks embedding this synced block that the caller is permitted to read.",
+            "description": "The cards, pages and units whose bodies embed this synced block, those the caller\nmay read, at most `SYNCED_BLOCK_USAGES_MAX`. Put down by the server from every\nwrite of a body: a block in the trash is not listed.",
             "items": {
               "$ref": "#/components/schemas/SyncedBlockUsage"
             },
@@ -18646,7 +18627,6 @@
         },
         "required": [
           "bodyJson",
-          "bodyMarkdown",
           "canEdit",
           "createdAt",
           "createdBy",
@@ -21551,15 +21531,19 @@
         "type": "object"
       },
       "UpdateSyncedBlockRequest": {
+        "additionalProperties": false,
         "description": "Request payload to update a synced block's content with optimistic concurrency.",
         "properties": {
           "bodyJson": {
-            "$ref": "#/components/schemas/Body",
-            "description": "Replacement rich-text document body (must not contain nested `syncedBlock` nodes)."
-          },
-          "bodyMarkdown": {
-            "description": "Optional replacement Markdown representation (`<= 120,000` chars).",
-            "type": "string"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Body",
+                "description": "The new body (no nested `syncedBlock` node): left out keeps the body, `null` or\nan empty document empties it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "expectedVersion": {
             "description": "Version the caller last read; mismatch fails with `409 version_conflict`.",
@@ -21575,7 +21559,6 @@
           }
         },
         "required": [
-          "bodyJson",
           "expectedVersion"
         ],
         "type": "object"
@@ -47790,7 +47773,7 @@
     },
     "/api/v1/w/{workspaceId}/synced-blocks": {
       "post": {
-        "description": "Creates a workspace-scoped synced block owned by `sourceContainerId` (wiki, board, or\ncourse — never a diary). Requires `Edit` permission on `sourceContainerId`. Bounded\nto 200 synced blocks per workspace (409 `synced_block_limit`) and 512 KiB per body;\nnested `syncedBlock` nodes are refused (400 `nested_synced_block`).",
+        "description": "Creates a workspace-scoped synced block owned by `sourceContainerId` (wiki, board, or\ncourse — never a diary). Requires `Edit` permission on `sourceContainerId`. A body\nthat is left out, `null` or an empty document makes an empty synced block. Bounded\nto 200 synced blocks per workspace (409 `synced_block_limit`; one that no body embeds\nand nobody wrote for an hour gives its place up) and 512 KiB per body; nested\n`syncedBlock` nodes are refused (400 `nested_synced_block`). The blocks that embed it\nare those whose bodies have its `syncedBlock` node, put down with every write of a\nbody.",
         "operationId": "createSyncedBlock",
         "parameters": [
           {
@@ -47811,7 +47794,7 @@
               }
             }
           },
-          "description": "Source container, initial body, and optional initial host block.",
+          "description": "Source container, title and initial body.",
           "required": true
         },
         "responses": {
@@ -47844,7 +47827,7 @@
     },
     "/api/v1/w/{workspaceId}/synced-blocks/{syncedBlockId}": {
       "delete": {
-        "description": "Removes a synced block and all of its usage links. Requires `Edit` permission on\n`sourceContainerId` and broadcasts a live deletion event to authorized listeners.",
+        "description": "Removes a synced block; the bodies that embed it show it as unavailable. Requires `Edit` permission on\n`sourceContainerId` and broadcasts a live deletion event to authorized listeners.",
         "operationId": "deleteSyncedBlock",
         "parameters": [
           {
@@ -47967,7 +47950,7 @@
               }
             }
           },
-          "description": "Replacement body and expected optimistic concurrency version.",
+          "description": "Replacement title or body (left out: kept; `null` or an empty document: emptied) and the expected version.",
           "required": true
         },
         "responses": {
@@ -47993,116 +47976,6 @@
           }
         },
         "summary": "Update a synced block's content with optimistic concurrency",
-        "tags": [
-          "synced-blocks"
-        ]
-      }
-    },
-    "/api/v1/w/{workspaceId}/synced-blocks/{syncedBlockId}/usages": {
-      "post": {
-        "description": "Records or refreshes a usage link between `syncedBlockId` and a wiki page, board card,\nor course unit (never a diary). Requires `View` on the synced block's source container\nand `Edit` on the host container.",
-        "operationId": "attachSyncedBlockUsage",
-        "parameters": [
-          {
-            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
-            "in": "path",
-            "name": "workspaceId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The identifier of a workspace bi-directional synced block.",
-            "in": "path",
-            "name": "syncedBlockId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AttachSyncedBlockUsageRequest"
-              }
-            }
-          },
-          "description": "Target host container and block embedding the synced block.",
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Usage link recorded."
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
-          }
-        },
-        "summary": "Record a host block embedding a synced block",
-        "tags": [
-          "synced-blocks"
-        ]
-      }
-    },
-    "/api/v1/w/{workspaceId}/synced-blocks/{syncedBlockId}/usages/{blockId}": {
-      "delete": {
-        "description": "Removes the usage record for `blockId` on `syncedBlockId`. Requires `Edit` on either\nthe host container or the synced block's source container.",
-        "operationId": "detachSyncedBlockUsage",
-        "parameters": [
-          {
-            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
-            "in": "path",
-            "name": "workspaceId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The identifier of a workspace bi-directional synced block.",
-            "in": "path",
-            "name": "syncedBlockId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The identifier of the block.",
-            "in": "path",
-            "name": "blockId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Usage link removed."
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
-          }
-        },
-        "summary": "Remove a host block usage link when detaching a synced block",
         "tags": [
           "synced-blocks"
         ]

@@ -8,11 +8,10 @@ pub(in crate::api::contract) const SYNCED_BLOCKS: &[(&str, Members)] = &[
     ("SyncedBlockView", Members::All),
     (
         "CreateSyncedBlockRequest",
-        Members::Only(&["sourceContainerId", "bodyJson"]),
+        Members::Only(&["sourceContainerId"]),
     ),
     (
         "UpdateSyncedBlockRequest",
-        Members::Only(&["bodyJson", "expectedVersion"]),
+        Members::Only(&["expectedVersion"]),
     ),
-    ("AttachSyncedBlockUsageRequest", Members::All),
 ];

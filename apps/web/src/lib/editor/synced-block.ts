@@ -116,8 +116,6 @@ function detachSyncedBlockNode(
   editor: Editor,
   getPos: () => number | undefined,
   localBody: DocNode,
-  syncedBlockId: string,
-  detachUsage?: (id: string) => Promise<void>,
 ): void {
   const pos = getPos();
   if (pos === undefined) return;
@@ -139,7 +137,6 @@ function detachSyncedBlockNode(
         : Fragment.empty;
   const tr = editor.state.tr.replaceWith(pos, pos + current.nodeSize, fragment);
   editor.view.dispatch(tr);
-  void detachUsage?.(syncedBlockId);
 }
 
 function syncedBlockPastePlugin(editor: Editor, options: SyncedBlockOptions): Plugin {
@@ -151,9 +148,7 @@ function syncedBlockPastePlugin(editor: Editor, options: SyncedBlockOptions): Pl
         if (!text) return false;
         const id = parseSyncedBlockLink(text, options.workspaceId);
         if (!id) return false;
-        const inserted = editor.commands.setSyncedBlock(id);
-        if (inserted) void options.attachUsage?.(id);
-        return inserted;
+        return editor.commands.setSyncedBlock(id);
       },
     },
   });
@@ -203,7 +198,7 @@ export const SyncedBlock = Node.create<SyncedBlockOptions>({
   },
 
   addNodeView() {
-    const { mount, detachUsage } = this.options;
+    const { mount } = this.options;
     return ({ node, HTMLAttributes, editor, getPos }) => {
       const dom = document.createElement('div');
       const attributes = mergeAttributes(HTMLAttributes, {
@@ -225,7 +220,7 @@ export const SyncedBlock = Node.create<SyncedBlockOptions>({
         ...(id
           ? {
               detach: (localBody: DocNode) => {
-                detachSyncedBlockNode(editor, getPos, localBody, id, detachUsage);
+                detachSyncedBlockNode(editor, getPos, localBody);
               },
             }
           : {}),

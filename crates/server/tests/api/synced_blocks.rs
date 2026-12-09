@@ -1,6 +1,7 @@
-//! API integration tests for Wave 29M bi-directional synced blocks:
-//! - CRUD lifecycle, optimistic concurrency (`409 version_conflict`), and usage linking
+//! API integration tests for synced blocks:
+//! - CRUD lifecycle, empty bodies, optimistic concurrency (`409 version_conflict`)
 //! - Nested `syncedBlock` recursion refusal (`400 nested_synced_block`) and body size cap
+//! - `usages` follow the bodies that embed the synced block, through the trash too
 //! - Strict `0%` `Diary` isolation (synced block routes & diary entry patch refusal)
 //! - Cross-container read/write permission boundaries, uniform `404` visibility parity,
 //!   caller-filtered `usages` privacy, and real-time WebSocket `syncedBlockChanged` isolation
@@ -49,6 +50,38 @@ async fn make_wiki_and_page(
     (wiki_id, page_id)
 }
 
+/// A body that embeds the synced block `id`.
+fn embedding(id: &str) -> Value {
+    json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": "Above"}]},
+        {"type": "syncedBlock", "attrs": {"id": id}}
+    ]})
+}
+
+/// Writes `body` as the body of the page or card at `path`, as it reads now.
+async fn write_body(client: &Client, path: &str, body: &Value) {
+    let read = client.get(path).await.value();
+    client
+        .patch(path, &json!({"body": body, "readAt": read["updatedAt"]}))
+        .await
+        .check_ok();
+}
+
+/// The identifiers of the blocks `client` is told embed `sb_id`.
+async fn embedders(client: &Client, sb_id: &str) -> Vec<String> {
+    let mut ids: Vec<String> = client
+        .get(&format!("{ROOT_WS}/synced-blocks/{sb_id}"))
+        .await
+        .value()["usages"]
+        .as_array()
+        .expect("usages")
+        .iter()
+        .filter_map(|usage| usage["blockId"].as_str().map(str::to_owned))
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
 async fn subscribe_workspace(client: &Client) -> Socket {
     let mut socket = Socket::connect_as(client).await;
     socket
@@ -93,15 +126,10 @@ async fn add_role(th: &TestServer, container_id: &str, user_id: &str, role: Cont
         .check_ok();
 }
 
-#[tokio::test]
-async fn synced_block_crud_conflicts_nesting_and_size_caps() {
-    let th = Setup::native().start().await.init_basic().await;
-    let (wiki_id, page_id) =
-        make_wiki_and_page(&th.client, ROOT_WORKSPACE_ID, "Engineering Wiki", "Runbook").await;
-
+/// A synced block in a synced block, and a body past its limit, are refused on creation.
+async fn refuses_nested_and_oversized_bodies(client: &Client, wiki_id: &str) {
     // Nested syncedBlock inside synced block body is refused on POST.
-    let nested_res = th
-        .client
+    let nested_res = client
         .post(
             &format!("{ROOT_WS}/synced-blocks"),
             &json!({
@@ -118,15 +146,27 @@ async fn synced_block_crud_conflicts_nesting_and_size_caps() {
         "nested syncedBlock must report nested_synced_block"
     );
 
-    // Oversized body (> 512 KiB) is refused.
+    // Oversized body (> 512 KiB) is refused, naming the body and its limit.
     let huge_text = "a".repeat(SYNCED_BLOCK_BODY_MAX_BYTES + 128);
-    th.client
+    let huge = client
         .post(
             &format!("{ROOT_WS}/synced-blocks"),
             &json!({"sourceContainerId": wiki_id, "title": "Huge", "bodyJson": doc_with_text(&huge_text)}),
         )
-        .await
-        .check_bad_request();
+        .await;
+    huge.check_bad_request();
+    let huge = huge.value();
+    assert_eq!(huge["errors"][0]["pointer"], "/bodyJson", "{huge}");
+    assert_eq!(huge["limit"], SYNCED_BLOCK_BODY_MAX_BYTES, "{huge}");
+}
+
+#[tokio::test]
+async fn synced_block_crud_conflicts_nesting_and_size_caps() {
+    let th = Setup::native().start().await.init_basic().await;
+    let (wiki_id, page_id) =
+        make_wiki_and_page(&th.client, ROOT_WORKSPACE_ID, "Engineering Wiki", "Runbook").await;
+
+    refuses_nested_and_oversized_bodies(&th.client, &wiki_id).await;
 
     // Create, check conflict (409), nested PUT (400), update (200), delete (204).
     let created = th
@@ -135,7 +175,6 @@ async fn synced_block_crud_conflicts_nesting_and_size_caps() {
             &format!("{ROOT_WS}/synced-blocks"),
             &json!({
                 "sourceContainerId": wiki_id,
-                "blockId": page_id,
                 "title": "Release Checklist",
                 "bodyJson": doc_with_text("Check staging before deploy")
             }),
@@ -148,9 +187,16 @@ async fn synced_block_crud_conflicts_nesting_and_size_caps() {
     assert_eq!(sb["canEdit"], true, "creator must have canEdit");
     assert_eq!(
         sb["usages"].as_array().map(Vec::len),
-        Some(1),
-        "initial block usage must be recorded"
+        Some(0),
+        "no body embeds it yet"
     );
+    write_body(
+        &th.client,
+        &format!("{ROOT_WS}/wikis/{wiki_id}/pages/{page_id}"),
+        &embedding(sb_id),
+    )
+    .await;
+    assert_eq!(embedders(&th.client, sb_id).await, vec![page_id.clone()]);
 
     let conflict = th
         .client
@@ -366,7 +412,6 @@ async fn synced_block_permissions_usage_privacy_and_realtime_broadcast() {
             &format!("{ROOT_WS}/synced-blocks"),
             &json!({
                 "sourceContainerId": wiki1_id,
-                "blockId": page1_id,
                 "title": "Public Spec Notice",
                 "bodyJson": doc_with_text("Original notice")
             }),
@@ -375,17 +420,12 @@ async fn synced_block_permissions_usage_privacy_and_realtime_broadcast() {
         .value();
     let sb_id = sb["id"].as_str().expect("sb id");
 
-    for (cid, bid) in [
-        (&secret_wiki_id, secret_page_id.as_str()),
-        (&board.id, card_id),
+    for path in [
+        format!("{ROOT_WS}/wikis/{wiki1_id}/pages/{page1_id}"),
+        format!("{ROOT_WS}/wikis/{secret_wiki_id}/pages/{secret_page_id}"),
+        format!("{ROOT_WS}/cards/{card_id}"),
     ] {
-        th.client
-            .post(
-                &format!("{ROOT_WS}/synced-blocks/{sb_id}/usages"),
-                &json!({"containerId": cid, "blockId": bid}),
-            )
-            .await
-            .check_status(StatusCode::NO_CONTENT);
+        write_body(&th.client, &path, &embedding(sb_id)).await;
     }
 
     assert_viewer_and_stranger_access(&th, &stranger, sb_id, &page1_id, card_id, &secret_page_id)
@@ -457,14 +497,6 @@ async fn diary_is_completely_excluded_from_synced_blocks_and_action_buttons() {
         .value();
     let sb_id = sb["id"].as_str().expect("sb id");
 
-    th.client
-        .post(
-            &format!("/w/{personal_ws}/synced-blocks/{sb_id}/usages"),
-            &json!({"containerId": diary_id, "blockId": entry_id}),
-        )
-        .await
-        .check_not_found();
-
     for body in [
         json!({"type": "doc", "content": [{"type": "syncedBlock", "attrs": {"id": sb_id}}]}),
         json!({"type": "doc", "content": [{"type": "actionButton", "attrs": {
@@ -472,13 +504,141 @@ async fn diary_is_completely_excluded_from_synced_blocks_and_action_buttons() {
             "actionsJson": "[{\"type\":\"insert_blocks\",\"placement\":\"below\",\"markdown\":\"hi\"}]"
         }}]}),
     ] {
-        th.client
+        let refused = th
+            .client
             .patch(
                 &format!("/w/{personal_ws}/diaries/{diary_id}/entries/{entry_id}"),
                 &json!({"readAt": entry_read_at, "body": body}),
             )
-            .await
-            .check_bad_request();
+            .await;
+        refused.check_bad_request();
+        assert_eq!(refused.value()["errors"][0]["pointer"], "/body", "{body}");
     }
+    th.teardown().await;
+}
+
+#[tokio::test]
+async fn an_empty_body_makes_and_keeps_an_empty_synced_block() {
+    let th = Setup::native().start().await.init_basic().await;
+    let (wiki_id, _) = make_wiki_and_page(&th.client, ROOT_WORKSPACE_ID, "Notes", "Page").await;
+    // What the web app's `/synced` sends: the editor's empty document.
+    let empty = json!({"type": "doc", "content": [{"type": "paragraph"}]});
+    let created = th
+        .client
+        .post(
+            &format!("{ROOT_WS}/synced-blocks"),
+            &json!({"sourceContainerId": wiki_id, "bodyJson": empty}),
+        )
+        .await;
+    created.check_status(StatusCode::CREATED);
+    let created = created.value();
+    assert_eq!(created["bodyJson"], Value::Null, "{created}");
+    let sb_id = created["id"].as_str().expect("sb id");
+    let at = format!("{ROOT_WS}/synced-blocks/{sb_id}");
+
+    let written = th
+        .client
+        .put(
+            &at,
+            &json!({"expectedVersion": 1, "bodyJson": doc_with_text("Said")}),
+        )
+        .await
+        .value();
+    assert_eq!(written["bodyJson"], doc_with_text("Said"));
+    let renamed = th
+        .client
+        .put(&at, &json!({"expectedVersion": 2, "title": "Named"}))
+        .await
+        .value();
+    assert_eq!(
+        (&renamed["title"], &renamed["bodyJson"]),
+        (&json!("Named"), &doc_with_text("Said")),
+        "a body left out is kept"
+    );
+    let cleared = th
+        .client
+        .put(&at, &json!({"expectedVersion": 3, "bodyJson": empty}))
+        .await
+        .value();
+    assert_eq!(
+        cleared["bodyJson"],
+        Value::Null,
+        "an empty document empties it"
+    );
+    assert_eq!(cleared["version"], 4, "{cleared}");
+    th.teardown().await;
+}
+
+#[tokio::test]
+async fn the_blocks_that_embed_a_synced_block_follow_their_bodies_and_the_trash() {
+    let th = Setup::native().start().await.init_basic().await;
+    let (wiki_id, page_id) =
+        make_wiki_and_page(&th.client, ROOT_WORKSPACE_ID, "Handbook", "Onboarding").await;
+    let board = th
+        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let card = th
+        .client
+        .post(
+            &format!("{ROOT_WS}/boards/{}/cards", board.id),
+            &json!({"title": "Hire"}),
+        )
+        .await
+        .value();
+    let card_id = card["id"].as_str().expect("card id").to_owned();
+    let sb = th
+        .client
+        .post(
+            &format!("{ROOT_WS}/synced-blocks"),
+            &json!({"sourceContainerId": board.id, "bodyJson": doc_with_text("Day one")}),
+        )
+        .await
+        .value();
+    let sb_id = sb["id"].as_str().expect("sb id");
+    let page_at = format!("{ROOT_WS}/wikis/{wiki_id}/pages/{page_id}");
+    let card_at = format!("{ROOT_WS}/cards/{card_id}");
+    write_body(&th.client, &page_at, &embedding(sb_id)).await;
+    write_body(&th.client, &card_at, &embedding(sb_id)).await;
+    let mut both = vec![page_id.clone(), card_id.clone()];
+    both.sort_unstable();
+    assert_eq!(embedders(&th.client, sb_id).await, both);
+
+    // A page in the trash is not listed, and is again once it is back.
+    th.client
+        .delete(&page_at)
+        .await
+        .check_status(StatusCode::NO_CONTENT);
+    assert_eq!(embedders(&th.client, sb_id).await, vec![card_id.clone()]);
+    th.client
+        .post(&format!("{page_at}/restore"), &json!({}))
+        .await
+        .check_ok();
+    assert_eq!(embedders(&th.client, sb_id).await, both);
+
+    // The board that owns it goes to the trash with it, and brings it back with both.
+    let board_at = format!("{ROOT_WS}/containers/{}", board.id);
+    th.client
+        .delete(&board_at)
+        .await
+        .check_status(StatusCode::NO_CONTENT);
+    th.client
+        .get(&format!("{ROOT_WS}/synced-blocks/{sb_id}"))
+        .await
+        .check_not_found();
+    th.client
+        .post(&format!("{board_at}/restore"), &json!({}))
+        .await
+        .check_ok();
+    let back = th
+        .client
+        .get(&format!("{ROOT_WS}/synced-blocks/{sb_id}"))
+        .await
+        .value();
+    assert_eq!(back["bodyJson"], doc_with_text("Day one"), "{back}");
+    assert_eq!(embedders(&th.client, sb_id).await, both);
+
+    // A body that no longer embeds it is no longer listed.
+    write_body(&th.client, &page_at, &doc_with_text("Moved on")).await;
+    assert_eq!(embedders(&th.client, sb_id).await, [card_id]);
     th.teardown().await;
 }

@@ -609,6 +609,10 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     ("privacy_destruction_log", "privacy_destruction_log_is_kept"),
     // Nor that no link leads into a diary.
     ("public_links", "public_links_of_no_diary"),
+    // No key says a synced block, or a block that embeds one, is of its workspace and of
+    // no diary.
+    ("synced_blocks", "synced_blocks_no_diary"),
+    ("synced_block_usages", "synced_block_usages_no_diary"),
     ("unit_notes", "unit_notes_course_of_its_organization"),
     ("unit_progress", "unit_progress_course_of_its_organization"),
     ("unit_reviews", "unit_reviews_course_of_its_organization"),

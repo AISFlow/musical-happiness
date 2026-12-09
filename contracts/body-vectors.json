@@ -9953,6 +9953,23 @@
       "reason": "invalidNode"
     },
     {
+      "name": "an action button whose target member is null",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "actionButton",
+            "attrs": {
+              "label": "Docs",
+              "actionsJson": "[{\"type\":\"open_target\",\"targetKind\":\"url\",\"href\":\"https://example.com\",\"containerId\":null}]"
+            }
+          }
+        ]
+      },
+      "expect": "reject",
+      "reason": "invalidNode"
+    },
+    {
       "name": "an action button in a quote",
       "body": {
         "type": "doc",

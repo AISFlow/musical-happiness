@@ -1,0 +1,183 @@
+//! The synced blocks of a container in the trash: before the container's row goes, they
+//! go into its row of `deleted_containers` (`synced_blocks`) with the blocks that
+//! embedded them, and come back with the container.
+
+use std::collections::HashMap;
+
+use fvoci_model::Container;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::db::{Id, OptId, Param, Scope, Time};
+use crate::error::StoreError;
+
+/// How many embedding blocks one statement brings back.
+const BATCH: usize = 300;
+
+/// A synced block as the trash keeps it: its own type, so that what is stored does not
+/// change with the model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KeptSyncedBlock {
+    id: String,
+    title: String,
+    #[serde(default)]
+    body: Value,
+    version: i64,
+    #[serde(default)]
+    created_by: String,
+    created_at: i64,
+    updated_at: i64,
+    #[serde(default)]
+    embedded_in: Vec<KeptUsage>,
+}
+
+/// A block that embedded a kept synced block, and since when.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KeptUsage {
+    block_id: String,
+    embedded_at: i64,
+}
+
+/// The synced blocks a container in the trash keeps.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct KeptSyncedBlocks(Vec<KeptSyncedBlock>);
+
+impl KeptSyncedBlocks {
+    /// What the column holds: `None` for a container that owned no synced block.
+    pub(crate) fn stored(&self) -> Option<&Self> {
+        (!self.0.is_empty()).then_some(self)
+    }
+
+    /// Reads what the column holds: `null` for none.
+    pub(crate) fn from_stored(value: Value) -> Result<Self, StoreError> {
+        if value.is_null() {
+            return Ok(Self::default());
+        }
+        serde_json::from_value(value).map_err(|error| StoreError::Corrupt {
+            column: "synced_blocks",
+            reason: error.to_string(),
+        })
+    }
+}
+
+/// The synced blocks `container_id` owns, with the blocks that embed them, to keep in
+/// the trash. The container is held: nothing is added to it meanwhile.
+pub(crate) async fn keep_for_trash(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+) -> Result<KeptSyncedBlocks, StoreError> {
+    let mut sql = scope.sql(
+        "SELECT id, title, body_json, version, created_by, created_at, updated_at \
+         FROM synced_blocks WHERE source_container_id = ",
+    );
+    sql.bind(Id(container_id)).push(" ORDER BY id");
+    let mut kept = Vec::new();
+    for row in scope.fetch_all(sql).await? {
+        kept.push(KeptSyncedBlock {
+            id: row.id(0)?,
+            title: row.text(1)?,
+            body: row.json(2, "synced_blocks.body_json")?,
+            version: row.int(3)?,
+            created_by: row.opt_id(4)?.unwrap_or_default(),
+            created_at: row.time(5)?,
+            updated_at: row.time(6)?,
+            embedded_in: Vec::new(),
+        });
+    }
+    if kept.is_empty() {
+        return Ok(KeptSyncedBlocks::default());
+    }
+    let mut sql = scope.sql(
+        "SELECT u.synced_block_id, u.block_id, u.embedded_at FROM synced_block_usages AS u \
+         JOIN synced_blocks AS sb ON sb.org_id = u.org_id AND sb.id = u.synced_block_id \
+         WHERE sb.source_container_id = ",
+    );
+    sql.bind(Id(container_id))
+        .push(" ORDER BY u.synced_block_id, u.block_id");
+    let mut usages: HashMap<String, Vec<KeptUsage>> = HashMap::new();
+    for row in scope.fetch_all(sql).await? {
+        usages.entry(row.id(0)?).or_default().push(KeptUsage {
+            block_id: row.id(1)?,
+            embedded_at: row.time(2)?,
+        });
+    }
+    for synced in &mut kept {
+        synced.embedded_in = usages.remove(&synced.id).unwrap_or_default();
+    }
+    Ok(KeptSyncedBlocks(kept))
+}
+
+/// Brings back the synced blocks `container`, just restored with its blocks, kept in
+/// the trash, each as it went, by whoever made it if that account is still there. A
+/// block that embedded one embeds it again if it is among the blocks, of the container's
+/// workspace, and its body still embeds it; a block in the trash comes back to it later,
+/// through its own body. They come back past the cap of the workspace.
+pub(crate) async fn bring_back(
+    scope: &mut Scope<'_>,
+    container: &Container,
+    kept: KeptSyncedBlocks,
+) -> Result<(), StoreError> {
+    for synced in kept.0 {
+        let mut sql = scope.sql(
+            "INSERT INTO synced_blocks (id, workspace_id, source_container_id, title, \
+             body_json, version, created_by, created_at, updated_at) VALUES (",
+        );
+        let body = (!synced.body.is_null()).then_some(&synced.body);
+        sql.bind(Id(&synced.id))
+            .push_bind(", ", Id(&container.workspace_id))
+            .push_bind(", ", Id(&container.id))
+            .push_bind(", ", synced.title.as_str())
+            .push_bind(", ", Param::opt_jsonb(body)?)
+            .push_bind(", ", synced.version)
+            .push_bind(
+                ", (SELECT u.id FROM users AS u WHERE u.id = ",
+                OptId(&synced.created_by),
+            )
+            .push_bind("), ", Time(synced.created_at))
+            .push_bind(", ", Time(synced.updated_at))
+            .push(") ON CONFLICT DO NOTHING");
+        scope.execute(sql).await?;
+        for batch in synced.embedded_in.chunks(BATCH) {
+            embed_again(scope, &synced.id, batch).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Puts down again that the blocks of `batch` embed `synced_block_id`, for those that
+/// are among the blocks, of its workspace and no diary, and whose bodies embed it now.
+async fn embed_again(
+    scope: &mut Scope<'_>,
+    synced_block_id: &str,
+    batch: &[KeptUsage],
+) -> Result<(), StoreError> {
+    let mut sql = scope.sql(
+        "INSERT INTO synced_block_usages (org_id, synced_block_id, block_id, embedded_at) \
+         SELECT sb.org_id, sb.id, b.id, kept.embedded_at FROM (VALUES ",
+    );
+    for (index, usage) in batch.iter().enumerate() {
+        sql.push(if index == 0 { "(" } else { ", (" })
+            .bind(Id(&usage.block_id))
+            .push_bind(", ", Time(usage.embedded_at))
+            .push(")");
+    }
+    sql.push(
+        ") AS kept(block_id, embedded_at) \
+         JOIN blocks AS b ON b.id = kept.block_id \
+         JOIN containers AS c ON c.id = b.container_id AND c.org_id = b.org_id \
+         JOIN synced_blocks AS sb ON sb.org_id = b.org_id AND sb.workspace_id = c.workspace_id \
+         WHERE c.kind <> 'diary' AND sb.id = ",
+    )
+    .bind(Id(synced_block_id))
+    .push(
+        " AND jsonb_path_exists(b.body, \
+         '$.** ? (@.type == \"syncedBlock\" && @.attrs.id == $id)', \
+         jsonb_build_object('id', sb.id::text)) \
+         ON CONFLICT DO NOTHING",
+    );
+    scope.execute(sql).await?;
+    Ok(())
+}

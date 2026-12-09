@@ -49,8 +49,6 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "getSyncedBlock",
     "updateSyncedBlock",
     "deleteSyncedBlock",
-    "attachSyncedBlockUsage",
-    "detachSyncedBlockUsage",
     "putFavorite",
     "deleteFavorite",
     "createBoard",

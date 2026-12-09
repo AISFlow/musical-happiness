@@ -128,6 +128,16 @@ fn block_validate_keeps_synced_blocks_and_action_buttons_out_of_comments() {
     );
     assert_eq!(BlockType::Card.check_body(synced.as_ref()), Ok(()));
     assert_eq!(BlockType::Page.check_body(button.as_ref()), Ok(()));
+    // A diary entry is its writer's own, whatever writes it (a patch, an import, a
+    // room): it embeds nothing of a workspace.
+    assert_eq!(
+        BlockType::Entry.check_body(synced.as_ref()),
+        Err(BlockError::EmbedNotAllowed)
+    );
+    assert_eq!(
+        BlockType::Entry.check_body(button.as_ref()),
+        Err(BlockError::EmbedNotAllowed)
+    );
 }
 
 #[test]

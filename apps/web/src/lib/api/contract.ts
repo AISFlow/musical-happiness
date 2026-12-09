@@ -9571,9 +9571,13 @@ export interface paths {
         /**
          * Create a bi-directional synced block
          * @description Creates a workspace-scoped synced block owned by `sourceContainerId` (wiki, board, or
-         *     course — never a diary). Requires `Edit` permission on `sourceContainerId`. Bounded
-         *     to 200 synced blocks per workspace (409 `synced_block_limit`) and 512 KiB per body;
-         *     nested `syncedBlock` nodes are refused (400 `nested_synced_block`).
+         *     course — never a diary). Requires `Edit` permission on `sourceContainerId`. A body
+         *     that is left out, `null` or an empty document makes an empty synced block. Bounded
+         *     to 200 synced blocks per workspace (409 `synced_block_limit`; one that no body embeds
+         *     and nobody wrote for an hour gives its place up) and 512 KiB per body; nested
+         *     `syncedBlock` nodes are refused (400 `nested_synced_block`). The blocks that embed it
+         *     are those whose bodies have its `syncedBlock` node, put down with every write of a
+         *     body.
          */
         post: operations["createSyncedBlock"];
         delete?: never;
@@ -9607,53 +9611,10 @@ export interface paths {
         post?: never;
         /**
          * Delete a synced block
-         * @description Removes a synced block and all of its usage links. Requires `Edit` permission on
+         * @description Removes a synced block; the bodies that embed it show it as unavailable. Requires `Edit` permission on
          *     `sourceContainerId` and broadcasts a live deletion event to authorized listeners.
          */
         delete: operations["deleteSyncedBlock"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{workspaceId}/synced-blocks/{syncedBlockId}/usages": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Record a host block embedding a synced block
-         * @description Records or refreshes a usage link between `syncedBlockId` and a wiki page, board card,
-         *     or course unit (never a diary). Requires `View` on the synced block's source container
-         *     and `Edit` on the host container.
-         */
-        post: operations["attachSyncedBlockUsage"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{workspaceId}/synced-blocks/{syncedBlockId}/usages/{blockId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Remove a host block usage link when detaching a synced block
-         * @description Removes the usage record for `blockId` on `syncedBlockId`. Requires `Edit` on either
-         *     the host container or the synced block's source container.
-         */
-        delete: operations["detachSyncedBlockUsage"];
         options?: never;
         head?: never;
         patch?: never;
@@ -11726,13 +11687,6 @@ export interface components {
          * @enum {string}
          */
         AssignmentStrategy: "uniform" | "balanced";
-        /** @description Request payload to attach a synced block usage to a host block. */
-        AttachSyncedBlockUsageRequest: {
-            /** @description Host block (page, card, or unit) embedding this synced block. */
-            blockId: string;
-            /** @description Host container (wiki, board, or course — never diary) containing `blockId`. */
-            containerId: string;
-        };
         /**
          * @description A member's attendance status for a course study meeting.
          * @enum {string}
@@ -14107,12 +14061,7 @@ export interface components {
         };
         /** @description Request payload to create a new synced block owned by `sourceContainerId`. */
         CreateSyncedBlockRequest: {
-            /** @description Optional initial host block inside `sourceContainerId` to record in `usages`. */
-            blockId?: string | null;
-            /** @description Initial rich-text document body (must not contain nested `syncedBlock` nodes). */
-            bodyJson: components["schemas"]["Body"];
-            /** @description Optional Markdown representation (`<= 120,000` chars). */
-            bodyMarkdown?: string;
+            bodyJson?: components["schemas"]["Body"] | null;
             /** @description Container that owns this synced block and governs its view/edit permissions. */
             sourceContainerId: string;
             /** @description Optional short label (`<= 120` chars). */
@@ -19937,16 +19886,14 @@ export interface components {
             containerTitle: string;
             /**
              * Format: int64
-             * @description Last updated timestamp in milliseconds since Unix epoch.
+             * @description When the host block's body began to embed the synced block, in milliseconds
+             *     since the Unix epoch.
              */
             updatedAt: number;
         };
-        /** @description A bi-directional synced block returned to an authorized reader. */
+        /** @description A synced block returned to an authorized reader. */
         SyncedBlockView: {
-            /** @description Canonical rich-text document body of the synced block. */
-            bodyJson: components["schemas"]["Body"];
-            /** @description Cached plain Markdown rendering of the synced block. */
-            bodyMarkdown: string;
+            bodyJson: components["schemas"]["Body"] | null;
             /** @description Whether the caller holds `Edit` permission on `source_container_id`. */
             canEdit: boolean;
             /**
@@ -19967,7 +19914,11 @@ export interface components {
              * @description Last modification timestamp in milliseconds since Unix epoch.
              */
             updatedAt: number;
-            /** @description Host blocks embedding this synced block that the caller is permitted to read. */
+            /**
+             * @description The cards, pages and units whose bodies embed this synced block, those the caller
+             *     may read, at most `SYNCED_BLOCK_USAGES_MAX`. Put down by the server from every
+             *     write of a body: a block in the trash is not listed.
+             */
             usages: components["schemas"]["SyncedBlockUsage"][];
             /**
              * Format: int64
@@ -21373,10 +21324,7 @@ export interface components {
         };
         /** @description Request payload to update a synced block's content with optimistic concurrency. */
         UpdateSyncedBlockRequest: {
-            /** @description Replacement rich-text document body (must not contain nested `syncedBlock` nodes). */
-            bodyJson: components["schemas"]["Body"];
-            /** @description Optional replacement Markdown representation (`<= 120,000` chars). */
-            bodyMarkdown?: string;
+            bodyJson?: components["schemas"]["Body"] | null;
             /**
              * Format: int64
              * @description Version the caller last read; mismatch fails with `409 version_conflict`.
@@ -37859,7 +37807,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description Source container, initial body, and optional initial host block. */
+        /** @description Source container, title and initial body. */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CreateSyncedBlockRequest"];
@@ -37932,7 +37880,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description Replacement body and expected optimistic concurrency version. */
+        /** @description Replacement title or body (left out: kept; `null` or an empty document: emptied) and the expected version. */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateSyncedBlockRequest"];
@@ -37974,77 +37922,6 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Synced block deleted. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    attachSyncedBlockUsage: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
-                workspaceId: string;
-                /** @description The identifier of a workspace bi-directional synced block. */
-                syncedBlockId: string;
-            };
-            cookie?: never;
-        };
-        /** @description Target host container and block embedding the synced block. */
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AttachSyncedBlockUsageRequest"];
-            };
-        };
-        responses: {
-            /** @description Usage link recorded. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    detachSyncedBlockUsage: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
-                workspaceId: string;
-                /** @description The identifier of a workspace bi-directional synced block. */
-                syncedBlockId: string;
-                /** @description The identifier of the block. */
-                blockId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Usage link removed. */
             204: {
                 headers: {
                     [name: string]: unknown;

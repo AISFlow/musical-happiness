@@ -21,6 +21,7 @@ impl From<BlockError> for AppError {
             | BlockError::SyncedBlockInComment
             | BlockError::ActionButtonInComment
             | BlockError::BoardViewNotAllowed
+            | BlockError::EmbedNotAllowed
             | BlockError::BodyTooLarge => Self::bad_request(error).with_field("body"),
             BlockError::NulInTitle | BlockError::AttachmentTitleNotAName => {
                 Self::bad_request(error).with_field("title")

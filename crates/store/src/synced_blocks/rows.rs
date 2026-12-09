@@ -1,13 +1,18 @@
 //! Row types, outcomes, and decoders for synced block persistence.
 
-use fvoci_model::synced_block::SyncedBlockUsage;
+use fvoci_model::synced_block::{SYNCED_BLOCK_USAGES_MAX, SyncedBlockUsage};
 use fvoci_model::{Body, ContainerKind};
+use serde_json::Value;
 
 use crate::blocks::block_type_column;
 use crate::db::{Id, Row, Scope};
 use crate::error::StoreError;
 
-/// A persisted synced block together with all current non-deleted host usages.
+/// The columns [`decode_synced_block`] reads, in its order.
+pub(super) const SYNCED_BLOCK_COLUMNS: &str = "id, workspace_id, source_container_id, title, \
+     body_json, version, created_by, created_at, updated_at";
+
+/// A stored synced block with the blocks that embed it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredSyncedBlock {
     /// Unique synced block identifier.
@@ -18,10 +23,8 @@ pub struct StoredSyncedBlock {
     pub source_container_id: String,
     /// Optional human-readable label (at most 120 characters).
     pub title: String,
-    /// Canonical validated ProseMirror/TipTap body document.
-    pub body_json: Body,
-    /// Plain-text / Markdown projection for search and previews.
-    pub body_markdown: String,
+    /// The body; `None` when the synced block is empty.
+    pub body_json: Option<Body>,
     /// Monotonically increasing optimistic concurrency version (`>= 1`).
     pub version: i64,
     /// User who originally created the synced block (empty if anonymized).
@@ -30,7 +33,8 @@ pub struct StoredSyncedBlock {
     pub created_at: i64,
     /// Last update timestamp (epoch milliseconds).
     pub updated_at: i64,
-    /// All active host block usages referencing this synced block.
+    /// The blocks, not in the trash, whose bodies embed it: at most
+    /// [`SYNCED_BLOCK_USAGES_MAX`], those that began to embed it last first.
     pub usages: Vec<SyncedBlockUsage>,
 }
 
@@ -45,12 +49,8 @@ pub struct NewSyncedBlock<'a> {
     pub source_container_id: &'a str,
     /// Optional short label (`<= 120` chars).
     pub title: &'a str,
-    /// Canonical body document (must not contain nested `syncedBlock` nodes).
-    pub body_json: &'a Body,
-    /// Markdown/plain projection of `body_json`.
-    pub body_markdown: &'a str,
-    /// Optional host block inside `source_container_id` to record as the initial usage.
-    pub initial_block_id: Option<&'a str>,
+    /// The body (no nested `syncedBlock` node); `None` for an empty one.
+    pub body_json: Option<&'a Body>,
     /// Creator user ID.
     pub created_by: &'a str,
 }
@@ -58,14 +58,12 @@ pub struct NewSyncedBlock<'a> {
 /// Outcome of [`crate::Store::create_synced_block`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum CreateSyncedBlockOutcome {
-    /// Synced block persisted (with optional initial usage).
+    /// Synced block persisted.
     Created(Box<StoredSyncedBlock>),
     /// Workspace already holds the maximum number of synced blocks.
     LimitReached,
     /// Source container was not found in the workspace or is a diary.
     SourceNotFound,
-    /// Optional initial host block was not found in `source_container_id` or cannot host synced blocks.
-    BlockNotFound,
 }
 
 /// Outcome of [`crate::Store::update_synced_block`].
@@ -82,48 +80,24 @@ pub enum UpdateSyncedBlockOutcome {
     NotFound,
 }
 
-/// Outcome of [`crate::Store::attach_synced_block_usage`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AttachUsageOutcome {
-    /// Usage recorded or refreshed.
-    Attached {
-        /// Owning container of the synced block (for real-time broadcast filtering).
-        source_container_id: String,
-        /// Current version of the synced block.
-        version: i64,
-    },
-    /// Synced block does not exist in the workspace.
-    SyncedBlockNotFound,
-    /// Target container or block is missing, a diary, or not a card/page/unit.
-    TargetNotFound,
-    /// Synced block already reached the maximum number of usages.
-    LimitReached,
-}
-
-/// Metadata for a single usage lookup before detaching.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StoredUsageTarget {
-    /// Source container owning the synced block.
-    pub source_container_id: String,
-    /// Container holding the host block, if the usage row exists.
-    pub usage_container_id: Option<String>,
-    /// Current version of the synced block.
-    pub version: i64,
-}
-
+/// The blocks of the synced block's workspace, not in the trash nor in a diary, whose
+/// bodies embed `synced_block_id`.
 pub(super) async fn load_usages(
     scope: &mut Scope<'_>,
     synced_block_id: &str,
 ) -> Result<Vec<SyncedBlockUsage>, StoreError> {
     let mut sql = scope.sql(
-        "SELECT u.container_id, c.kind, c.title, u.block_id, b.type, b.title, u.updated_at \
+        "SELECT c.id, c.kind, c.title, b.id, b.type, b.title, u.embedded_at \
          FROM synced_block_usages AS u \
-         JOIN containers AS c ON c.org_id = u.org_id AND c.id = u.container_id \
+         JOIN synced_blocks AS sb ON sb.org_id = u.org_id AND sb.id = u.synced_block_id \
          JOIN blocks AS b ON b.org_id = u.org_id AND b.id = u.block_id \
-         WHERE u.synced_block_id = ",
+         JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id \
+         WHERE c.workspace_id = sb.workspace_id AND c.kind <> 'diary' AND u.synced_block_id = ",
     );
-    sql.bind(Id(synced_block_id))
-        .push(" ORDER BY u.updated_at DESC, u.block_id ASC");
+    sql.bind(Id(synced_block_id)).push_bind(
+        " ORDER BY u.embedded_at DESC, u.block_id ASC LIMIT ",
+        i64::try_from(SYNCED_BLOCK_USAGES_MAX).unwrap_or(i64::MAX),
+    );
     let rows = scope.fetch_all(sql).await?;
     let mut usages = Vec::with_capacity(rows.len());
     for row in rows {
@@ -148,22 +122,24 @@ pub(super) async fn load_usages(
     Ok(usages)
 }
 
+/// Decodes a row of [`SYNCED_BLOCK_COLUMNS`].
 pub(super) fn decode_synced_block(
     row: &Row,
     usages: Vec<SyncedBlockUsage>,
 ) -> Result<StoredSyncedBlock, StoreError> {
-    let raw_body = row.json(4, "synced_blocks.body_json")?;
     Ok(StoredSyncedBlock {
         id: row.id(0)?,
         workspace_id: row.id(1)?,
         source_container_id: row.id(2)?,
         title: row.text(3)?,
-        body_json: Body::from_stored(raw_body),
-        body_markdown: row.text(5)?,
-        version: row.int(6)?,
-        created_by: row.id(7)?,
-        created_at: row.time(8)?,
-        updated_at: row.time(9)?,
+        body_json: match row.json(4, "synced_blocks.body_json")? {
+            Value::Null => None,
+            document => Some(Body::from_stored(document)),
+        },
+        version: row.int(5)?,
+        created_by: row.opt_id(6)?.unwrap_or_default(),
+        created_at: row.time(7)?,
+        updated_at: row.time(8)?,
         usages,
     })
 }

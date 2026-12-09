@@ -534,14 +534,4 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
         "/synced-blocks/{syncedBlockId}",
         "deleteSyncedBlock",
     ),
-    (
-        "POST",
-        "/synced-blocks/{syncedBlockId}/usages",
-        "attachSyncedBlockUsage",
-    ),
-    (
-        "DELETE",
-        "/synced-blocks/{syncedBlockId}/usages/{blockId}",
-        "detachSyncedBlockUsage",
-    ),
 ];

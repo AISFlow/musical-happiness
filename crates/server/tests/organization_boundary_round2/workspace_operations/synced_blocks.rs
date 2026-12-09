@@ -1,4 +1,4 @@
-//! Positive parity for workspace-scoped bi-directional synced block operations.
+//! Positive parity for workspace-scoped synced block operations.
 
 use serde_json::json;
 
@@ -14,23 +14,12 @@ pub(super) async fn exercise(case: &mut Case) {
         .await
         .value();
     let wiki_id = case.remember(&wiki, "id");
-    let page = case
-        .run(
-            "createPage",
-            &[("wikiId", wiki_id.as_str())],
-            json!({"title": "Synced host page"}),
-        )
-        .await
-        .value();
-    let page_id = case.remember(&page, "id");
-
     let created = case
         .run(
             "createSyncedBlock",
             &[],
             json!({
                 "sourceContainerId": wiki_id,
-                "blockId": page_id,
                 "title": format!("secret {} synced title", case.label),
                 "bodyJson": {
                     "type": "doc",
@@ -58,39 +47,5 @@ pub(super) async fn exercise(case: &mut Case) {
     )
     .await;
 
-    let board = case
-        .run(
-            "createBoard",
-            &[],
-            json!({"title": format!("secret {} synced board", case.label), "visibility": "private"}),
-        )
-        .await
-        .value();
-    let board_id = case.remember(&board, "id");
-    let card = case
-        .run(
-            "createCard",
-            &[("boardId", board_id.as_str())],
-            json!({"title": "Synced host card"}),
-        )
-        .await
-        .value();
-    let card_id = case.remember(&card, "id");
-
-    case.run(
-        "attachSyncedBlockUsage",
-        &params,
-        json!({"containerId": board_id, "blockId": card_id}),
-    )
-    .await;
-    case.run(
-        "detachSyncedBlockUsage",
-        &[
-            ("syncedBlockId", sb_id.as_str()),
-            ("blockId", card_id.as_str()),
-        ],
-        json!({}),
-    )
-    .await;
     case.run("deleteSyncedBlock", &params, json!({})).await;
 }

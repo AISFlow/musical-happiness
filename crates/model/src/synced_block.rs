@@ -1,24 +1,23 @@
-//! Bi-directional synced blocks shared across wiki pages, board cards, and course units
-//! within a single workspace (never diaries).
+//! Synced blocks: content that the cards, pages and units of one workspace embed, owned
+//! by a container whose permissions govern who reads and edits it (never a diary).
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use thiserror::Error;
 
-use crate::{BlockType, Body, ContainerKind};
+use crate::{BlockType, Body, BodyChange, ContainerKind};
 
-/// Maximum number of synced blocks allowed per workspace.
+/// How many synced blocks a workspace holds at most. One that no body embeds and that
+/// nobody has written for an hour is not counted, and goes when a new one needs its place.
 pub const SYNCED_BLOCKS_PER_WORKSPACE: usize = 200;
 
-/// Maximum UTF-16/character length of a synced block title.
+/// How many characters (Unicode scalar values) a synced block's title has at most.
 pub const SYNCED_BLOCK_TITLE_MAX_CHARS: usize = 120;
 
-/// Maximum serialized JSON byte size of a synced block's `body_json`.
+/// How many bytes a synced block's body has at most, as JSON.
 pub const SYNCED_BLOCK_BODY_MAX_BYTES: usize = 512 * 1024;
 
-/// Maximum UTF-16/character length of a synced block's cached `body_markdown`.
-pub const SYNCED_BLOCK_MARKDOWN_MAX_CHARS: usize = 120_000;
-
-/// Maximum number of usage links tracked on a single synced block.
+/// How many of the blocks that embed a synced block are listed with it at most.
 pub const SYNCED_BLOCK_USAGES_MAX: usize = 200;
 
 /// Validation error for a synced block create or update request.
@@ -27,7 +26,7 @@ pub enum SyncedBlockError {
     /// Title exceeds [`SYNCED_BLOCK_TITLE_MAX_CHARS`].
     #[error("synced block title exceeds {SYNCED_BLOCK_TITLE_MAX_CHARS} characters")]
     TitleTooLong,
-    /// A text field contains U+0000.
+    /// The title contains U+0000.
     #[error("synced block text holds the character U+0000")]
     NulInText,
     /// Serialized `body_json` exceeds [`SYNCED_BLOCK_BODY_MAX_BYTES`].
@@ -36,9 +35,6 @@ pub enum SyncedBlockError {
     /// The body embeds another `syncedBlock` node, which would risk recursion.
     #[error("synced blocks cannot be nested inside another synced block")]
     NestedSyncedBlock,
-    /// `body_markdown` exceeds [`SYNCED_BLOCK_MARKDOWN_MAX_CHARS`].
-    #[error("synced block markdown exceeds {SYNCED_BLOCK_MARKDOWN_MAX_CHARS} characters")]
-    MarkdownTooLong,
     /// Optimistic concurrency version must be at least 1.
     #[error("expectedVersion must be at least 1")]
     InvalidExpectedVersion,
@@ -60,11 +56,12 @@ pub struct SyncedBlockUsage {
     pub block_type: BlockType,
     /// Display title of the host block.
     pub block_title: String,
-    /// Last updated timestamp in milliseconds since Unix epoch.
+    /// When the host block's body began to embed the synced block, in milliseconds
+    /// since the Unix epoch.
     pub updated_at: i64,
 }
 
-/// A bi-directional synced block returned to an authorized reader.
+/// A synced block returned to an authorized reader.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncedBlockView {
@@ -80,11 +77,11 @@ pub struct SyncedBlockView {
     pub can_edit: bool,
     /// Monotonically increasing optimistic-concurrency version (starts at 1).
     pub version: i64,
-    /// Canonical rich-text document body of the synced block.
-    pub body_json: Body,
-    /// Cached plain Markdown rendering of the synced block.
-    pub body_markdown: String,
-    /// Host blocks embedding this synced block that the caller is permitted to read.
+    /// The rich-text body of the synced block; `null` when it is empty.
+    pub body_json: Option<Body>,
+    /// The cards, pages and units whose bodies embed this synced block, those the caller
+    /// may read, at most [`SYNCED_BLOCK_USAGES_MAX`]. Put down by the server from every
+    /// write of a body: a block in the trash is not listed.
     pub usages: Vec<SyncedBlockUsage>,
     /// User who originally created the synced block (empty if account was erased).
     pub created_by: String,
@@ -96,68 +93,59 @@ pub struct SyncedBlockView {
 
 /// Request payload to create a new synced block owned by `sourceContainerId`.
 #[derive(Debug, Clone, PartialEq, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateSyncedBlockRequest {
     /// Container that owns this synced block and governs its view/edit permissions.
     pub source_container_id: String,
     /// Optional short label (`<= 120` chars).
     #[serde(default)]
     pub title: String,
-    /// Initial rich-text document body (must not contain nested `syncedBlock` nodes).
-    pub body_json: Body,
-    /// Optional Markdown representation (`<= 120,000` chars).
-    #[serde(default)]
-    pub body_markdown: String,
-    /// Optional initial host block inside `sourceContainerId` to record in `usages`.
-    #[serde(default)]
-    pub block_id: Option<String>,
+    /// The initial body (no nested `syncedBlock` node); left out, `null` or an empty
+    /// document makes an empty synced block.
+    #[serde(default, deserialize_with = "optional_body")]
+    #[schema(value_type = Option<Body>)]
+    pub body_json: Option<Body>,
 }
 
 /// Request payload to update a synced block's content with optimistic concurrency.
 #[derive(Debug, Clone, PartialEq, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateSyncedBlockRequest {
     /// Optional replacement title (`<= 120` chars). Omit to keep the current title.
     #[serde(default)]
     pub title: Option<String>,
-    /// Replacement rich-text document body (must not contain nested `syncedBlock` nodes).
-    pub body_json: Body,
-    /// Optional replacement Markdown representation (`<= 120,000` chars).
+    /// The new body (no nested `syncedBlock` node): left out keeps the body, `null` or
+    /// an empty document empties it.
     #[serde(default)]
-    pub body_markdown: String,
+    #[schema(value_type = Option<Body>)]
+    pub body_json: BodyChange,
     /// Version the caller last read; mismatch fails with `409 version_conflict`.
     pub expected_version: i64,
 }
 
-/// Request payload to attach a synced block usage to a host block.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct AttachSyncedBlockUsageRequest {
-    /// Host container (wiki, board, or course — never diary) containing `blockId`.
-    pub container_id: String,
-    /// Host block (page, card, or unit) embedding this synced block.
-    pub block_id: String,
+/// Reads a body that may be absent: `null` and an empty document are no body.
+fn optional_body<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Body>, D::Error> {
+    Body::parse(Value::deserialize(deserializer)?).map_err(serde::de::Error::custom)
 }
 
-/// Validates a synced block's title, body size, recursion invariant, and Markdown length.
+/// Validates a synced block's title, body size and recursion invariant.
 ///
 /// # Errors
 ///
 /// Returns [`SyncedBlockError`] if any bound or invariant is violated.
 pub fn validate_synced_block_content(
     title: &str,
-    body_json: &Body,
-    body_markdown: &str,
+    body_json: Option<&Body>,
 ) -> Result<(), SyncedBlockError> {
-    if title.contains('\0') || body_markdown.contains('\0') {
+    if title.contains('\0') {
         return Err(SyncedBlockError::NulInText);
     }
     if title.chars().count() > SYNCED_BLOCK_TITLE_MAX_CHARS {
         return Err(SyncedBlockError::TitleTooLong);
     }
-    if body_markdown.chars().count() > SYNCED_BLOCK_MARKDOWN_MAX_CHARS {
-        return Err(SyncedBlockError::MarkdownTooLong);
-    }
+    let Some(body_json) = body_json else {
+        return Ok(());
+    };
     if body_json.has_synced_blocks() {
         return Err(SyncedBlockError::NestedSyncedBlock);
     }

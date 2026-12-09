@@ -95,13 +95,18 @@ pub(super) fn board_view_markdown(
     format!("[{}]({scheme}{id})", escape_fn(name, false))
 }
 
-/// Formats a `syncedBlock` or `actionButton` node as Markdown.
+/// Formats a `syncedBlock` or `actionButton` node as Markdown. An export carries no link
+/// into the app, as a board view's does not: a synced block is its label alone there.
 pub(super) fn synced_or_button_markdown(
+    names: &Names,
     kind: &str,
     attr: &str,
     escape_fn: impl Fn(&str) -> String,
 ) -> String {
     if kind == "syncedBlock" {
+        if names.export.is_some() {
+            return "Synced block".to_owned();
+        }
         format!("[Synced block](fvoci://synced-block/{attr})")
     } else {
         format!("[{}]", escape_fn(attr))

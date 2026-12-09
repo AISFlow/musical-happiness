@@ -63,7 +63,9 @@ pub(crate) struct BlockCache {
     blocks: BTreeMap<ID, BlockSummary>,
     /// Sparse map of deduplicated `fileId`s for blocks containing `image` or `file` nodes.
     file_ids: HashMap<ID, Box<[String]>>,
-    /// Cached document-order `fileId`s when multiple blocks hold files; invalidated on file edits.
+    /// The `fileId`s of `file_ids` in document order when two or more blocks hold files,
+    /// dropped when such a block is put in, taken out or changed. Nothing moves among the
+    /// root's children of a Y document, so an edit of other blocks keeps it.
     file_order: Option<Box<[String]>>,
     totals: RunningTotals,
 }

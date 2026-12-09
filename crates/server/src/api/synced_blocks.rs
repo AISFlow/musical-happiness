@@ -1,17 +1,16 @@
-//! HTTP routes for workspace-scoped bi-directional synced blocks
+//! HTTP routes for workspace-scoped synced blocks
 //! (`/api/v1/w/{workspaceId}/synced-blocks`).
 
 use axum::body::Bytes;
 use axum::extract::Path;
 use fvoci_model::synced_block::{
-    AttachSyncedBlockUsageRequest, CreateSyncedBlockRequest, SyncedBlockView,
-    UpdateSyncedBlockRequest,
+    CreateSyncedBlockRequest, SyncedBlockView, UpdateSyncedBlockRequest,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::body::decode_object;
-use super::contract::params::{BlockId, MemberWorkspaceId, SyncedBlockId};
+use super::contract::params::{MemberWorkspaceId, SyncedBlockId};
 use super::contract::tag;
 use super::workspace::InLinked;
 use super::{ApiResult, created, json_response, no_content};
@@ -25,23 +24,25 @@ pub(super) fn routes() -> OpenApiRouter<App> {
             handle_update_synced_block,
             handle_delete_synced_block
         ))
-        .routes(routes!(handle_attach_synced_block_usage))
-        .routes(routes!(handle_detach_synced_block_usage))
 }
 
 /// Create a bi-directional synced block
 ///
 /// Creates a workspace-scoped synced block owned by `sourceContainerId` (wiki, board, or
-/// course — never a diary). Requires `Edit` permission on `sourceContainerId`. Bounded
-/// to 200 synced blocks per workspace (409 `synced_block_limit`) and 512 KiB per body;
-/// nested `syncedBlock` nodes are refused (400 `nested_synced_block`).
+/// course — never a diary). Requires `Edit` permission on `sourceContainerId`. A body
+/// that is left out, `null` or an empty document makes an empty synced block. Bounded
+/// to 200 synced blocks per workspace (409 `synced_block_limit`; one that no body embeds
+/// and nobody wrote for an hour gives its place up) and 512 KiB per body; nested
+/// `syncedBlock` nodes are refused (400 `nested_synced_block`). The blocks that embed it
+/// are those whose bodies have its `syncedBlock` node, put down with every write of a
+/// body.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/synced-blocks",
     operation_id = "createSyncedBlock",
     tag = tag::SYNCED_BLOCKS,
     params(MemberWorkspaceId),
-    request_body(content = CreateSyncedBlockRequest, description = "Source container, initial body, and optional initial host block."),
+    request_body(content = CreateSyncedBlockRequest, description = "Source container, title and initial body."),
     responses((status = 201, description = "The created synced block.", body = SyncedBlockView)),
 )]
 async fn handle_create_synced_block(InLinked(ws): InLinked, body: Bytes) -> ApiResult {
@@ -89,7 +90,7 @@ async fn handle_get_synced_block(
     operation_id = "updateSyncedBlock",
     tag = tag::SYNCED_BLOCKS,
     params(MemberWorkspaceId, SyncedBlockId),
-    request_body(content = UpdateSyncedBlockRequest, description = "Replacement body and expected optimistic concurrency version."),
+    request_body(content = UpdateSyncedBlockRequest, description = "Replacement title or body (left out: kept; `null` or an empty document: emptied) and the expected version."),
     responses((status = 200, description = "The updated synced block with incremented version.", body = SyncedBlockView)),
 )]
 async fn handle_update_synced_block(
@@ -110,67 +111,9 @@ async fn handle_update_synced_block(
     Ok(json_response(&view))
 }
 
-/// Record a host block embedding a synced block
-///
-/// Records or refreshes a usage link between `syncedBlockId` and a wiki page, board card,
-/// or course unit (never a diary). Requires `View` on the synced block's source container
-/// and `Edit` on the host container.
-#[utoipa::path(
-    post,
-    path = "/w/{workspaceId}/synced-blocks/{syncedBlockId}/usages",
-    operation_id = "attachSyncedBlockUsage",
-    tag = tag::SYNCED_BLOCKS,
-    params(MemberWorkspaceId, SyncedBlockId),
-    request_body(content = AttachSyncedBlockUsageRequest, description = "Target host container and block embedding the synced block."),
-    responses((status = 204, description = "Usage link recorded.")),
-)]
-async fn handle_attach_synced_block_usage(
-    InLinked(ws): InLinked,
-    Path((_, synced_block_id)): Path<(String, String)>,
-    body: Bytes,
-) -> ApiResult {
-    let request: AttachSyncedBlockUsageRequest = decode_object(&body)?;
-    ws.app
-        .attach_synced_block_usage(
-            &ws.workspace_id,
-            &ws.caller.user_id,
-            &synced_block_id,
-            request,
-        )
-        .await?;
-    Ok(no_content())
-}
-
-/// Remove a host block usage link when detaching a synced block
-///
-/// Removes the usage record for `blockId` on `syncedBlockId`. Requires `Edit` on either
-/// the host container or the synced block's source container.
-#[utoipa::path(
-    delete,
-    path = "/w/{workspaceId}/synced-blocks/{syncedBlockId}/usages/{blockId}",
-    operation_id = "detachSyncedBlockUsage",
-    tag = tag::SYNCED_BLOCKS,
-    params(MemberWorkspaceId, SyncedBlockId, BlockId),
-    responses((status = 204, description = "Usage link removed.")),
-)]
-async fn handle_detach_synced_block_usage(
-    InLinked(ws): InLinked,
-    Path((_, synced_block_id, block_id)): Path<(String, String, String)>,
-) -> ApiResult {
-    ws.app
-        .detach_synced_block_usage(
-            &ws.workspace_id,
-            &ws.caller.user_id,
-            &synced_block_id,
-            &block_id,
-        )
-        .await?;
-    Ok(no_content())
-}
-
 /// Delete a synced block
 ///
-/// Removes a synced block and all of its usage links. Requires `Edit` permission on
+/// Removes a synced block; the bodies that embed it show it as unavailable. Requires `Edit` permission on
 /// `sourceContainerId` and broadcasts a live deletion event to authorized listeners.
 #[utoipa::path(
     delete,

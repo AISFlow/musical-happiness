@@ -76,6 +76,10 @@ pub enum BlockError {
     /// body of a card, a page or a unit ([`BlockType::shows_board_views`]).
     #[error("only the body of a card, a page or a unit shows a board view")]
     BoardViewNotAllowed,
+    /// The body of a diary entry has a synced block or an action button: those go in the
+    /// body of a card, a page or a unit, as a board view does.
+    #[error("only the body of a card, a page or a unit embeds a synced block or a button")]
+    EmbedNotAllowed,
     /// The serialized body exceeds [`crate::BODY_MAX_BYTES`].
     #[error("{}", crate::BodyError::TooLarge)]
     BodyTooLarge,

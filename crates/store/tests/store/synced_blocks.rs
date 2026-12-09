@@ -1,14 +1,15 @@
-//! Store tests for bi-directional synced blocks (`synced_blocks` and
-//! `synced_block_usages`): CRUD, optimistic version conflict, per-workspace cap,
-//! DB trigger enforcement rejecting `ContainerKind::Diary` as source or target,
-//! cross-workspace usage refusal, and organization RLS isolation.
+//! Store tests for synced blocks (`synced_blocks` and `synced_block_usages`): CRUD and
+//! optimistic version conflict, which blocks embed one following their bodies, the trash
+//! of the container that owns one and of a block that embeds one, the per-workspace cap,
+//! and the DB triggers refusing a diary as source or host and a host of another
+//! workspace.
 
 use fvoci_model::{
-    Block, BlockType, Body, Container, ContainerKind, ContainerVisibility, DiaryMaking, Workspace,
-    WorkspaceRole, new_id,
+    Block, BlockPatch, BlockType, Body, BodyChange, Container, ContainerKind, ContainerVisibility,
+    DiaryMaking, Workspace, WorkspaceRole, new_id,
 };
 use fvoci_store::synced_blocks::{
-    AttachUsageOutcome, CreateSyncedBlockOutcome, NewSyncedBlock, UpdateSyncedBlockOutcome,
+    CreateSyncedBlockOutcome, NewSyncedBlock, StoredSyncedBlock, UpdateSyncedBlockOutcome,
 };
 use fvoci_store::{Store, StoreError};
 
@@ -18,6 +19,17 @@ fn doc_body(text: &str) -> Body {
     Body::from_stored(serde_json::json!({
         "type": "doc",
         "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]
+    }))
+}
+
+/// A body that embeds the synced block `id` below a line of text.
+fn embedding(id: &str) -> Body {
+    Body::from_stored(serde_json::json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Above"}]},
+            {"type": "syncedBlock", "attrs": {"id": id}}
+        ]
     }))
 }
 
@@ -61,145 +73,295 @@ async fn make_container_and_block(
     (container, block)
 }
 
-/// Seeds a synced block and a usage row for `tenancy_tables::something_in_every_table`.
-pub(crate) async fn seed_for_tenancy(
+/// Makes a synced block owned by `source` with `body`, which must be made.
+async fn make_synced(
     store: &Store,
-    board: &Container,
-    comment: &Block,
+    source: &Container,
+    body: Option<&Body>,
     user_id: &str,
-) {
-    let body = doc_body("Synced tenancy seed");
-    let id = new_id();
+) -> StoredSyncedBlock {
     let created = store
         .create_synced_block(NewSyncedBlock {
-            id: &id,
-            workspace_id: &board.workspace_id,
-            source_container_id: &board.id,
-            title: "Tenancy synced block",
-            body_json: &body,
-            body_markdown: "Synced tenancy seed",
-            initial_block_id: Some(&comment.parent_id),
+            id: &new_id(),
+            workspace_id: &source.workspace_id,
+            source_container_id: &source.id,
+            title: "Shared",
+            body_json: body,
             created_by: user_id,
-        })
-        .await
-        .expect("synced block seeded");
-    assert!(
-        matches!(created, CreateSyncedBlockOutcome::Created(_)),
-        "expected Created, got {created:?}"
-    );
-}
-
-#[tokio::test]
-async fn synced_block_crud_optimistic_concurrency_and_usages() {
-    let test = common::setup().await;
-    let user_id = common::user(&test, "sync-owner").await;
-    let ws = test.workspace_id.clone();
-    let (wiki, page) =
-        make_container_and_block(&test, &ws, ContainerKind::Wiki, BlockType::Page, &user_id).await;
-    let (board, card) =
-        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
-
-    let sb_id = new_id();
-    let v1_body = doc_body("Shared sprint goals");
-    let created = test
-        .create_synced_block(NewSyncedBlock {
-            id: &sb_id,
-            workspace_id: &ws,
-            source_container_id: &wiki.id,
-            title: "Sprint Goals",
-            body_json: &v1_body,
-            body_markdown: "Shared sprint goals",
-            initial_block_id: Some(&page.id),
-            created_by: &user_id,
         })
         .await
         .expect("create synced block");
     let CreateSyncedBlockOutcome::Created(stored) = created else {
         panic!("expected Created, got {created:?}");
     };
-    assert_eq!(stored.version, 1, "initial version must be 1");
-    assert_eq!(stored.usages.len(), 1, "initial usage count must be 1");
+    *stored
+}
+
+/// Gives the block `block_id` the body `body`.
+async fn write_body(store: &Store, block_id: &str, body: Body, user_id: &str) {
+    let patch = BlockPatch {
+        body: BodyChange::Set(body),
+        ..BlockPatch::default()
+    };
+    store
+        .patch_block(block_id, &patch, user_id)
+        .await
+        .expect("body written");
+}
+
+/// The blocks, sorted, that the store says embed `synced_block_id`.
+async fn embedders(store: &Store, workspace_id: &str, synced_block_id: &str) -> Vec<String> {
+    let mut ids: Vec<String> = store
+        .get_synced_block(workspace_id, synced_block_id)
+        .await
+        .expect("read")
+        .expect("the synced block is there")
+        .usages
+        .into_iter()
+        .map(|usage| usage.block_id)
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+fn sorted(ids: &[&str]) -> Vec<String> {
+    let mut ids: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// Seeds a synced block and a block that embeds it for
+/// `tenancy_tables::something_in_every_table`.
+pub(crate) async fn seed_for_tenancy(store: &Store, board: &Container, user_id: &str) {
+    let synced = make_synced(
+        store,
+        board,
+        Some(&doc_body("Synced tenancy seed")),
+        user_id,
+    )
+    .await;
+    let mut card = Block {
+        id: new_id(),
+        container_id: board.id.clone(),
+        block_type: BlockType::Card,
+        title: "Embeds a synced block".to_owned(),
+        body: Some(embedding(&synced.id)),
+        ..Block::default()
+    };
+    common::insert_blocks(store, std::slice::from_mut(&mut card), user_id).await;
+}
+
+#[tokio::test]
+async fn synced_block_crud_optimistic_concurrency_and_embedding_bodies() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "sync-owner").await;
+    let ws = test.workspace_id.clone();
+    let (wiki, page) =
+        make_container_and_block(&test, &ws, ContainerKind::Wiki, BlockType::Page, &user_id).await;
+    let (_, card) =
+        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
+
+    let stored = make_synced(&test, &wiki, None, &user_id).await;
+    let sb_id = stored.id.clone();
     assert_eq!(
-        stored.usages[0].block_id, page.id,
-        "initial usage must be page"
+        (stored.version, &stored.body_json, stored.usages.len()),
+        (1, &None, 0),
+        "an empty synced block that nothing embeds yet"
     );
 
-    let attached = test
-        .attach_synced_block_usage(&ws, &sb_id, &board.id, &card.id)
-        .await
-        .expect("attach usage");
+    write_body(&test, &page.id, embedding(&sb_id), &user_id).await;
+    write_body(&test, &card.id, embedding(&sb_id), &user_id).await;
     assert_eq!(
-        attached,
-        AttachUsageOutcome::Attached {
-            source_container_id: wiki.id.clone(),
-            version: 1
-        },
-        "attaching card usage must succeed"
+        embedders(&test, &ws, &sb_id).await,
+        sorted(&[&page.id, &card.id])
     );
 
     let v2_body = doc_body("Updated sprint goals");
-    let conflict = test
-        .update_synced_block(&ws, &sb_id, Some("v2"), &v2_body, "Updated", 99)
-        .await
-        .expect("update attempt");
-    assert_eq!(
-        conflict,
-        UpdateSyncedBlockOutcome::VersionConflict { current_version: 1 },
-        "stale expected_version must report VersionConflict"
-    );
-
     let updated = test
-        .update_synced_block(&ws, &sb_id, Some("v2"), &v2_body, "Updated", 1)
+        .update_synced_block(&ws, &sb_id, None, &BodyChange::Set(v2_body.clone()), 1)
         .await
-        .expect("update succeeds");
-    let UpdateSyncedBlockOutcome::Updated(after) = updated else {
+        .expect("update");
+    let UpdateSyncedBlockOutcome::Updated(v2) = updated else {
         panic!("expected Updated, got {updated:?}");
     };
-    assert_eq!(after.version, 2, "version must increment to 2");
-    assert_eq!(after.title, "v2", "title must update to v2");
-    assert_eq!(
-        after.usages.len(),
-        2,
-        "both usages must remain after update"
-    );
-
-    assert!(
-        test.detach_synced_block_usage(&ws, &sb_id, &card.id)
-            .await
-            .expect("detach"),
-        "detaching card usage must report true"
-    );
-    let fetched = test
-        .get_synced_block(&ws, &sb_id)
+    assert_eq!((v2.version, v2.body_json), (2, Some(v2_body)));
+    let stale = test
+        .update_synced_block(&ws, &sb_id, Some("Late"), &BodyChange::Clear, 1)
         .await
-        .expect("get")
-        .expect("exists");
+        .expect("stale update");
     assert_eq!(
-        fetched.usages.len(),
-        1,
-        "one usage must remain after detach"
+        stale,
+        UpdateSyncedBlockOutcome::VersionConflict { current_version: 2 },
+        "a stale version is refused"
     );
-    assert_eq!(
-        fetched.usages[0].block_id, page.id,
-        "remaining usage must be page"
-    );
+    let cleared = test
+        .update_synced_block(&ws, &sb_id, Some("Emptied"), &BodyChange::Clear, 2)
+        .await
+        .expect("clear");
+    let UpdateSyncedBlockOutcome::Updated(v3) = cleared else {
+        panic!("expected Updated, got {cleared:?}");
+    };
+    assert_eq!((v3.title.as_str(), v3.body_json), ("Emptied", None));
+
+    // A body that no longer embeds it, or no body, is no longer listed.
+    write_body(&test, &card.id, doc_body("Something else"), &user_id).await;
+    assert_eq!(embedders(&test, &ws, &sb_id).await, sorted(&[&page.id]));
 
     assert_eq!(
         test.delete_synced_block(&ws, &sb_id).await.expect("delete"),
-        Some(wiki.id),
-        "delete must return source container id"
+        Some(wiki.id.clone())
     );
     assert!(
         test.get_synced_block(&ws, &sb_id)
             .await
-            .expect("get after delete")
+            .expect("read")
             .is_none(),
-        "deleted synced block must no longer exist"
+        "a deleted synced block is not there"
     );
 }
 
 #[tokio::test]
-async fn db_triggers_refuse_diary_source_and_usage_and_cross_workspace_attach() {
+async fn trashing_and_restoring_the_source_board_keeps_the_synced_block_and_its_usages() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "sync-trash").await;
+    let ws = test.workspace_id.clone();
+    let (board, card) =
+        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
+    let (_, page) =
+        make_container_and_block(&test, &ws, ContainerKind::Wiki, BlockType::Page, &user_id).await;
+    let (_, gone_page) =
+        make_container_and_block(&test, &ws, ContainerKind::Wiki, BlockType::Page, &user_id).await;
+    let body = doc_body("Shared by the board and the wiki");
+    let sb_id = make_synced(&test, &board, Some(&body), &user_id).await.id;
+    for host in [&card.id, &page.id, &gone_page.id] {
+        write_body(&test, host, embedding(&sb_id), &user_id).await;
+    }
+    let before = test
+        .get_synced_block(&ws, &sb_id)
+        .await
+        .expect("read")
+        .expect("the synced block is there");
+
+    test.delete_container(&board.id, &user_id)
+        .await
+        .expect("board trashed");
+    assert!(
+        test.get_synced_block(&ws, &sb_id)
+            .await
+            .expect("read")
+            .is_none(),
+        "a synced block of a board in the trash is read by nobody"
+    );
+    // Meanwhile one page stops embedding it: it is not listed once the board is back.
+    write_body(&test, &gone_page.id, doc_body("No longer"), &user_id).await;
+    test.undelete_container(&board.id, &user_id)
+        .await
+        .expect("board restored");
+
+    let after = test
+        .get_synced_block(&ws, &sb_id)
+        .await
+        .expect("read")
+        .expect("the synced block comes back with its board");
+    assert_eq!(
+        (&after.title, &after.body_json, after.version),
+        (&before.title, &before.body_json, before.version),
+        "it comes back as it went"
+    );
+    assert_eq!(
+        embedders(&test, &ws, &sb_id).await,
+        sorted(&[&card.id, &page.id]),
+        "the card of the board and the page of the wiki still embed it"
+    );
+}
+
+#[tokio::test]
+async fn a_block_in_the_trash_keeps_its_synced_block_in_use() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "sync-host-trash").await;
+    let ws = test.workspace_id.clone();
+    let (wiki, page) =
+        make_container_and_block(&test, &ws, ContainerKind::Wiki, BlockType::Page, &user_id).await;
+    let sb_id = make_synced(&test, &wiki, Some(&doc_body("Kept")), &user_id)
+        .await
+        .id;
+    write_body(&test, &page.id, embedding(&sb_id), &user_id).await;
+
+    test.delete_block(&page.id, &user_id)
+        .await
+        .expect("page trashed");
+    assert_eq!(
+        embedders(&test, &ws, &sb_id).await,
+        Vec::<String>::new(),
+        "a page in the trash is not listed"
+    );
+    test.undelete_block(&page.id, &user_id)
+        .await
+        .expect("page restored");
+    assert_eq!(embedders(&test, &ws, &sb_id).await, sorted(&[&page.id]));
+}
+
+#[tokio::test]
+async fn the_cap_counts_what_is_embedded_or_new_and_lets_long_unused_ones_go() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "sync-cap").await;
+    let ws = test.workspace_id.clone();
+    let (wiki, page) =
+        make_container_and_block(&test, &ws, ContainerKind::Wiki, BlockType::Page, &user_id).await;
+    let cap = fvoci_model::synced_block::SYNCED_BLOCKS_PER_WORKSPACE;
+    // One embedded by a page in the trash, the rest by nothing.
+    let embedded = make_synced(&test, &wiki, None, &user_id).await.id;
+    write_body(&test, &page.id, embedding(&embedded), &user_id).await;
+    test.delete_block(&page.id, &user_id)
+        .await
+        .expect("page trashed");
+    for _ in 1..cap {
+        make_synced(&test, &wiki, None, &user_id).await;
+    }
+    let attempt = |store: &Store| {
+        let (store, wiki, user_id) = (store.clone(), wiki.clone(), user_id.clone());
+        async move {
+            store
+                .create_synced_block(NewSyncedBlock {
+                    id: &new_id(),
+                    workspace_id: &wiki.workspace_id,
+                    source_container_id: &wiki.id,
+                    title: "",
+                    body_json: None,
+                    created_by: &user_id,
+                })
+                .await
+                .expect("create")
+        }
+    };
+    assert_eq!(
+        attempt(&test).await,
+        CreateSyncedBlockOutcome::LimitReached,
+        "new ones that nothing embeds yet still count"
+    );
+
+    // An hour later, the unused ones give their places up; the embedded one stays.
+    test.execute_unchecked(&format!(
+        "UPDATE synced_blocks SET updated_at = updated_at - interval '2 hours' \
+         WHERE workspace_id = '{ws}'"
+    ))
+    .await
+    .expect("aged");
+    assert!(
+        matches!(attempt(&test).await, CreateSyncedBlockOutcome::Created(_)),
+        "a full workspace of long unused synced blocks takes a new one"
+    );
+    assert!(
+        test.get_synced_block(&ws, &embedded)
+            .await
+            .expect("read")
+            .is_some(),
+        "what a page in the trash embeds is kept"
+    );
+}
+
+#[tokio::test]
+async fn db_triggers_refuse_diary_source_and_usage() {
     let test = common::setup().await;
     let user_id = common::user(&test, "diary-guard").await;
     let (own, own_ws) = common::in_own_space(&test, &user_id).await;
@@ -225,7 +387,6 @@ async fn db_triggers_refuse_diary_source_and_usage_and_cross_workspace_attach() 
         ..Block::default()
     };
     common::insert_blocks(&own, std::slice::from_mut(&mut entry), &user_id).await;
-
     let (wiki, _) = make_container_and_block(
         &own,
         &own_ws,
@@ -235,16 +396,13 @@ async fn db_triggers_refuse_diary_source_and_usage_and_cross_workspace_attach() 
     )
     .await;
 
-    let body = doc_body("Never in diary");
     let from_diary = own
         .create_synced_block(NewSyncedBlock {
             id: &new_id(),
             workspace_id: &own_ws,
             source_container_id: &diary.id,
             title: "Bad",
-            body_json: &body,
-            body_markdown: "Never in diary",
-            initial_block_id: None,
+            body_json: None,
             created_by: &user_id,
         })
         .await
@@ -254,12 +412,11 @@ async fn db_triggers_refuse_diary_source_and_usage_and_cross_workspace_attach() 
         CreateSyncedBlockOutcome::SourceNotFound,
         "diary source must be refused"
     );
-
     let trigger_err = own
         .execute_unchecked(&format!(
             "INSERT INTO synced_blocks \
-             (id, org_id, workspace_id, source_container_id, title, body_json, body_markdown, version, created_by, created_at, updated_at) \
-             VALUES ('{}', '{own_org}', '{own_ws}', '{}', 'Bad', '{{\"type\":\"doc\",\"content\":[{{\"type\":\"paragraph\"}}]}}', '', 1, '{user_id}', now(), now())",
+             (id, org_id, workspace_id, source_container_id, title, version, created_by, created_at, updated_at) \
+             VALUES ('{}', '{own_org}', '{own_ws}', '{}', 'Bad', 1, '{user_id}', now(), now())",
             new_id(),
             diary.id
         ))
@@ -267,38 +424,20 @@ async fn db_triggers_refuse_diary_source_and_usage_and_cross_workspace_attach() 
         .expect_err("DB trigger must refuse diary as synced_block source");
     assert!(is_restrict_violation(&trigger_err), "got {trigger_err:?}");
 
-    let valid_sb_id = new_id();
-    let ok = own
-        .create_synced_block(NewSyncedBlock {
-            id: &valid_sb_id,
-            workspace_id: &own_ws,
-            source_container_id: &wiki.id,
-            title: "Legit",
-            body_json: &body,
-            body_markdown: "Never in diary",
-            initial_block_id: None,
-            created_by: &user_id,
-        })
-        .await
-        .expect("valid created");
-    assert!(
-        matches!(ok, CreateSyncedBlockOutcome::Created(_)),
-        "valid wiki synced block must be created: {ok:?}"
-    );
-
+    let valid_sb_id = make_synced(&own, &wiki, None, &user_id).await.id;
     let usage_err = own
         .execute_unchecked(&format!(
-            "INSERT INTO synced_block_usages (org_id, synced_block_id, container_id, block_id, updated_at) \
-             VALUES ('{own_org}', '{valid_sb_id}', '{}', '{}', now())",
-            diary.id, entry.id
+            "INSERT INTO synced_block_usages (org_id, synced_block_id, block_id, embedded_at) \
+             VALUES ('{own_org}', '{valid_sb_id}', '{}', now())",
+            entry.id
         ))
         .await
-        .expect_err("DB trigger must refuse diary as usage target");
+        .expect_err("DB trigger must refuse a diary entry as a host");
     assert!(is_restrict_violation(&usage_err), "got {usage_err:?}");
 }
 
 #[tokio::test]
-async fn db_trigger_refuses_cross_workspace_usage() {
+async fn a_host_of_another_workspace_is_refused_and_not_derived() {
     let test = common::setup().await;
     let user_id = common::user(&test, "cross-ws-guard").await;
     let ws1 = test.workspace_id.clone();
@@ -313,7 +452,7 @@ async fn db_trigger_refuses_cross_workspace_usage() {
         .expect("ws2 member");
     let (wiki, _) =
         make_container_and_block(&test, &ws1, ContainerKind::Wiki, BlockType::Page, &user_id).await;
-    let (other_board, other_card) = make_container_and_block(
+    let (_, other_card) = make_container_and_block(
         &test,
         &ws2.id,
         ContainerKind::Board,
@@ -321,32 +460,16 @@ async fn db_trigger_refuses_cross_workspace_usage() {
         &user_id,
     )
     .await;
+    let sb_id = make_synced(&test, &wiki, None, &user_id).await.id;
 
-    let sb_id = new_id();
-    let body = doc_body("Scoped to ws1");
-    let ok = test
-        .create_synced_block(NewSyncedBlock {
-            id: &sb_id,
-            workspace_id: &ws1,
-            source_container_id: &wiki.id,
-            title: "WS1 Sync",
-            body_json: &body,
-            body_markdown: "Scoped to ws1",
-            initial_block_id: None,
-            created_by: &user_id,
-        })
-        .await
-        .expect("created");
-    assert!(
-        matches!(ok, CreateSyncedBlockOutcome::Created(_)),
-        "ws1 synced block created: {ok:?}"
-    );
-
+    // A body of another workspace that names it embeds nothing of this one.
+    write_body(&test, &other_card.id, embedding(&sb_id), &user_id).await;
+    assert_eq!(embedders(&test, &ws1, &sb_id).await, Vec::<String>::new());
     let cross_ws_err = test
         .execute_unchecked(&format!(
-            "INSERT INTO synced_block_usages (org_id, synced_block_id, container_id, block_id, updated_at) \
-             VALUES ('{}', '{sb_id}', '{}', '{}', now())",
-            test.org_id, other_board.id, other_card.id
+            "INSERT INTO synced_block_usages (org_id, synced_block_id, block_id, embedded_at) \
+             VALUES ('{}', '{sb_id}', '{}', now())",
+            test.org_id, other_card.id
         ))
         .await
         .expect_err("DB trigger must refuse cross-workspace usage");

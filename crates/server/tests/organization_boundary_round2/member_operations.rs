@@ -821,7 +821,7 @@ async fn wiki_with_a_page(
     let synced = founder
         .post(
             &format!("{at}/synced-blocks"),
-            &json!({"sourceContainerId": wiki, "blockId": page, "title": name, "bodyJson": said}),
+            &json!({"sourceContainerId": wiki, "title": name, "bodyJson": said}),
         )
         .await
         .value();

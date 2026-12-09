@@ -106,7 +106,11 @@ export function drawActionButton(
   return drawStaticButton(place, label, config !== undefined);
 }
 
-/** Mounts every action button placeholder inside a rendered read-only body (`BodyView.svelte`). */
+/**
+ * Mounts every action button placeholder inside a rendered read-only body
+ * (`BodyView.svelte`). `_placed` are what was placed in `root`, so that an
+ * attachment draws again when they change.
+ */
 export function mountActionButtons(
   root: HTMLElement,
   mount: MountActionButton | undefined,
