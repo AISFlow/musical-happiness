@@ -9,7 +9,7 @@
 //! number is never given again, also once its card is gone for good. The trash keeps a
 //! card's number with the card and a board's next number with the board.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use fvoci_model::{Block, BlockType};
 
@@ -90,6 +90,27 @@ impl Store {
                 .transpose()?
                 .flatten()
                 .filter(|s| !s.is_empty()))
+        })
+        .await
+    }
+
+    /// The card ID prefixes the boards of `workspace_id` have.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn workspace_card_id_prefixes(
+        &self,
+        workspace_id: &str,
+    ) -> Result<HashSet<String>, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql(
+                "SELECT card_id_prefix FROM containers \
+                 WHERE card_id_prefix IS NOT NULL AND workspace_id = ",
+            );
+            sql.bind(Id(workspace_id));
+            let rows = scope.fetch_all(sql).await?;
+            rows.iter().map(|row| row.text(0)).collect()
         })
         .await
     }
