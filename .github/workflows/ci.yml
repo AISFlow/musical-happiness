@@ -88,7 +88,7 @@ jobs:
   rust-check:
     name: cargo xtask check, the S3 tests and the workflows
     runs-on: ubuntu-26.04
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -243,7 +243,7 @@ jobs:
     needs: plan
     if: ${{ !contains(needs.plan.outputs.skip, '"web-check"') }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -271,7 +271,7 @@ jobs:
     needs: plan
     if: ${{ !contains(needs.plan.outputs.skip, '"web-unit"') }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -381,13 +381,15 @@ jobs:
   # The real server, built once here, serving the build of `web-build` on PostgreSQL 18.
   # Runs both live groups (`first-use` and `orgs`, non-overlapping ports in
   # playwright.live.config.ts) sequentially on one runner so `fvoci-server` is compiled
-  # once instead of twice.
+  # once instead of twice. A quick runner takes 33 to 39 minutes of this (7 to build
+  # the server, 25 to 30 of tests); the limit leaves room for a runner whose package
+  # mirror is slow and for the tests the suite still gains.
   web-e2e-live:
     name: web e2e:live
     needs: [plan, web-build]
     if: ${{ !contains(needs.plan.outputs.skip, '"web-e2e-live"') }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
