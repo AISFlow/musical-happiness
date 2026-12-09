@@ -8,8 +8,12 @@
  */
 import { INTENT_MS, previewsHere } from './reference-preview.ts';
 
-/** The root of a body's editor, editable or not. */
-const BODY = '.ProseMirror';
+/**
+ * The root of a body, editable or only read (BodyEditor.svelte, BodyView.svelte).
+ * By the app's own class: the editing library's would put its name in the shell,
+ * which carries nothing of the editor until a body is opened (e2e/card.spec.ts).
+ */
+const BODY = '.doc-body';
 /** What is in a body but is no text a citation is read in. */
 const NOT_CITING = 'code, pre, .katex, a[href]';
 /** An atom of a body (a mention, a reference, a formula): no text of the body's own. */
