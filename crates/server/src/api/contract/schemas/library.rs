@@ -1,0 +1,66 @@
+//! OpenAPI schema member-presence table for Wave 25B Paper RAG and citation wire types.
+
+use super::Members;
+
+pub(super) const LIBRARY: &[(&str, Members)] = &[
+    ("LibraryAuthor", Members::Only(&[])),
+    ("PaperVisibilityKind", Members::AsWritten),
+    ("IngestStatus", Members::AsWritten),
+    ("SkipReason", Members::AsWritten),
+    ("CitationTargetKind", Members::AsWritten),
+    (
+        "LibraryItemView",
+        Members::AllBut(&[
+            "workspaceId",
+            "title",
+            "authors",
+            "year",
+            "doi",
+            "venue",
+            "citekey",
+            "davNodeId",
+            "fileName",
+            "skipReason",
+        ]),
+    ),
+    ("LibraryItemListResponse", Members::All),
+    ("LibraryItemDetailView", Members::All),
+    ("VisibilityItemRef", Members::Only(&["itemKey"])),
+    (
+        "BatchVisibilityRequest",
+        Members::Only(&["items", "visibility"]),
+    ),
+    ("BatchVisibilityResponse", Members::All),
+    ("SnippetHighlight", Members::All),
+    (
+        "PaperSearchHit",
+        Members::AllBut(&[
+            "ownerId",
+            "libraryId",
+            "itemKey",
+            "davNodeId",
+            "authors",
+            "year",
+            "doi",
+            "venue",
+            "citekey",
+            "pageNumber",
+        ]),
+    ),
+    ("PaperSearchResponse", Members::All),
+    ("PaperPageView", Members::All),
+    (
+        "PaperPagesResponse",
+        Members::AllBut(&["item", "backlinks"]),
+    ),
+    ("IngestIdentifierRequest", Members::Only(&["identifier"])),
+    ("IngestIdentifierResponse", Members::All),
+    ("ImportBibliographyResponse", Members::All),
+    ("CreateCitationRequest", Members::Only(&[])),
+    ("PaperCitationView", Members::All),
+    (
+        "PaperBacklinkView",
+        Members::AllBut(&["pageNumber", "quote"]),
+    ),
+    ("PaperBacklinksResponse", Members::All),
+];

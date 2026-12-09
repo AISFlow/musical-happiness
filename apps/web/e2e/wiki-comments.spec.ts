@@ -220,6 +220,12 @@ for (const role of ['viewer', 'commenter'] as const) {
     await expect(theirs.getByRole('button', deleteButton)).toHaveCount(0);
     await expect(composer(page)).toHaveCount(role === 'commenter' ? 1 : 0);
     if (role === 'commenter') {
+      // Until the page's room and the editor are there, the body is drawn as it was read:
+      // lower, and without the line that says it may only be read. Both come in above the
+      // field and push it down, under a press on "Send". Written once they are in.
+      const body = page.getByTestId('page-body');
+      await expect(body).toHaveAttribute('data-room', 'joined');
+      await expect(body).toHaveAttribute('data-editor', 'reading');
       await writeComment(page, 'My own');
       const mine = commentRows(page).last();
       await expect(mine.locator('[data-action="edit"]')).toBeVisible();

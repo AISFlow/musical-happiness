@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::course_schedule::LearningTodayItem;
+use crate::goal::TodayGoalCheckin;
 use crate::recurrence::Recurrence;
 use crate::unit_review::TodayReviewItem;
 
@@ -223,4 +224,11 @@ pub struct AccountToday {
     /// Whether more than 100 trips matched across open workspaces.
     #[serde(default)]
     pub has_more_trips: bool,
+    /// The caller's goals under way that ask for this week's check-in, across open
+    /// workspaces (up to 100).
+    #[serde(default)]
+    pub due_goal_checkins: Vec<TodayGoalCheckin>,
+    /// Whether more than 100 goals asked for a check-in across open workspaces.
+    #[serde(default)]
+    pub has_more_due_goal_checkins: bool,
 }

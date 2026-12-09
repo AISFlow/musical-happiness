@@ -18,6 +18,9 @@ use crate::api::mcp::automations::{ListAutomationsArguments, SetAutomationEnable
 use crate::api::mcp::fsrs::{
     CreateReviewCardArguments, GetStudyUnitLinksArguments, ListDueReviewCardsArguments,
 };
+use crate::api::mcp::papers::{
+    PaperIngestIdentifierArguments, PaperReadPagesArguments, PaperSearchArguments,
+};
 
 impl Tool {
     /// What a person reads it as.
@@ -40,6 +43,8 @@ impl Tool {
             Self::ListDueReviewCards => "List due FSRS review cards",
             Self::GetStudyUnitLinks => "Read study unit links",
             Self::ListAutomations => "List automations of a board",
+            Self::PaperSearch => "Search papers and PDF pages",
+            Self::PaperReadPages => "Read pages of a paper",
             Self::SaveCard => "Save a card",
             Self::SaveCards => "Change cards alike",
             Self::SavePageOrUnit => "Save a page or unit",
@@ -49,6 +54,7 @@ impl Tool {
             Self::RecordUnitReview => "Record a unit review",
             Self::CreateReviewCard => "Create a source-anchored FSRS review card",
             Self::SetAutomationEnabled => "Turn an automation on or off",
+            Self::PaperIngestIdentifier => "Ingest a paper by DOI or arXiv",
         }
     }
 
@@ -145,6 +151,23 @@ impl Tool {
                  (enabled) or paused and why, what fires it (trigger), what must hold of the card \
                  (conditions) and what it does (actions), in the order the rules run."
             }
+            other => other.extra_description(),
+        }
+    }
+
+    /// Descriptions for paper RAG and write tools.
+    fn extra_description(self) -> &'static str {
+        match self {
+            Self::PaperSearch => {
+                "Search the caller's own private library items and papers explicitly shared with \
+                 the workspace by page-level Korean/multilingual text and bibliographic metadata, \
+                 returning page numbers and original NFC snippets with character-offset highlights."
+            }
+            Self::PaperReadPages => {
+                "Read up to 10 pages (capped at 32 KiB total UTF-8) of original NFC text from a \
+                 visible paper or WebDAV PDF by itemKey or davNodeId, including permission-filtered \
+                 Lab Citation Backlinks from readable board cards and wiki pages."
+            }
             other => other.write_description(),
         }
     }
@@ -200,6 +223,12 @@ impl Tool {
                  the board as it is now and runs with the caller's rights from then on; turned \
                  off, it keeps its owner."
             }
+            Self::PaperIngestIdentifier => {
+                "Ingest an academic paper by DOI or arXiv identifier/URL from allowlisted Crossref \
+                 and arXiv endpoints (fetching bibliographic metadata and Open-Access PDF when \
+                 available into the caller's private library by default). Requires \
+                 can_ingest_doi_arxiv when entitlements are enabled."
+            }
             _ => unreachable!("only write tools reach write_description"),
         }
     }
@@ -223,6 +252,8 @@ impl Tool {
             Self::ListDueReviewCards => ListDueReviewCardsArguments::schema(),
             Self::GetStudyUnitLinks => GetStudyUnitLinksArguments::schema(),
             Self::ListAutomations => ListAutomationsArguments::schema(),
+            Self::PaperSearch => PaperSearchArguments::schema(),
+            Self::PaperReadPages => PaperReadPagesArguments::schema(),
             Self::SaveCard => SaveCardArguments::schema(),
             Self::SaveCards => SaveCardsArguments::schema(),
             Self::SavePageOrUnit => SavePageOrUnitArguments::schema(),
@@ -232,6 +263,7 @@ impl Tool {
             Self::RecordUnitReview => RecordUnitReviewArguments::schema(),
             Self::CreateReviewCard => CreateReviewCardArguments::schema(),
             Self::SetAutomationEnabled => SetAutomationEnabledArguments::schema(),
+            Self::PaperIngestIdentifier => PaperIngestIdentifierArguments::schema(),
         };
         serde_json::to_value(schema).expect("a schema is JSON")
     }

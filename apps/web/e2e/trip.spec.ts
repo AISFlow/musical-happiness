@@ -520,6 +520,9 @@ test.describe('on a phone', () => {
     for (const pane of ['notes', 'map', 'money'] as const) {
       await page.getByTestId(`trip-tab-${pane}`).click();
       await expect(page.getByTestId(`trip-tab-${pane}`)).toHaveAttribute('aria-selected', 'true');
+      // Until its room and the editor are there, the note is drawn as it was read, its task
+      // boxes outside the editor that the sweep leaves out: the sweep waits for the editor.
+      if (pane === 'notes') await noteEditor(page);
       await sweep(pane);
     }
     await drawer(page.getByTestId('trip-settings'), 'trip-settings-drawer');

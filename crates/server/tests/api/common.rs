@@ -279,8 +279,7 @@ impl Setup {
         self
     }
 
-    /// Sends mail by the way of `settings` (a fake provider's), with the limits of
-    /// `smtp`.
+    /// Sends mail by the way of `settings` (a fake provider's), with the limits of `smtp`.
     pub(crate) fn mail(
         mut self,
         (smtp, mail): (
@@ -371,9 +370,8 @@ impl Setup {
             skip_websocket_pings: true,
             // Importing the templates is slow; only tests that ask for them pay it.
             skip_template_init: !self.with_templates,
-            // Whom to tell is worked off where a test says so (`tend_notifications`):
-            // a task that reads the database every second is in the way of the tests
-            // that count its reads. It runs in the test that turns it on.
+            // Whom to tell, and the papers, are worked off where a test says so (`tend_*`):
+            // a task that reads the database every second is in the way of counted reads.
             notifications_by_hand: true,
             // Every client of a test comes from one address, and many sign in at once.
             // The limit by address is tested where a test turns it on.
@@ -473,6 +471,7 @@ impl Setup {
                 .scoped(fvoci_store::Tenant::org(&org_id).expect("the fixture organization")),
             None => server.app().clone(),
         };
+        app.sweep_papers_by_hand();
         let metrics_address = server.metrics_address();
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", self.listen_port))
             .await
@@ -836,6 +835,7 @@ impl TestServer {
             .await
             .expect("the server starts again");
         let app = server.app().scoped(self.app.store().tenant());
+        app.sweep_papers_by_hand();
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .expect("a local port is free");

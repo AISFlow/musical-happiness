@@ -4,6 +4,12 @@
 
 #[path = "member_operations/catalog.rs"]
 mod catalog;
+#[path = "member_operations/goals.rs"]
+mod goals;
+#[path = "member_operations/inline_comments.rs"]
+mod inline_comments;
+#[path = "member_operations/library.rs"]
+mod library;
 #[path = "member_operations/lists.rs"]
 mod lists;
 #[path = "member_operations/reader.rs"]
@@ -80,9 +86,13 @@ struct Named {
     notification: String,
     /// A running time entry the member started on the card.
     time_entry: String,
-    inline_thread: String,
-    inline_message: String,
+    /// The member's inline thread on the card and its first message.
+    inline_thread: [String; 2],
+    /// The founder's goal, its key result counting the board's cards, and its check-in.
+    goal: [String; 3],
     reader: reader::ReaderFixtures,
+    /// Library item, DAV file, and card/block citations seeded for Wave 25B.
+    library: library::LibraryFixtures,
 }
 
 /// The identifier of a comment that `founder` writes on `card` of `board`.
@@ -144,6 +154,9 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteUnitReview"
         | "deleteUnitNote"
         | "deleteFsrsCard"
+        | "deleteGoal"
+        | "deleteGoalKeyResult"
+        | "deleteGoalCheckin"
         | "deleteCatalogEntryCover"
         | "deleteReaderFeed"
         | "deleteReaderItem"
@@ -158,6 +171,8 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteTimeEntry"
         | "deleteInlineCommentMessage"
         | "deleteCalendarFeed"
+        | "deleteCardCitation"
+        | "deleteBlockCitation"
         | "removeWorkspaceMember"
         | "removeMember" => 1,
         _ => 0,
@@ -195,77 +210,66 @@ impl Named {
         } else {
             &self.card
         };
-        routines::routine_path(template.trim_start_matches("/api/v1"), &self.routine)
-            .replace("{workspaceId}", &self.workspace)
-            .replace("{orgId}", &self.org)
-            .replace("{containerId}", &self.board)
-            .replace("{boardId}", &self.board)
-            .replace("{viewId}", &self.view)
-            .replace("{formId}", &self.form)
-            .replace("{automationId}", &self.automation)
-            .replace("{cardId}", &self.card)
-            .replace("{fsrsCardId}", &self.fsrs_card)
-            .replace("{catalogId}", &self.catalog)
-            .replace("{readerFeedId}", &self.reader.feed)
-            .replace("{readerItemId}", self.reader.item_of(&template))
-            .replace("{highlightId}", &self.reader.highlight)
-            .replace("{attachmentId}", &self.attachment)
-            .replace("{blockId}", &self.card)
-            .replace("{targetId}", &self.card)
-            .replace("{wikiId}", &self.wiki)
-            .replace("{pageId}", &self.page)
-            .replace("{commentId}", comment)
-            .replace("{threadId}", &self.inline_thread)
-            .replace("{messageId}", &self.inline_message)
-            .replace("{courseId}", &self.course)
-            .replace("{unitId}", &self.unit)
-            .replace("{meetingId}", &self.meeting)
-            .replace("{examId}", &self.exam)
-            .replace("{reviewId}", &self.review)
-            .replace(
-                "{noteId}",
-                if template.contains("/trips/") {
-                    &self.trip.note
-                } else {
-                    &self.note
-                },
-            )
-            .replace("{tripId}", &self.trip.trip)
-            .replace("{travelerId}", &self.trip.traveler)
-            .replace("{expenseId}", &self.trip.expense)
+        let citation_id = if template.contains("/cards/") {
+            &self.library.card_citation
+        } else {
+            &self.library.block_citation
+        };
+        let note_id = if template.contains("/trips/") {
+            &self.trip.note
+        } else {
+            &self.note
+        };
+        let mut out = goals::fill(template.trim_start_matches("/api/v1"), &self.goal);
+        out = inline_comments::fill(&out, &self.inline_thread);
+        out = routines::routine_path(&out, &self.routine);
+        for (pat, val) in [
+            ("{workspaceId}", self.workspace.as_str()),
+            ("{orgId}", &self.org),
+            ("{containerId}", &self.board),
+            ("{boardId}", &self.board),
+            ("{viewId}", &self.view),
+            ("{formId}", &self.form),
+            ("{automationId}", &self.automation),
+            ("{cardId}", &self.card),
+            ("{fsrsCardId}", &self.fsrs_card),
+            ("{catalogId}", &self.catalog),
+            ("{readerFeedId}", &self.reader.feed),
+            ("{readerItemId}", self.reader.item_of(&template)),
+            ("{highlightId}", &self.reader.highlight),
+            ("{attachmentId}", &self.attachment),
+            ("{blockId}", &self.card),
+            ("{targetId}", &self.card),
+            ("{wikiId}", &self.wiki),
+            ("{pageId}", &self.page),
+            ("{commentId}", comment),
+            ("{courseId}", &self.course),
+            ("{unitId}", &self.unit),
+            ("{meetingId}", &self.meeting),
+            ("{examId}", &self.exam),
+            ("{reviewId}", &self.review),
+            ("{noteId}", note_id),
+            ("{tripId}", &self.trip.trip),
+            ("{travelerId}", &self.trip.traveler),
+            ("{expenseId}", &self.trip.expense),
             // No workspace of an organization has a diary: the board named as one is
             // none, in either organization.
-            .replace("{diaryId}", &self.board)
-            .replace("{entryId}", entry_id)
-            .replace("{monthDay}", "02-29")
-            .replace("{fileId}", &self.file)
-            .replace("{uploadId}", &self.upload)
-            .replace("{userId}", &self.member_id)
-            .replace("{categoryId}", &self.category)
-            .replace("{invitationId}", &self.invitation_id)
-            .replace("{teamId}", &self.team)
-            .replace("{notificationId}", &self.notification)
-            .replace("{partNumber}", "1")
-            .replace("{version}", "1")
-            .replace("{fromVersion}", "1")
-            .replace("{toVersion}", "1")
-            // The board's card is its first.
-            .replace("{number}", "1")
-            // A lease never given: its release is the member's answer as an editor's or not.
-            .replace("{leaseId}", "a-lease-never-given")
-            .replace("{emoji}", "%F0%9F%91%8D")
-            // A token never made: taking it back is the member's answer as its owner's or
-            // an administrator's.
-            .replace("{tokenId}", "a-token-never-made")
-            .replace("{token}", "a-token-never-made")
-            // A passkey never made: the member's own, which they have none of.
-            .replace("{passkeyId}", "a-passkey-never-made")
-            // The instance's suppression list of outgoing mail, which no member reads.
-            .replace("{suppressionId}", "a-suppression-never-made")
-            // An endpoint, event, and domain never made: the routes are the administrators'.
-            .replace("{webhookId}", "a-webhook-never-made")
-            .replace("{eventId}", "an-event-never-made")
-            .replace("{domainId}", "a-domain-never-made")
+            ("{diaryId}", &self.board),
+            ("{entryId}", entry_id),
+            ("{fileId}", &self.file),
+            ("{uploadId}", &self.upload),
+            ("{userId}", &self.member_id),
+            ("{categoryId}", &self.category),
+            ("{invitationId}", &self.invitation_id),
+            ("{teamId}", &self.team),
+            ("{notificationId}", &self.notification),
+            ("{itemKey}", &self.library.item_key),
+            ("{davNodeId}", &self.library.dav_node_id),
+            ("{citationId}", citation_id),
+        ] {
+            out = out.replace(pat, val);
+        }
+        lists::fill_static_placeholders(&out)
     }
 
     fn body(&self, operation: &str) -> Value {
@@ -285,6 +289,8 @@ impl Named {
             "createRoutine" => json!({ "title": "R", "kind": "check" }),
             "patchRoutine" => json!({ "title": "R" }),
             "putRoutineLog" => json!({ "value": 1 }),
+            "createGoal" | "createGoalKeyResult" => json!({ "title": "Member's" }),
+            "createGoalCheckin" => json!({ "status": "at_risk", "progressNote": "Half" }),
             "startTimeEntry" => {
                 json!({ "workspaceId": self.workspace, "blockId": self.card, "kind": "work" })
             }
@@ -296,12 +302,6 @@ impl Named {
                 "endedAt": 2_000,
             }),
             "patchTimeEntry" => json!({ "note": "updated" }),
-            "createInlineCommentThread" => {
-                json!({ "anchorQuote": "card quote", "body": "inline note" })
-            }
-            "createInlineCommentMessage" | "patchInlineCommentMessage" => {
-                json!({ "body": "inline reply" })
-            }
             // The card the member is on: the organization has the assistant off.
             "aiAssist" => {
                 json!({ "containerId": self.board, "blockId": self.card, "action": "summarize" })
@@ -313,7 +313,17 @@ impl Named {
                 "destination": { "lat": 36.2, "lng": -112.2 },
                 "transitMode": "drive"
             }),
-            _ => self.reader.body(operation),
+            "batchUpdateLibraryVisibility" => json!({
+                "items": [{ "libraryId": "users/1", "itemKey": self.library.item_key }],
+                "visibility": "workspace"
+            }),
+            "createCardCitation" | "createBlockCitation" => json!({
+                "itemKey": self.library.item_key,
+                "page": 1,
+                "quote": "sweep citation"
+            }),
+            "ingestPaperIdentifier" => json!({ "identifier": "not-a-valid-doi" }),
+            _ => inline_comments::body(operation).unwrap_or_else(|| self.reader.body(operation)),
         }
     }
 
@@ -447,31 +457,30 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let file = file_on(&founder, &at, &board).await;
     let attachment = attached(&founder, &at, &board, &card, &file).await;
     let (invitation, member) = invited_member(server, &founder, &at, name).await;
-    let token = text(&invitation, "token");
     let member_id = member.me().await.id;
     let categories = member.get(&format!("{at}/categories")).await.value();
-    let read_token = share_token(&founder, &at, &board).await;
-    let wiki_token = share_token(&founder, &at, &wiki).await;
-    let course_token = share_token(&founder, &at, &course).await;
-    let trip_token = share_token(&founder, &at, &trip.trip).await;
-    // On the board, wiki, course and trip, the member asks what their members are asked.
-    for joined in [&board, &wiki, &course, &trip.trip] {
-        member
-            .post(&format!("{at}/containers/{joined}/join"), &json!({}))
-            .await
-            .check_ok();
-    }
+    let [read_token, wiki_token, course_token, trip_token] =
+        share_and_join(&founder, &member, &at, [&board, &wiki, &course, &trip.trip]).await;
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
     let (catalog, catalog_entry) = catalog::member_catalog(&member, &at).await;
     let reader = reader::ReaderFixtures::kept_by(&member, &at, site, name).await;
     let routine = routines::routine_of(&member, &at).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
-    let (upload, time_entry, inline_thread, inline_message) =
+    let (upload, time_entry) =
         member_card_activity(&member, &at, &workspace, &board, &card_id, &member_id).await;
+    let inline_thread = inline_comments::member_thread(&member, &at, &card_id).await;
     let team = team_on_board(&founder, &at, &board, &member_id).await;
+    let library = library::seed(
+        server,
+        &founder,
+        &member,
+        (&org, &at, &board, &card_id, name),
+    )
+    .await;
     plain_member(server, &member_id, &workspace).await;
     Named {
+        goal: goals::goal_on_the_board(&founder, &at, &board).await,
         member,
         member_id,
         category: text(&categories[0], "id"),
@@ -488,7 +497,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         trip,
         file: text(&file, "fileId"),
         upload,
-        invitation: token,
+        invitation: text(&invitation, "token"),
         invitation_id: text(&invitation, "id"),
         org,
         workspace,
@@ -511,9 +520,26 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         notification,
         time_entry,
         inline_thread,
-        inline_message,
         reader,
+        library,
     }
+}
+
+async fn share_and_join(
+    founder: &Client,
+    member: &Client,
+    at: &str,
+    ids: [&String; 4],
+) -> [String; 4] {
+    let mut tokens = Vec::with_capacity(4);
+    for id in ids {
+        tokens.push(share_token(founder, at, id).await);
+        member
+            .post(&format!("{at}/containers/{id}/join"), &json!({}))
+            .await
+            .check_ok();
+    }
+    tokens.try_into().expect("four share tokens")
 }
 
 /// A file `founder` puts on the board: the answer that names it.
@@ -534,7 +560,7 @@ async fn member_card_activity(
     board: &str,
     card_id: &str,
     member_id: &str,
-) -> (String, String, String, String) {
+) -> (String, String) {
     member
         .post(
             &format!("{at}/subscriptions"),
@@ -550,21 +576,7 @@ async fn member_card_activity(
         )
         .await
         .value();
-    let thread = member
-        .post(
-            &format!("{at}/blocks/{card_id}/inline-threads"),
-            &json!({"anchorQuote": "member quote", "body": "member inline comment"}),
-        )
-        .await
-        .value();
-    let thread_id = text(&thread, "id");
-    let message_id = text(&thread["messages"][0], "id");
-    (
-        upload_id,
-        text(&started_time["entry"], "id"),
-        thread_id,
-        message_id,
-    )
+    (upload_id, text(&started_time["entry"], "id"))
 }
 
 /// A course of the workspace at `at` for everybody in it, with a unit (two body versions),

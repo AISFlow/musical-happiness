@@ -127,17 +127,63 @@ async fn room_of(
         let writes = app.token_writes(token, address).await?;
         return Ok(if writes { Room::Granted } else { Room::Small });
     }
+    if let Some(token) = bearer_token(headers)
+        && token.starts_with(fvoci_model::dav::DAV_TOKEN_PREFIX)
+    {
+        let address = extensions
+            .get::<ClientAddress>()
+            .and_then(|ClientAddress(address)| *address);
+        app.verify_dav_token(token, fvoci_model::dav::DavTokenScope::LibrarySync, address)
+            .await?;
+        return Ok(Room::Granted);
+    }
     session_of(app, headers, extensions).await?;
     Ok(Room::Granted)
 }
 
-/// The length a request declares for its body, if it does.
-fn declared_length(request: &Request) -> Option<u64> {
-    request
-        .headers()
+/// The length declared by `Content-Length`, if present and valid.
+fn declared_header_length(headers: &HeaderMap) -> Option<u64> {
+    headers
         .get(CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
+}
+
+/// The length a request declares for its body, if it does.
+fn declared_length(request: &Request) -> Option<u64> {
+    declared_header_length(request.headers())
+}
+
+/// Streams a request body into memory up to `limit` bytes, returning `413`
+/// (`request_too_large`) without allocating beyond `limit` when exceeded.
+pub(crate) async fn read_bounded_body(
+    headers: &HeaderMap,
+    body: Body,
+    limit: u64,
+) -> Result<Vec<u8>, AppError> {
+    let declared = declared_header_length(headers);
+    let mut stream = body.into_data_stream();
+    if declared.is_some_and(|length| length > limit) {
+        if !waits_to_send(headers) {
+            discard(stream, 0).await;
+        }
+        return Err(too_large(limit));
+    }
+    let capacity = usize::try_from(declared.unwrap_or(0).min(limit)).unwrap_or(0);
+    let mut read = Vec::with_capacity(capacity);
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| {
+            tracing::debug!(%error, "a request body could not be read");
+            AppError::bad_request("the request body could not be read")
+        })?;
+        if byte_count(read.len()).saturating_add(byte_count(chunk.len())) > limit {
+            drop(read);
+            discard(stream, byte_count(chunk.len())).await;
+            return Err(too_large(limit));
+        }
+        read.extend_from_slice(&chunk);
+    }
+    Ok(read)
 }
 
 /// Reads the request body up to the limit and hands the request on with it, or answers
