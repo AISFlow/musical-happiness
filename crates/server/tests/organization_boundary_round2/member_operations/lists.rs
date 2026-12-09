@@ -35,6 +35,9 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "getOrgGeoSettings",
     "getOrgAudit",
     "exportOrgAudit",
+    "getOrgDeletion",
+    "getOrgPasskeyPolicy",
+    "putOrgPasskeyPolicy",
     "getOrgMembers",
     "getOrgUsage",
     "requestEduVerification",
@@ -67,6 +70,10 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "testWebhook",
     // A token the member never made.
     "revokeApiToken",
+    // An organization the member administers that waits to be deleted, and a passkey of
+    // the member's to step up with: there is neither.
+    "cancelOrgDeletion",
+    "startPasskeyStepUp",
     "revokeDavToken",
     "getCalendarFeedIcs",
     // An intake form's address the member was never given.
@@ -81,6 +88,7 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "restoreBoardView",
     "restorePage",
     "restorePageComment",
+    "restoreTripNoteComment",
     "restoreCardComment",
     "restoreUnit",
     "restoreUnitComment",
@@ -92,9 +100,18 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "completeUpload",
     "putUploadPart",
     "importArchive",
+    "inspectMigration",
+    "commitMigration",
     // The member's account waits for no change of its address: the sweep asked for
     // none it could, with its empty body.
     "resendEmailChange",
+    // The organization has the accounting data module off, as every organization has
+    // until the server's operator turns it on: its routes are none for anybody.
+    "getAccountingDataStatus",
+    "getAccountingDictionary",
+    "previewAccountingExtraction",
+    "exportAccountingExtraction",
+    "resolveAccountingLineage",
 ];
 
 /// Read operations a plain member reaches with 200 in their workspace in both organizations.
@@ -127,8 +144,19 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "listReaderFeeds",
     "listReaderItems",
     "getReaderItem",
+    "listRoutines",
+    "listRoutineParticipants",
+    "getTodayRoutines",
     "getCourseSchedule",
     "getWorkspaceLearningToday",
+    "listCatalogs",
+    "getCatalog",
+    "getCatalogRecap",
+    "getWorkspaceCatalogRecap",
+    "listCatalogEntries",
+    "listWorkspaceCatalogEntries",
+    "getCatalogEntry",
+    "getCatalogEntryCover",
     "getUnitComments",
     "getUnitCommentVersions",
     "getUnitBodyVersions",
@@ -165,18 +193,19 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "listTrips",
     "getTrip",
     "listTripTravelers",
-    "listTripStops",
-    "listTripWishlist",
-    "listTripBookings",
     "listTripExpenses",
     "getTripSettlement",
-    "listTripTasks",
-    "listTripPackingItems",
-    "listTripContacts",
+    "getTripNote",
+    "getTripNoteComments",
+    "getTripNoteCommentVersions",
+    "getTripNoteBodyVersions",
+    "getTripNoteBodyVersion",
     "getTripStaticMap",
     "exportTripGpx",
     "exportTripGeoJson",
     "exportTripIcs",
+    "exportTripXlsx",
+    "downloadTripTemplateXlsx",
     "getSharedTrip",
     "getSyncedBlock",
 ];

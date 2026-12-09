@@ -1,10 +1,14 @@
 <!--
   Organization administration route (`/org/<orgId>`): wires `OrgAdmin`,
   `OrgPage`, and the `SsoRequired` fallback when the session is closed to it.
+  Once the organization is asked to be deleted, the app starts again at home,
+  where the banner of the organizations that wait says so.
 -->
 <script lang="ts">
   import SsoRequired from '$lib/features/account/SsoRequired.svelte';
   import OrgPage from '$lib/features/organization/OrgPage.svelte';
+  import { confirmPassword } from '$lib/state/account.ts';
+  import type { Account } from '$lib/state/account-types.ts';
   import type { WorkspaceInfo } from '$lib/state/backend.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
@@ -16,6 +20,7 @@
 
   interface Props {
     workspace: Workspace;
+    account: Account | undefined;
     organizations: Organizations | undefined;
     orgId: string;
     router: Router;
@@ -24,8 +29,16 @@
     onOpenLinked: () => void;
   }
 
-  let { workspace, organizations, orgId, router, openWorkspaces, onSso, onOpenLinked }: Props =
-    $props();
+  let {
+    workspace,
+    account,
+    organizations,
+    orgId,
+    router,
+    openWorkspaces,
+    onSso,
+    onOpenLinked,
+  }: Props = $props();
 
   /** The workspace, told what the screen changed; a new name too, for the names the app shows. */
   const orgAdmin = $derived(
@@ -63,6 +76,11 @@
     meId={workspace.me?.id}
     homeHref={router.href({})}
     workspaceHref={(workspaceId: string) => router.href({ workspaceId })}
+    security={account && (() => account.security())}
+    confirmPassword={(password: string) => confirmPassword(workspace, password)}
+    onDeleted={() => {
+      location.assign(router.href({}));
+    }}
   >
     {#snippet closed()}
       <SsoRequired

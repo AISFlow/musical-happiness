@@ -156,9 +156,22 @@ pub enum BlockError {
     /// A block that is no entry is stored on a diary: a diary has its entries only.
     #[error("the blocks of a diary are its entries")]
     NotEntryOnDiary,
-    /// A block is stored on a trip: trips store structured itinerary records instead of blocks.
-    #[error("a trip has no blocks")]
-    BlockOnTrip,
+    /// A block that is no note, nor a comment on one, is stored on a trip: a trip's
+    /// blocks are its notes (pages at its top) and the comments on them.
+    #[error("the blocks of a trip are its notes and the comments on them")]
+    NotNoteOnTrip,
+    /// A note of a trip is stored below a block: a trip's notes are at its top.
+    #[error("a note of a trip is below no block")]
+    NoteBelowBlock,
+    /// A field of a trip's note is missing or has a value it may not have: its section
+    /// (`tripSectionKind`) and the day of a day's note (`dayDate`).
+    #[error("the field {field} of a note must be {expected}")]
+    InvalidNoteField {
+        /// The field, by its name in the JSON.
+        field: &'static str,
+        /// What its value must be.
+        expected: &'static str,
+    },
     /// An entry is stored below a block: an entry is directly on its diary.
     #[error("an entry is below no block")]
     EntryBelowBlock,

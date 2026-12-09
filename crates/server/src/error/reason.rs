@@ -374,8 +374,21 @@ reasons! {
     EduNotEligible => "edu_not_eligible", "Organization not eligible for EDU";
     /// The verified account or academic email address has reached the active EDU organization cap.
     EduLimitReached => "edu_limit_reached", "EDU organization limit reached";
-    /// Optimistic concurrency version conflict while updating a synced block.
-    VersionConflict => "version_conflict", "Synced block version conflict";
+    /// The session has not shown its password or a passkey recently enough for what it
+    /// asks.
+    StepUpRequired => "step_up_required", "Step-up required";
+    /// The organization takes a passkey, and no password, to step up its administration.
+    PasskeyStepUpRequired => "passkey_step_up_required", "Passkey step-up required";
+    /// The answer of a passkey's ceremony does not hold.
+    PasskeyRefused => "passkey_refused", "Passkey refused";
+    /// The server is at an address browsers make no passkeys for.
+    PasskeysUnavailable => "passkeys_unavailable", "Passkeys unavailable";
+    /// The account has as many passkeys as one may.
+    TooManyPasskeys => "too_many_passkeys", "Too many passkeys";
+    /// The organization is not one its administrators delete themselves.
+    OrgDeletionRefused => "org_deletion_refused", "Organization deletion refused";
+    /// The version a write expected is no longer the stored one: another write came first.
+    VersionConflict => "version_conflict", "Version conflict";
     /// Workspace reached the maximum allowed number of synced blocks or usages.
     SyncedBlockLimit => "synced_block_limit", "Synced block limit reached";
     /// Synced block body attempted to embed another synced block recursively.

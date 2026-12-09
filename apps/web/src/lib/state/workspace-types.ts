@@ -54,6 +54,12 @@ export interface WorkspaceInfo {
    * retention, never purged). Undefined on backends that use a single server default.
    */
   trashRetentionDays?: number | null;
+  /**
+   * The server's operator turned the secret accounting data module on for the
+   * workspace's organization: its studios and its page are offered. Left out
+   * (false) for every other workspace, and for its guests.
+   */
+  secretAccountingEnabled?: boolean;
 }
 
 /**

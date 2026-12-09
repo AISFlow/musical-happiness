@@ -1,82 +1,114 @@
-//! Pure Rust bounded `.xlsx` workbook importer for `ContainerKind::Trip`.
+//! A trip as a workbook of two sheets, and back: its notes, one row a line
+//! ([`note_rows`], `1_일정_노트`), and its money — settings, travelers and expenses
+//! ([`money_rows`], `2_경비_정산`). A first sheet of help (`00_안내`) is written and never
+//! read.
 //!
-//! Maps parsed OOXML sheets (via [`ooxml`]) across Korean and English headers into a
-//! [`TripImportBundle`] and persists all 4 tabs atomically inside a single database transaction.
-//!
-//! Each row is read as the body of the API's create of its kind would be and checked by
-//! the same `validate`: a refused row is skipped with a warning, a list takes no more rows
-//! than a trip holds ([`TripList::max_rows`]), and the warnings are bounded.
+//! A workbook makes a new trip ([`App::import_trip_xlsx`]) or is written over one
+//! ([`App::replace_trip_from_xlsx`]); the template ([`trip_template_xlsx`]) and a trip's
+//! export ([`App::export_trip_xlsx`]) are workbooks of the same shape, and a workbook
+//! read and written again is the same workbook. Each row is read as the API's create of
+//! its kind would be and checked by the same check: a refused row is skipped with a
+//! warning, a list takes no more rows than a trip holds ([`TripList::max_rows`]), and
+//! the warnings are bounded.
 
+mod money_rows;
+mod money_settings;
+mod money_values;
+mod note_rows;
 mod ooxml;
-mod plan_rows;
-mod prep_rows;
+#[cfg(test)]
+mod round_trip;
+mod rows;
 #[cfg(test)]
 mod tests;
+mod writer;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use fvoci_model::{
-    Refusals, TRIP_MAX_PRINCIPLES, TRIP_MAX_TITLE_CHARS, TripImportResult, TripList, TripSettings,
-    TripSettingsUpdate, shown_name,
+    Block, Container, ContainerKind, TripImportResult, TripSeedLanguage, TripSettings,
+    seed_trip_notes, shown_name,
 };
-use fvoci_store::{ExternalGeoDefault, TripImportBundle};
+use fvoci_store::{Standing, StoreError, TripImportBundle};
 
-use self::ooxml::{ParsedSheet, Workbook, XlsxCell, parse_cell_date, read_workbook_sheets};
-use super::App;
+use self::ooxml::{Workbook, read_workbook_sheets};
+use self::rows::{
+    InferBounds, Warnings, cell_at, find_col, header_map, infer_dates, infer_update_dates,
+    matches_any, text_at,
+};
+pub use self::writer::trip_template_xlsx;
+use self::writer::workbook_of;
+use super::blocks::{ChangeAction, ChangeNotification, log_notification};
+use super::trip_exports::file_stem_of;
+use super::{App, Changes, ContainerAccess, Reached, Slot};
 use crate::error::AppError;
+use crate::permissions::ContainerPermission;
 
 /// Maximum compressed `.xlsx` request payload size (32 MiB).
 pub const MAX_XLSX_UPLOAD_BYTES: usize = 32 * 1024 * 1024;
 
+/// How many times a workbook is written over a trip whose notes keep changing before
+/// the conflict is answered.
+const REPLACE_TRIES: u32 = 3;
+
+/// A workbook read: the trip it gives, the lines written into its notes, and what was
+/// left out.
 struct ParsedWorkbook {
     bundle: TripImportBundle,
+    lines: usize,
     warnings: Vec<String>,
 }
 
+/// How a workbook is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// Into a new trip: a sheet it lacks is the template's.
+    New,
+    /// Over a trip: it must have both sheets, or it would empty what it lacks.
+    Over,
+}
+
 impl App {
-    /// Parses a bounded `.xlsx` workbook and atomically creates a `ContainerKind::Trip`
-    /// container populated across all 4 tabs inside `workspace_id`.
+    /// Parses a bounded `.xlsx` workbook and creates a trip of it in `workspace_id`, in
+    /// one transaction, `user_id` its admin. A workbook without notes gives the starter
+    /// notes in `user_id`'s language.
     ///
-    /// The import takes one of the user's import places ([`Self::start_import`]), as an
-    /// archive's does, and holds it until the parse has ended and the trip is stored, even
-    /// when the request goes away meanwhile.
+    /// The import holds `slot`, one of the user's import places ([`Self::start_import`]),
+    /// taken before the workbook was read off the request, until the parse has ended and
+    /// the trip is stored, even when the request goes away meanwhile.
     ///
     /// # Errors
     ///
-    /// Returns 413 if `bytes` exceeds [`MAX_XLSX_UPLOAD_BYTES`], 429 if the user or the
-    /// server has as many imports running as it may, 422 if the `.xlsx` file is corrupt,
-    /// empty, missing a workbook, or exceeds ZIP-bomb decompression bounds, or store errors.
+    /// Returns 413 if `bytes` exceeds [`MAX_XLSX_UPLOAD_BYTES`], 422 if the `.xlsx` file
+    /// is corrupt, empty, missing a workbook, or exceeds ZIP-bomb decompression bounds,
+    /// or store errors.
     pub async fn import_trip_xlsx(
         &self,
         workspace_id: &str,
         user_id: &str,
         bytes: Vec<u8>,
         fallback_title: String,
+        accept_language: Option<&str>,
+        slot: Slot,
     ) -> Result<TripImportResult, AppError> {
-        if bytes.len() > MAX_XLSX_UPLOAD_BYTES {
-            return Err(AppError::payload_too_large(
-                u64::try_from(MAX_XLSX_UPLOAD_BYTES).unwrap_or(u64::MAX),
-            ));
-        }
-        let slot = self.start_import(user_id)?;
-        let external_geo = if self.store().is_own_space().await? {
-            ExternalGeoDefault::Blocked
-        } else {
-            ExternalGeoDefault::Allowed
+        refuse_oversized(&bytes)?;
+        let slot = Arc::new(slot);
+        let defaults = TripSettings {
+            allow_external_geo: self.external_geo_default().await?
+                == fvoci_store::ExternalGeoDefault::Allowed,
+            ..TripSettings::default()
         };
-        // The parse holds the place: a request dropped meanwhile does not free it while
-        // the parse still holds the workbook's memory.
-        let (parsed, _slot) = tokio::task::spawn_blocking(move || {
-            (
-                parse_xlsx_to_bundle(&bytes, &fallback_title, external_geo),
-                slot,
-            )
-        })
-        .await
-        .map_err(|err| AppError::internal(format_args!("xlsx parser task panicked: {err}")))?;
-        let parsed = parsed?;
-
-        let (container, counts) = self
+        let language = self.trip_seed_language(user_id, accept_language).await?;
+        let parsed = parse_off_thread(
+            bytes,
+            fallback_title,
+            defaults,
+            language,
+            Reading::New,
+            Arc::clone(&slot),
+        )
+        .await?;
+        let (container, _) = self
             .store()
             .import_trip_bundle(workspace_id, user_id, &parsed.bundle)
             .await?;
@@ -86,6 +118,7 @@ impl App {
             std::slice::from_ref(&container.id),
         )
         .await?;
+        drop(slot);
         let app = self.clone();
         let created = container.clone();
         self.spawn_background(async move {
@@ -93,345 +126,329 @@ impl App {
                 .broadcast_container_change(&created.workspace_id, &created)
                 .await;
         });
-        Ok(TripImportResult {
-            container,
-            counts,
-            warnings: parsed.warnings,
-        })
+        Ok(result_of(container, &parsed))
+    }
+
+    /// The trip `trip_id` as `user_id` reaches it, if they may write a workbook over it:
+    /// what [`Self::replace_trip_from_xlsx`] is given, checked before the workbook is read.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403/404 if `user_id` may not edit the trip.
+    pub async fn trip_to_write_over(
+        &self,
+        trip_id: &str,
+        user_id: &str,
+    ) -> Result<Reached, AppError> {
+        let on = self.reach(user_id, trip_id).await?;
+        editable_trip(&on)?;
+        Ok(on)
+    }
+
+    /// Writes a workbook over the trip `on` reaches ([`Self::trip_to_write_over`]), for
+    /// its editor, in one transaction under the trip's lock: its dates, currencies, rates
+    /// and budget as the workbook says them, its travelers and expenses anew, and its
+    /// notes — each written over the trip's note of the same section and day, the rest
+    /// added and the trip's notes the workbook has none for moved to the trash. What the
+    /// notes' editors typed is written first, and they are sent the new bodies. The trip
+    /// keeps its title, its privacy toggles, whether it may ask the map proxy, and the
+    /// settings the workbook leaves out. The import's place `slot` is held as
+    /// [`App::import_trip_xlsx`] holds it.
+    ///
+    /// The editor is checked again where the workbook is written: one demoted or removed
+    /// while it was read writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403/404 if the editor may not edit the trip, or no longer may where it is
+    /// written (404), 413/422 as [`App::import_trip_xlsx`], 422 if the workbook lacks
+    /// either sheet or has two of one, if a note's lines cannot be its body, or if its
+    /// settings would change the home currency of a trip with a budget it does not say,
+    /// and the errors of a write of whole bodies.
+    pub async fn replace_trip_from_xlsx(
+        &self,
+        on: &Reached,
+        bytes: Vec<u8>,
+        slot: Slot,
+    ) -> Result<TripImportResult, AppError> {
+        refuse_oversized(&bytes)?;
+        let (trip, access) = editable_trip(on)?;
+        let (trip_id, user_id) = (trip.id.as_str(), on.user_id());
+        let asked = Standing {
+            user_id,
+            workspace_role: access.actor.workspace,
+            member: access.member.as_ref(),
+            team_role: access.team_role,
+        };
+        let slot = Arc::new(slot);
+        let read = self.store().read_trip(trip_id).await?;
+        let language = self.trip_seed_language(user_id, None).await?;
+        let parsed = parse_off_thread(
+            bytes,
+            trip.title.clone(),
+            read.settings,
+            language,
+            Reading::Over,
+            Arc::clone(&slot),
+        )
+        .await?;
+        let mut notes = read.notes;
+        let mut tries = 0;
+        let (written, trashed) = loop {
+            let held: Vec<String> = notes.iter().map(|note| note.id.clone()).collect();
+            let rooms = held
+                .iter()
+                .map(|id| (id.clone(), trip_id.to_owned()))
+                .collect();
+            let (bundle, id) = (parsed.bundle.clone(), trip_id.to_owned());
+            let (by, member) = (user_id.to_owned(), asked.member.cloned());
+            let (workspace_role, team_role) = (asked.workspace_role, asked.team_role);
+            let replaced = self
+                .collab()
+                .write_whole(self, rooms, async move |app| {
+                    let asked = Standing {
+                        user_id: &by,
+                        workspace_role,
+                        member: member.as_ref(),
+                        team_role,
+                    };
+                    app.store()
+                        .replace_trip_from_bundle(&id, &bundle, &held, asked)
+                        .await
+                        .map_err(|error| match error {
+                            // What the workbook says of the settings is in the file, not
+                            // a member of the request.
+                            StoreError::Refused(refused) => AppError::unprocessable_entity(
+                                format_args!("the workbook's settings are refused: {refused}"),
+                            ),
+                            other => other.into(),
+                        })
+                })
+                .await;
+            // A note added or deleted since the trip was read: refresh live notes so only
+            // live rooms are held; if the trip itself went, `read_trip` returns 404.
+            tries += 1;
+            match replaced {
+                Err(error) if tries < REPLACE_TRIES && matches!(error.status(), 404 | 409) => {
+                    notes = self.store().read_trip(trip_id).await?.notes;
+                }
+                other => break other?,
+            }
+        };
+        drop(slot);
+        self.tell_replaced(trip, written, trashed).await;
+        Ok(result_of(trip.clone(), &parsed))
+    }
+
+    /// Tells who reads the trip of the notes a workbook wrote and trashed, and that the
+    /// trip changed.
+    async fn tell_replaced(&self, trip: &Container, written: Vec<Block>, trashed: Vec<Block>) {
+        for note in &written {
+            log_notification(ChangeNotification::Send, ChangeAction::Update, &note.id);
+        }
+        for note in &trashed {
+            log_notification(ChangeNotification::Send, ChangeAction::Delete, &note.id);
+        }
+        self.tell(
+            Changes::in_workspace(&trip.workspace_id)
+                .changed(written)
+                .deleted(trashed),
+        );
+        self.notify_trip_changed(&trip.workspace_id, &trip.id, "import")
+            .await;
+    }
+
+    /// The trip `trip_id` as a workbook, for a reader of it: its notes as their editors
+    /// have them now, its settings, travelers and expenses. Returns the file's name and
+    /// its bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403/404 if `user_id` cannot view the trip, or store errors.
+    pub async fn export_trip_xlsx(
+        &self,
+        trip_id: &str,
+        user_id: &str,
+    ) -> Result<(String, Vec<u8>), AppError> {
+        let on = self.reach(user_id, trip_id).await?;
+        let trip = on
+            .require(ContainerPermission::View, super::trips::READ_DENIED)?
+            .clone();
+        if trip.kind != fvoci_model::ContainerKind::Trip {
+            return Err(AppError::not_found("trip"));
+        }
+        self.write_container_bodies(trip_id).await?;
+        let read = self.store().read_trip(trip_id).await?;
+        let notes = note_rows::export_rows(&read.notes);
+        let money =
+            money_rows::export_rows(&trip.title, &read.settings, &read.travelers, &read.expenses);
+        let bytes = workbook_of(notes, money)?;
+        Ok((format!("{}.xlsx", file_stem_of(&trip.title, "trip")), bytes))
     }
 }
 
-fn parse_xlsx_to_bundle(
-    bytes: &[u8],
-    fallback_title: &str,
-    external_geo: ExternalGeoDefault,
-) -> Result<ParsedWorkbook, AppError> {
-    let book = read_workbook_sheets(bytes, |name| sheet_kind(name).is_some())?;
-    Ok(map_sheets_to_bundle(&book, fallback_title, external_geo))
+/// The trip `on` reaches and what its writer is there, if they may edit it.
+fn editable_trip(on: &Reached) -> Result<(&Container, &ContainerAccess), AppError> {
+    let trip = on.require(ContainerPermission::ManageCards, super::trips::EDIT_DENIED)?;
+    match on.access() {
+        Some(access) if trip.kind == ContainerKind::Trip => Ok((trip, access)),
+        _ => Err(AppError::not_found("trip")),
+    }
 }
 
-/// What a sheet holds, by its name.
+fn refuse_oversized(bytes: &[u8]) -> Result<(), AppError> {
+    if bytes.len() > MAX_XLSX_UPLOAD_BYTES {
+        return Err(AppError::payload_too_large(
+            u64::try_from(MAX_XLSX_UPLOAD_BYTES).unwrap_or(u64::MAX),
+        ));
+    }
+    Ok(())
+}
+
+fn result_of(container: Container, parsed: &ParsedWorkbook) -> TripImportResult {
+    let mut counts = parsed.bundle.counts();
+    counts.lines = parsed.lines;
+    TripImportResult {
+        container,
+        counts,
+        warnings: parsed.warnings.clone(),
+    }
+}
+
+/// Parses `bytes` on a blocking thread, which holds the import's place `slot`: a request
+/// dropped meanwhile does not free it while the parse still holds the workbook's memory.
+async fn parse_off_thread<S: Send + 'static>(
+    bytes: Vec<u8>,
+    title: String,
+    defaults: TripSettings,
+    language: TripSeedLanguage,
+    reading: Reading,
+    slot: S,
+) -> Result<ParsedWorkbook, AppError> {
+    let (parsed, _slot) = tokio::task::spawn_blocking(move || {
+        (
+            parse_workbook(&bytes, &title, defaults, language, reading),
+            slot,
+        )
+    })
+    .await
+    .map_err(|err| AppError::internal(format_args!("xlsx parser task panicked: {err}")))?;
+    parsed
+}
+
+/// What a sheet of a workbook is, by its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SheetKind {
-    Settings,
-    Travelers,
-    Stops,
-    Wishlist,
-    Bookings,
-    Expenses,
-    Packing,
-    Tasks,
-    Contacts,
+    Notes,
+    Money,
 }
-
-/// The names of each kind of sheet, asked in this order: the packing list (`준비물`)
-/// before the tasks (`준비`), whose name it holds.
-const SHEET_NAMES: [(SheetKind, &[&str]); 9] = [
-    (
-        SheetKind::Settings,
-        &["설정", "요약", "기본", "overview", "settings", "summary"],
-    ),
-    (
-        SheetKind::Travelers,
-        &["동행", "인원", "참가", "traveler", "people"],
-    ),
-    (
-        SheetKind::Stops,
-        &["일정", "동선", "itinerary", "schedule", "stop"],
-    ),
-    (
-        SheetKind::Wishlist,
-        &["후보", "플랜b", "plan b", "wishlist", "backup", "보관"],
-    ),
-    (
-        SheetKind::Bookings,
-        &[
-            "예약", "항공", "숙소", "렌터", "booking", "flight", "lodging",
-        ],
-    ),
-    (
-        SheetKind::Expenses,
-        &[
-            "경비",
-            "가계부",
-            "지출",
-            "정산",
-            "expense",
-            "budget",
-            "cost",
-        ],
-    ),
-    (SheetKind::Packing, &["패킹", "짐", "준비물", "packing"]),
-    (SheetKind::Tasks, &["할일", "준비", "task", "todo"]),
-    (
-        SheetKind::Contacts,
-        &["비상", "연락처", "contact", "emergency"],
-    ),
-];
 
 fn sheet_kind(name: &str) -> Option<SheetKind> {
-    let key = name.trim().to_ascii_lowercase();
-    SHEET_NAMES
-        .iter()
-        .find(|(_, names)| matches_any(&key, names))
-        .map(|(kind, _)| *kind)
+    let key = name.trim().to_lowercase();
+    if matches_any(&key, &["일정", "노트", "note", "itinerary", "plan"]) {
+        Some(SheetKind::Notes)
+    } else if matches_any(&key, &["경비", "정산", "expense", "money", "budget"]) {
+        Some(SheetKind::Money)
+    } else {
+        None
+    }
 }
 
-fn map_sheets_to_bundle(
-    book: &Workbook,
+fn parse_workbook(
+    bytes: &[u8],
     fallback_title: &str,
-    external_geo: ExternalGeoDefault,
-) -> ParsedWorkbook {
-    let mut bundle = TripImportBundle {
-        title: if fallback_title.trim().is_empty() {
-            "Imported Trip".to_owned()
-        } else {
-            fallback_title.trim().to_owned()
-        },
-        settings: TripSettings {
-            allow_external_geo: matches!(external_geo, ExternalGeoDefault::Allowed),
-            ..TripSettings::default()
-        },
-        travelers: Vec::new(),
-        stops: Vec::new(),
-        wishlist: Vec::new(),
-        bookings: Vec::new(),
-        expenses: Vec::new(),
-        tasks: Vec::new(),
-        packing_items: Vec::new(),
-        contacts: Vec::new(),
+    defaults: TripSettings,
+    language: TripSeedLanguage,
+    reading: Reading,
+) -> Result<ParsedWorkbook, AppError> {
+    let book = read_workbook_sheets(bytes, |name| sheet_kind(name).is_some())?;
+    let sheets_of = |kind| {
+        book.sheets
+            .iter()
+            .filter(move |sheet| sheet_kind(&sheet.name) == Some(kind))
     };
-    let mut warnings = Warnings::default();
-    let mut expense_sheets = Vec::new();
-    for sheet in &book.sheets {
-        let w = &mut warnings;
-        match sheet_kind(&sheet.name) {
-            Some(SheetKind::Settings) => import_settings_sheet(sheet, &mut bundle, w),
-            Some(SheetKind::Travelers) => {
-                plan_rows::import_travelers(sheet, &mut bundle.travelers, w);
+    let (notes_sheet, money_sheet) = (
+        sheets_of(SheetKind::Notes).next(),
+        sheets_of(SheetKind::Money).next(),
+    );
+    // Written over a trip, a workbook would empty what it lacks, or leave one of two
+    // sheets of a kind unread.
+    if reading == Reading::Over {
+        if notes_sheet.is_none() || money_sheet.is_none() {
+            return Err(AppError::unprocessable_entity(format_args!(
+                "the workbook has no sheet {} and {}: it is no trip's",
+                note_rows::SHEET_NAME,
+                money_rows::SHEET_NAME
+            )));
+        }
+        for kind in [SheetKind::Notes, SheetKind::Money] {
+            let names: Vec<String> = sheets_of(kind)
+                .map(|sheet| shown_name(&sheet.name))
+                .collect();
+            if names.len() > 1 {
+                return Err(AppError::unprocessable_entity(format_args!(
+                    "the workbook has more than one sheet of {kind:?}: {}",
+                    names.join(", ")
+                )));
             }
-            Some(SheetKind::Stops) => plan_rows::import_stops(sheet, &mut bundle.stops, w),
-            Some(SheetKind::Wishlist) => {
-                plan_rows::import_wishlist(sheet, &mut bundle.wishlist, w);
-            }
-            Some(SheetKind::Bookings) => {
-                plan_rows::import_bookings(sheet, &mut bundle.bookings, w);
-            }
-            Some(SheetKind::Expenses) => expense_sheets.push(sheet),
-            Some(SheetKind::Packing) => {
-                prep_rows::import_packing(sheet, &mut bundle.packing_items, w);
-            }
-            Some(SheetKind::Tasks) => prep_rows::import_tasks(sheet, &mut bundle.tasks, w),
-            Some(SheetKind::Contacts) => {
-                prep_rows::import_contacts(sheet, &mut bundle.contacts, w);
-            }
-            None => {}
         }
     }
-    for sheet in expense_sheets {
-        prep_rows::import_expenses(sheet, &mut bundle, &mut warnings);
+    let mut w = Warnings::default();
+    let read_notes = notes_sheet.map_or_default(|sheet| note_rows::import_notes(sheet, &mut w));
+    if reading == Reading::Over
+        && let Some(why) = &read_notes.unreadable
+    {
+        // Over a trip, a note without its body would empty the note it is written over.
+        return Err(AppError::unprocessable_entity(why));
     }
-    // After what was left out of the sheets read, which says more.
-    for name in &book.skipped {
-        warnings.push(format!("skipped unrecognized sheet: {}", shown_name(name)));
-    }
-    infer_trip_dates_from_stops(&mut bundle);
-    ParsedWorkbook {
-        bundle,
-        warnings: warnings.finish(),
-    }
-}
-
-/// The most warnings an import answers with; past them it says how many more there were.
-const MAX_WARNINGS: usize = 50;
-
-/// The warnings of an import, bounded by [`MAX_WARNINGS`].
-#[derive(Debug, Default)]
-struct Warnings {
-    list: Vec<String>,
-    more: usize,
-    full: HashSet<TripList>,
-}
-
-impl Warnings {
-    fn push(&mut self, warning: String) {
-        if self.list.len() < MAX_WARNINGS {
-            self.list.push(warning);
-        } else {
-            self.more = self.more.saturating_add(1);
-        }
-    }
-
-    /// Whether data row `index` of `sheet` goes into `list`, which holds `held` rows
-    /// already: a row the create's `validate` refuses is skipped with a warning, and so
-    /// is every row once the list holds as many as a trip may, with one warning a list.
-    fn admit(
-        &mut self,
-        sheet: &ParsedSheet,
-        index: usize,
-        list: TripList,
-        held: usize,
-        checked: Result<(), Refusals>,
-    ) -> bool {
-        if held >= list.max_rows() {
-            if self.full.insert(list) {
-                self.push(format!(
-                    "{}: only the first {} rows are imported",
-                    list.as_str(),
-                    list.max_rows()
-                ));
-            }
-            return false;
-        }
-        if let Err(refused) = checked {
-            self.push(format!(
-                "{} row {}: skipped ({refused})",
-                shown_name(&sheet.name),
-                index + 1
-            ));
-            return false;
-        }
-        true
-    }
-
-    fn finish(mut self) -> Vec<String> {
-        if self.more > 0 {
-            self.list.push(format!("…and {} more warnings", self.more));
-        }
-        self.list
-    }
-}
-
-fn matches_any(haystack: &str, needles: &[&str]) -> bool {
-    needles.iter().any(|n| haystack.contains(n))
-}
-
-fn header_map(row: &[XlsxCell]) -> HashMap<String, usize> {
-    row.iter()
-        .enumerate()
-        .filter(|(_, c)| !c.text.is_empty())
-        .map(|(i, c)| (c.text.trim().to_ascii_lowercase(), i))
-        .collect()
-}
-
-fn find_col(headers: &HashMap<String, usize>, aliases: &[&str]) -> Option<usize> {
-    for alias in aliases {
-        if let Some(&idx) = headers.get(*alias) {
-            return Some(idx);
-        }
-    }
-    for (k, &idx) in headers {
-        if aliases.iter().any(|a| k.contains(a)) {
-            return Some(idx);
-        }
-    }
-    None
-}
-
-fn cell_at(row: &[XlsxCell], idx: Option<usize>) -> Option<&XlsxCell> {
-    idx.and_then(|i| row.get(i))
-}
-
-fn text_at(row: &[XlsxCell], idx: Option<usize>) -> String {
-    cell_at(row, idx).map_or_default(|c| c.text.to_string())
-}
-
-/// The `sortOrder` of data row `index`.
-fn row_order(index: usize) -> i32 {
-    i32::try_from(index + 1).unwrap_or(i32::MAX)
-}
-
-/// A three-letter currency code, upper-cased, if `text` is one.
-fn currency_code(text: &str) -> Option<String> {
-    let code = text.trim();
-    (code.len() == 3 && code.bytes().all(|b| b.is_ascii_alphabetic()))
-        .then(|| code.to_ascii_uppercase())
-}
-
-fn import_settings_sheet(sheet: &ParsedSheet, bundle: &mut TripImportBundle, w: &mut Warnings) {
-    let mut update = TripSettingsUpdate::default();
-    let mut rates: BTreeMap<String, f64> = BTreeMap::new();
-    let mut principles: Vec<String> = Vec::new();
-    for row in &sheet.rows {
-        if row.len() < 2 {
-            continue;
-        }
-        let key = row[0].text.trim().to_ascii_lowercase();
-        let val = &row[1];
-        if matches_any(&key, &["제목", "여행명", "title", "name"]) && !val.text.is_empty() {
-            let title = val.text.trim();
-            if title.chars().count() <= TRIP_MAX_TITLE_CHARS {
-                title.clone_into(&mut bundle.title);
+    let money = match money_sheet {
+        Some(sheet) => money_rows::import_money(sheet, defaults, &mut w),
+        None => money_rows::SheetMoney::of_settings(defaults),
+    };
+    warn_skipped(&book, &mut w);
+    let mut settings = money.settings;
+    let bounds = InferBounds {
+        start: reading == Reading::New || !money.explicit_start,
+        end: reading == Reading::New || !money.explicit_end,
+    };
+    infer_dates(&mut settings, &read_notes.notes, bounds);
+    let mut settings_update = money.update;
+    infer_update_dates(&mut settings_update, &read_notes.notes, bounds);
+    let notes = if read_notes.notes.is_empty() {
+        seed_trip_notes(
+            settings.start_date.as_deref(),
+            settings.end_date.as_deref(),
+            language,
+        )
+    } else {
+        read_notes.notes
+    };
+    let title = money
+        .title
+        .unwrap_or_else(|| fallback_title.trim().to_owned());
+    Ok(ParsedWorkbook {
+        bundle: TripImportBundle {
+            title: if title.is_empty() {
+                "Imported Trip".to_owned()
             } else {
-                w.push(format!(
-                    "settings: the title is longer than {TRIP_MAX_TITLE_CHARS} characters"
-                ));
-            }
-        } else if matches_any(&key, &["시작", "출발", "start"]) {
-            update.start_date = parse_cell_date(val);
-        } else if matches_any(&key, &["종료", "귀국", "end"]) {
-            update.end_date = parse_cell_date(val);
-        } else if matches_any(
-            &key,
-            &["기준통화", "정산통화", "home_currency", "home currency"],
-        ) {
-            update.home_currency = currency_code(&val.text);
-        } else if matches_any(
-            &key,
-            &["현지통화", "기본통화", "trip_currency", "default currency"],
-        ) {
-            update.default_trip_currency = currency_code(&val.text);
-        } else if matches_any(&key, &["환율", "rate"]) {
-            for pair in val.text.split([',', ';']) {
-                // A rate that is no rate is passed over, not the sheet with it.
-                if let Some((cur, num)) = pair.split_once(['=', ':'])
-                    && let Some(code) = currency_code(cur)
-                    && let Ok(rate) = num.trim().parse::<f64>()
-                    && rate.is_finite()
-                    && rate > 0.0
-                {
-                    rates.insert(code, rate);
-                }
-            }
-        } else if matches_any(&key, &["원칙", "principle"])
-            && !val.text.is_empty()
-            && principles.len() < TRIP_MAX_PRINCIPLES
-        {
-            principles.push(val.text.to_string());
-        }
-    }
-    update.exchange_rates = (!rates.is_empty()).then_some(rates);
-    update.principles = (!principles.is_empty()).then_some(principles);
-    if let Err(refused) = update.validate() {
-        w.push(format!("settings: skipped ({refused})"));
-        return;
-    }
-    let settings = &mut bundle.settings;
-    settings.start_date = update.start_date.or(settings.start_date.take());
-    settings.end_date = update.end_date.or(settings.end_date.take());
-    if let Some(home) = update.home_currency {
-        settings.home_currency = home;
-    }
-    if let Some(trip) = update.default_trip_currency {
-        settings.default_trip_currency = trip;
-    }
-    if let Some(rates) = update.exchange_rates {
-        settings.exchange_rates = rates;
-    }
-    if let Some(principles) = update.principles {
-        settings.principles = principles;
-    }
+                title
+            },
+            settings,
+            settings_update,
+            travelers: money.travelers,
+            notes,
+            expenses: money.expenses,
+        },
+        lines: read_notes.lines,
+        warnings: w.finish(),
+    })
 }
 
-fn infer_trip_dates_from_stops(bundle: &mut TripImportBundle) {
-    if bundle.settings.start_date.is_none()
-        && let Some(min_date) = bundle.stops.iter().map(|s| s.day_date.as_str()).min()
-    {
-        bundle.settings.start_date = Some(min_date.to_owned());
-    }
-    if bundle.settings.end_date.is_none()
-        && let Some(max_date) = bundle.stops.iter().map(|s| s.day_date.as_str()).max()
-    {
-        bundle.settings.end_date = Some(max_date.to_owned());
+/// Warns of the sheets left unread, the sheet of help aside.
+fn warn_skipped(book: &Workbook, w: &mut Warnings) {
+    for name in &book.skipped {
+        if !matches_any(&name.to_lowercase(), &["안내", "guide", "help"]) {
+            w.push(format!("skipped unrecognized sheet: {}", shown_name(name)));
+        }
     }
 }

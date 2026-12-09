@@ -13,6 +13,9 @@ mod common;
 #[path = "api/fake_anthropic.rs"]
 mod fake_anthropic;
 
+#[path = "api/fake_accounting.rs"]
+mod fake_accounting;
+
 #[path = "api/fake_geo.rs"]
 mod fake_geo;
 
@@ -27,6 +30,9 @@ mod fake_smtp;
 
 #[path = "api/fake_sns.rs"]
 mod fake_sns;
+
+#[path = "organization_boundary_round2/accounting_data.rs"]
+mod accounting_data;
 
 #[path = "api/fake_web.rs"]
 mod fake_web;
@@ -63,6 +69,9 @@ mod webhooks;
 
 #[path = "organization_boundary_round2/oidc_domains.rs"]
 mod oidc_domains;
+
+#[path = "organization_boundary_round2/org_deletion.rs"]
+mod org_deletion;
 
 #[path = "organization_boundary_round2/wiki_transfers.rs"]
 mod wiki_transfers;

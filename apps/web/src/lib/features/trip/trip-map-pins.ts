@@ -3,21 +3,20 @@
  * into `VectorMap` pins and GeoJSON-ready route polylines.
  */
 import type { VectorMapPin, VectorMapRoute } from '$lib/components/vector-map/types.ts';
-import { circled } from '$lib/logic/trip-timeline.ts';
-import type { GeoPoint, TripStop } from '$lib/state/trip-types.ts';
+import type { GeoPoint } from '$lib/state/trip-types.ts';
 
-import type { MapMark } from './trip-format.ts';
+import { circled, type MapMark, type MapStop } from './trip-format.ts';
 
 export interface TripLegData {
   id: string;
   line: readonly GeoPoint[];
-  stop: TripStop & GeoPoint;
+  stop: MapStop & GeoPoint;
 }
 
 const DASHED_MODES = new Set(['walk', 'flight', 'ferry']);
 
 export function tripVectorPins(
-  placed: readonly (TripStop & GeoPoint)[],
+  placed: readonly (MapStop & GeoPoint)[],
   numbers: ReadonlyMap<string, number>,
   lodgings: readonly MapMark[],
   planB: readonly MapMark[],
