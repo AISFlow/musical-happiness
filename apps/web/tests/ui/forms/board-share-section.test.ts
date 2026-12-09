@@ -26,7 +26,9 @@ it('offers office hours, as forms, to the admins who share a board, and to no ed
   });
   // An editor makes cards but gives no public link of the board: the server refuses
   // them a booking page (403), so the dialog offers none.
-  expect(boardShareAccess(board, { canShare: false, ownSpace: false, guest: false })).toBeUndefined();
+  expect(
+    boardShareAccess(board, { canShare: false, ownSpace: false, guest: false }),
+  ).toBeUndefined();
   expect(boardShareAccess(board, { canShare: true, ownSpace: false, guest: true })).toEqual({
     board,
     forms: true,
@@ -34,7 +36,10 @@ it('offers office hours, as forms, to the admins who share a board, and to no ed
   });
   expect(boardShareAccess(board, { canShare: true, ownSpace: true, guest: false })).toBeUndefined();
   expect(
-    boardShareAccess({ ...board, isTemplate: true }, { canShare: true, ownSpace: false, guest: false }),
+    boardShareAccess(
+      { ...board, isTemplate: true },
+      { canShare: true, ownSpace: false, guest: false },
+    ),
   ).toBeUndefined();
   expect(
     boardShareAccess({ ...board, kind: 'wiki' }, { canShare: true, ownSpace: false, guest: false }),
