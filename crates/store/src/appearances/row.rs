@@ -1,7 +1,8 @@
 //! Internal row decoding, locking, and transactional SQL helpers for `page_appearances`.
 
 use fvoci_model::appearance::{
-    AppearanceTargetKind, CoverKind, CoverMime, PageAppearance, ResolvedAppearancePut,
+    AppearanceTargetKind, CoverKind, CoverMime, DEFAULT_COVER_POSITION, PageAppearance,
+    ResolvedAppearancePut,
 };
 
 use crate::blobs;
@@ -163,7 +164,12 @@ pub(super) async fn upsert_resolved_in_tx(
     resolved: ResolvedAppearancePut,
     kept_blob: Option<(&str, i64, CoverMime)>,
 ) -> Result<PageAppearance, StoreError> {
-    if resolved.icon.is_none() && resolved.cover_kind == CoverKind::None {
+    // Only what reads as no appearance at all goes without a row: a cover position set
+    // alone is kept, for the cover put on later.
+    if resolved.icon.is_none()
+        && resolved.cover_kind == CoverKind::None
+        && resolved.cover_position == DEFAULT_COVER_POSITION
+    {
         let mut del = scope.sql("DELETE FROM page_appearances WHERE target_kind = ");
         del.changing_no_access()
             .bind(target_kind.as_str())

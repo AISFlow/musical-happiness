@@ -459,6 +459,64 @@ async fn workspace_purge_and_account_erasure_release_cover_blobs() {
 }
 
 #[tokio::test]
+async fn a_cover_position_set_alone_is_kept() {
+    // Only an appearance that reads as none at all goes without a row: a position set on
+    // a page with no icon and no cover yet, or left when the icon is cleared, is kept.
+    let test = common::setup().await;
+    let user_id = common::user(&test, "frank").await;
+    let workspace_id = common::workspace_of(&test, &[&user_id]).await;
+    let boards = common::create_test_boards(&test, &workspace_id, &user_id, 1).await;
+    let board_id = &boards[0].id;
+    let put = |request: PutAppearanceRequest| {
+        let test = &test;
+        let workspace_id = &workspace_id;
+        async move {
+            test.put_appearance(
+                workspace_id,
+                AppearanceTargetKind::Container,
+                board_id,
+                &request,
+            )
+            .await
+            .expect("put")
+            .expect("valid")
+            .appearance
+        }
+    };
+    let placed = put(PutAppearanceRequest {
+        icon: Some(Some("🧭".to_owned())),
+        cover_kind: None,
+        cover_preset: None,
+        cover_position: Some(20),
+    })
+    .await;
+    assert_eq!(placed.cover_position, 20);
+    let cleared = put(PutAppearanceRequest {
+        icon: Some(None),
+        cover_kind: None,
+        cover_preset: None,
+        cover_position: None,
+    })
+    .await;
+    assert_eq!((cleared.icon, cleared.cover_position), (None, 20));
+    let read = test
+        .get_appearance(&workspace_id, AppearanceTargetKind::Container, board_id)
+        .await
+        .expect("get");
+    assert_eq!(read.cover_position, 20);
+    let reset = put(PutAppearanceRequest {
+        icon: None,
+        cover_kind: None,
+        cover_preset: None,
+        cover_position: Some(50),
+    })
+    .await;
+    assert_eq!(reset.cover_position, 50);
+
+    test.teardown().await;
+}
+
+#[tokio::test]
 async fn a_cover_whose_target_went_while_it_streamed_counts_nothing() {
     // The blob, the cover that names it and the reservation are one transaction: a
     // target removed while its image streamed in leaves no blob counted that no cover
