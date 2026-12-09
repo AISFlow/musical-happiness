@@ -12,6 +12,10 @@ use crate::dav::library_item::{
 };
 use crate::{RefusalReason, Refusals};
 
+/// Most characters of one part of an author's name (`family`, `given` or `literal`) a
+/// batch carries: what the plugin clamps to, so that one name cannot fill a request.
+pub const LIBRARY_AUTHOR_NAME_MAX_CHARS: usize = 1000;
+
 pub use self::annotation::{
     AnnotationColor, AnnotationPoint, AnnotationPosition, AnnotationPositionError, AnnotationRect,
     AnnotationType, LIBRARY_ANNOTATION_LABEL_MAX_CHARS, LIBRARY_ANNOTATION_MAX_PAGE_INDEX,
@@ -223,13 +227,8 @@ fn check_items(items: &[SyncLibraryItemInput], refusals: &mut Refusals) {
                     ("given", author.given.as_deref()),
                     ("literal", author.literal.as_deref()),
                 ] {
-                    if val.is_some_and(|s| s.contains('\0')) {
-                        refusals.refuse(
-                            &format!("items/{idx}/authors/{a_idx}/{sub}"),
-                            RefusalReason::InvalidCharacters,
-                            format!("{sub} must not contain NUL bytes"),
-                        );
-                    }
+                    let path = format!("items/{idx}/authors/{a_idx}/{sub}");
+                    check_text_field(&path, sub, val, LIBRARY_AUTHOR_NAME_MAX_CHARS, refusals);
                 }
             }
         }

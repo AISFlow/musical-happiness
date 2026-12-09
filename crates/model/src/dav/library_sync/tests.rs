@@ -79,3 +79,43 @@ fn check_bounds_refuses_nul_bytes_across_items_authors_and_annotations() {
     );
     assert_eq!(err.len(), 3);
 }
+
+/// One part of an author's name holds at most `LIBRARY_AUTHOR_NAME_MAX_CHARS` characters,
+/// counted as characters, not bytes: one name cannot fill a batch.
+#[test]
+fn check_bounds_holds_each_part_of_an_author_name_to_its_bound() {
+    let with_family = |chars: usize| LibrarySyncBatch {
+        library_id: ZoteroLibraryId::User(1),
+        cursor_version: None,
+        items: vec![SyncLibraryItemInput {
+            item_key: ZoteroItemKey::parse("ITEM2345").expect("key"),
+            item_version: ZoteroVersion::try_new(1).expect("v1"),
+            attachment_key: None,
+            title: None,
+            authors: Some(vec![LibraryAuthor {
+                family: Some("김".repeat(chars)),
+                given: None,
+                literal: None,
+            }]),
+            year: None,
+            doi: None,
+            venue: None,
+            citekey: None,
+            collections: Vec::new(),
+            tags: Vec::new(),
+        }],
+        annotations: Vec::new(),
+        deleted_item_keys: Vec::new(),
+        deleted_annotation_keys: Vec::new(),
+    };
+    let at_the_bound = with_family(LIBRARY_AUTHOR_NAME_MAX_CHARS).check_bounds();
+    assert!(at_the_bound.is_ok(), "{at_the_bound:?}");
+    let over = with_family(LIBRARY_AUTHOR_NAME_MAX_CHARS + 1).check_bounds();
+    let err = over.expect_err("a name over the bound is refused");
+    assert_eq!(err.len(), 1, "{err:?}");
+    assert!(
+        err.iter()
+            .all(|r| r.reason == RefusalReason::TooLong && r.pointer.ends_with("family")),
+        "{err:?}"
+    );
+}
