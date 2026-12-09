@@ -4761,7 +4761,9 @@
           "heading_with_break",
           "markup_in_summary",
           "board_view",
-          "transclusion_heading"
+          "transclusion_heading",
+          "column_layout",
+          "bookmark_card"
         ],
         "type": "string"
       },
