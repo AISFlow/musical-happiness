@@ -302,6 +302,7 @@ impl App {
             MailKind::EmailVerification => self.write_verification(mail, fence).await,
             MailKind::EmailChange => self.write_email_change(mail, fence).await,
             MailKind::EmailChanged | MailKind::EmailReverted => self.write_email_notice(mail).await,
+            MailKind::PasskeyAdded => self.write_passkey_added(mail).await,
             MailKind::Invitation => {
                 self.in_mail_organization(mail)?
                     .write_invitation(mail)
@@ -361,10 +362,12 @@ const fn is_uncertain_delivery(outcome: Outcome) -> bool {
 }
 
 /// For a short-lived recovery message, how much of its quarter of an hour is left `after`
-/// from now (zero once none is); `None` for any other kind and for `email_changed`
-/// (which carries a seven-day revert link and must still deliver after an outage).
+/// from now (zero once none is); `None` for any other kind and for security notices
+/// (`email_changed`, `passkey_added`) that must still deliver after an outage.
 fn recovery_late(mail: &ClaimedMail, after: Duration) -> Option<Duration> {
-    if !mail.kind.goes_first() || mail.kind == MailKind::EmailChanged {
+    if !mail.kind.goes_first()
+        || matches!(mail.kind, MailKind::EmailChanged | MailKind::PasskeyAdded)
+    {
         return None;
     }
     let deadline = mail.created_at.saturating_add(millis(RECOVERY_DEADLINE));
