@@ -5,7 +5,7 @@
 //! The routes of an address look at nothing of the request but the token, the body and
 //! the client's address, as a form's do. A token that opens no page that offers slots
 //! (one turned off, given a new token or deleted, of a board in the trash or that its
-//! host may no longer make cards on, or of an organization with its public links off)
+//! host may no longer share, or of an organization with its public links off)
 //! answers 404 as any other does, and counts against the client's address
 //! (`App::shared_reads`); each slot booked counts against it as a card sent through a
 //! form does (`App::form_submissions`), and so does each slot asked for and refused.
@@ -104,8 +104,9 @@ async fn handle_list_booking_pages(ws: InWorkspace) -> ApiResult {
 /// (`windows`, in `timeZone`, each `slotMinutes` long, up to `daysAhead` days ahead)
 /// that overlap no slot booked of the caller's pages. Each slot booked becomes a card on
 /// the board, made by nobody, due at the slot where the board has a due date property.
-/// For a member who may make cards on the board (403 for anybody else who sees it); a
-/// guest, a template and a user's own space have none (404). A member hosts at most 10
+/// For a member who may share the board, its admins, as for its forms: an enabled page
+/// is a public link of the board (403 for anybody else who sees it); a guest, a template
+/// and a user's own space have none (404). A member hosts at most 10
 /// pages. A page that offers slots (`enabled`) is refused with 403 and the reason
 /// `public_links_off` while the organization has its public links off, and with 403
 /// and the reason `sharing_disabled` where the server is configured without them.
@@ -128,8 +129,8 @@ async fn handle_create_booking_page(
         &ws.app,
         &ws.caller.user_id,
         &board_id,
-        ContainerPermission::ManageCards,
-        "access denied to make cards on the board",
+        ContainerPermission::Share,
+        "access denied to the booking pages of the board",
     )
     .await?;
     let board = ws.app.container(&board_id).await?;

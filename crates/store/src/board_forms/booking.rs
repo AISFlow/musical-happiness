@@ -12,7 +12,7 @@ use fvoci_model::scheduling::booking::{
 };
 use fvoci_model::{RefusalReason, Refusals};
 
-use super::booking_claim::{host_works_and_manages_cards, take_host_turn};
+use super::booking_claim::{host_works_and_shares_board, take_host_turn};
 use super::rows::hold_board;
 use crate::Store;
 use crate::db::{Id, Param, Row, Scope, Time};
@@ -61,7 +61,7 @@ impl Store {
             hold_board(scope, &page.board_id).await?;
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
             take_host_turn(scope, &org_id, &page.host_id).await?;
-            if !host_works_and_manages_cards(scope, &page.board_id, &page.host_id).await? {
+            if !host_works_and_shares_board(scope, &page.board_id, &page.host_id).await? {
                 return Err(StoreError::not_found("booking page"));
             }
             let mut sql = scope.sql("SELECT count(*) FROM booking_pages WHERE host_id = ");
@@ -133,8 +133,7 @@ impl Store {
     }
 
     /// Changes the page `of` names as `patch` says, with its board held.
-    /// `None` for a page that is not theirs, or whose host may no longer manage cards on
-    /// its board.
+    /// `None` for a page that is not theirs, or whose host may no longer share its board.
     ///
     /// # Errors
     ///
@@ -150,7 +149,7 @@ impl Store {
             let Some(mut page) = held_page(scope, of).await? else {
                 return Ok(None);
             };
-            if !host_works_and_manages_cards(scope, &page.board_id, &page.host_id).await? {
+            if !host_works_and_shares_board(scope, &page.board_id, &page.host_id).await? {
                 return Ok(None);
             }
             patch.apply(&mut page.settings);
@@ -171,7 +170,7 @@ impl Store {
 
     /// Gives the page `of` names the token `token`: its address before opens
     /// nothing from the commit on. `None` for a page that is not theirs, or whose host
-    /// may no longer manage cards on its board.
+    /// may no longer share its board.
     ///
     /// # Errors
     ///
@@ -186,7 +185,7 @@ impl Store {
             let Some(mut page) = held_page(scope, of).await? else {
                 return Ok(None);
             };
-            if !host_works_and_manages_cards(scope, &page.board_id, &page.host_id).await? {
+            if !host_works_and_shares_board(scope, &page.board_id, &page.host_id).await? {
                 return Ok(None);
             }
             let mut sql = scope.sql("UPDATE booking_pages SET token = ");
