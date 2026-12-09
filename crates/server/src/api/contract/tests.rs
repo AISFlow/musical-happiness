@@ -110,7 +110,7 @@ fn the_contract_says_when_each_reason_comes() {
 
 /// The operations that need no session at all. The providers' events of mail
 /// (`take*MailEvent`) are signed instead.
-const NO_SESSION: [&str; 23] = [
+const NO_SESSION: [&str; 25] = [
     "completeEduVerification",
     "completeEmailVerification",
     "completePasswordReset",
@@ -122,6 +122,7 @@ const NO_SESSION: [&str; 23] = [
     "getLoginOptions",
     "getPublicForm",
     "login",
+    "loginWithPasskey",
     "ping",
     "previewInvitation",
     "ready",
@@ -131,6 +132,7 @@ const NO_SESSION: [&str; 23] = [
     "revertEmailChange",
     "startOidcCarryOver",
     "startOidcLogin",
+    "startPasskeyLogin",
     "submitPublicForm",
     "takeSignedMailEvent",
     "takeSnsMailEvent",
@@ -642,7 +644,9 @@ const ORDERS: &[(&str, &str)] = &[
     ("getMyCourseProgress", "ordered by `unitId`"),
     ("getMyIdentities", "Oldest first"),
     ("getMyMemberships", "By the identifier of the board"),
+    ("getMyOrgDeletions", "the soonest to go first"),
     ("getMyOrganizations", "Oldest first"),
+    ("getMyPasskeys", "oldest first"),
     ("getMyWorkspaces", "the oldest workspace first"),
     ("getNotifications", "the newest first"),
     ("getOrgApiTokens", "the newest first"),

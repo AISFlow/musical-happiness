@@ -257,11 +257,19 @@ pub enum AuditAction {
     FormBadgeHidden,
     /// An administrator re-enabled the "Powered by fvoci" badge on public intake forms.
     FormBadgeShown,
+    /// An administrator asked for the organization to be deleted after the wait.
+    OrgDeletionScheduled,
+    /// An administrator took back the asking to delete the organization.
+    OrgDeletionCancelled,
+    /// An administrator made the administrators step up with a passkey alone.
+    PasskeyRequired,
+    /// An administrator let the administrators step up with their password again.
+    PasskeyReleased,
 }
 
 impl AuditAction {
     /// Every action, in the order of the declaration.
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 45] = [
         Self::SelfAddedToContainer,
         Self::AddedToContainer,
         Self::OrgAdminJoined,
@@ -303,6 +311,10 @@ impl AuditAction {
         Self::EduVerified,
         Self::FormBadgeHidden,
         Self::FormBadgeShown,
+        Self::OrgDeletionScheduled,
+        Self::OrgDeletionCancelled,
+        Self::PasskeyRequired,
+        Self::PasskeyReleased,
     ];
 
     /// The wire and database form.
@@ -350,6 +362,10 @@ impl AuditAction {
             Self::EduVerified => "edu_verified",
             Self::FormBadgeHidden => "form_badge_hidden",
             Self::FormBadgeShown => "form_badge_shown",
+            Self::OrgDeletionScheduled => "org_deletion_scheduled",
+            Self::OrgDeletionCancelled => "org_deletion_cancelled",
+            Self::PasskeyRequired => "passkey_required",
+            Self::PasskeyReleased => "passkey_released",
         }
     }
 }
