@@ -199,8 +199,7 @@ impl Named {
         } else {
             &self.card
         };
-        template
-            .trim_start_matches("/api/v1")
+        goals::fill(template.trim_start_matches("/api/v1"), &self.goal)
             .replace("{workspaceId}", &self.workspace)
             .replace("{orgId}", &self.org)
             .replace("{containerId}", &self.board)
@@ -210,9 +209,6 @@ impl Named {
             .replace("{automationId}", &self.automation)
             .replace("{cardId}", &self.card)
             .replace("{fsrsCardId}", &self.fsrs_card)
-            .replace("{goalId}", &self.goal[0])
-            .replace("{keyResultId}", &self.goal[1])
-            .replace("{checkinId}", &self.goal[2])
             .replace("{catalogId}", &self.catalog)
             .replace("{readerFeedId}", &self.reader.feed)
             .replace("{readerItemId}", self.reader.item_of(&template))
@@ -467,7 +463,6 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     .value();
     let attachment = attached(&founder, &at, &board, &card, &file).await;
     let (invitation, member) = invited_member(server, &founder, &at, name).await;
-    let token = text(&invitation, "token");
     let member_id = member.me().await.id;
     let categories = member.get(&format!("{at}/categories")).await.value();
     let read_token = share_token(&founder, &at, &board).await;
@@ -489,9 +484,9 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let (upload, time_entry) =
         member_card_activity(&member, &at, &workspace, &board, &card_id, &member_id).await;
     let team = team_on_board(&founder, &at, &board, &member_id).await;
-    let goal = goals::goal_on_the_board(&founder, &at, &board).await;
     plain_member(server, &member_id, &workspace).await;
     Named {
+        goal: goals::goal_on_the_board(&founder, &at, &board).await,
         member,
         member_id,
         category: text(&categories[0], "id"),
@@ -508,7 +503,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         trip,
         file: text(&file, "fileId"),
         upload,
-        invitation: token,
+        invitation: text(&invitation, "token"),
         invitation_id: text(&invitation, "id"),
         org,
         workspace,
@@ -529,7 +524,6 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         team,
         notification,
         time_entry,
-        goal,
         reader,
     }
 }

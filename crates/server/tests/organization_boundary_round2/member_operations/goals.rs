@@ -27,3 +27,10 @@ pub(super) async fn goal_on_the_board(founder: &Client, at: &str, board: &str) -
     let checkin = text(&checkin.value()["checkin"], "id");
     [goal, text(&kr.value(), "id"), checkin]
 }
+
+/// `path` with the goal, its key result and its check-in of `goal` in their places.
+pub(super) fn fill(path: &str, goal: &[String; 3]) -> String {
+    path.replace("{goalId}", &goal[0])
+        .replace("{keyResultId}", &goal[1])
+        .replace("{checkinId}", &goal[2])
+}
