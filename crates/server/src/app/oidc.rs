@@ -240,7 +240,7 @@ impl App {
                 .with_reason(Reason::OidcUnavailable)
         };
         if !self
-            .is_organization_in_use(org_id)
+            .is_open_to_flow(org_id, &purpose)
             .await
             .map_err(|error| AppError::from(error).context("reading the organization"))?
         {
@@ -389,7 +389,7 @@ impl App {
         came_back_with_a_code(flow, callback)?;
         let unavailable = LoginFailure::Reason(Reason::OidcUnavailable);
         if !self
-            .is_organization_in_use(&flow.org_id)
+            .is_open_to_flow(&flow.org_id, &flow.purpose)
             .await
             .map_err(|error| logged(&error, "reading the organization"))?
         {
@@ -442,7 +442,7 @@ impl App {
     }
 
     /// Whether `org_id` names an organization in use that is not the system's: none
-    /// other is signed in to.
+    /// other is signed in to, but one that waits to be deleted (`is_open_to_flow`).
     pub(super) async fn is_organization_in_use(&self, org_id: &str) -> Result<bool, StoreError> {
         if !fvoci_model::is_id(org_id) {
             return Ok(false);
