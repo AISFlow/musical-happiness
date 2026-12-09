@@ -11,6 +11,7 @@ use fvoci_store::{DeletionAsking, DeletionStanding, SessionTaken};
 use super::App;
 use super::auth::WrongPassword;
 use super::oidc_pending::require_fresh_sign_in;
+use super::step_up::{StepUpRule, require_step_up};
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
 
@@ -118,7 +119,10 @@ impl App {
             self.enter_org_as_admin(session, &organization.id).await?;
         }
         let now = now_millis();
+        // A step-up of a moment ago (the password, or a passkey) is proof enough.
+        let stepped_up = require_step_up(session, now, StepUpRule::Any).is_ok();
         match proof_of(&user) {
+            _ if stepped_up && request.password.is_empty() => {}
             DeletionProof::Password => {
                 let wrong = WrongPassword {
                     words: "the password is wrong",

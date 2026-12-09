@@ -21,6 +21,7 @@
   import DavTokensSection from '$lib/features/account/DavTokensSection.svelte';
   import LinkedSignIns from '$lib/features/account/LinkedSignIns.svelte';
   import OrganizationLeaving from '$lib/features/account/OrganizationLeaving.svelte';
+  import PasskeysSection from '$lib/features/account/PasskeysSection.svelte';
   import { leavableOrganizations } from '$lib/features/account/organization-leaving.ts';
   import PersonalPrivacySection from '$lib/features/account/PersonalPrivacySection.svelte';
   import type { NewApiToken } from '$lib/state/api-tokens.ts';
@@ -33,6 +34,7 @@
     type PersonalPrivacy,
     type UserOrganization,
   } from '$lib/state/backend.ts';
+  import { confirmPassword } from '$lib/state/account.ts';
   import { leaveOrganization } from '$lib/state/workspace-entry.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -56,6 +58,8 @@
     linkedAsked: boolean;
     /** The privacy part was asked for by name (the yearly privacy notice's link). */
     privacyAsked?: boolean;
+    /** The security part (the passkeys) was asked for by name (`/?settings=security`). */
+    securityAsked?: boolean;
     /** Asks for the account to be deleted. */
     onDelete: (username: string, password: string) => Promise<void>;
     /** The reader left the organization. */
@@ -73,6 +77,7 @@
     justLinked,
     linkedAsked,
     privacyAsked = false,
+    securityAsked = false,
     onDelete,
     onLeft,
   }: Props = $props();
@@ -148,6 +153,12 @@
     {onUnlink}
     {justLinked}
     reveal={linkedAsked}
+  />
+  <PasskeysSection
+    security={() => currentAccount.security()}
+    {signedIn}
+    confirmPassword={(password: string) => signedIn(() => confirmPassword(workspace, password))}
+    reveal={securityAsked}
   />
   <ApiTokensSection
     read={() => signedIn(() => currentAccount.apiTokens.list())}
