@@ -17,6 +17,7 @@ mod hwp;
 mod hwp_structured;
 mod hwpx_structured;
 mod normalize;
+mod pdf;
 mod xlsx_structured;
 mod xml;
 mod xml_strict;
@@ -28,7 +29,7 @@ use std::fmt;
 use cfb::{CFB_SIGNATURE, Cfb};
 use normalize::TextCollector;
 
-pub(crate) use capture::{CaptureSpill, CapturedUpload, TempSpillFile};
+pub(crate) use capture::{CaptureSpill, CapturedUpload};
 pub(crate) use cfb::{HEADER_SIZE as CFB_HEADER_SIZE, parse_header as parse_cfb_header};
 pub use diff::{
     DIFF_CONTEXT_LINES, DiffSummary, MAX_DIFF_EDIT_DISTANCE, MAX_DIFF_INPUT_BYTES, MAX_DIFF_LINES,
@@ -40,6 +41,7 @@ pub use document::{
 };
 pub(crate) use hwp::is_hwp_bytes;
 pub use normalize::MAX_EXTRACTED_BYTES;
+pub(crate) use pdf::{extract_path_with_pdf_async, extract_pdf_bytes_async, is_pdf_prefix};
 pub(crate) use xlsx_structured::{
     ReadWorkbookError, is_compound_file, is_encrypted_workbook, read_workbook,
 };
@@ -65,14 +67,14 @@ const ZIP_EMPTY_ARCHIVE: [u8; 4] = [0x50, 0x4B, 0x05, 0x06];
 /// the web viewer's `VIEW_LIMIT_BYTES` (50 MiB).
 pub(crate) const HWP_SNIFF_LIMIT_BYTES: u64 = 50 * 1024 * 1024;
 
-/// Whether `prefix` begins with a ZIP or OLE2 Compound File signature that could belong
-/// to a supported document format (`.docx`, `.hwpx`, `.hwp`, `.doc`).
+/// Whether `prefix` begins with a ZIP, OLE2 Compound File, or PDF signature that could
+/// belong to a supported document format (`.docx`, `.hwpx`, `.hwp`, `.doc`, `.pdf`).
 #[must_use]
 pub fn may_have_extractable_text(prefix: &[u8]) -> bool {
     let is_zip =
         prefix.len() >= 4 && (prefix[..4] == ZIP_LOCAL_HEADER || prefix[..4] == ZIP_EMPTY_ARCHIVE);
     let is_cfb = prefix.len() >= CFB_SIGNATURE.len() && prefix[..8] == CFB_SIGNATURE;
-    is_zip || is_cfb
+    is_zip || is_cfb || is_pdf_prefix(prefix)
 }
 
 /// What text extraction makes of a stored file, judged by its extension before any of
@@ -97,9 +99,8 @@ pub enum ExtractionClass {
 #[must_use]
 pub fn extraction_class(extension: &str) -> ExtractionClass {
     match extension.to_ascii_lowercase().as_str() {
-        ".docx" | ".docm" | ".dotx" | ".dotm" | ".hwpx" | ".hwp" | ".hwt" | ".doc" | ".dot" => {
-            ExtractionClass::Document
-        }
+        ".docx" | ".docm" | ".dotx" | ".dotm" | ".hwpx" | ".hwp" | ".hwt" | ".doc" | ".dot"
+        | ".pdf" => ExtractionClass::Document,
         // Video and audio.
         ".mp4" | ".m4v" | ".mov" | ".avi" | ".mkv" | ".webm" | ".wmv" | ".flv" | ".mpg"
         | ".mpeg" | ".3gp" | ".mp3" | ".wav" | ".flac" | ".m4a" | ".aac" | ".ogg" | ".oga"
@@ -227,21 +228,6 @@ pub(crate) async fn extract_file_text_async_with_status(
         });
     }
     tokio::task::spawn_blocking(move || extract_file_text_with_status(&bytes)).await
-}
-
-/// Extracts searchable plain text directly from a spilled temporary file on a blocking
-/// worker thread, keeping ZIP extraction O(1) in memory and unlinking the temp file on drop.
-///
-/// # Errors
-///
-/// Returns `Err` only if the blocking worker task panicked or was cancelled.
-pub(crate) async fn extract_file_text_from_spill_async(
-    spill: TempSpillFile,
-) -> Result<ExtractedText, tokio::task::JoinError> {
-    tokio::task::spawn_blocking(move || {
-        extract_from_path_sync(spill.path(), u64::try_from(spill.len()).unwrap_or(u64::MAX))
-    })
-    .await
 }
 
 /// Extracts searchable plain text directly from an already-staged local file on a blocking

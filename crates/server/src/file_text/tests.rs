@@ -557,7 +557,7 @@ fn extraction_class_reads_documents_skips_media_and_sniffs_the_rest() {
     use super::{ExtractionClass, extraction_class};
     for ext in [
         ".docx", ".DOCX", ".docm", ".dotx", ".dotm", ".hwpx", ".HWPX", ".hwp", ".hwt", ".doc",
-        ".dot",
+        ".dot", ".pdf", ".PDF",
     ] {
         assert_eq!(extraction_class(ext), ExtractionClass::Document, "{ext}");
     }
@@ -571,7 +571,6 @@ fn extraction_class_reads_documents_skips_media_and_sniffs_the_rest() {
     }
     for ext in [
         "",
-        ".pdf",
         ".txt",
         ".md",
         ".markdown",

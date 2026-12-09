@@ -30,6 +30,8 @@
 
 SELECT set_config('fvoci.system', 'on', true);
 SELECT set_config('search_path', format('%I, pg_temp', current_schema()), true);
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS btree_gin;
 
 CREATE FUNCTION audit_log_is_kept() RETURNS trigger
     LANGUAGE plpgsql
@@ -4334,6 +4336,724 @@ CREATE POLICY org_wall ON routine_logs USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
+-- ============================================================================
+-- Wave 25B: Paper RAG on PostgreSQL 18 (page-level text, bibliographic search,
+-- durable extraction job queue, and card/wiki citations with backlinks)
+-- ============================================================================
+
+-- Page-level NFC text and analyzed full-text vectors for WebDAV documents and Zotero
+-- attachments. Hangs off `dav_nodes` with `ON DELETE CASCADE`; overwrites purge stale
+-- pages in the same transaction as the node's new blob/etag.
+CREATE TABLE library_pages (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    dav_node_id uuid NOT NULL,
+    page_number integer NOT NULL,
+    content_text text NOT NULL,
+    search_vector tsvector NOT NULL,
+    analyzer_version integer NOT NULL,
+    source_etag text NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT library_pages_pkey PRIMARY KEY (org_id, dav_node_id, page_number),
+    CONSTRAINT library_pages_page_number_check CHECK (page_number BETWEEN 1 AND 100000),
+    CONSTRAINT library_pages_analyzer_version_check CHECK (analyzer_version >= 1),
+    CONSTRAINT library_pages_etag_check CHECK (char_length(source_etag) BETWEEN 1 AND 128),
+    CONSTRAINT library_pages_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT library_pages_dav_node_org_fkey
+        FOREIGN KEY (org_id, dav_node_id) REFERENCES dav_nodes (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX library_pages_search_vector_gin_idx
+    ON library_pages USING gin (org_id, search_vector);
+CREATE INDEX library_pages_content_trgm_gin_idx
+    ON library_pages USING gin (org_id, content_text gin_trgm_ops);
+CREATE INDEX library_pages_analyzer_version_idx
+    ON library_pages (org_id, analyzer_version, dav_node_id);
+ALTER TABLE library_pages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE library_pages FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON library_pages USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Analyzed full-text & trigram search index for bibliographic metadata of `library_items`
+-- (title, authors, venue, DOI, citekey), kept 1:1 with `library_items` without changing
+-- `library_items`' table shape.
+CREATE TABLE library_item_search (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    owner_id uuid NOT NULL,
+    library_id text NOT NULL,
+    item_key text NOT NULL,
+    search_text text NOT NULL,
+    search_vector tsvector NOT NULL,
+    analyzer_version integer NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT library_item_search_pkey PRIMARY KEY (org_id, owner_id, library_id, item_key),
+    CONSTRAINT library_item_search_analyzer_version_check CHECK (analyzer_version >= 1),
+    CONSTRAINT library_item_search_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT library_item_search_item_org_fkey
+        FOREIGN KEY (org_id, owner_id, library_id, item_key)
+        REFERENCES library_items (org_id, owner_id, library_id, item_key) ON DELETE CASCADE
+);
+CREATE INDEX library_item_search_vector_gin_idx
+    ON library_item_search USING gin (org_id, search_vector);
+CREATE INDEX library_item_search_text_trgm_gin_idx
+    ON library_item_search USING gin (org_id, search_text gin_trgm_ops);
+CREATE INDEX library_item_search_analyzer_version_idx
+    ON library_item_search (org_id, analyzer_version);
+ALTER TABLE library_item_search ENABLE ROW LEVEL SECURITY;
+ALTER TABLE library_item_search FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON library_item_search USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Hardened tenant-scoped search helpers for `library_pages` and `library_item_search`.
+-- Under `FORCE ROW LEVEL SECURITY` and a `NOBYPASSRLS` server role, PostgreSQL treats
+-- non-leakproof `@@` and `ILIKE` as security-barrier filters rather than GIN index quals.
+-- These `SECURITY DEFINER` helpers bind `org_id` fail-closed from `fvoci.org` and filter
+-- visibility and limits inside the function so PG17-19 executes a composite GIN
+-- `Bitmap Index Scan` scoped strictly to the active organization without materializing
+-- unbounded `content_text`.
+CREATE FUNCTION paper_search_pages_fts(
+    p_caller_id uuid,
+    p_workspace_id uuid,
+    p_scope text,
+    p_tsquery tsquery,
+    p_trgm_query text,
+    p_limit integer
+) RETURNS TABLE (
+    owner_id uuid,
+    library_id text,
+    item_key text,
+    dav_node_id uuid,
+    visibility text,
+    title text,
+    authors jsonb,
+    year bigint,
+    doi text,
+    venue text,
+    citekey text,
+    page_number bigint,
+    content_text text,
+    score double precision
+)
+    LANGUAGE plpgsql
+    STABLE
+    SECURITY DEFINER
+    SET search_path FROM CURRENT
+    AS $$
+DECLARE
+    v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
+    v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
+BEGIN
+    IF v_org IS NULL OR p_tsquery IS NULL OR p_scope NOT IN ('all', 'mine', 'shared') THEN
+        RETURN;
+    END IF;
+    RETURN QUERY
+    WITH matched AS MATERIALIZED (
+        SELECT
+            p.org_id,
+            p.dav_node_id,
+            p.page_number,
+            ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', p.search_vector, p_tsquery, 32)::double precision AS fts_rank
+        FROM library_pages AS p
+        WHERE p.org_id = v_org
+          AND p.search_vector @@ p_tsquery
+    ),
+    candidates AS (
+        SELECT
+            p.org_id,
+            p.dav_node_id,
+            p.page_number,
+            COALESCE(li.owner_id, n.owner_id) AS owner_id,
+            li.library_id,
+            li.item_key,
+            CASE WHEN li.item_key IS NOT NULL THEN li.visibility
+                 WHEN n.root_kind = 'workspace' THEN 'workspace'
+                 ELSE 'owner' END AS visibility,
+            COALESCE(NULLIF(li.title, ''), n.name) AS title,
+            li.authors,
+            li.year::bigint AS year,
+            li.doi,
+            li.venue,
+            li.citekey,
+            p.fts_rank
+        FROM matched AS p
+        JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id
+        LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
+        WHERE NOT n.is_metadata_hidden
+          AND n.kind = 'resource'
+          AND (
+              (n.root_kind = 'personal' AND n.owner_id = p_caller_id)
+              OR (n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
+          )
+          AND (
+              (p_scope = 'all' AND (
+                  (li.item_key IS NOT NULL AND (
+                      (li.owner_id = p_caller_id AND (li.visibility = 'owner' OR li.workspace_id = p_workspace_id))
+                      OR (li.visibility = 'workspace' AND li.workspace_id = p_workspace_id)
+                  ))
+                  OR (li.item_key IS NULL AND (
+                      (n.root_kind = 'personal' AND n.owner_id = p_caller_id
+                       AND NOT EXISTS (
+                           SELECT 1 FROM library_items AS sh
+                           JOIN dav_nodes AS sn ON sn.org_id = sh.org_id AND sn.id = sh.dav_node_id
+                           WHERE sh.org_id = v_org
+                             AND sh.owner_id = p_caller_id
+                             AND (sh.visibility = 'owner' OR sh.workspace_id = p_workspace_id)
+                             AND sn.blob_id = n.blob_id
+                             AND sn.id <> n.id
+                       ))
+                      OR (n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
+                  ))
+              ))
+              OR (p_scope = 'mine' AND (
+                  (li.item_key IS NOT NULL
+                   AND li.owner_id = p_caller_id
+                   AND (li.visibility = 'owner' OR li.workspace_id = p_workspace_id))
+                  OR (li.item_key IS NULL AND n.root_kind = 'personal' AND n.owner_id = p_caller_id
+                      AND NOT EXISTS (
+                          SELECT 1 FROM library_items AS sh
+                          JOIN dav_nodes AS sn ON sn.org_id = sh.org_id AND sn.id = sh.dav_node_id
+                          WHERE sh.org_id = v_org
+                            AND sh.owner_id = p_caller_id
+                            AND (sh.visibility = 'owner' OR sh.workspace_id = p_workspace_id)
+                            AND sn.blob_id = n.blob_id
+                            AND sn.id <> n.id
+                      ))
+              ))
+              OR (p_scope = 'shared' AND (
+                  (li.item_key IS NOT NULL AND li.visibility = 'workspace' AND li.workspace_id = p_workspace_id)
+                  OR (li.item_key IS NULL AND n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
+              ))
+          )
+        ORDER BY fts_rank DESC, p.page_number ASC
+        LIMIT v_lim * 4
+    )
+    SELECT
+        c.owner_id,
+        c.library_id,
+        c.item_key,
+        c.dav_node_id,
+        c.visibility,
+        c.title,
+        c.authors,
+        c.year,
+        c.doi,
+        c.venue,
+        c.citekey,
+        c.page_number::bigint,
+        p.content_text,
+        (1.0 + c.fts_rank + 0.05 * word_similarity(p_trgm_query, left(p.content_text, 4096))::double precision) AS score
+    FROM candidates AS c
+    JOIN library_pages AS p
+      ON p.org_id = c.org_id AND p.dav_node_id = c.dav_node_id AND p.page_number = c.page_number
+    ORDER BY score DESC, c.page_number ASC
+    LIMIT v_lim;
+END $$;
+REVOKE ALL ON FUNCTION paper_search_pages_fts(uuid, uuid, text, tsquery, text, integer) FROM PUBLIC;
+
+CREATE FUNCTION paper_search_pages_trgm(
+    p_caller_id uuid,
+    p_workspace_id uuid,
+    p_scope text,
+    p_like_pattern text,
+    p_trgm_query text,
+    p_limit integer
+) RETURNS TABLE (
+    owner_id uuid,
+    library_id text,
+    item_key text,
+    dav_node_id uuid,
+    visibility text,
+    title text,
+    authors jsonb,
+    year bigint,
+    doi text,
+    venue text,
+    citekey text,
+    page_number bigint,
+    content_text text,
+    score double precision
+)
+    LANGUAGE plpgsql
+    STABLE
+    SECURITY DEFINER
+    SET search_path FROM CURRENT
+    AS $$
+DECLARE
+    v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
+    v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
+BEGIN
+    IF v_org IS NULL OR p_like_pattern IS NULL OR p_scope NOT IN ('all', 'mine', 'shared') THEN
+        RETURN;
+    END IF;
+    RETURN QUERY
+    WITH matched AS MATERIALIZED (
+        SELECT p.org_id, p.dav_node_id, p.page_number
+        FROM library_pages AS p
+        WHERE p.org_id = v_org
+          AND p.content_text ILIKE p_like_pattern
+    ),
+    candidates AS (
+        SELECT
+            p.org_id,
+            p.dav_node_id,
+            p.page_number,
+            COALESCE(li.owner_id, n.owner_id) AS owner_id,
+            li.library_id,
+            li.item_key,
+            CASE WHEN li.item_key IS NOT NULL THEN li.visibility
+                 WHEN n.root_kind = 'workspace' THEN 'workspace'
+                 ELSE 'owner' END AS visibility,
+            COALESCE(NULLIF(li.title, ''), n.name) AS title,
+            li.authors,
+            li.year::bigint AS year,
+            li.doi,
+            li.venue,
+            li.citekey
+        FROM matched AS p
+        JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id
+        LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
+        WHERE NOT n.is_metadata_hidden
+          AND n.kind = 'resource'
+          AND (
+              (n.root_kind = 'personal' AND n.owner_id = p_caller_id)
+              OR (n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
+          )
+          AND (
+              (p_scope = 'all' AND (
+                  (li.item_key IS NOT NULL AND (
+                      (li.owner_id = p_caller_id AND (li.visibility = 'owner' OR li.workspace_id = p_workspace_id))
+                      OR (li.visibility = 'workspace' AND li.workspace_id = p_workspace_id)
+                  ))
+                  OR (li.item_key IS NULL AND (
+                      (n.root_kind = 'personal' AND n.owner_id = p_caller_id
+                       AND NOT EXISTS (
+                           SELECT 1 FROM library_items AS sh
+                           JOIN dav_nodes AS sn ON sn.org_id = sh.org_id AND sn.id = sh.dav_node_id
+                           WHERE sh.org_id = v_org
+                             AND sh.owner_id = p_caller_id
+                             AND (sh.visibility = 'owner' OR sh.workspace_id = p_workspace_id)
+                             AND sn.blob_id = n.blob_id
+                             AND sn.id <> n.id
+                       ))
+                      OR (n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
+                  ))
+              ))
+              OR (p_scope = 'mine' AND (
+                  (li.item_key IS NOT NULL
+                   AND li.owner_id = p_caller_id
+                   AND (li.visibility = 'owner' OR li.workspace_id = p_workspace_id))
+                  OR (li.item_key IS NULL AND n.root_kind = 'personal' AND n.owner_id = p_caller_id
+                      AND NOT EXISTS (
+                          SELECT 1 FROM library_items AS sh
+                          JOIN dav_nodes AS sn ON sn.org_id = sh.org_id AND sn.id = sh.dav_node_id
+                          WHERE sh.org_id = v_org
+                            AND sh.owner_id = p_caller_id
+                            AND (sh.visibility = 'owner' OR sh.workspace_id = p_workspace_id)
+                            AND sn.blob_id = n.blob_id
+                            AND sn.id <> n.id
+                      ))
+              ))
+              OR (p_scope = 'shared' AND (
+                  (li.item_key IS NOT NULL AND li.visibility = 'workspace' AND li.workspace_id = p_workspace_id)
+                  OR (li.item_key IS NULL AND n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
+              ))
+          )
+        LIMIT v_lim * 4
+    )
+    SELECT
+        c.owner_id,
+        c.library_id,
+        c.item_key,
+        c.dav_node_id,
+        c.visibility,
+        c.title,
+        c.authors,
+        c.year,
+        c.doi,
+        c.venue,
+        c.citekey,
+        c.page_number::bigint,
+        p.content_text,
+        (0.25 * GREATEST(word_similarity(p_trgm_query, left(p.content_text, 4096))::double precision, 0.01)) AS score
+    FROM candidates AS c
+    JOIN library_pages AS p
+      ON p.org_id = c.org_id AND p.dav_node_id = c.dav_node_id AND p.page_number = c.page_number
+    ORDER BY score DESC, c.page_number ASC
+    LIMIT v_lim;
+END $$;
+REVOKE ALL ON FUNCTION paper_search_pages_trgm(uuid, uuid, text, text, text, integer) FROM PUBLIC;
+
+CREATE FUNCTION paper_search_items_fts(
+    p_caller_id uuid,
+    p_workspace_id uuid,
+    p_scope text,
+    p_tsquery tsquery,
+    p_trgm_query text,
+    p_limit integer
+) RETURNS TABLE (
+    owner_id uuid,
+    library_id text,
+    item_key text,
+    dav_node_id uuid,
+    visibility text,
+    title text,
+    authors jsonb,
+    year bigint,
+    doi text,
+    venue text,
+    citekey text,
+    page_number bigint,
+    search_text text,
+    score double precision
+)
+    LANGUAGE plpgsql
+    STABLE
+    SECURITY DEFINER
+    SET search_path FROM CURRENT
+    AS $$
+DECLARE
+    v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
+    v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
+BEGIN
+    IF v_org IS NULL OR p_tsquery IS NULL OR p_scope NOT IN ('all', 'mine', 'shared') THEN
+        RETURN;
+    END IF;
+    RETURN QUERY
+    WITH matched AS MATERIALIZED (
+        SELECT
+            s.org_id,
+            s.owner_id,
+            s.library_id,
+            s.item_key,
+            ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', s.search_vector, p_tsquery, 32)::double precision AS fts_rank
+        FROM library_item_search AS s
+        WHERE s.org_id = v_org
+          AND s.search_vector @@ p_tsquery
+    ),
+    candidates AS (
+        SELECT
+            s.org_id,
+            li.owner_id,
+            li.library_id,
+            li.item_key,
+            li.dav_node_id,
+            li.visibility,
+            COALESCE(NULLIF(li.title, ''), li.citekey, li.item_key) AS title,
+            li.authors,
+            li.year::bigint AS year,
+            li.doi,
+            li.venue,
+            li.citekey,
+            li.updated_at,
+            s.fts_rank
+        FROM matched AS s
+        JOIN library_items AS li
+          ON li.org_id = s.org_id AND li.owner_id = s.owner_id
+         AND li.library_id = s.library_id AND li.item_key = s.item_key
+        WHERE (
+              (p_scope = 'all' AND (
+                  (li.owner_id = p_caller_id AND (li.visibility = 'owner' OR li.workspace_id = p_workspace_id))
+                  OR (li.visibility = 'workspace' AND li.workspace_id = p_workspace_id)
+              ))
+              OR (p_scope = 'mine'
+                  AND li.owner_id = p_caller_id
+                  AND (li.visibility = 'owner' OR li.workspace_id = p_workspace_id))
+              OR (p_scope = 'shared'
+                  AND li.visibility = 'workspace'
+                  AND li.workspace_id = p_workspace_id)
+          )
+        ORDER BY fts_rank DESC, li.updated_at DESC
+        LIMIT v_lim * 4
+    )
+    SELECT
+        c.owner_id,
+        c.library_id,
+        c.item_key,
+        c.dav_node_id,
+        c.visibility,
+        c.title,
+        c.authors,
+        c.year,
+        c.doi,
+        c.venue,
+        c.citekey,
+        NULL::bigint,
+        s.search_text,
+        (1.0 + 1.15 * c.fts_rank + 0.05 * word_similarity(p_trgm_query, s.search_text)::double precision) AS score
+    FROM candidates AS c
+    JOIN library_item_search AS s
+      ON s.org_id = c.org_id AND s.owner_id = c.owner_id
+     AND s.library_id = c.library_id AND s.item_key = c.item_key
+    ORDER BY score DESC, c.updated_at DESC
+    LIMIT v_lim;
+END $$;
+REVOKE ALL ON FUNCTION paper_search_items_fts(uuid, uuid, text, tsquery, text, integer) FROM PUBLIC;
+
+CREATE FUNCTION paper_search_items_trgm(
+    p_caller_id uuid,
+    p_workspace_id uuid,
+    p_scope text,
+    p_like_pattern text,
+    p_trgm_query text,
+    p_limit integer
+) RETURNS TABLE (
+    owner_id uuid,
+    library_id text,
+    item_key text,
+    dav_node_id uuid,
+    visibility text,
+    title text,
+    authors jsonb,
+    year bigint,
+    doi text,
+    venue text,
+    citekey text,
+    page_number bigint,
+    search_text text,
+    score double precision
+)
+    LANGUAGE plpgsql
+    STABLE
+    SECURITY DEFINER
+    SET search_path FROM CURRENT
+    AS $$
+DECLARE
+    v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
+    v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
+BEGIN
+    IF v_org IS NULL OR p_like_pattern IS NULL OR p_scope NOT IN ('all', 'mine', 'shared') THEN
+        RETURN;
+    END IF;
+    RETURN QUERY
+    WITH matched AS MATERIALIZED (
+        SELECT s.org_id, s.owner_id, s.library_id, s.item_key
+        FROM library_item_search AS s
+        WHERE s.org_id = v_org
+          AND s.search_text ILIKE p_like_pattern
+    ),
+    candidates AS (
+        SELECT
+            s.org_id,
+            li.owner_id,
+            li.library_id,
+            li.item_key,
+            li.dav_node_id,
+            li.visibility,
+            COALESCE(NULLIF(li.title, ''), li.citekey, li.item_key) AS title,
+            li.authors,
+            li.year::bigint AS year,
+            li.doi,
+            li.venue,
+            li.citekey,
+            li.updated_at
+        FROM matched AS s
+        JOIN library_items AS li
+          ON li.org_id = s.org_id AND li.owner_id = s.owner_id
+         AND li.library_id = s.library_id AND li.item_key = s.item_key
+        WHERE (
+              (p_scope = 'all' AND (
+                  (li.owner_id = p_caller_id AND (li.visibility = 'owner' OR li.workspace_id = p_workspace_id))
+                  OR (li.visibility = 'workspace' AND li.workspace_id = p_workspace_id)
+              ))
+              OR (p_scope = 'mine'
+                  AND li.owner_id = p_caller_id
+                  AND (li.visibility = 'owner' OR li.workspace_id = p_workspace_id))
+              OR (p_scope = 'shared'
+                  AND li.visibility = 'workspace'
+                  AND li.workspace_id = p_workspace_id)
+          )
+        LIMIT v_lim * 4
+    )
+    SELECT
+        c.owner_id,
+        c.library_id,
+        c.item_key,
+        c.dav_node_id,
+        c.visibility,
+        c.title,
+        c.authors,
+        c.year,
+        c.doi,
+        c.venue,
+        c.citekey,
+        NULL::bigint,
+        s.search_text,
+        (0.25 * GREATEST(word_similarity(p_trgm_query, s.search_text)::double precision, 0.01)) AS score
+    FROM candidates AS c
+    JOIN library_item_search AS s
+      ON s.org_id = c.org_id AND s.owner_id = c.owner_id
+     AND s.library_id = c.library_id AND s.item_key = c.item_key
+    ORDER BY score DESC, c.updated_at DESC
+    LIMIT v_lim;
+END $$;
+REVOKE ALL ON FUNCTION paper_search_items_trgm(uuid, uuid, text, text, text, integer) FROM PUBLIC;
+
+-- Grant EXECUTE on the four hardened paper search helpers only to the non-owner server
+-- role(s) holding SELECT on `library_pages` (and `fvoci` if present), never to PUBLIC.
+DO $$
+DECLARE
+    tbl regclass := to_regclass(format('%I.library_pages', current_schema()));
+    grantee text;
+BEGIN
+    FOR grantee IN
+        SELECT DISTINCT quote_ident(r.rolname)
+        FROM pg_class AS c
+        CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+        JOIN pg_roles AS r ON r.oid = a.grantee
+        WHERE c.oid = tbl AND a.grantee <> c.relowner AND a.grantee <> 0
+          AND a.privilege_type = 'SELECT'
+        UNION
+        SELECT quote_ident(r.rolname)
+        FROM pg_roles AS r
+        WHERE r.rolname = 'fvoci' AND r.rolname <> current_user
+    LOOP
+        EXECUTE format(
+            'GRANT EXECUTE ON FUNCTION %I.paper_search_pages_fts(uuid, uuid, text, tsquery, text, integer) TO %s',
+            current_schema(), grantee
+        );
+        EXECUTE format(
+            'GRANT EXECUTE ON FUNCTION %I.paper_search_pages_trgm(uuid, uuid, text, text, text, integer) TO %s',
+            current_schema(), grantee
+        );
+        EXECUTE format(
+            'GRANT EXECUTE ON FUNCTION %I.paper_search_items_fts(uuid, uuid, text, tsquery, text, integer) TO %s',
+            current_schema(), grantee
+        );
+        EXECUTE format(
+            'GRANT EXECUTE ON FUNCTION %I.paper_search_items_trgm(uuid, uuid, text, text, text, integer) TO %s',
+            current_schema(), grantee
+        );
+    END LOOP;
+END $$;
+
+-- Bounded, durable PostgreSQL job queue for PDF / Zotero archive extraction and analyzer
+-- version reindexing (at most one active row per WebDAV node).
+CREATE TABLE library_ingest_jobs (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    dav_node_id uuid NOT NULL,
+    node_etag text NOT NULL,
+    job_kind text NOT NULL DEFAULT 'extract',
+    status text NOT NULL DEFAULT 'pending',
+    attempts integer NOT NULL DEFAULT 0,
+    max_attempts integer NOT NULL DEFAULT 5,
+    next_attempt_at timestamptz NOT NULL,
+    leased_until timestamptz,
+    skip_reason text,
+    dead_letter_reason text,
+    page_count integer,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT library_ingest_jobs_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT library_ingest_jobs_node_unique UNIQUE (org_id, dav_node_id),
+    CONSTRAINT library_ingest_jobs_kind_check CHECK (job_kind IN ('extract', 'reindex')),
+    CONSTRAINT library_ingest_jobs_status_check
+        CHECK (status IN ('pending', 'running', 'done', 'skipped', 'dead_letter')),
+    CONSTRAINT library_ingest_jobs_skip_reason_check CHECK (
+        skip_reason IS NULL OR skip_reason IN (
+            'encrypted', 'scanned_no_text', 'over_size', 'unsupported_format',
+            'os_junk', 'empty_file', 'not_a_pdf'
+        )),
+    CONSTRAINT library_ingest_jobs_attempts_check
+        CHECK (attempts >= 0 AND max_attempts BETWEEN 1 AND 20),
+    CONSTRAINT library_ingest_jobs_etag_check CHECK (char_length(node_etag) BETWEEN 1 AND 128),
+    CONSTRAINT library_ingest_jobs_dead_letter_len_check
+        CHECK (dead_letter_reason IS NULL OR char_length(dead_letter_reason) <= 1000),
+    CONSTRAINT library_ingest_jobs_page_count_check
+        CHECK (page_count IS NULL OR page_count >= 0),
+    CONSTRAINT library_ingest_jobs_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT library_ingest_jobs_dav_node_org_fkey
+        FOREIGN KEY (org_id, dav_node_id) REFERENCES dav_nodes (org_id, id) ON DELETE CASCADE
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
+CREATE INDEX library_ingest_jobs_due_idx
+    ON library_ingest_jobs (next_attempt_at, id)
+    WHERE status IN ('pending', 'running');
+ALTER TABLE library_ingest_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE library_ingest_jobs FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON library_ingest_jobs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Links board cards and wiki pages to library items or DAV files with optional page and
+-- bounded quote, storing a bibliographic snapshot so card readers see citation metadata
+-- without opening a private item or file they cannot read. Powers Lab Citation Backlinks.
+CREATE TABLE paper_citations (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    block_id uuid NOT NULL,
+    target_kind text NOT NULL,
+    item_owner_id uuid,
+    item_library_id text,
+    item_key text,
+    dav_node_id uuid,
+    page_number integer,
+    quote text,
+    snapshot_title text NOT NULL,
+    snapshot_authors jsonb,
+    snapshot_year integer,
+    snapshot_doi text,
+    snapshot_venue text,
+    snapshot_citekey text,
+    created_by uuid,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT paper_citations_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT paper_citations_target_kind_check CHECK (target_kind IN ('card', 'wiki_page')),
+    CONSTRAINT paper_citations_item_ref_check CHECK (
+        (item_owner_id IS NULL AND item_library_id IS NULL AND item_key IS NULL)
+        OR (item_owner_id IS NOT NULL AND item_library_id IS NOT NULL AND item_key IS NOT NULL)),
+    CONSTRAINT paper_citations_page_number_check
+        CHECK (page_number IS NULL OR page_number BETWEEN 1 AND 100000),
+    CONSTRAINT paper_citations_quote_len_check
+        CHECK (quote IS NULL OR char_length(quote) <= 2000),
+    CONSTRAINT paper_citations_authors_check CHECK (
+        snapshot_authors IS NULL
+        OR (jsonb_typeof(snapshot_authors) = 'array' AND jsonb_array_length(snapshot_authors) <= 500)),
+    CONSTRAINT paper_citations_text_len_check CHECK (
+        (char_length(snapshot_title) BETWEEN 1 AND 2000)
+        AND (snapshot_doi IS NULL OR char_length(snapshot_doi) <= 256)
+        AND (snapshot_venue IS NULL OR char_length(snapshot_venue) <= 1000)
+        AND (snapshot_citekey IS NULL OR char_length(snapshot_citekey) <= 256)),
+    CONSTRAINT paper_citations_year_check
+        CHECK (snapshot_year IS NULL OR snapshot_year BETWEEN 0 AND 9999),
+    CONSTRAINT paper_citations_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT paper_citations_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT paper_citations_block_org_fkey
+        FOREIGN KEY (org_id, block_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT paper_citations_item_org_fkey
+        FOREIGN KEY (org_id, item_owner_id, item_library_id, item_key)
+        REFERENCES library_items (org_id, owner_id, library_id, item_key)
+        ON DELETE SET NULL (item_owner_id, item_library_id, item_key),
+    CONSTRAINT paper_citations_dav_node_org_fkey
+        FOREIGN KEY (org_id, dav_node_id) REFERENCES dav_nodes (org_id, id)
+        ON DELETE SET NULL (dav_node_id),
+    CONSTRAINT paper_citations_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX paper_citations_container_idx
+    ON paper_citations (org_id, container_id);
+CREATE INDEX paper_citations_block_idx
+    ON paper_citations (org_id, block_id, created_at);
+CREATE INDEX paper_citations_item_idx
+    ON paper_citations (org_id, item_owner_id, item_library_id, item_key)
+    WHERE item_key IS NOT NULL;
+CREATE INDEX paper_citations_dav_node_idx
+    ON paper_citations (org_id, dav_node_id)
+    WHERE dav_node_id IS NOT NULL;
+CREATE INDEX paper_citations_created_by_idx
+    ON paper_citations (created_by)
+    WHERE created_by IS NOT NULL;
+ALTER TABLE paper_citations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE paper_citations FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON paper_citations USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
 -- Taste and place catalogs of a workspace (`/w/{workspaceId}/catalog`): a team's or one
 -- person's collections of restaurants, cafes, books, films and exhibitions. Each entry has
 -- a half-star rating (`rating_half` 1..=10 is 0.5..=5.0), a one-line review, an optional
@@ -4438,6 +5158,159 @@ CREATE INDEX catalog_entries_created_by_idx ON catalog_entries (created_by);
 ALTER TABLE catalog_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE catalog_entries FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON catalog_entries USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The objectives of a workspace (`/w/{workspaceId}/goals`): a year's goal and the
+-- quarter's goals under it, one level deep, which the store keeps to one workspace, two
+-- levels and no cycle. Dates are calendar days (`YYYY-MM-DD`), compared as text.
+CREATE TABLE goals (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    parent_goal_id uuid,
+    owner_user_id uuid NOT NULL,
+    created_by uuid NOT NULL,
+    title text NOT NULL,
+    description text NOT NULL DEFAULT '',
+    period_label text NOT NULL DEFAULT '',
+    start_date text,
+    due_date text,
+    status text NOT NULL DEFAULT 'on_track',
+    sort_order bigint NOT NULL DEFAULT 0,
+    archived_at timestamptz,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT goals_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT goals_status_check
+        CHECK (status IN ('on_track', 'at_risk', 'off_track', 'achieved', 'dropped')),
+    CONSTRAINT goals_parent_check CHECK (parent_goal_id IS NULL OR parent_goal_id <> id),
+    CONSTRAINT goals_title_check CHECK (char_length(title) BETWEEN 1 AND 200),
+    CONSTRAINT goals_description_check CHECK (char_length(description) <= 4000),
+    CONSTRAINT goals_period_label_check CHECK (char_length(period_label) <= 40),
+    CONSTRAINT goals_dates_check CHECK (
+        (start_date IS NULL OR start_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        AND (due_date IS NULL OR due_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        AND (start_date IS NULL OR due_date IS NULL OR start_date <= due_date)
+    ),
+    CONSTRAINT goals_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT goals_parent_org_fkey
+        FOREIGN KEY (org_id, parent_goal_id) REFERENCES goals (org_id, id)
+        ON DELETE SET NULL (parent_goal_id),
+    CONSTRAINT goals_owner_user_id_fkey FOREIGN KEY (owner_user_id) REFERENCES users (id),
+    CONSTRAINT goals_created_by_fkey FOREIGN KEY (created_by) REFERENCES users (id)
+);
+CREATE INDEX goals_workspace_idx ON goals (org_id, workspace_id, sort_order, id);
+CREATE INDEX goals_parent_idx ON goals (org_id, parent_goal_id)
+    WHERE parent_goal_id IS NOT NULL;
+CREATE INDEX goals_owner_idx ON goals (owner_user_id, workspace_id);
+CREATE INDEX goals_created_by_idx ON goals (created_by);
+ALTER TABLE goals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE goals FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON goals USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The key results of a goal, each measured by hand or read live from a board (cards
+-- done, or done of all) or from the goal owner's time entries. `current_value` is the
+-- value last synced by someone who could read the source: what is shown to a reader
+-- who cannot. A board that goes (to the trash, or for good) leaves the key result
+-- with its last value and no source, and a restore does not link it again.
+-- `source_whole_workspace` is the owner's hours of the whole workspace chosen
+-- (`time_hours` with no board): a board gone sets `source_container_id` to NULL and
+-- leaves it false, so that the hours of a board are never read as the workspace's.
+CREATE TABLE goal_key_results (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    goal_id uuid NOT NULL,
+    title text NOT NULL,
+    unit text NOT NULL DEFAULT '',
+    start_value double precision NOT NULL DEFAULT 0,
+    current_value double precision NOT NULL DEFAULT 0,
+    target_value double precision NOT NULL DEFAULT 100,
+    weight double precision NOT NULL DEFAULT 1,
+    source_kind text NOT NULL DEFAULT 'manual',
+    source_container_id uuid,
+    synced_at timestamptz,
+    sort_order bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    source_whole_workspace boolean NOT NULL DEFAULT false,
+    CONSTRAINT goal_key_results_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT goal_key_results_title_check CHECK (char_length(title) BETWEEN 1 AND 200),
+    CONSTRAINT goal_key_results_unit_check CHECK (char_length(unit) <= 24),
+    CONSTRAINT goal_key_results_values_check CHECK (
+        start_value BETWEEN -1e12 AND 1e12
+        AND current_value BETWEEN -1e12 AND 1e12
+        AND target_value BETWEEN -1e12 AND 1e12
+        AND target_value <> start_value
+    ),
+    CONSTRAINT goal_key_results_weight_check CHECK (weight > 0 AND weight <= 100),
+    CONSTRAINT goal_key_results_source_kind_check CHECK (source_kind IN (
+        'manual', 'board_cards_done', 'board_cards_percent', 'time_hours')),
+    CONSTRAINT goal_key_results_manual_check
+        CHECK (source_kind <> 'manual' OR source_container_id IS NULL),
+    CONSTRAINT goal_key_results_whole_workspace_check CHECK (
+        NOT source_whole_workspace
+        OR (source_kind = 'time_hours' AND source_container_id IS NULL)
+    ),
+    CONSTRAINT goal_key_results_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT goal_key_results_goal_org_fkey
+        FOREIGN KEY (org_id, goal_id) REFERENCES goals (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT goal_key_results_source_container_org_fkey
+        FOREIGN KEY (org_id, source_container_id) REFERENCES containers (org_id, id)
+        ON DELETE SET NULL (source_container_id)
+);
+CREATE INDEX goal_key_results_goal_idx ON goal_key_results (org_id, goal_id, sort_order, id);
+CREATE INDEX goal_key_results_workspace_idx ON goal_key_results (org_id, workspace_id);
+CREATE INDEX goal_key_results_source_idx ON goal_key_results (org_id, source_container_id)
+    WHERE source_container_id IS NOT NULL;
+ALTER TABLE goal_key_results ENABLE ROW LEVEL SECURITY;
+ALTER TABLE goal_key_results FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON goal_key_results USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The weekly check-ins of a goal: a traffic light, three short lines and the progress
+-- the goal had when it was posted, as its poster could read it. Read newest first by
+-- keyset (`created_at DESC, id DESC`).
+CREATE TABLE goal_checkins (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    goal_id uuid NOT NULL,
+    author_id uuid NOT NULL,
+    status text NOT NULL,
+    progress_percent smallint NOT NULL,
+    progress_note text NOT NULL DEFAULT '',
+    blockers_note text NOT NULL DEFAULT '',
+    next_focus_note text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL,
+    CONSTRAINT goal_checkins_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT goal_checkins_status_check
+        CHECK (status IN ('on_track', 'at_risk', 'off_track', 'achieved')),
+    CONSTRAINT goal_checkins_progress_check CHECK (progress_percent BETWEEN 0 AND 100),
+    CONSTRAINT goal_checkins_notes_check CHECK (
+        char_length(progress_note) <= 2000
+        AND char_length(blockers_note) <= 2000
+        AND char_length(next_focus_note) <= 2000
+    ),
+    CONSTRAINT goal_checkins_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT goal_checkins_goal_org_fkey
+        FOREIGN KEY (org_id, goal_id) REFERENCES goals (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT goal_checkins_author_id_fkey FOREIGN KEY (author_id) REFERENCES users (id)
+);
+CREATE INDEX goal_checkins_goal_created_idx
+    ON goal_checkins (org_id, goal_id, created_at DESC, id DESC);
+CREATE INDEX goal_checkins_workspace_idx ON goal_checkins (org_id, workspace_id);
+CREATE INDEX goal_checkins_author_idx ON goal_checkins (author_id);
+ALTER TABLE goal_checkins ENABLE ROW LEVEL SECURITY;
+ALTER TABLE goal_checkins FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON goal_checkins USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 -- The record of the migrations is read, never written, by every role but its owner, the
