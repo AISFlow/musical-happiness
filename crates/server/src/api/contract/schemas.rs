@@ -8,7 +8,9 @@ use {inline_comments::INLINE_COMMENTS, learning::LEARNING, passkeys::PASSKEYS, w
 
 /// Every schema table combined for [`super::document`].
 pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
-    [SCHEMAS, WORDS, LEARNING, PASSKEYS, INLINE_COMMENTS].into_iter().flatten()
+    [SCHEMAS, WORDS, LEARNING, PASSKEYS, INLINE_COMMENTS]
+        .into_iter()
+        .flatten()
 }
 
 /// Which members of a schema are always there.
