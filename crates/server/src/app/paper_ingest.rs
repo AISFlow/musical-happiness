@@ -13,7 +13,9 @@ use fvoci_model::dav::{DavNode, DavRootKind};
 use fvoci_model::paper::{SkipReason, is_os_junk_filename};
 use fvoci_pdf_text::ExtractError;
 use fvoci_store::Tenant;
-use fvoci_store::paper::{ClaimedIngestJob, IngestJobKind, prepare_pages_for_storage};
+use fvoci_store::paper::{
+    ClaimedIngestJob, IngestFailure, IngestJobKind, prepare_pages_for_storage,
+};
 use tokio_util::sync::CancellationToken;
 
 use super::App;
@@ -122,43 +124,25 @@ async fn process_job(app: App, job: ClaimedIngestJob, stop: CancellationToken) {
         IngestJobKind::Extract => run_extract_job(&org_app, &job).await,
         IngestJobKind::Reindex => run_reindex_job(&org_app, &job).await,
     };
-    match outcome {
-        JobResult::Done(page_count) => {
-            let _ = org_app
-                .store()
-                .complete_library_ingest_job(&job.id, &job.node_etag, page_count)
-                .await;
-        }
-        JobResult::Skip(reason) => {
-            let _ = org_app
-                .store()
-                .skip_library_ingest_job(&job.id, &job.node_etag, reason)
-                .await;
-        }
+    let store = org_app.store();
+    let settled = match outcome {
+        JobResult::Done(page_count) => store.complete_library_ingest_job(&job, page_count).await,
+        JobResult::Skip(reason) => store.skip_library_ingest_job(&job, reason).await,
         JobResult::DeadLetter(reason) => {
-            let _ = org_app
-                .store()
-                .fail_library_ingest_job(
-                    &job.id,
-                    &job.node_etag,
-                    fvoci_store::paper::IngestFailure::DeadLetter(now_millis()),
-                    &reason,
-                )
-                .await;
+            let at = IngestFailure::DeadLetter(now_millis());
+            store.fail_library_ingest_job(&job, at, &reason).await
         }
         JobResult::Retry(reason) => {
-            let next_at = retry_backoff_millis(now_millis(), job.attempts);
-            let _ = org_app
-                .store()
-                .fail_library_ingest_job(
-                    &job.id,
-                    &job.node_etag,
-                    fvoci_store::paper::IngestFailure::RetryAt(next_at),
-                    &reason,
-                )
-                .await;
+            let at = IngestFailure::RetryAt(retry_backoff_millis(now_millis(), job.attempts));
+            store.fail_library_ingest_job(&job, at, &reason).await
         }
-        JobResult::Stale => requeue_moved_on(&org_app, &job).await,
+        JobResult::Stale => {
+            requeue_moved_on(&org_app, &job).await;
+            Ok(true)
+        }
+    };
+    if let Err(error) = settled {
+        tracing::warn!(%error, job_id = %job.id, "settling a paper job failed");
     }
 }
 
@@ -188,8 +172,10 @@ enum JobResult {
 }
 
 async fn run_reindex_job(org_app: &App, job: &ClaimedIngestJob) -> JobResult {
-    let Ok(Some(node)) = org_app.store().get_dav_node(&job.dav_node_id).await else {
-        return JobResult::Stale;
+    let node = match org_app.store().get_dav_node(&job.dav_node_id).await {
+        Ok(Some(node)) => node,
+        Ok(None) => return JobResult::Stale,
+        Err(err) => return JobResult::Retry(format!("read the file: {err}")),
     };
     if node.etag != job.node_etag || node.is_metadata_hidden || is_os_junk_filename(&node.name) {
         return JobResult::Stale;
@@ -220,8 +206,10 @@ async fn run_reindex_job(org_app: &App, job: &ClaimedIngestJob) -> JobResult {
 }
 
 async fn run_extract_job(org_app: &App, job: &ClaimedIngestJob) -> JobResult {
-    let Ok(Some(node)) = org_app.store().get_dav_node(&job.dav_node_id).await else {
-        return JobResult::Stale;
+    let node = match org_app.store().get_dav_node(&job.dav_node_id).await {
+        Ok(Some(node)) => node,
+        Ok(None) => return JobResult::Stale,
+        Err(err) => return JobResult::Retry(format!("read the file: {err}")),
     };
     if node.etag != job.node_etag {
         return JobResult::Stale;
@@ -318,7 +306,8 @@ async fn resolve_pdf_payload(
         .await;
         return match unpacked {
             Ok(Ok(Ok(pdf))) => Ok((pdf.bytes, Some((key, pdf.filename)))),
-            Ok(Ok(Err(ZoteroZipError::NoPdfFound))) => {
+            // A snapshot of a web page (many files, no PDF) is an attachment of its own.
+            Ok(Ok(Err(ZoteroZipError::NoPdfFound | ZoteroZipError::TooManyEntries { .. }))) => {
                 Err(JobResult::Skip(SkipReason::UnsupportedFormat))
             }
             Ok(Ok(Err(err))) => Err(JobResult::DeadLetter(err.to_string())),

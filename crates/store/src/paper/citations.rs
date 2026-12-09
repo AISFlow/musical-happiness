@@ -205,7 +205,12 @@ fn decode_citation_view(row: &Row) -> Result<PaperCitationView, StoreError> {
         dav_node_id,
         page: row.opt_int(8)?.and_then(|p| u32::try_from(p).ok()),
         quote: row.opt_text(9)?,
-        title: row.opt_text(10)?,
+        // The name of a file cited alone is the file's: told only to who may open it.
+        title: if can_open_file || row.opt_text(6)?.is_some() {
+            row.opt_text(10)?
+        } else {
+            None
+        },
         authors: parse_opt_authors(row, 11, "snapshot_authors")?,
         year: row.opt_int(12)?.and_then(|y| i32::try_from(y).ok()),
         doi: row.opt_text(13)?,

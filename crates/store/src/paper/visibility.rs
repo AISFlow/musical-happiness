@@ -123,7 +123,7 @@ async fn unique_managed_name_in_tx(
     if find_child_in_tx(scope, dir_id, &candidate).await?.is_none() {
         return Ok(candidate);
     }
-    Ok(format!("{item_key}-{}-{stripped}", &new_id()[..8]))
+    Ok(format!("{item_key}-{}-{stripped}", &new_id()[28..])) // Its random end, not its time.
 }
 
 async fn check_non_guest_workspace_member_in_tx(
