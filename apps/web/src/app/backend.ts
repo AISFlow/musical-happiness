@@ -15,6 +15,7 @@ import type { EmailChange } from '$lib/state/email-change.ts';
 import type { EmailVerification, WaitingAccount } from '$lib/state/email-verification.ts';
 import type { PasswordRecovery } from '$lib/state/password-recovery.ts';
 import type { PublicForms } from '$lib/state/board-form-types.ts';
+import type { PublicBookings } from '$lib/state/booking-types.ts';
 import type { Organizations } from '$lib/state/organization.ts';
 
 import { readBasePath } from './router.svelte.ts';
@@ -304,6 +305,17 @@ export async function startPublicForms(): Promise<PublicForms> {
   const base = readBasePath(document);
   // Without cookies: what is sent by a form's link is nobody's, whoever is signed in.
   return new ServerPublicForms(new Http(base === '' ? '' : `/${base}`, 'omit'));
+}
+
+/** A booking page's address is read and booked without an account (`/book/…`). */
+export async function startPublicBookings(): Promise<PublicBookings> {
+  const [{ ServerPublicBookings }, { Http }] = await Promise.all([
+    import('$lib/api/booking-pages.ts'),
+    import('$lib/api/http.ts'),
+  ]);
+  const base = readBasePath(document);
+  // Without cookies: what is booked by a page's link is nobody's, whoever is signed in.
+  return new ServerPublicBookings(new Http(base === '' ? '' : `/${base}`, 'omit'));
 }
 
 /** Recovery is available before there is an account or a workspace to load. */

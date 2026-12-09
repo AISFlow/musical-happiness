@@ -262,9 +262,14 @@ BEGIN
                 MESSAGE = 'the workspace of an import is not one of its organization';
         END IF;
     ELSIF NEW.purpose = 'dav' THEN
-        IF NOT EXISTS (
+        IF (TG_OP = 'INSERT'
+            OR NEW.org_id IS DISTINCT FROM OLD.org_id
+            OR NEW.container_id IS DISTINCT FROM OLD.container_id
+            OR NEW.purpose IS DISTINCT FROM OLD.purpose)
+           AND NOT EXISTS (
             SELECT 1 FROM dav_nodes
-            WHERE id = NEW.container_id AND org_id = NEW.org_id AND kind = 'collection'
+            WHERE id = NEW.container_id AND org_id = NEW.org_id
+              AND kind = 'collection' AND deleted_at IS NULL
         ) THEN
             RAISE foreign_key_violation USING
                 MESSAGE = 'the WebDAV collection of an upload is not one of its organization';
@@ -406,10 +411,14 @@ CREATE TABLE instance (
     policy_updated_at timestamptz,
     entitlements_mode text,
     entitlements_mode_changed_at timestamptz,
+    signup_valve text NOT NULL DEFAULT 'open',
+    signup_valve_updated_at timestamptz,
     CONSTRAINT instance_pkey PRIMARY KEY (id),
     CONSTRAINT instance_id_check CHECK (id = 1),
     CONSTRAINT instance_entitlements_mode_check
-        CHECK (entitlements_mode IS NULL OR entitlements_mode IN ('off', 'on'))
+        CHECK (entitlements_mode IS NULL OR entitlements_mode IN ('off', 'on')),
+    CONSTRAINT instance_signup_valve_check
+        CHECK (signup_valve IN ('open', 'edu_and_invite', 'waitlist'))
 );
 
 CREATE TABLE users (
@@ -458,9 +467,9 @@ CREATE TABLE users (
     CONSTRAINT users_erase_started_at_check CHECK (erase_started_at IS NULL
         OR deleted_at IS NOT NULL),
     CONSTRAINT users_erase_kind_check
-        CHECK (erase_kind IN ('account_erased_grace', 'account_erased_operator')),
+        CHECK (erase_kind IN ('account_erased_grace', 'account_erased_operator', 'account_erased_self')),
     CONSTRAINT users_erase_actor_channel_check
-        CHECK (erase_actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
+        CHECK (erase_actor_channel IN ('housekeeping', 'web_admin', 'unix_socket', 'self_service')),
     CONSTRAINT users_erase_initiator_check CHECK (
         (erase_kind IS NULL) = (erase_actor_channel IS NULL)
         AND (erase_kind IS NULL OR erase_started_at IS NOT NULL)
@@ -1033,6 +1042,126 @@ CREATE INDEX body_links_target_idx ON body_links (target_id, org_id);
 ALTER TABLE body_links ENABLE ROW LEVEL SECURITY;
 ALTER TABLE body_links FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON body_links USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The front matter of a page as a question of the notes reads it, made from the page's
+-- field `frontmatter` with every write of the page and never written otherwise: its
+-- other names and tags as the page keeps them, and its properties by their names in
+-- lower case (`properties`), as a rule names one. A row goes with its page, also into
+-- the trash, and is made again when the page comes back; a page without front matter
+-- has none. `workspace_id` is its wiki's, which the key keeps so.
+CREATE TABLE page_properties (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    block_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    container_id uuid NOT NULL,
+    aliases jsonb NOT NULL DEFAULT '[]',
+    tags jsonb NOT NULL DEFAULT '[]',
+    properties jsonb NOT NULL DEFAULT '{}',
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT page_properties_pkey PRIMARY KEY (org_id, block_id),
+    CONSTRAINT page_properties_aliases_check
+        CHECK (jsonb_typeof(aliases) = 'array' AND jsonb_array_length(aliases) <= 20),
+    CONSTRAINT page_properties_tags_check
+        CHECK (jsonb_typeof(tags) = 'array' AND jsonb_array_length(tags) <= 30),
+    CONSTRAINT page_properties_properties_check CHECK (jsonb_typeof(properties) = 'object'),
+    CONSTRAINT page_properties_block_org_fkey
+        FOREIGN KEY (org_id, block_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT page_properties_container_fkey
+        FOREIGN KEY (org_id, container_id, workspace_id)
+        REFERENCES containers (org_id, id, workspace_id) ON DELETE CASCADE
+);
+CREATE INDEX page_properties_container_idx ON page_properties (org_id, container_id);
+ALTER TABLE page_properties ENABLE ROW LEVEL SECURITY;
+ALTER TABLE page_properties FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON page_properties USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The tags of the pages, a row a tag, made with the page's `page_properties`: `tag` in
+-- lower case, its levels divided by `/`. A question of a tag and the tags below it
+-- reads the index by bounds the store binds (from `$1` up to `$10`, `0` following `/`,
+-- then `tag = $1` or from `$1/`), whose operators are leakproof, so the wall lets the
+-- plan use them;
+-- the wall's own condition names no organization, so the store binds `org_id` too.
+CREATE TABLE page_tags (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    container_id uuid NOT NULL,
+    block_id uuid NOT NULL,
+    tag text NOT NULL,
+    CONSTRAINT page_tags_pkey PRIMARY KEY (org_id, block_id, tag),
+    CONSTRAINT page_tags_tag_check CHECK (char_length(tag) BETWEEN 1 AND 100),
+    CONSTRAINT page_tags_page_fkey
+        FOREIGN KEY (org_id, block_id) REFERENCES page_properties (org_id, block_id)
+        ON DELETE CASCADE,
+    CONSTRAINT page_tags_container_fkey
+        FOREIGN KEY (org_id, container_id, workspace_id)
+        REFERENCES containers (org_id, id, workspace_id) ON DELETE CASCADE
+);
+CREATE INDEX page_tags_tag_idx ON page_tags (org_id, workspace_id, tag text_pattern_ops, block_id);
+CREATE INDEX page_tags_container_idx ON page_tags (org_id, container_id);
+ALTER TABLE page_tags ENABLE ROW LEVEL SECURITY;
+ALTER TABLE page_tags FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON page_tags USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The other names of the pages, a row a name, made with the page's `page_properties`:
+-- what a link by title and a search for what a reference may name look a page up by,
+-- `alias_lower` being the name in lower case as the server folds it (every letter, not
+-- the ASCII ones alone as `lower()` does under the collation `C`).
+CREATE TABLE page_aliases (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    container_id uuid NOT NULL,
+    block_id uuid NOT NULL,
+    alias_lower text NOT NULL,
+    alias text NOT NULL,
+    CONSTRAINT page_aliases_pkey PRIMARY KEY (org_id, block_id, alias_lower),
+    CONSTRAINT page_aliases_alias_check CHECK (char_length(alias) BETWEEN 1 AND 120),
+    CONSTRAINT page_aliases_page_fkey
+        FOREIGN KEY (org_id, block_id) REFERENCES page_properties (org_id, block_id)
+        ON DELETE CASCADE,
+    CONSTRAINT page_aliases_container_fkey
+        FOREIGN KEY (org_id, container_id, workspace_id)
+        REFERENCES containers (org_id, id, workspace_id) ON DELETE CASCADE
+);
+CREATE INDEX page_aliases_container_idx ON page_aliases (org_id, container_id, alias_lower);
+ALTER TABLE page_aliases ENABLE ROW LEVEL SECURITY;
+ALTER TABLE page_aliases FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON page_aliases USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The links by title (`[[Title]]`) of a page's body that name no page of its wiki, by
+-- title or by another name: made from the body with every write of the page, and taken
+-- away when a page of the wiki comes to be called so (made, renamed, or given the name
+-- as another). `target_title_lower` is folded as `page_aliases.alias_lower` is. A row
+-- goes with the page whose body holds the link.
+CREATE TABLE unresolved_wiki_links (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    container_id uuid NOT NULL,
+    source_block_id uuid NOT NULL,
+    target_title_lower text NOT NULL,
+    target_title text NOT NULL,
+    CONSTRAINT unresolved_wiki_links_pkey
+        PRIMARY KEY (org_id, source_block_id, target_title_lower),
+    CONSTRAINT unresolved_wiki_links_title_check
+        CHECK (char_length(target_title) BETWEEN 1 AND 200),
+    CONSTRAINT unresolved_wiki_links_source_org_fkey
+        FOREIGN KEY (org_id, source_block_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT unresolved_wiki_links_container_fkey
+        FOREIGN KEY (org_id, container_id, workspace_id)
+        REFERENCES containers (org_id, id, workspace_id) ON DELETE CASCADE
+);
+CREATE INDEX unresolved_wiki_links_container_title_idx
+    ON unresolved_wiki_links (org_id, container_id, target_title_lower);
+ALTER TABLE unresolved_wiki_links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE unresolved_wiki_links FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON unresolved_wiki_links USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
@@ -2495,6 +2624,141 @@ CREATE POLICY org_wall ON time_entries USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
+-- Office hours. A member's booking page offers slots of their week to whoever holds its
+-- address (`/book/{token}`), and each slot booked through it becomes a card on the
+-- page's board, the host's calendar, due when the slot starts. A page is of a board of
+-- an organization that people work in together: never of an account's own space, nor
+-- of a diary, so nothing of a space or a diary is ever offered or written to. The
+-- token is the server's secret, as a form's is: the host reads it again to copy the
+-- address, and takes the address back by giving the page a new one.
+CREATE FUNCTION booking_pages_of_shared_boards() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM containers AS c
+                   JOIN organizations AS o ON o.id = c.org_id
+                   WHERE c.id = NEW.container_id AND c.org_id = NEW.org_id
+                     AND c.kind = 'board' AND o.kind = 'shared') THEN
+        RAISE EXCEPTION 'a booking page is of a board of a shared organization'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION booking_pages_of_shared_boards() FROM PUBLIC;
+
+CREATE TABLE booking_pages (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    host_id uuid NOT NULL,
+    token text NOT NULL,
+    title text NOT NULL,
+    description text NOT NULL DEFAULT '',
+    time_zone text NOT NULL,
+    -- `[{weekday, start, end}]`, Monday 1 to Sunday 7, `HH:MM` in `time_zone`.
+    windows jsonb NOT NULL DEFAULT '[]',
+    slot_minutes integer NOT NULL,
+    days_ahead integer NOT NULL,
+    enabled boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT booking_pages_pkey PRIMARY KEY (id),
+    CONSTRAINT booking_pages_org_id_id_key UNIQUE (org_id, id),
+    CONSTRAINT booking_pages_token_key UNIQUE (token),
+    CONSTRAINT booking_pages_token_check CHECK (char_length(token) >= 32),
+    CONSTRAINT booking_pages_title_check CHECK (char_length(title) BETWEEN 1 AND 200),
+    CONSTRAINT booking_pages_description_check CHECK (char_length(description) <= 2000),
+    CONSTRAINT booking_pages_time_zone_check CHECK (char_length(time_zone) BETWEEN 1 AND 64),
+    CONSTRAINT booking_pages_windows_check CHECK (jsonb_typeof(windows) = 'array'),
+    CONSTRAINT booking_pages_slot_minutes_check CHECK (slot_minutes BETWEEN 10 AND 240),
+    CONSTRAINT booking_pages_days_ahead_check CHECK (days_ahead BETWEEN 1 AND 60),
+    CONSTRAINT booking_pages_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT booking_pages_host_id_fkey
+        FOREIGN KEY (host_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE INDEX booking_pages_container_idx ON booking_pages (org_id, container_id);
+CREATE INDEX booking_pages_host_idx ON booking_pages (host_id, created_at, id);
+CREATE TRIGGER booking_pages_of_shared_boards
+    BEFORE INSERT OR UPDATE OF org_id, container_id ON booking_pages
+    FOR EACH ROW EXECUTE FUNCTION booking_pages_of_shared_boards();
+ALTER TABLE booking_pages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE booking_pages FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON booking_pages USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- A slot booked through a page. Its host is kept with it, so that a slot overlapping
+-- another booked of any of the host's pages is found by one index. One slot of a page
+-- is booked once (`booking_slots_one_booking_idx`), whatever the transactions that
+-- race for it: the claim's own check of overlaps runs with the page's board held, and
+-- the index stands behind it. A cancelled slot keeps its row and frees its time.
+CREATE TABLE booking_slots (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    page_id uuid NOT NULL,
+    host_id uuid NOT NULL,
+    slot_start timestamptz NOT NULL,
+    slot_end timestamptz NOT NULL,
+    guest_name text NOT NULL,
+    guest_email text NOT NULL,
+    note text NOT NULL DEFAULT '',
+    card_id uuid,
+    status text NOT NULL DEFAULT 'booked',
+    created_at timestamptz NOT NULL,
+    cancelled_at timestamptz,
+    CONSTRAINT booking_slots_pkey PRIMARY KEY (id),
+    CONSTRAINT booking_slots_org_id_id_key UNIQUE (org_id, id),
+    CONSTRAINT booking_slots_status_check CHECK (status IN ('booked', 'cancelled')),
+    CONSTRAINT booking_slots_cancelled_check
+        CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL)),
+    CONSTRAINT booking_slots_span_check CHECK (slot_end > slot_start),
+    CONSTRAINT booking_slots_guest_name_check CHECK (char_length(guest_name) BETWEEN 1 AND 100),
+    CONSTRAINT booking_slots_guest_email_check
+        CHECK (char_length(guest_email) BETWEEN 3 AND 254),
+    CONSTRAINT booking_slots_note_check CHECK (char_length(note) <= 1000),
+    CONSTRAINT booking_slots_page_fkey
+        FOREIGN KEY (org_id, page_id) REFERENCES booking_pages (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT booking_slots_host_id_fkey
+        FOREIGN KEY (host_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX booking_slots_one_booking_idx
+    ON booking_slots (org_id, page_id, slot_start) WHERE status = 'booked';
+CREATE INDEX booking_slots_page_idx ON booking_slots (org_id, page_id, slot_start);
+CREATE INDEX booking_slots_host_idx ON booking_slots (host_id, slot_start);
+CREATE INDEX booking_slots_card_idx ON booking_slots (org_id, card_id) WHERE card_id IS NOT NULL;
+ALTER TABLE booking_slots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE booking_slots FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON booking_slots USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The confirmation of a booked slot goes to the address its guest gave, queued with the
+-- slot in the claim's transaction, in the lane of invitations and of the organization.
+ALTER TABLE mail_outbox
+    DROP CONSTRAINT mail_outbox_kind_check,
+    DROP CONSTRAINT mail_outbox_lane_check,
+    DROP CONSTRAINT mail_outbox_org_check,
+    ADD CONSTRAINT mail_outbox_kind_check CHECK (kind IN (
+        'password_reset', 'email_verification', 'email_change', 'email_changed',
+        'email_reverted', 'passkey_added', 'invitation', 'due_reminder', 'privacy_notice',
+        'form_quota', 'edu_verification', 'booking_confirmation')),
+    ADD CONSTRAINT mail_outbox_lane_check CHECK (lane = CASE
+        WHEN kind IN ('invitation', 'due_reminder', 'form_quota', 'booking_confirmation')
+            THEN 1
+        WHEN kind = 'privacy_notice' THEN 2
+        ELSE 0 END),
+    ADD CONSTRAINT mail_outbox_org_check
+        CHECK ((kind IN ('invitation', 'due_reminder', 'form_quota', 'edu_verification',
+                         'booking_confirmation')) = (org_id IS NOT NULL));
+
+-- The day of a course's exam ends where its course says (`local`: wherever one is;
+-- `utc`; `aoe`: Anywhere on Earth, UTC-12), as a board's due property's days do.
+ALTER TABLE course_exams ADD COLUMN deadline_tz_mode text NOT NULL DEFAULT 'local'
+    CONSTRAINT course_exams_deadline_tz_mode_check
+        CHECK (deadline_tz_mode IN ('local', 'utc', 'aoe'));
+
 CREATE TABLE trip_settings (
     container_id uuid NOT NULL,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
@@ -2851,13 +3115,28 @@ CREATE TABLE privacy_destruction_log (
     CONSTRAINT privacy_destruction_log_pkey PRIMARY KEY (id),
     CONSTRAINT privacy_destruction_log_subject_ref_check CHECK (length(btrim(subject_ref)) > 0),
     CONSTRAINT privacy_destruction_log_kind_check
-        CHECK (kind IN ('account_erased_grace', 'account_erased_operator', 'expired_signup_purged',
-            'org_purged_grace', 'org_purged_operator')),
+        CHECK (kind IN (
+            'account_erased_grace',
+            'account_erased_operator',
+            'account_erased_self',
+            'organization_erased',
+            'waitlist_erased',
+            'expired_signup_purged',
+            'org_purged_grace',
+            'org_purged_operator'
+        )),
     CONSTRAINT privacy_destruction_log_actor_channel_check
-        CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
+        CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket', 'self_service', 'org_admin')),
     CONSTRAINT privacy_destruction_log_reason_check
-        CHECK (reason IN ('grace_period_expired', 'operator_erasure', 'expired_signup_purged',
-            'org_deletion_grace_expired')),
+        CHECK (reason IN (
+            'grace_period_expired',
+            'operator_erasure',
+            'self_statutory_erasure',
+            'organization_erasure',
+            'waitlist_erasure',
+            'expired_signup_purged',
+            'org_deletion_grace_expired'
+        )),
     CONSTRAINT privacy_destruction_log_actor_user_id_fkey
         FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE RESTRICT
 );
@@ -3511,8 +3790,10 @@ CREATE TABLE dav_nodes (
     created_by uuid,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
+    deleted_at timestamptz,
+    deleted_by uuid,
+    deletion_id uuid,
     CONSTRAINT dav_nodes_pkey PRIMARY KEY (org_id, id),
-    CONSTRAINT dav_nodes_parent_name_key UNIQUE (org_id, parent_id, name),
     CONSTRAINT dav_nodes_root_kind_check CHECK (
         (root_kind = 'personal' AND owner_id IS NOT NULL AND workspace_id IS NULL)
         OR (root_kind = 'workspace' AND owner_id IS NULL AND workspace_id IS NOT NULL)),
@@ -3522,6 +3803,11 @@ CREATE TABLE dav_nodes (
     CONSTRAINT dav_nodes_name_check CHECK (
         (parent_id IS NULL AND name = '')
         OR (parent_id IS NOT NULL AND octet_length(name) BETWEEN 1 AND 255)),
+    CONSTRAINT dav_nodes_root_not_deleted_check CHECK (
+        parent_id IS NOT NULL OR deleted_at IS NULL),
+    CONSTRAINT dav_nodes_deleted_shape_check CHECK (
+        (deleted_at IS NULL AND deleted_by IS NULL AND deletion_id IS NULL)
+        OR (deleted_at IS NOT NULL AND deletion_id IS NOT NULL)),
     -- `starts_with`, not `LIKE '._%'`: in a pattern `_` is any character, which would
     -- take every dotfile (`.gitignore`, `.env`) for Finder's AppleDouble chatter.
     CONSTRAINT dav_nodes_metadata_hidden_check CHECK (
@@ -3539,8 +3825,16 @@ CREATE TABLE dav_nodes (
     CONSTRAINT dav_nodes_owner_id_fkey
         FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT dav_nodes_created_by_fkey
-        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT dav_nodes_deleted_by_fkey
+        FOREIGN KEY (deleted_by) REFERENCES users (id) ON DELETE SET NULL
 );
+CREATE UNIQUE INDEX dav_nodes_parent_name_live_key
+    ON dav_nodes (org_id, parent_id, name)
+    WHERE deleted_at IS NULL;
+CREATE INDEX dav_nodes_parent_idx
+    ON dav_nodes (org_id, parent_id)
+    WHERE parent_id IS NOT NULL;
 CREATE UNIQUE INDEX dav_nodes_personal_root_key
     ON dav_nodes (org_id, owner_id)
     WHERE parent_id IS NULL AND root_kind = 'personal';
@@ -3552,6 +3846,17 @@ CREATE INDEX dav_nodes_workspace_idx ON dav_nodes (org_id, workspace_id)
     WHERE workspace_id IS NOT NULL;
 CREATE INDEX dav_nodes_owner_idx ON dav_nodes (owner_id) WHERE owner_id IS NOT NULL;
 CREATE INDEX dav_nodes_created_by_idx ON dav_nodes (created_by) WHERE created_by IS NOT NULL;
+CREATE INDEX dav_nodes_deleted_by_idx ON dav_nodes (deleted_by) WHERE deleted_by IS NOT NULL;
+CREATE INDEX dav_nodes_deleted_at_idx ON dav_nodes (org_id, deleted_at, id)
+    WHERE deleted_at IS NOT NULL;
+CREATE INDEX dav_nodes_deletion_id_idx ON dav_nodes (org_id, deletion_id)
+    WHERE deletion_id IS NOT NULL;
+CREATE INDEX dav_nodes_trash_workspace_idx
+    ON dav_nodes (org_id, workspace_id, deleted_at DESC, id DESC)
+    WHERE deleted_at IS NOT NULL AND root_kind = 'workspace';
+CREATE INDEX dav_nodes_trash_personal_idx
+    ON dav_nodes (org_id, owner_id, deleted_at DESC, id DESC)
+    WHERE deleted_at IS NOT NULL AND root_kind = 'personal';
 ALTER TABLE dav_nodes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dav_nodes FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON dav_nodes USING (
@@ -3626,6 +3931,7 @@ BEGIN
     IF NEW.dav_node_id IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM dav_nodes AS n
         WHERE n.org_id = NEW.org_id AND n.id = NEW.dav_node_id
+          AND n.deleted_at IS NULL
           AND n.kind = 'resource' AND NOT n.is_metadata_hidden
           AND ((NEW.visibility = 'owner' AND n.root_kind = 'personal'
                 AND n.owner_id = NEW.owner_id)
@@ -4482,7 +4788,8 @@ BEGIN
         FROM matched AS p
         JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id
         LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
-        WHERE NOT n.is_metadata_hidden
+        WHERE n.deleted_at IS NULL
+          AND NOT n.is_metadata_hidden
           AND n.kind = 'resource'
           AND (
               (n.root_kind = 'personal' AND n.owner_id = p_caller_id)
@@ -4504,6 +4811,7 @@ BEGIN
                              AND (sh.visibility = 'owner' OR sh.workspace_id = p_workspace_id)
                              AND sn.blob_id = n.blob_id
                              AND sn.id <> n.id
+                             AND sn.deleted_at IS NULL
                        ))
                       OR (n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
                   ))
@@ -4521,6 +4829,7 @@ BEGIN
                             AND (sh.visibility = 'owner' OR sh.workspace_id = p_workspace_id)
                             AND sn.blob_id = n.blob_id
                             AND sn.id <> n.id
+                            AND sn.deleted_at IS NULL
                       ))
               ))
               OR (p_scope = 'shared' AND (
@@ -4616,7 +4925,8 @@ BEGIN
         FROM matched AS p
         JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id
         LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
-        WHERE NOT n.is_metadata_hidden
+        WHERE n.deleted_at IS NULL
+          AND NOT n.is_metadata_hidden
           AND n.kind = 'resource'
           AND (
               (n.root_kind = 'personal' AND n.owner_id = p_caller_id)
@@ -4638,6 +4948,7 @@ BEGIN
                              AND (sh.visibility = 'owner' OR sh.workspace_id = p_workspace_id)
                              AND sn.blob_id = n.blob_id
                              AND sn.id <> n.id
+                             AND sn.deleted_at IS NULL
                        ))
                       OR (n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
                   ))
@@ -4655,6 +4966,7 @@ BEGIN
                             AND (sh.visibility = 'owner' OR sh.workspace_id = p_workspace_id)
                             AND sn.blob_id = n.blob_id
                             AND sn.id <> n.id
+                            AND sn.deleted_at IS NULL
                       ))
               ))
               OR (p_scope = 'shared' AND (
@@ -5056,6 +5368,48 @@ ALTER TABLE paper_citations FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON paper_citations USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Wave 27A: bounded waitlist capture (signup valve) and native zero-script in-app feedback.
+CREATE TABLE signup_waitlist (
+    id uuid NOT NULL,
+    email text NOT NULL,
+    note text NOT NULL DEFAULT '',
+    language text NOT NULL DEFAULT '',
+    pipa_consented_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT signup_waitlist_pkey PRIMARY KEY (id),
+    CONSTRAINT signup_waitlist_email_check CHECK (octet_length(email) BETWEEN 3 AND 254),
+    CONSTRAINT signup_waitlist_note_check CHECK (char_length(note) <= 500),
+    CONSTRAINT signup_waitlist_language_check CHECK (char_length(language) <= 32)
+);
+CREATE UNIQUE INDEX signup_waitlist_email_lower_key ON signup_waitlist (lower(email));
+CREATE INDEX signup_waitlist_created_at_idx ON signup_waitlist (created_at DESC, id DESC);
+
+CREATE TABLE feedback_submissions (
+    id uuid NOT NULL,
+    user_id uuid,
+    category text NOT NULL,
+    summary text NOT NULL,
+    message text NOT NULL,
+    contact_email text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL,
+    CONSTRAINT feedback_submissions_pkey PRIMARY KEY (id),
+    CONSTRAINT feedback_submissions_category_check
+        CHECK (category IN ('bug', 'feature', 'usability', 'other')),
+    CONSTRAINT feedback_submissions_summary_check
+        CHECK (char_length(btrim(summary)) BETWEEN 1 AND 200),
+    CONSTRAINT feedback_submissions_message_check
+        CHECK (char_length(btrim(message)) BETWEEN 1 AND 4000),
+    CONSTRAINT feedback_submissions_contact_email_check
+        CHECK (octet_length(contact_email) <= 254),
+    CONSTRAINT feedback_submissions_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX feedback_submissions_created_at_idx
+    ON feedback_submissions (created_at DESC, id DESC);
+CREATE INDEX feedback_submissions_user_id_idx
+    ON feedback_submissions (user_id) WHERE user_id IS NOT NULL;
+
 -- Taste and place catalogs of a workspace (`/w/{workspaceId}/catalog`): a team's or one
 -- person's collections of restaurants, cafes, books, films and exhibitions. Each entry has
 -- a half-star rating (`rating_half` 1..=10 is 0.5..=5.0), a one-line review, an optional

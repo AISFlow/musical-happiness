@@ -1,5 +1,5 @@
 <!--
-  Archive export and multi-format import (`fvoci`, `trello`, `notion`) inside the
+  Archive export and multi-format import (`fvoci`, `trello`, `notion`, `obsidian`) inside the
   workspace settings dialog. Shows inline upload progress while an import runs,
   then renders a structured result summary with created counts, skipped/warning
   details, members left out, and direct links to newly created boards or wikis.
@@ -73,12 +73,17 @@
     fvoci: '.fvoci,.zip,application/zip',
     trello: '.json,application/json',
     notion: '.zip,application/zip',
+    obsidian: '.zip,application/zip',
   };
+
+  /** The formats whose export is a folder, which can be chosen as one and packed here. */
+  const FOLDER_FORMATS: readonly ImportFormat[] = ['notion', 'obsidian'];
 
   const FORMAT_LABELS: Record<ImportFormat, () => string> = {
     fvoci: m.shell_import_format_fvoci,
     trello: m.shell_import_format_trello,
     notion: m.shell_import_format_notion,
+    obsidian: m.shell_import_format_obsidian,
   };
 
   const hintText = $derived.by(() => {
@@ -87,6 +92,8 @@
         return m.shell_import_hint_trello({ workspace: workspaceName });
       case 'notion':
         return m.shell_import_hint_notion({ workspace: workspaceName });
+      case 'obsidian':
+        return m.shell_import_hint_obsidian({ workspace: workspaceName });
       default:
         return m.shell_import_hint({ workspace: workspaceName });
     }
@@ -181,13 +188,14 @@
     const field = event.currentTarget;
     const files = field.files;
     const workspaceId = workspace.info?.id;
+    const packedAs = format;
     if (!files || files.length === 0 || workspaceId === undefined) return;
     packingFolder = true;
     folderError = undefined;
     let packed: File | PackFolderError;
     try {
       const { packFolderAsZip } = await import('./folder-zip.ts');
-      packed = await packFolderAsZip(files);
+      packed = await packFolderAsZip(files, packedAs === 'obsidian' ? 'leave-out' : 'keep');
     } catch {
       // The packer did not load, or a file of the folder could not be read.
       folderError = m.shell_import_folder_failed();
@@ -206,7 +214,7 @@
       return;
     }
     const session = onStartImport();
-    const result = await workspace.importArchive(packed, 'notion');
+    const result = await workspace.importArchive(packed, packedAs);
     if (result) onImported(workspaceId, result, session);
   }
 
@@ -276,7 +284,7 @@
         data-testid="import-archive"
         onchange={handleFileChange}
       />
-      {#if format === 'notion'}
+      {#if FOLDER_FORMATS.includes(format)}
         <Button
           variant="outline"
           class="roomy:min-h-touch"

@@ -551,9 +551,8 @@ impl ScanAccum {
         };
         collect_block_references(&block, &self.relations, &mut self.referenced);
         if let Some(body) = &block.body {
-            for id in body.linked_ids() {
-                self.body_refs.insert(id.to_owned());
-            }
+            let named = body.linked_ids().into_iter().map(str::to_owned);
+            self.body_refs.extend(named.chain(body.action_target_ids()));
         }
         let diary_date = (block.block_type == BlockType::Entry)
             .then(|| fvoci_model::entry_date(&block))
@@ -840,8 +839,7 @@ pub(super) fn build_write_plan(
         creators: _,
     } = scanned;
 
-    let mut old_to_new_container: HashMap<String, String> =
-        HashMap::with_capacity(containers.len());
+    let mut old_to_new_container = HashMap::with_capacity(containers.len());
     let mut container_new_ids: Vec<String> = Vec::with_capacity(containers.len());
     let mut card_properties: HashMap<String, Vec<CardPropertyDefinition>> =
         HashMap::with_capacity(containers.len());
@@ -862,10 +860,12 @@ pub(super) fn build_write_plan(
     let (block_container_idx, new_block_ids, renamed, card_boards, has_children, recheck_lines) =
         assign_block_ids(&container_new_ids, &blocks, &keep, &referenced, elsewhere);
 
+    // What other boards name, and every board, which the action buttons act on.
     let copies: HashMap<String, String> = renamed
         .iter()
         .filter(|(old, _)| elsewhere.contains(old.as_str()))
         .map(|(old, new)| (old.clone(), new.clone()))
+        .chain(old_to_new_container)
         .collect();
 
     let plan = BoardWritePlan {

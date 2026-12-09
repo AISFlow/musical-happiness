@@ -174,6 +174,7 @@ export function memoryCreateCourseExam(
     containerId: courseId,
     title,
     examDate,
+    deadlineTzMode: draft.deadlineTzMode ?? 'local',
     maxScore,
     description,
     createdAt: now,
@@ -207,6 +208,7 @@ export function memoryPatchCourseExam(
 
   if (nextTitle !== undefined) exam.title = nextTitle;
   if (hasExamDate) exam.examDate = nextExamDate ?? null;
+  if (patch.deadlineTzMode !== undefined) exam.deadlineTzMode = patch.deadlineTzMode;
   if (nextMaxScore !== undefined) exam.maxScore = nextMaxScore;
   if (nextDescription !== undefined) exam.description = nextDescription;
   exam.updatedAt = world.now();

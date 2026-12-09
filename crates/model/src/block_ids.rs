@@ -11,13 +11,16 @@ use crate::relation::{RELATION_LIMIT, RelationProperties, relation_link_card};
 use crate::view_canvas::CANVAS_POSITIONS_FIELD;
 
 /// What becomes of an identifier in a card relation value that names no card among the
-/// blocks whose identifiers are renewed ([`renew_block_ids`]).
+/// blocks whose identifiers are renewed ([`renew_block_ids`]), and of a step of an
+/// action button that acts on what is not among them nor their boards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnmatchedRelation {
     /// It stays: a request may name the cards that are on the board already, and the
-    /// store checks what it names.
+    /// store checks what it names; a card or a page copied on its board acts where the
+    /// original acted.
     Kept,
-    /// It goes: a copy names the copies of the cards it copies, and no other card.
+    /// It goes: a copy names the copies of the cards it copies, and no other card, and
+    /// acts on the copies of what it copies, and nothing else.
     Dropped,
 }
 
@@ -50,18 +53,36 @@ pub fn renew_block_ids(
     relations: &RelationProperties,
     unmatched: UnmatchedRelation,
 ) {
-    renew_block_ids_told(blocks, relations, unmatched, &|_| false);
+    renew_block_ids_told(blocks, relations, unmatched, &|_| false, &HashMap::new());
 }
 
 /// Does what [`renew_block_ids`] does and returns the new identifier of each block
 /// that `told` picks by its old one, by that old one. What names such a block from outside `blocks` (a body
-/// of another board of the same archive) can then be pointed at its copy.
+/// of another board of the same archive) can then be pointed at its copy. The action
+/// buttons of the bodies act on the copies of the boards of `boards` (old identifier to
+/// new) and of the blocks; [`UnmatchedRelation::Dropped`] drops each step that acts on
+/// anything else ([`crate::Body::point_actions_at_copies`]).
 pub(crate) fn renew_block_ids_told(
     blocks: &mut [Block],
     relations: &RelationProperties,
     unmatched: UnmatchedRelation,
     told: &dyn Fn(&str) -> bool,
+    boards: &HashMap<String, String>,
 ) -> HashMap<String, String> {
+    if unmatched == UnmatchedRelation::Dropped {
+        let copied: HashSet<String> = blocks.iter().map(|block| block.id.clone()).collect();
+        for body in blocks.iter_mut().filter_map(|block| block.body.as_mut()) {
+            body.point_actions_at_copies(|id| {
+                (copied.contains(id) || boards.contains_key(id)).then(|| id.to_owned())
+            });
+        }
+    }
+    // What a button acts on is pointed at its copy, as what a body names.
+    let acted_on: HashSet<String> = blocks
+        .iter()
+        .filter_map(|block| block.body.as_ref())
+        .flat_map(crate::Body::action_target_ids)
+        .collect();
     // The board of each card: a copy names a copied card of its own board only.
     let card_boards: HashMap<String, String> = blocks
         .iter()
@@ -80,7 +101,10 @@ pub(crate) fn renew_block_ids_told(
     let new_ids: Vec<String> = blocks
         .iter()
         .map(|block| {
-            if referenced.contains(block.id.as_str()) || told(&block.id) {
+            if referenced.contains(block.id.as_str())
+                || acted_on.contains(&block.id)
+                || told(&block.id)
+            {
                 renamed
                     .entry(block.id.clone())
                     .or_insert_with(new_id)
@@ -95,6 +119,9 @@ pub(crate) fn renew_block_ids_told(
 
     for (block, new) in blocks.iter_mut().zip(new_ids) {
         rewrite_block_non_relation_ids(block, new, &renamed);
+        if let Some(body) = block.body.as_mut().filter(|_| !boards.is_empty()) {
+            body.rename_links(|id| boards.get(id).cloned());
+        }
     }
     renamed.retain(|old, _| told(old));
     renamed
@@ -102,8 +129,8 @@ pub(crate) fn renew_block_ids_told(
 
 /// Collects every non-empty block identifier that `block` references (its board, its
 /// parent, its `contentOrder`/`defaultTemplateId` fields, the cards its `canvasPositions`
-/// places, its card relation values under `relations`, and the references and board views
-/// inside its body) into `out`.
+/// places, its card relation values under `relations`, and the references, board views
+/// and what the action buttons act on inside its body) into `out`.
 ///
 /// Matches [`renew_block_ids`]: when `contentOrder` is present and not a JSON array,
 /// collection stops before inspecting `defaultTemplateId`, as renewing does.
@@ -125,6 +152,9 @@ pub fn collect_block_references<S: BuildHasher>(
     if let Some(body) = &block.body {
         for id in body.linked_ids() {
             insert(id);
+        }
+        for id in body.action_target_ids() {
+            insert(&id);
         }
     }
     for id in placed_ids(block) {

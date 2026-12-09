@@ -9,7 +9,12 @@ use crate::{BlockType, Body, BodyChange, ContainerKind};
 
 /// How many synced blocks a workspace holds at most. One that no body embeds and that
 /// nobody has written for an hour is not counted, and goes when a new one needs its place.
+/// A container that comes back from the trash brings its own back even past it.
 pub const SYNCED_BLOCKS_PER_WORKSPACE: usize = 200;
+
+/// How many of the [`SYNCED_BLOCKS_PER_WORKSPACE`] of a workspace one member makes at
+/// most, so that one member cannot fill it for everybody else.
+pub const SYNCED_BLOCKS_PER_CREATOR: usize = 50;
 
 /// How many characters (Unicode scalar values) a synced block's title has at most.
 pub const SYNCED_BLOCK_TITLE_MAX_CHARS: usize = 120;

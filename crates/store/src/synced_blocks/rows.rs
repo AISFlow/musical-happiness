@@ -62,6 +62,9 @@ pub enum CreateSyncedBlockOutcome {
     Created(Box<StoredSyncedBlock>),
     /// Workspace already holds the maximum number of synced blocks.
     LimitReached,
+    /// The creator already made their share of the workspace's synced blocks
+    /// ([`fvoci_model::synced_block::SYNCED_BLOCKS_PER_CREATOR`]).
+    ShareReached,
     /// Source container was not found in the workspace or is a diary.
     SourceNotFound,
 }

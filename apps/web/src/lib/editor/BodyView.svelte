@@ -40,6 +40,7 @@
   import ImageLightbox from './ImageLightbox.svelte';
   import { zoomImagesOf, type LightboxImage } from './image-zoom.ts';
   import { attachReferences, type ReferenceDrawing } from './reference-chip.ts';
+  import { mountNoteQueries, type NoteQueryHost } from './note-query-read.ts';
   import { renderBody } from './render.ts';
   import { mountSyncedBlocks, type SyncedBlockHost } from './synced-block-read.ts';
   import { mountTransclusions, type TransclusionHost } from './transclusion-read.ts';
@@ -55,6 +56,8 @@
     references?: ReferenceDrawing;
     /** What draws the views of the board views of a card's, a page's or a unit's body. */
     boardViews?: BoardViewHost | undefined;
+    /** What the questions of the notes of the body ask; without it they are their text. */
+    notes?: NoteQueryHost | undefined;
     /** What draws what the transclusions of a card's, a page's or a unit's body show. */
     transclusions?: TransclusionHost | undefined;
     /** What draws live bi-directional synced blocks inside the body. */
@@ -78,6 +81,7 @@
     taskLabel,
     references,
     boardViews,
+    notes,
     transclusions,
     syncedBlocks,
     actionButtons,
@@ -125,6 +129,7 @@
     }}
     {@attach (element: HTMLElement) => attachReferences(element, references, nodes)}
     {@attach (element: HTMLElement) => mountBoardViews(element, boardViews?.mount, nodes)}
+    {@attach (element: HTMLElement) => mountNoteQueries(element, notes, nodes)}
     {@attach (element: HTMLElement) => mountTransclusions(element, transclusions?.mount, nodes)}
     {@attach (element: HTMLElement) => mountSyncedBlocks(element, syncedBlocks?.mount, nodes)}
     {@attach (element: HTMLElement) => mountActionButtons(element, actionButtons?.mount, nodes)}

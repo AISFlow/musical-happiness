@@ -5,6 +5,7 @@
 //! `insert_blocks`, `create_card`, and `open_target`) with zero script evaluation.
 
 use std::collections::BTreeMap;
+use std::mem;
 
 use serde::{Deserialize, Serialize};
 
@@ -244,41 +245,98 @@ pub fn has_workspace_references(raw: &str) -> bool {
     })
 }
 
-/// The `actionsJson` `raw` with each board, container and page it names that `rename`
-/// gives a new identifier for named so, as a body copied with its board is pointed at
-/// the copies; `None` where it names none of them, or is no valid list of actions.
+/// The boards, containers and pages a step acts on.
+fn targets_mut(action: &mut ActionButtonAction) -> Vec<&mut String> {
+    match action {
+        ActionButtonAction::InsertBlocks { .. } => Vec::new(),
+        ActionButtonAction::CreateCard { board_id, .. } => vec![board_id],
+        ActionButtonAction::OpenTarget {
+            container_id,
+            page_id,
+            ..
+        } => container_id.iter_mut().chain(page_id.iter_mut()).collect(),
+    }
+}
+
+/// The boards, containers and pages the actions of `raw` act on, in their order; none
+/// for what is no valid list of actions, which acts on nothing.
+#[must_use]
+pub fn action_targets(raw: &str) -> Vec<String> {
+    let mut actions = parse_action_button_actions(raw).unwrap_or_default();
+    actions
+        .iter_mut()
+        .flat_map(targets_mut)
+        .map(mem::take)
+        .collect()
+}
+
+/// What a copy keeps of the actions of a button ([`copy_actions`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopiedActions {
+    /// The actions as they were: each acts on what has no other name in the copy.
+    Same,
+    /// The actions as the copy holds them, serialized.
+    Changed(String),
+    /// None: each step acted on something that was not copied.
+    Gone,
+}
+
+/// The `actionsJson` `raw` of a copy: each board, container and page it acts on named
+/// as `copy_of` names its copy, and each step that acts on one `copy_of` gives `None`
+/// for left out, as a copy acts on nothing it did not copy. What is no valid list of
+/// actions stays [`CopiedActions::Same`]: it acts on nothing, and validation refuses it.
 ///
 /// # Panics
 ///
 /// Never: actions hold strings, numbers and booleans alone, which always serialize.
 #[must_use]
+pub fn copy_actions(raw: &str, copy_of: &impl Fn(&str) -> Option<String>) -> CopiedActions {
+    let Some(actions) = parse_action_button_actions(raw) else {
+        return CopiedActions::Same;
+    };
+    let before = actions.len();
+    let mut changed = false;
+    let mut kept = Vec::with_capacity(before);
+    for mut action in actions {
+        let mut whole = true;
+        for id in targets_mut(&mut action) {
+            match copy_of(id) {
+                Some(copy) if copy == *id => {}
+                Some(copy) => {
+                    *id = copy;
+                    changed = true;
+                }
+                None => whole = false,
+            }
+        }
+        if whole {
+            kept.push(action);
+        }
+    }
+    if kept.is_empty() {
+        CopiedActions::Gone
+    } else if changed || kept.len() < before {
+        CopiedActions::Changed(
+            serde_json::to_string(&kept)
+                .expect("actions of strings, numbers and booleans always serialize"),
+        )
+    } else {
+        CopiedActions::Same
+    }
+}
+
+/// The `actionsJson` `raw` with each board, container and page it names that `rename`
+/// gives a new identifier for named so, as a body copied with its board is pointed at
+/// the copies; `None` where it names none of them, or is no valid list of actions.
+#[must_use]
 pub fn rename_action_targets(
     raw: &str,
     rename: &impl Fn(&str) -> Option<String>,
 ) -> Option<String> {
-    let mut actions = parse_action_button_actions(raw)?;
-    let mut renamed = false;
-    for action in &mut actions {
-        let named: Vec<&mut String> = match action {
-            ActionButtonAction::InsertBlocks { .. } => Vec::new(),
-            ActionButtonAction::CreateCard { board_id, .. } => vec![board_id],
-            ActionButtonAction::OpenTarget {
-                container_id,
-                page_id,
-                ..
-            } => container_id.iter_mut().chain(page_id.iter_mut()).collect(),
-        };
-        for id in named {
-            if let Some(new_id) = rename(id) {
-                *id = new_id;
-                renamed = true;
-            }
-        }
+    match copy_actions(raw, &|id| rename(id).or_else(|| Some(id.to_owned()))) {
+        CopiedActions::Changed(renamed) => Some(renamed),
+        CopiedActions::Same | CopiedActions::Gone => None,
     }
-    renamed.then(|| {
-        serde_json::to_string(&actions)
-            .expect("actions of strings, numbers and booleans always serialize")
-    })
 }
 
 #[cfg(test)]
@@ -309,6 +367,82 @@ mod tests {
             ActionButtonAction::OpenTarget { container_id: Some(id), .. } if id == other
         ));
         assert_eq!(rename_action_targets(&raw, &|_: &str| None), None);
+    }
+
+    /// A wiki whose first page holds a button that opens its second page and makes a
+    /// card on `board`, and the button's steps.
+    fn wiki_with_button(board: &str) -> crate::ContainersAndBlocks {
+        let (wiki, first, second) = (crate::new_id(), crate::new_id(), crate::new_id());
+        let actions = serde_json::json!([
+            {"type": "open_target", "targetKind": "page", "containerId": wiki, "pageId": second},
+            {"type": "create_card", "boardId": board, "title": "From the wiki"}
+        ]);
+        let body = crate::Body::from_stored(serde_json::json!({"type": "doc", "content": [
+            {"type": "actionButton", "attrs": {"label": "Go", "actionsJson": actions.to_string()}}
+        ]}));
+        let page = |id: &str, body: Option<crate::Body>| crate::Block {
+            id: id.to_owned(),
+            container_id: wiki.clone(),
+            block_type: crate::BlockType::Page,
+            body,
+            ..crate::Block::default()
+        };
+        crate::ContainersAndBlocks {
+            containers: vec![crate::Container {
+                id: wiki.clone(),
+                kind: crate::ContainerKind::Wiki,
+                ..crate::Container::default()
+            }],
+            blocks: vec![page(&first, Some(body)), page(&second, None)],
+        }
+    }
+
+    /// The steps of the first node of the first block's body.
+    fn first_steps(copy: &crate::ContainersAndBlocks) -> Vec<ActionButtonAction> {
+        let body = copy.blocks[0].body.as_ref().expect("a body");
+        let raw = body.document()["content"][0]["attrs"]["actionsJson"]
+            .as_str()
+            .expect("still a button");
+        parse_action_button_actions(raw).expect("valid steps")
+    }
+
+    #[test]
+    fn a_copied_wiki_opens_the_copy_of_its_page_and_leaves_out_another_board() {
+        let original = wiki_with_button("018f0000-0000-7000-8000-0000000000b0");
+        let copy = crate::renew_containers_and_blocks_ids(original.clone());
+        let (wiki, second) = (&copy.containers[0].id, &copy.blocks[1].id);
+        assert_ne!(wiki, &original.containers[0].id);
+        assert_eq!(
+            first_steps(&copy),
+            vec![ActionButtonAction::OpenTarget {
+                target_kind: ActionButtonTargetKind::Page,
+                container_id: Some(wiki.clone()),
+                page_id: Some(second.clone()),
+                href: None,
+            }],
+            "the page it opens is the copy, and the board that was not copied is left out"
+        );
+    }
+
+    #[test]
+    fn a_block_copied_on_its_own_board_acts_where_the_original_acted() {
+        let mut original = wiki_with_button("018f0000-0000-7000-8000-0000000000b0");
+        let wiki = original.containers[0].id.clone();
+        let mut page = vec![original.blocks.remove(0)];
+        crate::renew_block_ids(
+            &mut page,
+            &crate::RelationProperties::new(),
+            crate::UnmatchedRelation::Kept,
+        );
+        let steps = first_steps(&crate::ContainersAndBlocks {
+            containers: Vec::new(),
+            blocks: page,
+        });
+        assert_eq!(steps.len(), 2, "nothing is left out: {steps:?}");
+        assert!(matches!(
+            &steps[0],
+            ActionButtonAction::OpenTarget { container_id: Some(id), .. } if *id == wiki
+        ));
     }
 
     #[test]

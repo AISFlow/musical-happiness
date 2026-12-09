@@ -359,8 +359,7 @@ impl App {
         address: Option<IpAddr>,
         device: &Device,
     ) -> Result<User, AppError> {
-        // A registration costs a hash like a login, and is counted against where it
-        // comes from like one. The turn is held until the user is stored.
+        self.enforce_signup_valve(request.account().email()).await?;
         let attempt = self.admit_registration(address)?;
         let device = device.written_to_in(
             super::language::Language::written_in(request.language())

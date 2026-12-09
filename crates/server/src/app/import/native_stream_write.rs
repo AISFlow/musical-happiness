@@ -340,6 +340,11 @@ impl<'a> BoardStreamer<'a> {
             clear_block_values_of_another_kind(&mut block, defs);
         }
         block.container_id.clone_from(new_cid);
+        // A button acts on the copies of what came with it, and on nothing else.
+        if let Some(body) = block.body.as_mut() {
+            let (here, there) = (&self.plan.renamed, &*self.shared.all_copies);
+            body.point_actions_at_copies(|id| here.get(id).or_else(|| there.get(id)).cloned());
+        }
         rewrite_block_ids(
             &mut block,
             new_block_id,

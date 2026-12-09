@@ -5,19 +5,20 @@
 //! (404).
 
 use axum::body::{Body, Bytes};
-use axum::extract::Path;
+use axum::extract::{Extension, Path};
 use axum::http::HeaderValue;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::IntoResponse as _;
 use futures_util::stream;
 use fvoci_model::product_stats::UtcDay;
 use fvoci_model::{
-    AuditRecord, CleanFilename, OrgMember, OrgRoleChange, OrgWorkspace, Organization,
-    OrganizationPatch, WorkspaceName,
+    AuditRecord, CleanFilename, DeleteOrganizationRequest, OrgMember, OrgRoleChange, OrgWorkspace,
+    Organization, OrganizationPatch, WorkspaceName,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use super::auth::address_of;
 use super::contract::params::{OrgId, OrgWorkspaceId, Page, PerPage, UserId};
 use super::contract::tag;
 use super::disposition::{Disposition, content_disposition};
@@ -25,6 +26,7 @@ use super::org::OrgAdmin;
 use super::query::{PagingQuery, QueryParams};
 use super::{ApiResult, created, decode_object, json_response, no_content};
 use crate::app::{App, AuditExportCursor};
+use crate::client_address::ClientAddress;
 use crate::error::AppError;
 
 /// Bounded number of audit rows read into memory per cursor page during NDJSON export.
@@ -32,7 +34,11 @@ const AUDIT_EXPORT_PAGE_SIZE: i64 = 500;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
-        .routes(routes!(handle_get_organization, handle_patch_organization))
+        .routes(routes!(
+            handle_get_organization,
+            handle_patch_organization,
+            handle_delete_organization
+        ))
         .routes(routes!(handle_get_org_members))
         .routes(routes!(handle_remove_org_member))
         .routes(routes!(handle_put_org_role))
@@ -91,6 +97,33 @@ async fn handle_patch_organization(org: OrgAdmin, body: Bytes) -> ApiResult {
         .update_organization(&patch, &org.session.user_id)
         .await?;
     Ok(json_response(&organization))
+}
+
+/// Immediately hard-purge a shared organization
+///
+/// Permanently deletes the organization and all of its workspaces, boards, wikis, Trash,
+/// and WebDAV files immediately, bypassing Trash, decrementing blob refcounts, deleting
+/// unreferenced storage objects, and recording a PII-free entry in `privacy_destruction_log`.
+/// Refused with 409 and reason `system_organization` for the server's system organization.
+#[utoipa::path(
+    delete,
+    path = "/org/{orgId}",
+    operation_id = "deleteOrganization",
+    tag = tag::ORGANIZATION,
+    params(OrgId),
+    request_body = DeleteOrganizationRequest,
+    responses((status = 204, description = "The organization was permanently erased.")),
+)]
+async fn handle_delete_organization(
+    org: OrgAdmin,
+    client: Option<Extension<ClientAddress>>,
+    body: Bytes,
+) -> ApiResult {
+    let request: DeleteOrganizationRequest = decode_object(&body)?;
+    org.app
+        .delete_organization_immediately(&org.session, &request, address_of(client))
+        .await?;
+    Ok(no_content())
 }
 
 /// The members of an organization

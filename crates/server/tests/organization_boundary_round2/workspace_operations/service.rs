@@ -296,6 +296,7 @@ pub(super) async fn exercise(
     operator_compliance(case, server).await;
     super::accounting::operator(case).await;
     super::mail_events::operator(case).await;
+    super::trash_valve::exercise_valve_and_export(case, server).await;
     edu_verification(case, server, smtp).await;
     let changed = case
         .run(

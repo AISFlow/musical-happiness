@@ -6,11 +6,11 @@
 use std::collections::HashMap;
 
 use fvoci_model::synced_block::{
-    CreateSyncedBlockRequest, SYNCED_BLOCK_BODY_MAX_BYTES, SYNCED_BLOCKS_PER_WORKSPACE,
-    SyncedBlockError, SyncedBlockUsage, SyncedBlockView, UpdateSyncedBlockRequest,
-    validate_synced_block_content,
+    CreateSyncedBlockRequest, SYNCED_BLOCK_BODY_MAX_BYTES, SYNCED_BLOCKS_PER_CREATOR,
+    SYNCED_BLOCKS_PER_WORKSPACE, SyncedBlockError, SyncedBlockUsage, SyncedBlockView,
+    UpdateSyncedBlockRequest, validate_synced_block_content,
 };
-use fvoci_model::{ContainerKind, new_id};
+use fvoci_model::{ContainerKind, WorkspaceRole, new_id};
 use fvoci_store::synced_blocks::{
     CreateSyncedBlockOutcome, NewSyncedBlock, StoredSyncedBlock, UpdateSyncedBlockOutcome,
 };
@@ -39,7 +39,8 @@ impl App {
     /// Returns 404 if the source container is unreadable, missing, or a diary; 403 if the
     /// caller lacks `Edit` permission on it; 400 on body/title/recursion violations or an
     /// image or file of another container; 409 if the workspace reached
-    /// [`SYNCED_BLOCKS_PER_WORKSPACE`].
+    /// [`SYNCED_BLOCKS_PER_WORKSPACE`], or the caller made [`SYNCED_BLOCKS_PER_CREATOR`]
+    /// of them.
     pub(crate) async fn create_synced_block(
         &self,
         workspace_id: &str,
@@ -74,6 +75,14 @@ impl App {
                 return Err(AppError::conflict("workspace synced block limit reached")
                     .with_reason(Reason::SyncedBlockLimit)
                     .with_limit(u64::try_from(SYNCED_BLOCKS_PER_WORKSPACE).unwrap_or(u64::MAX)));
+            }
+            CreateSyncedBlockOutcome::ShareReached => {
+                return Err(AppError::conflict(format_args!(
+                    "you made {SYNCED_BLOCKS_PER_CREATOR} synced blocks of this workspace, \
+                     as many as one member makes"
+                ))
+                .with_reason(Reason::SyncedBlockLimit)
+                .with_limit(u64::try_from(SYNCED_BLOCKS_PER_CREATOR).unwrap_or(u64::MAX)));
             }
             CreateSyncedBlockOutcome::SourceNotFound => {
                 return Err(AppError::not_found("container"));
@@ -177,15 +186,19 @@ impl App {
             .await
     }
 
-    /// Deletes a synced block and notifies open tabs viewing it.
+    /// Deletes a synced block and notifies open tabs viewing it. Whoever edits its
+    /// source container deletes it; its maker, and an administrator of the workspace
+    /// (`role`), delete one that no body embeds, live or in the trash, which shows
+    /// nothing anywhere.
     ///
     /// # Errors
     ///
-    /// Returns 404 if missing or unreadable; 403 if caller lacks `Edit` on `source_container_id`.
+    /// Returns 404 if missing or unreadable; 403 if caller lacks `Edit` on
+    /// `source_container_id` and may not remove it as unused.
     pub(crate) async fn delete_synced_block(
         &self,
         workspace_id: &str,
-        user_id: &str,
+        (user_id, role): (&str, WorkspaceRole),
         synced_block_id: &str,
     ) -> Result<(), AppError> {
         let existing = self
@@ -194,12 +207,24 @@ impl App {
             .await?
             .ok_or_else(|| AppError::not_found(WHAT))?;
         let reached = self.reach(user_id, &existing.source_container_id).await?;
-        reached.require_through(ContainerPermission::ManageCards, DELETE_DENIED, WHAT)?;
-        if let Some(source_container_id) = self
-            .store()
-            .delete_synced_block(workspace_id, synced_block_id)
-            .await?
-        {
+        let store = self.store();
+        let removed = if reached.grant().allows(ContainerPermission::ManageCards) {
+            store
+                .delete_synced_block(workspace_id, synced_block_id)
+                .await?
+        } else if existing.created_by == user_id || role == WorkspaceRole::Admin {
+            let unused = store
+                .delete_unused_synced_block(workspace_id, synced_block_id)
+                .await?;
+            if unused.is_none() {
+                reached.require_through(ContainerPermission::ManageCards, DELETE_DENIED, WHAT)?;
+            }
+            unused
+        } else {
+            reached.require_through(ContainerPermission::ManageCards, DELETE_DENIED, WHAT)?;
+            None
+        };
+        if let Some(source_container_id) = removed {
             self.notify_synced_block_changed(
                 workspace_id,
                 &source_container_id,

@@ -92,9 +92,9 @@ async fn resolve_item_snapshot_in_tx(
 ) -> Result<CitationSnapshot, StoreError> {
     let mut sql = scope.sql(
         "SELECT li.title, li.authors, li.year::bigint, li.doi, li.venue, li.citekey, \
-         li.dav_node_id, n.name FROM library_items AS li \
+         n.id, n.name FROM library_items AS li \
          LEFT JOIN dav_nodes AS n ON n.org_id = li.org_id AND n.id = li.dav_node_id \
-         WHERE li.owner_id = ",
+         AND n.deleted_at IS NULL WHERE li.owner_id = ",
     );
     sql.bind(Id(owner_id))
         .push_bind(" AND li.library_id = ", lib_id.to_string())
@@ -141,7 +141,8 @@ async fn resolve_source_snapshot_in_tx(
     let dav_node_id = input.dav_node_id.ok_or(StoreError::InvalidInput(
         "citation must reference either a library item or a DAV file",
     ))?;
-    let mut sql = scope.sql("SELECT name, content_type FROM dav_nodes WHERE id = ");
+    let mut sql =
+        scope.sql("SELECT name, content_type FROM dav_nodes WHERE deleted_at IS NULL AND id = ");
     sql.bind(Id(dav_node_id))
         .push(" AND kind = 'resource' AND NOT is_metadata_hidden AND (")
         .push_bind(
@@ -372,6 +373,7 @@ impl Store {
                    AND li.item_key = pc.item_key \
                  LEFT JOIN dav_nodes AS dn ON dn.org_id = pc.org_id \
                    AND dn.id = COALESCE(li.dav_node_id, pc.dav_node_id) \
+                   AND dn.deleted_at IS NULL \
                  WHERE pc.container_id = ",
             )
             .bind(Id(container_id))

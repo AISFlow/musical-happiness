@@ -2,16 +2,17 @@
 //! optimistic version conflict, which blocks embed one following their bodies, the trash
 //! of the container that owns one and of a block that embeds one, the per-workspace cap,
 //! and the DB triggers refusing a diary as source or host and a host of another
-//! workspace.
+//! workspace; and what a copied board's action buttons act on.
 
 use fvoci_model::{
     Block, BlockPatch, BlockType, Body, BodyChange, Container, ContainerKind, ContainerVisibility,
-    DiaryMaking, Workspace, WorkspaceRole, new_id,
+    DiaryMaking, DuplicateAs, Workspace, WorkspaceRole, new_id,
 };
 use fvoci_store::synced_blocks::{
     CreateSyncedBlockOutcome, NewSyncedBlock, StoredSyncedBlock, UpdateSyncedBlockOutcome,
 };
-use fvoci_store::{Store, StoreError};
+use fvoci_store::{CopyChanges, CopyTitles, Store, StoreError};
+use serde_json::{Value, json};
 
 use crate::common;
 
@@ -301,6 +302,35 @@ async fn a_block_in_the_trash_keeps_its_synced_block_in_use() {
     assert_eq!(embedders(&test, &ws, &sb_id).await, sorted(&[&page.id]));
 }
 
+/// Tries to make a synced block of `source` by `user_id`.
+async fn attempt(store: &Store, source: &Container, user_id: &str) -> CreateSyncedBlockOutcome {
+    store
+        .create_synced_block(NewSyncedBlock {
+            id: &new_id(),
+            workspace_id: &source.workspace_id,
+            source_container_id: &source.id,
+            title: "",
+            body_json: None,
+            created_by: user_id,
+        })
+        .await
+        .expect("create")
+}
+
+/// Members who fill the workspace's cap, each to their share.
+async fn fill_the_cap(store: &Store, source: &Container, made: usize) -> Vec<String> {
+    use fvoci_model::synced_block::{SYNCED_BLOCKS_PER_CREATOR, SYNCED_BLOCKS_PER_WORKSPACE};
+    let mut makers = Vec::new();
+    for at in made..SYNCED_BLOCKS_PER_WORKSPACE {
+        if (at - made).is_multiple_of(SYNCED_BLOCKS_PER_CREATOR) {
+            makers.push(common::user(store, &format!("filler-{}", new_id())).await);
+        }
+        let maker = makers.last().expect("a maker");
+        make_synced(store, source, None, maker).await;
+    }
+    makers
+}
+
 #[tokio::test]
 async fn the_cap_counts_what_is_embedded_or_new_and_lets_long_unused_ones_go() {
     let test = common::setup().await;
@@ -308,34 +338,16 @@ async fn the_cap_counts_what_is_embedded_or_new_and_lets_long_unused_ones_go() {
     let ws = test.workspace_id.clone();
     let (wiki, page) =
         make_container_and_block(&test, &ws, ContainerKind::Wiki, BlockType::Page, &user_id).await;
-    let cap = fvoci_model::synced_block::SYNCED_BLOCKS_PER_WORKSPACE;
     // One embedded by a page in the trash, the rest by nothing.
     let embedded = make_synced(&test, &wiki, None, &user_id).await.id;
     write_body(&test, &page.id, embedding(&embedded), &user_id).await;
     test.delete_block(&page.id, &user_id)
         .await
         .expect("page trashed");
-    for _ in 1..cap {
-        make_synced(&test, &wiki, None, &user_id).await;
-    }
-    let attempt = |store: &Store| {
-        let (store, wiki, user_id) = (store.clone(), wiki.clone(), user_id.clone());
-        async move {
-            store
-                .create_synced_block(NewSyncedBlock {
-                    id: &new_id(),
-                    workspace_id: &wiki.workspace_id,
-                    source_container_id: &wiki.id,
-                    title: "",
-                    body_json: None,
-                    created_by: &user_id,
-                })
-                .await
-                .expect("create")
-        }
-    };
+    fill_the_cap(&test, &wiki, 1).await;
+    let newcomer = common::user(&test, "sync-cap-newcomer").await;
     assert_eq!(
-        attempt(&test).await,
+        attempt(&test, &wiki, &newcomer).await,
         CreateSyncedBlockOutcome::LimitReached,
         "new ones that nothing embeds yet still count"
     );
@@ -348,7 +360,10 @@ async fn the_cap_counts_what_is_embedded_or_new_and_lets_long_unused_ones_go() {
     .await
     .expect("aged");
     assert!(
-        matches!(attempt(&test).await, CreateSyncedBlockOutcome::Created(_)),
+        matches!(
+            attempt(&test, &wiki, &newcomer).await,
+            CreateSyncedBlockOutcome::Created(_)
+        ),
         "a full workspace of long unused synced blocks takes a new one"
     );
     assert!(
@@ -357,6 +372,151 @@ async fn the_cap_counts_what_is_embedded_or_new_and_lets_long_unused_ones_go() {
             .expect("read")
             .is_some(),
         "what a page in the trash embeds is kept"
+    );
+}
+
+#[tokio::test]
+async fn one_member_makes_their_share_and_the_others_still_make_theirs() {
+    use fvoci_model::synced_block::SYNCED_BLOCKS_PER_CREATOR;
+
+    let test = common::setup().await;
+    let (heavy, other) = (
+        common::user(&test, "sync-share-heavy").await,
+        common::user(&test, "sync-share-other").await,
+    );
+    let ws = test.workspace_id.clone();
+    let (wiki, page) =
+        make_container_and_block(&test, &ws, ContainerKind::Wiki, BlockType::Page, &heavy).await;
+    let mut made = Vec::new();
+    for _ in 0..SYNCED_BLOCKS_PER_CREATOR {
+        made.push(make_synced(&test, &wiki, None, &heavy).await.id);
+    }
+    // Embedded, or written within the hour: none of them gives its place up.
+    write_body(&test, &page.id, embedding(&made[0]), &heavy).await;
+    assert_eq!(
+        attempt(&test, &wiki, &heavy).await,
+        CreateSyncedBlockOutcome::ShareReached,
+        "one member makes no more than their share"
+    );
+    assert!(
+        matches!(
+            attempt(&test, &wiki, &other).await,
+            CreateSyncedBlockOutcome::Created(_)
+        ),
+        "another member still makes one"
+    );
+
+    // Its maker, or an administrator, removes one that nothing embeds, and not another.
+    assert_eq!(
+        test.delete_unused_synced_block(&ws, &made[0])
+            .await
+            .expect("asked"),
+        None,
+        "one a page embeds is not removed as unused"
+    );
+    assert_eq!(
+        test.delete_unused_synced_block(&ws, &made[1])
+            .await
+            .expect("removed"),
+        Some(wiki.id.clone())
+    );
+    assert!(
+        matches!(
+            attempt(&test, &wiki, &heavy).await,
+            CreateSyncedBlockOutcome::Created(_)
+        ),
+        "the place it gave up is the maker's again"
+    );
+}
+
+#[tokio::test]
+async fn a_restored_board_brings_its_synced_blocks_back_past_the_cap() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "sync-cap-restore").await;
+    let ws = test.workspace_id.clone();
+    let (board, card) =
+        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
+    let (wiki, _) =
+        make_container_and_block(&test, &ws, ContainerKind::Wiki, BlockType::Page, &user_id).await;
+    let kept = make_synced(&test, &board, Some(&doc_body("Kept")), &user_id)
+        .await
+        .id;
+    write_body(&test, &card.id, embedding(&kept), &user_id).await;
+    test.delete_container(&board.id, &user_id)
+        .await
+        .expect("board trashed");
+    fill_the_cap(&test, &wiki, 0).await;
+
+    test.undelete_container(&board.id, &user_id)
+        .await
+        .expect("a restore is not refused at the cap");
+    assert!(
+        test.get_synced_block(&ws, &kept)
+            .await
+            .expect("read")
+            .is_some(),
+        "the board brings its synced block back past the cap"
+    );
+    let newcomer = common::user(&test, "sync-cap-restore-newcomer").await;
+    assert_eq!(
+        attempt(&test, &wiki, &newcomer).await,
+        CreateSyncedBlockOutcome::LimitReached,
+        "and the cap refuses a new one until the count is under it again"
+    );
+}
+
+#[tokio::test]
+async fn a_host_in_the_trash_keeps_its_synced_block_through_a_restore_of_its_source() {
+    use fvoci_model::synced_block::SYNCED_BLOCKS_PER_CREATOR;
+
+    let test = common::setup().await;
+    let user_id = common::user(&test, "sync-host-away").await;
+    let ws = test.workspace_id.clone();
+    let (board, _) =
+        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
+    let (_, page) =
+        make_container_and_block(&test, &ws, ContainerKind::Wiki, BlockType::Page, &user_id).await;
+    let synced = make_synced(&test, &board, Some(&doc_body("Away")), &user_id)
+        .await
+        .id;
+    write_body(&test, &page.id, embedding(&synced), &user_id).await;
+    test.delete_block(&page.id, &user_id)
+        .await
+        .expect("host trashed");
+    test.delete_container(&board.id, &user_id)
+        .await
+        .expect("source trashed");
+    test.undelete_container(&board.id, &user_id)
+        .await
+        .expect("source restored");
+    test.execute_unchecked(&format!(
+        "UPDATE synced_blocks SET updated_at = updated_at - interval '2 hours' \
+         WHERE id = '{synced}'"
+    ))
+    .await
+    .expect("aged");
+    // At the maker's share, what nothing embeds and nobody wrote for an hour goes.
+    for _ in 1..SYNCED_BLOCKS_PER_CREATOR {
+        make_synced(&test, &board, None, &user_id).await;
+    }
+    assert_eq!(
+        attempt(&test, &board, &user_id).await,
+        CreateSyncedBlockOutcome::ShareReached
+    );
+    assert_eq!(
+        test.delete_unused_synced_block(&ws, &synced)
+            .await
+            .expect("asked"),
+        None,
+        "nor is it removed as unused"
+    );
+    test.undelete_block(&page.id, &user_id)
+        .await
+        .expect("host restored");
+    assert_eq!(
+        embedders(&test, &ws, &synced).await,
+        sorted(&[&page.id]),
+        "the page in the trash kept it: it embeds it again"
     );
 }
 
@@ -474,4 +634,286 @@ async fn a_host_of_another_workspace_is_refused_and_not_derived() {
         .await
         .expect_err("DB trigger must refuse cross-workspace usage");
     assert!(is_restrict_violation(&cross_ws_err), "got {cross_ws_err:?}");
+}
+
+/// The titles of copies, as a caller of the store brings them.
+const TITLES: CopyTitles = CopyTitles {
+    copy_of: |title| format!("{title} copy"),
+    new_template: "New board template",
+};
+
+/// An action button labelled `label` with the steps `actions`.
+fn button(label: &str, actions: &Value) -> Value {
+    json!({"type": "actionButton", "attrs": {"label": label, "actionsJson": actions.to_string()}})
+}
+
+/// The steps of the action button at `index` of the top of `body`.
+fn steps_of(body: &Body, index: usize) -> Value {
+    let raw = body.document()["content"][index]["attrs"]["actionsJson"]
+        .as_str()
+        .expect("an action button");
+    serde_json::from_str(raw).expect("its steps")
+}
+
+/// Copies `board_id` as `duplicate_as`: the copy's identifier and its card's body.
+async fn copy_board(
+    store: &Store,
+    board_id: &str,
+    user_id: &str,
+    duplicate_as: DuplicateAs,
+) -> (String, Body) {
+    let (copies, _) = store
+        .duplicate_container(
+            board_id,
+            user_id,
+            None,
+            duplicate_as,
+            &TITLES,
+            CopyChanges::default(),
+        )
+        .await
+        .expect("the board is copied");
+    let card = copies
+        .blocks
+        .iter()
+        .find(|block| block.block_type == BlockType::Card)
+        .expect("the card is copied");
+    let stored = store.get_block(&card.id).await.expect("the copy is stored");
+    (
+        copies.containers[0].id.clone(),
+        stored.body.expect("the copy has its body"),
+    )
+}
+
+#[tokio::test]
+async fn a_copied_board_acts_on_its_copy_and_on_nothing_it_did_not_copy() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "button-copy").await;
+    let ws = test.workspace_id.clone();
+    common::works_in(&test, &ws, &user_id).await;
+    let (board, card) =
+        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
+    let (other, _) =
+        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
+    let body = Body::from_stored(json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": "Sprint 12"}]},
+        button("New bug", &json!([
+            {"type": "create_card", "boardId": board.id, "title": "Bug"},
+            {"type": "open_target", "targetKind": "board", "containerId": other.id}
+        ])),
+        button("Backlog", &json!([
+            {"type": "create_card", "boardId": other.id, "title": "Later"}
+        ]))
+    ]}));
+    write_body(&test, &card.id, body, &user_id).await;
+
+    let (copy, copied) = copy_board(&test, &board.id, &user_id, DuplicateAs::Copy).await;
+    assert_eq!(
+        steps_of(&copied, 1),
+        json!([{"type": "create_card", "boardId": copy, "title": "Bug"}]),
+        "the button makes cards on the copy, and leaves out the board it did not copy"
+    );
+    assert_eq!(
+        copied.document()["content"][2],
+        json!({"type": "paragraph", "content": [{"type": "text", "text": "Backlog"}]}),
+        "a button that acted only on what was not copied is its label alone"
+    );
+
+    // A template, and a board made from it, each act on themselves.
+    let (template, templated) = copy_board(&test, &board.id, &user_id, DuplicateAs::Template).await;
+    assert_eq!(steps_of(&templated, 1)[0]["boardId"], json!(template));
+    let (made, made_body) = copy_board(&test, &template, &user_id, DuplicateAs::Copy).await;
+    assert_eq!(
+        steps_of(&made_body, 1),
+        json!([{"type": "create_card", "boardId": made, "title": "Bug"}]),
+        "a board made from a template makes cards on itself"
+    );
+
+    let original = test
+        .get_block(&card.id)
+        .await
+        .expect("the original is there")
+        .body
+        .expect("its body");
+    assert_eq!(
+        steps_of(&original, 1)[0]["boardId"],
+        json!(board.id),
+        "the original acts where it did"
+    );
+}
+
+/// Milliseconds since the Unix epoch, now.
+fn now_millis() -> i64 {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after the epoch");
+    i64::try_from(since.as_millis()).expect("in range")
+}
+
+/// The rows of `table` whose `column` is `id`.
+async fn rows_naming(store: &Store, table: &str, column: &str, id: &str) -> usize {
+    store
+        .texts_unchecked(&format!(
+            "SELECT {column}::text FROM {table} WHERE {column} = '{id}'"
+        ))
+        .await
+        .expect("counted")
+        .len()
+}
+
+#[tokio::test]
+async fn a_file_only_a_synced_block_shows_is_kept_until_nothing_shows_it() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "sync-files").await;
+    let ws = test.workspace_id.clone();
+    let (board, _) =
+        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
+    let file = fvoci_model::FileRecord {
+        id: new_id(),
+        container_id: board.id.clone(),
+        stored_name: format!("{}.png", new_id()),
+        created_at: now_millis(),
+        name: "Diagram".to_owned(),
+        extension: ".png".to_owned(),
+        size: 64,
+        ..fvoci_model::FileRecord::default()
+    };
+    test.save_file_record(&file).await.expect("file recorded");
+    let picture = Body::from_stored(json!({"type": "doc", "content": [
+        {"type": "image", "attrs": {"fileId": file.stored_name}}
+    ]}));
+    let synced = make_synced(&test, &board, Some(&picture), &user_id).await;
+    let is_there = async || {
+        test.get_file_record(&board.id, &file.stored_name)
+            .await
+            .is_ok()
+    };
+
+    // A purge forgets what blocks gone for good showed, not what a synced block shows.
+    test.purge_trash(0).await.expect("purged");
+    test.collect_unreferenced_files(i64::MAX)
+        .await
+        .expect("collected");
+    assert!(is_there().await, "a file a synced block shows is kept");
+
+    // Nor while its board is in the trash, and the board brings it back shown.
+    test.delete_container(&board.id, &user_id)
+        .await
+        .expect("board trashed");
+    test.purge_trash(0).await.expect("purged");
+    test.undelete_container(&board.id, &user_id)
+        .await
+        .expect("board restored");
+    test.collect_unreferenced_files(i64::MAX)
+        .await
+        .expect("collected");
+    assert!(
+        is_there().await,
+        "it is kept through the trash of its board"
+    );
+
+    let plain = BodyChange::Set(doc_body("No picture"));
+    test.update_synced_block(&ws, &synced.id, None, &plain, synced.version)
+        .await
+        .expect("updated");
+    test.collect_unreferenced_files(i64::MAX)
+        .await
+        .expect("collected");
+    assert!(
+        !is_there().await,
+        "a file nothing shows any more is collected"
+    );
+}
+
+#[tokio::test]
+async fn a_synced_block_refuses_a_file_its_board_does_not_have() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "sync-files-foreign").await;
+    let ws = test.workspace_id.clone();
+    let (board, _) =
+        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
+    let picture = Body::from_stored(json!({"type": "doc", "content": [
+        {"type": "image", "attrs": {"fileId": "not-recorded.png"}}
+    ]}));
+    let refused = test
+        .create_synced_block(NewSyncedBlock {
+            id: &new_id(),
+            workspace_id: &ws,
+            source_container_id: &board.id,
+            title: "",
+            body_json: Some(&picture),
+            created_by: &user_id,
+        })
+        .await
+        .expect_err("a file of no record is refused");
+    assert!(
+        matches!(
+            refused,
+            StoreError::InvalidBlock {
+                source: fvoci_model::BlockError::BodyFileNotOfContainer,
+                ..
+            }
+        ),
+        "got {refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_purge_forgets_what_a_host_and_a_source_kept() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "sync-purge").await;
+    let ws = test.workspace_id.clone();
+    let (board, _) =
+        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
+    let (_, page) =
+        make_container_and_block(&test, &ws, ContainerKind::Wiki, BlockType::Page, &user_id).await;
+    let synced = make_synced(&test, &board, Some(&doc_body("Purged")), &user_id)
+        .await
+        .id;
+    write_body(&test, &page.id, embedding(&synced), &user_id).await;
+    let usages = "synced_block_usages";
+
+    // A host in the trash keeps its row until it is gone for good.
+    test.delete_block(&page.id, &user_id)
+        .await
+        .expect("host trashed");
+    assert_eq!(rows_naming(&test, usages, "block_id", &page.id).await, 1);
+    test.purge_trash(now_millis() + 60_000)
+        .await
+        .expect("purged");
+    assert_eq!(
+        rows_naming(&test, usages, "block_id", &page.id).await,
+        0,
+        "a host gone for good embeds nothing"
+    );
+
+    // A source in the trash keeps its synced block until it is gone for good.
+    test.delete_container(&board.id, &user_id)
+        .await
+        .expect("source trashed");
+    let kept = test
+        .texts_unchecked(&format!(
+            "SELECT id::text FROM deleted_containers WHERE id = '{}' \
+             AND synced_blocks @> '[{{\"id\": \"{synced}\"}}]'::jsonb",
+            board.id
+        ))
+        .await
+        .expect("read");
+    assert_eq!(
+        kept,
+        std::slice::from_ref(&board.id),
+        "the trash keeps the synced block"
+    );
+    test.purge_trash(now_millis() + 60_000)
+        .await
+        .expect("purged");
+    assert_eq!(
+        rows_naming(&test, "deleted_containers", "id", &board.id).await,
+        0
+    );
+    assert_eq!(rows_naming(&test, "synced_blocks", "id", &synced).await, 0);
+    assert!(
+        test.undelete_container(&board.id, &user_id).await.is_err(),
+        "nothing is left to bring back"
+    );
 }

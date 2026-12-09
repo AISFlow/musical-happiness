@@ -179,6 +179,7 @@ impl App {
                  organization"
             );
         }
+        self.remove_zeroed_blobs(&left.zeroed_blob_paths).await;
         self.announce_leaving(user_id, left).await;
     }
 
