@@ -638,12 +638,12 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         // housekeeping's sweep of those whose wait ran out does, and for the operator
         // who removes one at once, which the store removes only while it waits.
         "app/org_deletion.rs",
-        // A site as its address opens it: in the organization the directory found it of.
-        "app/public_sites.rs",
         // Background library PDF/Zotero ingest drain: named from claimed job rows, and
         // the reindex its upkeep queues from the stale pages' rows.
         "app/paper_ingest.rs",
         "app/paper_ingest/upkeep.rs",
+        // A site as its address opens it: in the organization the directory found it of.
+        "app/public_sites.rs",
         // The application's own `App::scoped`.
         "app/reach.rs",
         "app/templates.rs",
