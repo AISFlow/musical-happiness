@@ -1,5 +1,4 @@
 //! Wire types of the fvoci server and web client: no I/O, times in ms, [`new_id`] the clock.
-
 #[macro_use]
 mod words;
 mod account_deletion;
