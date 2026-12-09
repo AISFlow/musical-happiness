@@ -33,7 +33,8 @@ const SKIP_REASON_CHARS: usize = 300;
 
 /// Maximum due recurring templates processed in a single sweep tick. The server sweeps
 /// once a minute, so it makes at most 50 cards a minute, 72,000 a day, across every
-/// organization. A tick takes the due runs round-robin by organization, each one's
+/// organization, and one organization takes at most half of a tick: 25 a minute,
+/// 36,000 a day. A tick takes the due runs round-robin by organization, each one's
 /// oldest first: with `n` organizations due, the `k`-th run of one is made within
 /// `ceil(k * n / 50)` ticks, whatever another has due.
 pub const TEMPLATE_SWEEP_LIMIT: usize = 50;
@@ -105,7 +106,11 @@ impl Store {
         if bounded <= 0 {
             return Ok(Vec::new());
         }
-        let candidates = self.due_card_templates(now_millis, bounded).await?;
+        // One organization takes half of the sweep at most, however much it has due.
+        let per_org = (bounded + 1) / 2;
+        let candidates = self
+            .due_card_templates(now_millis, (bounded, per_org))
+            .await?;
         let mut materialized = Vec::with_capacity(candidates.len());
         let mut held_up = HashSet::new();
         for (org_id, template_id, board_id) in candidates {
@@ -134,12 +139,13 @@ impl Store {
     }
 
     /// The organization, identifier and board of the recurring templates due at
-    /// `now_millis` on live boards, at most `limit`: the oldest due of each organization
-    /// first, then the second oldest of each, and so on ([`TEMPLATE_SWEEP_LIMIT`]).
+    /// `now_millis` on live boards, at most `limit` and `per_org` of one organization:
+    /// the oldest due of each organization first, then the second oldest of each, and
+    /// so on ([`TEMPLATE_SWEEP_LIMIT`]).
     async fn due_card_templates(
         &self,
         now_millis: i64,
-        limit: i64,
+        (limit, per_org): (i64, i64),
     ) -> Result<Vec<(String, String, String)>, StoreError> {
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
@@ -156,9 +162,10 @@ impl Store {
                 .push(
                     " AND c.kind = 'board' AND c.is_template = false \
                      AND t.deleted_at IS NULL AND o.deleted_at IS NULL \
-                     AND o.is_system = false AND t.is_system = false) AS due \
-                     ORDER BY turn, next_run_at, id LIMIT ",
+                     AND o.is_system = false AND t.is_system = false) AS due WHERE turn <= ",
                 )
+                .bind(per_org)
+                .push(" ORDER BY turn, next_run_at, id LIMIT ")
                 .bind(limit);
             scope
                 .fetch_all(sql)

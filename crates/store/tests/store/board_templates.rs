@@ -438,25 +438,20 @@ async fn assert_bounded_sweep_limit(
         .expect("daily template");
     }
     let next_day_due = base_ms + 2 * 24 * 60 * 60 * 1000;
-    let tick1 = housekeeping
-        .sweep_due_card_templates(next_day_due, TEMPLATE_SWEEP_LIMIT, run_as_written)
-        .await
-        .expect("tick1");
-    assert_eq!(tick1.len(), TEMPLATE_SWEEP_LIMIT, "first tick capped at 50");
-    let tick2 = housekeeping
-        .sweep_due_card_templates(next_day_due, TEMPLATE_SWEEP_LIMIT, run_as_written)
-        .await
-        .expect("tick2");
-    assert_eq!(tick2.len(), 5, "second tick drains remaining 5");
-    let tick3 = housekeeping
-        .sweep_due_card_templates(next_day_due, TEMPLATE_SWEEP_LIMIT, run_as_written)
-        .await
-        .expect("tick3");
-    assert_eq!(tick3.len(), 0, "third tick finds nothing due");
+    // The one organization takes half of each tick: 25, 25, the 5 left, then nothing.
+    let half = TEMPLATE_SWEEP_LIMIT.div_ceil(2);
+    for (tick, made) in [half, half, 5, 0].into_iter().enumerate() {
+        let swept = housekeeping
+            .sweep_due_card_templates(next_day_due, TEMPLATE_SWEEP_LIMIT, run_as_written)
+            .await
+            .expect("the tick sweeps");
+        assert_eq!(swept.len(), made, "tick {tick}");
+    }
 }
 
 /// One sweep takes the due runs round-robin by organization: one organization with more
-/// runs due than a sweep takes does not hold up the single run of another, due later.
+/// runs due than a sweep takes does not hold up the single run of another, due later,
+/// and takes half of a sweep at most when it is alone.
 #[tokio::test]
 async fn the_sweep_takes_due_runs_round_robin_by_organization() {
     let test = common::setup().await;
@@ -471,17 +466,11 @@ async fn the_sweep_takes_due_runs_round_robin_by_organization() {
     let quiet = test.for_org(&quiet_org).expect("the quiet organization");
     let quiet_user = common::user(&quiet, "quiet-owner").await;
     common::works_in(&quiet, &quiet_ws, &quiet_user).await;
-    let quiet_board = sweep_board(&quiet, &quiet_ws, &quiet_user, Vec::new()).await;
-    let late = daily_template(
-        &quiet,
-        &quiet_board,
-        &quiet_user,
-        ("Quiet", "08:01"),
-        created,
-    )
-    .await
-    .next_run_at
-    .expect("due");
+    let board = sweep_board(&quiet, &quiet_ws, &quiet_user, Vec::new()).await;
+    let late = daily_template(&quiet, &board, &quiet_user, ("Quiet", "08:01"), created)
+        .await
+        .next_run_at
+        .expect("due");
 
     let swept = test
         .system()
@@ -493,6 +482,16 @@ async fn the_sweep_takes_due_runs_round_robin_by_organization() {
     assert_eq!(
         orgs,
         BTreeSet::from([test.org_id.as_str(), quiet_org.as_str()])
+    );
+    let alone = test
+        .system()
+        .sweep_due_card_templates(late, 2, run_as_written)
+        .await
+        .expect("swept again");
+    assert_eq!(
+        alone.len(),
+        1,
+        "two runs are due, of one organization: {alone:?}"
     );
     test.teardown().await;
 }
