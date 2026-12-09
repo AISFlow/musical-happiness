@@ -59,6 +59,14 @@ pub struct SettleReservation<'a> {
     pub cap: i64,
 }
 
+impl<'a> SettleReservation<'a> {
+    /// The reservation `id`, to settle within `cap`.
+    #[must_use]
+    pub const fn new(id: &'a str, cap: i64) -> Self {
+        Self { id, cap }
+    }
+}
+
 /// Active byte reservation issued by [`Store::reserve_storage`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageReservation {

@@ -8,7 +8,7 @@ use fvoci_model::catalog::{
     CatalogEntryFilter, CatalogLocation, CoverImageType, LocationChange, NewCatalog,
 };
 use fvoci_model::{BlobKey, Sha256Digest, WorkspaceRole, new_id, sha256_hex};
-use fvoci_store::{BlobAttach, Store, StoreError};
+use fvoci_store::{BlobAttach, SettleReservation, Store, StoreError};
 
 use crate::common::{self, TestStore};
 
@@ -59,9 +59,10 @@ pub(crate) async fn put_cover(
     let size = i64::try_from(bytes.len()).expect("a size");
     let expires = T0 * 2;
     let reservation = store.reserve_storage(size, CAP, expires).await?;
+    let settle = Some(SettleReservation::new(&reservation.id, CAP));
     let attach = Some(BlobAttach::CatalogCover(&target));
     if let Some(hit) = store
-        .commit_short_blob_hit(digest, size, &reservation.id, CAP, attach)
+        .commit_short_blob_hit(digest, size, settle, attach)
         .await?
     {
         return Ok(hit.blob_id);
@@ -71,7 +72,7 @@ pub(crate) async fn put_cover(
         .mark_writing(&BlobKey::for_id(&blob_id), expires)
         .await?;
     let outcome = store
-        .commit_uploaded_blob(&blob_id, digest, size, &reservation.id, CAP, attach)
+        .commit_uploaded_blob(&blob_id, digest, size, settle, attach)
         .await?;
     Ok(outcome.blob_ref().blob_id.clone())
 }
@@ -829,8 +830,7 @@ async fn cover_replacement_settles_reservation_before_org_storage_without_deadlo
             .commit_short_blob_hit(
                 digest,
                 new_size,
-                &res_id,
-                CAP,
+                Some(SettleReservation::new(&res_id, CAP)),
                 Some(BlobAttach::CatalogCover(&target)),
             )
             .await

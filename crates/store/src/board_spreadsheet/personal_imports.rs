@@ -229,12 +229,9 @@ impl Store {
         self.transaction(async |scope| {
             require_personal_diary_in_tx(scope, diary_id).await?;
             let existing_by_day = read_existing_diary_days(scope, diary_id).await?;
-            let unknown = |day: &DiaryDayImport| {
-                existing_by_day
-                    .get(&day.date.to_string())
-                    .is_some_and(|entry| !known.contains(entry))
-            };
-            if days.iter().any(unknown) {
+            let entry_of = |day: &DiaryDayImport| existing_by_day.get(&day.date.to_string());
+            let unknown = |entry: &String| !known.contains(entry);
+            if days.iter().filter_map(entry_of).any(unknown) {
                 return Ok(DiaryImport::Changed(days));
             }
             loose_objects::stage_written_files(scope, files, "imported").await?;
@@ -378,6 +375,7 @@ async fn write_appended_board_blocks(
             user_id,
             (NewBodyFiles::Recorded, telling),
             Posting::Each,
+            blocks::BlockCreators::Caller,
         )
         .await?;
     }

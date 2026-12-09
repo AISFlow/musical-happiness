@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::{BoardDraft, DraftCard, DraftComment, PrimaryView, TaskPriority};
 use crate::app::import::staged::{StagedArchive, StagedContainer};
+use crate::app::import::staged_authors::StagedAuthors;
 use crate::app::import::summary::{ImportSummary, ImportWarningCode};
 use crate::error::AppError;
 
@@ -98,6 +99,7 @@ pub(super) fn draft_to_staged_archive(mut draft: BoardDraft) -> Result<StagedArc
             files: Vec::new(),
         }],
         summary: draft.summary,
+        authors: StagedAuthors::default(),
     })
 }
 

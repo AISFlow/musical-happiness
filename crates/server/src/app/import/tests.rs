@@ -457,6 +457,7 @@ async fn pass15_rechecks_attachment_field_expansion_before_staging() {
         workspace_id: fvoci_model::new_id(),
         modified_by: fvoci_model::new_id(),
         page_limits: fvoci_model::PageLimits::default(),
+        ..ImportOptions::default()
     };
     let scanned = super::native_stream::scan_native_board(&zip, 1, "b1".to_owned(), &import_opts)
         .await

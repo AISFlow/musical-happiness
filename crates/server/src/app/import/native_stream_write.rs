@@ -82,6 +82,7 @@ pub(super) struct ArchiveStreamShared {
     pub(super) file_map: Arc<HashMap<String, HashMap<String, String>>>,
     pub(super) all_copies: Arc<HashMap<String, String>>,
     pub(super) modified_by: String,
+    pub(super) author_map: Arc<HashMap<String, String>>,
     pub(super) collect_ids: BlockIdCollection,
 }
 
@@ -327,6 +328,11 @@ impl<'a> BoardStreamer<'a> {
         };
         let new_cid = &self.plan.container_new_ids[cidx];
         let mut block = decode_archive_block(raw_data, line_number)?;
+        if let Some(mapped) = self.shared.author_map.get(&block.created_by) {
+            mapped.clone_into(&mut block.created_by);
+        } else {
+            self.shared.modified_by.clone_into(&mut block.created_by);
+        }
         self.shared.modified_by.clone_into(&mut block.modified_by);
         block.updated_at = self.now;
         block.deleted_at = None;
