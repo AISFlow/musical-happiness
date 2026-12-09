@@ -12,7 +12,7 @@ use std::io::{Cursor, Read as _, Write as _};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -49,11 +49,15 @@ struct PluginManifest {
     author: String,
     homepage_url: String,
     applications: PluginApplications,
+    #[serde(flatten)]
+    other: OtherKeys,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PluginApplications {
     zotero: PluginZoteroApp,
+    #[serde(flatten)]
+    other: OtherKeys,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,7 +67,16 @@ struct PluginZoteroApp {
     update_url: Option<String>,
     strict_min_version: String,
     strict_max_version: String,
+    #[serde(flatten)]
+    other: OtherKeys,
 }
+
+/// The keys of a part of `manifest.json` the server does not read, written back as they
+/// were: the manifest served over HTTPS, rewritten, says all the committed one says, as
+/// the one served over HTTP, the committed bytes, does.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+struct OtherKeys(serde_json::Map<String, serde_json::Value>);
 
 /// Deterministic served `.xpi` bytes paired with their parsed manifest metadata and SHA-256.
 #[derive(Debug)]
@@ -72,7 +85,7 @@ struct ServedBundle {
     version: String,
     strict_min_version: String,
     strict_max_version: String,
-    xpi_bytes: Vec<u8>,
+    xpi_bytes: Bytes,
     sha256_hex: String,
     etag: String,
 }
@@ -135,9 +148,9 @@ fn build_served_bundle(server_url: &str) -> ServedBundle {
     entries.sort_by(|a, b| a.0.cmp(&b.0));
 
     let xpi_bytes = if manifest_changed {
-        repack_deterministic_xpi(&entries)
+        Bytes::from(repack_deterministic_xpi(&entries))
     } else {
-        XPI_BYTES.to_vec()
+        Bytes::from_static(XPI_BYTES)
     };
     let digest_bytes: [u8; 32] = Sha256::digest(&xpi_bytes).into();
     let sha256_hex = Sha256Digest::from(digest_bytes).to_hex();
@@ -406,6 +419,33 @@ mod tests {
             entry.updates[0].update_link,
             "https://lab.example.edu/fvoci/downloads/zotero/fvoci.xpi"
         );
+    }
+
+    #[test]
+    fn https_rewrite_keeps_every_manifest_key_the_server_does_not_read() {
+        let committed = serde_json::json!({
+            "manifest_version": 2,
+            "name": "fvoci",
+            "version": "1.0.0",
+            "description": "d",
+            "author": "a",
+            "homepage_url": "https://fvoci.dev",
+            "icons": {"48": "icon.svg"},
+            "applications": {
+                "zotero": {
+                    "id": "fvoci@fvoci.dev",
+                    "strict_min_version": "10.0",
+                    "strict_max_version": "10.0.*",
+                    "update_url": "https://old.example/updates.json",
+                    "later_key": true
+                },
+                "gecko": {"id": "fvoci@fvoci.dev"}
+            }
+        });
+        let parsed: PluginManifest =
+            serde_json::from_value(committed.clone()).expect("a manifest with more keys");
+        let written = serde_json::to_value(&parsed).expect("written back");
+        assert_eq!(written, committed, "no key is dropped on the way through");
     }
 
     #[test]
