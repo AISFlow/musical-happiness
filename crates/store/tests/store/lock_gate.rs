@@ -99,6 +99,7 @@ impl Gate {
         tokio::time::timeout(PATIENCE, async {
             loop {
                 assert!(!task.is_finished(), "the transaction ended before the gate");
+                look_afresh(conn).await;
                 let waiting: Option<i32> = sqlx::query_scalar(
                     "SELECT pid FROM pg_stat_activity \
                      WHERE $1 = ANY(pg_blocking_pids(pid)) LIMIT 1",
@@ -155,6 +156,7 @@ impl Gate {
                     !task.is_finished(),
                     "the second transaction ended without waiting for the first"
                 );
+                look_afresh(conn).await;
                 let waits: bool = sqlx::query_scalar(
                     "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
                      WHERE application_name = $2 AND $1 = ANY(pg_blocking_pids(pid)))",
@@ -215,10 +217,51 @@ impl Gate {
     }
 }
 
+/// Has the gate's next look at `pg_stat_activity` list the sessions there are then. A
+/// gate of rows looks from inside its own transaction, and PostgreSQL shows a
+/// transaction the sessions of its first look until it ends: a session that connected
+/// after that look, as a pool connects one when none of its own is idle, would never be
+/// seen stopped at the gate.
+async fn look_afresh(conn: &mut PgConnection) {
+    sqlx::query("SELECT pg_stat_clear_snapshot()")
+        .execute(conn)
+        .await
+        .expect("the gate forgets the sessions it saw");
+}
+
 /// What a task the test started came to, which it waits for no longer than a test may.
 pub(crate) async fn ended<T>(task: JoinHandle<T>) -> T {
     tokio::time::timeout(PATIENCE, task)
         .await
         .expect("the transaction ends")
         .expect("the task does not panic")
+}
+
+/// A gate of rows finds the transaction stopped at it in a session that connected after
+/// the gate first looked, as a pool connects one when none of its own is idle.
+#[tokio::test]
+async fn a_gate_of_rows_finds_a_session_that_connected_after_it_first_looked() {
+    let test = common::setup().await;
+    let row = format!(
+        "SELECT id FROM organizations WHERE id = '{}' FOR UPDATE",
+        test.org_id
+    );
+    let mut gate = Gate::holding(&test, &row).await;
+    sqlx::query("SELECT count(*) FROM pg_stat_activity")
+        .execute(&mut gate.conn)
+        .await
+        .expect("the gate looks before the session connects");
+    let database_connection = test.database_connection();
+    let waiting = tokio::spawn(async move {
+        let mut conn = common::connect_past_the_store(&database_connection).await;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(row))
+            .execute(&mut conn)
+            .await
+    });
+    gate.stopped(&waiting).await;
+    gate.open().await;
+    ended(waiting)
+        .await
+        .expect("the row is had once the gate opens");
+    test.teardown().await;
 }
