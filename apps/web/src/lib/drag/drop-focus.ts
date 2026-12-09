@@ -12,8 +12,15 @@
  */
 import { tick } from 'svelte';
 
-import { DRAG_SETTINGS } from './settings.ts';
 import { CARRIED, ITEM, type SortableDom } from './sortable-dom.ts';
+
+/**
+ * For how many frames after the drop the item gets the focus back when it
+ * has fallen to the page: about a sixth of a second at 60 frames a second.
+ * Not a setting of how dragging feels (`DRAG_SETTINGS`), only how long the
+ * page may take to draw what a drop changed.
+ */
+const FRAMES = 10;
 
 export class DropFocus {
   readonly #page: SortableDom;
@@ -42,7 +49,7 @@ export class DropFocus {
     const look = (): void => {
       this.#frame = undefined;
       if (wait !== this.#wait || !this.#focus(itemId, part, preventScroll)) return;
-      if (frames === DRAG_SETTINGS.dropFocusFrames) return;
+      if (frames === FRAMES) return;
       frames += 1;
       this.#frame = requestAnimationFrame(look);
     };

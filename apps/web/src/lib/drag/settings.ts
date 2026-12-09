@@ -35,10 +35,4 @@ export const DRAG_SETTINGS = {
    * turned, a window put next to another).
    */
   resizeTolerance: 120,
-  /**
-   * For how many frames after a drop the item gets the focus back when the
-   * focus has fallen to the page: the list may draw the item, or draw it
-   * anew, a little after the drop.
-   */
-  dropFocusFrames: 10,
 } as const;
