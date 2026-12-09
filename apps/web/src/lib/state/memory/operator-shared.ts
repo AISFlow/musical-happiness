@@ -1,14 +1,18 @@
 /**
  * What the in-memory operator endpoints share: the checks of their text fields, the
- * digests that stand for people and addresses, and the paging of their registers.
+ * digests that stand for people and addresses, the paging of their registers, and the
+ * overview's counts.
  */
+import { isGone } from '../../logic/users.ts';
 import {
   BackendError,
   refusedMember,
   type OperatorAuditEntry,
+  type OperatorOverview,
   type OperatorRegisterQuery,
 } from '../backend.ts';
 
+import { sharedOrgsOf } from './privacy.ts';
 import { copy } from './shapes.ts';
 import type { World } from './world.ts';
 
@@ -262,4 +266,39 @@ export function recordMemoryAudit(
   };
   world.operatorAuditLog.push(entry);
   return entry;
+}
+
+/** The counts of the operator's overview: accounts, organizations, audit and sign-ups. */
+export function overviewOf(world: World): OperatorOverview {
+  const liveUsers = [...world.users.values()].filter((user) => !isGone(user));
+  const activeUserCount = liveUsers.filter((user) => user.deletedAt === undefined).length;
+  const suspendedUserCount = liveUsers.filter(
+    (user) => user.deletedAt === undefined && user.processingSuspendedAt !== undefined,
+  ).length;
+  const pendingDeletionUserCount = liveUsers.filter((user) => user.deletedAt !== undefined).length;
+  const sharedOrgIds = new Set<string>();
+  for (const user of liveUsers) {
+    for (const org of sharedOrgsOf(world, user.id)) sharedOrgIds.add(org.id);
+  }
+  const uninspectedAuditCount = world.operatorAuditLog.filter(
+    (entry) => entry.inspectedAt === null || entry.inspectedAt === undefined,
+  ).length;
+  const inspectedTimes = world.operatorAuditLog
+    .map((entry) => entry.inspectedAt)
+    .filter((t): t is number => typeof t === 'number');
+  const lastAuditInspectedAt = inspectedTimes.length > 0 ? Math.max(...inspectedTimes) : null;
+  const { termsVersion, privacyVersion, policyUpdatedAt = null } = world.policies;
+  return {
+    activeUserCount,
+    suspendedUserCount,
+    pendingDeletionUserCount,
+    sharedOrganizationCount: sharedOrgIds.size,
+    uninspectedAuditCount,
+    lastAuditInspectedAt,
+    termsVersion,
+    privacyVersion,
+    policyUpdatedAt,
+    signupValve: world.signupValve.valve,
+    waitlistCount: world.signupWaitlist.length,
+  };
 }
