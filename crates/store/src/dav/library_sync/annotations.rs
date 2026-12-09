@@ -1,7 +1,7 @@
 //! Storage operations for owner-private PDF annotations (`library_annotations`),
 //! inheriting visibility strictly from their parent `library_items` row.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use fvoci_model::dav::library_item::{ZoteroItemKey, ZoteroLibraryId};
 use fvoci_model::dav::library_sync::{
@@ -245,67 +245,6 @@ impl Store {
                 ));
             let _ = scope.fetch_all(lock_sql).await?;
             upsert_sorted_annotations_in_tx(scope, owner_id, &lib_str, &sorted, now).await
-        })
-        .await
-    }
-
-    /// Deletes annotations owned by `owner_id` in `library_id` by their Zotero keys in
-    /// deterministic sorted order.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`].
-    pub async fn delete_library_annotations(
-        &self,
-        owner_id: &str,
-        library_id: ZoteroLibraryId,
-        keys: &[ZoteroItemKey],
-    ) -> Result<usize, StoreError> {
-        if keys.is_empty() {
-            return Ok(0);
-        }
-        let sorted: Vec<&str> = keys
-            .iter()
-            .map(ZoteroItemKey::as_str)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let lib_str = library_id.to_string();
-        self.transaction(async |scope| {
-            let mut lock_sql =
-                scope.sql("SELECT annotation_key FROM library_annotations WHERE owner_id = ");
-            lock_sql
-                .bind(Id(owner_id))
-                .push_bind(" AND library_id = ", lib_str.as_str())
-                .push(" AND annotation_key IN (");
-            for (idx, key) in sorted.iter().enumerate() {
-                if idx > 0 {
-                    lock_sql.push(", ");
-                }
-                lock_sql.bind(*key);
-            }
-            lock_sql
-                .push(") ORDER BY annotation_key")
-                .push_lock(scope.rows_lock(
-                    LockRank::LibraryAnnotation,
-                    sorted.iter().copied(),
-                    RowLock::Update,
-                ));
-            let _ = scope.fetch_all(lock_sql).await?;
-
-            let mut del_sql = scope.sql("DELETE FROM library_annotations WHERE owner_id = ");
-            del_sql
-                .bind(Id(owner_id))
-                .push_bind(" AND library_id = ", lib_str.as_str())
-                .push(" AND annotation_key IN (");
-            for (idx, key) in sorted.iter().enumerate() {
-                if idx > 0 {
-                    del_sql.push(", ");
-                }
-                del_sql.bind(*key);
-            }
-            del_sql.push(")");
-            Ok(usize::try_from(scope.execute(del_sql).await?).unwrap_or(0))
         })
         .await
     }

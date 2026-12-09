@@ -122,6 +122,13 @@ async fn upsert_one_item_in_tx(
     Err(StoreError::NoRows)
 }
 
+/// Inserts the item as its owner's unless it is there already.
+///
+/// The batch writes `library_items` itself rather than through `Store::upsert_library_item`:
+/// it holds the rows of a whole batch in one lock order, a new item has no workspace to
+/// check, `LibrarySyncBatch::check_bounds` holds the lengths, and the trigger
+/// `library_items_check_dav_node` holds that a linked file is a live resource of the
+/// item's space.
 async fn try_insert_new_item_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,

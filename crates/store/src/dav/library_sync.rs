@@ -5,8 +5,6 @@
 mod annotations;
 mod batch;
 
-use std::collections::BTreeSet;
-
 use fvoci_model::WorkspaceRole;
 use fvoci_model::dav::library_item::{LibraryAuthor, ZoteroItemKey, ZoteroLibraryId};
 use fvoci_model::dav::library_sync::{
@@ -15,7 +13,7 @@ use fvoci_model::dav::library_sync::{
 };
 
 use crate::Store;
-use crate::db::{FromRow, Id, LockRank, Param, Row, RowLock, Time};
+use crate::db::{FromRow, Id, Param, Row, Time};
 use crate::error::StoreError;
 
 /// Inputs to upsert companion Zotero sync state in `library_item_sync`.
@@ -245,66 +243,6 @@ impl Store {
                 .await
                 .map_err(|e| e.missing_reference("library_item"))?;
             Ok(())
-        })
-        .await
-    }
-
-    /// Deletes trashed Zotero items owned by `owner_id` in `library_id` in deterministic
-    /// sorted order (cascading to `library_item_sync` and `library_annotations`).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`].
-    pub async fn delete_library_items(
-        &self,
-        owner_id: &str,
-        library_id: ZoteroLibraryId,
-        item_keys: &[ZoteroItemKey],
-    ) -> Result<usize, StoreError> {
-        if item_keys.is_empty() {
-            return Ok(0);
-        }
-        let sorted: Vec<&str> = item_keys
-            .iter()
-            .map(ZoteroItemKey::as_str)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let lib_str = library_id.to_string();
-        self.transaction(async |scope| {
-            let mut lock_sql = scope.sql("SELECT item_key FROM library_items WHERE owner_id = ");
-            lock_sql
-                .bind(Id(owner_id))
-                .push_bind(" AND library_id = ", lib_str.as_str())
-                .push(" AND item_key IN (");
-            for (idx, key) in sorted.iter().enumerate() {
-                if idx > 0 {
-                    lock_sql.push(", ");
-                }
-                lock_sql.bind(*key);
-            }
-            lock_sql
-                .push(") ORDER BY item_key")
-                .push_lock(scope.rows_lock(
-                    LockRank::LibraryItem,
-                    sorted.iter().copied(),
-                    RowLock::Update,
-                ));
-            let _ = scope.fetch_all(lock_sql).await?;
-
-            let mut del_sql = scope.sql("DELETE FROM library_items WHERE owner_id = ");
-            del_sql
-                .bind(Id(owner_id))
-                .push_bind(" AND library_id = ", lib_str.as_str())
-                .push(" AND item_key IN (");
-            for (idx, key) in sorted.iter().enumerate() {
-                if idx > 0 {
-                    del_sql.push(", ");
-                }
-                del_sql.bind(*key);
-            }
-            del_sql.push(")");
-            Ok(usize::try_from(scope.execute(del_sql).await?).unwrap_or(0))
         })
         .await
     }
