@@ -9,6 +9,7 @@
   import FolderUpIcon from '@lucide/svelte/icons/folder-up';
   import UploadIcon from '@lucide/svelte/icons/upload';
 
+  import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Room } from '$lib/layout/room.svelte.ts';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
@@ -22,8 +23,6 @@
   } from '$lib/state/migration-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
-
-  import { shownSpaceName } from '../shell/space-names.ts';
 
   import { bridgeGuideOf, pillForBridgeKey } from './concept-bridge.ts';
   import MigrationPreviewStep from './MigrationPreviewStep.svelte';
@@ -68,7 +67,7 @@
 
   const step = $derived<1 | 2 | 3>(committed ? 3 : prepared ? 2 : 1);
   const ownSpace = $derived(isOwnSpace(workspace.info));
-  const workspaceName = $derived(shownSpaceName(workspace, m.shell_workspace_unnamed));
+  const workspaceName = $derived(nameOfWorkspace(workspace.info, m.shell_workspace_unnamed));
   const members = $derived<readonly MigrationWorkspaceMember[]>(
     prepared?.inspection.availableMembers ?? [],
   );
