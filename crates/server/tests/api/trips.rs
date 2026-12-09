@@ -1,19 +1,20 @@
 //! Integration tests for `ContainerKind::Trip`:
-//! - 4-tab CRUD, derived daily rollups, transit conflicts, opening-hours/reservation warnings,
-//!   prior-day fuel hint (`>= 400 km`), TZ-shift badge, atomic ripple day shift (success & rollback)
-//! - Plan B wishlist promote/demote
-//! - Multi-currency settlement with dynamic headcount (`4 -> 3 -> 2`) and zero rounding drift
-//! - Duplicate & Trash delete/restore round-trip
-//! - Today (`D-7`..`endDate` + 3-day `freeCancelUntil`), Workspace Search (`Cmd+K`),
-//!   WebSocket `tripChanged` broadcast (`OrgKind::Shared` only, silent in `OrgKind::Personal`)
-//! - Public link (`/api/v1/shared/{id}/trip`) isolation, redaction toggles, zero external calls
+//! - the starter notes of a trip with dates, in the creator's language; notes added,
+//!   moved, written, commented on and deleted; the places their lines name
+//! - multi-currency settlement with dynamic headcount (`4 -> 3 -> 2`), zero rounding
+//!   drift and the budget left
+//! - duplicate and trash delete/restore round-trip
+//! - Today (the day's note and the checklists), workspace search over notes and
+//!   expenses, the WebSocket `tripChanged` broadcast (`OrgKind::Shared` only)
+//! - the public link (`/api/v1/shared/{id}/trip`): isolation, redaction toggles and
+//!   zero external calls
 
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use fvoci_model::{
-    AccountToday, Container, OrgKind, SearchHit, SharedTripSnapshot, TripBooking,
-    TripSettlementSummary, TripSnapshot, TripStop, TripWishlistItem, UserWorkspace, WorkspaceToday,
+    AccountToday, Body, Container, OrgKind, SearchHit, SharedTripSnapshot, TripNote,
+    TripSectionKind, TripSettlementSummary, TripSnapshot, UserWorkspace, WorkspaceToday,
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -24,7 +25,12 @@ use crate::common::{
 };
 use crate::fake_geo::FakeGeo;
 
-async fn create_trip(client: &Client, ws: &str, title: &str, visibility: &str) -> Container {
+pub(crate) async fn create_trip(
+    client: &Client,
+    ws: &str,
+    title: &str,
+    visibility: &str,
+) -> Container {
     client
         .post(
             &format!("{ws}/trips"),
@@ -43,182 +49,31 @@ async fn personal_ws_path(client: &Client) -> String {
     format!("/w/{}", own.id)
 }
 
-async fn seed_travelers_4_to_2(client: &Client, base: &str) -> Vec<String> {
-    let specs: [(&str, &str, Option<&str>, Option<&str>); 4] = [
-        ("Alice", "driver", None, None),
-        ("Bob", "navigator", None, None),
-        ("Cara", "companion", None, Some("2026-07-11")),
-        ("Dan", "companion", None, Some("2026-07-10")),
-    ];
-    let mut ids = Vec::new();
-    for (idx, (name, role, from, until)) in specs.into_iter().enumerate() {
-        let row: Value = client
-            .post(
-                &format!("{base}/travelers"),
-                &json!({
-                    "name": name,
-                    "role": role,
-                    "sortOrder": idx + 1,
-                    "activeFrom": from,
-                    "activeUntil": until,
-                }),
-            )
-            .await
-            .created_json();
-        ids.push(row["id"].as_str().expect("traveler id").to_owned());
-    }
-    ids
+/// A body of one paragraph a line.
+pub(crate) fn lines_body(lines: &[&str]) -> Value {
+    let content: Vec<Value> = lines
+        .iter()
+        .map(|line| json!({ "type": "paragraph", "content": [{ "type": "text", "text": line }] }))
+        .collect();
+    json!({ "type": "doc", "content": content })
 }
 
-async fn seed_itinerary_and_check_rollups(client: &Client, base: &str) -> (String, String) {
-    // Day 1: 2 stops with transit conflict, reservation warning, TZ shift, auto-parsed Google URL
-    let s1: TripStop = client
-        .post(
-            &format!("{base}/stops"),
-            &json!({
-                "dayDate": "2026-07-10",
-                "title": "Las Vegas Departure",
-                "mapsUrl": "https://www.google.com/maps/@36.1147,-115.1728,14z",
-                "arriveTime": "08:00",
-                "departTime": "09:00",
-                "ianaTz": "America/Los_Angeles",
-            }),
+/// Writes `lines` as the whole body of `note`.
+pub(crate) async fn write_lines(
+    client: &Client,
+    base: &str,
+    note: &TripNote,
+    lines: &[&str],
+) -> TripNote {
+    client
+        .patch(
+            &format!("{base}/notes/{}", note.id),
+            &json!({ "body": lines_body(lines), "readAt": note.updated_at }),
         )
         .await
-        .created_json();
-    assert!(
-        (s1.lat.expect("auto-parsed lat") - 36.1147).abs() < 1e-4,
-        "offline auto-enrichment extracts lat from Google Maps URL"
-    );
-    let s2: TripStop = client
-        .post(
-            &format!("{base}/stops"),
-            &json!({
-                "dayDate": "2026-07-10",
-                "title": "Zion Canyon Overlook",
-                "placeName": "Zion National Park",
-                "arriveTime": "10:00",
-                "departTime": "12:30",
-                "openHours": "11:00-17:00",
-                "reservationTime": "09:45",
-                "transitMode": "drive",
-                "transitMinutes": 90,
-                "distanceKm": 260.0,
-                "lat": 37.2134,
-                "lng": -112.9416,
-                "ianaTz": "America/Denver",
-            }),
-        )
-        .await
-        .created_json();
-    // Day 2: >= 400 km long drive triggers longDriveDay on Day 2 and fuelRecommended on Day 1
-    let _s3: TripStop = client
-        .post(
-            &format!("{base}/stops"),
-            &json!({
-                "dayDate": "2026-07-11",
-                "title": "Monument Valley Drive",
-                "arriveTime": "15:00",
-                "departTime": "18:00",
-                "transitMode": "drive",
-                "transitMinutes": 270,
-                "distanceKm": 420.0,
-                "lat": 36.9980,
-                "lng": -110.0985,
-                "ianaTz": "America/Denver",
-            }),
-        )
-        .await
-        .created_json();
-
-    let snap: TripSnapshot = client.get(base).await.ok_json();
-    assert_eq!(snap.days.len(), 2, "2 itinerary days");
-    assert!(
-        snap.days[0].fuel_recommended,
-        "prior-day fuel hint before >=400km day"
-    );
-    assert!(snap.days[1].long_drive_day, "day 2 flagged long_drive_day");
-    assert_eq!(
-        snap.days[0].timezone_shift_label.as_deref(),
-        Some("+1h"),
-        "LA -> Denver TZ shift badge"
-    );
-    assert!(
-        snap.days[0].multi_stop_maps_url.is_some(),
-        "multi-stop Google Maps URL generated"
-    );
-    let enriched_s2 = snap.stops.iter().find(|s| s.id == s2.id).expect("s2");
-    assert_eq!(enriched_s2.stay_minutes, Some(150), "stay duration 2h30m");
-    assert_eq!(
-        enriched_s2.transit_conflict_minutes,
-        Some(30),
-        "09:00 + 90m = 10:30 > 10:00 => 30m conflict"
-    );
-    assert!(
-        enriched_s2.hours_or_reservation_warning.is_some(),
-        "missed reservation / open hours warning set"
-    );
-    (s1.id, s2.id)
+        .ok_json()
 }
 
-async fn verify_shift_and_wishlist(client: &Client, base: &str, s2_id: &str) {
-    // Valid +30m shift updates s2 atomically
-    let shifted: Value = client
-        .post(
-            &format!("{base}/days/2026-07-10/shift"),
-            &json!({ "fromStopId": s2_id, "deltaMinutes": 30 }),
-        )
-        .await
-        .ok_json();
-    assert_eq!(shifted["shiftedCount"], 1, "shifted s2");
-    assert_eq!(shifted["stops"][0]["arriveTime"], "08:00", "s1 unchanged");
-    assert_eq!(shifted["stops"][1]["arriveTime"], "10:30", "10:00 -> 10:30");
-
-    // Midnight-crossing shift fails 400 and rolls back untouched
-    let bad = client
-        .post(
-            &format!("{base}/days/2026-07-10/shift"),
-            &json!({ "fromStopId": s2_id, "deltaMinutes": 1000 }),
-        )
-        .await;
-    bad.check_status(StatusCode::BAD_REQUEST);
-    let stops: Vec<TripStop> = client.get(&format!("{base}/stops")).await.ok_json();
-    let s2 = stops.iter().find(|s| s.id == s2_id).expect("s2 intact");
-    assert_eq!(s2.arrive_time.as_deref(), Some("10:30"), "rolled back");
-
-    // Wishlist create -> promote -> demote round-trip
-    let wish: TripWishlistItem = client
-        .post(
-            &format!("{base}/wishlist"),
-            &json!({
-                "title": "Antelope Canyon Backup",
-                "category": "attraction",
-                "region": "Page",
-                "lat": 36.8619,
-                "lng": -111.3743,
-            }),
-        )
-        .await
-        .created_json();
-    let promoted: TripStop = client
-        .post(
-            &format!("{base}/wishlist/{}/promote", wish.id),
-            &json!({ "dayDate": "2026-07-11", "arriveTime": "09:00", "departTime": "11:00" }),
-        )
-        .await
-        .created_json();
-    assert_eq!(promoted.title, "Antelope Canyon Backup", "promoted title");
-    let demoted: TripWishlistItem = client
-        .post(
-            &format!("{base}/stops/{}/demote", promoted.id),
-            &json!({ "category": "indoor_backup", "region": "Page" }),
-        )
-        .await
-        .created_json();
-    assert_eq!(demoted.title, "Antelope Canyon Backup", "demoted back");
-}
-
-/// The identifiers of `trips`, sorted: two trips made in one millisecond list in either order.
 fn sorted_ids(trips: &[Container]) -> Vec<&str> {
     let mut ids: Vec<&str> = trips.iter().map(|trip| trip.id.as_str()).collect();
     ids.sort_unstable();
@@ -236,7 +91,6 @@ async fn a_guest_lists_only_the_trips_it_was_added_to() {
     let open = create_trip(&th.client, TEST_WS, "Invited Harbor", "open").await;
     let private = create_trip(&th.client, TEST_WS, "Invited Inland", "private").await;
 
-    // A member of the workspace on none of them: the open ones, and no private one of another.
     let as_member: Vec<Container> = th.client2.get(&list).await.ok_json();
     let mut want = vec![unjoined.id.as_str(), open.id.as_str()];
     want.sort_unstable();
@@ -266,60 +120,202 @@ async fn a_guest_lists_only_the_trips_it_was_added_to() {
     );
 }
 
+/// A trip with dates starts with the overview's checklist, a note a day and the Plan B,
+/// in the creator's language; notes are added in their place, moved, written and
+/// deleted, and the places their lines name make each day's route.
 #[tokio::test]
-async fn trip_four_tab_crud_trash_restore_and_duplicate() {
+#[expect(
+    clippy::too_many_lines,
+    reason = "the life of a trip's notes as one story: seeded, written, moved, refused, deleted"
+)]
+async fn trip_notes_start_seeded_and_are_written_moved_and_deleted() {
     let ts = Setup::local_mode().start().await.init_basic().await;
-    let trip = create_trip(&ts.client, ROOT_WS, "Southwest Loop", "private").await;
-    let base = format!("{ROOT_WS}/trips/{}", trip.id);
-
-    // Update settings with multi-currency rates
-    let settings: Value = ts
+    let request = ts
         .client
-        .put(
-            &format!("{base}/settings"),
-            &json!({
-                "startDate": "2026-07-10",
-                "endDate": "2026-07-12",
-                "homeCurrency": "KRW",
-                "defaultTripCurrency": "USD",
-                "exchangeRates": { "USD": 1400.0, "EUR": 1500.0 },
-                "principles": ["No night driving"],
-                "allowExternalGeo": true,
-            }),
+        .request(reqwest::Method::POST, &format!("{ROOT_WS}/trips"))
+        .header(reqwest::header::ACCEPT_LANGUAGE, "en")
+        .json(&json!({ "title": "Southwest", "visibility": "private", "startDate": "2026-07-10", "endDate": "2026-07-12" }));
+    let trip: Container = Client::send(request).await.created_json();
+    let base = format!("{ROOT_WS}/trips/{}", trip.id);
+    let snap: TripSnapshot = ts.client.get(&base).await.ok_json();
+    let kinds: Vec<_> = snap
+        .notes
+        .iter()
+        .map(|n| (n.section_kind, n.day_date.as_deref()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (TripSectionKind::Overview, None),
+            (TripSectionKind::Day, Some("2026-07-10")),
+            (TripSectionKind::Day, Some("2026-07-11")),
+            (TripSectionKind::Day, Some("2026-07-12")),
+            (TripSectionKind::PlanB, None),
+        ]
+    );
+    assert_eq!(
+        snap.notes[0].title, "Overview · bookings · prep",
+        "in English"
+    );
+    assert_eq!(
+        (snap.notes[0].tasks_total, snap.notes[0].tasks_done),
+        (4, 0)
+    );
+    assert_eq!(snap.settings.start_date.as_deref(), Some("2026-07-10"));
+
+    let day1 = write_lines(
+        &ts.client,
+        &base,
+        &snap.notes[1],
+        &[
+            "09:00 Las Vegas 36.1147, -115.1728",
+            "13:00 Zion https://www.google.com/maps/@37.2134,-112.9416,14z",
+        ],
+    )
+    .await;
+    assert_eq!(
+        day1.body
+            .as_ref()
+            .map_or_default(Body::text)
+            .lines()
+            .count(),
+        2
+    );
+    let snap: TripSnapshot = ts.client.get(&base).await.ok_json();
+    assert_eq!(
+        snap.extracted_places.len(),
+        2,
+        "{:?}",
+        snap.extracted_places
+    );
+    assert_eq!(
+        snap.extracted_places[0].place.time.as_deref(),
+        Some("09:00")
+    );
+    let route = &snap.day_summaries[0];
+    assert_eq!((route.place_count, route.legs.len()), (2, 1), "one leg");
+    assert!(route.distance_km > 100.0, "{route:?}");
+
+    // A stale body is refused; a note is added first and moved last.
+    ts.client
+        .patch(
+            &format!("{base}/notes/{}", day1.id),
+            &json!({ "body": lines_body(&["x"]), "readAt": 1 }),
+        )
+        .await
+        .check_status(StatusCode::CONFLICT);
+    let added: TripNote = ts
+        .client
+        .post(&format!("{base}/notes"), &json!({ "title": "Arrival", "sectionKind": "day", "dayDate": "2026-07-09", "after": "" }))
+        .await
+        .created_json();
+    let snap: TripSnapshot = ts.client.get(&base).await.ok_json();
+    assert_eq!(snap.notes[0].id, added.id, "first");
+    let last = snap.notes.last().map(|n| n.id.clone()).expect("a note");
+    let moved: TripNote = ts
+        .client
+        .patch(
+            &format!("{base}/notes/{}", added.id),
+            &json!({ "title": "Late arrival", "after": last }),
         )
         .await
         .ok_json();
-    assert_eq!(settings["allowExternalGeo"], true, "shared org geo allowed");
+    assert_eq!(moved.title, "Late arrival");
+    let snap: TripSnapshot = ts.client.get(&base).await.ok_json();
+    assert_eq!(
+        snap.notes.last().map(|n| n.id.as_str()),
+        Some(added.id.as_str()),
+        "last"
+    );
 
-    let travelers = seed_travelers_4_to_2(&ts.client, &base).await;
-    let (_s1_id, s2_id) = seed_itinerary_and_check_rollups(&ts.client, &base).await;
-    verify_shift_and_wishlist(&ts.client, &base, &s2_id).await;
+    for (body, case) in [
+        (
+            json!({ "sectionKind": "overview", "dayDate": "2026-07-10" }),
+            "a day on the overview",
+        ),
+        (json!({ "dayDate": "2026-02-30" }), "no date"),
+        (json!({ "after": UNKNOWN_ID }), "after no note"),
+    ] {
+        let answer = ts.client.post(&format!("{base}/notes"), &body).await;
+        assert!(answer.status.is_client_error(), "{case}: {}", answer.status);
+    }
+    ts.client2
+        .post(&format!("{base}/notes"), &json!({}))
+        .await
+        .check_status(StatusCode::NOT_FOUND);
 
-    // Tab 2 booking
-    let _booking: TripBooking = ts
-        .client
+    // Comments on a note, then the note to the trash with them.
+    ts.client
         .post(
-            &format!("{base}/bookings"),
-            &json!({
-                "bookingKind": "lodging",
-                "provider": "Zion Lodge",
-                "confirmationNo": "ZL-9988",
-                "startAt": "2026-07-10",
-                "endAt": "2026-07-11",
-                "freeCancelUntil": "2026-07-08",
-                "lat": 37.2506,
-                "lng": -112.9562,
-            }),
+            &format!("{base}/notes/{}/comments", day1.id),
+            &json!({ "body": lines_body(&["Book the shuttle"]) }),
         )
         .await
-        .created_json();
-    seed_expenses_and_verify_settlement(&ts.client, &base, &travelers).await;
-    seed_tab4_prep(&ts.client, &base).await;
-    verify_duplicate_and_trash_restore(&ts.client, &trip.id, &base).await;
+        .check_created();
+    let comments: Vec<Value> = ts
+        .client
+        .get(&format!("{base}/notes/{}/comments", day1.id))
+        .await
+        .ok_json();
+    assert_eq!(comments.len(), 1);
+    ts.client
+        .delete(&format!("{base}/notes/{}", day1.id))
+        .await
+        .check_no_content();
+    ts.client
+        .get(&format!("{base}/notes/{}/comments", day1.id))
+        .await
+        .check_not_found();
+    let snap: TripSnapshot = ts.client.get(&base).await.ok_json();
+    assert!(snap.notes.iter().all(|n| n.id != day1.id), "gone");
+    assert!(snap.extracted_places.is_empty(), "with its places");
     ts.teardown().await;
 }
 
-async fn seed_expenses_and_verify_settlement(client: &Client, base: &str, travelers: &[String]) {
+async fn seed_travelers_4_to_2(client: &Client, base: &str) -> Vec<String> {
+    let specs: [(&str, Option<&str>); 4] = [
+        ("Alice", None),
+        ("Bob", None),
+        ("Cara", Some("2026-07-11")),
+        ("Dan", Some("2026-07-10")),
+    ];
+    let mut ids = Vec::new();
+    for (idx, (name, until)) in specs.into_iter().enumerate() {
+        let row: Value = client
+            .post(
+                &format!("{base}/travelers"),
+                &json!({ "name": name, "sortOrder": idx + 1, "activeUntil": until }),
+            )
+            .await
+            .created_json();
+        ids.push(row["id"].as_str().expect("traveler id").to_owned());
+    }
+    ids
+}
+
+/// Expenses in three currencies settle with no drift between the travelers active on
+/// each day, and what is left of the budget is the budget less the spending.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one trip's money as one story: settled, budgeted, copied, trashed and restored"
+)]
+async fn trip_settlement_budget_duplicate_and_trash_restore() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let trip = create_trip(&ts.client, ROOT_WS, "Southwest Loop", "private").await;
+    let base = format!("{ROOT_WS}/trips/{}", trip.id);
+    ts.client
+        .put(
+            &format!("{base}/settings"),
+            &json!({
+                "startDate": "2026-07-10", "endDate": "2026-07-12", "homeCurrency": "KRW",
+                "defaultTripCurrency": "USD", "exchangeRates": { "USD": 1400.0, "EUR": 1500.0 },
+                "budgetHomeMinor": 200_000,
+            }),
+        )
+        .await
+        .check_ok();
+    let travelers = seed_travelers_4_to_2(&ts.client, &base).await;
     for (date, title, payer, amt, cur) in [
         (
             "2026-07-10",
@@ -331,231 +327,177 @@ async fn seed_expenses_and_verify_settlement(client: &Client, base: &str, travel
         ("2026-07-11", "Day2 Gas", &travelers[1], 10_000_i64, "KRW"),
         ("2026-07-12", "Day3 Lunch", &travelers[0], 2_000_i64, "EUR"),
     ] {
-        client
+        ts.client
             .post(
                 &format!("{base}/expenses"),
-                &json!({
-                    "expenseDate": date,
-                    "category": "food",
-                    "title": title,
-                    "paidByTravelerId": payer,
-                    "amountMinor": amt,
-                    "currency": cur,
-                    "splitMode": "all_active_on_date",
-                }),
+                &json!({ "expenseDate": date, "category": "food", "title": title, "paidByTravelerId": payer,
+                         "amountMinor": amt, "currency": cur, "splitMode": "all_active_on_date" }),
             )
             .await
             .check_created();
     }
     let settlement: TripSettlementSummary =
-        client.get(&format!("{base}/settlement")).await.ok_json();
+        ts.client.get(&format!("{base}/settlement")).await.ok_json();
     assert_eq!(settlement.total_home_minor, 180_000, "140k + 10k + 30k");
-    let owed_sum: i64 = settlement
+    let owed: i64 = settlement
         .traveler_balances
         .iter()
         .map(|b| b.owed_home_minor)
         .sum();
-    let net_sum: i64 = settlement
+    let net: i64 = settlement
         .traveler_balances
         .iter()
         .map(|b| b.net_home_minor)
         .sum();
-    assert_eq!(owed_sum, 180_000, "zero rounding drift in splits");
-    assert_eq!(net_sum, 0, "balances sum strictly to zero");
-    assert_eq!(
-        settlement.totals_by_day[0].active_traveler_count, 4,
-        "day 1: 4"
-    );
-    assert_eq!(
-        settlement.totals_by_day[1].active_traveler_count, 3,
-        "day 2: 3"
-    );
-    assert_eq!(
-        settlement.totals_by_day[2].active_traveler_count, 2,
-        "day 3: 2"
-    );
-}
+    assert_eq!((owed, net), (180_000, 0), "zero rounding drift");
+    let heads: Vec<_> = settlement
+        .totals_by_day
+        .iter()
+        .map(|d| d.active_traveler_count)
+        .collect();
+    assert_eq!(heads, [4, 3, 2]);
+    assert_eq!(settlement.budget_home_minor, Some(200_000));
+    assert_eq!(settlement.remaining_budget_home_minor, Some(20_000));
 
-async fn seed_tab4_prep(client: &Client, base: &str) {
-    client
-        .post(
-            &format!("{base}/tasks"),
-            &json!({ "title": "Apply ESTA", "category": "docs" }),
-        )
-        .await
-        .check_created();
-    client
-        .post(
-            &format!("{base}/packing"),
-            &json!({ "title": "Car charger", "scope": "shared", "quantity": 2 }),
-        )
-        .await
-        .check_created();
-    client
-        .post(
-            &format!("{base}/contacts"),
-            &json!({ "name": "US Embassy", "roleOrLabel": "Emergency", "phone": "+1-555-0100" }),
-        )
-        .await
-        .check_created();
-}
-
-async fn verify_duplicate_and_trash_restore(client: &Client, trip_id: &str, base: &str) {
-    client
-        .post(
-            &format!("{ROOT_WS}/containers/{trip_id}/duplicate?asTemplate=true"),
-            &json!({}),
-        )
+    let snap: TripSnapshot = ts.client.get(&base).await.ok_json();
+    write_lines(
+        &ts.client,
+        &base,
+        &snap.notes[1],
+        &["Hoover Dam 36.0161, -114.7377"],
+    )
+    .await;
+    let duplicate = format!("{ROOT_WS}/containers/{}/duplicate", trip.id);
+    ts.client
+        .post(&format!("{duplicate}?asTemplate=true"), &json!({}))
         .await
         .check_status(StatusCode::BAD_REQUEST);
-    let dup: Value = client
-        .post(
-            &format!("{ROOT_WS}/containers/{trip_id}/duplicate"),
-            &json!({}),
-        )
-        .await
-        .created_json();
+    let dup: Value = ts.client.post(&duplicate, &json!({})).await.created_json();
     let copy_id = dup["containers"][0]["id"].as_str().expect("copy id");
-    let copy_snap: TripSnapshot = client
+    let copy: TripSnapshot = ts
+        .client
         .get(&format!("{ROOT_WS}/trips/{copy_id}"))
         .await
         .ok_json();
-    assert_eq!(copy_snap.travelers.len(), 4, "copied travelers");
-    assert_eq!(copy_snap.expenses.len(), 3, "copied expenses");
+    // Dates set after the trip is made add no notes: it keeps the three it began with.
+    assert_eq!(
+        (copy.travelers.len(), copy.expenses.len(), copy.notes.len()),
+        (4, 3, snap.notes.len())
+    );
+    assert_eq!(snap.notes.len(), 3);
+    assert_eq!(
+        copy.extracted_places.len(),
+        1,
+        "the notes' bodies are copied"
+    );
+    assert_eq!(copy.settlement.remaining_budget_home_minor, Some(20_000));
 
-    client
-        .delete(&format!("{ROOT_WS}/containers/{trip_id}"))
+    ts.client
+        .delete(&format!("{ROOT_WS}/containers/{}", trip.id))
         .await
         .check_no_content();
-    client.get(base).await.check_not_found();
-    client
+    ts.client.get(&base).await.check_not_found();
+    ts.client
         .post(
-            &format!("{ROOT_WS}/containers/{trip_id}/restore"),
+            &format!("{ROOT_WS}/containers/{}/restore", trip.id),
             &json!({}),
         )
         .await
         .check_ok();
-    let restored: TripSnapshot = client.get(base).await.ok_json();
-    assert_eq!(restored.travelers.len(), 4, "restored travelers");
-    assert_eq!(restored.bookings.len(), 1, "restored bookings");
-    assert_eq!(restored.expenses.len(), 3, "restored expenses");
-    assert_eq!(restored.tasks.len(), 1, "restored tasks");
-    assert_eq!(restored.packing_items.len(), 1, "restored packing");
-    assert_eq!(restored.contacts.len(), 1, "restored contacts");
+    let restored: TripSnapshot = ts.client.get(&base).await.ok_json();
+    assert_eq!(
+        (
+            restored.travelers.len(),
+            restored.expenses.len(),
+            restored.notes.len()
+        ),
+        (4, 3, 3)
+    );
+    ts.teardown().await;
+}
+
+fn today_utc() -> String {
+    jiff::tz::TimeZone::UTC
+        .to_datetime(
+            jiff::Timestamp::from_millisecond(fvoci_server::auth::now_millis()).expect("now"),
+        )
+        .date()
+        .to_string()
 }
 
 #[tokio::test]
 async fn trip_today_search_and_websocket_isolation() {
     let ts = Setup::local_mode().start().await.init_basic().await;
-    let trip = create_trip(&ts.client, ROOT_WS, "Kyoto Autumn Trip", "private").await;
-    let base = format!("{ROOT_WS}/trips/{}", trip.id);
-
-    // Compute today's UTC calendar date so the trip is active today
-    let today_str = jiff::tz::TimeZone::UTC
-        .to_datetime(
-            jiff::Timestamp::from_millisecond(fvoci_server::auth::now_millis()).expect("now ts"),
+    let today = today_utc();
+    let end = fvoci_model::add_days(&today, 5).expect("end date");
+    let trip: Container = ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/trips"),
+            &json!({ "title": "Kyoto Autumn Trip", "visibility": "private", "startDate": today, "endDate": end }),
         )
-        .date()
-        .to_string();
-    let end_date = fvoci_model::add_days(&today_str, 5).expect("end date");
-    let cancel_date = fvoci_model::add_days(&today_str, 2).expect("cancel date");
+        .await
+        .created_json();
+    let base = format!("{ROOT_WS}/trips/{}", trip.id);
+    let snap: TripSnapshot = ts.client.get(&base).await.ok_json();
+    let today_note = snap
+        .notes
+        .iter()
+        .find(|n| n.day_date.as_deref() == Some(today.as_str()))
+        .expect("today");
     ts.client
-        .put(
-            &format!("{base}/settings"),
-            &json!({ "startDate": today_str, "endDate": end_date }),
+        .patch(
+            &format!("{base}/notes/{}", today_note.id),
+            &json!({ "readAt": today_note.updated_at, "body": { "type": "doc", "content": [
+                { "type": "paragraph", "content": [{ "type": "text", "text": "09:00 Kiyomizu Higashiyama" }] },
+                { "type": "taskList", "content": [{ "type": "taskItem", "attrs": { "checked": true },
+                  "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Buy bus pass" }] }] }] },
+            ]}}),
         )
         .await
         .check_ok();
     ts.client
-        .post(
-            &format!("{base}/stops"),
-            &json!({
-                "dayDate": today_str,
-                "title": "Kiyomizu Temple Walk",
-                "placeName": "Higashiyama Ward",
-                "formattedAddress": "1-294 Kiyomizu, Kyoto",
-                "arriveTime": "09:00",
-            }),
-        )
-        .await
-        .check_created();
-    ts.client
-        .post(
-            &format!("{base}/bookings"),
-            &json!({
-                "bookingKind": "flight",
-                "provider": "Korean Air",
-                "codeOrFlightNo": "KE723",
-                "confirmationNo": "PNR-KYOTO9",
-                "startAt": today_str,
-                "freeCancelUntil": cancel_date,
-            }),
-        )
+        .post(&format!("{base}/expenses"), &json!({ "expenseDate": today, "title": "Matcha PNR-KYOTO9", "amountMinor": 900, "currency": "JPY" }))
         .await
         .check_created();
 
-    // Today hub (workspace + account) surfaces active trip and 3-day cancel warning
     let ws_today: WorkspaceToday = ts.client.get(&format!("{ROOT_WS}/today")).await.ok_json();
     assert_eq!(ws_today.trips.len(), 1, "active trip in workspace today");
-    assert_eq!(ws_today.trips[0].today_stops.len(), 1, "today's stop shown");
+    let item = &ws_today.trips[0];
+    let note = item.today_note.as_ref().expect("today's note");
     assert_eq!(
-        ws_today.trips[0].today_checkins.len(),
-        1,
-        "today's flight shown"
+        (note.note_id.as_str(), note.tasks_total, note.tasks_done),
+        (today_note.id.as_str(), 1, 1)
     );
     assert_eq!(
-        ws_today.trip_cancel_warnings.len(),
-        1,
-        "3-day cancel warning shown"
+        (item.tasks_total, item.tasks_done),
+        (5, 1),
+        "the overview's four and today's one"
     );
-    let acc_today: AccountToday = ts.client.get("/users/me/today").await.ok_json();
-    assert_eq!(acc_today.trips.len(), 1, "active trip in account today");
+    let account: AccountToday = ts.client.get("/users/me/today").await.ok_json();
+    assert_eq!(account.trips.len(), 1, "active trip in account today");
 
-    // Workspace Search matches title, stop place/address, booking flight/PNR, isolated from non-member user2
-    for query in ["Kyoto", "Higashiyama", "KE723", "PNR-KYOTO9"] {
-        let hits: Vec<SearchHit> = ts
-            .client
-            .get(&format!("{ROOT_WS}/search?q={query}&kind=trip"))
-            .await
-            .ok_json();
+    for query in ["Kyoto", "Higashiyama", "PNR-KYOTO9"] {
+        let path = format!("{ROOT_WS}/search?q={query}&kind=trip");
+        let hits: Vec<SearchHit> = ts.client.get(&path).await.ok_json();
         assert!(!hits.is_empty(), "owner finds trip hit for {query}");
-        let denied: Vec<SearchHit> = ts
-            .client2
-            .get(&format!("{ROOT_WS}/search?q={query}&kind=trip"))
-            .await
-            .ok_json();
+        let denied: Vec<SearchHit> = ts.client2.get(&path).await.ok_json();
         assert!(
             denied.is_empty(),
             "non-member user2 must NOT see private trip for {query}"
         );
     }
-
     verify_ws_trip_broadcast_isolation(&ts, &trip.id, &base).await;
     ts.teardown().await;
 }
 
-async fn verify_ws_trip_broadcast_isolation(ts: &TestServer, trip_id: &str, base: &str) {
-    let client = &ts.client;
-    let ws = ts.app.ws();
-    let mut socket = client.connect_websocket().await;
-    socket
-        .send(Message::Text(
-            json!({ "type": "subscribeWorkspace", "workspaceId": ROOT_WORKSPACE_ID })
-                .to_string()
-                .into(),
-        ))
-        .await
-        .expect("subscribe ws");
-    let _ = carried_out(ws, &mut socket).await;
-
-    client
-        .post(
-            &format!("{base}/tasks"),
-            &json!({ "title": "Print boarding pass" }),
-        )
-        .await
-        .check_created();
-    let shared_event = tokio::time::timeout(Duration::from_secs(5), async {
+/// Waits for a `tripChanged` of `trip_id` on `socket`, for at most `wait`.
+async fn trip_changed(
+    socket: &mut crate::common::WebSocket,
+    trip_id: &str,
+    wait: Duration,
+) -> Option<Value> {
+    tokio::time::timeout(wait, async {
         while let Some(Ok(Message::Text(text))) = socket.next().await {
             let val: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
             if val["type"] == "tripChanged" && val["containerId"] == trip_id {
@@ -565,154 +507,57 @@ async fn verify_ws_trip_broadcast_isolation(ts: &TestServer, trip_id: &str, base
         None
     })
     .await
-    .expect("received shared tripChanged");
-    assert_eq!(shared_event.expect("event")["area"], "prep", "area is prep");
+    .ok()
+    .flatten()
+}
 
-    let own_ws = personal_ws_path(client).await;
-    let own_ws_id = own_ws.trim_start_matches("/w/");
-    let own_trip = create_trip(client, &own_ws, "Private Solo Trip", "private").await;
+async fn subscribe(ts: &TestServer, socket: &mut crate::common::WebSocket, workspace_id: &str) {
     socket
         .send(Message::Text(
-            json!({ "type": "subscribeWorkspace", "workspaceId": own_ws_id })
+            json!({ "type": "subscribeWorkspace", "workspaceId": workspace_id })
                 .to_string()
                 .into(),
         ))
         .await
-        .expect("subscribe personal ws");
-    let _ = carried_out(ws, &mut socket).await;
+        .expect("subscribe ws");
+    let _ = carried_out(ts.app.ws(), socket).await;
+}
+
+async fn verify_ws_trip_broadcast_isolation(ts: &TestServer, trip_id: &str, base: &str) {
+    let client = &ts.client;
+    let mut socket = client.connect_websocket().await;
+    subscribe(ts, &mut socket, ROOT_WORKSPACE_ID).await;
+    client
+        .post(&format!("{base}/notes"), &json!({ "title": "Spare day" }))
+        .await
+        .check_created();
+    let shared = trip_changed(&mut socket, trip_id, Duration::from_secs(5))
+        .await
+        .expect("shared tripChanged");
+    assert_eq!(shared["area"], "notes", "area is notes");
+
+    let own_ws = personal_ws_path(client).await;
+    let own_trip = create_trip(client, &own_ws, "Private Solo Trip", "private").await;
+    subscribe(ts, &mut socket, own_ws.trim_start_matches("/w/")).await;
     client
         .post(
-            &format!("{own_ws}/trips/{}/tasks", own_trip.id),
-            &json!({ "title": "Personal errand" }),
+            &format!("{own_ws}/trips/{}/notes", own_trip.id),
+            &json!({ "title": "Errand" }),
         )
         .await
         .check_created();
-    let leaked = tokio::time::timeout(Duration::from_millis(300), async {
-        while let Some(Ok(Message::Text(text))) = socket.next().await {
-            let val: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-            if val["type"] == "tripChanged" && val["containerId"] == own_trip.id {
-                return true;
-            }
-        }
-        false
-    })
-    .await
-    .unwrap_or(false);
+    let leaked = trip_changed(&mut socket, &own_trip.id, Duration::from_millis(300)).await;
     assert!(
-        !leaked,
+        leaked.is_none(),
         "OrgKind::Personal must never broadcast tripChanged"
     );
 }
 
-async fn seed_public_link_trip_data(client: &Client, base: &str, user_id: &str) {
-    let t1: Value = client
-        .post(
-            &format!("{base}/travelers"),
-            &json!({ "name": "Host", "userId": user_id }),
-        )
-        .await
-        .created_json();
-    client
-        .post(
-            &format!("{base}/stops"),
-            &json!({
-                "dayDate": "2026-09-01",
-                "title": "Zermatt Station",
-                "lat": 46.0244,
-                "lng": 7.7480,
-                "tipsNote": "Secret locker pin 1234",
-            }),
-        )
-        .await
-        .check_created();
-    client
-        .post(
-            &format!("{base}/bookings"),
-            &json!({
-                "bookingKind": "flight",
-                "provider": "Alpine Air",
-                "confirmationNo": "SECRET-PNR-88",
-                "codeOrFlightNo": "LX1234",
-                "terminalOrRoom": "T2 gate 41",
-                "baggageNote": "Ski bag tag 7781",
-                "totalCostMinor": 480_000,
-                "currency": "KRW",
-            }),
-        )
-        .await
-        .check_created();
-    client
-        .post(
-            &format!("{base}/expenses"),
-            &json!({
-                "expenseDate": "2026-09-01",
-                "title": "Train Pass",
-                "paidByTravelerId": t1["id"],
-                "amountMinor": 25000,
-                "currency": "KRW",
-            }),
-        )
-        .await
-        .check_created();
-    client
-        .post(
-            &format!("{base}/contacts"),
-            &json!({ "name": "Family Doctor", "phone": "+82-10-9999-0000" }),
-        )
-        .await
-        .check_created();
-}
-
-/// The notes a public link hides by default (`shareHideSensitiveNotes`), and the cost it
-/// shows until the spending is hidden too.
-#[track_caller]
-fn check_hidden_by_default(shared: &SharedTripSnapshot) {
-    let booking = &shared.bookings[0];
-    assert_eq!(
-        (
-            shared.stops[0].tips_note.as_str(),
-            booking.confirmation_no.as_str(),
-            booking.code_or_flight_no.as_str(),
-            booking.terminal_or_room.as_str(),
-            booking.baggage_note.as_str(),
-            shared.contacts[0].phone.as_str(),
-        ),
-        ("", "", "", "", "", ""),
-        "sensitive notes hidden by default"
-    );
-    assert_eq!(booking.total_cost_minor, Some(480_000), "cost shown");
-    assert_eq!(
-        shared.expenses.len(),
-        1,
-        "expenses shown before hide toggle"
-    );
-    assert!(
-        shared.settlement.is_some(),
-        "settlement shown before hide toggle"
-    );
-}
-
-/// The owner may show the notes on the public link at `shared`.
-async fn check_notes_shown_on_opt_out(ts: &TestServer, base: &str, shared: &str) {
-    ts.client
-        .put(
-            &format!("{base}/settings"),
-            &json!({ "shareHideSensitiveNotes": false }),
-        )
-        .await
-        .check_ok();
-    let shown: SharedTripSnapshot = ts.anonymous().get(shared).await.ok_json();
-    assert_eq!(
-        shown.bookings[0].code_or_flight_no, "LX1234",
-        "shown on opt-out"
-    );
-    assert_eq!(
-        shown.stops[0].tips_note, "Secret locker pin 1234",
-        "tips shown"
-    );
-}
-
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "everything one public link must leave out, checked on the same trip"
+)]
 async fn trip_public_link_isolation_redaction_and_zero_external_calls() {
     let fake_geo = FakeGeo::start().await;
     let ts = Setup::local_mode()
@@ -724,8 +569,33 @@ async fn trip_public_link_isolation_redaction_and_zero_external_calls() {
     let trip = create_trip(&ts.client, ROOT_WS, "Family Alps Trip", "private").await;
     let base = format!("{ROOT_WS}/trips/{}", trip.id);
     let me = ts.client.me().await;
-
-    seed_public_link_trip_data(&ts.client, &base, &me.id).await;
+    let host: Value = ts
+        .client
+        .post(
+            &format!("{base}/travelers"),
+            &json!({ "name": "Host", "userId": me.id }),
+        )
+        .await
+        .created_json();
+    ts.client
+        .post(&format!("{base}/expenses"), &json!({ "expenseDate": "2026-09-01", "title": "Train Pass", "paidByTravelerId": host["id"], "amountMinor": 25000, "currency": "KRW" }))
+        .await
+        .check_created();
+    let snap: TripSnapshot = ts.client.get(&base).await.ok_json();
+    write_lines(
+        &ts.client,
+        &base,
+        &snap.notes[0],
+        &["Locker pin 1234, PNR SECRET-88"],
+    )
+    .await;
+    write_lines(
+        &ts.client,
+        &base,
+        &snap.notes[1],
+        &["Zermatt Station 46.0244, 7.7480"],
+    )
+    .await;
 
     let link: Value = ts
         .client
@@ -736,58 +606,61 @@ async fn trip_public_link_isolation_redaction_and_zero_external_calls() {
         .await
         .ok_json();
     let token = link["token"].as_str().expect("read token");
+    let shared_path = format!("/shared/{}/trip?readToken={token}", trip.id);
     fake_geo.clear();
 
-    // Default public view strips userId, hides the sensitive notes (on by default), and
-    // makes ZERO external Google calls
-    let shared: SharedTripSnapshot = ts
-        .anonymous()
-        .get(&format!("/shared/{}/trip?readToken={token}", trip.id))
-        .await
-        .ok_json();
+    let answer = ts.anonymous().get(&shared_path).await;
+    let body = answer.text();
+    let shared: SharedTripSnapshot = answer.ok_json();
     assert!(shared.travelers[0].user_id.is_none(), "userId stripped");
     assert!(shared.container.created_by.is_empty(), "createdBy stripped");
-    check_hidden_by_default(&shared);
+    assert!(
+        shared
+            .notes
+            .iter()
+            .all(|n| n.created_by.is_empty() && n.modified_by.is_empty())
+    );
+    assert!(
+        !body.contains("SECRET-88") && !body.contains(&me.id),
+        "the overview is hidden by default"
+    );
+    assert!(
+        shared
+            .notes
+            .iter()
+            .all(|n| n.section_kind != TripSectionKind::Overview)
+    );
+    assert_eq!(shared.extracted_places.len(), 1, "the day's place is shown");
+    assert_eq!(
+        (shared.expenses.len(), shared.settlement.is_some()),
+        (1, true),
+        "spending shown"
+    );
     assert!(
         fake_geo.requests().is_empty(),
         "public link must never invoke external Google APIs"
     );
 
-    check_notes_shown_on_opt_out(
-        &ts,
-        &base,
-        &format!("/shared/{}/trip?readToken={token}", trip.id),
-    )
-    .await;
+    let settings = format!("{base}/settings");
+    ts.client
+        .put(&settings, &json!({ "shareHideSensitiveNotes": false }))
+        .await
+        .check_ok();
+    let shown = ts.anonymous().get(&shared_path).await.text();
+    assert!(shown.contains("SECRET-88"), "the overview shown on opt-out");
     ts.client
         .put(
-            &format!("{base}/settings"),
+            &settings,
             &json!({ "shareHideExpenses": true, "shareHideSensitiveNotes": true }),
         )
         .await
         .check_ok();
-    let redacted: SharedTripSnapshot = ts
-        .anonymous()
-        .get(&format!("/shared/{}/trip?readToken={token}", trip.id))
-        .await
-        .ok_json();
-    assert!(redacted.expenses.is_empty(), "expenses hidden");
-    assert!(redacted.settlement.is_none(), "settlement hidden");
-    assert_eq!(
-        redacted.bookings[0].total_cost_minor, None,
-        "booking cost hidden"
-    );
-    assert!(redacted.stops[0].tips_note.is_empty(), "stop tips redacted");
+    let redacted: SharedTripSnapshot = ts.anonymous().get(&shared_path).await.ok_json();
     assert!(
-        redacted.bookings[0].confirmation_no.is_empty(),
-        "PNR redacted"
-    );
-    assert!(
-        redacted.contacts[0].phone.is_empty(),
-        "contact phone redacted"
+        redacted.expenses.is_empty() && redacted.settlement.is_none(),
+        "spending hidden"
     );
 
-    // Invalid token, missing container, and non-trip container all return 404
     ts.anonymous()
         .get(&format!("/shared/{}/trip?readToken=wrong", trip.id))
         .await
@@ -812,6 +685,233 @@ async fn trip_public_link_isolation_redaction_and_zero_external_calls() {
         .get(&format!("/shared/{}/trip?readToken={board_tok}", board.id))
         .await
         .check_not_found();
+    ts.teardown().await;
+}
 
+/// Uploads a synthetic file to `container_id` and returns its stored `fileId`.
+async fn upload_trip_file(client: &Client, container_id: &str, name: &str, bytes: &[u8]) -> String {
+    let part = reqwest::multipart::Part::bytes(bytes.to_vec()).file_name(name.to_owned());
+    let form = reqwest::multipart::Form::new().part("file", part);
+    let resp = Client::send(
+        client
+            .request(
+                reqwest::Method::POST,
+                &format!("{ROOT_WS}/containers/{container_id}/files"),
+            )
+            .multipart(form),
+    )
+    .await;
+    resp.check_created();
+    resp.value()["fileId"]
+        .as_str()
+        .expect("uploaded fileId")
+        .to_owned()
+}
+
+/// Public-share file endpoints enforce `shareHideSensitiveNotes` and `shareHideExpenses`,
+/// and hiding expenses strips `budgetHomeMinor` and `exchangeRates` from the snapshot.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies all four redaction states on shared trip files and snapshot settings"
+)]
+async fn trip_public_link_file_redaction_and_hidden_budget() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let trip = create_trip(&ts.client, ROOT_WS, "Alps Redaction", "private").await;
+    let base = format!("{ROOT_WS}/trips/{}", trip.id);
+    let settings = format!("{base}/settings");
+    ts.client
+        .put(
+            &settings,
+            &json!({
+                "budgetHomeMinor": 2_500_000,
+                "exchangeRates": { "USD": 1380.0 },
+                "shareHideSensitiveNotes": true,
+                "shareHideExpenses": true,
+            }),
+        )
+        .await
+        .check_ok();
+
+    let passport = upload_trip_file(&ts.client, &trip.id, "passport.pdf", b"PDF-SECRET").await;
+    let photo = upload_trip_file(&ts.client, &trip.id, "day-photo.png", b"PNG-DAY").await;
+    let receipt = upload_trip_file(&ts.client, &trip.id, "receipt.png", b"PNG-RECEIPT").await;
+    let snap: TripSnapshot = ts.client.get(&base).await.ok_json();
+    ts.client
+        .patch(
+            &format!("{base}/notes/{}", snap.notes[0].id),
+            &json!({
+                "readAt": snap.notes[0].updated_at,
+                "body": { "type": "doc", "content": [{ "type": "file", "attrs": { "fileId": passport } }] }
+            }),
+        )
+        .await
+        .check_ok();
+    ts.client
+        .patch(
+            &format!("{base}/notes/{}", snap.notes[1].id),
+            &json!({
+                "readAt": snap.notes[1].updated_at,
+                "body": { "type": "doc", "content": [{ "type": "image", "attrs": { "fileId": photo } }] }
+            }),
+        )
+        .await
+        .check_ok();
+    ts.client
+        .post(
+            &format!("{base}/expenses"),
+            &json!({
+                "expenseDate": "2026-09-01",
+                "title": "Mountain Lift",
+                "amountMinor": 4500,
+                "currency": "USD",
+                "fileIds": [receipt],
+            }),
+        )
+        .await
+        .check_created();
+
+    let link: Value = ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/containers/{}/public-link", trip.id),
+            &json!({ "enabled": true }),
+        )
+        .await
+        .ok_json();
+    let tok = link["token"].as_str().expect("read token");
+    let anon = ts.anonymous();
+    let file_url = |id: &str| format!("/shared/{}/files/{id}?readToken={tok}", trip.id);
+    let info_url = |id: &str| format!("/shared/{}/files/{id}/info?readToken={tok}", trip.id);
+    let trip_url = format!("/shared/{}/trip?readToken={tok}", trip.id);
+
+    // 1) shareHideSensitiveNotes=true & shareHideExpenses=true -> all files 404, budget/rates stripped.
+    let redacted_resp = anon.get(&trip_url).await;
+    let redacted_text = redacted_resp.text();
+    let redacted: SharedTripSnapshot = redacted_resp.ok_json();
+    assert_eq!(redacted.settings.budget_home_minor, None, "budget stripped");
+    assert!(
+        redacted.settings.exchange_rates.is_empty(),
+        "exchange rates stripped"
+    );
+    assert!(!redacted_text.contains("2500000"), "budget absent on wire");
+    for file in [&passport, &photo, &receipt] {
+        anon.get(&file_url(file)).await.check_not_found();
+        anon.get(&info_url(file)).await.check_not_found();
+    }
+
+    // 2) shareHideSensitiveNotes=false & shareHideExpenses=true -> note files allowed, receipt 404, budget/rates stripped.
+    ts.client
+        .put(
+            &settings,
+            &json!({ "shareHideSensitiveNotes": false, "shareHideExpenses": true }),
+        )
+        .await
+        .check_ok();
+    let no_exp: SharedTripSnapshot = anon.get(&trip_url).await.ok_json();
+    assert_eq!(no_exp.settings.budget_home_minor, None);
+    assert!(no_exp.settings.exchange_rates.is_empty());
+    for file in [&passport, &photo] {
+        anon.get(&file_url(file)).await.check_ok();
+        anon.get(&info_url(file)).await.check_ok();
+    }
+    anon.get(&file_url(&receipt)).await.check_not_found();
+    anon.get(&info_url(&receipt)).await.check_not_found();
+
+    // 3) Both false -> expense receipt and budget/rates become accessible.
+    ts.client
+        .put(&settings, &json!({ "shareHideExpenses": false }))
+        .await
+        .check_ok();
+    let open: SharedTripSnapshot = anon.get(&trip_url).await.ok_json();
+    assert_eq!(open.settings.budget_home_minor, Some(2_500_000));
+    assert_eq!(open.settings.exchange_rates.get("USD"), Some(&1380.0));
+    anon.get(&file_url(&receipt)).await.check_ok();
+    anon.get(&info_url(&receipt)).await.check_ok();
+    ts.teardown().await;
+}
+
+/// Settings explicitly clear `startDate`, `endDate`, and `budgetHomeMinor` via `null` or `""`,
+/// and `PATCH .../notes/{id}` rolls back title/field updates when `after` fails.
+#[tokio::test]
+async fn trip_settings_clear_and_atomic_note_patch() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let trip = create_trip(&ts.client, ROOT_WS, "Clear & Atomic", "private").await;
+    let base = format!("{ROOT_WS}/trips/{}", trip.id);
+    let settings = format!("{base}/settings");
+    let set: fvoci_model::TripSettings = ts
+        .client
+        .put(
+            &settings,
+            &json!({ "startDate": "2026-07-01", "endDate": "2026-07-05", "budgetHomeMinor": 500_000 }),
+        )
+        .await
+        .ok_json();
+    assert_eq!(set.start_date.as_deref(), Some("2026-07-01"));
+    assert_eq!(set.end_date.as_deref(), Some("2026-07-05"));
+    assert_eq!(set.budget_home_minor, Some(500_000));
+
+    // Omitted fields keep existing values.
+    let kept: fvoci_model::TripSettings = ts.client.put(&settings, &json!({})).await.ok_json();
+    assert_eq!(kept.start_date.as_deref(), Some("2026-07-01"));
+    assert_eq!(kept.end_date.as_deref(), Some("2026-07-05"));
+    assert_eq!(kept.budget_home_minor, Some(500_000));
+
+    // Explicit nulls clear all three.
+    let cleared: fvoci_model::TripSettings = ts
+        .client
+        .put(
+            &settings,
+            &json!({ "startDate": null, "endDate": null, "budgetHomeMinor": null }),
+        )
+        .await
+        .ok_json();
+    assert_eq!(
+        (
+            cleared.start_date,
+            cleared.end_date,
+            cleared.budget_home_minor
+        ),
+        (None, None, None),
+        "null clears dates and budget"
+    );
+
+    // Empty string clears startDate while preserving omitted endDate.
+    ts.client
+        .put(
+            &settings,
+            &json!({ "startDate": "2026-07-01", "endDate": "2026-07-05" }),
+        )
+        .await
+        .check_ok();
+    let half: fvoci_model::TripSettings = ts
+        .client
+        .put(&settings, &json!({ "startDate": "" }))
+        .await
+        .ok_json();
+    assert_eq!(half.start_date, None);
+    assert_eq!(half.end_date.as_deref(), Some("2026-07-05"));
+
+    // Failed `after` move rolls back concurrent `title` patch atomically.
+    let snap: TripSnapshot = ts.client.get(&base).await.ok_json();
+    let day = &snap.notes[1];
+    let failed = ts
+        .client
+        .patch(
+            &format!("{base}/notes/{}", day.id),
+            &json!({ "title": "Should Roll Back", "after": UNKNOWN_ID }),
+        )
+        .await;
+    assert!(failed.status.is_client_error(), "invalid after fails");
+    let after: TripSnapshot = ts.client.get(&base).await.ok_json();
+    let unchanged = after
+        .notes
+        .iter()
+        .find(|n| n.id == day.id)
+        .expect("note still exists");
+    assert_eq!(
+        unchanged.title, day.title,
+        "title must not commit on failed move"
+    );
     ts.teardown().await;
 }

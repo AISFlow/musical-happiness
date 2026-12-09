@@ -8,7 +8,7 @@
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { formatMoney } from '$lib/logic/trip-timeline.ts';
+  import { formatMoney } from '$lib/logic/trip-settle.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import type { TripSettlementSummary } from '$lib/state/trip-types.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -62,6 +62,14 @@
   <p class="settle-total" data-testid="trip-settle-total">
     {m.trip_settle_total({ amount: money(settlement.totalHomeMinor) })}
   </p>
+  {#if settlement.budgetHomeMinor !== undefined && settlement.budgetHomeMinor !== null}
+    {@const left = settlement.remainingBudgetHomeMinor ?? 0}
+    <p class="settle-budget" class:over={left < 0} data-testid="trip-budget-left">
+      {left < 0
+        ? m.trip_budget_over({ budget: money(settlement.budgetHomeMinor), amount: money(-left) })
+        : m.trip_budget_left({ budget: money(settlement.budgetHomeMinor), amount: money(left) })}
+    </p>
+  {/if}
   {#if settlement.totalsByCurrency.length > 1 || settlement.totalsByCategory.length > 0}
     <div class="settle-split">
       <ul class="settle-list" aria-label={m.trip_by_currency()}>
@@ -195,6 +203,14 @@
   }
   .settle-title {
     font-weight: 600;
+  }
+  .settle-budget {
+    color: var(--muted-foreground);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+  }
+  .settle-budget.over {
+    color: var(--destructive);
   }
   .settle-total {
     font-size: var(--text-xl);

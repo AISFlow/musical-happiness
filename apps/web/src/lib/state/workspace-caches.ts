@@ -247,6 +247,11 @@ export function rememberWorkspaceSnapshot<B extends CacheableBoard>(
  * Re-reads boards and sidebar categories after missed live events (`resync`) or
  * sidebar write races. Discards stale completions and evicts caches on 403/404.
  */
+/**
+ * Reads the workspace's containers and categories again. A failure it does not act on
+ * itself (a session that ended, access taken away) is returned, not reported: a refresh
+ * in the background keeps the list it has, one a reader asked for tells them.
+ */
 export async function refreshWorkspaceSidebar<B extends CacheableBoard>(
   host: CachedEntryHost<B>,
   caches: WorkspaceCaches<B>,
@@ -254,23 +259,24 @@ export async function refreshWorkspaceSidebar<B extends CacheableBoard>(
   session: number,
   reading: number,
   workspace: WorkspaceInfo,
-): Promise<void> {
+): Promise<{ readonly error: unknown } | undefined> {
   const before = host.containers.map((board) => board.id);
   const begun = hooks.sidebarWrites.begun;
   try {
     const { containers: boards, categories } = await entry.entryOf(host.backend, workspace);
-    if (!hooks.isSession(session) || !hooks.isCurrent(reading, workspace)) return;
+    if (!hooks.isSession(session) || !hooks.isCurrent(reading, workspace)) return undefined;
     host.containers = reread(host.containers, boards, before);
     caches.pruneContainers(workspace.id, host.containers, host.board);
     const verdict = hooks.sidebarWrites.reading(begun);
     if (verdict === 'show') host.categories = categories;
     else if (verdict === 'again') hooks.refreshAgain();
     hooks.rememberWorkspace();
+    return undefined;
   } catch (error) {
-    if (!hooks.isSession(session)) return;
+    if (!hooks.isSession(session)) return undefined;
     if (isBackendError(error) && error.status === 401) {
       host.report('load', error);
-      return;
+      return undefined;
     }
     if (isBackendError(error) && (error.status === 403 || error.status === 404)) {
       caches.dropMissingWorkspace(workspace.id, host.board);
@@ -278,7 +284,9 @@ export async function refreshWorkspaceSidebar<B extends CacheableBoard>(
         hooks.leaveWithoutCaching(host.asked);
         host.entered = 'missing';
       }
+      return undefined;
     }
+    return hooks.isCurrent(reading, workspace) ? { error } : undefined;
   }
 }
 

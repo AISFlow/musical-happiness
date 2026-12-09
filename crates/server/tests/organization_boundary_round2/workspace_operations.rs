@@ -1,17 +1,25 @@
 //! Positive parity for every operation published in the HTTP contract.
 
+#[path = "workspace_operations/accounting.rs"]
+mod accounting;
 #[path = "workspace_operations/actions.rs"]
 mod actions;
+#[path = "workspace_operations/catalogs.rs"]
+mod catalogs;
 #[path = "workspace_operations/files.rs"]
 mod files;
 #[path = "workspace_operations/fsrs.rs"]
 mod fsrs;
 #[path = "workspace_operations/identity.rs"]
 mod identity;
+#[path = "workspace_operations/lifecycle.rs"]
+mod lifecycle;
 #[path = "workspace_operations/mail_events.rs"]
 mod mail_events;
 #[path = "workspace_operations/reader.rs"]
 mod reader;
+#[path = "workspace_operations/routines.rs"]
+mod routines;
 #[path = "workspace_operations/seals.rs"]
 mod seals;
 #[path = "workspace_operations/service.rs"]
@@ -35,7 +43,7 @@ use super::fake_anthropic::FakeAnthropic;
 use super::fake_geo::FakeGeo;
 use super::fake_search::{FakeSearch, document};
 use super::open;
-use super::routes::WORKSPACE_ROUTES;
+use super::routes::workspace_routes;
 
 type Parameters<'a> = &'a [(&'a str, &'a str)];
 
@@ -141,9 +149,8 @@ impl Case {
     }
 
     fn request(&self, operation: &str, parameters: Parameters<'_>) -> RequestBuilder {
-        let (method, mut path) = if let Some((method, suffix, _)) = WORKSPACE_ROUTES
-            .iter()
-            .find(|(_, _, name)| *name == operation)
+        let (method, mut path) = if let Some((method, suffix, _)) =
+            workspace_routes().find(|(_, _, name)| *name == operation)
         {
             (
                 (*method).to_owned(),
@@ -307,6 +314,33 @@ impl Case {
     }
 }
 
+/// What each operation of the instance's operator answers the first founder, its
+/// operator; the later founder is refused every one (403).
+const OPERATOR_STATUSES: [(&str, u16); 22] = [
+    ("operatorOverview", 200),
+    ("operatorUpdatePolicies", 200),
+    ("operatorSearchUsers", 200),
+    ("operatorGetPersonalDataPackage", 200),
+    ("operatorSetUserSuspension", 200),
+    ("operatorVerifyUserEmail", 204),
+    ("operatorEraseUser", 204),
+    ("operatorGetOrgEntitlements", 200),
+    ("operatorSetOrgEntitlements", 200),
+    ("operatorGetOrgSecretModules", 200),
+    ("operatorSetOrgSecretModules", 200),
+    ("operatorProductStats", 200),
+    ("operatorReleaseOrgSso", 204),
+    ("operatorPurgeOrganization", 204),
+    ("operatorListAuditRegister", 200),
+    ("operatorInspectAuditRegister", 200),
+    ("operatorListPrivilegeRegister", 200),
+    ("operatorListDestructionRegister", 200),
+    ("operatorListMailSuppressions", 200),
+    ("operatorLookupMailSuppression", 200),
+    ("operatorSuppressMailAddress", 200),
+    ("operatorLiftMailSuppression", 200),
+];
+
 #[tokio::test]
 async fn every_contract_operation_is_exercised_by_both_founders() {
     let fake = super::fake_oidc::FakeProvider::start().await;
@@ -315,9 +349,14 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     let anthropic = FakeAnthropic::start().await;
     let geo = FakeGeo::start().await;
     let sns = super::fake_sns::FakeSns::start().await;
+    let bridge = super::fake_accounting::FakeAccounting::start().await;
+    let settings = bridge.settings();
     let site = super::fake_web::FakeWeb::start().await;
     let server = parity_setup(&fake, &smtp, &index, &anthropic, &geo, &sns)
-        .configure(|config| config.webhooks.reader_allow_private_addresses = true)
+        .configure(move |config| {
+            config.accounting_data = settings;
+            config.webhooks.reader_allow_private_addresses = true;
+        })
         .start()
         .await;
     fvoci_server::search::tend(&server.app).await;
@@ -332,61 +371,55 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     exercise_all(&mut first, &server, &fakes).await;
     let mut second = Case::founder(&server, &smtp, "parity-other", first.identifiers).await;
     exercise_all(&mut second, &server, &fakes).await;
+    assert_operator_parity(
+        &mut first.seen,
+        &mut second.seen,
+        &first.responses,
+        &second.responses,
+    );
+    server.teardown().await;
+    smtp.stop().await;
+    anthropic.stop();
+}
+
+fn assert_operator_parity(
+    first_seen: &mut BTreeMap<&'static str, u16>,
+    second_seen: &mut BTreeMap<&'static str, u16>,
+    first_responses: &BTreeMap<&'static str, Vec<Value>>,
+    second_responses: &BTreeMap<&'static str, Vec<Value>>,
+) {
     assert_eq!(
-        first.seen.remove("setUserAdmin"),
+        first_seen.remove("setUserAdmin"),
         Some(200),
         "first founder has instance authority"
     );
     assert_eq!(
-        second.seen.remove("setUserAdmin"),
+        second_seen.remove("setUserAdmin"),
         Some(403),
         "later founder has only organization authority"
     );
-    for (op, expected_ok) in [
-        ("operatorOverview", 200),
-        ("operatorUpdatePolicies", 200),
-        ("operatorSearchUsers", 200),
-        ("operatorGetPersonalDataPackage", 200),
-        ("operatorSetUserSuspension", 200),
-        ("operatorVerifyUserEmail", 204),
-        ("operatorEraseUser", 204),
-        ("operatorGetOrgEntitlements", 200),
-        ("operatorSetOrgEntitlements", 200),
-        ("operatorProductStats", 200),
-        ("operatorReleaseOrgSso", 204),
-        ("operatorListAuditRegister", 200),
-        ("operatorInspectAuditRegister", 200),
-        ("operatorListPrivilegeRegister", 200),
-        ("operatorListDestructionRegister", 200),
-        ("operatorListMailSuppressions", 200),
-        ("operatorLookupMailSuppression", 200),
-        ("operatorSuppressMailAddress", 200),
-        ("operatorLiftMailSuppression", 200),
-    ] {
+    for (op, expected_ok) in OPERATOR_STATUSES {
         assert_eq!(
-            first.seen.remove(op),
+            first_seen.remove(op),
             Some(expected_ok),
             "first founder has SaaS operator authority for {op}"
         );
         assert_eq!(
-            second.seen.remove(op),
+            second_seen.remove(op),
             Some(403),
             "later founder has only organization authority for {op}"
         );
     }
     assert_eq!(
-        first.seen, second.seen,
+        first_seen, second_seen,
         "all operations return the same successful status in each organization"
     );
-    for (operation, responses) in first.responses {
+    for (operation, responses) in first_responses {
         assert_eq!(
-            responses, second.responses[operation],
+            responses, &second_responses[operation],
             "{operation} returns the same fields and collection contents in both organizations"
         );
     }
-    server.teardown().await;
-    smtp.stop().await;
-    anthropic.stop();
 }
 
 /// The fakes of the services the server calls, as the sweep asks them.
@@ -410,8 +443,12 @@ async fn exercise_all(case: &mut Case, server: &TestServer, fakes: &Fakes<'_>) {
     keep_webhooks(case).await;
     trips::exercise(case).await;
     fsrs::exercise(case).await;
+    lifecycle::exercise(case, server).await;
     reader::exercise(case, fakes.site).await;
     seals::exercise(case, server).await;
+    routines::exercise(case).await;
+    accounting::exercise(case, server).await;
+    catalogs::exercise(case).await;
     service::exercise(case, server, fakes.oidc, fakes.smtp).await;
     mail_events::exercise(case, server, fakes.sns).await;
     case.assert_complete();
@@ -593,6 +630,16 @@ async fn keep_webhooks(case: &mut Case) {
     case.run("deleteWebhook", &endpoint, json!({})).await;
 }
 
+/// Whether `text` is what a passkey's ceremony names by an `id` rather than an
+/// identifier of the store's: an account's handle (16 bytes) or a credential (32), each
+/// unpadded base64url.
+fn is_ceremony_bytes(text: &str) -> bool {
+    matches!(text.len(), 22 | 43)
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
 /// Keep response semantics while replacing generated identifiers, times and the
 /// fixture's founder label. Instance administrator status deliberately differs.
 fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
@@ -600,15 +647,21 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
         return json!("<instance-role>");
     }
     match value {
-        Value::Number(_) if field.ends_with("At") || field == "deleteAfter" => json!("<time>"),
+        Value::Number(_)
+            if field.ends_with("At") || matches!(field, "deleteAfter" | "purgeAfter") =>
+        {
+            json!("<time>")
+        }
         Value::String(text)
             if uuid::Uuid::try_parse(text).is_ok()
+                || (field == "id" && is_ceremony_bytes(text))
                 || text
                     .strip_prefix("hl-")
                     .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
                 || matches!(
                     field,
-                    "token"
+                    "challenge"
+                        | "token"
                         | "secret"
                         | "tokenPrefix"
                         | "verificationToken"

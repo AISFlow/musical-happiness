@@ -8,7 +8,8 @@
 //! reader with a good link is never held back by its own reads, however many come at
 //! once or are given up on the way. Reads with bad tokens that come at once may pass
 //! the limit together before they are counted: with tokens of 256 random bits, a few
-//! more guesses change nothing.
+//! more guesses change nothing. A site's address (`/s/{slug}`), which is a word, counts
+//! here too; what a burst at once passes of it is a handful of guesses a window.
 //!
 //! The counts are kept in memory and forgotten when the process ends; the oldest go
 //! when there are too many.

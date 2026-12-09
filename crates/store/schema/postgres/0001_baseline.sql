@@ -217,6 +217,22 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION organizations_keep_their_kind() FROM PUBLIC;
 
+-- A secret module of an organization (`secret_accounting_enabled`) is the server
+-- operator's to turn on or off, in a system transaction: neither an organization's
+-- administrators, whose writes run behind its wall, nor anything else may.
+CREATE FUNCTION organizations_secret_modules_of_operators() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF (SELECT current_setting('fvoci.system', true)) = 'on' THEN
+        RETURN new;
+    END IF;
+    RAISE EXCEPTION 'only the operator turns a secret module of an organization on or off'
+        USING ERRCODE = 'insufficient_privilege';
+END $$;
+REVOKE ALL ON FUNCTION organizations_secret_modules_of_operators() FROM PUBLIC;
+
 CREATE FUNCTION spaces_have_no_invitations() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path FROM CURRENT
@@ -496,11 +512,14 @@ CREATE TABLE organizations (
     allow_copy_out boolean NOT NULL DEFAULT true,
     allow_api_tokens boolean NOT NULL DEFAULT false,
     hide_form_badge boolean NOT NULL DEFAULT false,
+    secret_accounting_enabled boolean NOT NULL DEFAULT false,
     CONSTRAINT organizations_pkey PRIMARY KEY (id),
     CONSTRAINT organizations_kind_check CHECK (kind IN ('shared', 'personal')),
     CONSTRAINT organizations_owner_of_personal
         CHECK ((kind = 'personal') = (owner_id IS NOT NULL)),
     CONSTRAINT organizations_system_is_no_ones CHECK ((NOT is_system) OR kind = 'shared'),
+    CONSTRAINT organizations_secret_modules_of_shared
+        CHECK ((NOT secret_accounting_enabled) OR (kind = 'shared' AND NOT is_system)),
     CONSTRAINT organizations_created_by_fkey
         FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT organizations_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES users (id)
@@ -518,6 +537,15 @@ CREATE TRIGGER organizations_keep_their_kind BEFORE UPDATE OF kind, owner_id ON 
     FOR EACH ROW
     WHEN (new.kind IS DISTINCT FROM old.kind OR new.owner_id IS DISTINCT FROM old.owner_id)
     EXECUTE FUNCTION organizations_keep_their_kind();
+CREATE TRIGGER organizations_secret_modules_made_by_operators BEFORE INSERT ON organizations
+    FOR EACH ROW
+    WHEN (new.secret_accounting_enabled)
+    EXECUTE FUNCTION organizations_secret_modules_of_operators();
+CREATE TRIGGER organizations_secret_modules_set_by_operators
+    BEFORE UPDATE OF secret_accounting_enabled ON organizations
+    FOR EACH ROW
+    WHEN (new.secret_accounting_enabled IS DISTINCT FROM old.secret_accounting_enabled)
+    EXECUTE FUNCTION organizations_secret_modules_of_operators();
 ALTER TABLE organizations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE organizations FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON organizations USING (
@@ -632,7 +660,8 @@ CREATE TABLE audit_log (
         'oidc_former_provider_ended', 'oidc_former_provider_lapsed', 'oidc_identity_bound',
         'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated',
         'org_geo_updated', 'org_audit_exported', 'edu_verified', 'form_badge_hidden',
-        'form_badge_shown')),
+        'form_badge_shown', 'org_deletion_scheduled', 'org_deletion_cancelled',
+        'passkey_required', 'passkey_released')),
     CONSTRAINT audit_log_actor_check CHECK ((actor_kind = 'person' AND actor_id IS NOT NULL)
         OR (actor_kind IN ('server_operator', 'server') AND actor_id IS NULL)),
     CONSTRAINT audit_log_actor_kind_check
@@ -649,7 +678,8 @@ CREATE TABLE audit_log (
         'oidc_former_provider_ended', 'oidc_former_provider_lapsed', 'oidc_identity_bound',
         'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated',
         'org_geo_updated', 'org_audit_exported', 'edu_verified', 'form_badge_hidden',
-        'form_badge_shown')),
+        'form_badge_shown', 'org_deletion_scheduled', 'org_deletion_cancelled',
+        'passkey_required', 'passkey_released')),
     CONSTRAINT audit_log_org_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT audit_log_workspace_org_fkey
@@ -1796,6 +1826,7 @@ CREATE TABLE oidc_providers (
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX oidc_providers_org_id_key ON oidc_providers (org_id);
+CREATE INDEX oidc_providers_enabled_issuer_idx ON oidc_providers (issuer) WHERE enabled;
 ALTER TABLE oidc_providers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE oidc_providers FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON oidc_providers USING (
@@ -1988,6 +2019,7 @@ CREATE POLICY org_wall ON public_links USING (
 -- the whole server, whichever organization holds it; it is read before the
 -- organization is known. A site is shown while `enabled` and its organization has its
 -- public links on; it is indexed by search engines only with `allow_indexing`.
+-- `modified_by` is the admin who last kept its settings, as for a public link.
 CREATE TABLE public_sites (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     container_id uuid NOT NULL,
@@ -1998,15 +2030,20 @@ CREATE TABLE public_sites (
     allow_search boolean NOT NULL DEFAULT true,
     allow_template_clone boolean NOT NULL DEFAULT false,
     allow_indexing boolean NOT NULL DEFAULT false,
+    modified_by uuid,
     updated_at timestamptz NOT NULL,
     CONSTRAINT public_sites_pkey PRIMARY KEY (org_id, container_id),
     CONSTRAINT public_sites_slug_check CHECK (slug ~ '^[a-z0-9][a-z0-9-]{2,62}[a-z0-9]$'),
     CONSTRAINT public_sites_site_title_check CHECK (char_length(site_title) <= 120),
     CONSTRAINT public_sites_site_description_check CHECK (char_length(site_description) <= 300),
     CONSTRAINT public_sites_container_org_fkey
-        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT public_sites_modified_by_fkey
+        FOREIGN KEY (modified_by) REFERENCES users (id) ON DELETE SET NULL
 );
 CREATE UNIQUE INDEX public_sites_slug_key ON public_sites (slug);
+CREATE INDEX public_sites_modified_by_idx ON public_sites (modified_by)
+    WHERE modified_by IS NOT NULL;
 CREATE TRIGGER public_sites_of_shared_containers
     BEFORE INSERT OR UPDATE OF org_id, container_id ON public_sites
     FOR EACH ROW EXECUTE FUNCTION public_sites_of_shared_containers();
@@ -2110,8 +2147,8 @@ CREATE TABLE mail_outbox (
     CONSTRAINT mail_outbox_pkey PRIMARY KEY (id),
     CONSTRAINT mail_outbox_kind_check CHECK (kind IN (
         'password_reset', 'email_verification', 'email_change', 'email_changed',
-        'email_reverted', 'invitation', 'due_reminder', 'privacy_notice', 'form_quota',
-        'edu_verification')),
+        'email_reverted', 'passkey_added', 'invitation', 'due_reminder', 'privacy_notice',
+        'form_quota', 'edu_verification')),
     CONSTRAINT mail_outbox_lane_check CHECK (lane = CASE
         WHEN kind IN ('invitation', 'due_reminder', 'form_quota') THEN 1
         WHEN kind = 'privacy_notice' THEN 2
@@ -2519,12 +2556,14 @@ CREATE TABLE trip_settings (
     home_currency text NOT NULL DEFAULT 'KRW',
     default_trip_currency text NOT NULL DEFAULT 'USD',
     exchange_rates_json jsonb NOT NULL DEFAULT '{}',
-    principles_json jsonb NOT NULL DEFAULT '[]',
+    budget_home_minor bigint,
     allow_external_geo boolean NOT NULL DEFAULT false,
     share_hide_expenses boolean NOT NULL DEFAULT false,
     share_hide_sensitive_notes boolean NOT NULL DEFAULT true,
     updated_at timestamptz NOT NULL,
     CONSTRAINT trip_settings_pkey PRIMARY KEY (container_id, org_id),
+    CONSTRAINT trip_settings_budget_check CHECK (budget_home_minor IS NULL
+        OR (budget_home_minor >= 0 AND budget_home_minor <= 1000000000000000)),
     CONSTRAINT trip_settings_container_org_fkey
         FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
 );
@@ -2559,145 +2598,6 @@ CREATE INDEX trip_travelers_user_id_idx
 ALTER TABLE trip_travelers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE trip_travelers FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON trip_travelers USING (
-    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
-    OR (SELECT current_setting('fvoci.system', true)) = 'on');
-
-CREATE TABLE trip_stops (
-    id uuid NOT NULL,
-    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
-    container_id uuid NOT NULL,
-    day_date text NOT NULL,
-    sort_order bigint NOT NULL DEFAULT 0,
-    title text NOT NULL,
-    place_name text NOT NULL DEFAULT '',
-    maps_url text NOT NULL DEFAULT '',
-    arrive_time text,
-    depart_time text,
-    open_hours text NOT NULL DEFAULT '',
-    reservation_time text,
-    transit_mode text NOT NULL DEFAULT 'none',
-    transit_minutes bigint,
-    distance_km double precision,
-    route_text text NOT NULL DEFAULT '',
-    transit_maps_url text NOT NULL DEFAULT '',
-    route_polyline text,
-    lat double precision,
-    lng double precision,
-    formatted_address text NOT NULL DEFAULT '',
-    google_place_id text,
-    country_code text,
-    iana_tz text,
-    elevation_m bigint,
-    parking text NOT NULL DEFAULT '',
-    meal_note text NOT NULL DEFAULT '',
-    tips_note text NOT NULL DEFAULT '',
-    gas_note text NOT NULL DEFAULT '',
-    weather_note text NOT NULL DEFAULT '',
-    weather_url text NOT NULL DEFAULT '',
-    file_ids_json jsonb NOT NULL DEFAULT '[]',
-    created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL,
-    CONSTRAINT trip_stops_pkey PRIMARY KEY (org_id, id),
-    CONSTRAINT trip_stops_transit_mode_check
-        CHECK (transit_mode IN ('drive', 'walk', 'transit', 'flight', 'ferry', 'none')),
-    CONSTRAINT trip_stops_transit_minutes_check
-        CHECK (transit_minutes IS NULL OR transit_minutes >= 0),
-    CONSTRAINT trip_stops_distance_km_check
-        CHECK (distance_km IS NULL OR distance_km >= 0),
-    CONSTRAINT trip_stops_lat_check CHECK (lat IS NULL OR (lat >= -90 AND lat <= 90)),
-    CONSTRAINT trip_stops_lng_check CHECK (lng IS NULL OR (lng >= -180 AND lng <= 180)),
-    CONSTRAINT trip_stops_coords_pair_check CHECK ((lat IS NULL) = (lng IS NULL)),
-    CONSTRAINT trip_stops_container_org_fkey
-        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
-);
-CREATE INDEX trip_stops_container_day_idx
-    ON trip_stops (container_id, day_date, sort_order, id);
-ALTER TABLE trip_stops ENABLE ROW LEVEL SECURITY;
-ALTER TABLE trip_stops FORCE ROW LEVEL SECURITY;
-CREATE POLICY org_wall ON trip_stops USING (
-    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
-    OR (SELECT current_setting('fvoci.system', true)) = 'on');
-
-CREATE TABLE trip_wishlist (
-    id uuid NOT NULL,
-    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
-    container_id uuid NOT NULL,
-    category text NOT NULL DEFAULT 'other',
-    region text NOT NULL DEFAULT '',
-    title text NOT NULL,
-    maps_url text NOT NULL DEFAULT '',
-    lat double precision,
-    lng double precision,
-    formatted_address text,
-    google_place_id text,
-    country_code text,
-    notes text NOT NULL DEFAULT '',
-    sort_order bigint NOT NULL DEFAULT 0,
-    created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL,
-    CONSTRAINT trip_wishlist_pkey PRIMARY KEY (org_id, id),
-    CONSTRAINT trip_wishlist_category_check
-        CHECK (category IN ('restaurant', 'attraction', 'indoor_backup', 'cafe', 'other')),
-    CONSTRAINT trip_wishlist_lat_check CHECK (lat IS NULL OR (lat >= -90 AND lat <= 90)),
-    CONSTRAINT trip_wishlist_lng_check CHECK (lng IS NULL OR (lng >= -180 AND lng <= 180)),
-    CONSTRAINT trip_wishlist_coords_pair_check CHECK ((lat IS NULL) = (lng IS NULL)),
-    CONSTRAINT trip_wishlist_container_org_fkey
-        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
-);
-CREATE INDEX trip_wishlist_container_idx
-    ON trip_wishlist (container_id, sort_order, id);
-ALTER TABLE trip_wishlist ENABLE ROW LEVEL SECURITY;
-ALTER TABLE trip_wishlist FORCE ROW LEVEL SECURITY;
-CREATE POLICY org_wall ON trip_wishlist USING (
-    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
-    OR (SELECT current_setting('fvoci.system', true)) = 'on');
-
-CREATE TABLE trip_bookings (
-    id uuid NOT NULL,
-    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
-    container_id uuid NOT NULL,
-    booking_kind text NOT NULL DEFAULT 'lodging',
-    provider text NOT NULL,
-    code_or_flight_no text NOT NULL DEFAULT '',
-    confirmation_no text NOT NULL DEFAULT '',
-    start_at text NOT NULL DEFAULT '',
-    end_at text NOT NULL DEFAULT '',
-    origin_or_region text NOT NULL DEFAULT '',
-    destination_or_address text NOT NULL DEFAULT '',
-    lat double precision,
-    lng double precision,
-    google_place_id text,
-    country_code text,
-    terminal_or_room text NOT NULL DEFAULT '',
-    baggage_note text NOT NULL DEFAULT '',
-    guests_or_drivers text NOT NULL DEFAULT '',
-    total_cost_minor bigint,
-    currency text NOT NULL DEFAULT '',
-    free_cancel_until text,
-    policy_note text NOT NULL DEFAULT '',
-    file_ids_json jsonb NOT NULL DEFAULT '[]',
-    sort_order bigint NOT NULL DEFAULT 0,
-    created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL,
-    CONSTRAINT trip_bookings_pkey PRIMARY KEY (org_id, id),
-    CONSTRAINT trip_bookings_kind_check
-        CHECK (booking_kind IN ('flight', 'rental_car', 'lodging', 'transit_or_pass')),
-    CONSTRAINT trip_bookings_cost_check
-        CHECK (total_cost_minor IS NULL
-            OR (total_cost_minor >= 0 AND total_cost_minor <= 1000000000000000)),
-    CONSTRAINT trip_bookings_lat_check CHECK (lat IS NULL OR (lat >= -90 AND lat <= 90)),
-    CONSTRAINT trip_bookings_lng_check CHECK (lng IS NULL OR (lng >= -180 AND lng <= 180)),
-    CONSTRAINT trip_bookings_coords_pair_check CHECK ((lat IS NULL) = (lng IS NULL)),
-    CONSTRAINT trip_bookings_container_org_fkey
-        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
-);
-CREATE INDEX trip_bookings_container_idx
-    ON trip_bookings (container_id, start_at, sort_order, id);
-CREATE INDEX trip_bookings_cancel_idx
-    ON trip_bookings (container_id, free_cancel_until) WHERE free_cancel_until IS NOT NULL;
-ALTER TABLE trip_bookings ENABLE ROW LEVEL SECURITY;
-ALTER TABLE trip_bookings FORCE ROW LEVEL SECURITY;
-CREATE POLICY org_wall ON trip_bookings USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
@@ -2762,95 +2662,6 @@ CREATE INDEX trip_expense_splits_traveler_idx ON trip_expense_splits (org_id, tr
 ALTER TABLE trip_expense_splits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE trip_expense_splits FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON trip_expense_splits USING (
-    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
-    OR (SELECT current_setting('fvoci.system', true)) = 'on');
-
-CREATE TABLE trip_tasks (
-    id uuid NOT NULL,
-    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
-    container_id uuid NOT NULL,
-    title text NOT NULL,
-    category text NOT NULL DEFAULT '',
-    due_date text,
-    assignee_traveler_id uuid,
-    done boolean NOT NULL DEFAULT false,
-    notes text NOT NULL DEFAULT '',
-    sort_order bigint NOT NULL DEFAULT 0,
-    created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL,
-    CONSTRAINT trip_tasks_pkey PRIMARY KEY (org_id, id),
-    CONSTRAINT trip_tasks_container_org_fkey
-        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
-    CONSTRAINT trip_tasks_assignee_org_fkey
-        FOREIGN KEY (org_id, assignee_traveler_id) REFERENCES trip_travelers (org_id, id)
-        ON DELETE SET NULL (assignee_traveler_id)
-);
-CREATE INDEX trip_tasks_container_idx
-    ON trip_tasks (container_id, done, sort_order, id);
-CREATE INDEX trip_tasks_assignee_idx
-    ON trip_tasks (org_id, assignee_traveler_id) WHERE assignee_traveler_id IS NOT NULL;
-ALTER TABLE trip_tasks ENABLE ROW LEVEL SECURITY;
-ALTER TABLE trip_tasks FORCE ROW LEVEL SECURITY;
-CREATE POLICY org_wall ON trip_tasks USING (
-    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
-    OR (SELECT current_setting('fvoci.system', true)) = 'on');
-
-CREATE TABLE trip_packing_items (
-    id uuid NOT NULL,
-    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
-    container_id uuid NOT NULL,
-    title text NOT NULL,
-    category text NOT NULL DEFAULT '',
-    scope text NOT NULL DEFAULT 'shared',
-    assignee_traveler_id uuid,
-    quantity bigint NOT NULL DEFAULT 1,
-    packed boolean NOT NULL DEFAULT false,
-    notes text NOT NULL DEFAULT '',
-    sort_order bigint NOT NULL DEFAULT 0,
-    created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL,
-    CONSTRAINT trip_packing_items_pkey PRIMARY KEY (org_id, id),
-    CONSTRAINT trip_packing_items_scope_check CHECK (scope IN ('shared', 'personal')),
-    CONSTRAINT trip_packing_items_quantity_check CHECK (quantity >= 1),
-    CONSTRAINT trip_packing_items_container_org_fkey
-        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
-    CONSTRAINT trip_packing_items_assignee_org_fkey
-        FOREIGN KEY (org_id, assignee_traveler_id) REFERENCES trip_travelers (org_id, id)
-        ON DELETE SET NULL (assignee_traveler_id)
-);
-CREATE INDEX trip_packing_items_container_idx
-    ON trip_packing_items (container_id, scope, sort_order, id);
-CREATE INDEX trip_packing_items_assignee_idx
-    ON trip_packing_items (org_id, assignee_traveler_id) WHERE assignee_traveler_id IS NOT NULL;
-ALTER TABLE trip_packing_items ENABLE ROW LEVEL SECURITY;
-ALTER TABLE trip_packing_items FORCE ROW LEVEL SECURITY;
-CREATE POLICY org_wall ON trip_packing_items USING (
-    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
-    OR (SELECT current_setting('fvoci.system', true)) = 'on');
-
-CREATE TABLE trip_contacts (
-    id uuid NOT NULL,
-    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
-    container_id uuid NOT NULL,
-    name text NOT NULL,
-    role_or_label text NOT NULL DEFAULT '',
-    phone text NOT NULL DEFAULT '',
-    email text NOT NULL DEFAULT '',
-    address text NOT NULL DEFAULT '',
-    notes text NOT NULL DEFAULT '',
-    needs_input boolean NOT NULL DEFAULT false,
-    sort_order bigint NOT NULL DEFAULT 0,
-    created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL,
-    CONSTRAINT trip_contacts_pkey PRIMARY KEY (org_id, id),
-    CONSTRAINT trip_contacts_container_org_fkey
-        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
-);
-CREATE INDEX trip_contacts_container_idx
-    ON trip_contacts (container_id, needs_input, sort_order, id);
-ALTER TABLE trip_contacts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE trip_contacts FORCE ROW LEVEL SECURITY;
-CREATE POLICY org_wall ON trip_contacts USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
@@ -3033,7 +2844,7 @@ CREATE TABLE operator_audit_log (
     inspected_by uuid,
     CONSTRAINT operator_audit_log_pkey PRIMARY KEY (id),
     CONSTRAINT operator_audit_log_actor_channel_check
-        CHECK (actor_channel IN ('web_admin', 'unix_socket')),
+        CHECK (actor_channel IN ('web_admin', 'unix_socket', 'org_admin', 'housekeeping')),
     CONSTRAINT operator_audit_log_reason_check CHECK (length(btrim(reason)) > 0),
     CONSTRAINT operator_audit_log_outcome_check
         CHECK (outcome IN ('succeeded', 'refused', 'failed')),
@@ -3093,11 +2904,13 @@ CREATE TABLE privacy_destruction_log (
     CONSTRAINT privacy_destruction_log_pkey PRIMARY KEY (id),
     CONSTRAINT privacy_destruction_log_subject_ref_check CHECK (length(btrim(subject_ref)) > 0),
     CONSTRAINT privacy_destruction_log_kind_check
-        CHECK (kind IN ('account_erased_grace', 'account_erased_operator', 'expired_signup_purged')),
+        CHECK (kind IN ('account_erased_grace', 'account_erased_operator', 'expired_signup_purged',
+            'org_purged_grace', 'org_purged_operator')),
     CONSTRAINT privacy_destruction_log_actor_channel_check
         CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
     CONSTRAINT privacy_destruction_log_reason_check
-        CHECK (reason IN ('grace_period_expired', 'operator_erasure', 'expired_signup_purged')),
+        CHECK (reason IN ('grace_period_expired', 'operator_erasure', 'expired_signup_purged',
+            'org_deletion_grace_expired')),
     CONSTRAINT privacy_destruction_log_actor_user_id_fkey
         FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE RESTRICT
 );
@@ -4094,6 +3907,118 @@ CREATE POLICY org_wall ON fsrs_review_logs USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
+-- An account's passkeys (WebAuthn credentials: a platform authenticator such as Touch ID,
+-- or a security key), the one-time challenges of their ceremonies, the step-up a session
+-- made last, and an organization's own deletion with its wait. Accounts are no
+-- organization's, so neither are their passkeys nor the challenges: global, as sessions.
+CREATE TABLE user_passkeys (
+    id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    credential_id bytea NOT NULL,
+    public_key bytea NOT NULL,
+    algorithm integer NOT NULL,
+    sign_count bigint NOT NULL DEFAULT 0,
+    transports jsonb NOT NULL DEFAULT '[]',
+    label text NOT NULL,
+    backup_eligible boolean NOT NULL,
+    backup_state boolean NOT NULL,
+    made_by_step_up text NOT NULL DEFAULT 'password',
+    created_at timestamptz NOT NULL,
+    last_used_at timestamptz,
+    CONSTRAINT user_passkeys_pkey PRIMARY KEY (id),
+    CONSTRAINT user_passkeys_credential_id_key UNIQUE (credential_id),
+    CONSTRAINT user_passkeys_credential_id_check
+        CHECK (octet_length(credential_id) BETWEEN 1 AND 1023),
+    CONSTRAINT user_passkeys_public_key_check
+        CHECK (octet_length(public_key) BETWEEN 1 AND 2048),
+    CONSTRAINT user_passkeys_algorithm_check CHECK (algorithm IN (-7, -8, -257)),
+    CONSTRAINT user_passkeys_sign_count_check CHECK (sign_count BETWEEN 0 AND 4294967295),
+    CONSTRAINT user_passkeys_transports_check CHECK (jsonb_typeof(transports) = 'array'),
+    CONSTRAINT user_passkeys_label_check CHECK (char_length(label) BETWEEN 1 AND 64),
+    CONSTRAINT user_passkeys_backup_check CHECK (backup_eligible OR NOT backup_state),
+    CONSTRAINT user_passkeys_made_by_step_up_check
+        CHECK (made_by_step_up IN ('password', 'passkey', 'bootstrap')),
+    CONSTRAINT user_passkeys_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE INDEX user_passkeys_user_id_idx ON user_passkeys (user_id, created_at);
+
+-- A challenge is taken once (`DELETE ... RETURNING`): a ceremony that is answered twice,
+-- or late, finds none. One to sign in is nobody's yet; one to register a passkey or to
+-- step up is the session's that asked for it.
+CREATE TABLE webauthn_challenges (
+    id uuid NOT NULL,
+    challenge bytea NOT NULL,
+    purpose text NOT NULL,
+    user_id uuid,
+    session_id uuid,
+    created_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL,
+    CONSTRAINT webauthn_challenges_pkey PRIMARY KEY (id),
+    CONSTRAINT webauthn_challenges_challenge_key UNIQUE (challenge),
+    CONSTRAINT webauthn_challenges_challenge_check CHECK (octet_length(challenge) = 32),
+    CONSTRAINT webauthn_challenges_purpose_check
+        CHECK (purpose IN ('register', 'login', 'step_up')),
+    CONSTRAINT webauthn_challenges_bound_check CHECK ((purpose = 'login') = (session_id IS NULL)
+        AND (session_id IS NULL) = (user_id IS NULL)),
+    CONSTRAINT webauthn_challenges_expiry_check CHECK (expires_at > created_at
+        AND expires_at <= created_at + interval '5 minutes'),
+    CONSTRAINT webauthn_challenges_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT webauthn_challenges_session_id_fkey
+        FOREIGN KEY (session_id) REFERENCES sessions (id) ON DELETE CASCADE
+);
+CREATE INDEX webauthn_challenges_expires_at_idx ON webauthn_challenges (expires_at);
+CREATE INDEX webauthn_challenges_user_id_idx ON webauthn_challenges (user_id)
+    WHERE user_id IS NOT NULL;
+CREATE INDEX webauthn_challenges_session_id_idx ON webauthn_challenges (session_id)
+    WHERE session_id IS NOT NULL;
+
+-- A session made with a passkey names it, and ends with it. What a session showed last of
+-- the account (its password or a passkey), and when, is its step-up: what an operator's
+-- console, an organization's deletion and the like ask to be recent.
+ALTER TABLE sessions
+    ADD COLUMN login_passkey_id uuid,
+    ADD COLUMN stepped_up_at timestamptz,
+    ADD COLUMN step_up_method text,
+    ADD COLUMN step_up_passkey_id uuid,
+    ADD CONSTRAINT sessions_step_up_check
+        CHECK ((stepped_up_at IS NULL) = (step_up_method IS NULL)),
+    ADD CONSTRAINT sessions_step_up_method_check
+        CHECK (step_up_method IN ('password', 'passkey')),
+    ADD CONSTRAINT sessions_step_up_passkey_check
+        CHECK (step_up_passkey_id IS NULL OR step_up_method = 'passkey'),
+    ADD CONSTRAINT sessions_login_passkey_check
+        CHECK (login_passkey_id IS NULL OR login_provider_id IS NULL),
+    ADD CONSTRAINT sessions_login_passkey_id_fkey
+        FOREIGN KEY (login_passkey_id) REFERENCES user_passkeys (id) ON DELETE CASCADE,
+    ADD CONSTRAINT sessions_step_up_passkey_id_fkey
+        FOREIGN KEY (step_up_passkey_id) REFERENCES user_passkeys (id) ON DELETE SET NULL;
+CREATE INDEX sessions_login_passkey_id_idx ON sessions (login_passkey_id)
+    WHERE login_passkey_id IS NOT NULL;
+CREATE INDEX sessions_step_up_passkey_id_idx ON sessions (step_up_passkey_id)
+    WHERE step_up_passkey_id IS NOT NULL;
+
+-- An organization its administrator asked to delete is out of use (`deleted_at`) and is
+-- removed for good once `purge_after` passes, unless the asking is taken back: never the
+-- server's own organization, never an account's own space. `require_passkey` makes its
+-- administrators show a passkey, not a password, for what changes its security.
+ALTER TABLE organizations
+    ADD COLUMN purge_after timestamptz,
+    ADD COLUMN deletion_requested_by uuid,
+    ADD COLUMN require_passkey boolean NOT NULL DEFAULT false,
+    ADD COLUMN require_passkey_at timestamptz,
+    ADD CONSTRAINT organizations_purge_check CHECK (purge_after IS NULL
+        OR (deleted_at IS NOT NULL AND kind = 'shared' AND NOT is_system)),
+    ADD CONSTRAINT organizations_require_passkey_at_check
+        CHECK (require_passkey OR require_passkey_at IS NULL),
+    ADD CONSTRAINT organizations_deletion_requested_by_fkey
+        FOREIGN KEY (deletion_requested_by) REFERENCES users (id) ON DELETE SET NULL;
+CREATE INDEX organizations_purge_after_idx ON organizations (purge_after)
+    WHERE purge_after IS NOT NULL;
+CREATE INDEX organizations_deletion_requested_by_idx ON organizations (deletion_requested_by)
+    WHERE deletion_requested_by IS NOT NULL;
+
 -- The reader of a workspace: the feeds its members subscribe to (RSS 2.0 and Atom 1.0),
 -- read by the server through the guard of the addresses people name, at most 200 for a
 -- workspace (`fvoci_model::reader::MAX_FEEDS`). `etag` and `last_modified` are the
@@ -4382,6 +4307,194 @@ CREATE TRIGGER wiki_revision_seal_signoffs_are_kept
 ALTER TABLE wiki_revision_seal_signoffs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wiki_revision_seal_signoffs FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON wiki_revision_seal_signoffs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Daily routines of a workspace: a habit checked off (`check`) or a quantity logged
+-- (`metric`) toward `target_value` on `target_days_per_week` days of each ISO week. In a
+-- shared workspace every member sees them and logs their own days; in a user's own space
+-- they are the owner's. At most 100 are active (`archived_at IS NULL`) per workspace and
+-- 500 in all, held by the store under the workspace's row lock.
+CREATE TABLE routines (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    created_by uuid,
+    title text NOT NULL,
+    icon text NOT NULL DEFAULT '',
+    color text NOT NULL DEFAULT 'green',
+    kind text NOT NULL,
+    unit text NOT NULL DEFAULT '',
+    target_value double precision NOT NULL DEFAULT 1,
+    target_days_per_week smallint NOT NULL DEFAULT 5,
+    sort_order integer NOT NULL DEFAULT 0,
+    archived_at timestamptz,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT routines_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT routines_title_check CHECK (char_length(title) BETWEEN 1 AND 80),
+    CONSTRAINT routines_icon_check CHECK (char_length(icon) <= 16),
+    CONSTRAINT routines_color_check CHECK (color IN (
+        'green', 'teal', 'blue', 'violet', 'rose', 'amber', 'slate')),
+    CONSTRAINT routines_kind_check CHECK (kind IN ('check', 'metric')),
+    CONSTRAINT routines_unit_check CHECK (char_length(unit) <= 24),
+    CONSTRAINT routines_target_value_check CHECK (target_value > 0 AND target_value <= 1000000),
+    CONSTRAINT routines_target_days_check CHECK (target_days_per_week BETWEEN 1 AND 7),
+    CONSTRAINT routines_check_target_check CHECK (kind = 'metric' OR target_value = 1),
+    CONSTRAINT routines_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT routines_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX routines_workspace_order_idx
+    ON routines (org_id, workspace_id, sort_order, created_at, id);
+CREATE INDEX routines_created_by_idx ON routines (created_by) WHERE created_by IS NOT NULL;
+ALTER TABLE routines ENABLE ROW LEVEL SECURITY;
+ALTER TABLE routines FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON routines USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- One member's day of a routine (`log_date` `YYYY-MM-DD` in their time zone): the value
+-- (`1` for a habit checked off) and a short note. A value of 0 is no row: unchecking
+-- deletes it. `workspace_id` is the routine's, copied in by the one statement that
+-- writes a row. Each member reads and writes only their own; teammates see values,
+-- never notes.
+CREATE TABLE routine_logs (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    routine_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    log_date text NOT NULL,
+    value double precision NOT NULL,
+    note text NOT NULL DEFAULT '',
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT routine_logs_pkey PRIMARY KEY (org_id, routine_id, user_id, log_date),
+    CONSTRAINT routine_logs_date_check CHECK (log_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+    CONSTRAINT routine_logs_value_check CHECK (value >= 0 AND value <= 1000000),
+    CONSTRAINT routine_logs_note_check CHECK (char_length(note) <= 280),
+    CONSTRAINT routine_logs_routine_org_fkey
+        FOREIGN KEY (org_id, routine_id) REFERENCES routines (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT routine_logs_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT routine_logs_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE INDEX routine_logs_workspace_user_date_idx
+    ON routine_logs (org_id, workspace_id, user_id, log_date DESC);
+CREATE INDEX routine_logs_routine_date_idx
+    ON routine_logs (org_id, routine_id, log_date DESC);
+CREATE INDEX routine_logs_user_idx ON routine_logs (user_id);
+ALTER TABLE routine_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE routine_logs FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON routine_logs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Taste and place catalogs of a workspace (`/w/{workspaceId}/catalog`): a team's or one
+-- person's collections of restaurants, cafes, books, films and exhibitions. Each entry has
+-- a half-star rating (`rating_half` 1..=10 is 0.5..=5.0), a one-line review, an optional
+-- place and an optional cover photo, a counted reference of `blobs`: whatever removes an
+-- entry, or its cover, gives the reference back (the store never lets a cascade do it).
+CREATE TABLE catalogs (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    created_by uuid NOT NULL,
+    title text NOT NULL,
+    icon text NOT NULL DEFAULT '',
+    category text NOT NULL,
+    description text NOT NULL DEFAULT '',
+    sort_order bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT catalogs_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT catalogs_title_check CHECK (char_length(title) BETWEEN 1 AND 100),
+    CONSTRAINT catalogs_icon_check CHECK (char_length(icon) <= 16),
+    CONSTRAINT catalogs_category_check
+        CHECK (category IN ('dining', 'cafe_drink', 'book', 'film', 'exhibition', 'other')),
+    CONSTRAINT catalogs_description_check CHECK (char_length(description) <= 1000),
+    CONSTRAINT catalogs_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT catalogs_created_by_fkey FOREIGN KEY (created_by) REFERENCES users (id)
+);
+CREATE INDEX catalogs_workspace_idx ON catalogs (workspace_id, sort_order, created_at, id);
+CREATE INDEX catalogs_created_by_idx ON catalogs (created_by);
+ALTER TABLE catalogs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE catalogs FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON catalogs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE catalog_entries (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    catalog_id uuid NOT NULL,
+    created_by uuid NOT NULL,
+    title text NOT NULL,
+    subtitle text NOT NULL DEFAULT '',
+    rating_half smallint,
+    one_liner text NOT NULL DEFAULT '',
+    notes text NOT NULL DEFAULT '',
+    experienced_on text NOT NULL DEFAULT '',
+    tags_json jsonb NOT NULL DEFAULT '[]',
+    cover_blob_id uuid,
+    cover_content_type text,
+    place_name text NOT NULL DEFAULT '',
+    region text NOT NULL DEFAULT '',
+    formatted_address text NOT NULL DEFAULT '',
+    maps_url text NOT NULL DEFAULT '',
+    lat double precision,
+    lng double precision,
+    country_code text,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT catalog_entries_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT catalog_entries_title_check CHECK (char_length(title) BETWEEN 1 AND 200),
+    CONSTRAINT catalog_entries_subtitle_check CHECK (char_length(subtitle) <= 200),
+    CONSTRAINT catalog_entries_rating_half_check
+        CHECK (rating_half IS NULL OR (rating_half >= 1 AND rating_half <= 10)),
+    CONSTRAINT catalog_entries_one_liner_check CHECK (char_length(one_liner) <= 300),
+    CONSTRAINT catalog_entries_notes_check CHECK (char_length(notes) <= 10000),
+    CONSTRAINT catalog_entries_experienced_on_check
+        CHECK (experienced_on = '' OR experienced_on ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+    CONSTRAINT catalog_entries_tags_check
+        CHECK (jsonb_typeof(tags_json) = 'array' AND jsonb_array_length(tags_json) <= 10),
+    CONSTRAINT catalog_entries_cover_pair_check
+        CHECK ((cover_blob_id IS NULL) = (cover_content_type IS NULL)),
+    CONSTRAINT catalog_entries_cover_type_check CHECK (cover_content_type IS NULL
+        OR cover_content_type IN ('image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif')),
+    CONSTRAINT catalog_entries_place_check CHECK (
+        char_length(place_name) <= 200 AND char_length(region) <= 100
+        AND char_length(formatted_address) <= 500 AND char_length(maps_url) <= 2048),
+    CONSTRAINT catalog_entries_lat_check CHECK (lat IS NULL OR (lat >= -90 AND lat <= 90)),
+    CONSTRAINT catalog_entries_lng_check CHECK (lng IS NULL OR (lng >= -180 AND lng <= 180)),
+    CONSTRAINT catalog_entries_coords_pair_check CHECK ((lat IS NULL) = (lng IS NULL)),
+    CONSTRAINT catalog_entries_country_code_check
+        CHECK (country_code IS NULL OR country_code ~ '^[A-Z]{2}$'),
+    CONSTRAINT catalog_entries_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT catalog_entries_catalog_org_fkey
+        FOREIGN KEY (org_id, catalog_id) REFERENCES catalogs (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT catalog_entries_cover_org_fkey
+        FOREIGN KEY (org_id, cover_blob_id) REFERENCES blobs (org_id, blob_id),
+    CONSTRAINT catalog_entries_created_by_fkey FOREIGN KEY (created_by) REFERENCES users (id)
+);
+-- The keyset pages of a catalog and of every catalog of a workspace, newest first. A
+-- catalog is named by its organization too: the first serves the key to `catalogs`.
+CREATE INDEX catalog_entries_catalog_keyset_idx
+    ON catalog_entries (org_id, catalog_id, experienced_on DESC, created_at DESC, id DESC);
+CREATE INDEX catalog_entries_workspace_keyset_idx
+    ON catalog_entries (workspace_id, experienced_on DESC, created_at DESC, id DESC);
+CREATE INDEX catalog_entries_placed_idx
+    ON catalog_entries (workspace_id, lat, lng) WHERE lat IS NOT NULL;
+CREATE INDEX catalog_entries_cover_idx
+    ON catalog_entries (org_id, cover_blob_id) WHERE cover_blob_id IS NOT NULL;
+CREATE INDEX catalog_entries_created_by_idx ON catalog_entries (created_by);
+ALTER TABLE catalog_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE catalog_entries FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON catalog_entries USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 -- The record of the migrations is read, never written, by every role but its owner, the

@@ -334,7 +334,7 @@ Meilisearch(`search_engine`이 `"meilisearch"`)는 서버가 `search_index`라�
 | `search_api_key` | `FVOCI_SEARCH_API_KEY` | 문자열 | `""` | 사용자·비밀번호 대신 쓰는 API 키(공백 없는 ASCII). 검색 서버가 Elasticsearch나 OpenSearch(`search_engine`이 `"opensearch"`)면 인코딩된 키를 `Authorization: ApiKey …`로 보낸다: Elasticsearch가 받고, OpenSearch는 3.7 이상에서 그 인증을 켠 경우(보안 플러그인에 API 키 인증이 설정된 경우)에만 받으며 구형 OpenSearch는 받지 않는다. Meilisearch(`"meilisearch"`)면 같은 키를 `Authorization: Bearer …`로 보낸다(마스터 키나 위 권한의 키). 루프백이 아닌 주소의 Meilisearch에는 이 키가 있어야 하고, 없으면 시작하지 않는다. 사용자·비밀번호와 함께 주면 시작하지 않는다 |
 | `search_index` | `FVOCI_SEARCH_INDEX` | 문자열 | `"fvoci"` | 이 서버의 색인 이름. 소문자·숫자·`-`·`_`로 100자까지, 글자나 숫자로 시작한다. 서버 하나(DB 하나)에 색인 하나다: 같은 검색 서버를 여러 fvoci 서버가 쓰면 저마다 다른 이름을 준다. 같은 이름을 주면 서로의 색인을 지우고 다시 만들고, DB를 복제한 서버(스테이징)가 운영 서버와 같은 이름을 쓰면 운영 서버의 색인에 쓴다 |
 | `search_ca_file` | `FVOCI_SEARCH_CA_FILE` | 문자열 | `""` | 검색 서버 HTTPS 연결에만 추가로 신뢰할 루트 인증서 PEM 파일 경로(시스템 루트에 더하며 OIDC·웹훅·S3·메일 클라이언트의 TLS 신뢰에는 영향을 주지 않는다). `search_url` 없이 주거나 파일을 읽을 수 없거나 유효한 인증서가 없으면 시작하지 않는다 |
-| `search_requests_per_second` | `FVOCI_SEARCH_REQUESTS_PER_SECOND` | 정수 | `5` | 한 사람이 1초에 할 수 있는 검색 수(쉬었다가는 한 번에 그 두 배까지). 검색 서버에서 찾든 DB에서 찾든 같다. 넘으면 429와 `Retry-After`. `0`이면 한도가 없다 |
+| `search_requests_per_second` | `FVOCI_SEARCH_REQUESTS_PER_SECOND` | 정수 | `5` | 한 사람이 1초에 할 수 있는 검색 수(쉬었다가는 한 번에 그 두 배까지). 검색 서버에서 찾든 DB에서 찾든 같다. 공개 사이트(`/s/{slug}`)의 검색은 접속 주소(IPv6는 /64)마다 같은 수이고, 서버 전체에서 한 번에 둘까지 돈다. 넘으면 429와 `Retry-After`. `0`이면 한도가 없다 |
 
 ## 키: 조직의 로그인 공급자
 
@@ -400,6 +400,15 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 | `google_static_maps_api_url` | `FVOCI_GOOGLE_STATIC_MAPS_API_URL` | 문자열 | `"https://maps.googleapis.com"` | Google Maps Static API 기준 주소(`https://호스트[:포트]`, `http`는 루프백 IP만 허용) |
 | `geo_requests_per_user_hour` | `FVOCI_GEO_REQUESTS_PER_USER_HOUR` | 정수 | `60` | 운영자 키 사용 시 한 사람이 한 시간에 할 수 있는 지리 프록시 요청 수. 넘으면 429와 `Retry-After`. `0`이면 한도가 없다 |
 | `geo_requests_per_org_hour` | `FVOCI_GEO_REQUESTS_PER_ORG_HOUR` | 정수 | `300` | 운영자 키 사용 시 한 조직이 함께 한 시간에 할 수 있는 지리 프록시 요청 수. `0`이면 한도가 없다 |
+
+## 키: 회계 데이터 서비스 (운영자 전용 비밀 모듈)
+
+회계 데이터 모듈은 서버 운영자가 조직마다 켜는 비밀 모듈이다(`PUT /api/v1/operator/orgs/{orgId}/secret-modules`, 단계 인증과 사유, `operator_audit_log`). 요금제의 기능이 아니며 어느 등급도 켜지 않는다. 꺼진 조직에는 `/api/v1/w/{workspaceId}/accounting-data/*`가 없는 경로와 같은 404이고, 작업 공간·조직 목록에도 아무 표시가 없다. 데이터는 이 서버가 아니라 운영자가 따로 돌리는 읽기 전용 서비스에 있고, 서버는 그 서비스의 일반 HTTP 클라이언트일 뿐이다: 데이터셋·변수·표의 규칙은 이 저장소에 없다. 서버는 요청의 추출 명세만 보내고(작업 공간·보드·위키·개인 공간·일기의 내용, 사용자·조직의 식별자는 보내지 않는다), 리다이렉트를 따르지 않으며 프록시 환경 변수를 쓰지 않고, 연결 시마다 DNS 해석 결과를 검사해 링크 로컬·IMDS·미지정·멀티캐스트·브로드캐스트 주소를 막는다. 동시 요청은 전역·조직·사용자별 상한으로 제한하고(초과 시 429 `Retry-After`), 시간 제한은 상태·사전·계보 5초, 미리 보기 15초, 내보내기 30초이며 JSON 응답은 최대 4 MiB, 내보내기는 50 MiB까지다. 서비스가 답하지 않거나 이상한 답을 주면 503이며 서비스의 주소·토큰·오류 본문은 응답과 로그에 나오지 않는다.
+
+| 키 | 환경 변수 | 형 | 기본값 | 뜻 |
+|---|---|---|---|---|
+| `accounting_data_url` | `FVOCI_ACCOUNTING_DATA_URL` | 문자열 | `""` | 회계 데이터 서비스의 주소(`https://호스트[:포트]`, 로컬 루프백 `127.0.0.1`·`[::1]`·`localhost`에 한해 `http://` 허용; 경로·질의·자격 및 링크 로컬/미지정/멀티캐스트/브로드캐스트 주소 금지). 시작할 때 한 번 읽고 검사하며 요청이 바꾸지 못한다. 비우면 모듈의 상태가 `configured: false`다 |
+| `accounting_data_token` | `FVOCI_ACCOUNTING_DATA_TOKEN` | 문자열 | `""` | 서비스에 `Authorization: Bearer`로 보내는 토큰. 주소와 함께만 쓴다(한쪽만 있으면 시작 오류). 공백 없는 출력 가능 ASCII 32–4096자(서비스가 요구하는 길이)이며 로그·오류·`Debug`에 남기지 않는다 |
 
 ## 키: 조직의 요금제
 

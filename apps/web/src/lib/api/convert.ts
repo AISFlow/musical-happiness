@@ -93,6 +93,7 @@ export function workspaceOf(workspace: Schemas['UserWorkspace']): WorkspaceInfo 
     ssoRequired: workspace.ssoRequired,
     passwordRequired: workspace.passwordRequired,
     trashRetentionDays: workspace.trashRetentionDays,
+    ...(workspace.secretAccountingEnabled ? { secretAccountingEnabled: true } : {}),
   };
 }
 

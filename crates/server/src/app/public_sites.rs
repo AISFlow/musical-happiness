@@ -8,14 +8,17 @@
 //! of a card and of a view's filter, and the mentions of a body are emptied, and a
 //! reference keeps its identifier only for a page or a card of the site.
 
+use std::collections::HashSet;
+use std::net::IpAddr;
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use fvoci_model::{
-    BlockType, ContainerKind, ContainerKinds, Page, PersonProperties, PublicSite, PublicSiteHit,
-    PublicSiteShell,
+    Block, BlockType, Body, ContainerKind, ContainerKinds, Page, PersonProperties, PublicSite,
+    PublicSiteHit, PublicSiteShell,
 };
-use fvoci_store::{SiteSearch, StoreError, Taken};
+use fvoci_store::public_sites::SiteSearch;
+use fvoci_store::{StoreError, Taken};
 
 use super::{App, CardPreviews, ListPage};
 use crate::error::{AppError, OrMissing as _, Reason};
@@ -53,6 +56,8 @@ pub struct SiteClone<'a> {
     pub workspace_id: &'a str,
     /// The copy's title; `None` or blank for the site's container's, with `copy`.
     pub title: Option<&'a str>,
+    /// The client's address, which an address that opens nothing counts against.
+    pub address: Option<IpAddr>,
 }
 
 impl App {
@@ -73,9 +78,9 @@ impl App {
             }))
     }
 
-    /// Publishes a board or a wiki as `site` says, or changes its site, and returns it as
-    /// stored. Enabling it is refused while the organization has its public links off;
-    /// changing a site that stays off is not.
+    /// Publishes a board or a wiki as `site` says, or changes its site, as `user_id` asks,
+    /// and returns it as stored. Enabling it is refused while the organization has its
+    /// public links off; changing a site that stays off is not.
     ///
     /// # Errors
     ///
@@ -83,7 +88,11 @@ impl App {
     /// `public_links_off` for a site enabled while the organization's public links are
     /// off, 404 for no such board or wiki, 409 with the reason `slug_taken` for an
     /// address another site has, and the store's error.
-    pub async fn put_public_site(&self, mut site: PublicSite) -> Result<PublicSite, AppError> {
+    pub async fn put_public_site(
+        &self,
+        mut site: PublicSite,
+        user_id: &str,
+    ) -> Result<PublicSite, AppError> {
         site.validate()?;
         if site.enabled && !self.public_links_on().await? {
             return Err(
@@ -91,7 +100,7 @@ impl App {
                     .with_reason(Reason::PublicLinksOff),
             );
         }
-        match self.store().put_public_site(&site).await {
+        match self.store().put_public_site(&site, user_id).await {
             Ok(stored) => Ok(stored),
             Err(StoreError::Conflict(Taken::SiteSlug)) => {
                 Err(AppError::conflict("another site has the address")
@@ -199,12 +208,7 @@ impl OpenedSite {
         if self.kind == ContainerKind::Wiki {
             shell.pages = app.page_tree(id).await?;
         } else {
-            let people = container.person_properties();
             let mut views = app.blocks(id, None, Some(&BlockType::View)).await?;
-            for view in &mut views {
-                view.hide_people(&people);
-            }
-            shell.views = views.into_iter().map(fvoci_model::Block::outward).collect();
             let more = PublicSiteShell::CARDS_MAX + 1;
             let page = ListPage {
                 page: 0,
@@ -217,9 +221,15 @@ impl OpenedSite {
             // A card template is no card of the site.
             cards.retain(|card| !card.is_template);
             cards.truncate(PublicSiteShell::CARDS_MAX);
-            for card in &mut cards {
-                card.hide_people(&people);
+            for people in self.people_since(container.person_properties()).await? {
+                for view in &mut views {
+                    view.hide_people(&people);
+                }
+                for card in &mut cards {
+                    card.hide_people(&people);
+                }
             }
+            shell.views = views.into_iter().map(fvoci_model::Block::outward).collect();
             shell.cards = cards;
             shell.card_properties = container.card_properties;
         }
@@ -235,34 +245,110 @@ impl OpenedSite {
     /// Returns 404 for anything but a live page or card of the site, and the store's
     /// error.
     pub async fn page(&self, page_id: &str) -> Result<Page, AppError> {
-        let app = &self.app;
-        let id = self.container_id();
         if self.kind == ContainerKind::Wiki {
-            let mut page = app.page_of(id, page_id).await?;
-            let shown = app.pages_named_on(id, page.body.as_ref()).await?;
+            let mut page = self.block_of_site(page_id).await?;
+            let shown = self.shown_among(&page).await?;
             // A wiki has no properties of people: the writers and the mentions name one.
             page.hide_people(&PersonProperties::default());
             page.clear_references_but(&shown);
             return Ok(Page::from(page));
         }
-        let mut card = app.block(page_id).await.or_missing("page")?;
-        if card.container_id != id || card.block_type != BlockType::Card || card.is_template() {
-            return Err(AppError::not_found("page"));
+        let before = self.app.container(self.container_id()).await?;
+        let mut card = self.block_of_site(page_id).await?;
+        let shown = self.shown_among(&card).await?;
+        for people in self.people_since(before.person_properties()).await? {
+            card.hide_people(&people);
         }
-        let people = app.container(id).await?.person_properties();
-        let shown = app.cards_named_on(id, card.body.as_ref()).await?;
-        card.hide_people(&people);
         card.clear_references_but(&shown);
         Ok(Page::from(card.outward()))
     }
 
-    /// The pages of a wiki's site, or the cards of a board's, whose title or text holds
-    /// every word of `q` (at most the first eight), at most `limit` of them: those whose
-    /// title holds every word first. Nothing for a `q` without a word.
+    /// Those of the pages or cards the body of `block` names that the site shows: no
+    /// card template, nothing of another container, nothing in the trash.
+    async fn shown_among(&self, block: &Block) -> Result<HashSet<String>, AppError> {
+        let mut named: Vec<&str> = block.body.iter().flat_map(Body::reference_ids).collect();
+        named.sort_unstable();
+        named.dedup();
+        let store = self.app.store();
+        Ok(store
+            .public_site_blocks_among(self.container_id(), self.kind, &named)
+            .await?)
+    }
+
+    /// The person properties of the site's board to hide what was read with: `before`,
+    /// read before it, and, if they changed meanwhile, those read now. A property that
+    /// became a person property between the two reads, its users set since, is one in
+    /// the later; one that stopped being one, in the earlier. Hidden by each, what was
+    /// read names nobody.
     ///
     /// # Errors
     ///
-    /// Returns 503 if the search took too long, and the store's error.
+    /// Returns 404 for a container that went meanwhile, and the store's error.
+    pub(crate) async fn people_since(
+        &self,
+        before: PersonProperties,
+    ) -> Result<Vec<PersonProperties>, AppError> {
+        let now = self.app.container(self.container_id()).await?;
+        let now = now.person_properties();
+        Ok(if now == before {
+            vec![before]
+        } else {
+            vec![before, now]
+        })
+    }
+
+    /// The title of a page of a wiki's site, or of a card of a board's, as [`Self::page`]
+    /// reads it, without what its body names.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::page`].
+    pub async fn page_title(&self, page_id: &str) -> Result<String, AppError> {
+        Ok(self.block_of_site(page_id).await?.title)
+    }
+
+    /// The page `page_id` of a wiki's site, or the card of a board's that is no template,
+    /// as stored.
+    async fn block_of_site(&self, page_id: &str) -> Result<Block, AppError> {
+        let id = self.container_id();
+        if self.kind == ContainerKind::Wiki {
+            return self.app.page_of(id, page_id).await;
+        }
+        let card = self.app.block(page_id).await.or_missing("page")?;
+        if card.container_id != id || card.block_type != BlockType::Card || card.is_template() {
+            return Err(AppError::not_found("page"));
+        }
+        Ok(card)
+    }
+
+    /// Whether the site shows the file `file_id`: in the body of one of its pages or
+    /// cards, or in a card's preview, which is of its body. A file only an attachment, a
+    /// comment or a card template has is not the site's, nor is it copied with it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub async fn shows_file(&self, file_id: &str) -> Result<bool, AppError> {
+        // A name no stored file has is looked up nowhere: no NUL reaches the database.
+        if !fvoci_model::is_file_id(file_id) {
+            return Ok(false);
+        }
+        let store = self.app.store();
+        Ok(store
+            .public_site_shows_file(self.container_id(), self.kind, file_id)
+            .await?)
+    }
+
+    /// The pages of a wiki's site, or the cards of a board's, whose title or text holds
+    /// every word of `q` (at most the first eight), at most `limit` of them: those whose
+    /// title holds every word first. Nothing for a `q` without a word. It waits for a
+    /// turn among the searches of sites (`Search::sites`) within its time, and holds the
+    /// turn while its statement runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns 503 if no turn was free in time or the search took too long, and the
+    /// store's error.
     pub async fn search(&self, q: &str, limit: i64) -> Result<Vec<PublicSiteHit>, AppError> {
         let words: Vec<String> = q
             .split_whitespace()
@@ -272,12 +358,18 @@ impl OpenedSite {
         if words.is_empty() {
             return Ok(Vec::new());
         }
+        let by = Instant::now() + SEARCH_TIME;
+        let Some(_turn) = self.app.search().sites().turn(by).await else {
+            return Err(AppError::service_unavailable(
+                "too many searches of sites run at once",
+            ));
+        };
         let search = SiteSearch {
             container_id: self.container_id(),
             kind: self.kind,
             words: &words,
             limit: limit.clamp(1, SITE_SEARCH_MAX_HITS),
-            by: Instant::now() + SEARCH_TIME,
+            by,
         };
         self.app
             .store()

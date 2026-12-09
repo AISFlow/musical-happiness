@@ -37,6 +37,31 @@ export function clampScale(scale: number): number {
   return Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale));
 }
 
+const STATIC_MAP_MIN = 64;
+const STATIC_MAP_MAX = 640;
+
+/**
+ * Scales `(width, height)` into Google Static Maps' valid `64..=640` pixel bounds,
+ * preserving aspect ratio when either side exceeds 640px.
+ */
+export function clampStaticMapSize(
+  width: number,
+  height: number,
+): { width: number; height: number } {
+  let w = Number.isFinite(width) && width > 0 ? width : 320;
+  let h = Number.isFinite(height) && height > 0 ? height : 320;
+  const longest = Math.max(w, h);
+  if (longest > STATIC_MAP_MAX) {
+    const scale = STATIC_MAP_MAX / longest;
+    w *= scale;
+    h *= scale;
+  }
+  return {
+    width: Math.max(STATIC_MAP_MIN, Math.min(STATIC_MAP_MAX, Math.round(w))),
+    height: Math.max(STATIC_MAP_MIN, Math.min(STATIC_MAP_MAX, Math.round(h))),
+  };
+}
+
 /**
  * The view that shows every point inside `width`×`height` less `padding` at
  * each edge; a single point (or none) is shown close up, at a city's zoom.

@@ -1,13 +1,11 @@
-//! `'Today'` integration queries for `Trip` containers:
-//! - Active or upcoming (`D-7` .. `end_date`) readable trips with today's stops & check-ins.
-//! - Free-cancellation deadlines (`free_cancel_until`) expiring within 3 days (`today` .. `today + 3d`).
+//! The trips `'Today'` shows: the readable ones that are on or start within a week
+//! (`D-7` .. `end_date`), each with its note of today and how far its checklists are.
 
 use std::collections::BTreeMap;
 
 use fvoci_model::{
-    ContainerKind, ContainerVisibility, TODAY_SECTION_LIMIT, TodayTripCancelWarning,
-    TodayTripCheckinSummary, TodayTripItem, TodayTripStopSummary, TodayWorkspaceMeta,
-    TripBookingKind, WorkspaceRole, add_days, days_between,
+    ContainerKind, ContainerVisibility, TODAY_SECTION_LIMIT, TodayTripItem, TodayTripNote,
+    TodayWorkspaceMeta, WorkspaceRole, add_days, days_between,
 };
 
 use crate::Store;
@@ -19,13 +17,11 @@ use crate::error::StoreError;
 pub(crate) struct WorkspaceTodayTrips {
     pub trips: Vec<TodayTripItem>,
     pub has_more_trips: bool,
-    pub cancel_warnings: Vec<TodayTripCancelWarning>,
-    pub has_more_cancel_warnings: bool,
 }
 
 impl Store {
-    /// Reads active/upcoming (`D-7`..`end_date`) readable trips and 3-day `free_cancel_until`
-    /// booking cancellation warnings for `user_id` inside `workspace_id`.
+    /// Reads the active and upcoming (`D-7`..`end_date`) trips `user_id` reads inside
+    /// `workspace_id`, with their notes' checklists.
     pub(crate) async fn workspace_today_trips(
         &self,
         workspace_id: &str,
@@ -36,32 +32,18 @@ impl Store {
         let Some(upcoming_until) = add_days(today_str, 7) else {
             return Ok(empty_today_trips());
         };
-        let Some(cancel_until) = add_days(today_str, 3) else {
-            return Ok(empty_today_trips());
-        };
         self.with_conn(async |scope| {
             let visible = list_readable_trips(scope, workspace_id, user_id).await?;
             if visible.is_empty() {
                 return Ok(empty_today_trips());
             }
             let trip_ids: Vec<&str> = visible.iter().map(|t| t.id.as_str()).collect();
-            let stops_today = load_today_stops(scope, &trip_ids, today_str).await?;
-            let checkins_today = load_today_checkins(scope, &trip_ids, today_str).await?;
-            let (trips, has_more_trips) = assemble_today_trips(
-                &visible,
-                workspace,
-                today_str,
-                &upcoming_until,
-                &stops_today,
-                &checkins_today,
-            );
-            let (cancel_warnings, has_more_cancel_warnings) =
-                load_cancel_warnings(scope, &visible, workspace, today_str, &cancel_until).await?;
+            let tasks = load_note_tasks(scope, &trip_ids, today_str).await?;
+            let (trips, has_more_trips) =
+                assemble_today_trips(&visible, workspace, today_str, &upcoming_until, tasks);
             Ok(WorkspaceTodayTrips {
                 trips,
                 has_more_trips,
-                cancel_warnings,
-                has_more_cancel_warnings,
             })
         })
         .await
@@ -72,8 +54,6 @@ pub(crate) fn empty_today_trips() -> WorkspaceTodayTrips {
     WorkspaceTodayTrips {
         trips: Vec::new(),
         has_more_trips: false,
-        cancel_warnings: Vec::new(),
-        has_more_cancel_warnings: false,
     }
 }
 
@@ -128,69 +108,44 @@ async fn list_readable_trips(
     Ok(out)
 }
 
-async fn load_today_stops(
-    scope: &mut Scope<'_>,
-    trip_ids: &[&str],
-    today_str: &str,
-) -> Result<BTreeMap<String, Vec<TodayTripStopSummary>>, StoreError> {
-    let mut sql = scope.sql(
-        "SELECT container_id, id, title, place_name, arrive_time, depart_time \
-         FROM trip_stops WHERE day_date = ",
-    );
-    sql.bind(today_str)
-        .push_bind(" AND org_id = ", scope.org()?)
-        .push(" AND container_id IN (")
-        .bind_list(trip_ids.iter().copied().map(Id))
-        .push(") ORDER BY container_id ASC, sort_order ASC, id ASC");
-    let mut map: BTreeMap<String, Vec<TodayTripStopSummary>> = BTreeMap::new();
-    for row in scope.fetch_all(sql).await? {
-        let cid = row.id(0)?;
-        map.entry(cid).or_default().push(TodayTripStopSummary {
-            stop_id: row.id(1)?,
-            title: row.text(2)?,
-            place_name: row.text(3)?,
-            arrive_time: row.opt_text(4)?,
-            depart_time: row.opt_text(5)?,
-        });
-    }
-    Ok(map)
+/// The checklist items of the notes of each of `trip_ids`, and its note of `today`.
+#[derive(Debug, Default)]
+struct NoteTasks {
+    total: u32,
+    done: u32,
+    today: Option<TodayTripNote>,
 }
 
-async fn load_today_checkins(
+async fn load_note_tasks(
     scope: &mut Scope<'_>,
     trip_ids: &[&str],
     today_str: &str,
-) -> Result<BTreeMap<String, Vec<TodayTripCheckinSummary>>, StoreError> {
+) -> Result<BTreeMap<String, NoteTasks>, StoreError> {
     let mut sql = scope.sql(
-        "SELECT container_id, id, booking_kind, provider, confirmation_no, start_at \
-         FROM trip_bookings WHERE org_id = ",
+        "SELECT container_id, id, title, fields ->> 'tripSectionKind', fields ->> 'dayDate', \
+         body_tasks_total, body_tasks_done FROM blocks WHERE org_id = ",
     );
     sql.bind(scope.org()?)
-        .push(" AND container_id IN (")
+        .push(" AND type = 'page' AND parent_id IS NULL AND container_id IN (")
         .bind_list(trip_ids.iter().copied().map(Id))
-        .push(") ORDER BY container_id ASC, start_at ASC, sort_order ASC, id ASC");
-    let mut map: BTreeMap<String, Vec<TodayTripCheckinSummary>> = BTreeMap::new();
+        .push(") ORDER BY container_id ASC, id ASC");
+    let mut map: BTreeMap<String, NoteTasks> = BTreeMap::new();
     for row in scope.fetch_all(sql).await? {
-        let start_at = row.text(5)?;
-        if !start_at.starts_with(today_str) {
-            continue;
+        let total = u32::try_from(row.int(5)?).unwrap_or(0);
+        let done = u32::try_from(row.int(6)?).unwrap_or(0);
+        let entry = map.entry(row.id(0)?).or_default();
+        entry.total = entry.total.saturating_add(total);
+        entry.done = entry.done.saturating_add(done);
+        let is_today = row.opt_text(3)?.as_deref() == Some("day")
+            && row.opt_text(4)?.as_deref() == Some(today_str);
+        if is_today && entry.today.is_none() {
+            entry.today = Some(TodayTripNote {
+                note_id: row.id(1)?,
+                title: row.text(2)?,
+                tasks_total: total,
+                tasks_done: done,
+            });
         }
-        let kind_str = row.text(2)?;
-        let booking_kind: TripBookingKind = kind_str.parse().unwrap_or(TripBookingKind::Lodging);
-        if !matches!(
-            booking_kind,
-            TripBookingKind::Flight | TripBookingKind::Lodging
-        ) {
-            continue;
-        }
-        let cid = row.id(0)?;
-        map.entry(cid).or_default().push(TodayTripCheckinSummary {
-            booking_id: row.id(1)?,
-            booking_kind: kind_str,
-            provider: row.text(3)?,
-            confirmation_no: row.text(4)?,
-            start_at,
-        });
     }
     Ok(map)
 }
@@ -200,18 +155,16 @@ fn assemble_today_trips(
     workspace: &TodayWorkspaceMeta,
     today_str: &str,
     upcoming_until: &str,
-    stops_today: &BTreeMap<String, Vec<TodayTripStopSummary>>,
-    checkins_today: &BTreeMap<String, Vec<TodayTripCheckinSummary>>,
+    mut tasks: BTreeMap<String, NoteTasks>,
 ) -> (Vec<TodayTripItem>, bool) {
     let mut items = Vec::new();
     for trip in visible {
-        let stops = stops_today.get(&trip.id).cloned().unwrap_or_default();
-        let checkins = checkins_today.get(&trip.id).cloned().unwrap_or_default();
+        let notes = tasks.remove(&trip.id).unwrap_or_default();
         let in_window = match (trip.start_date.as_deref(), trip.end_date.as_deref()) {
             (Some(start), Some(end)) => start <= upcoming_until && end >= today_str,
             (Some(start), None) => start <= upcoming_until && start >= today_str,
             (None, Some(end)) => end >= today_str,
-            (None, None) => !stops.is_empty() || !checkins.is_empty(),
+            (None, None) => notes.today.is_some(),
         };
         if !in_window {
             continue;
@@ -229,8 +182,9 @@ fn assemble_today_trips(
             start_date: trip.start_date.clone().unwrap_or_default(),
             end_date: trip.end_date.clone().unwrap_or_default(),
             days_until_start,
-            today_stops: stops,
-            today_checkins: checkins,
+            today_note: notes.today,
+            tasks_total: notes.total,
+            tasks_done: notes.done,
             workspace: workspace.clone(),
         });
     }
@@ -242,54 +196,4 @@ fn assemble_today_trips(
     let has_more = items.len() > TODAY_SECTION_LIMIT;
     items.truncate(TODAY_SECTION_LIMIT);
     (items, has_more)
-}
-
-async fn load_cancel_warnings(
-    scope: &mut Scope<'_>,
-    visible: &[ReadableTripRow],
-    workspace: &TodayWorkspaceMeta,
-    today_str: &str,
-    cancel_until: &str,
-) -> Result<(Vec<TodayTripCancelWarning>, bool), StoreError> {
-    let titles: BTreeMap<&str, &str> = visible
-        .iter()
-        .map(|t| (t.id.as_str(), t.title.as_str()))
-        .collect();
-    let trip_ids: Vec<&str> = visible.iter().map(|t| t.id.as_str()).collect();
-    let mut sql = scope.sql(
-        "SELECT id, container_id, booking_kind, provider, free_cancel_until \
-         FROM trip_bookings WHERE org_id = ",
-    );
-    sql.bind(scope.org()?)
-        .push(" AND container_id IN (")
-        .bind_list(trip_ids.iter().copied().map(Id))
-        .push(") AND free_cancel_until IS NOT NULL")
-        .push_bind(" AND free_cancel_until >= ", today_str)
-        .push_bind(" AND free_cancel_until <= ", cancel_until)
-        .push(" ORDER BY free_cancel_until ASC, id ASC");
-
-    let mut warnings = Vec::new();
-    for row in scope.fetch_all(sql).await? {
-        let booking_id = row.id(0)?;
-        let trip_id = row.id(1)?;
-        let booking_kind = row.text(2)?;
-        let provider = row.text(3)?;
-        let deadline = row.text(4)?;
-        let days_left = days_between(today_str, &deadline)
-            .and_then(|d| i32::try_from(d).ok())
-            .unwrap_or(0);
-        warnings.push(TodayTripCancelWarning {
-            booking_id,
-            container_id: trip_id.clone(),
-            trip_title: (*titles.get(trip_id.as_str()).unwrap_or(&"")).to_owned(),
-            booking_kind,
-            provider,
-            free_cancel_until: deadline,
-            days_left,
-            workspace: workspace.clone(),
-        });
-    }
-    let has_more = warnings.len() > TODAY_SECTION_LIMIT;
-    warnings.truncate(TODAY_SECTION_LIMIT);
-    Ok((warnings, has_more))
 }
