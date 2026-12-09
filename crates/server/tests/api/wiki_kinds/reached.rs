@@ -1,4 +1,6 @@
-//! Container-kind reachability table and path parameter list for [`super`].
+//! The table of [`super`]: the kinds every operation that names a container reaches, and
+//! the parameters of a path that name one. A wave that adds such an operation adds its
+//! row here, beside the rows of its neighbours.
 
 use fvoci_model::{ContainerKind, ContainerKinds};
 
@@ -12,13 +14,15 @@ impl Reaches {
     pub(super) const DIARIES: Self = Self(ContainerKinds::DIARIES);
     pub(super) const COURSES: Self = Self(ContainerKinds::COURSES);
     pub(super) const TRIPS: Self = Self(ContainerKinds::TRIPS);
-    /// Boards, wikis and courses: containers that hold reacted/auto-subscribed blocks.
+    /// Boards, wikis and courses: containers whose blocks (cards, pages, units) take
+    /// reactions.
     pub(super) const WITH_BLOCKS: Self = Self(
         ContainerKinds::BOARDS
             .union(ContainerKinds::WIKIS)
             .union(ContainerKinds::COURSES),
     );
-    /// Boards, wikis, courses and journals: block-holding containers with references & copy-to-workspace.
+    /// Boards, wikis, courses and journals: containers that hold blocks (cards, pages,
+    /// units, entries) that are watched, named from a body and copied to a workspace.
     pub(super) const BLOCK_CONTAINERS: Self = Self(
         ContainerKinds::BOARDS
             .union(ContainerKinds::WIKIS)
@@ -31,7 +35,7 @@ impl Reaches {
     pub(super) const LINKED: Self = Self(ContainerKinds::LINKED);
     /// Boards, wikis, courses, journals and trips alike; a diary named there is not there.
     pub(super) const COPIED: Self = Self(ContainerKinds::COPIED);
-    /// Every container kind including diaries.
+    /// Every kind, diaries included.
     pub(super) const EVERY: Self = Self(ContainerKinds::EVERY);
 
     /// Whether `kind` is reached by an operation with this set.
@@ -40,7 +44,10 @@ impl Reaches {
     }
 }
 
-/// Every operation whose path names a container or something of one, and the kinds it reaches.
+/// Every operation whose path names a board, a wiki, a diary, a course, a trip, a journal,
+/// or something that is of one (a block, a file, an upload), and the set of kinds it
+/// reaches. What names one in its body or its query is asked in
+/// [`super::what_names_a_wiki_in_a_body_or_a_query_is_refused_as_what_names_nothing`].
 pub(super) const REACHED: &[(&str, Reaches)] = &[
     // The container itself, in the trash too.
     ("getContainer", Reaches::EVERY),
@@ -48,7 +55,7 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("patchContainer", Reaches::EVERY),
     ("deleteContainer", Reaches::EVERY),
     ("restoreContainer", Reaches::EVERY),
-    // Who is on it (shared containers; diaries have no people).
+    // Who is on it (boards, wikis and courses; diaries have no people).
     ("getMembers", Reaches::SHARED),
     ("addMember", Reaches::SHARED),
     ("updateMember", Reaches::SHARED),
@@ -58,7 +65,7 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("getContainerTeams", Reaches::SHARED),
     ("setContainerTeam", Reaches::SHARED),
     ("removeContainerTeam", Reaches::SHARED),
-    // Its sharing: public links.
+    // Its sharing: a board's link reads its cards, a wiki's its pages.
     ("getPublicLink", Reaches::LINKED),
     ("setPublicLink", Reaches::LINKED),
     // Its files.
@@ -77,9 +84,10 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("tusHead", Reaches::EVERY),
     ("tusPatch", Reaches::EVERY),
     ("tusTerminate", Reaches::EVERY),
-    // Whoever writes a card, page, unit, or journal entry watches it, and may stop.
+    // Whoever writes a card, a page, a unit or a journal entry watches it, and may stop.
     ("deleteSubscription", Reaches::BLOCK_CONTAINERS),
-    // Emoji reactions apply to cards, pages, units, and comments.
+    // Who may comment answers a card, a page, a unit or a comment with an emoji; a
+    // diary's entries are their owner's, and a trip holds no blocks.
     ("addReaction", Reaches::WITH_BLOCKS),
     ("removeReaction", Reaches::WITH_BLOCKS),
     // Its place in the sidebar.
@@ -87,8 +95,9 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("putCategoryContainer", Reaches::EVERY),
     ("hideContainer", Reaches::EVERY),
     ("unhideContainer", Reaches::EVERY),
-    // Duplication, cross-workspace copy, archive, and Markdown export.
+    // A copy of it whole, and its archive, and its Markdown.
     ("duplicateContainer", Reaches::COPIED),
+    // A trip is duplicated in its workspace, never copied to another: its plan is not blocks.
     ("copyContainerToWorkspace", Reaches::BLOCK_CONTAINERS),
     ("exportContainerArchive", Reaches::EVERY),
     ("exportContainerMarkdown", Reaches::EVERY),
@@ -96,11 +105,13 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("reorderCardProperties", Reaches::BOARDS),
     ("importSpreadsheetCards", Reaches::BOARDS),
     ("createBoardView", Reaches::BOARDS),
+    // Its intake forms.
     ("listBoardForms", Reaches::BOARDS),
     ("createBoardForm", Reaches::BOARDS),
     ("updateBoardForm", Reaches::BOARDS),
     ("deleteBoardForm", Reaches::BOARDS),
     ("rotateBoardFormToken", Reaches::BOARDS),
+    // Its automations.
     ("listBoardAutomations", Reaches::BOARDS),
     ("createBoardAutomation", Reaches::BOARDS),
     ("updateBoardAutomation", Reaches::BOARDS),
@@ -284,7 +295,7 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("exportTripGpx", Reaches::TRIPS),
     ("exportTripGeoJson", Reaches::TRIPS),
     ("exportTripIcs", Reaches::TRIPS),
-    // What names a card, page, journal entry or unit from a body.
+    // What names a card, a page, a unit or a journal entry from a body.
     ("getReferencesTo", Reaches::BLOCK_CONTAINERS),
     // What the holder of a read token reads.
     ("getSharedContainer", Reaches::LINKED),

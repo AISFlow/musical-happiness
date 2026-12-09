@@ -8,6 +8,10 @@
 //! reach every kind. [`REACHED`] says which is which; the test asks every operation of the
 //! contract that names a container or something of one, and one without a row fails it.
 
+mod journal;
+mod reached;
+mod trip;
+
 use std::collections::BTreeSet;
 
 use fvoci_model::{ContainerKind, ContainerKinds};
@@ -19,10 +23,7 @@ use crate::common::{
     ApiResponse, Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer, UNKNOWN_ID,
 };
 
-#[path = "wiki_kinds_table.rs"]
-mod table;
-
-use table::{NAMING, REACHED, Reaches};
+use reached::{NAMING, REACHED, Reaches};
 
 #[derive(Debug, Clone)]
 struct TripIds {
@@ -319,107 +320,6 @@ impl World {
         let made = self.ts.client.post(&rules, &rule).await;
         made.check_done();
         text(&made.value(), "id")
-    }
-
-    async fn trip_fixtures(&self, trip: &str) -> TripIds {
-        let client = &self.ts.client;
-        let base = format!("{ROOT_WS}/trips/{trip}");
-        let post = async |suffix: &str, body: Value| -> String {
-            let res = client.post(&format!("{base}/{suffix}"), &body).await;
-            res.check_done();
-            text(&res.value(), "id")
-        };
-        let traveler = post("travelers", json!({"name": "Alex"})).await;
-        let stop = post(
-            "stops",
-            json!({
-                "dayDate": "2026-07-10",
-                "title": "Trailhead",
-                "arriveTime": "09:00",
-                "departTime": "10:00",
-                "lat": 36.1069,
-                "lng": -112.1129
-            }),
-        )
-        .await;
-        let wishlist = post("wishlist", json!({"title": "Cafe"})).await;
-        let booking = post(
-            "bookings",
-            json!({"bookingKind": "lodging", "provider": "Lodge"}),
-        )
-        .await;
-        let expense = post(
-            "expenses",
-            json!({
-                "expenseDate": "2026-07-10",
-                "title": "Lunch",
-                "amountMinor": 2500,
-                "currency": "USD"
-            }),
-        )
-        .await;
-        let task = post("tasks", json!({"title": "Passport"})).await;
-        let packing = post("packing", json!({"title": "Jacket"})).await;
-        let contact = post(
-            "contacts",
-            json!({"name": "Ranger", "phone": "+1-555-0100"}),
-        )
-        .await;
-        TripIds {
-            traveler,
-            stop,
-            wishlist,
-            booking,
-            expense,
-            task,
-            packing,
-            contact,
-        }
-    }
-
-    async fn seed_journal(&self) -> String {
-        let user_id = self.ts.client.me().await.id;
-        let mut journal = fvoci_model::Container {
-            id: fvoci_model::new_id(),
-            workspace_id: ROOT_WORKSPACE_ID.to_owned(),
-            visibility: fvoci_model::ContainerVisibility::Private,
-            kind: ContainerKind::Journal,
-            title: "a journal".to_owned(),
-            ..fvoci_model::Container::default()
-        };
-        self.ts
-            .app
-            .store()
-            .insert_container_with_admin(&mut journal, &user_id)
-            .await
-            .expect("journal seeded");
-        journal.id
-    }
-
-    async fn journal_entry_with_body(&self, journal: &str) -> String {
-        let user_id = self.ts.client.me().await.id;
-        let body = fvoci_model::Body::parse(said()).expect("valid body");
-        let new = fvoci_model::journal::NewJournalEntry {
-            title: "a journal entry".to_owned(),
-            recorded_at: Some(1_765_000_000_000),
-            tags: vec!["lab".to_owned()],
-            body,
-        }
-        .check_request(1_765_000_000_000)
-        .expect("valid entry");
-        let entry = self
-            .ts
-            .app
-            .store()
-            .create_journal_entry(
-                journal,
-                new,
-                fvoci_model::journal::ENTRIES_PER_JOURNAL,
-                &user_id,
-            )
-            .await
-            .expect("journal entry seeded");
-        entry.id
     }
 
     async fn wiki_page_with_a_comment(&self, wiki: &str) -> (String, String) {

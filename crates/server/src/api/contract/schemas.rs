@@ -38,7 +38,10 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
         Members::AllBut(&["requestedAt", "deleteAfter"]),
     ),
     ("AccountDeletionAsked", Members::All),
-    ("LeavingOrganization", Members::Only(&["id", "kind", "name"])),
+    (
+        "LeavingOrganization",
+        Members::Only(&["id", "kind", "name"]),
+    ),
     ("OrganizationName", Members::All),
     (
         "EmailVerified",
