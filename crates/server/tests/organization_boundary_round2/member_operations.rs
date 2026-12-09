@@ -2,10 +2,18 @@
 //! workspace or of the organization) of the first organization and of one made later by
 //! signing up: each is answered with the same status in both.
 
+#[path = "member_operations/catalog.rs"]
+mod catalog;
+#[path = "member_operations/goals.rs"]
+mod goals;
+#[path = "member_operations/library.rs"]
+mod library;
 #[path = "member_operations/lists.rs"]
 mod lists;
 #[path = "member_operations/reader.rs"]
 mod reader;
+#[path = "member_operations/routines.rs"]
+mod routines;
 
 use std::collections::BTreeMap;
 
@@ -51,6 +59,11 @@ struct Named {
     review: String,
     note: String,
     fsrs_card: String,
+    /// A routine of the workspace the member made, with a day of today.
+    routine: String,
+    /// A catalog the member made, and an entry of it with a cover photo.
+    catalog: String,
+    catalog_entry: String,
     /// A trip for everybody in the workspace, which the member joined, with seeded items.
     trip: TripFixtures,
     file: String,
@@ -71,7 +84,11 @@ struct Named {
     notification: String,
     /// A running time entry the member started on the card.
     time_entry: String,
+    /// The founder's goal, its key result counting the board's cards, and its check-in.
+    goal: [String; 3],
     reader: reader::ReaderFixtures,
+    /// Library item, DAV file, and card/block citations seeded for Wave 25B.
+    library: library::LibraryFixtures,
 }
 
 /// The identifier of a comment that `founder` writes on `card` of `board`.
@@ -113,12 +130,15 @@ fn operations() -> Vec<(String, String, String)> {
             }
         }
     }
-    // What takes the member off the board, or a thing away, goes after the rest, then
-    // the member's leaving the organization, whose session stays, and what ends the
-    // member's session last, so that everything else is asked first.
+    // What takes the member off the board, or a thing away, goes after the rest (a
+    // catalog entry's cover before the entry, the entry before its catalog), then the
+    // member's leaving the organization, whose session stays, and what ends the member's
+    // session last, so that everything else is asked first.
     let rank = |id: &str| match id {
-        "logout" => 3,
-        "changePassword" | "leaveOrganization" => 2,
+        "logout" => 5,
+        "changePassword" | "leaveOrganization" => 4,
+        "deleteCatalog" => 3,
+        "deleteCatalogEntry" => 2,
         "leaveContainer"
         | "deleteContainer"
         | "deleteBoardView"
@@ -130,24 +150,24 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteUnitReview"
         | "deleteUnitNote"
         | "deleteFsrsCard"
+        | "deleteGoal"
+        | "deleteGoalKeyResult"
+        | "deleteGoalCheckin"
+        | "deleteCatalogEntryCover"
         | "deleteReaderFeed"
         | "deleteReaderItem"
         | "deleteReaderHighlight"
+        | "deleteRoutine"
         | "deleteCourseSchedule"
         | "deleteTripTraveler"
-        | "deleteTripStop"
-        | "demoteTripStop"
-        | "deleteTripWishlistItem"
-        | "promoteTripWishlistItem"
-        | "deleteTripBooking"
+        | "deleteTripNote"
         | "deleteTripExpense"
-        | "deleteTripTask"
-        | "deleteTripPackingItem"
-        | "deleteTripContact"
         | "tusTerminate"
         | "deleteCategory"
         | "deleteTimeEntry"
         | "deleteCalendarFeed"
+        | "deleteCardCitation"
+        | "deleteBlockCitation"
         | "removeWorkspaceMember"
         | "removeMember" => 1,
         _ => 0,
@@ -171,6 +191,8 @@ impl Named {
         };
         let comment = if template.contains("/courses/") {
             &self.course_comment
+        } else if template.contains("/trips/") {
+            &self.trip.note_comment
         } else if template.contains("/cards/") {
             &self.card_comment
         } else {
@@ -178,91 +200,70 @@ impl Named {
         };
         let entry_id = if template.starts_with("/api/v1/users/me/time/") {
             &self.time_entry
+        } else if template.contains("/catalogs/") {
+            &self.catalog_entry
         } else {
             &self.card
         };
-        template
-            .trim_start_matches("/api/v1")
-            .replace("{workspaceId}", &self.workspace)
-            .replace("{orgId}", &self.org)
-            .replace("{containerId}", &self.board)
-            .replace("{boardId}", &self.board)
-            .replace("{viewId}", &self.view)
-            .replace("{formId}", &self.form)
-            .replace("{automationId}", &self.automation)
-            .replace("{cardId}", &self.card)
-            .replace("{fsrsCardId}", &self.fsrs_card)
-            .replace("{readerFeedId}", &self.reader.feed)
-            .replace("{readerItemId}", self.reader.item_of(&template))
-            .replace("{highlightId}", &self.reader.highlight)
-            .replace("{attachmentId}", &self.attachment)
-            .replace("{blockId}", &self.card)
-            .replace("{targetId}", &self.card)
-            .replace("{wikiId}", &self.wiki)
-            .replace("{pageId}", &self.page)
-            .replace("{commentId}", comment)
-            .replace("{courseId}", &self.course)
-            .replace("{unitId}", &self.unit)
-            .replace("{meetingId}", &self.meeting)
-            .replace("{examId}", &self.exam)
-            .replace("{reviewId}", &self.review)
-            .replace("{noteId}", &self.note)
-            .replace("{tripId}", &self.trip.trip)
-            .replace("{travelerId}", &self.trip.traveler)
-            .replace(
-                "{stopId}",
-                if template.ends_with("/demote") {
-                    &self.trip.stop_demote
-                } else {
-                    &self.trip.stop
-                },
-            )
-            .replace("{dayDate}", "2026-07-10")
-            .replace(
-                "{itemId}",
-                if template.contains("/packing/") {
-                    &self.trip.packing
-                } else if template.ends_with("/promote") {
-                    &self.trip.wishlist_promote
-                } else {
-                    &self.trip.wishlist
-                },
-            )
-            .replace("{bookingId}", &self.trip.booking)
-            .replace("{expenseId}", &self.trip.expense)
-            .replace("{taskId}", &self.trip.task)
-            .replace("{contactId}", &self.trip.contact)
+        let citation_id = if template.contains("/cards/") {
+            &self.library.card_citation
+        } else {
+            &self.library.block_citation
+        };
+        let note_id = if template.contains("/trips/") {
+            &self.trip.note
+        } else {
+            &self.note
+        };
+        let mut out = goals::fill(template.trim_start_matches("/api/v1"), &self.goal);
+        out = routines::routine_path(&out, &self.routine);
+        for (pat, val) in [
+            ("{workspaceId}", self.workspace.as_str()),
+            ("{orgId}", &self.org),
+            ("{containerId}", &self.board),
+            ("{boardId}", &self.board),
+            ("{viewId}", &self.view),
+            ("{formId}", &self.form),
+            ("{automationId}", &self.automation),
+            ("{cardId}", &self.card),
+            ("{fsrsCardId}", &self.fsrs_card),
+            ("{catalogId}", &self.catalog),
+            ("{readerFeedId}", &self.reader.feed),
+            ("{readerItemId}", self.reader.item_of(&template)),
+            ("{highlightId}", &self.reader.highlight),
+            ("{attachmentId}", &self.attachment),
+            ("{blockId}", &self.card),
+            ("{targetId}", &self.card),
+            ("{wikiId}", &self.wiki),
+            ("{pageId}", &self.page),
+            ("{commentId}", comment),
+            ("{courseId}", &self.course),
+            ("{unitId}", &self.unit),
+            ("{meetingId}", &self.meeting),
+            ("{examId}", &self.exam),
+            ("{reviewId}", &self.review),
+            ("{noteId}", note_id),
+            ("{tripId}", &self.trip.trip),
+            ("{travelerId}", &self.trip.traveler),
+            ("{expenseId}", &self.trip.expense),
             // No workspace of an organization has a diary: the board named as one is
             // none, in either organization.
-            .replace("{diaryId}", &self.board)
-            .replace("{entryId}", entry_id)
-            .replace("{monthDay}", "02-29")
-            .replace("{fileId}", &self.file)
-            .replace("{uploadId}", &self.upload)
-            .replace("{userId}", &self.member_id)
-            .replace("{categoryId}", &self.category)
-            .replace("{invitationId}", &self.invitation_id)
-            .replace("{teamId}", &self.team)
-            .replace("{notificationId}", &self.notification)
-            .replace("{partNumber}", "1")
-            .replace("{version}", "1")
-            .replace("{fromVersion}", "1")
-            .replace("{toVersion}", "1")
-            // The board's card is its first.
-            .replace("{number}", "1")
-            // A lease never given: its release is the member's answer as an editor's or not.
-            .replace("{leaseId}", "a-lease-never-given")
-            .replace("{emoji}", "%F0%9F%91%8D")
-            // A token never made: taking it back is the member's answer as its owner's or
-            // an administrator's.
-            .replace("{tokenId}", "a-token-never-made")
-            .replace("{token}", "a-token-never-made")
-            // The instance's suppression list of outgoing mail, which no member reads.
-            .replace("{suppressionId}", "a-suppression-never-made")
-            // An endpoint, event, and domain never made: the routes are the administrators'.
-            .replace("{webhookId}", "a-webhook-never-made")
-            .replace("{eventId}", "an-event-never-made")
-            .replace("{domainId}", "a-domain-never-made")
+            ("{diaryId}", &self.board),
+            ("{entryId}", entry_id),
+            ("{fileId}", &self.file),
+            ("{uploadId}", &self.upload),
+            ("{userId}", &self.member_id),
+            ("{categoryId}", &self.category),
+            ("{invitationId}", &self.invitation_id),
+            ("{teamId}", &self.team),
+            ("{notificationId}", &self.notification),
+            ("{itemKey}", &self.library.item_key),
+            ("{davNodeId}", &self.library.dav_node_id),
+            ("{citationId}", citation_id),
+        ] {
+            out = out.replace(pat, val);
+        }
+        lists::fill_static_placeholders(&out)
     }
 
     fn body(&self, operation: &str) -> Value {
@@ -270,13 +271,20 @@ impl Named {
             "getWorkspaceUsersById" => json!([self.member_id]),
             "resolveReferences" => json!([self.card, self.page, self.unit]),
             "reorderCardProperties" => json!([]),
-            "importArchive" => json!({ "uploadId": self.upload }),
+            "importArchive" | "inspectMigration" | "commitMigration" => {
+                json!({ "uploadId": self.upload })
+            }
             "previewInvitation" => json!({ "token": self.invitation }),
             "patchMe" => json!({ "customName": "a member" }),
             "patchUnitNote" => json!({ "content": "updated note" }),
             "createFsrsCard" => json!({ "cardKind": "qa", "front": "Q", "back": "A" }),
             "reviewFsrsCard" => json!({ "rating": "good" }),
             "importAnkiTsv" => json!({ "content": "Q\tA\n" }),
+            "createRoutine" => json!({ "title": "R", "kind": "check" }),
+            "patchRoutine" => json!({ "title": "R" }),
+            "putRoutineLog" => json!({ "value": 1 }),
+            "createGoal" | "createGoalKeyResult" => json!({ "title": "Member's" }),
+            "createGoalCheckin" => json!({ "status": "at_risk", "progressNote": "Half" }),
             "startTimeEntry" => {
                 json!({ "workspaceId": self.workspace, "blockId": self.card, "kind": "work" })
             }
@@ -292,8 +300,6 @@ impl Named {
             "aiAssist" => {
                 json!({ "containerId": self.board, "blockId": self.card, "action": "summarize" })
             }
-            "shiftTripDay" => json!({ "fromStopId": self.trip.stop, "deltaMinutes": 10 }),
-            "promoteTripWishlistItem" => json!({ "dayDate": "2026-07-11" }),
             "parseTripLocation" => json!({ "text": "36.1069, -112.1129" }),
             "searchTripPlaces" => json!({ "query": "Grand Canyon" }),
             "computeTripRoute" => json!({
@@ -301,6 +307,16 @@ impl Named {
                 "destination": { "lat": 36.2, "lng": -112.2 },
                 "transitMode": "drive"
             }),
+            "batchUpdateLibraryVisibility" => json!({
+                "items": [{ "libraryId": "users/1", "itemKey": self.library.item_key }],
+                "visibility": "workspace"
+            }),
+            "createCardCitation" | "createBlockCitation" => json!({
+                "itemKey": self.library.item_key,
+                "page": 1,
+                "quote": "sweep citation"
+            }),
+            "ingestPaperIdentifier" => json!({ "identifier": "not-a-valid-doi" }),
             _ => self.reader.body(operation),
         }
     }
@@ -432,38 +448,32 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         course_with_a_unit(&founder, &at, name).await;
     let trip = trip_with_items(&founder, &at, name).await;
     write_a_body(&founder, &at, &card).await;
-    let file = Client::send(
-        founder
-            .request(Method::POST, &format!("{at}/containers/{board}/files"))
-            .multipart(Form::new().part("file", Part::bytes(b"of it".to_vec()).file_name("a.txt"))),
-    )
-    .await
-    .value();
+    let file = file_on(&founder, &at, &board).await;
     let attachment = attached(&founder, &at, &board, &card, &file).await;
     let (invitation, member) = invited_member(server, &founder, &at, name).await;
-    let token = text(&invitation, "token");
     let member_id = member.me().await.id;
     let categories = member.get(&format!("{at}/categories")).await.value();
-    let read_token = share_token(&founder, &at, &board).await;
-    let wiki_token = share_token(&founder, &at, &wiki).await;
-    let course_token = share_token(&founder, &at, &course).await;
-    let trip_token = share_token(&founder, &at, &trip.trip).await;
-    // On the board, wiki, course and trip, the member asks what their members are asked.
-    for joined in [&board, &wiki, &course, &trip.trip] {
-        member
-            .post(&format!("{at}/containers/{joined}/join"), &json!({}))
-            .await
-            .check_ok();
-    }
+    let [read_token, wiki_token, course_token, trip_token] =
+        share_and_join(&founder, &member, &at, [&board, &wiki, &course, &trip.trip]).await;
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
+    let (catalog, catalog_entry) = catalog::member_catalog(&member, &at).await;
     let reader = reader::ReaderFixtures::kept_by(&member, &at, site, name).await;
+    let routine = routines::routine_of(&member, &at).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
     let (upload, time_entry) =
         member_card_activity(&member, &at, &workspace, &board, &card_id, &member_id).await;
     let team = team_on_board(&founder, &at, &board, &member_id).await;
+    let library = library::seed(
+        server,
+        &founder,
+        &member,
+        (&org, &at, &board, &card_id, name),
+    )
+    .await;
     plain_member(server, &member_id, &workspace).await;
     Named {
+        goal: goals::goal_on_the_board(&founder, &at, &board).await,
         member,
         member_id,
         category: text(&categories[0], "id"),
@@ -480,7 +490,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         trip,
         file: text(&file, "fileId"),
         upload,
-        invitation: token,
+        invitation: text(&invitation, "token"),
         invitation_id: text(&invitation, "id"),
         org,
         workspace,
@@ -496,11 +506,43 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         review,
         note,
         fsrs_card,
+        routine,
+        catalog,
+        catalog_entry,
         team,
         notification,
         time_entry,
         reader,
+        library,
     }
+}
+
+async fn share_and_join(
+    founder: &Client,
+    member: &Client,
+    at: &str,
+    ids: [&String; 4],
+) -> [String; 4] {
+    let mut tokens = Vec::with_capacity(4);
+    for id in ids {
+        tokens.push(share_token(founder, at, id).await);
+        member
+            .post(&format!("{at}/containers/{id}/join"), &json!({}))
+            .await
+            .check_ok();
+    }
+    tokens.try_into().expect("four share tokens")
+}
+
+/// A file `founder` puts on the board: the answer that names it.
+async fn file_on(founder: &Client, at: &str, board: &str) -> Value {
+    Client::send(
+        founder
+            .request(Method::POST, &format!("{at}/containers/{board}/files"))
+            .multipart(Form::new().part("file", Part::bytes(b"of it".to_vec()).file_name("a.txt"))),
+    )
+    .await
+    .value()
 }
 
 async fn member_card_activity(
@@ -599,15 +641,11 @@ async fn course_with_a_unit(
 struct TripFixtures {
     trip: String,
     traveler: String,
-    stop: String,
-    stop_demote: String,
-    wishlist: String,
-    wishlist_promote: String,
-    booking: String,
+    /// A note of the founder's, with a body written whole (a version of it is kept),
+    /// and a comment of the founder's on it.
+    note: String,
+    note_comment: String,
     expense: String,
-    task: String,
-    packing: String,
-    contact: String,
 }
 
 async fn trip_with_items(founder: &Client, at: &str, name: &str) -> TripFixtures {
@@ -620,38 +658,34 @@ async fn trip_with_items(founder: &Client, at: &str, name: &str) -> TripFixtures
         .value();
     let trip = text(&trip, "id");
     let base = format!("{at}/trips/{trip}");
-    let post = async |suffix: &str, body: Value| -> String {
-        text(
-            &founder
-                .post(&format!("{base}/{suffix}"), &body)
-                .await
-                .value(),
-            "id",
-        )
+    let post = async |suffix: &str, body: Value| -> Value {
+        founder
+            .post(&format!("{base}/{suffix}"), &body)
+            .await
+            .value()
     };
-    let traveler = post("travelers", json!({"name": format!("{name} traveler")})).await;
-    let stop = post(
-        "stops",
-        json!({
-            "dayDate": "2026-07-10",
-            "title": format!("{name} stop"),
-            "arriveTime": "09:00",
-            "departTime": "10:00",
-            "lat": 36.1069,
-            "lng": -112.1129
-        }),
+    let traveler = text(
+        &post("travelers", json!({"name": format!("{name} traveler")})).await,
+        "id",
+    );
+    let note = post(
+        "notes",
+        json!({"title": format!("{name} day"), "dayDate": "2026-07-10"}),
     )
     .await;
-    let stop_demote = post(
-        "stops",
-        json!({"dayDate": "2026-07-10", "title": format!("{name} stop demote")}),
-    )
-    .await;
-    let wishlist = post("wishlist", json!({"title": format!("{name} wish")})).await;
-    let wishlist_promote = post("wishlist", json!({"title": format!("{name} wish promote")})).await;
-    let booking = post(
-        "bookings",
-        json!({"bookingKind": "lodging", "provider": format!("{name} hotel")}),
+    let note_id = text(&note, "id");
+    founder
+        .patch(
+            &format!("{base}/notes/{note_id}"),
+            &json!({"readAt": note["updatedAt"], "body": {"type": "doc", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "09:00 36.1069, -112.1129"}]}]}}),
+        )
+        .await
+        .check_ok();
+    let comment = post(
+        &format!("notes/{note_id}/comments"),
+        json!({"body": {"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "a comment"}]}]}}),
     )
     .await;
     let expense = post(
@@ -664,25 +698,12 @@ async fn trip_with_items(founder: &Client, at: &str, name: &str) -> TripFixtures
         }),
     )
     .await;
-    let task = post("tasks", json!({"title": format!("{name} task")})).await;
-    let packing = post("packing", json!({"title": format!("{name} pack")})).await;
-    let contact = post(
-        "contacts",
-        json!({"name": format!("{name} contact"), "phone": "+1-555-0100"}),
-    )
-    .await;
     TripFixtures {
         trip,
         traveler,
-        stop,
-        stop_demote,
-        wishlist,
-        wishlist_promote,
-        booking,
-        expense,
-        task,
-        packing,
-        contact,
+        note: note_id,
+        note_comment: text(&comment, "id"),
+        expense: text(&expense, "id"),
     }
 }
 

@@ -7,13 +7,14 @@ use fvoci_model::dav::library_item::{
 use fvoci_model::dav::{
     DAV_MAX_PROPS_BYTES_PER_NODE, DavNodeKind, DavTokenScope, DavTokenScopes, DavWriteGuard,
 };
-use fvoci_model::{BlobKey, Sha256Digest, Workspace, new_id};
+use fvoci_model::{BlobKey, Block, BlockType, Sha256Digest, Workspace, WorkspaceRole, new_id};
 use fvoci_store::dav::props::DavLivePropPatch;
 use fvoci_store::dav::{
     CommitDavShortHit, CommitDavUploaded, CopyDavParams, CopyMoveOutcome, DavLockOutcome,
     DavLockPlace, DavPropOp, DavTokenIssuance, MoveDavParams, NewDavLock, NewDavTokenRow,
     PutEmptyDav,
 };
+use fvoci_store::paper::{IngestJobKind, NewPaperCitation, prepare_pages_for_storage};
 use fvoci_store::{Departure, LooseState, Store, StoreError, WorkspaceTrashing};
 
 use crate::common;
@@ -59,10 +60,8 @@ pub(crate) async fn seed_for_tenancy(
         )
         .await
         .expect("dav token stored");
-    assert!(
-        matches!(issued, DavTokenIssuance::Issued(_)),
-        "seed dav token must be issued"
-    );
+    let issued = matches!(issued, DavTokenIssuance::Issued(_));
+    assert!(issued, "the token is issued");
 
     let root = store
         .ensure_workspace_root(workspace_id, user_id)
@@ -81,6 +80,7 @@ pub(crate) async fn seed_for_tenancy(
         })
         .await
         .expect("empty dav resource");
+    the_pages_of(store, &put.node.id, &put.node.etag, username).await;
     store
         .proppatch_dav_node(
             &put.node.id,
@@ -133,6 +133,43 @@ pub(crate) async fn seed_for_tenancy(
         })
         .await
         .expect("library item stored");
+    a_card_citing(store, workspace_id, user_id).await;
+}
+
+/// The papers' tables of a file: its pages, and its job in the queue.
+async fn the_pages_of(store: &Store, file: &str, etag: &str, username: &str) {
+    let pages = prepare_pages_for_storage(&[(1, format!("연구 보고서 {username}"))]);
+    let stored = store.replace_library_pages(file, etag, &pages).await;
+    assert!(stored.expect("pages"), "the file's pages are stored");
+    let queued = store.enqueue_library_ingest_job(file, etag, IngestJobKind::Reindex);
+    queued.await.expect("the file's job is queued");
+}
+
+/// A card of a new board citing the user's paper `ABCD2345`.
+async fn a_card_citing(store: &Store, workspace_id: &str, user_id: &str) {
+    let key = ZoteroItemKey::parse("ABCD2345").expect("key");
+    let board = &common::create_test_boards(store, workspace_id, user_id, 1).await[0];
+    let mut card = Block {
+        id: new_id(),
+        container_id: board.id.clone(),
+        block_type: BlockType::Card,
+        ..Block::default()
+    };
+    common::insert_blocks(store, std::slice::from_mut(&mut card), user_id).await;
+    store
+        .create_paper_citation(&NewPaperCitation {
+            container_id: &board.id,
+            block_id: &card.id,
+            item_ref: Some((user_id, ZoteroLibraryId::User(1), &key)),
+            dav_node_id: None,
+            page_number: Some(1),
+            quote: Some("핵심 인용 문장"),
+            actor_id: user_id,
+            workspace_id,
+            actor_role: WorkspaceRole::Member,
+        })
+        .await
+        .expect("paper citation");
 }
 
 async fn seed_uploaded_pdf(

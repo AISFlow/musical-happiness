@@ -9,13 +9,14 @@
 
   Saving sends only what was changed here, so that what another changed
   meanwhile stays; a new home currency carries the rates over to it
-  (`rebasedRates`), or clears them where it has none.
+  (`rebasedRates`), or clears them where it has none, and the budget as
+  written, in it (`settingsToSave`).
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { rebasedRates } from '$lib/logic/trip-settle.ts';
+  import { currencyExponent, parseMoney } from '$lib/logic/trip-settle.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import type { TripSettingsUpdate } from '$lib/state/trip-types.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -23,7 +24,7 @@
   import { Switch } from '$lib/ui/switch/index.js';
 
   import TripDrawer from './TripDrawer.svelte';
-  import { changedFields, type TripShown } from './trip-format.ts';
+  import { settingsToSave, type TripShown } from './trip-format.ts';
 
   interface Props {
     open: boolean;
@@ -42,6 +43,12 @@
   let endDate = $state(start.endDate ?? '');
   let homeCurrency = $state(start.homeCurrency);
   let tripCurrency = $state(start.defaultTripCurrency);
+  /** The budget in the home currency, as written (`120000`, `1500.50`); empty for none. */
+  let budget = $state(
+    start.budgetHomeMinor === null || start.budgetHomeMinor === undefined
+      ? ''
+      : String(start.budgetHomeMinor / 10 ** currencyExponent(start.homeCurrency)),
+  );
   let hideExpenses = $state(start.shareHideExpenses);
   let hideNotes = $state(start.shareHideSensitiveNotes);
   let externalGeo = $state(start.allowExternalGeo);
@@ -51,13 +58,22 @@
   const geo = $derived(trip.geoStatus);
   const serviceReady = $derived(geo !== undefined && geo.effectiveSource !== 'none');
 
+  let budgetInvalid = $state(false);
+
+  /** The budget in minor units of the home currency; null for none, undefined for what is no amount. */
+  function budgetMinor(): number | null | undefined {
+    if (!budget.trim()) return null;
+    return parseMoney(budget, homeCurrency.trim().toUpperCase() || start.homeCurrency);
+  }
+
   /** The settings as written here. */
   function written(): TripSettingsUpdate {
     return {
-      startDate: startDate || null,
-      endDate: endDate || null,
+      startDate: startDate.trim() || null,
+      endDate: endDate.trim() || null,
       homeCurrency: homeCurrency.trim().toUpperCase(),
       defaultTripCurrency: tripCurrency.trim().toUpperCase(),
+      budgetHomeMinor: budgetMinor() ?? null,
       shareHideExpenses: hideExpenses,
       shareHideSensitiveNotes: hideNotes,
       allowExternalGeo: externalGeo,
@@ -68,16 +84,10 @@
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    const changes = changedFields(written(), opened);
-    if (changes.homeCurrency) {
-      // The rates are to the home currency: they move with it, as they are now.
-      const now = edit.snapshot?.settings ?? start;
-      changes.exchangeRates = rebasedRates(
-        now.exchangeRates,
-        now.homeCurrency,
-        changes.homeCurrency,
-      );
-    }
+    budgetInvalid = budgetMinor() === undefined;
+    if (budgetInvalid) return;
+    // The rates are to the home currency, and the budget in it: they move with it.
+    const changes = settingsToSave(written(), opened, edit.snapshot?.settings ?? start);
     if (Object.keys(changes).length === 0) {
       open = false;
       return;
@@ -96,7 +106,7 @@
 </script>
 
 <TripDrawer bind:open title={m.trip_settings()} {returnFocus} testId="trip-settings-drawer">
-  <form id={`${uid}-form`} class="form" onsubmit={(event) => void save(event)}>
+  <form id={`${uid}-form`} class="form" novalidate onsubmit={(event) => void save(event)}>
     <div class="pair">
       <label class="field">
         <span>{m.trip_start_date()}</span><Input
@@ -125,6 +135,20 @@
         <span>{m.trip_trip_currency()}</span><Input bind:value={tripCurrency} maxlength={3} />
       </label>
     </div>
+    <label class="field">
+      <span>{m.trip_budget()}</span><Input
+        bind:value={budget}
+        inputmode="decimal"
+        aria-invalid={budgetInvalid || undefined}
+        aria-describedby={budgetInvalid ? `${uid}-budget-error` : undefined}
+        data-testid="trip-budget"
+      />
+    </label>
+    {#if budgetInvalid}
+      <p id={`${uid}-budget-error`} class="failed" role="alert" data-testid="trip-budget-invalid">
+        {m.trip_amount_invalid()}
+      </p>
+    {/if}
     <fieldset class="group">
       <legend>{m.trip_shared_link_hides()}</legend>
       <label class="switch"><Switch bind:checked={hideExpenses} />{m.trip_hide_expenses()}</label>

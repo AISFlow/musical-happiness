@@ -10,17 +10,23 @@ import type {
   EntitlementGrantRequest,
   OperatorOrgEntitlements,
   OperatorProductStats,
+  OperatorSecretModules,
+  OperatorSecretModulesRequest,
 } from './plan-types.ts';
 import type { User } from './backend-model.ts';
 import type { WorkspaceRole } from './people-types.ts';
 import type { OrgRole } from './workspace-types.ts';
 
 export type ConsentSource = 'signup' | 'invite_accept' | 'reconsent';
-export type OperatorAuditChannel = 'web_admin' | 'unix_socket';
+export type OperatorAuditChannel = 'web_admin' | 'unix_socket' | 'org_admin' | 'housekeeping';
 export type OperatorAuditOutcome = 'succeeded' | 'refused' | 'failed';
 export type AdminPrivilegeChannel = 'bootstrap' | 'web_admin' | 'unix_socket' | 'erasure';
 export type PrivacyDestructionKind =
-  'account_erased_grace' | 'account_erased_operator' | 'expired_signup_purged';
+  | 'account_erased_grace'
+  | 'account_erased_operator'
+  | 'expired_signup_purged'
+  | 'org_purged_grace'
+  | 'org_purged_operator';
 export type PrivacyDestructionChannel = 'housekeeping' | 'web_admin' | 'unix_socket';
 
 export interface ReconsentRequest {
@@ -349,6 +355,13 @@ export interface OperatorAdminApi {
     orgId: string,
     request: EntitlementGrantRequest,
   ): Promise<OperatorOrgEntitlements>;
+  /** The secret modules of a shared organization; 404 for an account's own space. */
+  orgSecretModules(orgId: string): Promise<OperatorSecretModules>;
+  /** Turns a secret module of a shared organization on or off, recorded with the reason. */
+  setOrgSecretModules(
+    orgId: string,
+    request: OperatorSecretModulesRequest,
+  ): Promise<OperatorSecretModules>;
   /** De-identified daily aggregate statistics for the last `days` UTC days (default 30). */
   productStats(days?: number): Promise<OperatorProductStats>;
 }

@@ -96,7 +96,9 @@ fn split_parts(piece: &str, parts: &mut Vec<Lexeme>) {
     let mut start = 0;
     let mut chars = piece.char_indices().peekable();
     let mut before: Option<char> = None;
+    let mut scanned = 0_usize;
     while let Some((at, c)) = chars.next() {
+        scanned += 1;
         let after = chars.peek().map(|(_, after)| *after);
         if before.is_some_and(|before| ends_between(before, c, after)) {
             parts.extend(Lexeme::new(&piece[start..at]));
@@ -104,6 +106,7 @@ fn split_parts(piece: &str, parts: &mut Vec<Lexeme>) {
         }
         before = Some(c).filter(|c| is_lexeme_char(*c));
     }
+    crate::count_steps(scanned);
     parts.extend(Lexeme::new(&piece[start..]));
 }
 

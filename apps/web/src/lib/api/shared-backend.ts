@@ -433,8 +433,8 @@ export class SharedBackend implements Backend {
       hasMoreMeetings: false,
       trips: [],
       hasMoreTrips: false,
-      tripCancelWarnings: [],
-      hasMoreTripCancelWarnings: false,
+      dueGoalCheckins: [],
+      hasMoreDueGoalCheckins: false,
     });
   workspaceToday: Backend['workspaceToday'] = refused;
 

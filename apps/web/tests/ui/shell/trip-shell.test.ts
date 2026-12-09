@@ -165,7 +165,7 @@ describe('deleting a trip', () => {
     const asked = await screen.findByRole('alertdialog');
     expect(asked).toHaveTextContent('Confirm delete trip');
     expect(asked).toHaveTextContent(
-      `Are you sure you want to delete the trip “Coast”? It moves to the trash with every stop, booking and expense of it, and can be restored for ${workspace.trashRetentionDays} days.`,
+      `Are you sure you want to delete the trip “Coast”? It moves to the trash with every note and expense of it, and can be restored for ${workspace.trashRetentionDays} days.`,
     );
     expect(asked).not.toHaveTextContent(/board|cards/);
   });

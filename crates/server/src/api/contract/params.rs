@@ -3,6 +3,7 @@
 //! The handlers read their parameters themselves; these types only say, in a handler's
 //! `params(...)`, which ones it reads.
 
+use fvoci_model::goal::GoalStatus;
 use fvoci_model::{NotificationKind, TimeEntryKind};
 use utoipa::openapi::path::{Parameter, ParameterBuilder, ParameterIn};
 use utoipa::openapi::schema::{KnownFormat, ObjectBuilder, Schema, SchemaFormat, Type};
@@ -82,14 +83,8 @@ parameter!(EntryId: Path "entryId", String, True, "The identifier of the entry: 
 parameter!(CourseId: Path "courseId", String, True, "The identifier of the course: a container of the `kind` `course`. A container of another kind is 404, as an identifier of nothing is.");
 parameter!(TripId: Path "tripId", String, True, "The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is.");
 parameter!(TripTravelerId: Path "travelerId", String, True, "The identifier of the traveler belonging to the trip of the path.");
-parameter!(TripStopId: Path "stopId", String, True, "The identifier of the itinerary stop belonging to the trip of the path.");
-parameter!(TripDayDate: Path "dayDate", String, True, "Calendar date (`YYYY-MM-DD`) whose stops will be ripple-shifted.");
-parameter!(TripWishlistItemId: Path "itemId", String, True, "The identifier of the Plan B wishlist item belonging to the trip of the path.");
-parameter!(TripBookingId: Path "bookingId", String, True, "The identifier of the booking belonging to the trip of the path.");
+parameter!(TripNoteId: Path "noteId", String, True, "The identifier of the note belonging to the trip of the path.");
 parameter!(TripExpenseId: Path "expenseId", String, True, "The identifier of the expense belonging to the trip of the path.");
-parameter!(TripTaskId: Path "taskId", String, True, "The identifier of the pre-departure task belonging to the trip of the path.");
-parameter!(TripPackingItemId: Path "itemId", String, True, "The identifier of the packing item belonging to the trip of the path.");
-parameter!(TripContactId: Path "contactId", String, True, "The identifier of the emergency contact belonging to the trip of the path.");
 parameter!(MeetingId: Path "meetingId", String, True, "The identifier of the study meeting: a meeting of the course of the path. 404 for one of another course.");
 parameter!(ExamId: Path "examId", String, True, "The identifier of the exam: an exam of the course of the path. 404 for one of another course.");
 parameter!(UnitId: Path "unitId", String, True, "The identifier of the unit or chapter: a unit or chapter of the course of the path. 404 for one of another course.");
@@ -115,6 +110,7 @@ parameter!(PageId: Path "pageId", String, True, "The identifier of the page: a p
 parameter!(CommentId: Path "commentId", String, True, "The identifier of the comment: a comment on the page of the path. 404 for a comment on another page, and for a block that is no comment.");
 parameter!(CardNumber: Path "number", i64, True, "The number of the card on the board, as `Card.number` gives it. One that no card of the board has, and what is no number, is 404.");
 parameter!(BodyVersionNumber: Path "version", i64, True, "The number of the version of the card's body, as `getCardBodyVersions` lists it.");
+parameter!(TripNoteVersionNumber: Path "version", i64, True, "The number of the version of the note's body, as `getTripNoteBodyVersions` lists it.");
 parameter!(PageVersionNumber: Path "version", i64, True, "The number of the version of the page's body, as `getPageBodyVersions` lists it.");
 parameter!(PageDiffFromVersion: Path "fromVersion", i64, True, "The base revision number of the wiki page to compare from.");
 parameter!(PageDiffToVersion: Path "toVersion", i64, True, "The target revision number of the wiki page to compare to.");
@@ -136,6 +132,9 @@ parameter!(TimeEntryId: Path "entryId", String, True, "The identifier of the tim
 parameter!(SubscribedUserId: Path "userId", String, True, "The identifier of the user: the user of the session.");
 parameter!(UploadId: Path "uploadId", String, True, "The identifier of the TUS upload session. Only the user who created it may access it.");
 parameter!(OrgId: Path "orgId", String, True, "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.");
+parameter!(DeletedOrgId: Path "orgId", String, True, "The identifier of an organization asked to be deleted. 404 unless the user of the session administers it and it waits to be deleted.");
+parameter!(PurgedOrgId: Path "orgId", String, True, "The identifier of a shared organization asked to be deleted that waits. 404 for any other.");
+parameter!(PasskeyId: Path "passkeyId", String, True, "The identifier of a passkey of the session's account (`id` of `getMyPasskeys`). 404 for one of another account.");
 parameter!(MemberOrgId: Path "orgId", String, True, "The identifier of an organization that people work in together. 404 unless the user of the session is a member of it (a guest of its workspaces is none); and 404 for the user's own space, which nobody is a member of.");
 parameter!(OrgWorkspaceId: Path "workspaceId", String, True, "The identifier of a workspace of the organization. 404 for one of no other organization.");
 parameter!(OrgDomainId: Path "domainId", String, True, "The identifier of a claimed or verified SSO email domain of the organization. 404 for one of any other organization.");
@@ -233,6 +232,30 @@ parameter!(FsrsLimit: Query "limit", u32, False, "Maximum number of FSRS flashca
 parameter!(SealsBefore: Query "before", i64, False, "Lists only the seals of versions below this one: the `version` of the last seal of the page before, to read the next. Omitted, the newest.");
 parameter!(SealsLimit: Query "limit", u32, False, "The most seals listed (1-100, default 100). A page shorter than this is the last.");
 parameter!(FsrsExportBom: Query "bom", bool, False, "`true` (default) prefixes the Anki `.tsv` export with a UTF-8 BOM for Excel and Anki compatibility; `false` omits the BOM.");
+parameter!(RoutineId: Path "routineId", String, True, "The identifier of a routine of the workspace.");
+parameter!(RoutineLogDate: Path "logDate", String, True, "A day, `YYYY-MM-DD`: today or one of the 13 days before it, in the reader's time zone.");
+parameter!(RoutineFrom: Query "from", String, False, "The first day of the logs read, `YYYY-MM-DD`; with `to`, at most 371 days before it. Without both, this ISO week and the 52 before it, to today.");
+parameter!(RoutineTo: Query "to", String, False, "The last day of the logs read, `YYYY-MM-DD`; with `from`.");
+parameter!(GoalId: Path "goalId", String, True, "The identifier of a goal of the workspace.");
+parameter!(GoalKeyResultId: Path "keyResultId", String, True, "The identifier of a key result of the goal.");
+parameter!(GoalCheckinId: Path "checkinId", String, True, "The identifier of a check-in of the goal.");
+parameter!(GoalPeriod: Query "period", String, False, "Only the goals of this period label (`2026 Q4`).");
+parameter!(GoalStatusFilter: Query "status", GoalStatus, False, "Only the goals in this status.");
+parameter!(GoalIncludeArchived: Query "includeArchived", bool, False, "`true` lists the archived goals too, after the others; `false` or omitted leaves them out.");
+parameter!(GoalSearch: Query "q", String, False, "Words each of which the title, the description or the period label holds, in any case (at most 200 characters).");
+parameter!(GoalCheckinCursor: Query "cursor", String, False, "The `nextCursor` of the page before; omitted for the newest check-ins.");
+parameter!(GoalCheckinLimit: Query "limit", u32, False, "The most check-ins of the page (1-50, default 20).");
+parameter!(CatalogId: Path "catalogId", String, True, "The identifier of a taste and place catalog of the workspace.");
+parameter!(CatalogEntryId: Path "entryId", String, True, "The identifier of an entry of the catalog of the path.");
+parameter!(CatalogFilterId: Query "catalogId", String, False, "The one catalog whose entries are listed or counted; every catalog of the workspace when left out.");
+parameter!(CatalogMinRating: Query "minRating", String, False, "The lowest rating in stars, in halves (`0.5` to `5`, as `3` or `3.5`); unrated entries are left out.");
+parameter!(CatalogTag: Query "tag", String, False, "A tag every entry listed has (a leading `#` is dropped).");
+parameter!(CatalogYear: Query "year", String, False, "The year (`YYYY`) the entries were experienced in.");
+parameter!(CatalogHasLocation: Query "hasLocation", bool, False, "`true` lists the entries on the map alone, `false` those off it.");
+parameter!(CatalogSearch: Query "q", String, False, "Words each in the title, subtitle, one-line review, place name or region of every entry listed (at most 10 words).");
+parameter!(CatalogCursor: Query "cursor", String, False, "The `nextCursor` of the previous page.");
+parameter!(CatalogLimit: Query "limit", u32, False, "How many entries a page has at most (1-500, default 60).");
+parameter!(CatalogCoverVersion: Query "v", String, False, "The `version` of the cover, which a client puts in its address so that a new photo is not read from a cache; not read by the server.");
 parameter!(ReaderWorkspaceId: Path "workspaceId", String, True, "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.");
 parameter!(ReaderFeedId: Path "readerFeedId", String, True, "The identifier of a feed the workspace subscribes to.");
 parameter!(ReaderItemId: Path "readerItemId", String, True, "The identifier of an item of the workspace's reader.");
@@ -245,3 +268,18 @@ parameter!(ReaderUnreadOnly: Query "unread", bool, False, "`true` lists only the
 parameter!(ReaderCursor: Query "cursor", String, False, "`nextCursor` of the page before. Anything else is 400.");
 parameter!(ReaderLimit: Query "limit", u32, False, "The most items of the page, 1 to 100; 30 if left out.");
 parameter!(ReaderForce: Query "force", bool, False, "`true` reads the feed before its 15 minutes have passed: at most once a minute (429 sooner).");
+parameter!(LibraryItemKeyPath: Path "itemKey", String, True, "8-character uppercase Zotero item key.");
+parameter!(LibraryItemKeyQuery: Query "itemKey", String, False, "8-character uppercase Zotero item key.");
+parameter!(LibraryDavNodeIdPath: Path "davNodeId", String, True, "WebDAV resource UUID backing a library document.");
+parameter!(LibraryDavNodeIdQuery: Query "davNodeId", String, False, "WebDAV resource UUID backing a library document.");
+parameter!(LibraryOwnerIdParam: Query "ownerId", String, False, "Owning member user UUID when disambiguating shared library items.");
+parameter!(ZoteroLibraryIdParam: Query "libraryId", String, False, "Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.");
+parameter!(LibraryScopeParam: Query "scope", String, False, "Visibility filter: `all` (default), `mine`, or `shared`.");
+parameter!(LibraryLimitParam: Query "limit", u32, False, "Maximum items or hits returned.");
+parameter!(LibraryOffsetParam: Query "offset", u32, False, "Zero-based pagination offset.");
+parameter!(LibraryQueryParam: Query "q", String, True, "Search query in Korean, English, or mixed scripts (1..=400 characters).");
+parameter!(LibraryFromPage: Query "fromPage", u32, False, "Inclusive 1-based starting page number (default 1).");
+parameter!(LibraryToPage: Query "toPage", u32, False, "Inclusive 1-based ending page number (at most 10 pages per request).");
+parameter!(LibraryFormatParam: Query "format", String, False, "Bibliography format: `bibtex` or `ris` (auto-detected if omitted).");
+parameter!(LibraryVisibilityParam: Query "visibility", String, False, "Initial visibility: `owner` (private by default) or `workspace`.");
+parameter!(CitationId: Path "citationId", String, True, "Paper citation UUID.");

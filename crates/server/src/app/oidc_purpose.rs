@@ -8,7 +8,7 @@
 //! provider (`CarryOver`, `oidc_carry.rs`). The purpose is stored with the sign-in and
 //! read again when it comes back, a request later.
 
-use fvoci_store::{FlowPurpose, LoginFlow, StoreError, StoredProvider};
+use fvoci_store::{FlowPurpose, Identity, LoginFlow, StoreError, StoredProvider};
 
 use super::oidc::{
     BackTo, Callback, Ending, FinishedLogin, LoginFailure, TrialEnd, logged, trying,
@@ -83,6 +83,66 @@ impl Purpose for FlowPurpose {
 }
 
 impl App {
+    /// Whether a sign-in for `purpose` starts, or ends, through the provider of `org_id`:
+    /// one of an organization in use, and a sign-in to one that waits to be deleted, so
+    /// that its administrators can sign in to take it back ([`App::admit_to_waiting`]).
+    pub(super) async fn is_open_to_flow(
+        &self,
+        org_id: &str,
+        purpose: &FlowPurpose,
+    ) -> Result<bool, StoreError> {
+        if self.is_organization_in_use(org_id).await? {
+            return Ok(true);
+        }
+        let Some(org) = self
+            .enter_org_for_sign_in(org_id)
+            .filter(|_| matches!(purpose, FlowPurpose::SignIn))
+        else {
+            return Ok(false);
+        };
+        Ok(org
+            .store()
+            .org_deletion()
+            .await?
+            .and_then(|deletion| deletion.scheduled)
+            .is_some_and(|scheduled| scheduled.purge_after > now_millis()))
+    }
+
+    /// Refuses a sign-in to an organization that waits to be deleted unless the identity
+    /// is of one of its administrators: nobody is made, joined or held by it, and a
+    /// member it lets in finds nothing of it but the asking to take back.
+    async fn admit_to_waiting(&self, org_id: &str, claims: &IdClaims) -> Result<(), LoginFailure> {
+        let reading = |error: StoreError| logged(&error, "reading the organization");
+        if self.is_organization_in_use(org_id).await.map_err(reading)? {
+            return Ok(());
+        }
+        let identity = Identity {
+            issuer: &claims.issuer,
+            subject: &claims.subject,
+        };
+        let administers = match self
+            .store()
+            .user_of_identity(identity)
+            .await
+            .map_err(reading)?
+        {
+            Some(user) => self
+                .store()
+                .org_deletions_of_user(&user.id)
+                .await
+                .map_err(reading)?
+                .iter()
+                .any(|deletion| deletion.org_id == org_id),
+            None => false,
+        };
+        if administers {
+            Ok(())
+        } else {
+            tracing::info!(%org_id, "a sign-in to an organization that waits to be deleted was not of its administrator");
+            Err(Reason::OidcUnavailable.into())
+        }
+    }
+
     /// What a sign-in for `purpose` goes through as it starts, on the handle of its
     /// organization: the provider, if it is on; for a trial, with its pending
     /// settings, if there are, whose time `purpose` then names (`pending_at`): a trial
@@ -177,6 +237,7 @@ impl App {
                     .await;
             }
             FlowPurpose::SignIn => {
+                self.admit_to_waiting(&flow.org_id, claims).await?;
                 // Somebody without an account, while the former provider is kept, is
                 // asked whether they had one before any is made.
                 if let Some(secret) = self.hold_if_moving(claims, stored).await? {

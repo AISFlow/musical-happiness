@@ -281,6 +281,7 @@ pub fn document() -> Result<String, ContractError> {
     let routes = super::routes();
     let api = OpenApiRouter::<App>::new()
         .merge(routes.json)
+        .merge(routes.accounting)
         .merge(routes.unauthenticated)
         .merge(routes.uploads)
         .merge(routes.shared)
@@ -288,7 +289,6 @@ pub fn document() -> Result<String, ContractError> {
     let (_, openapi) = OpenApiRouter::<App>::new()
         .nest(super::PREFIX, api)
         .split_for_parts();
-
     let mut document = serde_json::to_value(&openapi)
         .map_err(|error| ContractError(format!("the document is no JSON: {error}")))?;
     write_head(&mut document);
@@ -297,7 +297,6 @@ pub fn document() -> Result<String, ContractError> {
     plain_descriptions(&mut document);
     rename_paths(&mut document)?;
     finish_operations(&mut document)?;
-
     let mut text = serde_json::to_string_pretty(&sorted(document))
         .map_err(|error| ContractError(format!("the document is no JSON: {error}")))?;
     text.push('\n');

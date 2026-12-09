@@ -1,17 +1,17 @@
 //! The schema member-presence table for the OpenAPI contract document.
 
+mod accounting;
 mod ai;
+mod catalog;
+mod goals;
 mod learning;
+mod library;
+mod operator;
+mod passkeys;
+mod tables;
+mod today;
 mod words;
-
-/// Every schema table combined for [`super::document`].
-pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
-    SCHEMAS
-        .iter()
-        .chain(words::WORDS)
-        .chain(learning::LEARNING)
-        .chain(ai::AI)
-}
+pub(super) use self::tables::listed_schemas;
 
 /// Which members of a schema are always there.
 #[derive(Debug, Clone, Copy)]
@@ -28,10 +28,8 @@ pub(super) enum Members {
 
 /// Every schema of the document, with the members that are always there.
 ///
-/// The types the server answers with are decoded leniently where they are read, so
-/// their derived schemas call every member optional. In an answer every member is
-/// there, and that is what the contract says. A schema that is not listed here fails
-/// [`super::document`], so that a new type is looked at once.
+/// The types the server answers with decode leniently, so their derived schemas call every
+/// member optional; an answer has every one. A schema listed nowhere fails [`super::document`].
 pub(super) const SCHEMAS: &[(&str, Members)] = &[
     // What the server answers with.
     (
@@ -70,25 +68,8 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("CardPreviewEntry", Members::All),
     ("RestoredCards", Members::All),
     ("CopiedContainerResult", Members::All),
-    ("AccountToday", Members::All),
-    ("WorkspaceToday", Members::All),
     ("WorkspaceEntry", Members::All),
     ("BoardSnapshot", Members::All),
-    ("TodayWorkspaceMeta", Members::All),
-    (
-        "TodayCardItem",
-        Members::AllBut(&["cardNumber", "dueAtMillis", "recurrence"]),
-    ),
-    ("TodayUnitEntry", Members::All),
-    ("TodayReviewEntry", Members::All),
-    ("TodayMeetingItem", Members::AllBut(&["endsAt"])),
-    (
-        "TodayTripStopSummary",
-        Members::AllBut(&["arriveTime", "departTime"]),
-    ),
-    ("TodayTripCheckinSummary", Members::All),
-    ("TodayTripItem", Members::All),
-    ("TodayTripCancelWarning", Members::All),
     (
         "ContainerMember",
         Members::AllBut(&["synthetic", "inheritedRole"]),
@@ -295,12 +276,13 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("NewTrip", Members::Only(&["visibility"])),
     ("ImportTripXlsxForm", Members::Only(&["file"])),
     ("TripTransitMode", Members::AsWritten),
-    ("TripWishlistCategory", Members::AsWritten),
-    ("TripBookingKind", Members::AsWritten),
     ("TripExpenseCategory", Members::AsWritten),
     ("TripExpenseSplitMode", Members::AsWritten),
-    ("TripPackingScope", Members::AsWritten),
-    ("TripSettings", Members::AllBut(&["startDate", "endDate"])),
+    ("TripSectionKind", Members::AsWritten),
+    (
+        "TripSettings",
+        Members::AllBut(&["startDate", "endDate", "budgetHomeMinor"]),
+    ),
     ("TripSettingsUpdate", Members::Only(&[])),
     (
         "TripTraveler",
@@ -308,73 +290,15 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ),
     ("NewTripTraveler", Members::Only(&["name"])),
     ("TripTravelerPatch", Members::Only(&[])),
-    (
-        "TripDaySummary",
-        Members::AllBut(&[
-            "firstStart",
-            "lastEnd",
-            "timezoneShiftLabel",
-            "lodgingTitle",
-            "multiStopMapsUrl",
-        ]),
-    ),
-    (
-        "TripStop",
-        Members::AllBut(&[
-            "arriveTime",
-            "departTime",
-            "stayMinutes",
-            "reservationTime",
-            "transitMinutes",
-            "distanceKm",
-            "routePolyline",
-            "lat",
-            "lng",
-            "googlePlaceId",
-            "countryCode",
-            "ianaTz",
-            "elevationM",
-            "transitConflictMinutes",
-            "hoursOrReservationWarning",
-        ]),
-    ),
-    ("NewTripStop", Members::Only(&["dayDate", "title"])),
-    ("TripStopPatch", Members::Only(&[])),
-    (
-        "TripDayShiftRequest",
-        Members::Only(&["fromStopId", "deltaMinutes"]),
-    ),
-    ("TripDayShiftResult", Members::All),
-    ("TripStopDemoteRequest", Members::Only(&[])),
-    (
-        "TripWishlistItem",
-        Members::AllBut(&[
-            "lat",
-            "lng",
-            "formattedAddress",
-            "googlePlaceId",
-            "countryCode",
-        ]),
-    ),
-    ("NewTripWishlistItem", Members::Only(&["title"])),
-    ("TripWishlistItemPatch", Members::Only(&[])),
-    ("TripWishlistPromoteRequest", Members::Only(&["dayDate"])),
-    (
-        "TripBooking",
-        Members::AllBut(&[
-            "lat",
-            "lng",
-            "googlePlaceId",
-            "countryCode",
-            "totalCostMinor",
-            "freeCancelUntil",
-        ]),
-    ),
-    (
-        "NewTripBooking",
-        Members::Only(&["bookingKind", "provider"]),
-    ),
-    ("TripBookingPatch", Members::Only(&[])),
+    ("TripNote", Members::AllBut(&["dayDate"])),
+    ("NewTripNote", Members::Only(&[])),
+    ("TripNotePatch", Members::Only(&[])),
+    ("NewTripNoteComment", Members::Only(&["body"])),
+    ("TripNoteCommentPatch", Members::Only(&["body", "readAt"])),
+    ("NotePlace", Members::AllBut(&["time", "url"])),
+    ("TripNotePlace", Members::AllBut(&["dayDate"])),
+    ("TripLeg", Members::All),
+    ("TripDaySummary", Members::AllBut(&["dayDate"])),
     ("TripExpenseSplit", Members::All),
     ("TripExpenseSplitInput", Members::Only(&["travelerId"])),
     ("TripExpense", Members::AllBut(&["paidByTravelerId"])),
@@ -388,19 +312,10 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("TripDayExpenseTotal", Members::All),
     ("TripTravelerBalance", Members::All),
     ("TripSettlementTransfer", Members::All),
-    ("TripSettlementSummary", Members::All),
     (
-        "TripTask",
-        Members::AllBut(&["dueDate", "assigneeTravelerId"]),
+        "TripSettlementSummary",
+        Members::AllBut(&["budgetHomeMinor", "remainingBudgetHomeMinor"]),
     ),
-    ("NewTripTask", Members::Only(&["title"])),
-    ("TripTaskPatch", Members::Only(&[])),
-    ("TripPackingItem", Members::AllBut(&["assigneeTravelerId"])),
-    ("NewTripPackingItem", Members::Only(&["title"])),
-    ("TripPackingItemPatch", Members::Only(&[])),
-    ("TripContact", Members::All),
-    ("NewTripContact", Members::Only(&["name"])),
-    ("TripContactPatch", Members::Only(&[])),
     ("TripSnapshot", Members::All),
     ("SharedTripSnapshot", Members::AllBut(&["settlement"])),
     ("TripImportCounts", Members::All),
@@ -472,45 +387,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("ProductDailyStat", Members::All),
     ("OperatorProductStats", Members::All),
     ("EntitlementGrantRequest", Members::Only(&["reason"])),
-    (
-        "OperatorUserSearchRequest",
-        Members::Only(&["query", "reason"]),
-    ),
-    ("OperatorUserOrganization", Members::All),
-    (
-        "OperatorUserSummary",
-        Members::AllBut(&[
-            "emailVerifiedAt",
-            "deletedAt",
-            "deleteAfter",
-            "processingSuspendedAt",
-            "processingSuspendedReason",
-            "termsVersion",
-            "privacyVersion",
-        ]),
-    ),
-    ("OperatorUserSearchResponse", Members::All),
-    (
-        "OperatorSuspensionRequest",
-        Members::Only(&["suspended", "reason"]),
-    ),
-    (
-        "OperatorSuspensionResult",
-        Members::AllBut(&["processingSuspendedAt", "processingSuspendedReason"]),
-    ),
-    (
-        "OperatorAuditEntry",
-        Members::AllBut(&[
-            "actorUserId",
-            "subjectUserId",
-            "targetOrgId",
-            "inspectedAt",
-            "inspectedBy",
-        ]),
-    ),
-    ("OperatorAuditPage", Members::AllBut(&["nextBefore"])),
-    ("OperatorAuditInspectRequest", Members::Only(&["upToId"])),
-    ("OperatorAuditInspectResult", Members::All),
     ("MailSuppression", Members::All),
     ("MailSuppressionPage", Members::AllBut(&["nextBefore"])),
     ("MailSuppressionLookup", Members::AllBut(&["suppression"])),
@@ -527,7 +403,10 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("UserSettings", Members::AsWritten),
     ("UnreadNotifications", Members::All),
     ("UserOrganization", Members::All),
-    ("UserWorkspace", Members::All),
+    (
+        "UserWorkspace",
+        Members::AllBut(&["secretAccountingEnabled"]),
+    ),
     ("WorkspaceMember", Members::All),
     ("Page", Members::All),
     ("PageWithReactions", Members::AllBut(&["reactions"])),

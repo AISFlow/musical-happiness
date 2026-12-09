@@ -1,7 +1,7 @@
 <!--
   A trip read by its public link, without signing in (a companion's phone):
-  the same four tabs, map, map links, `tel:` and references to copy, and the
-  vouchers in the file viewer; nothing to change. The server does not tell a
+  the same notes, map and money, the notes as they were read, and the receipts
+  in the file viewer; nothing to change. The server does not tell a
   reader by the link of changes, so the trip is read again when the page
   comes back into view and every minute while it is shown.
   Fetched as its own chunk the first time a shared trip is opened.
@@ -29,7 +29,11 @@
   let trip = $state.raw<TripShown | undefined>(undefined);
   let basemap = $state<MapBasemapConfig | undefined>(undefined);
   let status = $state<'loading' | 'ready' | 'missing' | 'failed'>('loading');
-  let tab = $state<TripTabName>('plan');
+  let tab = $state<TripTabName>('notes');
+  let chosen = $state<string | undefined>(undefined);
+  const noteId = $derived(
+    trip?.notes.some((note) => note.id === chosen) ? chosen : trip?.notes[0]?.id,
+  );
   const files = $derived(tripFiles(backend, containerId, m.trip_voucher()));
   let reading: AbortController | undefined;
 
@@ -110,6 +114,11 @@
       {locale}
       {tab}
       {basemap}
+      {noteId}
+      onNote={(note: string) => {
+        chosen = note;
+        tab = 'notes';
+      }}
       onTab={(next: TripTabName) => (tab = next)}
     />
   </div>

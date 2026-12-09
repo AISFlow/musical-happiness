@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import CollectionSources from '$lib/features/account/CollectionSources.svelte';
 import {
-  asksForPrivacySettings,
-  withoutPrivacySettingsAsked,
+  settingsPartAsked,
+  withoutSettingsPartAsked,
 } from '$lib/features/account/collection-sources.ts';
 import PersonalPrivacySection from '$lib/features/account/PersonalPrivacySection.svelte';
 import ReconsentBanner from '$lib/features/account/ReconsentBanner.svelte';
@@ -182,14 +182,17 @@ describe('CollectionSources', () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
-  it('opens the settings at their privacy part for the yearly notice’s address, once', () => {
-    expect(asksForPrivacySettings('?settings=privacy')).toBe(true);
-    expect(asksForPrivacySettings('?settings=other')).toBe(false);
-    expect(asksForPrivacySettings('')).toBe(false);
-    expect(withoutPrivacySettingsAsked('https://fvoci.example/?settings=privacy&x=1#top')).toBe(
+  it('opens the settings at the part an address asks for, once', () => {
+    expect(settingsPartAsked('?settings=privacy')).toBe('privacy');
+    expect(settingsPartAsked('?settings=security')).toBe('security');
+    expect(settingsPartAsked('?settings=other')).toBeUndefined();
+    expect(settingsPartAsked('')).toBeUndefined();
+    expect(withoutSettingsPartAsked('https://fvoci.example/?settings=privacy&x=1#top')).toBe(
       '/?x=1#top',
     );
-    expect(withoutPrivacySettingsAsked('https://fvoci.example/w/1')).toBeUndefined();
+    expect(withoutSettingsPartAsked('https://fvoci.example/?settings=security')).toBe('/');
+    expect(withoutSettingsPartAsked('https://fvoci.example/?settings=other')).toBeUndefined();
+    expect(withoutSettingsPartAsked('https://fvoci.example/w/1')).toBeUndefined();
   });
 });
 

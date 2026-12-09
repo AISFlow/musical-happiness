@@ -2,7 +2,7 @@
 //! of a workspace, or about nothing.
 
 use super::super::common::UNKNOWN_ID;
-use super::{About, Items, THUMBS_UP};
+use super::{About, Items, THUMBS_UP, workspace_routes};
 
 impl Items<'_> {
     /// The path of `template` under `workspace` about these items, or about nothing:
@@ -23,7 +23,7 @@ impl Items<'_> {
             &self.comment.id
         };
         let number = self.card.number.expect("the card has a number").to_string();
-        template
+        let filled = template
             .trim_start_matches("/api/v1")
             .replace("{workspaceId}", workspace)
             .replace("{containerId}", &pick(&self.board.id, UNKNOWN_ID))
@@ -33,9 +33,12 @@ impl Items<'_> {
             .replace("{automationId}", &pick(self.automation, UNKNOWN_ID))
             .replace("{cardId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{fsrsCardId}", UNKNOWN_ID)
+            .replace("{catalogId}", UNKNOWN_ID)
             .replace("{readerFeedId}", UNKNOWN_ID)
             .replace("{readerItemId}", UNKNOWN_ID)
             .replace("{highlightId}", UNKNOWN_ID)
+            .replace("{routineId}", UNKNOWN_ID)
+            .replace("{logDate}", "2026-07-10")
             .replace("{attachmentId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{blockId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{targetId}", &pick(&self.card.id, UNKNOWN_ID))
@@ -88,8 +91,21 @@ impl Items<'_> {
             // The card's number on its board; of nothing, one that no card has.
             .replace("{number}", &pick(&number, "999999"))
             .replace("{leaseId}", UNKNOWN_ID)
+            .replace("{itemKey}", "ABCD2345")
+            .replace("{davNodeId}", UNKNOWN_ID)
+            .replace("{citationId}", UNKNOWN_ID)
             .replace("{categoryId}", &pick(self.category, UNKNOWN_ID))
             // An emoji is one, of something or of nothing.
-            .replace("{emoji}", THUMBS_UP)
+            .replace("{emoji}", THUMBS_UP);
+        super::extra::of_nothing(filled)
     }
+}
+
+/// The operations of [`workspace_routes`] that refuse a caller without a session, or a
+/// session the workspace does not take, with 401: all but the secret accounting data
+/// module's, which answer whoever they are hidden from as a path of no route (404, as
+/// `organization_boundary_round2/accounting_data.rs` and the API tests check).
+pub(in super::super) fn refusing_routes()
+-> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
+    workspace_routes().filter(|(_, suffix, _)| !suffix.starts_with("/accounting-data/"))
 }
