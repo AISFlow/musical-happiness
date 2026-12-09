@@ -1029,6 +1029,7 @@
   "file_block_missing": "없는 파일",
   "file_block_download": "{name} 내려받기",
   "editor_formula_refused": "본문을 지금 고칠 수 없어 수식에 쓴 것을 넣지 않았습니다.",
+  "editor_suggest_refused": "제안 모드에서는 이미지, 파일, 수식, 구분선, 코드 같은 블록을 넣거나 빼거나 고칠 수 없어 그대로 두었습니다. 편집 모드에서 바꿔 주세요.",
   "editor_formula_gone": "수식이 들어갈 줄이 지워지거나 바뀌어 수식에 쓴 것을 넣지 않았습니다.",
   "gallery_cards": "카드",
   "kanban_columns": "열",

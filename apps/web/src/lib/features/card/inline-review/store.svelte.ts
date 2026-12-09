@@ -17,6 +17,8 @@ export type ReviewRailTab = 'open' | 'resolved' | 'suggestions';
 
 export class InlineCommentsStore {
   threads = $state.raw<InlineCommentThread[]>([]);
+  /** Whether a load was answered: until then no thread is known to be gone. */
+  answered = $state(false);
   loading = $state(false);
   failed = $state(false);
   busy = $state(false);
@@ -67,6 +69,7 @@ export class InlineCommentsStore {
         return;
       }
       this.threads = loaded;
+      this.answered = true;
     } catch {
       if (this.#isDisposed() || load !== this.#loads) return;
       this.failed = true;

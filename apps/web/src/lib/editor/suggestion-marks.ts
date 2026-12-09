@@ -23,9 +23,10 @@ import { SUGGEST_META } from './suggestion-actions.ts';
 import {
   adjacentSameAuthorMeta,
   applyTrackedDeletion,
-  changesCode,
+  changesUnmarked,
   generateId,
   graphemeRange,
+  holdsUnmarked,
   isInCodeBlock,
   localChanges,
   trackLocalChanges,
@@ -55,6 +56,11 @@ export interface SuggestEditsOptions {
   newId?: () => string;
   /** Optional ISO-8601 timestamp override for deterministic tests. */
   nowIso?: () => string;
+  /**
+   * Told when an edit is refused while suggesting: it would take out or put in what takes
+   * no suggestion mark (an image, a file, a formula, a divider, code; suggestion-tracking.ts).
+   */
+  onRefused?: () => void;
 }
 
 const SUGGEST_PLUGIN_KEY = new PluginKey('fvociSuggestEdits');
@@ -148,6 +154,10 @@ function insertTrackedText(
   options: SuggestEditsOptions,
 ): boolean {
   if (!text || isInCodeBlock(view.state.doc, from, to)) return false;
+  if (from < to && holdsUnmarked(view.state.doc.slice(from, to).content)) {
+    options.onRefused?.();
+    return true;
+  }
   const authorId = options.getAuthorId();
   if (!authorId || !isUserId(authorId)) return false;
   const insType = view.state.schema.marks.suggestionInsert;
@@ -201,6 +211,10 @@ function handleSuggestDeleteKey(
 
   let from = selection.from;
   let to = selection.to;
+  if (holdsUnmarked(doc.slice(from, to).content)) {
+    options.onRefused?.();
+    return true;
+  }
   if (selection.empty) {
     // A whole grapheme: half of an emoji's pair of UTF-16 units would corrupt the text.
     // At the start or the end of a line nothing is joined: that would not be a suggestion.
@@ -221,6 +235,18 @@ function handleSuggestDeleteKey(
   tr.setSelection(TextSelection.create(tr.doc, Math.min(nextCaret, tr.doc.content.size)));
   tr.setMeta(SUGGEST_META, true);
   view.dispatch(tr);
+  return true;
+}
+
+/** Whether a paste or a drop of files is refused, as it is while suggesting; then said. */
+function refusesFiles(
+  options: SuggestEditsOptions,
+  event: Event,
+  data: DataTransfer | null,
+): boolean {
+  if (options.getMode() !== 'suggest' || !data || data.files.length === 0) return false;
+  event.preventDefault();
+  options.onRefused?.();
   return true;
 }
 
@@ -257,6 +283,9 @@ export const SuggestEdits = Extension.create<SuggestEditsOptions>({
             if (opts.getMode() !== 'suggest' || view.composing) return false;
             return insertTrackedText(view, from, to, text, opts);
           },
+          // A file goes in as an image or a file block, which takes no mark: not uploaded.
+          handlePaste: (_view, event) => refusesFiles(opts, event, event.clipboardData),
+          handleDrop: (_view, event) => refusesFiles(opts, event, event.dataTransfer),
           handleDOMEvents: {
             compositionend: (view) => {
               // Once the composition's last change is in: a transaction of no change
@@ -281,8 +310,12 @@ export const SuggestEdits = Extension.create<SuggestEditsOptions>({
             return false;
           },
         },
-        // A code block takes no suggestion mark: its text stays as it is while suggesting.
-        filterTransaction: (tr) => opts.getMode() !== 'suggest' || !changesCode(tr),
+        // What takes no suggestion mark stays as it is while suggesting, and that is said.
+        filterTransaction: (tr) => {
+          if (opts.getMode() !== 'suggest' || !changesUnmarked(tr)) return true;
+          opts.onRefused?.();
+          return false;
+        },
         appendTransaction: (transactions, oldState, newState) => {
           const authorId = opts.getAuthorId();
           if (opts.getMode() !== 'suggest' || !authorId || !isUserId(authorId)) {

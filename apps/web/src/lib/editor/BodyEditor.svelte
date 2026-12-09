@@ -108,12 +108,12 @@
   /** Whether the document that was last read could not be loaded. */
   let unreadable = $state(false);
   /**
-   * The last thing that came of something the reader did and is to be said:
-   * an image or a file block not put in (`upload`), whole-document tidying
-   * (`tidy`), or a formula's source not kept (`formula`, which an upload's
-   * does not replace). Gone once the reader writes again.
+   * The last thing that came of something the reader did and is to be said: an image or
+   * a file block not put in (`upload`), whole-document tidying (`tidy`), a formula's
+   * source not kept (`formula`, which an upload's does not replace), or an edit 제안 mode
+   * cannot track (`suggest`). Gone once the reader writes again.
    */
-  let said = $state<{ text: string; kind: 'formula' | 'upload' | 'tidy' }>();
+  let said = $state<{ text: string; kind: 'formula' | 'upload' | 'tidy' | 'suggest' }>();
 
   const status = $derived(unreadable ? m.editor_body_unreadable() : (said?.text ?? ''));
 
@@ -133,11 +133,6 @@
   function loadable(stored: DocNode | null): DocNode | undefined {
     if (stored === null) return emptyDoc();
     return validateDoc(stored).length === 0 ? stored : undefined;
-  }
-
-  /** Whether a shared document the editor could not draw fits it again. */
-  function fitsAgain(current: Editor): boolean {
-    return !hasInvalidContent(current.state);
   }
 
   /** What an editor holds, as it would be stored; `null` for an empty body. */
@@ -194,11 +189,11 @@
   };
 
   /**
-   * Files pasted, dropped or chosen go up through `uploadFile` as they are asked; what is
-   * said of one that went up and ends otherwise than in the body.
+   * Files pasted, dropped or chosen go up through `uploadFile` as they are asked, but not
+   * while suggesting; what is said of one that went up and ends otherwise than in the body.
    */
   const uploading = BodyUpload.configure({
-    upload: () => uploadFile,
+    upload: () => (reviewMode === 'suggest' ? undefined : uploadFile),
     uploadingLabel: (kind) =>
       kind === 'file' ? m.editor_file_uploading() : m.editor_image_uploading(),
     onProgress: (ended, destroyed) => {
@@ -301,6 +296,9 @@
           suggest: {
             getMode: () => reviewMode,
             getAuthorId: () => authorId,
+            onRefused: fromEditor(() => {
+              said = { text: m.editor_suggest_refused(), kind: 'suggest' };
+            }),
           },
           emoji: {
             search: async (query) => {
@@ -342,7 +340,7 @@
     // What it could not draw is gone again: the editor, which took nothing from the shared
     // document meanwhile, is made anew from it (never made editable on what it last showed).
     const fits = (): void => {
-      if (unreadable && fitsAgain(created)) onFitsAgain?.();
+      if (unreadable && !hasInvalidContent(created.state)) onFitsAgain?.();
     };
     shared?.on('afterTransaction', fits);
     if (!shared) onLoad?.(first === undefined ? undefined : storedOf(created));

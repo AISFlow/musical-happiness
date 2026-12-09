@@ -160,6 +160,7 @@
     if (!clicked || clicked.seq === lastThreadSeq) return;
     lastThreadSeq = clicked.seq;
     untrack(() => {
+      if (store?.answered && !store.threads.some((t) => t.id === clicked.id)) return;
       activeThreadId = clicked.id;
       const isResolved = resolvedThreads.some((t) => t.id === clicked.id);
       tab = isResolved ? 'resolved' : 'open';
@@ -182,6 +183,9 @@
     const current = editor;
     if (!current || current.isDestroyed) return;
     const resolvedIds = new Set(resolvedThreads.map((t) => t.id));
+    // A mark whose thread is gone (deleted by one who may not write the body, who cannot
+    // take the mark away) opens nothing: once the threads are read, it shows as plain text.
+    const known = store?.answered ? new Set(store.threads.map((t) => t.id)) : undefined;
     const active = activeThreadId;
     for (const el of current.view.dom.querySelectorAll<HTMLElement>(
       '[data-inline-comment-thread]',
@@ -189,6 +193,8 @@
       const id = el.dataset.inlineCommentThread ?? '';
       if (resolvedIds.has(id)) el.setAttribute('data-resolved', '');
       else el.removeAttribute('data-resolved');
+      if (known && !known.has(id)) el.setAttribute('data-orphan', '');
+      else el.removeAttribute('data-orphan');
       if (active && id === active) el.setAttribute('data-active', '');
       else el.removeAttribute('data-active');
     }

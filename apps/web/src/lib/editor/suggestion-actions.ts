@@ -58,6 +58,7 @@ export function listSuggestions(doc: ProseMirrorNode): DocumentSuggestion[] {
 }
 
 interface MarkedSpan {
+  id: string;
   from: number;
   to: number;
   kind: 'insert' | 'delete';
@@ -74,6 +75,7 @@ function collectSuggestionSpans(doc: ProseMirrorNode, suggestionId?: string): Ma
       if (!parsed) continue;
       if (suggestionId !== undefined && parsed.suggestionId !== suggestionId) continue;
       spans.push({
+        id: parsed.suggestionId,
         from: pos,
         to: pos + node.nodeSize,
         kind: mark.type.name === 'suggestionInsert' ? 'insert' : 'delete',
@@ -84,6 +86,25 @@ function collectSuggestionSpans(doc: ProseMirrorNode, suggestionId?: string): Ma
   return spans;
 }
 
+/**
+ * Whether what lies between two spans of one suggestion goes with them: nothing but the
+ * edges of blocks (no letter, no node of its own), none of them a block that keeps to
+ * itself (a cell of a table). The edit that left both took the break between them: a cut
+ * over two paragraphs, a paste of several.
+ */
+function goesBetween(doc: ProseMirrorNode, from: number, to: number): boolean {
+  if (doc.textBetween(from, to, '', '\ufffc') !== '') return false;
+  const $from = doc.resolve(from);
+  const $to = doc.resolve(to);
+  const shared = $from.sharedDepth(to);
+  for (const $pos of [$from, $to]) {
+    for (let depth = shared + 1; depth <= $pos.depth; depth += 1) {
+      if ($pos.node(depth).type.spec.isolating) return false;
+    }
+  }
+  return true;
+}
+
 function resolveSuggestions(
   tr: Transaction,
   action: 'accept' | 'reject',
@@ -91,18 +112,20 @@ function resolveSuggestions(
 ): boolean {
   const spans = collectSuggestionSpans(tr.doc, suggestionId);
   if (spans.length === 0) return false;
-  for (let i = spans.length - 1; i >= 0; i -= 1) {
-    const span = spans[i];
-    if (!span) continue;
-    const shouldDelete =
-      (action === 'accept' && span.kind === 'delete') ||
-      (action === 'reject' && span.kind === 'insert');
-    if (shouldDelete) {
-      tr.delete(span.from, span.to);
-    } else {
-      tr.removeMark(span.from, span.to, span.mark);
-    }
+  const goes = (span: MarkedSpan): boolean => (action === 'accept') === (span.kind === 'delete');
+  // What goes, as ranges: one over the spans of a suggestion with only breaks between.
+  const ranges: { id: string; from: number; to: number }[] = [];
+  for (const span of spans) {
+    if (!goes(span)) continue;
+    const last = ranges.at(-1);
+    if (last?.id === span.id && goesBetween(tr.doc, last.to, span.from)) last.to = span.to;
+    else ranges.push({ id: span.id, from: span.from, to: span.to });
   }
+  // Marks first, then the ranges from the end: neither moves what is still to be done.
+  for (const span of spans) {
+    if (!goes(span)) tr.removeMark(span.from, span.to, span.mark);
+  }
+  for (const range of ranges.reverse()) tr.delete(range.from, range.to);
   tr.setMeta(SUGGEST_META, true);
   return true;
 }

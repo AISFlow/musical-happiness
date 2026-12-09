@@ -1,9 +1,16 @@
 /**
  * The list of a block's threads stays the block's as others write (`inlineThreadsChanged`)
- * and as this reader writes while it is still being read.
+ * and as this reader writes while it is still being read; a mark in the body whose thread
+ * is gone shows as plain text once the list is read.
  */
-import { describe, expect, it } from 'vitest';
+import { Editor } from '@tiptap/core';
+import { cleanup, render, screen } from '@testing-library/svelte';
+import { tick } from 'svelte';
+import { afterEach, describe, expect, it } from 'vitest';
 
+import { bodyExtensions } from '$lib/editor/extensions.ts';
+import { InlineReviewBridge } from '$lib/features/card/inline-review-bridge.svelte.ts';
+import InlineReviewHost from '$lib/features/card/inline-review/InlineReviewHost.svelte';
 import { InlineCommentsStore } from '$lib/features/card/inline-review/store.svelte.ts';
 import type { Change } from '$lib/state/changes.ts';
 import type { InlineCommentsApi, InlineCommentThread } from '$lib/state/inline-comments-types.ts';
@@ -85,5 +92,69 @@ describe('InlineCommentsStore', () => {
     await store.load();
     expect(store.threads.map((thread) => thread.messages[0]?.body)).toEqual(['from elsewhere']);
     stop();
+  });
+});
+
+describe('a mark whose thread is gone', () => {
+  const editors: Editor[] = [];
+  afterEach(() => {
+    cleanup();
+    for (const made of editors.splice(0)) made.destroy();
+  });
+
+  it('shows as plain text, and a press on it opens nothing', async () => {
+    const { workspaceId, api } = await world();
+    const kept = await api.createThread(workspaceId, BLOCK, { anchorQuote: 'kept', body: 'k' });
+    const gone = '01930000-0000-7000-8000-00000000e0ff';
+    const marked = (text: string, threadId: string) => ({
+      type: 'text',
+      text,
+      marks: [{ type: 'inlineComment', attrs: { threadId } }],
+    });
+    const editor = new Editor({
+      element: document.createElement('div'),
+      extensions: bodyExtensions(),
+      content: {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            content: [
+              marked('kept', kept.id),
+              { type: 'text', text: ' and ' },
+              marked('gone', gone),
+            ],
+          },
+        ],
+      },
+    });
+    editors.push(editor);
+    const bridge = new InlineReviewBridge();
+    render(InlineReviewHost, {
+      props: {
+        workspaceId,
+        blockId: BLOCK,
+        loadApi: () => Promise.resolve(api),
+        editor,
+        bridge,
+        of: 'card',
+        canEdit: false,
+        canComment: true,
+        canAdmin: false,
+        currentUserId: undefined,
+        resolveUser: (id: string) => id,
+        watch: undefined,
+      },
+    });
+    const markOf = (id: string) =>
+      editor.view.dom.querySelector(`[data-inline-comment-thread="${id}"]`);
+    await expect.poll(() => markOf(gone)?.hasAttribute('data-orphan')).toBe(true);
+    expect(markOf(kept.id)?.hasAttribute('data-orphan')).toBe(false);
+    bridge.openThread(gone);
+    await tick();
+    expect(screen.getByTestId('inline-review-toggle').getAttribute('aria-expanded')).toBe('false');
+    bridge.openThread(kept.id);
+    await tick();
+    expect(screen.getByTestId('inline-review-toggle').getAttribute('aria-expanded')).toBe('true');
   });
 });

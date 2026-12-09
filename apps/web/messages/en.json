@@ -1029,6 +1029,7 @@
   "file_block_missing": "Missing file",
   "file_block_download": "Download {name}",
   "editor_formula_refused": "What you wrote in the formula was not kept: the description cannot be changed now.",
+  "editor_suggest_refused": "Suggest mode cannot track images, files, formulas, dividers or code, so they were left as they were. Switch to Edit to change them.",
   "editor_formula_gone": "What you wrote in the formula was not kept: its line was removed or changed.",
   "gallery_cards": "Cards",
   "kanban_columns": "Columns",

@@ -349,4 +349,53 @@ describe('the switch between rich text and Markdown', () => {
     await tick();
     expect(screen.queryByTestId('markdown-source')).toBeNull();
   });
+
+  it('keeps text that suggesting cannot take, and says so', async () => {
+    let mode: 'edit' | 'suggest' = 'edit';
+    const editor = new Editor({
+      element: document.createElement('div'),
+      extensions: bodyExtensions({
+        transclusion: { allowed: true },
+        suggest: {
+          getMode: () => mode,
+          getAuthorId: () => '01930000-0000-7000-8000-00000000c001',
+        },
+      }),
+      content: {
+        type: 'doc',
+        content: [paragraph(text('Mind it')), { type: 'image', attrs: { fileId: 'photo.png' } }],
+      },
+    });
+    editors.push(editor);
+    const props = {
+      editor,
+      enabled: true,
+      suggesting: false,
+      children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
+    };
+    const { rerender } = render(MarkdownSourceEditor, { props });
+    await fireEvent.keyDown(screen.getByTestId('rich'), {
+      key: 'M',
+      code: 'KeyM',
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    await tick();
+    const area = screen.getByTestId<HTMLTextAreaElement>('markdown-source');
+    // Text that cannot go in (21 transclusions) stays to be fixed when suggesting starts.
+    const tooMany = Array.from({ length: 21 }, () => `![[${PLAN}]]`).join('\n\n');
+    await fireEvent.input(area, { target: { value: tooMany } });
+    mode = 'suggest';
+    await rerender({ ...props, suggesting: true });
+    await tick();
+    expect(screen.getByTestId('markdown-source')).toBe(area);
+
+    // Fixed while suggesting, it would take the image out, which no suggestion can hold.
+    await fireEvent.input(area, { target: { value: 'Mind it' } });
+    await fireEvent.keyDown(area, { key: 's', code: 'KeyS', ctrlKey: true });
+    await tick();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(area.value).toBe('Mind it');
+    expect(editor.state.doc.child(1).type.name).toBe('image');
+  });
 });

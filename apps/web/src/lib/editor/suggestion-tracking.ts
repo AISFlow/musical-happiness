@@ -2,19 +2,25 @@
  * What 제안 mode (`SuggestEdits`, suggestion-marks.ts) does to an edit: text taken out
  * stays, struck (`suggestionDelete`), and text put in is marked (`suggestionInsert`), both
  * attributed to the writer. The keys it handles itself (typing, Backspace, Delete, a
- * paste) are tracked as they happen; every other local edit (a cut, a word or a line
- * deleted with a modifier, Android's `deleteContentBackward`, a correction or an IME
+ * paste) are tracked as they happen; every other local edit of text (a cut, a word or a
+ * line deleted with a modifier, Android's `deleteContentBackward`, a correction or an IME
  * replacing chosen text, a drag) is tracked after the fact, from the steps of its
  * transaction (`trackLocalChanges`): what a step took out is put back and struck.
  *
  * Only the writer's own edits are tracked: not another editor's (Yjs), an undo, an
  * accepted or rejected suggestion, nor a transaction kept out of the history. A suggested
  * insertion is really removed: the writer's own, as it was never there, and another's,
- * which removing rejects (striking it would drop its mark, and accept it unseen). A code
- * block takes no marks: while suggesting, its text is not changed (`changesCode`).
+ * which removing rejects (striking it would drop its mark, and accept it unseen).
+ *
+ * Only text carries a suggestion: the shared document keeps a node's attributes and no
+ * marks of its own (y-tiptap), and neither the server's schema nor its allowlist has a
+ * suggestion for any node but text. So what takes no mark (`takesNoMark`: an image, a
+ * file, a formula, a divider, a board view, a transclusion, a code block) is neither
+ * taken out, put in, nor its text changed while suggesting (`changesUnmarked`): such an
+ * edit is refused, and said, rather than made unseen by any reviewer.
  */
 import { Mapping, ReplaceAroundStep, ReplaceStep, type StepMap } from '@tiptap/pm/transform';
-import type { Node as ProseMirrorNode, Slice } from '@tiptap/pm/model';
+import type { Fragment, Node as ProseMirrorNode, Slice } from '@tiptap/pm/model';
 import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 
 import { formatSuggestionMeta, isUserId } from './schema-rules.ts';
@@ -69,10 +75,43 @@ function isPendingInsert(node: ProseMirrorNode): boolean {
 }
 
 /**
- * Whether a local edit changes the text of a code block, which takes no suggestion mark:
- * while suggesting, it is refused.
+ * Whether a node takes no suggestion mark, whole: a block with no text of its own (an
+ * image, a file, a formula, a divider, a board view, a transclusion), or a code block,
+ * whose text takes no mark.
  */
-export function changesCode(tr: Transaction): boolean {
+function takesNoMark(node: ProseMirrorNode): boolean {
+  return node.isBlock && (node.isLeaf || Boolean(node.type.spec.code));
+}
+
+/** Whether content holds a node that takes no suggestion mark (`takesNoMark`). */
+export function holdsUnmarked(content: Fragment): boolean {
+  let found = false;
+  content.descendants((node) => {
+    found ||= takesNoMark(node);
+    return !found;
+  });
+  return found;
+}
+
+/** The attributes that name what a block shows: its file, its view, its page. */
+const NAMING = ['fileId', 'viewId', 'id'];
+
+/**
+ * Whether a step puts the same block back with other details (`setNodeMarkup`: an image's
+ * description, a formula's source), not another block in its place.
+ */
+function sameBlockAnew(removed: Fragment, inserted: Fragment): boolean {
+  const was = removed.firstChild;
+  const now = inserted.firstChild;
+  if (removed.childCount !== 1 || inserted.childCount !== 1 || !was?.isLeaf || !now) return false;
+  return was.type === now.type && NAMING.every((name) => was.attrs[name] === now.attrs[name]);
+}
+
+/**
+ * Whether a local edit changes what takes no suggestion mark: the text of a code block,
+ * or a block of no text, taken out or put in. While suggesting it is refused.
+ */
+export function changesUnmarked(tr: Transaction): boolean {
   if (!isLocalEdit(tr)) return false;
   return tr.steps.some((step, index) => {
     const before = tr.docs[index];
@@ -84,7 +123,15 @@ export function changesCode(tr: Transaction): boolean {
       code ||= Boolean(node.type.spec.code);
       return !code;
     });
-    return code;
+    if (code) return true;
+    // What a step that wraps or lifts keeps (its gap) is neither taken out nor put in.
+    const removed =
+      step instanceof ReplaceAroundStep
+        ? [before.slice(step.from, step.gapFrom).content, before.slice(step.gapTo, step.to).content]
+        : [before.slice(step.from, step.to).content];
+    const inserted = step.slice.content;
+    if (removed.length === 1 && removed[0] && sameBlockAnew(removed[0], inserted)) return false;
+    return [...removed, inserted].some(holdsUnmarked);
   });
 }
 

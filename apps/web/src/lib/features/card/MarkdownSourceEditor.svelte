@@ -126,6 +126,11 @@
         }
         if (edited) tr.setMeta(SUGGEST_META, true);
         shown.view.dispatch(tr);
+        // Not taken (while suggesting, what takes no suggestion mark): the text stays here.
+        if (shown.state.doc === doc) {
+          problem = 'invalid';
+          return false;
+        }
       } catch {
         problem = 'invalid';
         return false;
