@@ -1,6 +1,7 @@
 /**
- * The popover of a suggestion is a dialog: the focus goes into it when it opens, Escape
- * closes it without reaching what is behind, and the focus goes back where it was.
+ * The popover of a suggestion is a dialog: opened from the rail, the focus goes into it and
+ * back where it was; opened by a press in the text, the caret stays where it is, so what is
+ * typed goes on into the text. Escape closes it without reaching what is behind.
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -24,25 +25,36 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+/** A field that has the focus, as the text or the rail's button has when the popover opens. */
+function focusedField(): HTMLElement {
+  const field = document.createElement('button');
+  document.body.append(field);
+  field.focus();
+  return field;
+}
+
+function opened(takesFocus: boolean, onClose = vi.fn()) {
+  return render(SuggestionPopover, {
+    props: {
+      suggestion: SUGGESTION,
+      anchorRect: undefined,
+      takesFocus,
+      canEdit: true,
+      resolveUser: () => 'Alice',
+      onAccept: () => undefined,
+      onReject: () => undefined,
+      onClose,
+    },
+  });
+}
+
 describe('the popover of a suggestion', () => {
-  it('takes the focus in, closes on Escape alone, and gives the focus back', async () => {
-    const before = document.createElement('button');
-    document.body.append(before);
-    before.focus();
+  it('opened from the rail, takes the focus in, closes on Escape alone, and gives it back', async () => {
+    const before = focusedField();
     const outside = vi.fn();
     document.body.addEventListener('keydown', outside);
     const onClose = vi.fn();
-    const { unmount } = render(SuggestionPopover, {
-      props: {
-        suggestion: SUGGESTION,
-        anchorRect: undefined,
-        canEdit: true,
-        resolveUser: () => 'Alice',
-        onAccept: () => undefined,
-        onReject: () => undefined,
-        onClose,
-      },
-    });
+    const { unmount } = opened(true, onClose);
     await tick();
     await tick();
     expect(document.activeElement).toBe(screen.getByTestId('suggestion-accept-btn'));
@@ -53,5 +65,20 @@ describe('the popover of a suggestion', () => {
 
     unmount();
     expect(document.activeElement).toBe(before);
+  });
+
+  it('opened by a press in the text, leaves the focus there, and Escape still closes it first', async () => {
+    const text = focusedField();
+    const outside = vi.fn();
+    document.body.addEventListener('keydown', outside);
+    const onClose = vi.fn();
+    opened(false, onClose);
+    await tick();
+    await tick();
+    expect(document.activeElement).toBe(text);
+
+    await fireEvent.keyDown(text, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(outside).not.toHaveBeenCalled();
   });
 });

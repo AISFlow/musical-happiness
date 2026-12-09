@@ -62,7 +62,9 @@
   /** Opened or closed by the reader; until then the docked rail is out while there is something in it. */
   let railOpen = $state<boolean | undefined>(undefined);
   let activeThreadId = $state<string | undefined>(undefined);
-  let popoverSuggestion = $state<{ id: string; rect: DOMRect | undefined } | undefined>(undefined);
+  let popoverSuggestion = $state<
+    { id: string; rect: DOMRect | undefined; fromRail?: boolean } | undefined
+  >(undefined);
   let toggleBtn = $state<HTMLButtonElement>();
 
   $effect(() => {
@@ -249,7 +251,7 @@
       `[data-suggestion-id="${CSS.escape(suggestionId)}"]`,
     );
     dom?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    popoverSuggestion = { id: suggestionId, rect: dom?.getBoundingClientRect() };
+    popoverSuggestion = { id: suggestionId, rect: dom?.getBoundingClientRect(), fromRail: true };
   }
 
   function runAccept(id: string): void {
@@ -408,6 +410,7 @@
   <SuggestionPopover
     suggestion={activePopoverSuggestion}
     anchorRect={popoverSuggestion?.rect}
+    takesFocus={popoverSuggestion?.fromRail === true}
     {canEdit}
     {resolveUser}
     onAccept={runAccept}

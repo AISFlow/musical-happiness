@@ -1,14 +1,17 @@
 <!--
   Anchored popover (or bottom sheet on compact 390px viewports) for inspecting
   one tracked suggestion mark (`suggestionInsert` / `suggestionDelete`) with
-  author, timestamp, and 1-click Accept / Reject actions. Focus goes into it
-  when it opens and back where it was when it closes; the sheet keeps Tab
-  inside and the shell's parts inert (`coverPane`), as the rail does.
+  author, timestamp, and 1-click Accept / Reject actions. The sheet, and a
+  popover opened from the rail (`takesFocus`), take the focus and give it back
+  when they close; one opened by a press in the text leaves the caret where it
+  is, so what is typed goes on into the text. The sheet keeps Tab inside and
+  the shell's parts inert (`coverPane`), as the rail does. Escape closes it
+  first, wherever the focus is.
 -->
 <script lang="ts">
   import CheckIcon from '@lucide/svelte/icons/check';
   import XIcon from '@lucide/svelte/icons/x';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { on } from 'svelte/events';
 
   import type { DocumentSuggestion } from '$lib/editor/suggestion-actions.ts';
@@ -20,6 +23,8 @@
   interface Props {
     suggestion: DocumentSuggestion;
     anchorRect: DOMRect | undefined;
+    /** Opened from somewhere other than the text (the rail): the focus goes into it. */
+    takesFocus?: boolean;
     canEdit: boolean;
     resolveUser: (userId: string) => string;
     onAccept: (id: string) => void;
@@ -27,8 +32,16 @@
     onClose: () => void;
   }
 
-  let { suggestion, anchorRect, canEdit, resolveUser, onAccept, onReject, onClose }: Props =
-    $props();
+  let {
+    suggestion,
+    anchorRect,
+    takesFocus = false,
+    canEdit,
+    resolveUser,
+    onAccept,
+    onReject,
+    onClose,
+  }: Props = $props();
 
   const asSheet = $derived(overlayPresentation(page.stage) === 'sheet');
   const kindLabel = $derived(
@@ -60,29 +73,30 @@
 
   coverPane(() => asSheet);
 
+  // Heard first (capture), so that a dialog the popover is over does not close too.
   const escapeWatcher = (): (() => void) =>
-    on(window, 'keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    });
+    on(
+      window,
+      'keydown',
+      (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }
+      },
+      { capture: true },
+    );
 
-  /** Takes the focus in, keeps Tab inside the sheet, and gives the focus back on closing. */
+  /** Takes the focus in where it should, keeps Tab inside the sheet, and gives the focus back. */
   function holdFocus(node: HTMLElement): () => void {
-    const before = document.activeElement;
-    void tick().then(() => {
-      node.querySelector<HTMLElement>('[data-first-focus]')?.focus();
-    });
+    const before = untrack(() => (asSheet || takesFocus ? document.activeElement : null));
+    if (before) {
+      void tick().then(() => {
+        node.querySelector<HTMLElement>('[data-first-focus]')?.focus();
+      });
+    }
     const off = on(node, 'keydown', (event) => {
-      if (event.key === 'Escape') {
-        // Here, before a dialog the popover is in hears it.
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-        return;
-      }
       if (event.key !== 'Tab' || !asSheet) return;
       const focusables = [...node.querySelectorAll<HTMLElement>('button:not([disabled])')];
       const [first, last] = [focusables[0], focusables.at(-1)];
