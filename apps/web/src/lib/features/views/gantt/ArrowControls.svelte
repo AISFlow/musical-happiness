@@ -33,6 +33,8 @@
     onfocuskey?: (key: string | undefined) => void;
     onselect?: (arrow: ArrowLine, anchor: HTMLElement) => void;
     onfocused?: (button: HTMLElement) => void;
+    /** A pointer pressed an arrow's button (its mousedown, which gives it the focus). */
+    onpressed?: (button: HTMLElement) => void;
   }
 
   let {
@@ -48,6 +50,7 @@
     onfocuskey,
     onselect,
     onfocused,
+    onpressed,
   }: Props = $props();
 
   let overlay: HTMLDivElement | undefined;
@@ -190,6 +193,9 @@
           }}
           onmouseleave={() => {
             if (hoveredKey === arrow.key) onhover?.(undefined);
+          }}
+          onmousedown={(event) => {
+            onpressed?.(event.currentTarget);
           }}
           onfocus={(event) => {
             lastFocusedKey = arrow.key;

@@ -24,7 +24,7 @@ import {
   documentBoundary,
 } from './keyboard.support.ts';
 import { scrollTo } from './scroll.support.ts';
-import { pressInBar } from './shell.support.ts';
+import { openFirstBoard, pressInBar } from './shell.support.ts';
 
 // The longer tests here take a dozen steps each. On a machine that is busy with
 // other work they have run past the default of thirty seconds without anything
@@ -305,7 +305,7 @@ test('the menu of a card, put away without a choice, gives the focus back to its
 test('opened from the board: the dialog has the focus, back closes it, and the focus returns to the card', async ({
   page,
 }) => {
-  await page.goto('/');
+  await openFirstBoard(page);
   const onBoard = page.locator('[data-card]').first();
   await expect(onBoard).toBeVisible();
   const board = page.url();
@@ -554,7 +554,7 @@ test('a name typed into the menu is kept when a kind is chosen right after it', 
 test('menus that open and close inside the card leave the history alone: one step back still closes it', async ({
   page,
 }) => {
-  await page.goto('/');
+  await openFirstBoard(page);
   const onBoard = page.locator('[data-card]').first();
   await expect(onBoard).toBeVisible();
   const board = page.url();
@@ -598,7 +598,7 @@ test('the editor is a piece of its own that is fetched when a card is first open
   const carriesEditor = async (address: string): Promise<boolean> =>
     (await (await page.request.get(address)).text()).includes('ProseMirror');
 
-  await page.goto('/');
+  await openFirstBoard(page);
   await expect(page.getByTestId('board-page')).toBeVisible();
   await page.waitForLoadState('networkidle');
   // The board is there, and the editor was not asked for: not by its name, and not inside another file.

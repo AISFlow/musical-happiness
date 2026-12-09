@@ -14,6 +14,7 @@ import {
   goTo,
   NOW,
   openRelated,
+  scroller,
   setAfterLinks,
   setDates,
   type Backend,
@@ -150,6 +151,76 @@ test('clicking or keyboard-activating an arrow edits kind and lagDays, preserves
   await expect(editor).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(editor).toHaveCount(0);
+});
+
+test('an arrow button that begins under the titles opens its editor where it is pressed', async ({
+  page,
+}, info) => {
+  await openRelated(page, info);
+  await setDates(page, {
+    'Write in the body': { from: '2026-11-10', to: '2026-11-14' },
+    'Open a card': { from: '2026-11-11', to: '2026-11-15' },
+  });
+  await setAfterLinks(page, {
+    'Open a card': [{ card: 'Write in the body', kind: 'ss', lagDays: 2 }],
+  });
+  const trigger = gantt(page).locator('[data-arrow-trigger][data-kind="ss"]');
+  await expect(trigger).toHaveText('SS +2d');
+  const corner = gantt(page).locator('[data-gantt-corner]');
+  /** How far the button begins left of the edge of the titles; less than none where it is clear. */
+  const under = async (): Promise<number> => {
+    const [box, titles] = await Promise.all([trigger.boundingBox(), corner.boundingBox()]);
+    if (!box || !titles) throw new Error('nothing to measure');
+    return titles.x + titles.width - box.x;
+  };
+  // Half the button and a little more under the titles: its middle is hidden.
+  const width = (await trigger.boundingBox())?.width ?? 0;
+  const tucked = Math.round(width / 2) + 2;
+  const by = tucked - (await under());
+  await scroller(page).evaluate((element, px) => {
+    element.scrollLeft += px;
+  }, by);
+  // Within a pixel: an engine may scroll by whole pixels only.
+  await expect.poll(async () => Math.abs((await under()) - tucked)).toBeLessThan(1);
+
+  // A press on the first point of it in sight: the focus it gives the button
+  // does not scroll the button out from under the finger.
+  const before = await scroller(page).evaluate((element) => element.scrollLeft);
+  const titles = await corner.boundingBox();
+  const box = await trigger.boundingBox();
+  if (!titles || !box) throw new Error('nothing to measure');
+  const x = await trigger.evaluate((element, edge) => {
+    const { top, height } = element.getBoundingClientRect();
+    const y = top + height / 2;
+    for (let at = Math.ceil(edge) + 1; at < edge + 40; at += 1) {
+      if (element.contains(document.elementFromPoint(at, y))) return at;
+    }
+    throw new Error('the button is not in sight beside the titles');
+  }, titles.x + titles.width);
+  const pressed = scroller(page).evaluate(
+    (element) =>
+      new Promise<number>((resolve) => {
+        element.addEventListener(
+          'click',
+          () => {
+            resolve(element.scrollLeft);
+          },
+          { once: true },
+        );
+      }),
+  );
+  const position = { x: x - box.x, y: box.height / 2 };
+  if (info.project.use.hasTouch) await trigger.tap({ position });
+  else await trigger.click({ position });
+  expect(await pressed).toBe(before);
+  await expect(page.getByTestId('gantt-relation-editor')).toBeVisible();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+  // Put away, the editor gives the focus back to the button, which comes out from under the titles.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('gantt-relation-editor')).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect.poll(under).toBeLessThan(0);
 });
 
 test('read-only Gantt shows non-default relation badges without edit or delete controls', async ({
