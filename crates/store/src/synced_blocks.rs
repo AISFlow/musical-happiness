@@ -2,8 +2,8 @@
 //! them (`synced_block_usages`).
 //!
 //! Which blocks embed a synced block follows from their bodies alone: it is put down
-//! again with every write of a body ([`refresh_usages`], from
-//! [`crate::block_derived::refresh`]), as `body_links` is. A row stays while its block is
+//! again with every write of a body (`refresh_usages`, from
+//! `crate::block_derived::refresh`), as `body_links` is. A row stays while its block is
 //! in the trash, so a synced block that only a block in the trash embeds is still in use,
 //! and goes when the block is gone for good. A synced block goes into the trash with the
 //! container that owns it, with the blocks that embedded it, and comes back with it

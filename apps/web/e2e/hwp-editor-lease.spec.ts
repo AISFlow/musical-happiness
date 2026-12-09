@@ -277,10 +277,18 @@ test('the page asks before it goes with changes that are not saved', async ({ pa
   await page.keyboard.type('NOT SAVED');
   await expect(editor(page)).toHaveAttribute('data-dirty', 'true');
 
+  // The page is asked to go by a reload from within it, not by closing it: WebKit gives a page
+  // it closes 50 ms to answer and closes it without asking when it does not, and the editor may
+  // still be at what was typed then (it lays the pages out again 120 ms after the last key). A
+  // navigation asks in the page's own time. The reload is not awaited before the answer: an
+  // engine may hold it until the question is answered.
   const asked = page.waitForEvent('dialog');
-  await page.close({ runBeforeUnload: true });
+  const reloading = page.evaluate(() => {
+    location.reload();
+  });
   const dialog = await asked;
   expect(dialog.type()).toBe('beforeunload');
   await dialog.dismiss();
+  await reloading;
   await expect(editor(page)).toHaveAttribute('data-dirty', 'true');
 });
