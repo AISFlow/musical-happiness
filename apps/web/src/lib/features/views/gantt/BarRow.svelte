@@ -70,6 +70,8 @@
     onkeys: (event: KeyboardEvent, cardId: string) => void;
     /** The bar took the focus: the stop of the Tab key is on it from now on. */
     onfocused: (cardId: string, bar: HTMLElement) => void;
+    /** A pointer pressed the bar (its mousedown, which gives it the focus). */
+    onpressed?: (cardId: string) => void;
     /** The bar can be dragged, and has grips at its ends. */
     draggable?: boolean;
     /** Expands or collapses sub-cards beneath this parent row. */
@@ -99,6 +101,7 @@
     onopentitle,
     onkeys,
     onfocused,
+    onpressed,
     draggable = false,
     ontoggle,
     menu,
@@ -280,6 +283,9 @@
       }}
       aria-keyshortcuts={menu ? 'Shift+F10' : undefined}
       onkeydown={keys}
+      onmousedown={() => {
+        onpressed?.(line.id);
+      }}
       onfocus={(event) => {
         onfocused(line.id, event.currentTarget);
       }}
