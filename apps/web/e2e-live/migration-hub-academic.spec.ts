@@ -113,7 +113,9 @@ test('academic & LMS formats: quick-import link, format cards across viewports, 
   await upload(page, 'My Library.xml', Buffer.from(ENDNOTE_XML, 'utf8'));
   await expect(page.getByTestId('migration-detected-product')).toContainText('EndNote');
   await commitAndLaunch(page);
-  await expect(page.getByTestId('launchpad-counts')).toContainText('2');
+  await expect(
+    page.getByTestId('launchpad-counts').getByText('References: 2', { exact: true }),
+  ).toBeVisible();
   const items = await api.get(`/api/v1/w/${ws}/library/items?scope=mine`);
   expect(await items.text()).toContain('Deep learning');
 

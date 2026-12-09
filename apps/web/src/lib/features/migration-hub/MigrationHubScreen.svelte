@@ -279,6 +279,9 @@
     inspectingName = undefined;
     uploadProgress = undefined;
     errorMessage = undefined;
+    // Another file starts from the defaults, not from the last file's choices.
+    skipDuplicates = false;
+    keepScheduling = true;
   }
 </script>
 

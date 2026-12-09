@@ -92,6 +92,16 @@ describe('Migration Hub: academic & LMS formats', () => {
     expect(keep.checked).toBe(true);
     await fireEvent.click(keep);
     expect(keep.checked).toBe(false);
+
+    // Another file starts from the defaults, not from this deck's choices.
+    await fireEvent.click(screen.getByTestId('migration-change-file'));
+    await fireEvent.change(screen.getByTestId('migration-file-input'), {
+      target: { files: [deck] },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('migration-preview-step')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId<HTMLInputElement>('migration-keep-scheduling').checked).toBe(true);
   });
 
   it('leaves the keep-scheduling choice out for other formats', async () => {
