@@ -15265,7 +15265,10 @@ export interface components {
             comments: number;
             /** @description Number of courses created (`ContainerKind::Course`). */
             courses: number;
-            /** @description Number of diary entries created or merged (`BlockType::Entry`). */
+            /**
+             * @description Number of entries of a diary export imported: Day One's, several of one day going
+             *     into that day's one diary entry (`BlockType::Entry`).
+             */
             entries: number;
             /** @description Number of files stored. */
             files: number;

@@ -97,7 +97,7 @@ impl ImportFormat {
                 Self::Fvoci => ".fvoci or .zip",
                 Self::Trello => ".json",
                 Self::Notion | Self::Dayone => ".zip",
-                Self::Ics => ".ics",
+                Self::Ics => ".ics or .ical",
                 Self::Todoist | Self::Ticktick | Self::MsTodo => ".csv or .json",
             };
             return Err(AppError::bad_request(format_args!(
@@ -155,7 +155,8 @@ pub struct ImportCounts {
     /// Number of course units created (`BlockType::Unit`).
     #[serde(default)]
     pub units: usize,
-    /// Number of diary entries created or merged (`BlockType::Entry`).
+    /// Number of entries of a diary export imported: Day One's, several of one day going
+    /// into that day's one diary entry (`BlockType::Entry`).
     #[serde(default)]
     pub entries: usize,
     /// Number of comments created (`BlockType::Comment`).

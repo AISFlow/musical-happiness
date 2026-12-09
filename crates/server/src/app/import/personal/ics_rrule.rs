@@ -73,6 +73,9 @@ pub(crate) fn parse_rrule(
             }
         } else if key.eq_ignore_ascii_case("COUNT") {
             count = Some(val);
+        } else if !key.eq_ignore_ascii_case("WKST") {
+            // `BYMONTHDAY`, `BYMONTH`, `BYSETPOS` and the rest: a card repeats on none.
+            notes.push(format!("RRULE {key}={val} skipped"));
         }
     }
 

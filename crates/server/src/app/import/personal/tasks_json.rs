@@ -19,15 +19,15 @@ use crate::error::AppError;
 
 /// Parses a Todoist, `TickTick`, or Microsoft To Do JSON export into a [`ParsedTaskSet`].
 pub(super) fn parse_tasks_json(
-    bytes: &[u8],
     text: &str,
     format: ImportFormat,
     limits: &BundleLimits,
     summary: &mut ImportSummary,
 ) -> Result<ParsedTaskSet, AppError> {
-    let raw = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
-    check_json_safety(raw, limits.max_json_nesting_depth)?;
-    let root: Value = serde_json::from_str(text.trim_start_matches('\u{FEFF}'))
+    // The decoded text, not the file's bytes: UTF-16 has a 0 byte in every ASCII character.
+    let json = text.trim_start_matches('\u{FEFF}');
+    check_json_safety(json.as_bytes(), limits.max_json_nesting_depth)?;
+    let root: Value = serde_json::from_str(json)
         .map_err(|e| AppError::bad_request(format_args!("invalid {format} JSON: {e}")))?;
 
     match format {
@@ -449,7 +449,8 @@ fn push_ms_todo_json_task(
     let (due_dt, due_tz) = extract_ms_datetime(task.get("dueDateTime"))
         .unwrap_or_else(|| (str_of(task, &["dueDate", "due"]), None));
     let (start_dt, _) = extract_ms_datetime(task.get("startDateTime")).unwrap_or((None, None));
-    let date_value = build_task_date_value(start_dt, due_dt, due_tz, None);
+    // To Do has no time of day: its dates are days, written as midnight of `timeZone`.
+    let date_value = build_task_date_value(start_dt, due_dt, due_tz, Some(true));
     let recurrence = extract_ms_recurrence(task.get("recurrence"));
     let is_done = str_of(task, &["status"]).is_some_and(is_truthy_done)
         || bool_of(task, &["isChecked", "completed"]).unwrap_or(false);

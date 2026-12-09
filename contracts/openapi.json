@@ -8654,7 +8654,7 @@
             "type": "integer"
           },
           "entries": {
-            "description": "Number of diary entries created or merged (`BlockType::Entry`).",
+            "description": "Number of entries of a diary export imported: Day One's, several of one day going\ninto that day's one diary entry (`BlockType::Entry`).",
             "minimum": 0,
             "type": "integer"
           },

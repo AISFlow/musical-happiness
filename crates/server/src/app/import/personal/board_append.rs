@@ -94,6 +94,14 @@ pub(super) fn plan_for_existing_board(
 
     let mut plan_summary = ImportSummary::new(draft.format);
     warn_of_unbound_values(draft, &binding, &mut plan_summary);
+    if updated_due != board.due_date_property_id || updated_done != board.done_when {
+        plan_summary.push_warning(
+            ImportWarningCode::MarkdownDegraded,
+            &board.title,
+            "the board had no due date or done rule, which repeating cards need: the import \
+             set them, and they hold for every card of the board",
+        );
+    }
     let blocks = materialize_blocks(
         &board.id,
         &draft.cards,
@@ -232,6 +240,11 @@ fn bind_or_extend_status(
     let mut done_opt = done
         .filter(|r| r.property_id == prop.id)
         .and_then(|r| r.option_ids.first().cloned());
+    // A done task is done on this board as its rule says (`완료`, `Shipped`), whatever
+    // the option is called: no option of the import's name is matched or made for it.
+    if let Some(option) = &done_opt {
+        map.insert(done_column.to_lowercase(), option.clone());
+    }
     if access.can_extend() {
         for (c_idx, col) in columns.iter().enumerate() {
             let key = col.to_lowercase();
@@ -378,20 +391,13 @@ fn bind_or_extend_tags(
     tags: &[String],
     access: SchemaAccess,
 ) -> (Option<String>, HashMap<String, String>) {
-    let idx = props
-        .iter()
-        .position(|p| {
-            p.property_type == PropertyType::MultiSelect
-                && matches!(
-                    p.name.to_lowercase().as_str(),
-                    "tags" | "labels" | "categories" | "태그"
-                )
-        })
-        .or_else(|| {
-            props
-                .iter()
-                .position(|p| p.property_type == PropertyType::MultiSelect)
-        });
+    let idx = props.iter().position(|p| {
+        p.property_type == PropertyType::MultiSelect
+            && matches!(
+                p.name.to_lowercase().as_str(),
+                "tags" | "labels" | "categories" | "태그"
+            )
+    });
     let Some(prop_idx) = idx else {
         if !access.can_extend() {
             return (None, HashMap::new());

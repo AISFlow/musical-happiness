@@ -3,7 +3,8 @@
 //! leaves out, what an append onto a board gives up and says, and who wrote a note.
 
 use fvoci_model::{
-    CardPropertyDefinition, Container, JsonMap, PropertyColor, PropertyOption, PropertyType,
+    CARD_VALUES_FIELD, CardPropertyDefinition, Container, DoneWhen, JsonMap, PropertyColor,
+    PropertyOption, PropertyType,
 };
 use jiff::Timestamp;
 use serde_json::Value;
@@ -235,4 +236,77 @@ fn a_note_names_its_author_in_no_language_and_never_by_a_number() {
     assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(notes[0].starts_with("— alice"), "{notes:?}");
     assert!(!notes[1].contains("12345678"), "{notes:?}");
+}
+
+#[test]
+fn a_done_task_appended_takes_the_done_option_of_the_board_whatever_its_name() {
+    // A Korean board: 상태 is 할 일, 진행 중 or 완료, and a card is done at 완료.
+    let mut status = CardPropertyDefinition::new("status", "상태", PropertyType::Select);
+    status.options = vec![
+        PropertyOption::new("todo", "할 일", PropertyColor::Gray),
+        PropertyOption::new("doing", "진행 중", PropertyColor::Blue),
+        PropertyOption::new("done", "완료", PropertyColor::Green),
+    ];
+    let board = Container {
+        done_when: Some(DoneWhen {
+            property_id: "status".to_owned(),
+            option_ids: vec!["done".to_owned()],
+        }),
+        ..board_with(vec![status])
+    };
+    let csv = concat!(
+        "\"Folder Name\",\"List Name\",\"Title\",\"Kind\",\"Tags\",\"Content\",",
+        "\"Is All Day\",\"Start Date\",\"Due Date\",\"Reminder\",\"Repeat\",\"Priority\",",
+        "\"Status\",\"Created Time\",\"Completed Time\",\"Order\",\"Timezone\",",
+        "\"Is Floating\",\"Column Name\",\"View Mode\",\"taskId\",\"parentId\"\n",
+        "\"Work\",\"Sprint\",\"Shipped\",\"TEXT\",\"\",\"\",\"false\",\"\",\"\",\"\",",
+        "\"\",\"0\",\"1\",\"\",\"\",\"0\",\"\",\"false\",\"\",\"list\",\"t1\",\"\"\n",
+    );
+    let draft = convert_tasks_bytes(
+        csv.as_bytes(),
+        "ticktick.csv",
+        ImportFormat::Ticktick,
+        &BundleLimits::default(),
+    )
+    .expect("TickTick CSV");
+    for access in [SchemaAccess::Extend, SchemaAccess::ReadOnly] {
+        let (plan, _) = plan_for_existing_board(&draft, &board, access).expect("a plan");
+        let shipped = plan
+            .blocks
+            .iter()
+            .find(|block| block.title == "Shipped")
+            .expect("the card");
+        let value = shipped
+            .fields
+            .get(CARD_VALUES_FIELD)
+            .and_then(|values| values.get("status"));
+        assert_eq!(value, Some(&Value::from("done")), "{access:?}");
+        let labels: Vec<&str> = plan.updated_properties[0]
+            .options
+            .iter()
+            .map(|option| option.label.as_str())
+            .collect();
+        assert!(!labels.contains(&"Done"), "no Done beside 완료: {labels:?}");
+    }
+}
+
+#[test]
+fn a_utf16_ms_todo_export_is_read_and_its_due_dates_are_days() {
+    let json = r#"{"lists": [{"displayName": "Errands", "tasks": [{
+        "id": "m1", "title": "Pay", "status": "notStarted",
+        "dueDateTime": {"dateTime": "2026-06-01T00:00:00.0000000", "timeZone": "UTC"}
+    }]}]}"#;
+    let mut utf16 = vec![0xFF, 0xFE];
+    for unit in json.encode_utf16() {
+        utf16.extend(unit.to_le_bytes());
+    }
+    let draft = convert_tasks_bytes(
+        &utf16,
+        "todo.json",
+        ImportFormat::MsTodo,
+        &BundleLimits::default(),
+    )
+    .expect("UTF-16 To Do JSON");
+    let due = draft.cards[0].date_value.as_ref().expect("a due date");
+    assert_eq!(due.get("from"), Some(&Value::from("2026-06-01")), "{due:?}");
 }

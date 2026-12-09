@@ -81,21 +81,7 @@ pub(crate) fn convert_ics_bytes(
     let mut has_location = false;
 
     for raw_ev in parsed.events {
-        if raw_ev
-            .status
-            .as_deref()
-            .is_some_and(|s| s.eq_ignore_ascii_case("CANCELLED"))
-        {
-            let label = raw_ev.summary.as_deref().unwrap_or("Cancelled event");
-            // A cancelled occurrence of a series takes nothing off the series' card.
-            let reason = match raw_ev.recurrence_id.as_deref().map(str::trim) {
-                Some(day) if !day.is_empty() => format!(
-                    "cancelled occurrence {day} of a repeating event skipped; \
-                     the card of the series still repeats on it"
-                ),
-                _ => "cancelled VEVENT skipped".to_owned(),
-            };
-            summary.push_skipped(ImportWarningCode::ClosedItemSkipped, label, reason);
+        if skips_occurrence(&raw_ev, &mut summary) {
             continue;
         }
         let effective_uid = raw_ev.effective_uid();
@@ -424,4 +410,45 @@ fn start_day(date_value: &JsonMap, tz: &TimeZone) -> Option<Date> {
         }
         _ => None,
     }
+}
+
+/// Whether the event is cancelled, and skipped; said either way of an occurrence of a
+/// series (`RECURRENCE-ID`), which takes nothing off the series' card: a cancelled one is
+/// skipped, a moved or changed one is a card of its own beside the series'.
+fn skips_occurrence(ev: &RawVEvent, summary: &mut ImportSummary) -> bool {
+    let cancelled = ev
+        .status
+        .as_deref()
+        .is_some_and(|s| s.eq_ignore_ascii_case("CANCELLED"));
+    let label = ev.summary.as_deref().unwrap_or("Untitled event");
+    let occurrence = ev
+        .recurrence_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|day| !day.is_empty());
+    match (cancelled, occurrence) {
+        (true, Some(day)) => summary.push_skipped(
+            ImportWarningCode::ClosedItemSkipped,
+            label,
+            format!(
+                "cancelled occurrence {day} of a repeating event skipped; \
+                 the card of the series still repeats on it"
+            ),
+        ),
+        (true, None) => summary.push_skipped(
+            ImportWarningCode::ClosedItemSkipped,
+            label,
+            "cancelled VEVENT skipped",
+        ),
+        (false, Some(day)) => summary.push_warning(
+            ImportWarningCode::MarkdownDegraded,
+            label,
+            format!(
+                "occurrence {day} of a repeating event, moved or changed, is a card of its \
+                 own; the card of the series still repeats on {day}"
+            ),
+        ),
+        (false, None) => {}
+    }
+    cancelled
 }
