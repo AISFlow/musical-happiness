@@ -7,7 +7,7 @@ use fvoci_model::new_id;
 use fvoci_model::paper::{IngestStatus, SkipReason, is_os_junk_filename};
 
 use crate::Store;
-use crate::db::{FromRow, Id, OptTime, Param, Row, RowLock, Scope, Time};
+use crate::db::{FromRow, Id, OptTime, Param, Row, RowLock, Scope, Sql, Time};
 use crate::error::StoreError;
 
 /// Default maximum attempts before dead-lettering a failing extraction job.
@@ -181,6 +181,18 @@ pub(crate) async fn upsert_job_in_tx(
     Ok(())
 }
 
+/// Ends `sql` (an `UPDATE` of `library_ingest_jobs`) with the rows of `job` as it was
+/// claimed: the same etag, still `running`, and the same attempt. A worker whose lease ran
+/// out and whose job another claimed changes nothing.
+fn claimed(sql: &mut Sql, job: &ClaimedIngestJob) {
+    sql.push_bind(" WHERE id = ", Id(&job.id))
+        .push_bind(" AND node_etag = ", job.node_etag.as_str())
+        .push_bind(
+            " AND status = 'running' AND attempts = ",
+            i64::from(job.attempts),
+        );
+}
+
 impl Store {
     /// Explicitly enqueues an extraction or reindex job for `dav_node_id` in the handle's
     /// scoped organization.
@@ -273,15 +285,15 @@ impl Store {
         .await
     }
 
-    /// Marks `job_id` as completed (`status = 'done'`) if it still matches `expected_etag`.
+    /// Marks the claimed `job` as completed (`status = 'done'`), if it is still that claim:
+    /// the same etag, still `running`, and the same attempt.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] on failure.
     pub async fn complete_library_ingest_job(
         &self,
-        job_id: &str,
-        expected_etag: &str,
+        job: &ClaimedIngestJob,
         page_count: u32,
     ) -> Result<bool, StoreError> {
         self.with_write_conn(async |scope| {
@@ -291,9 +303,8 @@ impl Store {
                  skip_reason = NULL, dead_letter_reason = NULL, page_count = ",
             );
             sql.bind(i64::from(page_count))
-                .push_bind(", updated_at = ", Time(now))
-                .push_bind(" WHERE id = ", Id(job_id))
-                .push_bind(" AND node_etag = ", expected_etag);
+                .push_bind(", updated_at = ", Time(now));
+            claimed(&mut sql, job);
             Ok(scope.execute(sql).await? > 0)
         })
         .await
@@ -307,8 +318,7 @@ impl Store {
     /// Returns [`StoreError::Database`] on failure.
     pub async fn skip_library_ingest_job(
         &self,
-        job_id: &str,
-        expected_etag: &str,
+        job: &ClaimedIngestJob,
         reason: SkipReason,
     ) -> Result<bool, StoreError> {
         self.with_write_conn(async |scope| {
@@ -317,27 +327,25 @@ impl Store {
                 "UPDATE library_ingest_jobs SET status = 'skipped', leased_until = NULL, \
                  skip_reason = ",
             );
-            sql.bind(reason.as_str())
-                .push_bind(
-                    ", dead_letter_reason = NULL, page_count = 0, updated_at = ",
-                    Time(now),
-                )
-                .push_bind(" WHERE id = ", Id(job_id))
-                .push_bind(" AND node_etag = ", expected_etag);
+            sql.bind(reason.as_str()).push_bind(
+                ", dead_letter_reason = NULL, page_count = 0, updated_at = ",
+                Time(now),
+            );
+            claimed(&mut sql, job);
             Ok(scope.execute(sql).await? > 0)
         })
         .await
     }
 
-    /// Retries `job_id` transiently or dead-letters it permanently with a bounded `reason`.
+    /// Retries the claimed `job` transiently or dead-letters it permanently with a bounded
+    /// `reason`, which only a dead letter keeps.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] on failure.
     pub async fn fail_library_ingest_job(
         &self,
-        job_id: &str,
-        expected_etag: &str,
+        job: &ClaimedIngestJob,
         failure: IngestFailure,
         reason: &str,
     ) -> Result<bool, StoreError> {
@@ -358,10 +366,11 @@ impl Store {
                     "leased_until = NULL, next_attempt_at = ",
                     Time(next_attempt_at),
                 )
-                .push_bind(", dead_letter_reason = ", &bounded)
-                .push_bind(", updated_at = ", Time(now))
-                .push_bind(" WHERE id = ", Id(job_id))
-                .push_bind(" AND node_etag = ", expected_etag);
+                .push_bind(", dead_letter_reason = CASE WHEN ", permanent)
+                .push_bind(" OR attempts >= max_attempts THEN ", &bounded)
+                .push(" END")
+                .push_bind(", updated_at = ", Time(now));
+            claimed(&mut sql, job);
             Ok(scope.execute(sql).await? > 0)
         })
         .await
