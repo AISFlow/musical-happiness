@@ -32,8 +32,9 @@ const BODIES: [&str; 12] = [
 ];
 
 /// What is asked, and how it is known in the report.
-const ASKED: [(&str, &str); 5] = [
+const ASKED: [(&str, &str); 6] = [
     ("Korean", "환불 규정"),
+    ("Korean, none", "존재하지 않는 말"),
     ("Korean, many", "회의"),
     ("English", "deployment checklist"),
     ("substring", "ployme"),
@@ -223,7 +224,8 @@ async fn seed(th: &crate::common::TestServer) -> (String, String) {
         version = fvoci_analyzer::ANALYZER_VERSION,
     ))
     .await;
-    run("ANALYZE".to_owned()).await;
+    // As the owner: the server's role owns no table, and its ANALYZE skips them all.
+    th.execute_as_owner("ANALYZE").await;
     (org, boards)
 }
 

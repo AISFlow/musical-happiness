@@ -5290,13 +5290,17 @@ CREATE TRIGGER files_search_is_stale
 -- The two searches of a workspace, as 25B's paper helpers are: `SECURITY DEFINER`,
 -- the organization bound fail-closed from `fvoci.org`, so that the GIN indexes are
 -- used (under the wall `@@` and `ILIKE` are no index conditions: they are not
--- leakproof). Each is bounded before it ranks (#220, R2-F8): the rows that match and
--- that the asker's containers, kinds and the exclusions of templates and trips let
--- through are taken off the index, at most 400 of the blocks' own text and 400 of the
--- files they show, in no order; only those are ranked, by `ts_rank` against at most 32
+-- leakproof). Each is bounded before it ranks (#220, R2-F8): what matches is taken off
+-- its index alone first, at most 10,000 rows in no order (so that the planner reads the
+-- index, not every block of the asker's containers); of those, what the asker's
+-- containers, kinds and the exclusions of templates and trips let through, at most 400
+-- of the blocks' own text and 400 of the files they show; only those are ranked, by `ts_rank` against at most 32
 -- lexemes (`fvoci_analyzer::Query::rank_tsquery`), the title above the body and the
 -- files below both. What the server asks for it checks again, one by one, against
--- what the reader reads.
+-- what the reader reads. A plan is made for each call (`plan_cache_mode`): the generic
+-- plan PL/pgSQL turns to after five calls knows no query, and drove from the asker's
+-- blocks, probing each one's row (5.7 million probes for 250 searches at 50,000 cards)
+-- instead of reading what matches off the index.
 CREATE FUNCTION workspace_search_fts(
     p_workspace_id uuid,
     p_containers uuid[],
@@ -5309,6 +5313,7 @@ CREATE FUNCTION workspace_search_fts(
     STABLE
     SECURITY DEFINER
     SET search_path FROM CURRENT
+    SET plan_cache_mode = force_custom_plan
     AS $$
 DECLARE
     v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
@@ -5319,33 +5324,39 @@ BEGIN
         RETURN;
     END IF;
     RETURN QUERY
-    WITH own AS MATERIALIZED (
-        SELECT s.block_id AS id, b.updated_at, s.search_vector AS v
-        FROM search_blocks AS s
-        JOIN blocks AS b ON b.org_id = s.org_id AND b.id = s.block_id
+    WITH matched AS MATERIALIZED (
+        SELECT s.block_id FROM search_blocks AS s
+        WHERE s.org_id = v_org AND s.search_vector @@ p_tsquery
+        LIMIT 10000
+    ),
+    own AS MATERIALIZED (
+        SELECT b.id, b.updated_at
+        FROM matched AS m
+        JOIN blocks AS b ON b.org_id = v_org AND b.id = m.block_id
         JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
-        WHERE s.org_id = v_org
-          AND s.search_vector @@ p_tsquery
-          AND c.workspace_id = p_workspace_id
+        WHERE c.workspace_id = p_workspace_id
           AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
           AND b.type = ANY (p_types)
           AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
           AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
         LIMIT 400
     ),
+    matched_files AS MATERIALIZED (
+        SELECT f.id, f.container_id, f.name FROM files AS f
+        WHERE f.org_id = v_org AND f.search_vector @@ p_tsquery
+        LIMIT 10000
+    ),
     shown AS MATERIALIZED (
-        SELECT b.id, b.updated_at, f.search_vector AS v
-        FROM files AS f
+        SELECT b.id, b.updated_at, mf.id AS file_id
+        FROM matched_files AS mf
         JOIN file_refs AS r
-          ON r.org_id = f.org_id AND r.container_id = f.container_id AND r.name = f.name
+          ON r.org_id = v_org AND r.container_id = mf.container_id AND r.name = mf.name
         JOIN blocks AS holder ON holder.org_id = r.org_id AND holder.id = r.block_id
         JOIN blocks AS b
           ON b.org_id = holder.org_id AND b.container_id = holder.container_id
          AND b.id = CASE WHEN holder.type = 'attachment' THEN holder.parent_id ELSE holder.id END
         JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
-        WHERE f.org_id = v_org
-          AND f.search_vector @@ p_tsquery
-          AND r.in_block
+        WHERE r.in_block
           AND c.workspace_id = p_workspace_id
           AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
           AND b.type = ANY (p_types)
@@ -5355,12 +5366,14 @@ BEGIN
     ),
     ranked AS (
         SELECT o.id, o.updated_at,
-               ts_rank('{0.1, 0.2, 0.4, 1.0}', o.v, p_rank_tsquery, 32)::double precision AS rank
+               ts_rank('{0.1, 0.2, 0.4, 1.0}', s.search_vector, p_rank_tsquery, 32)::double precision AS rank
         FROM own AS o
+        JOIN search_blocks AS s ON s.org_id = v_org AND s.block_id = o.id
         UNION ALL
         SELECT h.id, h.updated_at,
-               0.5 * ts_rank('{0.1, 0.2, 0.4, 1.0}', h.v, p_rank_tsquery, 32)::double precision
+               0.5 * ts_rank('{0.1, 0.2, 0.4, 1.0}', f.search_vector, p_rank_tsquery, 32)::double precision
         FROM shown AS h
+        JOIN files AS f ON f.id = h.file_id
     )
     SELECT r.id, max(r.rank)
     FROM ranked AS r
@@ -5386,6 +5399,7 @@ CREATE FUNCTION workspace_search_trgm(
     STABLE
     SECURITY DEFINER
     SET search_path FROM CURRENT
+    SET plan_cache_mode = force_custom_plan
     SET pg_trgm.word_similarity_threshold = 0.5
     AS $$
 DECLARE
@@ -5400,35 +5414,44 @@ BEGIN
     END IF;
     v_like := '%' || replace(replace(replace(v_text, '\', '\\'), '%', '\%'), '_', '\_') || '%';
     RETURN QUERY
-    WITH own AS MATERIALIZED (
-        SELECT s.block_id AS id, b.updated_at,
+    WITH matched AS MATERIALIZED (
+        SELECT s.block_id,
                CASE WHEN s.title ILIKE v_like THEN 1.0 ELSE 0.4 END::double precision AS rank
         FROM search_blocks AS s
-        JOIN blocks AS b ON b.org_id = s.org_id AND b.id = s.block_id
+        WHERE s.org_id = v_org AND (s.title ILIKE v_like OR s.body ILIKE v_like)
+        LIMIT 10000
+    ),
+    own AS MATERIALIZED (
+        SELECT b.id, b.updated_at, m.rank
+        FROM matched AS m
+        JOIN blocks AS b ON b.org_id = v_org AND b.id = m.block_id
         JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
-        WHERE s.org_id = v_org
-          AND (s.title ILIKE v_like OR s.body ILIKE v_like)
-          AND c.workspace_id = p_workspace_id
+        WHERE c.workspace_id = p_workspace_id
           AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
           AND b.type = ANY (p_types)
           AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
           AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
         LIMIT 400
     ),
-    named AS MATERIALIZED (
-        SELECT b.id, b.updated_at,
+    matched_files AS MATERIALIZED (
+        SELECT f.container_id, f.name,
                (0.3 * word_similarity(v_text, lower(f.original_name)))::double precision AS rank
         FROM files AS f
+        WHERE f.org_id = v_org
+          AND (f.original_name ILIKE v_like OR v_text <% f.original_name)
+        LIMIT 10000
+    ),
+    named AS MATERIALIZED (
+        SELECT b.id, b.updated_at, mf.rank
+        FROM matched_files AS mf
         JOIN file_refs AS r
-          ON r.org_id = f.org_id AND r.container_id = f.container_id AND r.name = f.name
+          ON r.org_id = v_org AND r.container_id = mf.container_id AND r.name = mf.name
         JOIN blocks AS holder ON holder.org_id = r.org_id AND holder.id = r.block_id
         JOIN blocks AS b
           ON b.org_id = holder.org_id AND b.container_id = holder.container_id
          AND b.id = CASE WHEN holder.type = 'attachment' THEN holder.parent_id ELSE holder.id END
         JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
-        WHERE f.org_id = v_org
-          AND (f.original_name ILIKE v_like OR v_text <% f.original_name)
-          AND r.in_block
+        WHERE r.in_block
           AND c.workspace_id = p_workspace_id
           AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
           AND b.type = ANY (p_types)
