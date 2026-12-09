@@ -431,11 +431,13 @@ async fn workspace_purge_and_account_erasure_release_cover_blobs() {
     assert!(doomed_paths(&test).await.contains(&ws_path));
 
     // Full account erasure removes Carol's sole organization and dooms its cover's blob.
-    let begun = test
-        .begin_account_erasure(&carol, 1_000, Erasing::AtOnce)
-        .await
-        .expect("begin erasure");
-    assert!(matches!(begun, ErasureStart::Begun(_)), "{begun:?}");
+    // Not printed when it fails: what an erasure begins with is the account's to know.
+    assert!(matches!(
+        test.begin_account_erasure(&carol, 1_000, Erasing::AtOnce)
+            .await
+            .expect("begin erasure"),
+        ErasureStart::Begun(_)
+    ));
     for org in test
         .organizations_of_account(&carol)
         .await
