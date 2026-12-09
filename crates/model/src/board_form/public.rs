@@ -368,6 +368,7 @@ impl PublicFormField {
             name: self.label.clone(),
             property_type: self.property_type,
             options: self.options.clone(),
+            ..CardPropertyDefinition::default()
         };
         check_value(&definition, value)?;
         Ok(match value {

@@ -192,8 +192,11 @@ export class InsightsState {
     this.distribution ? bucketBars(this.distribution.buckets) : [],
   );
 
+  /** The numbers stored on cards, and those the server computes (formulas and rollups). */
   readonly numberProperties = $derived(
-    this.properties.filter((property) => property.type === 'number'),
+    this.properties.filter(
+      ({ type }) => type === 'number' || type === 'formula' || type === 'rollup',
+    ),
   );
   readonly number = $derived(
     byId(this.numberProperties, this.numberId) ?? this.numberProperties[0],

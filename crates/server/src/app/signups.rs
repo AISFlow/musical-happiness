@@ -37,27 +37,19 @@ impl App {
         self.config().mail.email_verification
     }
 
-    /// Stores the registration of somebody who signs up, to be confirmed by the link
-    /// mailed to its address, and mails that link in the background, in the language of
-    /// the screen it came from: nothing is made of it until then. Returns the marker of
-    /// the browser it was made from, for its cookie.
-    ///
-    /// `browser` is the secret of the cookie the browser has already, of a
-    /// registration it made before that waits still: this one replaces it, in one
-    /// transaction, so that whoever mistyped an address registers again at once under
-    /// the same name. Its name and address are free for this one, and the use it took
-    /// of a link is given back. A registration that is refused replaces nothing.
+    /// Stores a pending email-verification registration and queues its confirmation mail.
     ///
     /// # Errors
     ///
-    /// As [`App::sign_up`]: a name or an address that an account or another
-    /// registration holds is the same conflict.
+    /// Returns `403` when blocked by the signup valve, `409` on taken email/username,
+    /// `429` when rate-limited, or store errors.
     pub async fn sign_up_to_confirm(
         &self,
         request: &Registration,
         browser: Option<&str>,
         address: Option<IpAddr>,
     ) -> Result<SignupMarker, AppError> {
+        self.enforce_signup_valve(request.account().email()).await?;
         let _attempt = self.admit_registration(address)?;
         let start = if let Some(name) = request.organization() {
             SignupStart::Organization(name.to_owned())
@@ -493,6 +485,14 @@ impl App {
         now: i64,
         operator_audit: Option<&NewOperatorAudit<'_>>,
     ) -> Result<Option<Confirmed>, AppError> {
+        if operator_audit.is_none()
+            && matches!(
+                signup.start,
+                SignupStart::Organization(_) | SignupStart::Alone
+            )
+        {
+            self.enforce_signup_valve(&signup.email).await?;
+        }
         let confirmed = match &signup.start {
             SignupStart::Organization(_) => {
                 self.confirm_founding(signup, proof, now, operator_audit)

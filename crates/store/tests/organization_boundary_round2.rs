@@ -561,6 +561,8 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     ("board_form_consents", "board_form_consents_are_kept"),
     // No key says an intake form is of a board of a shared organization.
     ("board_forms", "board_forms_of_shared_boards"),
+    // Nor that a booking page is.
+    ("booking_pages", "booking_pages_of_shared_boards"),
     (
         "category_containers",
         "category_containers_container_of_its_organization",
@@ -697,6 +699,10 @@ async fn every_key_without_the_organization_is_one_of_the_few_that_need_none() {
             // found before its organization is known.
             ("board_forms", "(id)"),
             ("board_forms", "(token)"),
+            // And of a booking page, and an identifier the server makes of its slots.
+            ("booking_pages", "(id)"),
+            ("booking_pages", "(token)"),
+            ("booking_slots", "(id)"),
             ("categories", "(id)"),
             ("category_containers", "(id)"),
             ("container_members", "(container_id, user_id)"),

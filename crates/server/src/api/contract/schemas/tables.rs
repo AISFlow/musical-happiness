@@ -3,8 +3,8 @@
 mod synced_blocks;
 
 use super::{
-    Members, SCHEMAS, accounting, catalog, goals, learning, library, operator, passkeys, today,
-    words,
+    Members, SCHEMAS, accounting, boards, catalog, goals, knowledge, learning, library, operator,
+    passkeys, today, words,
 };
 
 /// Every schema table combined for the contract document.
@@ -16,10 +16,12 @@ pub(in crate::api::contract) fn listed_schemas()
         .chain(learning::LEARNING)
         .chain(library::LIBRARY)
         .chain(catalog::CATALOG)
+        .chain(knowledge::KNOWLEDGE)
         .chain(passkeys::PASSKEYS)
         .chain(operator::OPERATOR)
         .chain(accounting::ACCOUNTING)
         .chain(today::TODAY)
         .chain(goals::GOALS)
+        .chain(boards::BOARDS)
         .chain(synced_blocks::SYNCED_BLOCKS)
 }

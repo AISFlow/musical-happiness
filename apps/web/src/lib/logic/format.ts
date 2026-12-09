@@ -32,6 +32,13 @@ export interface DisplayContext {
 
 const isValid = (instant: number): boolean => Number.isFinite(instant);
 
+/** A moment in UTC to the second (`YYYY-MM-DDTHH:MM:SSZ`), matching server `board.csv`. */
+export function formatUtcTimestamp(instant: number): string {
+  if (!isValid(instant)) return '';
+  const date = new Date(instant);
+  return Number.isFinite(date.getTime()) ? date.toISOString().replace(/\.\d{3}Z$/, 'Z') : '';
+}
+
 interface YearRange {
   year: number;
   from: number;

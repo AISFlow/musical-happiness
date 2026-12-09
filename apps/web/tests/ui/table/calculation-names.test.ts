@@ -68,6 +68,14 @@ describe('the calculations a column can have', () => {
     expect(calculationOptions(property('createdTime'))).toContain('earliest');
   });
 
+  it('are none for a formula or a rollup, which a card stores nothing of to count', () => {
+    for (const type of ['formula', 'rollup'] as const) {
+      expect(calculationOptions(property(type)), type).toEqual(['none']);
+      // A count stored when the column was of another kind counts nothing now.
+      expect(calculationOf({ p: 'countNotEmpty' }, property(type)), type).toBe('none');
+    }
+  });
+
   it('never list a calculation twice', () => {
     for (const type of ['text', 'number', 'checkbox', 'date', 'createdTime', 'select'] as const) {
       const options = calculationOptions(property(type));

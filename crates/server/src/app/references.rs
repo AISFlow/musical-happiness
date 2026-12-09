@@ -12,7 +12,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use fvoci_model::{
-    Block, BlockType, Body, Container, LinkedBlock, LinkedKind, PublicContainers, is_id,
+    Block, BlockType, Body, Container, ContainerKind, LinkedBlock, LinkedKind, PublicContainers,
+    is_id,
 };
 
 use super::App;
@@ -142,8 +143,10 @@ impl App {
     /// The cards and pages a reference of the user may name, by their titles: those on
     /// the boards and wikis of the workspace the user reads whose title has every word
     /// of `term`, at most 20, the one changed last first; for
-    /// an empty term the ones changed last. Bodies are not looked into, and what is on
-    /// a template is not found.
+    /// an empty term the ones changed last. After them, up to 20 in all, the pages of
+    /// those wikis one of whose other names has every word, told with that name
+    /// ([`LinkedBlock::alias`]). Bodies are not looked into, and what is on a template
+    /// is not found.
     ///
     /// # Errors
     ///
@@ -167,7 +170,39 @@ impl App {
             .store()
             .titled_blocks(&container_ids, term, FOUND_AT_MOST)
             .await?;
-        Ok(linked(&found, &read))
+        let mut told = linked(&found, &read);
+        let words: Vec<String> = term.split_whitespace().map(str::to_owned).collect();
+        let room = FOUND_AT_MOST - told.len().min(FOUND_AT_MOST);
+        if words.is_empty() || room == 0 {
+            return Ok(told);
+        }
+        // A page is found by another name of its front matter too, after those found by
+        // their titles.
+        let wikis: Vec<&str> = read
+            .values()
+            .filter(|container| container.kind == ContainerKind::Wiki)
+            .map(|container| container.id.as_str())
+            .collect();
+        let by_alias = self
+            .store()
+            .pages_by_alias(workspace_id, &wikis, &words, FOUND_AT_MOST)
+            .await?;
+        for (page, alias) in by_alias {
+            let Some(mut shown) = read
+                .get(&page.container_id)
+                .and_then(|wiki| LinkedBlock::of(&page, wiki))
+            else {
+                continue;
+            };
+            if told.len() == FOUND_AT_MOST {
+                break;
+            }
+            if told.iter().all(|linked| linked.id != shown.id) {
+                shown.alias = Some(alias);
+                told.push(shown);
+            }
+        }
+        Ok(told)
     }
 
     /// The cards of the board among what the bodies name: all that whoever reads the
