@@ -321,6 +321,14 @@ async fn citations_follow_the_board_to_the_trash_and_go_with_a_purge() {
         1,
         "the trash keeps the card's rows for a restore"
     );
+    let listed: Value = alice
+        .get(&format!("{TEST_WS}/library/items"))
+        .await
+        .ok_json();
+    assert_eq!(
+        listed["items"][0]["backlinkCount"], 0,
+        "a card in the trash is not counted: {listed}"
+    );
     // Only an administrator's Empty Trash takes the cards in it.
     ts.app
         .store()
