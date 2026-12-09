@@ -2,6 +2,8 @@
 //! Each kind serves only its own endpoints; user identifiers and cross-container references
 //! are stripped, and failed/invalid reads are rate-limited per client address (`App::shared_reads`).
 
+mod journal;
+
 use axum::extract::rejection::RawPathParamsRejection;
 use axum::extract::{FromRequestParts, Path, RawPathParams};
 use axum::http::request::Parts;
@@ -31,7 +33,7 @@ use crate::error::AppError;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-struct SharedTokenQuery {
+pub(super) struct SharedTokenQuery {
     read_token: String,
 }
 
@@ -80,20 +82,16 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_get_shared_unit_tree))
         .routes(routes!(handle_get_shared_unit))
         .routes(routes!(handle_get_shared_trip))
+        .merge(journal::routes())
 }
 
-/// The board, wiki or course a request under `/shared/{containerId}` names, opened by the
-/// read token of the request: the application behind the wall of its own organization,
-/// reaching its kind alone.
-///
-/// Extraction fails with 404 unless the token opens the container, and with 429 for an
-/// address that has had too many such answers of late.
+/// The container a request under `/shared/{containerId}` names, opened by its read token.
 #[derive(Debug)]
 pub(crate) struct InSharedContainer {
-    /// The application, reaching the rows of the board's organization.
-    app: App,
-    /// The board the path names.
-    container_id: String,
+    /// The application, reaching the rows of the container's organization.
+    pub(super) app: App,
+    /// The container the path names.
+    pub(super) container_id: String,
 }
 
 impl FromRequestParts<App> for InSharedContainer {
@@ -141,7 +139,7 @@ impl InSharedContainer {
     /// cards, a wiki's only pages, and a course's only units; any other kind's routes
     /// answer as not there (404). Every route but the container itself and its files
     /// asks it.
-    fn require_kind(&self, kind: ContainerKind) -> Result<(), AppError> {
+    pub(super) fn require_kind(&self, kind: ContainerKind) -> Result<(), AppError> {
         if self.app.kinds().holds(kind) {
             Ok(())
         } else {

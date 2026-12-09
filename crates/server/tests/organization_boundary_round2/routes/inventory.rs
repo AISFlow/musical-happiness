@@ -2,6 +2,8 @@
 
 #[path = "inventory_blocks.rs"]
 mod inventory_blocks;
+#[path = "inventory_journals.rs"]
+mod inventory_journals;
 #[path = "inventory_tail.rs"]
 mod inventory_tail;
 
@@ -11,6 +13,7 @@ pub(in super::super) fn workspace_routes()
         .iter()
         .chain(inventory_tail::WORKSPACE_ROUTES_TAIL.iter())
         .chain(inventory_blocks::BLOCK_ROUTES.iter())
+        .chain(inventory_journals::JOURNAL_ROUTES.iter())
         .chain(super::reach::LIBRARY_ROUTES.iter())
 }
 

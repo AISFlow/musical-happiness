@@ -61,6 +61,7 @@ mod hidden;
 mod id;
 pub mod inline_comment;
 mod invitation;
+pub mod journal;
 pub mod knowledge;
 mod linked;
 mod mail_outbox;

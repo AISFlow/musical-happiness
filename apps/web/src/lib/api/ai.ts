@@ -114,6 +114,9 @@ function requestOf(ask: AiAsk): Schemas['AiAssistRequest'] {
     case 'unit':
       [containerId, blockId] = [ask.target.courseId, ask.target.unitId];
       break;
+    case 'journal_entry':
+      [containerId, blockId] = [ask.target.journalId, ask.target.entryId];
+      break;
   }
   const prompt = ask.prompt?.trim();
   return {

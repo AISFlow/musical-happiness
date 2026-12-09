@@ -33,6 +33,8 @@ export type Change =
   | { kind: 'entries'; containerId: string; entries: DiaryEntry[] }
   /** Chapters and units of a course (`containerId`) that were made or changed, without their bodies. */
   | { kind: 'units'; containerId: string; units: CourseUnit[] }
+  /** Chronological journal entries (`containerId`) that were made or changed: reload the timeline. */
+  | { kind: 'journalEntries'; containerId: string; entryIds: string[] }
   | { kind: 'members'; containerId: string; members: ContainerMember[] }
   /** A part of a trip changed (`tripChanged`: its stops, a list, its settings): read it again. */
   | { kind: 'trip'; containerId: string; area: string }

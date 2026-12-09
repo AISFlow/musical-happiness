@@ -63,6 +63,7 @@ import type { LibraryOfBackend } from './library-types.ts';
 import type { VersionsOfFiles } from './file-versions.ts';
 import type { ImportOptions, ImportSummary } from './import-types.ts';
 import type { InlineCommentsOfBackend } from './inline-comments-types.ts';
+import type { JournalsOfBackend } from './journal-types.ts';
 import type { MarkdownOfBackend } from './markdown-types.ts';
 import type { MigrationsOfBackend } from './migration-types.ts';
 import type { NotificationsOfBackend } from './notification-types.ts';
@@ -103,6 +104,7 @@ export { isCardBlock, isViewBlock, type Change, type ChangeListener } from './ch
 export type * from './category-types.ts';
 export type * from './wiki-types.ts';
 export type * from './diary-types.ts';
+export type * from './journal-types.ts';
 export type * from './course-types.ts';
 export {
   isOwnSpace,
@@ -142,6 +144,7 @@ export interface Backend
     WikisOfBackend,
     SpreadsheetImportsOfBackend,
     DiariesOfBackend,
+    JournalsOfBackend,
     CoursesOfBackend,
     FsrsOfBackend,
     RoutinesOfBackend,

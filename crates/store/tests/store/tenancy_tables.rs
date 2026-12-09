@@ -10,7 +10,7 @@ use fvoci_model::{
     NewUnit, NewUnitNote, NewUnitReview, STUDY_DAYS_WEEKDAYS, StudyDays, Subscription,
     UnitNoteKind, UnitProgressChange, Upload, ValidatedCourseSchedule, WorkspaceRole, new_id,
 };
-use fvoci_store::testing::{GLOBAL_TABLES, ORG_TABLES};
+use fvoci_store::testing::{GLOBAL_TABLES, ORG_TABLES, time_sql};
 use fvoci_store::{
     AuditEntry, GrantedWorkspace, Issuance, SYSTEM_ORG_ID, Store, Tenant, TokenToIssue,
 };
@@ -18,7 +18,6 @@ use sqlx::Connection as _;
 
 use crate::common;
 use crate::tenancy::board;
-use fvoci_store::testing::time_sql;
 
 /// Verifies the test role has no superuser/BYPASSRLS/table ownership and every org table has forced RLS.
 #[tokio::test]
@@ -477,6 +476,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     crate::wiki_seals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     crate::notes::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     crate::inline_comments::seed_tenancy(store, &board, &comment.parent_id, &user_id).await;
+    crate::journals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     (card.id, user_id)
 }
 

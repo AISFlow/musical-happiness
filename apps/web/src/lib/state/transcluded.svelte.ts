@@ -32,6 +32,11 @@ export type TranscludedState =
 /** How long the changes of what is shown are gathered before it is read again. */
 const READ_AGAIN_AFTER_MS = 400;
 
+/** Whether a `LinkedBlock.kind` may be transcluded or previewed whole (never Diary `'entry'` or `'view'`). */
+export function isTranscludedKind(kind: string): boolean {
+  return kind === 'card' || kind === 'page' || kind === 'unit' || kind === 'journal_entry';
+}
+
 /** The body of what is named, read as its own screen reads it. */
 async function bodyOf(workspace: Workspace, block: LinkedBlock): Promise<DocNode | null> {
   const { backend } = workspace;
@@ -45,6 +50,11 @@ async function bodyOf(workspace: Workspace, block: LinkedBlock): Promise<DocNode
     case 'unit': {
       if (!backend.course) throw new Error('this backend has no courses');
       return (await backend.course.unit(block.containerId, block.id)).body;
+    }
+    case 'journal_entry': {
+      if (!backend.journals) throw new Error('this backend has no journals');
+      const api = await backend.journals();
+      return (await api.getEntry(block.containerId, block.id)).body;
     }
     default:
       throw new Error(`a ${block.kind} is not shown whole`);
@@ -60,6 +70,8 @@ export function changeTells(change: Change, id: string): boolean {
       return change.pages.some((page) => page.id === id);
     case 'units':
       return change.units.some((unit) => unit.id === id);
+    case 'journalEntries':
+      return change.entryIds.includes(id);
     case 'blocksDeleted':
       return change.blockIds.includes(id);
     case 'containerDeleted':
@@ -103,7 +115,7 @@ export class Transcluded {
       const seen = await titles.seen(this.id);
       const block = titles.of(this.id);
       if (!current()) return;
-      if (!seen || !block || !['card', 'page', 'unit'].includes(block.kind)) {
+      if (!seen || !block || !isTranscludedKind(block.kind)) {
         this.#stopWatch();
         this.state = { status: !seen && titles.isUnanswered(this.id) ? 'failed' : 'unseen' };
         return;

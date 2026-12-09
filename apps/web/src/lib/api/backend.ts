@@ -76,11 +76,12 @@ import { ClientConfig, mapBasemapOf, ServerContentSearch } from './content-searc
 import { settingsChangeOf, settingsOf, userOf, type Schemas } from './convert.ts';
 import { Http } from './http.ts';
 import { LiveChanges } from './live.ts';
-import { ServerRequests, underWorkspace } from './requests.ts';
+import { JournalRequests } from './journal-requests.ts';
+import { type ServerRequests, underWorkspace } from './requests.ts';
 import { ServerSidebar } from './sidebar-requests.ts';
 import { ServerTransfers } from './upload-slot.ts';
 
-export class ServerBackend extends ServerRequests implements Backend, Account {
+export class ServerBackend extends JournalRequests implements Backend, Account {
   readonly #basePath: string;
   readonly #http: Http;
   readonly #turns = new BlockTurns();

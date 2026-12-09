@@ -8,6 +8,7 @@
   import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
   import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
   import PlaneIcon from '@lucide/svelte/icons/plane';
+  import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
   import type { Component } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -35,6 +36,12 @@
       name: m.new_kind_wiki,
       hint: m.new_kind_wiki_hint,
       testId: 'new-wiki',
+    },
+    journal: {
+      icon: ScrollTextIcon,
+      name: m.new_kind_journal,
+      hint: m.new_kind_journal_hint,
+      testId: 'new-journal',
     },
     course: {
       icon: GraduationCapIcon,

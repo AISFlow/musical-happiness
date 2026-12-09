@@ -8,7 +8,7 @@
   import type { MemberRole } from '$lib/logic/wire.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  type JoinKind = 'wiki' | 'board' | 'course';
+  type JoinKind = 'wiki' | 'board' | 'course' | 'journal';
 
   interface Props {
     joining: boolean;
@@ -55,6 +55,15 @@
           testId: 'course-join',
           buttonLabel: m.course_join(),
           hint: m.course_join_hint(),
+        };
+      case 'journal':
+        return {
+          testId: 'journal-join',
+          buttonLabel: m.journal_join(),
+          hint:
+            role === 'commenter' || role === 'viewer'
+              ? m.journal_join_hint_as({ role: ROLE_LABELS[role]() })
+              : m.journal_join_hint(),
         };
       default:
         return assertNeverJoinKind(kind);

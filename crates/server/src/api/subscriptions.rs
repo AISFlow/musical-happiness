@@ -124,11 +124,11 @@ async fn handle_create_subscription(InLinked(ws): InLinked, body: Bytes) -> ApiR
     if ws.kind == fvoci_model::OrgKind::Shared
         && !matches!(
             subscription.block_type,
-            BlockType::Card | BlockType::Page | BlockType::Unit
+            BlockType::Card | BlockType::Page | BlockType::Unit | BlockType::JournalEntry
         )
     {
         return Err(AppError::bad_request(
-            "subscriptions in a shared organization apply only to cards, pages, and units",
+            "subscriptions in a shared organization apply only to cards, pages, units, and journal entries",
         )
         .with_field("blockType"));
     }

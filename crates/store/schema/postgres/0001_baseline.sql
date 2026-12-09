@@ -735,7 +735,7 @@ CREATE TABLE containers (
     done_when jsonb,
     CONSTRAINT containers_pkey PRIMARY KEY (id),
     CONSTRAINT containers_id_org_id_key UNIQUE (id, org_id),
-    CONSTRAINT containers_kind_check CHECK (kind IN ('board', 'wiki', 'diary', 'course', 'trip')),
+    CONSTRAINT containers_kind_check CHECK (kind IN ('board', 'wiki', 'diary', 'course', 'trip', 'journal')),
     CONSTRAINT containers_minimum_role_check
         CHECK (minimum_role IN ('viewer', 'commenter', 'editor')),
     CONSTRAINT containers_visibility_check CHECK (visibility IN ('open', 'private')),
@@ -791,7 +791,8 @@ CREATE TABLE blocks (
     CONSTRAINT blocks_container_id_id_key UNIQUE (container_id, id),
     CONSTRAINT blocks_id_org_id_key UNIQUE (id, org_id),
     CONSTRAINT blocks_type_check CHECK (type IN (
-        'card', 'view', 'comment', 'attachment', 'page', 'entry', 'unit', 'chapter')),
+        'card', 'view', 'comment', 'attachment', 'page', 'entry', 'unit', 'chapter',
+        'journal_entry')),
     CONSTRAINT blocks_container_id_parent_id_fkey
         FOREIGN KEY (container_id, parent_id) REFERENCES blocks (container_id, id),
     CONSTRAINT blocks_container_org_fkey
@@ -802,7 +803,8 @@ CREATE TABLE blocks (
 CREATE UNIQUE INDEX blocks_container_id_number_idx ON blocks (container_id, number);
 CREATE INDEX blocks_container_id_parent_id_idx ON blocks (container_id, parent_id);
 CREATE INDEX blocks_container_titled_updated_at_idx
-    ON blocks (container_id, updated_at DESC, id) WHERE type IN ('card', 'page', 'unit');
+    ON blocks (container_id, updated_at DESC, id)
+    WHERE type IN ('card', 'page', 'unit', 'journal_entry');
 CREATE INDEX blocks_container_type_created_at_idx
     ON blocks (container_id, type, created_at, id);
 CREATE INDEX blocks_created_by_idx ON blocks (created_by);
@@ -1681,7 +1683,7 @@ CREATE TABLE favorites (
     created_at timestamptz NOT NULL,
     CONSTRAINT favorites_pkey PRIMARY KEY (org_id, user_id, target_id),
     CONSTRAINT favorites_target_kind_check CHECK (target_kind IN (
-        'container', 'card', 'page', 'unit')),
+        'container', 'card', 'page', 'unit', 'journal_entry')),
     CONSTRAINT favorites_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT favorites_workspace_org_fkey
@@ -1809,6 +1811,46 @@ CREATE TRIGGER invitations_of_a_space BEFORE INSERT OR UPDATE OF org_id ON invit
 ALTER TABLE invitations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE invitations FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON invitations USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE journal_entries (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    entry_id uuid NOT NULL,
+    recorded_at timestamptz NOT NULL,
+    CONSTRAINT journal_entries_pkey PRIMARY KEY (org_id, entry_id),
+    CONSTRAINT journal_entries_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT journal_entries_entry_org_fkey
+        FOREIGN KEY (org_id, entry_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX journal_entries_timeline_idx
+    ON journal_entries (org_id, container_id, recorded_at DESC, entry_id DESC);
+ALTER TABLE journal_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE journal_entries FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON journal_entries USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE journal_entry_tags (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    entry_id uuid NOT NULL,
+    tag text NOT NULL,
+    CONSTRAINT journal_entry_tags_pkey PRIMARY KEY (org_id, entry_id, tag),
+    CONSTRAINT journal_entry_tags_tag_check CHECK (char_length(tag) BETWEEN 1 AND 40),
+    CONSTRAINT journal_entry_tags_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT journal_entry_tags_entry_org_fkey
+        FOREIGN KEY (org_id, entry_id) REFERENCES journal_entries (org_id, entry_id)
+        ON DELETE CASCADE
+);
+CREATE INDEX journal_entry_tags_container_tag_idx
+    ON journal_entry_tags (org_id, container_id, tag, entry_id);
+ALTER TABLE journal_entry_tags ENABLE ROW LEVEL SECURITY;
+ALTER TABLE journal_entry_tags FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON journal_entry_tags USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 

@@ -158,6 +158,9 @@ pub struct ImportCounts {
     /// Number of courses created (`ContainerKind::Course`).
     #[serde(default)]
     pub courses: usize,
+    /// Number of journals created (`ContainerKind::Journal`).
+    #[serde(default)]
+    pub journals: usize,
     /// Number of cards created (`BlockType::Card`).
     pub cards: usize,
     /// Number of wiki pages created (`BlockType::Page`).
@@ -169,6 +172,9 @@ pub struct ImportCounts {
     /// into that day's one diary entry (`BlockType::Entry`).
     #[serde(default)]
     pub entries: usize,
+    /// Number of journal entries created (`BlockType::JournalEntry`).
+    #[serde(default)]
+    pub journal_entries: usize,
     /// Number of comments created (`BlockType::Comment`).
     pub comments: usize,
     /// Number of files stored.

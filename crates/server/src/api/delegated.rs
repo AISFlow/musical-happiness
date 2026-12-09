@@ -26,7 +26,7 @@ use crate::error::AppError;
 /// server (`postMcp`), which a token of either scope is sent to and whose tools each ask
 /// for their own; as a test of the sources holds it. The contract says it of each of
 /// them.
-pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 104] = [
+pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 116] = [
     ("addReaction", ApiTokenScope::Write),
     ("appendCardMarkdown", ApiTokenScope::Write),
     ("batchPatchCards", ApiTokenScope::Write),
@@ -35,6 +35,7 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 104] = [
     ("createCardComment", ApiTokenScope::Write),
     ("createInlineCommentMessage", ApiTokenScope::Write),
     ("createInlineCommentThread", ApiTokenScope::Write),
+    ("createJournalEntry", ApiTokenScope::Write),
     ("createPage", ApiTokenScope::Write),
     ("createPageComment", ApiTokenScope::Write),
     ("createPageFromStub", ApiTokenScope::Write),
@@ -44,6 +45,10 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 104] = [
     ("deleteInlineCommentMessage", ApiTokenScope::Write),
     ("deletePageComment", ApiTokenScope::Write),
     ("deleteUnitComment", ApiTokenScope::Write),
+    (
+        "downloadJournalEntryRevisionSealReceipt",
+        ApiTokenScope::Read,
+    ),
     ("downloadPageRevisionSealReceipt", ApiTokenScope::Read),
     ("exportCanvas", ApiTokenScope::Read),
     ("getBoardCardPreviews", ApiTokenScope::Read),
@@ -67,6 +72,11 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 104] = [
     ("getFileVersion", ApiTokenScope::Read),
     ("getFileVersionDiff", ApiTokenScope::Read),
     ("getFileVersions", ApiTokenScope::Read),
+    ("getJournalEntry", ApiTokenScope::Read),
+    ("getJournalEntryBodyVersion", ApiTokenScope::Read),
+    ("getJournalEntryBodyVersionDiff", ApiTokenScope::Read),
+    ("getJournalEntryBodyVersions", ApiTokenScope::Read),
+    ("getJournals", ApiTokenScope::Read),
     ("getMyContainerPermissions", ApiTokenScope::Read),
     ("getMyCourseProgress", ApiTokenScope::Read),
     ("getPage", ApiTokenScope::Read),
@@ -103,11 +113,15 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 104] = [
     ("listCourseExams", ApiTokenScope::Read),
     ("listCourseMeetings", ApiTokenScope::Read),
     ("listInlineCommentThreads", ApiTokenScope::Read),
+    ("listJournalEntries", ApiTokenScope::Read),
+    ("listJournalEntryRevisionSeals", ApiTokenScope::Read),
+    ("listJournalTags", ApiTokenScope::Read),
     ("listPageRevisionSeals", ApiTokenScope::Read),
     ("listWorkspaceContainers", ApiTokenScope::Read),
     ("patchCard", ApiTokenScope::Write),
     ("patchCardComment", ApiTokenScope::Write),
     ("patchInlineCommentMessage", ApiTokenScope::Write),
+    ("patchJournalEntry", ApiTokenScope::Write),
     ("patchPage", ApiTokenScope::Write),
     ("patchPageComment", ApiTokenScope::Write),
     ("patchUnit", ApiTokenScope::Write),
@@ -130,6 +144,7 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 104] = [
     ("tusPatch", ApiTokenScope::Write),
     ("tusTerminate", ApiTokenScope::Write),
     ("uploadFile", ApiTokenScope::Write),
+    ("verifyJournalEntryRevisionSeal", ApiTokenScope::Read),
     ("verifyPageRevisionSeal", ApiTokenScope::Read),
 ];
 

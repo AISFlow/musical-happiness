@@ -67,6 +67,12 @@ export function linksOf(
 /** The containers of the graph, to center it on one: by title. */
 export function containersOf(nodes: readonly GraphNode[]): GraphNode[] {
   return nodes
-    .filter((node) => node.kind === 'board' || node.kind === 'wiki' || node.kind === 'course')
+    .filter(
+      (node) =>
+        node.kind === 'board' ||
+        node.kind === 'wiki' ||
+        node.kind === 'course' ||
+        node.kind === 'journal',
+    )
     .sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1));
 }

@@ -64,6 +64,7 @@ mod housekeeping;
 mod import;
 mod inline_comments;
 mod invitations;
+pub(crate) mod journals;
 mod knowledge;
 mod language;
 mod limits;

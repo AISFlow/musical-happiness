@@ -43,7 +43,7 @@ fn shown_block(row: &Row) -> Result<Block, StoreError> {
 fn select_named_on(scope: &Scope<'_>, columns: &'static str, container_ids: &[&str]) -> Sql {
     let mut sql = scope.sql(["SELECT ", columns, " FROM blocks WHERE container_id IN ("]);
     sql.bind_list(container_ids.iter().map(|id| Id(id)))
-        .push(") AND type IN ('card', 'page', 'unit')");
+        .push(") AND type IN ('card', 'page', 'unit', 'journal_entry')");
     sql
 }
 

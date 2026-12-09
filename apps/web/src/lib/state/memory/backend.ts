@@ -36,6 +36,7 @@ import type {
   FeedbackSubmitted,
   ImportOptions,
   ImportSummary,
+  Journals,
   Paging,
   PublicLink,
   PublicLinkChange,
@@ -123,6 +124,13 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     (this.#wikiRevisions ??= import('./wiki-revisions.ts').then(
       ({ MemoryWikiRevisions }) => new MemoryWikiRevisions(this.world, this.userId),
     ));
+  #journals: Promise<Journals> | undefined;
+  readonly journals = (): Promise<Journals> =>
+    (this.#journals ??= import('./journals.ts').then(
+      ({ MemoryJournals }) =>
+        new MemoryJournals(this.world, this.userId, () => this.gate('journals')),
+    ));
+  readonly journalRevisions = (): Promise<WikiRevisions> => this.wikiRevisions();
   #starterTemplates: Promise<StarterTemplates> | undefined;
   readonly starterTemplates = (): Promise<StarterTemplates> =>
     (this.#starterTemplates ??= import('./wiki-revisions.ts').then(
@@ -267,6 +275,12 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     this.#checkNotSuspended();
     spaces.checkWorkspace(this.world, this.userId, workspaceId);
     return containerOps.boardsOfMemoryWorkspace(this, workspaceId, 'trip');
+  }
+  async journalList(workspaceId: string): Promise<Container[]> {
+    await this.gate('journalList');
+    this.#checkNotSuspended();
+    spaces.checkWorkspace(this.world, this.userId, workspaceId);
+    return containerOps.boardsOfMemoryWorkspace(this, workspaceId, 'journal');
   }
   async trashRetentionDays(): Promise<number> {
     await this.gate('trashRetentionDays');

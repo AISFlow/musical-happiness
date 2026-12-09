@@ -10,6 +10,7 @@ pub(crate) mod tag {
     pub(crate) const CONTAINERS: &str = "boards";
     pub(crate) const WIKIS: &str = "wikis";
     pub(crate) const DIARIES: &str = "diaries";
+    pub(crate) const JOURNALS: &str = "journals";
     pub(crate) const COURSES: &str = "courses";
     pub(crate) const TRIPS: &str = "trips";
     pub(crate) const GOALS: &str = "goals";
@@ -37,7 +38,7 @@ pub(crate) mod tag {
 }
 
 /// The tags in the order the document lists them, each with what it is about.
-pub(super) const TAGS: [(&str, &str); 31] = [
+pub(super) const TAGS: [(&str, &str); 32] = [
     (
         tag::SYSTEM,
         "Whether the server is there, and what a client must know before it signs in.",
@@ -79,6 +80,15 @@ pub(super) const TAGS: [(&str, &str); 31] = [
          operations under `/boards/{boardId}` and `/wikis/{wikiId}`: a diary has no \
          blocks but its entries, no cards, no views, no pages, no comments and no \
          templates; and no reference names an entry.",
+    ),
+    (
+        tag::JOURNALS,
+        "Journals and their chronological multi-entry logbook entries, available in both \
+         personal and shared workspaces. A journal is a container of the kind `journal` \
+         that supports multiple timestamped entries per day, tags, search, backlinks, \
+         optional public links, API tokens/MCP tools, AI assist, and SHA-256 revision \
+         sealing. Membership, sharing, files, sidebar placement, trash, and export work \
+         under `/containers/{containerId}` with the journal's identifier.",
     ),
     (
         tag::COURSES,

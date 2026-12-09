@@ -18,6 +18,8 @@ mod goals;
 mod identity;
 #[path = "workspace_operations/inline_comments.rs"]
 mod inline_comments;
+#[path = "workspace_operations/journals.rs"]
+mod journals;
 #[path = "workspace_operations/knowledge.rs"]
 mod knowledge;
 #[path = "workspace_operations/library.rs"]
@@ -464,6 +466,7 @@ async fn exercise_all(case: &mut Case, server: &TestServer, fakes: &Fakes<'_>) {
     library::exercise(case, server).await;
     seals::exercise(case, server).await;
     inline_comments::exercise(case).await;
+    journals::exercise(case, server).await;
     routines::exercise(case).await;
     accounting::exercise(case, server).await;
     catalogs::exercise(case).await;

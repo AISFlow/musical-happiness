@@ -9,6 +9,7 @@
 //! contract that names a container or something of one, and one without a row fails it.
 
 mod inline_threads;
+mod journal;
 mod reached;
 mod trips;
 
@@ -139,6 +140,7 @@ impl World {
         let client = &self.ts.client;
         let made_at = match kind {
             ContainerKind::Wiki => format!("{ROOT_WS}/wikis"),
+            ContainerKind::Journal => format!("{ROOT_WS}/journals"),
             ContainerKind::Course => format!("{ROOT_WS}/courses"),
             ContainerKind::Trip => format!("{ROOT_WS}/trips"),
             _ => format!("{ROOT_WS}/boards"),
@@ -153,6 +155,10 @@ impl World {
             ContainerKind::Wiki => {
                 let (b, c) = self.wiki_page_with_a_comment(&container).await;
                 (b, UNKNOWN_ID.to_owned(), c)
+            }
+            ContainerKind::Journal => {
+                let b = self.journal_entry_with_body(&container).await;
+                (b, UNKNOWN_ID.to_owned(), UNKNOWN_ID.to_owned())
             }
             ContainerKind::Course => {
                 let (b, c) = self.course_unit_with_a_comment(&container).await;
@@ -465,6 +471,13 @@ impl World {
                 );
                 self.ts.client.delete(&page).await
             }
+            "restoreJournalEntry" => {
+                let entry = format!(
+                    "{ROOT_WS}/journals/{}/entries/{}",
+                    things.container, things.block
+                );
+                self.ts.client.delete(&entry).await
+            }
             "restorePageComment" => {
                 let comment = format!(
                     "{ROOT_WS}/wikis/{}/pages/{}/comments/{}",
@@ -513,6 +526,7 @@ impl World {
             .replace("{workspaceId}", &things.workspace)
             .replace("{containerId}", &things.container)
             .replace("{diaryId}", &things.container)
+            .replace("{journalId}", &things.container)
             .replace("{entryId}", block)
             .replace("{courseId}", &things.container)
             .replace("{unitId}", block)
@@ -655,6 +669,8 @@ impl World {
             "putUnitSchedule" => json!({"plannedDate": "2026-11-24"}),
             "createDiaryEntry" => json!({"date": "2020-02-29"}),
             "patchDiaryEntry" => json!({"mood": "good"}),
+            "createJournalEntry" => json!({"title": "another log", "tags": ["lab"]}),
+            "patchJournalEntry" => json!({"title": "changed log"}),
             "addMember" | "updateMember" => {
                 json!({"containerId": things.container, "userId": self.other, "role": "viewer"})
             }
@@ -798,20 +814,22 @@ async fn every_operation_reaches_the_kinds_of_its_row_and_answers_for_the_other_
         let Some((_, reaches)) = REACHED.iter().find(|(name, _)| *name == operation) else {
             continue;
         };
-        let (board, wiki, course, trip) = (
+        let (board, wiki, journal, course, trip) = (
             world.make(ContainerKind::Board).await,
             world.make(ContainerKind::Wiki).await,
+            world.make(ContainerKind::Journal).await,
             world.make(ContainerKind::Course).await,
             world.make(ContainerKind::Trip).await,
         );
-        for things in [&board, &wiki, &course, &trip] {
+        for things in [&board, &wiki, &journal, &course, &trip] {
             world.prepare(&operation, things).await;
         }
         let ask = async |things: &Things| world.ask(&method, &template, &operation, things).await;
         let nothing = ask(&Things::nothing()).await;
-        let (of_board, of_wiki, of_course, of_trip) = (
+        let (of_board, of_wiki, of_journal, of_course, of_trip) = (
             ask(&board).await,
             ask(&wiki).await,
+            ask(&journal).await,
             ask(&course).await,
             ask(&trip).await,
         );
@@ -824,10 +842,11 @@ async fn every_operation_reaches_the_kinds_of_its_row_and_answers_for_the_other_
         };
         let right = matches_row(ContainerKind::Board, &of_board)
             && matches_row(ContainerKind::Wiki, &of_wiki)
+            && matches_row(ContainerKind::Journal, &of_journal)
             && matches_row(ContainerKind::Course, &of_course)
             && matches_row(ContainerKind::Trip, &of_trip);
         // A user has only so many uploads open at once.
-        for things in [&board, &wiki, &course, &trip] {
+        for things in [&board, &wiki, &journal, &course, &trip] {
             drop(
                 crate::uploads::tus_terminate(&world.ts.client, ROOT_WORKSPACE_ID, &things.upload)
                     .await,
@@ -836,9 +855,10 @@ async fn every_operation_reaches_the_kinds_of_its_row_and_answers_for_the_other_
         if !right {
             wrong.push(format!(
                 "{operation} ({method} {template}) reaches {reaches:?}: board={:?}, wiki={:?}, \
-                 course={:?}, trip={:?}, nothing={:?}",
+                 journal={:?}, course={:?}, trip={:?}, nothing={:?}",
                 of_board.problem(),
                 of_wiki.problem(),
+                of_journal.problem(),
                 of_course.problem(),
                 of_trip.problem(),
                 nothing.problem()

@@ -257,7 +257,10 @@ fn shown_type(kind: ContainerKind) -> Option<BlockType> {
     match kind {
         ContainerKind::Board => Some(BlockType::Card),
         ContainerKind::Wiki => Some(BlockType::Page),
-        ContainerKind::Diary | ContainerKind::Course | ContainerKind::Trip => None,
+        ContainerKind::Diary
+        | ContainerKind::Course
+        | ContainerKind::Trip
+        | ContainerKind::Journal => None,
     }
 }
 

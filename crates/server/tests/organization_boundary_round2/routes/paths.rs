@@ -65,6 +65,7 @@ impl Items<'_> {
             .replace("{reviewId}", UNKNOWN_ID)
             .replace("{noteId}", UNKNOWN_ID)
             .replace("{tripId}", &pick(&self.board.id, UNKNOWN_ID))
+            .replace("{journalId}", &pick(&self.board.id, UNKNOWN_ID))
             .replace("{travelerId}", UNKNOWN_ID)
             .replace("{stopId}", UNKNOWN_ID)
             .replace("{dayDate}", "2026-07-10")

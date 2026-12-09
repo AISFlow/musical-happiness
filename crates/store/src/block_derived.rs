@@ -18,7 +18,7 @@ use crate::error::StoreError;
 use crate::file_refs::{self, NewBodyFiles};
 use crate::search_outbox;
 use crate::{
-    body_docs, body_links, body_versions, comment_versions, containers, diaries, pages,
+    body_docs, body_links, body_versions, comment_versions, containers, diaries, journals, pages,
     unit_progress, unit_reviews,
 };
 
@@ -65,6 +65,7 @@ pub(crate) async fn refresh(
     new_files: NewBodyFiles,
 ) -> Result<(), StoreError> {
     diaries::refresh(scope, block, Refreshing(())).await?;
+    journals::refresh(scope, block, Refreshing(())).await?;
     file_refs::refresh(scope, block, new_files, Refreshing(())).await?;
     body_links::refresh(scope, block, Refreshing(())).await?;
     pages::front_matter::refresh(scope, block, before, Refreshing(())).await?;

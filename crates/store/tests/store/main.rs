@@ -82,6 +82,7 @@ mod image_files;
 mod inline_comments;
 mod instance_role_scope;
 mod invitations;
+mod journals;
 mod last_comments;
 mod link_lock_order;
 mod lock_gate;

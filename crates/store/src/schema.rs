@@ -132,6 +132,8 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "inline_comment_messages",
     "inline_comment_threads",
     "invitations",
+    "journal_entries",
+    "journal_entry_tags",
     "library_ingest_jobs",
     "library_item_search",
     "library_items",

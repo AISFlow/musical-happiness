@@ -174,6 +174,15 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/state/memory/fsrs.ts',
   'src/lib/api/inline-comments.ts',
   'src/lib/state/memory/inline-comments.ts',
+  'src/app/JournalPage.svelte',
+  'src/app/SharedJournalPage.svelte',
+  'src/lib/api/journals.ts',
+  'src/lib/api/shared-journal.ts',
+  'src/lib/state/journal.svelte.ts',
+  'src/lib/state/journal-watch.ts',
+  'src/lib/state/journal-entry.svelte.ts',
+  'src/lib/state/journal-create.ts',
+  'src/lib/state/memory/journals.ts',
   'src/lib/api/routines.ts',
   'src/lib/state/memory/routines.ts',
   'src/app/MigrationHubPage.svelte',
@@ -244,6 +253,7 @@ export const LAZY_FEATURES: readonly {
   { directory: 'src/lib/features/fsrs/', opens: [] },
   // Strictly lazy inline comment threads & Suggest Edits review UI.
   { directory: 'src/lib/features/card/inline-review/', opens: [] },
+  { directory: 'src/lib/features/journal/', opens: [] },
   // Routines and their grass: their page, and Today's strip, which the hub fetches when shown.
   { directory: 'src/lib/features/routines/', opens: [] },
   { directory: 'src/lib/features/migration-hub/', opens: [] },

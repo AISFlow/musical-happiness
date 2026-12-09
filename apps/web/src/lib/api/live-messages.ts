@@ -187,6 +187,14 @@ function receiveBlock(
     );
     return;
   }
+  if (block.type === 'journal_entry') {
+    sink.tellContainer(
+      block.containerId,
+      { kind: 'journalEntries', containerId: block.containerId, entryIds: [block.id] },
+      false,
+    );
+    return;
+  }
   const changed = changedBlock(block, summary);
   if (changed) {
     sink.reads.learnBlock?.(changed);

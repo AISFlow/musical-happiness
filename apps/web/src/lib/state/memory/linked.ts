@@ -105,7 +105,12 @@ export class MemoryReferences implements References {
    */
   #shown(block: StoredBlock | undefined, workspaceId: string): LinkedBlock | undefined {
     const { world, userId } = this.#asker;
-    if (block?.type !== 'card' && block?.type !== 'page' && block?.type !== 'unit') {
+    if (
+      block?.type !== 'card' &&
+      block?.type !== 'page' &&
+      block?.type !== 'unit' &&
+      block?.type !== 'journal_entry'
+    ) {
       return undefined;
     }
     if (world.containers.get(block.containerId)?.workspaceId !== workspaceId) return undefined;
@@ -116,6 +121,8 @@ export class MemoryReferences implements References {
       return { id, kind: 'page', title, icon, containerId, containerKind: 'wiki' };
     if (block.type === 'unit')
       return { id, kind: 'unit', title, icon: '', containerId, containerKind: 'course' };
+    if (block.type === 'journal_entry')
+      return { id, kind: 'journal_entry', title, icon: '', containerId, containerKind: 'journal' };
     const numbered =
       block.fields.isTemplate === true || block.number === undefined
         ? {}

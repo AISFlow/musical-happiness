@@ -20,7 +20,8 @@ use crate::permissions;
 const LISTED_WHOLE_TO_ADMINS: ContainerKinds = ContainerKinds::BOARDS
     .union(ContainerKinds::WIKIS)
     .union(ContainerKinds::DIARIES)
-    .union(ContainerKinds::COURSES);
+    .union(ContainerKinds::COURSES)
+    .union(ContainerKinds::JOURNALS);
 
 /// The kinds a member lists in a workspace of an organization of `kind`: diaries in
 /// their own space alone, which alone has them (`getDiaries`).
@@ -30,7 +31,8 @@ const fn listed_in(kind: OrgKind) -> ContainerKinds {
         OrgKind::Shared => ContainerKinds::BOARDS
             .union(ContainerKinds::WIKIS)
             .union(ContainerKinds::COURSES)
-            .union(ContainerKinds::TRIPS),
+            .union(ContainerKinds::TRIPS)
+            .union(ContainerKinds::JOURNALS),
     }
 }
 

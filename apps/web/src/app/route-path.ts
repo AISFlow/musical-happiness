@@ -10,7 +10,8 @@ import { coursePath, courseRoute, type CourseRoute, type CourseTab } from './cou
 import { sitePath, siteRouteOf, type SiteRoute } from './site-route.ts';
 import { tokenPath, tokenRoute, type TokenRoute } from './token-route.ts';
 import { tripPath, tripRoute, type TripRoute, type TripTab } from './trip-route.ts';
-import { diaryYear, workspaceRoute } from './workspace-route.ts';
+import { diaryYear, journalPath, journalRoute, workspaceRoute } from './workspace-route.ts';
+import type { JournalRoute } from './workspace-route.ts';
 
 export { readBasePath };
 export type { CourseTab, TripTab };
@@ -58,6 +59,7 @@ export type Route =
       readonly monthDay?: string;
       readonly year?: string;
     }
+  | JournalRoute
   | CourseRoute
   | TripRoute
   | { readonly kind: 'learningToday'; readonly workspaceId: string }
@@ -107,6 +109,8 @@ export interface RouteFields {
   readonly diaryId?: string | undefined;
   readonly monthDay?: string | undefined;
   readonly year?: string | undefined;
+  readonly journalId?: string | undefined;
+  readonly entryId?: string | undefined;
   readonly courseId?: string | undefined;
   readonly unitId?: string | undefined;
   readonly courseTab?: Exclude<CourseTab, 'units'> | undefined;
@@ -154,6 +158,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'board':
     case 'wiki':
     case 'diary':
+    case 'journal':
     case 'course':
     case 'trip':
     case 'learningToday':
@@ -183,6 +188,8 @@ export function shownContainerId(route: Route): string | undefined {
       return route.wikiId;
     case 'diary':
       return route.diaryId;
+    case 'journal':
+      return route.journalId;
     case 'course':
       return route.courseId;
     case 'trip':
@@ -316,6 +323,7 @@ export function settled(target: RouteTarget): Route {
       ...(year ? { year } : {}),
     };
   }
+  if (route.journalId) return journalRoute(workspaceId, route.journalId, route.entryId);
   if (route.courseId) return courseRoute(workspaceId, route.courseId, route);
   if (route.tripId) return tripRoute(workspaceId, route.tripId, route.tripTab, route.tripNote);
   if (route.kind === 'reviewsToday' || route.reviewsToday) {
@@ -372,6 +380,8 @@ export function placeRoute(container: ContainerPlace): Route {
       return { kind: 'course', workspaceId, courseId: id };
     case 'trip':
       return { kind: 'trip', workspaceId, tripId: id };
+    case 'journal':
+      return { kind: 'journal', workspaceId, journalId: id };
     default:
       return assertNeverContainerKind(kind);
   }
@@ -471,6 +481,8 @@ export function routePath(target: RouteTarget, basePath: string): string {
       );
       return next.monthDay && next.year ? `${url}?year=${encodeURIComponent(next.year)}` : url;
     }
+    case 'journal':
+      return journalPath(next, basePath);
     case 'course':
       return coursePath(next, basePath);
   }

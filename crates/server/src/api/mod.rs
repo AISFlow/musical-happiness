@@ -57,6 +57,7 @@ mod inline_comments;
 mod invitation_mail;
 mod invitations;
 mod items;
+mod journals;
 mod knowledge;
 mod library;
 mod limits;
@@ -201,6 +202,7 @@ fn routes() -> Routes {
         .merge(wiki_seals::routes())
         .merge(diaries::routes())
         .merge(diary_versions::routes())
+        .merge(journals::routes())
         .merge(courses::routes())
         .merge(course_events::routes())
         .merge(course_schedules::routes())
