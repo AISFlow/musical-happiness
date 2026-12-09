@@ -3,6 +3,7 @@
 //! ([`PageLinks`]), its attachments no link names listed at its end so none is lost;
 //! and its comments, each named after the one who wrote it.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use fvoci_model::Body;
@@ -10,15 +11,18 @@ use serde_json::Value;
 
 use super::assets::PageLinks;
 use super::emit::{Note, page_markdown};
+use super::entities::XmlComment;
 use super::sources::{is_attachment_path, page_path, title_text};
 use super::storage::prepare_storage;
 use crate::app::import::markdown::{
     BodyContext, blocks_to_body, markdown_to_blocks_with_wikilinks, text_paragraph,
 };
-use crate::app::import::summary::{ImportWarningCode, truncate_chars};
-use crate::app::import::trackers::text::{escape_markdown, plain_markdown};
-use crate::app::reader::{Page, parse_within};
-use crate::error::{AppError, ErrorKind};
+use crate::app::import::summary::ImportWarningCode;
+use crate::app::import::trackers::text::{
+    attribution, escape_markdown, markdown_bound, plain_markdown,
+};
+use crate::app::reader::{Cut, MOST_NODES, Page, read_within};
+use crate::error::{AppError, ErrorKind, Reason};
 
 /// How a page's text is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +47,8 @@ pub(crate) struct ReadPage {
 ///
 /// # Errors
 ///
-/// Returns 400 or 413 where its Markdown is past the limits of a body.
+/// Returns 400 or 413 where its Markdown is past the limits of a body, and 413 for a
+/// page larger or deeper than a page is read ([`Cut::Bound`]).
 pub(crate) fn read_page(
     text: &str,
     written: Written,
@@ -57,20 +62,20 @@ pub(crate) fn read_page(
     let markdown = match written {
         Written::Markdown => text.to_owned(),
         Written::Storage => {
-            let page = parse_within(&prepare_storage(text), time);
-            let (markdown, notes) = page_markdown(&page, 0, links);
+            let page = read_whole(&prepare_storage(text), time, key)?;
+            let (markdown, notes) = bounded_markdown(&page, 0, links, text.len());
             read.notes = notes;
             markdown
         }
         Written::Html => {
-            let page = parse_within(text, time);
+            let page = read_whole(text, time, key)?;
             links.names = attachment_names(&page, links.base_dir);
             read.title = title_text(&page).map(|title| without_space(&title, space_title));
             read.parent = breadcrumb_parent(&page, links, key);
             let root = (0..page.len())
                 .find(|&at| page.attr(at, "id") == Some("main-content"))
                 .unwrap_or(0);
-            let (markdown, notes) = page_markdown(&page, root, links);
+            let (markdown, notes) = bounded_markdown(&page, root, links, text.len());
             read.notes = notes;
             list_other_attachments(&page, links, markdown)
         }
@@ -110,28 +115,63 @@ pub(crate) fn read_page(
     Ok(read)
 }
 
-/// The body of a comment (storage format) by `author`: their name first, as text.
+/// The page `html` read whole within `time`: one cut short by time is kept as far as
+/// it was read (the import is refused once its deadline has passed).
 ///
 /// # Errors
 ///
-/// Returns 400 or 413 where its Markdown is past the limits of a body.
+/// Returns 413 for a page larger or deeper than a page is read ([`Cut::Bound`]).
+fn read_whole(html: &str, time: Duration, key: &str) -> Result<Page, AppError> {
+    let reading = read_within(html, time);
+    if reading.cut == Some(Cut::Bound) {
+        return Err(AppError::too_large(
+            format_args!(
+                "the page or comment of {key} is larger or deeper than a page is read \
+                 (at most {MOST_NODES} nodes)"
+            ),
+            u64::try_from(MOST_NODES).unwrap_or(u64::MAX),
+        )
+        .with_reason(Reason::ArchiveEntryTooLarge));
+    }
+    Ok(reading.page)
+}
+
+/// The Markdown of the node `root` of `page`, whose source is `source` bytes long, and
+/// what it lost: its text alone where the Markdown grows past [`markdown_bound`].
+fn bounded_markdown(
+    page: &Page,
+    root: usize,
+    links: &mut PageLinks<'_>,
+    source: usize,
+) -> (String, Vec<Note>) {
+    let (markdown, mut notes) = page_markdown(page, root, links);
+    if markdown.len() <= markdown_bound(source) {
+        return (markdown, notes);
+    }
+    notes.push(Note {
+        code: ImportWarningCode::MarkdownDegraded,
+        reason: "its Markdown grew far past its source; it is kept as plain text".to_owned(),
+    });
+    (plain_markdown(&page.text(root)), notes)
+}
+
+/// The body of a comment (storage format) by `author`, made at `created_at`: who and
+/// when first, as text.
+///
+/// # Errors
+///
+/// Returns 400 or 413 where its Markdown is past the limits of a body, and 413 for a
+/// comment larger or deeper than a page is read.
 pub(crate) fn read_comment(
-    storage: &str,
-    author: &str,
+    comment: &XmlComment,
     links: &mut PageLinks<'_>,
     max_depth: usize,
     time: Duration,
 ) -> Result<(Option<Body>, Vec<Note>), AppError> {
-    let page = parse_within(&prepare_storage(storage), time);
-    let (markdown, mut notices) = page_markdown(&page, 0, links);
-    let named = author.trim();
-    let named = if named.is_empty() {
-        "알 수 없음"
-    } else {
-        named
-    };
+    let page = read_whole(&prepare_storage(&comment.body), time, &comment.page)?;
+    let (markdown, mut notices) = bounded_markdown(&page, 0, links, comment.body.len());
     // The author is named as text only: no account of the workspace is linked.
-    let attribution = format!("가져옴: {}", truncate_chars(named, 100));
+    let attribution = attribution(&comment.author, comment.created_at);
     let mut nodes: Vec<Value> = vec![text_paragraph(&attribution)];
     let converted =
         markdown_to_blocks_with_wikilinks(&markdown, BodyContext::Comment, max_depth, links)?;
@@ -221,11 +261,12 @@ fn list_unlinked(links: &mut PageLinks<'_>, markdown: String) -> String {
 /// content) and its content does not link.
 fn list_other_attachments(page: &Page, links: &mut PageLinks<'_>, markdown: String) -> String {
     let mut paths: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
     for anchor in page.elements("a") {
         if let Some(path) = page
             .attr(anchor, "href")
             .and_then(|href| attachment_path(links.base_dir, href))
-            && !paths.contains(&path)
+            && seen.insert(path.clone())
         {
             paths.push(path);
         }

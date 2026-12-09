@@ -87,12 +87,16 @@ fn extension_of(path: &str) -> String {
         .map_or_default(|(_, extension)| extension.to_ascii_lowercase())
 }
 
-/// The `entities.xml` of an XML export: the shortest path of that name.
+/// The `entities.xml` of an XML export: the shortest path of that name that is no
+/// attachment (a page of an HTML export may have a file of that name attached).
 pub(crate) fn entities_entry(bundle: &SafeBundle) -> Option<&BundleEntry> {
     bundle
         .entries()
         .iter()
-        .filter(|entry| entry.path.rsplit('/').next() == Some("entities.xml"))
+        .filter(|entry| {
+            entry.path.rsplit('/').next() == Some("entities.xml")
+                && !is_attachment_path(&entry.path)
+        })
         .min_by_key(|entry| entry.path.len())
 }
 

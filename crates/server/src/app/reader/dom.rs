@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use html5ever::tendril::{StrTendril, TendrilSink as _};
 use html5ever::{ParseOpts, ns, parse_document};
 
+pub(in crate::app) use tree::MOST_NODES;
 use tree::{Data, Handle, Sink, Spent};
 
 /// How much of a page the parser is given at a time: the bounds are looked at between.
@@ -185,6 +186,28 @@ pub(in crate::app) fn parse_until(html: &str, ends: Instant) -> Page {
 
 /// [`parse`], reading for at most `time`.
 pub(in crate::app) fn parse_within(html: &str, time: Duration) -> Page {
+    read_within(html, time).page
+}
+
+/// A page as far as it was read, and what cut the reading short, if anything did.
+#[derive(Debug)]
+pub(in crate::app) struct Reading {
+    pub(in crate::app) page: Page,
+    pub(in crate::app) cut: Option<Cut>,
+}
+
+/// What cut the reading of a page short.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum Cut {
+    /// The tree passed a bound of [`Spent`]: the page is larger or deeper than is read.
+    Bound,
+    /// The time to read it was up.
+    Time,
+}
+
+/// [`parse_within`], telling whether all of the page was read: an import keeps a page
+/// whole or refuses it, where the reader shows what came before.
+pub(in crate::app) fn read_within(html: &str, time: Duration) -> Reading {
     let started = Instant::now();
     let spent = Rc::new(Spent::default());
     let mut parser = parse_document(Sink::new(Rc::clone(&spent)), ParseOpts::default());
@@ -194,7 +217,17 @@ pub(in crate::app) fn parse_within(html: &str, time: Duration) -> Page {
         parser.process(StrTendril::from_slice(piece));
         rest = after;
     }
-    copy(&parser.finish())
+    let cut = if spent.over() {
+        Some(Cut::Bound)
+    } else if !rest.is_empty() {
+        Some(Cut::Time)
+    } else {
+        None
+    };
+    Reading {
+        page: copy(&parser.finish()),
+        cut,
+    }
 }
 
 /// Copies the parser's tree under `document` into a [`Page`].

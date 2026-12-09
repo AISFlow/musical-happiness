@@ -32,7 +32,7 @@ use fvoci_model::reader::{
 };
 use reqwest::Url;
 
-pub(in crate::app) use self::dom::{Kind, Page, parse_until, parse_within};
+pub(in crate::app) use self::dom::{Cut, Kind, MOST_NODES, Page, parse_until, read_within};
 pub(crate) use self::fetch::ReaderClient;
 use self::fetch::{Fetch, FetchError, Fetched};
 use self::target::{TargetRefusal, first_target};

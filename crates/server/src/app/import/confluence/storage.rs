@@ -47,16 +47,19 @@ pub(crate) fn prepare_storage(storage: &str) -> String {
 /// Where the text of a CDATA section (`inner`, after its `<![CDATA[`) ends, and where
 /// what follows it begins. `]]>` ends it; so does `]] >` where an end tag follows, as
 /// Confluence's XML export writes the end of a section held within its own CDATA. Code
-/// such as `m[i[0]] > 1` goes on.
+/// such as `m[i[0]] > 1` goes on. Only the section itself is looked through, once: the
+/// white space after one `]] >` ends before the next `]` begins.
 fn cdata_end(inner: &str) -> (usize, usize) {
-    let plain = inner.find("]]>").map(|at| (at, at + 3));
-    let before_plain = plain.map_or(inner.len(), |(at, _)| at);
-    let spaced = inner
-        .match_indices("]] >")
-        .map(|(at, _)| (at, at + 4))
-        .take_while(|&(at, _)| at < before_plain)
-        .find(|&(_, after)| inner[after..].trim_start().starts_with("</"));
-    spaced.or(plain).unwrap_or((inner.len(), inner.len()))
+    for (at, _) in inner.match_indices(']') {
+        let rest = &inner[at..];
+        if rest.starts_with("]]>") {
+            return (at, at + 3);
+        }
+        if rest.starts_with("]] >") && inner[at + 4..].trim_start().starts_with("</") {
+            return (at, at + 4);
+        }
+    }
+    (inner.len(), inner.len())
 }
 
 /// Where the tag that opens `text` ends, after its `>`, its quoted values passed over.

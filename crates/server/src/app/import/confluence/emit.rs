@@ -9,7 +9,7 @@
 use std::fmt::Write as _;
 
 use crate::app::import::summary::ImportWarningCode;
-use crate::app::import::trackers::text::escape_markdown;
+use crate::app::import::trackers::text::{escape_markdown, markdown_table};
 use crate::app::reader::{Kind, Page};
 
 /// How deep lists, quotes, callouts and toggles nest before what is deeper is written
@@ -360,19 +360,12 @@ impl Writer<'_> {
                 }
             }
         }
-        let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-        if width == 0 {
-            return Vec::new();
+        let table = markdown_table(rows);
+        if table.is_empty() {
+            Vec::new()
+        } else {
+            vec![table]
         }
-        let mut lines = Vec::with_capacity(rows.len() + 1);
-        for (at, mut row) in rows.into_iter().enumerate() {
-            row.resize(width, String::new());
-            lines.push(format!("| {} |", row.join(" | ")));
-            if at == 0 {
-                lines.push(format!("|{}", " --- |".repeat(width)));
-            }
-        }
-        vec![lines.join("\n")]
     }
 }
 

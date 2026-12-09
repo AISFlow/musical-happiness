@@ -253,7 +253,8 @@ struct Work {
     budget: BodyBudget,
 }
 
-/// A comment read.
+/// A comment read, and when it was made: comments are stored oldest first, each as
+/// made now, its time in its first line.
 struct ReadComment {
     body: Option<fvoci_model::Body>,
     created_at: i64,
@@ -303,8 +304,7 @@ async fn read_off_thread(
         let mut comments = Vec::new();
         for comment in space.comments.get(&page.key).map_or(&[][..], Vec::as_slice) {
             let time = deadline.saturating_duration_since(Instant::now());
-            let (body, notes) =
-                read_comment(&comment.body, &comment.author, &mut links, max_depth, time)?;
+            let (body, notes) = read_comment(comment, &mut links, max_depth, time)?;
             read.notes.extend(notes);
             comments.push(ReadComment {
                 body,
@@ -385,7 +385,6 @@ fn build_wiki(
             parent_id: id.clone(),
             block_type: BlockType::Comment,
             body: comment.body,
-            created_at: comment.created_at,
             ..Block::default()
         }));
     }

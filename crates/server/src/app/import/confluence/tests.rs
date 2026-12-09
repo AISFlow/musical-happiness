@@ -18,8 +18,10 @@ use super::storage::prepare_storage;
 use crate::app::import::bundle::SafeBundle;
 use crate::app::import::staged::StagedArchive;
 use crate::app::import::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode};
-use crate::app::reader::parse_within;
+use crate::app::reader::read_within;
 use crate::error::ErrorKind;
+
+mod bounds;
 
 struct TempDir(PathBuf);
 
@@ -82,7 +84,7 @@ impl Targets for FakeTargets {
 }
 
 fn storage_markdown(storage: &str) -> String {
-    let page = parse_within(&prepare_storage(storage), Duration::from_secs(2));
+    let page = read_within(&prepare_storage(storage), Duration::from_secs(2)).page;
     page_markdown(&page, 0, &mut FakeTargets).0
 }
 
@@ -149,7 +151,7 @@ fn html_export_macros_become_callouts_code_and_toggles() {
 <ul class="inline-task-list"><li class="checked">Shipped</li><li>Next</li></ul>
 <p><a href="Other_2.html">other</a> <img class="confluence-embedded-image" src="attachments/1/9.png" alt=""></p>
 </div></body></html>"#;
-    let page = parse_within(html, Duration::from_secs(2));
+    let page = read_within(html, Duration::from_secs(2)).page;
     let root = (0..page.len())
         .find(|&at| page.attr(at, "id") == Some("main-content"))
         .expect("main content");
@@ -258,10 +260,10 @@ async fn an_xml_export_is_a_wiki_with_its_tree_files_and_comments() {
     assert_eq!(comment.parent_id, home.id);
     let comment_body = serde_json::to_string(&comment.body).expect("body");
     assert!(
-        comment_body.contains("가져옴: alice") && comment_body.contains("Nice page!"),
+        comment_body.contains("가져옴: alice · 2024-05-02 09:30 UTC")
+            && comment_body.contains("Nice page!"),
         "{comment_body}"
     );
-    assert!(comment.created_at > 0);
     assert_eq!(archive.summary.format, ImportFormat::Confluence);
 }
 

@@ -127,6 +127,15 @@ impl PageLinks<'_> {
 
     fn resolve(&mut self, dest: &str) -> ResolvedTarget {
         let dest = dest.trim();
+        // The placeholders of files are written by the writer of storage and HTML pages;
+        // a Markdown page's links are paths of the export, also one named as one is.
+        if self.markdown {
+            return if has_url_scheme(dest) {
+                ResolvedTarget::ExternalUrl
+            } else {
+                self.local(dest)
+            };
+        }
         if let Some(&shows_image) = self.staged.images.get(dest) {
             let file_id = dest.to_owned();
             return if shows_image {
@@ -137,9 +146,6 @@ impl PageLinks<'_> {
         }
         if has_url_scheme(dest) {
             return ResolvedTarget::ExternalUrl;
-        }
-        if self.markdown {
-            return self.local(dest);
         }
         ResolvedTarget::MissingLocal
     }
