@@ -148,15 +148,30 @@ async function stream(
   response.end();
 }
 
-function pickFakePieces(system: string): readonly string[] {
+function pickFakePieces(system: string, user: string): readonly string[] {
   if (system.includes('self-check quiz')) return FAKE_QUIZ_ANSWER;
   if (system.includes('numbered source excerpts')) return FAKE_QA_ANSWER;
-  if (system.includes('Allowed options:')) {
-    const match = /Allowed options:\n- ([^\n]+)/.exec(system);
-    if (match?.[1]) return [match[1].trim()];
+  if (system.includes('You fill a single database property')) {
+    const option = firstOption(user);
+    return option === undefined ? FAKE_AUTOFILL_TEXT_ANSWER : [option];
   }
-  if (system.includes('You fill a single database property')) return FAKE_AUTOFILL_TEXT_ANSWER;
   return FAKE_ANSWER;
+}
+
+/**
+ * The first option of the property an autofill of a choice asks about: the server sends
+ * the property as JSON fenced in `<property-…>` of the user's message, never in the system
+ * prompt; `undefined` for a text property, which has no options.
+ */
+function firstOption(user: string): string | undefined {
+  const fenced = /<property-[0-9a-f]+>\n([^\n]*)\n<\/property-/.exec(user)?.[1];
+  if (fenced === undefined) return undefined;
+  const property = parsed(fenced);
+  if (typeof property !== 'object' || property === null || !('options' in property)) {
+    return undefined;
+  }
+  const { options } = property;
+  return Array.isArray(options) && typeof options[0] === 'string' ? options[0] : undefined;
 }
 
 /** Starts the fake; its address (`http://127.0.0.1:<port>`), and how to stop it. */
@@ -194,9 +209,17 @@ export async function startFakeAnthropic(): Promise<{ url: string; close: () => 
       } else if (request.method === 'GET' && path.startsWith('/v1/models/')) {
         answerJson(response, 200, { type: 'model', id: path.slice('/v1/models/'.length) });
       } else if (request.method === 'POST' && path === '/v1/messages') {
-        const asked = body as { model?: unknown; system?: unknown } | null;
+        const asked = body as { model?: unknown; system?: unknown; messages?: unknown } | null;
         const sys = typeof asked?.system === 'string' ? asked.system : '';
-        const pieces = pickFakePieces(sys);
+        const first: unknown = Array.isArray(asked?.messages) ? asked.messages[0] : undefined;
+        const user =
+          typeof first === 'object' &&
+          first !== null &&
+          'content' in first &&
+          typeof first.content === 'string'
+            ? first.content
+            : '';
+        const pieces = pickFakePieces(sys, user);
         const gate = armedGate;
         armedGate = undefined;
         activeGate = gate;

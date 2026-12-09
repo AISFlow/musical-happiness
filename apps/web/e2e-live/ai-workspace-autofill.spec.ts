@@ -62,6 +62,9 @@ test('Wave 29P: workspace cited AI Q&A (Mod+J), zero Diary/private leak, board A
   await invitation(base);
   const admin = await signedIn(base, ADMIN);
   const orgId = await administered(admin);
+  // What this test made in the shared workspace, removed at its end: an open board's
+  // numbered cards would otherwise be found by the `#N` searches of the tests after it.
+  const made: { api: APIRequestContext; path: string }[] = [];
 
   try {
     // Ensure AI starts disabled so we verify the calm unconfigured state first.
@@ -102,6 +105,10 @@ test('Wave 29P: workspace cited AI Q&A (Mod+J), zero Diary/private leak, board A
       },
     );
     expect(patchBoard.ok(), await patchBoard.text()).toBe(true);
+    made.push({
+      api: memberApi,
+      path: `/api/v1/w/${openBoard.workspaceId}/containers/${openBoard.boardId}`,
+    });
 
     // Owner creates a private board with a secret canary that `member` is NOT a member of.
     const privateBoard = await makeBoard(ownerApi, {
@@ -110,6 +117,10 @@ test('Wave 29P: workspace cited AI Q&A (Mod+J), zero Diary/private leak, board A
       cards: [{ title: 'LIVE_PRIVATE_CANARY_88421', status: 'To do' }],
     });
     expect(privateBoard.boardId).toBeTruthy();
+    made.push({
+      api: ownerApi,
+      path: `/api/v1/w/${privateBoard.workspaceId}/containers/${privateBoard.boardId}`,
+    });
 
     // Member creates a personal Diary entry containing a unique canary token.
     const memberWorkspaces = (await (
@@ -246,9 +257,12 @@ test('Wave 29P: workspace cited AI Q&A (Mod+J), zero Diary/private leak, board A
 
     expect(errors).toEqual([]);
     await context.close();
-    await ownerApi.dispose();
-    await memberApi.dispose();
   } finally {
+    for (const { api, path } of made) {
+      const removed = await api.delete(path);
+      expect(removed.ok(), await removed.text()).toBe(true);
+      await api.dispose();
+    }
     await admin.put(`/api/v1/org/${orgId}/ai`, { data: { enabled: false, model: '' } });
     await admin.dispose();
   }
