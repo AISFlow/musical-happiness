@@ -13,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, test, type Page } from '@playwright/test';
 
-import { makeBoard, person, register, signedIn, signInOnPage, watchErrors } from './support.ts';
+import { person, register, signedIn, signInOnPage, watchErrors } from './support.ts';
 import { buildStoredZip } from './zip.support.ts';
 
 const ENDNOTE_XML = `<?xml version="1.0" encoding="UTF-8"?><xml><records><record><ref-type name="Journal Article">17</ref-type><contributors><authors><author><style face="normal">LeCun, Yann</style></author></authors></contributors><titles><title><style face="normal">Deep learning</style></title></titles><periodical><full-title>Nature</full-title></periodical><dates><year>2015</year></dates><electronic-resource-num>10.1038/nature14539</electronic-resource-num></record><record><titles><title>Attention Is All You Need</title></titles><dates><year>2017</year></dates></record></records></xml>`;
@@ -65,13 +65,20 @@ test('academic & LMS formats: quick-import link, format cards across viewports, 
   const owner = person('mig-academic');
   await register(base, owner);
   const api = await signedIn(base, owner);
-  const seed = await makeBoard(api, { title: `Seed ${Date.now().toString(36)}`, cards: [] });
-  const ws = seed.workspaceId;
+  // The person's own space: the shared workspace is every spec's, and what this one
+  // imports should be where no later spec finds it.
+  const listed = (await (await api.get('/api/v1/users/me/workspaces')).json()) as {
+    id: string;
+    kind: string;
+  }[];
+  const ws = listed.find((one) => one.kind === 'personal')?.id ?? '';
+  expect(ws).not.toBe('');
 
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(`/w/${ws}/library`);
+  await page.goto('/');
   await signInOnPage(page, owner);
+  await page.goto(`/w/${ws}/library`);
 
   // The library links to the hub with EndNote marked on the academic bridge.
   await page.getByTestId('quick-import-bibliography').click();
@@ -138,12 +145,12 @@ test('academic & LMS formats: quick-import link, format cards across viewports, 
   await expect(page.getByTestId('migration-keep-scheduling')).toBeChecked();
   await commitAndLaunch(page);
   const cards = await api.get(`/api/v1/w/${ws}/learning/fsrs/cards`);
-  const listed = (await cards.json()) as {
+  const deck = (await cards.json()) as {
     totalCount: number;
     cards: { reps: number }[];
   };
-  expect(listed.totalCount).toBe(1);
-  expect(listed.cards[0]?.reps).toBe(4);
+  expect(deck.totalCount).toBe(1);
+  expect(deck.cards[0]?.reps).toBe(4);
 
   await api.dispose();
   expect(errors).toEqual([]);
