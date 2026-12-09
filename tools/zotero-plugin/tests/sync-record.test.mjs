@@ -145,6 +145,17 @@ describe("what reaches the server after trash, restore and erase", () => {
     assert.equal(server.batches[1].items.length, 50, "only the batch that failed is sent again");
   });
 
+  // A local edit keeps the item's version until Zotero syncs with zotero.org (`items.js:1092`
+  // marks it `synced = false`), so the version alone does not show the change.
+  it("a local edit in a zotero.org-synced library goes out before Zotero syncs it", async () => {
+    const lib = await library({ version: 7 });
+    await lib.sync();
+    lib.parent.dateModified = "2026-12-03 09:00:00";
+    lib.parent.getField = (f) => ({ title: "Attention, revised" }[f] ?? "");
+    const sent = await lib.sync();
+    assert.deepEqual(sent.flatMap((b) => b.items.map((i) => i.title)), ["Attention, revised"]);
+  });
+
   it("a second Sync Now while one runs shares it instead of sending from the same record", async () => {
     const lib = await library();
     const [a, b] = await Promise.all([syncMod.syncLibrary(lib.z.env), syncMod.syncLibrary(lib.z.env)]);
