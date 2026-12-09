@@ -10,6 +10,7 @@ mod commit;
 mod commit_files;
 mod inspect;
 mod inspect_native;
+mod left_out;
 mod registry;
 
 use std::path::{Path, PathBuf};
@@ -77,7 +78,9 @@ impl App {
     /// Inspects an already-uploaded TUS `purpose == Import` archive session read-only
     /// (zero database mutations, upload remains open for subsequent commit).
     ///
-    /// Acquires a bounded per-user/server import slot for the duration of inspection.
+    /// Acquires a bounded per-user/server import slot for the duration of inspection:
+    /// the inspection runs as tracked work that holds the slot until it ends, also when
+    /// the request that asked for it is gone.
     ///
     /// # Errors
     ///
@@ -113,21 +116,30 @@ impl App {
         if upload.size <= 0 {
             return Err(AppError::bad_request("cannot inspect an empty upload"));
         }
-        let _slot = self.start_import(user_id)?;
+        let slot = self.start_import(user_id)?;
         let archive_path = self.tus_import_path(&upload.id);
-        inspect::sniff_and_inspect(
-            self,
-            &archive_path,
-            &upload.name,
-            user_id,
-            workspace_id,
-            org_role,
-        )
+        let (app, user_id, workspace_id) =
+            (self.clone(), user_id.to_owned(), workspace_id.to_owned());
+        self.spawn_tracked(async move {
+            let _slot = slot;
+            inspect::sniff_and_inspect(
+                &app,
+                &archive_path,
+                &upload.name,
+                &user_id,
+                &workspace_id,
+                org_role,
+            )
+            .await
+        })
         .await
+        .map_err(|error| AppError::internal(format_args!("migration inspection failed: {error}")))?
     }
 
     /// Inspects a streamed multipart scratch file (`<= 64 MiB`) read-only while holding
-    /// the caller's pre-acquired import [`Slot`] (zero database mutations).
+    /// the caller's pre-acquired import [`Slot`] (zero database mutations). The
+    /// inspection runs as tracked work that owns the slot and the scratch file until it
+    /// ends, also when the request that asked for it is gone.
     ///
     /// # Errors
     ///
@@ -139,13 +151,13 @@ impl App {
     )]
     pub(crate) async fn inspect_migration_scratch(
         &self,
-        scratch: &InspectScratch,
+        scratch: InspectScratch,
         file_name: &str,
         byte_len: u64,
         user_id: &str,
         workspace_id: &str,
         org_role: Option<OrgRole>,
-        _slot: Slot,
+        slot: Slot,
     ) -> Result<InspectMigrationResponse, AppError> {
         self.require_import_workspace(workspace_id, user_id).await?;
         let clean_name = CleanFilename::parse(file_name).map_err(|unfit| {
@@ -159,15 +171,22 @@ impl App {
                 .with_reason(Reason::FileTooLarge));
         }
 
-        inspect::sniff_and_inspect(
-            self,
-            scratch.path(),
-            clean_name.as_str(),
-            user_id,
-            workspace_id,
-            org_role,
-        )
+        let (app, user_id, workspace_id) =
+            (self.clone(), user_id.to_owned(), workspace_id.to_owned());
+        self.spawn_tracked(async move {
+            let _slot = slot;
+            inspect::sniff_and_inspect(
+                &app,
+                scratch.path(),
+                clean_name.as_str(),
+                &user_id,
+                &workspace_id,
+                org_role,
+            )
+            .await
+        })
         .await
+        .map_err(|error| AppError::internal(format_args!("migration inspection failed: {error}")))?
     }
 
     /// Validates permissions and `authorMap`, claims a completed TUS `purpose == Import`

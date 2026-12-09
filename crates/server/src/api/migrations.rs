@@ -1,10 +1,12 @@
 //! Soft-Landing Migration Wizard HTTP endpoints (`/w/{workspaceId}/migrations/{inspect,commit}`).
 
-use axum::body::{Bytes, to_bytes};
-use axum::extract::multipart::Field;
-use axum::extract::{FromRequest as _, Multipart, Request};
-use axum::http::HeaderMap;
+use axum::body::{Body, Bytes};
+use axum::extract::multipart::{Field, MultipartError};
+use axum::extract::{DefaultBodyLimit, FromRequest as _, Multipart, Request};
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
+use axum::http::{HeaderMap, StatusCode};
+use bytes::BytesMut;
+use futures_util::StreamExt as _;
 use fvoci_model::Problem;
 use tokio::io::{AsyncWriteExt as _, BufWriter};
 use utoipa_axum::router::OpenApiRouter;
@@ -50,8 +52,17 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 }
 
 /// Upload-capable routes for the migration wizard (`/migrations/inspect`).
+///
+/// The multipart parser buffers a part's headers until they end, so the body it reads
+/// is cut off at the file's limit and the form's allowance whatever the request
+/// declares; the JSON form of the route reads its body itself ([`read_json_body`]).
 pub(super) fn upload_routes() -> OpenApiRouter<App> {
-    OpenApiRouter::new().routes(routes!(handle_inspect_migration))
+    OpenApiRouter::new()
+        .routes(routes!(handle_inspect_migration))
+        .layer(DefaultBodyLimit::max(
+            usize::try_from(MAX_INSPECT_MULTIPART_BYTES.saturating_add(FORM_ALLOWANCE))
+                .unwrap_or(usize::MAX),
+        ))
 }
 
 /// Dry-run inspect a migration archive or document
@@ -134,7 +145,7 @@ async fn handle_inspect_migration(InContainer(ws): InContainer, request: Request
         let inspected = ws
             .app
             .inspect_migration_scratch(
-                &scratch,
+                scratch,
                 &file_name,
                 byte_len,
                 &ws.caller.user_id,
@@ -146,14 +157,7 @@ async fn handle_inspect_migration(InContainer(ws): InContainer, request: Request
         return Ok(json_response(&inspected));
     }
 
-    let max_json = usize::try_from(ws.app.config().max_request_bytes).unwrap_or(usize::MAX);
-    let body = to_bytes(request.into_body(), max_json).await.map_err(|_| {
-        AppError::too_large(
-            format_args!("request body exceeds {max_json} bytes"),
-            u64::try_from(max_json).unwrap_or(u64::MAX),
-        )
-        .with_reason(Reason::RequestTooLarge)
-    })?;
+    let body = read_json_body(request.into_body(), ws.app.config().max_request_bytes).await?;
     let InspectMigrationRequest { upload_id } = decode_object(&body)?;
     let inspected = ws
         .app
@@ -216,6 +220,35 @@ async fn handle_commit_migration(
     Ok(json_response(&committed))
 }
 
+/// Reads the JSON body of an inspection by `uploadId`: 413 past `limit` bytes, 400 for a
+/// body that could not be read.
+async fn read_json_body(body: Body, limit: u64) -> Result<Bytes, AppError> {
+    let mut stream = body.into_data_stream();
+    let mut read = BytesMut::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| {
+            tracing::debug!(%error, "an inspection request body could not be read");
+            AppError::bad_request("the request body could not be read")
+        })?;
+        let length = u64::try_from(read.len().saturating_add(chunk.len())).unwrap_or(u64::MAX);
+        if length > limit {
+            return Err(AppError::payload_too_large(limit).with_reason(Reason::RequestTooLarge));
+        }
+        read.extend_from_slice(&chunk);
+    }
+    Ok(read.freeze())
+}
+
+/// A failure of the multipart form: 413 where the body passed the route's limit.
+fn multipart_error(error: &MultipartError, unreadable: &str) -> AppError {
+    if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        AppError::payload_too_large(MAX_INSPECT_MULTIPART_BYTES).with_reason(Reason::FileTooLarge)
+    } else {
+        tracing::debug!(%error, "a multipart inspection form could not be read");
+        AppError::bad_request(unreadable)
+    }
+}
+
 fn is_multipart(headers: &HeaderMap) -> bool {
     headers
         .get(CONTENT_TYPE)
@@ -253,7 +286,7 @@ async fn extract_multipart_to_scratch(
         let field = tokio::time::timeout(crate::app::PART_IDLE_TIMEOUT, multipart.next_field())
             .await
             .map_err(|_| AppError::bad_request("the upload timed out waiting for data"))?
-            .map_err(|error| AppError::bad_request(error.to_string()))?;
+            .map_err(|error| multipart_error(&error, &error.to_string()))?;
         let Some(field) = field else {
             break;
         };
@@ -292,7 +325,7 @@ async fn stream_file_field_to_scratch(
     while let Some(chunk) = tokio::time::timeout(crate::app::PART_IDLE_TIMEOUT, field.chunk())
         .await
         .map_err(|_| AppError::bad_request("the upload timed out waiting for data"))?
-        .map_err(|_| AppError::bad_request("the file could not be read"))?
+        .map_err(|error| multipart_error(&error, "the file could not be read"))?
     {
         received = received.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
         if received > max_bytes {

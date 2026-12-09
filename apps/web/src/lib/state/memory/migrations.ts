@@ -2,7 +2,7 @@
  * Lazy in-memory implementation of `MigrationHubApi` for Vitest unit tests and
  * non-live Playwright runs (`+0 B` in pre-auth/shell/board/wiki chunks).
  */
-import { createId, type Container } from '../../logic/wire.ts';
+import { createBoardView, createId } from '../../logic/wire.ts';
 import { BackendError, type UploadOptions, type User } from '../backend.ts';
 import type {
   CommitMigrationInput,
@@ -19,6 +19,8 @@ import type {
   PreparedMigrationUpload,
 } from '../migration-types.ts';
 
+import { createMemoryCard } from './block-ops.ts';
+import { createMemoryBoard, type MemoryContainerContext } from './container-ops.ts';
 import type { World } from './world.ts';
 
 interface StagedMemoryUpload {
@@ -123,37 +125,61 @@ function matchUsers(
   });
 }
 
+function invalidTrello(): BackendError {
+  return new BackendError(400, { detail: 'invalid Trello JSON' });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function recordOf(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) throw invalidTrello();
+  return value;
+}
+
+/** The objects of a list of the export: none where it has no such list. */
+function recordsOf(value: unknown): Record<string, unknown>[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw invalidTrello();
+  return value.map(recordOf);
+}
+
+function textOf(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
 function parseTrelloPreview(
   text: string,
   members: readonly User[],
 ): {
   title: string;
-  estimatedItems: number;
+  openCards: readonly string[];
   attachmentCount: number;
   authors: DetectedMigrationAuthor[];
 } {
-  let parsed: {
-    name?: string;
-    cards?: { name?: string; closed?: boolean; attachments?: unknown[] }[];
-    members?: { id?: string; fullName?: string; username?: string; email?: string }[];
-  };
+  let parsed: unknown;
   try {
-    parsed = JSON.parse(text) as typeof parsed;
+    parsed = JSON.parse(text);
   } catch {
-    throw new BackendError(400, { detail: 'invalid Trello JSON' });
+    throw invalidTrello();
   }
-  const openCards = (parsed.cards ?? []).filter((c) => !c.closed);
-  const attachments = openCards.reduce((sum, c) => sum + (c.attachments?.length ?? 0), 0);
-  const rawAuthors = (parsed.members ?? [])
-    .map((m) => ({
-      key: `trello:${m.id ?? m.username ?? 'member'}`,
-      name: (m.fullName ?? m.username ?? '').trim(),
-      email: m.email?.trim() || null,
+  const board = recordOf(parsed);
+  const openCards = recordsOf(board.cards).filter((card) => card.closed !== true);
+  const attachments = openCards.reduce(
+    (sum, card) => sum + (Array.isArray(card.attachments) ? card.attachments.length : 0),
+    0,
+  );
+  const rawAuthors = recordsOf(board.members)
+    .map((member) => ({
+      key: `trello:${textOf(member.id) ?? textOf(member.username) ?? 'member'}`,
+      name: (textOf(member.fullName) ?? textOf(member.username) ?? '').trim(),
+      email: textOf(member.email)?.trim() || null,
     }))
-    .filter((a) => a.name.length > 0);
+    .filter((author) => author.name.length > 0);
   return {
-    title: parsed.name?.trim() || 'Trello Import',
-    estimatedItems: Math.max(1, openCards.length),
+    title: textOf(board.name)?.trim() || 'Trello Import',
+    openCards: openCards.map((card) => textOf(card.name)?.trim() || 'Untitled'),
     attachmentCount: attachments,
     authors: matchUsers(rawAuthors, members),
   };
@@ -214,7 +240,7 @@ export class MemoryMigrations implements MigrationHubApi {
 
     if (format === 'trello') {
       const trello = parseTrelloPreview(text, members);
-      estimatedItems = trello.estimatedItems;
+      estimatedItems = Math.max(1, trello.openCards.length);
       attachmentCount = trello.attachmentCount;
       detectedAuthors = trello.authors;
     } else if (format === 'spreadsheet') {
@@ -279,11 +305,14 @@ export class MemoryMigrations implements MigrationHubApi {
     store.delete(input.uploadId);
 
     const format = input.format ?? staged.inspection.detectedFormat;
+    if (format !== 'trello') {
+      // It previews the other formats, but reads only Trello's JSON to make anything of.
+      throw new BackendError(422, { detail: 'the memory backend imports Trello JSON only' });
+    }
     const meta = bridgeOf(format);
-    const stem = staged.file.name.replace(/\.[^.]+$/, '').trim() || meta.sourceProduct;
-    const title = format === 'trello' ? parseTrelloPreview(staged.text, members).title : stem;
-    const kind =
-      format === 'trello' || format === 'spreadsheet' || format === 'fvoci' ? 'board' : 'wiki';
+    const trello = parseTrelloPreview(staged.text, members);
+    const title = trello.title;
+    const kind = 'board';
 
     const duplicate =
       input.skipDuplicates === true &&
@@ -318,7 +347,12 @@ export class MemoryMigrations implements MigrationHubApi {
       };
     }
 
-    return persistMemoryContainer(this.#world, this.#userId, workspaceId, format, title, staged);
+    return persistMemoryTrello(
+      { world: this.#world, userId: this.#userId },
+      workspaceId,
+      trello,
+      staged.inspection.warnings,
+    );
   }
 
   discardUpload(_workspaceId: string, uploadId: string): Promise<void> {
@@ -327,70 +361,39 @@ export class MemoryMigrations implements MigrationHubApi {
   }
 }
 
-function persistMemoryContainer(
-  world: World,
-  userId: string,
+/** Makes the board and its open cards as a board is made here, and counts what it made. */
+function persistMemoryTrello(
+  ctx: MemoryContainerContext,
   workspaceId: string,
-  format: MigrationFormat,
-  title: string,
-  staged: StagedMemoryUpload,
+  trello: { readonly title: string; readonly openCards: readonly string[] },
+  warnings: InspectMigrationResponse['warnings'],
 ): CommitMigrationResponse {
-  const meta = bridgeOf(format);
-  const kind =
-    format === 'trello' || format === 'spreadsheet' || format === 'fvoci' ? 'board' : 'wiki';
-  const now = Date.now();
-  const container: Container = {
-    id: createId('board'),
+  const meta = bridgeOf('trello');
+  const { board } = createMemoryBoard(
+    ctx,
     workspaceId,
-    kind,
-    title,
-    description: '',
-    showDescription: false,
-    icon: '',
-    visibility: 'private',
-    minimumRole: 'editor',
-    isTemplate: false,
-    isBuiltin: false,
-    templateVersion: 0,
-    cardProperties: [],
-    properties: {},
-    createdBy: userId,
-    modifiedBy: userId,
-    createdAt: now,
-    updatedAt: now,
-  };
-  world.containers.set(container.id, container);
-  world.members.set(container.id, [
-    { containerId: container.id, userId, role: 'admin', synthetic: false },
-  ]);
-
-  const section = kind === 'wiki' ? 'wikis' : 'boards';
+    { title: trello.title, scaffold: true },
+    { title: '', fields: createBoardView().fields },
+  );
+  const cards = trello.openCards.map((title) => createMemoryCard(ctx, board.id, { title }));
   const created: CreatedMigrationContainer = {
-    id: container.id,
-    kind,
-    title: container.title,
-    path: `/w/${encodeURIComponent(workspaceId)}/${section}/${encodeURIComponent(container.id)}`,
+    id: board.id,
+    kind: 'board',
+    title: board.title,
+    path: `/w/${encodeURIComponent(workspaceId)}/boards/${encodeURIComponent(board.id)}`,
   };
-  const items = Math.max(1, staged.inspection.estimatedItems);
   const summary: MigrationSummary = {
-    format,
-    imported: {
-      boards: kind === 'board' ? 1 : 0,
-      wikis: kind === 'wiki' ? 1 : 0,
-      cards: kind === 'board' ? items : 0,
-      pages: kind === 'wiki' ? items : 0,
-      comments: 0,
-      files: staged.inspection.attachmentCount,
-    },
+    format: 'trello',
+    imported: { boards: 1, wikis: 0, cards: cards.length, pages: 0, comments: 0, files: 0 },
     membersLeftOut: 0,
-    containerIds: [container.id],
+    containerIds: [board.id],
     skipped: [],
-    warnings: staged.inspection.warnings,
+    warnings,
   };
   return {
     summary,
     createdContainers: [created],
-    detectedFormat: format,
+    detectedFormat: 'trello',
     sourceProduct: meta.sourceProduct,
     conceptBridgeKey: meta.conceptBridgeKey,
   };

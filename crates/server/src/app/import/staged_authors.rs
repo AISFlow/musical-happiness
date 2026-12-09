@@ -198,8 +198,13 @@ pub(crate) fn parse_csv_author_cell(cell: &str) -> Vec<StagedAuthor> {
     out
 }
 
+/// An author keyed by the email when there is one (two people may share a name), else
+/// by the name.
 fn named_author(display: &str, email: Option<String>) -> StagedAuthor {
-    let key = format!("author:{}", normalize_person_token(display));
+    let key = match &email {
+        Some(email) => format!("author:{}", email.trim().to_lowercase()),
+        None => format!("author:{}", normalize_person_token(display)),
+    };
     StagedAuthor {
         external_key: truncate_chars(&key, MAX_AUTHOR_KEY_CHARS),
         display_name: truncate_chars(display, MAX_DISPLAY_CHARS),

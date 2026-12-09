@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MigrationHubScreen, {
   type FolderPackResult,
 } from '$lib/features/migration-hub/MigrationHubScreen.svelte';
+import SoftLandingLaunchpad from '$lib/features/migration-hub/SoftLandingLaunchpad.svelte';
 import { SOURCE_PILL_ORDER } from '$lib/features/migration-hub/concept-bridge.ts';
 import type { ContainerPlace } from '$lib/logic/urls.ts';
 import { BackendError } from '$lib/state/backend.ts';
@@ -156,6 +157,14 @@ describe('Soft-Landing Migration Wizard Hub (/w/{workspaceId}/migrate)', () => {
     const link = screen.getByTestId('launchpad-container-link');
     expect(link).toHaveTextContent('Sprint Roadmap');
     expect(screen.getAllByTestId('launchpad-tip-item')).toHaveLength(3);
+    // The cards counted are the cards made: the board holds them, and a view to show them.
+    const made = [...world.containers.values()].find((c) => c.title === 'Sprint Roadmap');
+    const blocks = world.blocksOf(made?.id ?? '');
+    expect(blocks.filter((b) => b.type === 'card').map((b) => b.title)).toEqual(
+      expect.arrayContaining(['Ship Soft Landing', 'Verify Launchpad']),
+    );
+    expect(blocks.filter((b) => b.type === 'view')).toHaveLength(1);
+    expect(screen.getByTestId('launchpad-counts')).toHaveTextContent('2');
 
     await fireEvent.click(link);
     expect(onOpenContainer).toHaveBeenCalledTimes(1);
@@ -417,5 +426,86 @@ describe('Soft-Landing Migration Wizard Hub (/w/{workspaceId}/migrate)', () => {
     commitSpy.mockRestore();
     refreshSpy.mockRestore();
     discardSpy.mockRestore();
+  });
+
+  it('refuses a Trello export of the wrong shape and a format the memory backend cannot read', async () => {
+    const { workspace } = setup();
+    await workspace.load();
+    const wsId = workspace.workspaces.find((ws) => ws.kind !== 'personal')?.id ?? '';
+    const api = await workspace.backend.migrations?.();
+    if (!api) throw new Error('the memory backend migrates');
+    for (const text of ['{"cards":{}}', 'null', '{"members":[1]}']) {
+      const file = new File([text], 'board.json', { type: 'application/json' });
+      await expect(api.uploadAndInspect(wsId, file)).rejects.toMatchObject({ status: 400 });
+    }
+    const vault = await api.uploadAndInspect(wsId, new File(['x'], 'vault.zip'));
+    await expect(api.commit(wsId, { uploadId: vault.uploadId })).rejects.toMatchObject({
+      status: 422,
+    });
+  });
+
+  it('fails a refresh asked for when the containers cannot be read', async () => {
+    const { workspace, backend } = setup();
+    await workspace.load();
+    await workspace.enter(workspace.workspaces.find((ws) => ws.kind !== 'personal')?.id ?? '');
+    backend.failNext('boards', new BackendError(500, { detail: 'the list is down' }));
+    await expect(workspace.refreshContainers()).rejects.toMatchObject({ status: 500 });
+    await expect(workspace.refreshContainers()).resolves.toBeUndefined();
+  });
+
+  it('shows the authors twenty at a time, each with every member to pick', async () => {
+    const { workspace } = setup();
+    await workspace.load();
+    const wsId = workspace.workspaces.find((ws) => ws.kind !== 'personal')?.id ?? '';
+    await workspace.enter(wsId);
+    render(MigrationHubScreen, {
+      props: {
+        workspace,
+        workspaceId: wsId,
+        containerHref: (place: ContainerPlace) => `/w/${place.workspaceId}/${place.id}`,
+        onOpenContainer: vi.fn(),
+      },
+    });
+    const members = Array.from({ length: 25 }, (_, i) => ({ id: `x${i}`, fullName: `Ext ${i}` }));
+    const payload = JSON.stringify({ name: 'Crowd', members, cards: [] });
+    await fireEvent.change(screen.getByTestId('migration-file-input'), {
+      target: { files: [new File([payload], 'crowd.json', { type: 'application/json' })] },
+    });
+    await waitFor(() => {
+      expect(screen.getAllByTestId('migration-author-select')).toHaveLength(20);
+    });
+    await fireEvent.click(screen.getByTestId('migration-authors-more'));
+    expect(screen.getAllByTestId('migration-author-select')).toHaveLength(25);
+    expect(screen.queryByTestId('migration-authors-more')).toBeNull();
+  });
+
+  it('says on the Launchpad how many members were left out and notices were omitted', () => {
+    render(SoftLandingLaunchpad, {
+      props: {
+        workspaceId: 'ws-1',
+        workspaceName: 'Studio',
+        result: {
+          summary: {
+            format: 'fvoci',
+            imported: { boards: 1, wikis: 0, cards: 0, pages: 0, comments: 0, files: 0 },
+            membersLeftOut: 2,
+            containerIds: [],
+            skipped: [],
+            warnings: [],
+            warningsOmitted: 3,
+          },
+          createdContainers: [],
+          detectedFormat: 'fvoci',
+          sourceProduct: 'fvoci Archive',
+          conceptBridgeKey: 'fvoci',
+        },
+        containerHref: () => '/',
+        onOpenContainer: vi.fn(),
+        onImportAnother: vi.fn(),
+      },
+    });
+    expect(screen.getByTestId('launchpad-left-out')).toHaveTextContent('Studio');
+    expect(screen.getByTestId('launchpad-left-out')).toHaveTextContent('2');
+    expect(screen.getByTestId('launchpad-warnings-omitted')).toHaveTextContent('3');
   });
 });

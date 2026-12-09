@@ -40,8 +40,13 @@
     onCommit,
   }: Props = $props();
 
+  /** Author rows shown at a time: each lists every member, up to 200 rows of them. */
+  const AUTHOR_ROWS = 20;
+
   const uid = $props.id();
   const inspection = $derived(prepared.inspection);
+  let authorRows = $state(AUTHOR_ROWS);
+  const shownAuthors = $derived(inspection.detectedAuthors.slice(0, authorRows));
   const showAuthorMapper = $derived(
     !ownSpace && members.length > 1 && inspection.detectedAuthors.length > 0,
   );
@@ -163,7 +168,7 @@
       </div>
 
       <div class="grid gap-2">
-        {#each inspection.detectedAuthors as author, idx (author.externalKey)}
+        {#each shownAuthors as author, idx (author.externalKey)}
           <div
             class="grid gap-1.5 rounded border bg-background p-2.5 sm:grid-cols-2 sm:items-center"
             data-testid="migration-author-row"
@@ -193,6 +198,22 @@
           </div>
         {/each}
       </div>
+      {#if inspection.detectedAuthors.length > shownAuthors.length}
+        <div class="flex">
+          <Button
+            variant="outline"
+            class="min-h-touch"
+            data-testid="migration-authors-more"
+            onclick={() => {
+              authorRows += AUTHOR_ROWS;
+            }}
+          >
+            {m.migrate_authors_more({
+              count: inspection.detectedAuthors.length - shownAuthors.length,
+            })}
+          </Button>
+        </div>
+      {/if}
     </div>
   {/if}
 

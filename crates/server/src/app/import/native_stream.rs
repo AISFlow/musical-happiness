@@ -10,7 +10,7 @@
 //! relations dropped or short IDs expanding to 36-char UUIDs), [`recheck_planned_fields`]
 //! validates only those flagged line numbers before any database transaction begins.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{self, BufRead, BufReader};
 
 use fvoci_model::{
@@ -29,6 +29,7 @@ use serde_json::value::RawValue;
 
 use super::archive::{Archive, entry_name};
 use super::places::{self, BlockPlace};
+use super::staged_authors::MAX_DETECTED_AUTHORS;
 use super::{ArchiveFiles, ImportOptions, MAX_JSONL_BYTES};
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
@@ -227,6 +228,8 @@ pub(crate) struct ScannedBoard {
     referenced: HashSet<String>,
     pub(super) external_refs: HashSet<String>,
     pub(crate) diaries: u32,
+    /// The first [`MAX_DETECTED_AUTHORS`] distinct `createdBy` of its blocks.
+    pub(crate) creators: BTreeSet<String>,
 }
 
 /// Compact identifier-renewal plan for Pass 2 of one `container.jsonl` entry.
@@ -394,6 +397,7 @@ struct ScanAccum {
     blocks: Vec<BlockMeta>,
     referenced: HashSet<String>,
     body_refs: HashSet<String>,
+    creators: BTreeSet<String>,
     current_container_idx: Option<usize>,
 }
 
@@ -411,6 +415,7 @@ impl ScanAccum {
             blocks: Vec::new(),
             referenced: HashSet::new(),
             body_refs: HashSet::new(),
+            creators: BTreeSet::new(),
             current_container_idx: None,
         }
     }
@@ -554,6 +559,9 @@ impl ScanAccum {
             .then(|| fvoci_model::entry_date(&block))
             .flatten();
         let is_template = block.is_template();
+        if self.creators.len() < MAX_DETECTED_AUTHORS && fvoci_model::is_id(&block.created_by) {
+            self.creators.insert(block.created_by.clone());
+        }
         let (invalid, needs_fields_recheck) = validate_pass1_block(&mut block, container_state);
         self.blocks.push(BlockMeta {
             line_number,
@@ -638,6 +646,7 @@ impl ScanAccum {
             referenced: self.referenced,
             external_refs,
             diaries,
+            creators: self.creators,
         })
     }
 }
@@ -828,6 +837,7 @@ pub(super) fn build_write_plan(
         referenced,
         external_refs: _,
         diaries: _,
+        creators: _,
     } = scanned;
 
     let mut old_to_new_container: HashMap<String, String> =

@@ -23,6 +23,8 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import { shownSpaceName } from '../shell/space-names.ts';
+
   import { bridgeGuideOf, pillForBridgeKey } from './concept-bridge.ts';
   import MigrationPreviewStep from './MigrationPreviewStep.svelte';
   import SoftLandingBridge from './SoftLandingBridge.svelte';
@@ -66,6 +68,7 @@
 
   const step = $derived<1 | 2 | 3>(committed ? 3 : prepared ? 2 : 1);
   const ownSpace = $derived(isOwnSpace(workspace.info));
+  const workspaceName = $derived(shownSpaceName(workspace, m.shell_workspace_unnamed));
   const members = $derived<readonly MigrationWorkspaceMember[]>(
     prepared?.inspection.availableMembers ?? [],
   );
@@ -460,6 +463,7 @@
         {:else if step === 3 && committed}
           <SoftLandingLaunchpad
             {workspaceId}
+            {workspaceName}
             result={committed}
             {containerHref}
             {onOpenContainer}

@@ -853,3 +853,88 @@ async fn assert_pending_deletion_member_excluded(ts: &crate::common::TestServer,
         "pre-claim 400 must preserve the staged TUS upload for retry"
     );
 }
+
+/// A multipart inspection that declares no length is cut off at the file's limit and the
+/// form's allowance: a part whose headers never end is not held past them.
+#[tokio::test]
+async fn a_chunked_multipart_inspection_is_cut_off_at_its_limit() {
+    const CHUNK: usize = 64 * 1024;
+    let ts = Setup::native().start().await.init_basic().await;
+    let head = "--cut\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.json\"\r\nX: ";
+    // 64 MiB and 256 KiB of a header that never ends: past the limit by 128 KiB.
+    let chunks = std::iter::once(bytes::Bytes::from(head))
+        .chain(std::iter::repeat_n(
+            bytes::Bytes::from(vec![b'a'; CHUNK]),
+            1028,
+        ))
+        .map(Ok::<_, std::io::Error>);
+    let response = Client::send(
+        ts.client
+            .request(Method::POST, &format!("{TEST_WS}/migrations/inspect"))
+            .header("Content-Type", "multipart/form-data; boundary=cut")
+            .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
+                chunks,
+            ))),
+    )
+    .await;
+    assert_eq!(response.status.as_u16(), 413);
+    assert_eq!(
+        response.value()["reason"],
+        "file_too_large",
+        "{}",
+        response.text()
+    );
+    ts.teardown().await;
+}
+
+/// A native archive's authors are the members of its boards and whoever made its blocks:
+/// one who left the board is in no member line, and is still one to map.
+#[tokio::test]
+async fn a_native_archive_names_the_makers_of_its_blocks_among_its_authors() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let importer_id = ts.client.me().await.id;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let exported = ts
+        .client
+        .get(&format!("{TEST_WS}/containers/{}/archive/export", board.id))
+        .await
+        .body;
+    let mut archive = zip::ZipArchive::new(Cursor::new(exported)).expect("an archive");
+    let (made_by, left) = (format!("\"createdBy\":\"{importer_id}\""), new_id());
+    let mut entries = Vec::new();
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).expect("an entry");
+        let name = entry.name().expect("an entry's name").into_owned();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut bytes).expect("read the entry");
+        if name.ends_with("/container.jsonl") {
+            let text = String::from_utf8(bytes).expect("JSON lines");
+            bytes = text
+                .replace(&made_by, &format!("\"createdBy\":\"{left}\""))
+                .into_bytes();
+        }
+        entries.push((name, bytes));
+    }
+    let entries: Vec<(&str, &[u8])> = entries
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    let upload = upload_tus_import(
+        &ts.client,
+        TEST_WORKSPACE_ID,
+        "left.fvoci",
+        &build_zip(&entries),
+    )
+    .await;
+    let inspected = inspect_upload(&ts.client, &upload).await;
+    let keys: Vec<&str> = inspected["detectedAuthors"]
+        .as_array()
+        .expect("authors")
+        .iter()
+        .filter_map(|author| author["externalKey"].as_str())
+        .collect();
+    assert!(keys.contains(&left.as_str()), "{keys:?}");
+    ts.teardown().await;
+}

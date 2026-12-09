@@ -18,13 +18,22 @@
 
   interface Props {
     workspaceId: string;
+    /** The workspace's name, for whom an archive's members not in it were left out. */
+    workspaceName: string;
     result: CommitMigrationResponse;
     containerHref: (place: ContainerPlace) => string;
     onOpenContainer: (place: ContainerPlace) => void;
     onImportAnother: () => void;
   }
 
-  let { workspaceId, result, containerHref, onOpenContainer, onImportAnother }: Props = $props();
+  let {
+    workspaceId,
+    workspaceName,
+    result,
+    containerHref,
+    onOpenContainer,
+    onImportAnother,
+  }: Props = $props();
 
   const uid = $props.id();
   const badges = $derived(summaryCountBadges(result.summary.imported));
@@ -140,6 +149,21 @@
         {/each}
       </ul>
     </details>
+  {/if}
+
+  {#if (result.summary.warningsOmitted ?? 0) > 0}
+    <p class="text-xs text-muted-foreground" data-testid="launchpad-warnings-omitted">
+      {m.shell_import_warnings_omitted({ count: result.summary.warningsOmitted ?? 0 })}
+    </p>
+  {/if}
+
+  {#if result.summary.membersLeftOut > 0}
+    <p class="text-xs text-muted-foreground" data-testid="launchpad-left-out">
+      {m.shell_import_left_out({
+        count: result.summary.membersLeftOut,
+        workspace: workspaceName,
+      })}
+    </p>
   {/if}
 
   <div class="flex flex-wrap justify-between gap-2 pt-1">

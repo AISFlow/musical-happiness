@@ -4645,6 +4645,7 @@
   "migrate_authors_col_external": "Author in export",
   "migrate_authors_col_member": "Workspace member",
   "migrate_authors_fallback": "Import under my account (keep author note)",
+  "migrate_authors_more": "Show more authors ({count} more)",
   "migrate_change_file": "Choose another file",
   "migrate_commit_button": "Import into workspace",
   "migrate_committing": "Importing…",

@@ -4645,6 +4645,7 @@
   "migrate_authors_col_external": "내보내기 파일의 작성자",
   "migrate_authors_col_member": "연결할 공간 멤버",
   "migrate_authors_fallback": "내 계정으로 가져오기 (원본 작성자 표기 유지)",
+  "migrate_authors_more": "작성자 더 보기 ({count}명 더)",
   "migrate_change_file": "다른 파일 선택",
   "migrate_commit_button": "이 공간으로 가져오기",
   "migrate_committing": "가져오는 중…",

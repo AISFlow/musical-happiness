@@ -18,6 +18,7 @@ use super::inspect::{
     ZipKind, classify_zip, detect_markdown_bundle_format, lowercase_extension, read_file_header,
     starts_with_json_object,
 };
+use super::left_out::unlink_left_out;
 use super::registry::{
     CommitMigrationResponse, CreatedMigrationContainer, MigrationFormat, MigrationSummary,
     container_route_path,
@@ -96,7 +97,7 @@ async fn run_commit_pipeline(
     };
 
     let created_containers =
-        load_created_containers(app, &job.workspace_id, &summary.container_ids).await?;
+        load_created_containers(app, &job.workspace_id, &summary.container_ids).await;
     Ok(CommitMigrationResponse {
         summary,
         created_containers,
@@ -322,6 +323,7 @@ fn filter_duplicate_staged(
     if existing.is_empty() {
         return;
     }
+    let mut left_out = HashMap::new();
     containers.retain(|item| {
         let key = (
             item.container.kind,
@@ -333,11 +335,17 @@ fn filter_duplicate_staged(
                 &item.container.title,
                 "skipped duplicate container with matching title in this workspace",
             );
+            for block in &item.blocks {
+                left_out.insert(block.id.clone(), block.title.clone());
+            }
             false
         } else {
             true
         }
     });
+    if !left_out.is_empty() {
+        unlink_left_out(containers, &left_out, summary);
+    }
 }
 
 async fn load_existing_container_keys(
@@ -356,14 +364,23 @@ async fn load_existing_container_keys(
         .collect())
 }
 
+/// The links of the Launchpad to the containers the import made. The import is stored
+/// whatever this finds: a container that cannot be read back is logged and has no link
+/// (the summary still counts it), and the caller is not told the import failed.
 async fn load_created_containers(
     app: &App,
     workspace_id: &str,
     container_ids: &[String],
-) -> Result<Vec<CreatedMigrationContainer>, AppError> {
+) -> Vec<CreatedMigrationContainer> {
     let mut created = Vec::with_capacity(container_ids.len());
     for cid in container_ids {
-        let container = app.store().get_container(cid).await?;
+        let container = match app.store().get_container(cid).await {
+            Ok(container) => container,
+            Err(error) => {
+                tracing::warn!(%error, container_id = %cid, "an imported container has no link");
+                continue;
+            }
+        };
         let path = container_route_path(workspace_id, container.kind, &container.id);
         created.push(CreatedMigrationContainer {
             id: container.id,
@@ -372,5 +389,5 @@ async fn load_created_containers(
             path,
         });
     }
-    Ok(created)
+    created
 }

@@ -13,7 +13,7 @@ use crate::app::App;
 use crate::app::import::markdown::{blocks_to_body, text_paragraph};
 use crate::app::import::staged::StagedArchive;
 use crate::app::import::staged_authors::{StagedAuthor, normalize_person_token};
-use crate::app::import::summary::truncate_chars;
+use crate::app::import::summary::{ImportWarningCode, truncate_chars};
 use crate::error::AppError;
 
 /// Validates every entry in a client-supplied `author_map` against active non-guest
@@ -78,10 +78,11 @@ pub(super) async fn match_authors_to_workspace(
     let can_match_all_emails = org_role == Some(OrgRole::Admin);
     let mut email_by_user_id: HashMap<String, String> = HashMap::new();
     for member in members {
-        if (can_match_all_emails || member.user_id == caller_id)
-            && let Ok(user) = app.user(&member.user_id).await
-            && !user.email.is_empty()
-        {
+        if !can_match_all_emails && member.user_id != caller_id {
+            continue;
+        }
+        let user = app.user(&member.user_id).await?;
+        if !user.email.is_empty() {
             email_by_user_id.insert(member.user_id.clone(), user.email.to_ascii_lowercase());
         }
     }
@@ -157,7 +158,8 @@ pub(super) fn normalize_handle(text: &str) -> String {
 }
 
 /// Applies validated `author_map` overrides (and preserved fallback attribution notes)
-/// to a [`StagedArchive`] by exact generated `block.id` before atomic persistence.
+/// to a [`StagedArchive`] by exact generated `block.id` before atomic persistence. A
+/// note that does not fit its block's body is reported in the archive's summary.
 pub(super) fn apply_staged_authors(
     staged: &mut StagedArchive,
     author_map: &HashMap<String, String>,
@@ -175,21 +177,32 @@ pub(super) fn apply_staged_authors(
                 block.created_by.clone_from(mapped_id);
             } else if block.block_type != BlockType::Comment
                 && let Some((_, first_name)) = candidates.first()
+                && let Err(error) = append_attribution_if_needed(block, first_name)
             {
-                append_attribution_if_needed(block, first_name);
+                staged.summary.push_warning(
+                    ImportWarningCode::ContentTruncated,
+                    &block.title,
+                    format!("the note that {first_name} wrote it does not fit: {error}"),
+                );
             }
         }
     }
 }
 
-fn append_attribution_if_needed(block: &mut Block, display_name: &str) {
+/// Puts the note naming the author first in `block`'s body, unless it is there already.
+///
+/// # Errors
+///
+/// Returns why the body with the note is no body (it would be too large), leaving the
+/// block as it was.
+fn append_attribution_if_needed(block: &mut Block, display_name: &str) -> Result<(), AppError> {
     let note = format!("가져옴: {}", truncate_chars(display_name, 100));
     if block
         .body
         .as_ref()
         .is_some_and(|b| b.text().contains(&note))
     {
-        return;
+        return Ok(());
     }
     let paragraph = text_paragraph(&note);
     let updated: Option<Body> = match block.body.as_ref() {
@@ -201,11 +214,12 @@ fn append_attribution_if_needed(block: &mut Block, display_name: &str) {
                 .cloned()
                 .unwrap_or_default();
             content.insert(0, paragraph);
-            blocks_to_body(content).unwrap_or_else(|_| Some(existing.clone()))
+            blocks_to_body(content)?
         }
-        None => blocks_to_body(vec![paragraph]).unwrap_or(None),
+        None => blocks_to_body(vec![paragraph])?,
     };
     if updated.is_some() {
         block.body = updated;
     }
+    Ok(())
 }

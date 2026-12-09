@@ -73,18 +73,21 @@ pub(super) async fn inspect_native_fvoci(
                 estimated_items += 1;
             }
         }
-        for member in scanned.members {
-            if !member.user_id.trim().is_empty() && member_ids.len() < MAX_DETECTED_AUTHORS {
-                member_ids.insert(member.user_id);
+        // The commit maps each block by its `createdBy` (one that left the board is no
+        // member line), and each member line by its user.
+        let people = scanned.creators.into_iter();
+        for user_id in people.chain(scanned.members.into_iter().map(|member| member.user_id)) {
+            if !user_id.trim().is_empty() && member_ids.len() < MAX_DETECTED_AUTHORS {
+                member_ids.insert(user_id);
             }
         }
         valid_dirs.insert(dir.clone());
         missing_by_dir.insert(dir, scanned.files.missing);
     }
     if diaries > 0 {
-        app.store()
-            .check_room_for_diaries(workspace_id, diaries)
-            .await?;
+        // Only whether diaries may come here at all: how many may is the commit's to
+        // check, after the duplicates it is asked to leave out are left out.
+        app.store().check_room_for_diaries(workspace_id, 0).await?;
     }
 
     let attachment_count = count_native_files(zip, &valid_dirs, &missing_by_dir)?;

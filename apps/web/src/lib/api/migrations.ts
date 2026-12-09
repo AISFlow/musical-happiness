@@ -63,9 +63,10 @@ export class ServerMigrations implements MigrationHubApi {
         inspection,
       };
     } catch (error) {
-      if (!(error instanceof BackendError && error.status === 0)) {
-        void this.discardUpload(workspaceId, uploadId);
-      }
+      // The caller gets no `uploadId` from a failed inspection, so nothing else would end
+      // the session: it would hold its bytes and a place among the open uploads until it
+      // expired. `discardUpload` reports its own failures.
+      void this.discardUpload(workspaceId, uploadId);
       throw error;
     }
   }

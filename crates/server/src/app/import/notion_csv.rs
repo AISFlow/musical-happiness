@@ -188,7 +188,11 @@ fn build_database(headers: &[String], raw_rows: &[Vec<String>]) -> ParsedCsvData
         plans.push(build_column_plan(&col_name, kind, &values));
     }
 
-    let author_col = find_csv_author_column(headers);
+    // The first column is the card's title, never its author.
+    let author_col = headers
+        .get(1..)
+        .and_then(find_csv_author_column)
+        .map(|idx| idx + 1);
     let mut rows = Vec::with_capacity(raw_rows.len());
     for raw_row in raw_rows {
         let title = raw_row
