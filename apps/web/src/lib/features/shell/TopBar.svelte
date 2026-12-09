@@ -415,7 +415,6 @@
         shareable={openStore}
         membersOnly={!canShare}
         readOnly={!canShare}
-        canEdit={openStore.canEdit}
         at={sharingMembers ? 'members' : undefined}
         linkOf={(readToken: string) =>
           new URL(sharedHref(openStore.boardId, readToken), location.href).href}

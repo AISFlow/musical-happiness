@@ -68,8 +68,6 @@
     membersOnly?: boolean;
     /** The members are shown, not changed: for a reader who is no admin of the board. */
     readOnly?: boolean;
-    /** Whether the reader edits cards on this container (e.g., board editors hosting office hours). */
-    canEdit?: boolean;
     /** The section the dialog begins at, if not the top. */
     at?: 'members';
     /** Optional aggregate progress rate label for a course member (courses only). */
@@ -83,7 +81,6 @@
     linkOf,
     membersOnly = false,
     readOnly = false,
-    canEdit = false,
     at,
     memberProgress,
   }: Props = $props();
@@ -95,8 +92,7 @@
   const formsSection = boardShareSection();
   const boardSection = $derived(
     boardShareAccess(shareable.container, {
-      canManageForms: !membersOnly && !readOnly && !linkOnly,
-      canEdit,
+      canShare: !membersOnly && !readOnly && !linkOnly,
       ownSpace: isOwnSpace(workspace.info),
       guest: isGuest(workspace),
     }),

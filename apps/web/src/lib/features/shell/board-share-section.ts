@@ -21,7 +21,7 @@ const [getSection, setSection, hasSection] = createContext<Snippet<[BoardShareSe
 
 /**
  * The board whose part is drawn: a board that is no template, for a reader who
- * `manages` it (its admin for intake forms, or a non-guest editor for office hours).
+ * `manages` it: its admin, who gives its public links, the intake forms and booking pages.
  */
 export function sectionBoard(
   container: Container | undefined,
@@ -31,23 +31,22 @@ export function sectionBoard(
 }
 
 /**
- * Which board share sections a reader sees in `ShareDialog`: intake forms for board
- * admins outside the own space, and office-hours booking pages for non-guest board
- * admins or editors outside the own space.
+ * Which board share sections a reader sees in `ShareDialog`: a board's intake forms and
+ * its office-hours booking pages are public links of it, which its admins alone give
+ * (`canShare`, as the server's `Share`), outside the own space; a guest hosts no office
+ * hours.
  */
 export function boardShareAccess(
   container: Container | undefined,
   options: {
-    canManageForms: boolean;
-    canEdit: boolean;
+    canShare: boolean;
     ownSpace: boolean;
     guest: boolean;
   },
 ): { board: Container; forms: boolean; bookings: boolean } | undefined {
-  const forms = options.canManageForms && !options.ownSpace;
-  const bookings =
-    (options.canManageForms || options.canEdit) && !options.ownSpace && !options.guest;
-  const board = sectionBoard(container, forms || bookings);
+  const forms = options.canShare && !options.ownSpace;
+  const bookings = forms && !options.guest;
+  const board = sectionBoard(container, forms);
   return board ? { board, forms, bookings } : undefined;
 }
 
