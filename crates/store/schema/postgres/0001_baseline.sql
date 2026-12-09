@@ -2581,8 +2581,8 @@ ALTER TABLE mail_outbox
     DROP CONSTRAINT mail_outbox_org_check,
     ADD CONSTRAINT mail_outbox_kind_check CHECK (kind IN (
         'password_reset', 'email_verification', 'email_change', 'email_changed',
-        'email_reverted', 'invitation', 'due_reminder', 'privacy_notice', 'form_quota',
-        'edu_verification', 'booking_confirmation')),
+        'email_reverted', 'passkey_added', 'invitation', 'due_reminder', 'privacy_notice',
+        'form_quota', 'edu_verification', 'booking_confirmation')),
     ADD CONSTRAINT mail_outbox_lane_check CHECK (lane = CASE
         WHEN kind IN ('invitation', 'due_reminder', 'form_quota', 'booking_confirmation')
             THEN 1
