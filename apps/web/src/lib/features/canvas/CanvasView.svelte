@@ -37,6 +37,7 @@
   import { whileHere } from '$lib/state/here.ts';
 
   import { CANVAS_ZOOM, CARD_HEIGHT, CARD_WIDTH } from './canvas.ts';
+  import CanvasFiles from './CanvasFiles.svelte';
   import { CanvasState } from './canvas-state.svelte.ts';
 
   /** What every view of a board is given (BoardPage.svelte); a card opens over the canvas. */
@@ -456,5 +457,6 @@
     >
       <ScanIcon />
     </IconButton>
+    <CanvasFiles {board} {view} />
   </div>
 </div>

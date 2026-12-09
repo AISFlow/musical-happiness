@@ -16,6 +16,7 @@
 mod board_csv;
 mod layout;
 mod names;
+mod vault;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -56,10 +57,10 @@ impl App {
         self.write_container_bodies(&container.id).await?;
         let blocks = self.blocks_for_container(&container.id).await?;
         let root = vec![name_of(&container.title, kind_name(container.kind))];
-        let entries = layout(container.kind, &root, &blocks);
+        let entries = layout(container.kind, &root, &blocks, FILES_FOLDER);
         let attachments = attachments_of(&entries, &blocks);
         let records = self.store().get_files_of_container(&container.id).await?;
-        let files = file_places(&root, &entries, &attachments, &records);
+        let files = file_places(&root, &entries, &attachments, &records, FILES_FOLDER);
         let relations = relation_property_ids(&container.card_properties);
         let places = Arc::new(
             self.export_places(reader, &entries, &files, &relations)
@@ -257,7 +258,7 @@ fn attachments_of<'a>(
     attachments
 }
 
-/// Where each file the export holds goes, in `files/`, by its stored name: the files the
+/// Where each file the export holds goes, in `files_folder`, by its stored name: the files the
 /// bodies of what it holds show, and the attachments of its cards, each once, named as
 /// it was uploaded (its stored name where it has no record), one name of its own.
 fn file_places(
@@ -265,6 +266,7 @@ fn file_places(
     entries: &[Placed<'_>],
     attachments: &HashMap<&str, Vec<&Block>>,
     records: &[FileRecord],
+    files_folder: &str,
 ) -> Vec<(String, Vec<String>)> {
     let uploaded: HashMap<&str, &str> = records
         .iter()
@@ -287,7 +289,7 @@ fn file_places(
         let name = uploaded.get(stored.as_str()).copied();
         let (stem, extension) = file_name_of(name.unwrap_or(stored.as_str()));
         let mut path = root.to_vec();
-        path.push(FILES_FOLDER.to_owned());
+        path.push(files_folder.to_owned());
         path.push(folder.take(&stem, extension));
         files.push((stored, path));
     }

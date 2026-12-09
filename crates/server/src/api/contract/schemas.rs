@@ -3,6 +3,7 @@
 mod accounting;
 mod catalog;
 mod goals;
+mod knowledge;
 mod learning;
 mod library;
 mod operator;
@@ -413,10 +414,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("Page", Members::All),
     ("PageWithReactions", Members::AllBut(&["reactions"])),
     ("PageNode", Members::All),
-    (
-        "LinkedBlock",
-        Members::AllBut(&["number", "containerTitle", "viewType"]),
-    ),
     ("SpreadsheetBoardImported", Members::All),
     ("SpreadsheetCardsImported", Members::All),
     ("SpreadsheetPreview", Members::All),
@@ -550,7 +547,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
         Members::Only(&["kind", "startedAt", "endedAt"]),
     ),
     ("TimeEntryPatch", Members::Only(&[])),
-    ("ReferenceIds", Members::AsWritten),
     ("UserIds", Members::AsWritten),
     ("ClientStatePatch", Members::Only(&[])),
 ];

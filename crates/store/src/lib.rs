@@ -252,7 +252,7 @@ pub use org_deletion::{OrgDeletionAsked, OrgPasskeyRequirement, OrgPurger};
 pub use org_erasure::OrgErasureOutcome;
 pub use org_geo::{GeoApiKeyChange, OrgGeoChange, OrgGeoSettings};
 pub use org_leaving::{Departure, DepartureRefused, MemberRemoval, RemovalRefused};
-pub use pages::Written;
+pub use pages::{Written, notes::MentionCandidate, title_links::StubOutcome};
 pub use passkeys::{
     ChallengeHolder, ChallengePurpose, NewChallenge, PasskeyAdded, PasskeyRemoved, PasskeyStanding,
     PasskeyToAdd, PasskeyUse, StoredPasskey, TakenChallenge,

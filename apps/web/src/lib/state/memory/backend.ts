@@ -87,6 +87,7 @@ import { usersAmong, usersMatching, usersNamed } from './users.ts';
 import { MemorySpreadsheetImports } from './spreadsheet-import.ts';
 import { MemoryWikis } from './wikis.ts';
 import type { World } from './world.ts';
+import { MemoryKnowledge } from './knowledge.ts';
 import type { Trips } from '../trip-types.ts';
 import type { StarterTemplates, WikiRevisions } from '../wiki-revisions-types.ts';
 import type { FsrsApi } from '../fsrs-types.ts';
@@ -153,6 +154,14 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     },
   };
   readonly markdown = new MemoryMarkdowns(this, (signal) => this.gate('markdown', signal));
+  /** What pages say of each other (`knowledge.ts`); no ZIP of a vault is written here. */
+  readonly knowledge = new MemoryKnowledge({
+    world: this.world,
+    userId: this.userId,
+    wiki: this.wiki,
+    createCard: (boardId, draft) => this.createCard(boardId, draft),
+    gate: () => this.gate('knowledge'),
+  });
   readonly reactions = new MemoryReactions(this, () => this.gate('reactions'));
   readonly time = new MemoryTime(this, () => this.gate('time'));
   readonly spreadsheets = new MemorySpreadsheetImports(this, () => this.gate('spreadsheets'));

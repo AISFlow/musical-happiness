@@ -52,6 +52,7 @@ import { lazyClient } from './lazy-client.ts';
 import { ServerEmailChange } from './email-change.ts';
 import { ServerFavorites } from './favorites.ts';
 import { ServerGraph } from './graph.ts';
+import { ServerKnowledge } from './knowledge.ts';
 import { ServerFileVersions } from './file-versions.ts';
 import type { ApiPath, Http, RequestOptions } from './http.ts';
 import { ServerMarkdowns } from './markdowns.ts';
@@ -119,6 +120,8 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   readonly graph: ServerGraph;
   /** Bodies in Markdown, and containers as ZIPs of Markdown files. */
   readonly markdown: ServerMarkdowns;
+  /** What pages say of themselves and of each other: front matter, links by title, mentions, questions, canvases. */
+  readonly knowledge: ServerKnowledge;
   /** The emoji the reader answers comments, cards, pages and units with. */
   readonly reactions: ServerReactions;
   /** Personal time tracking entries and active timer of the signed-in reader. */
@@ -262,18 +265,11 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       (path, params, options) => this.inWorkspace(path, params, options),
       (path, params, signal) => this.inWorkspaceBytes(path, params, signal),
     );
-    this.references = new ServerReferences((path, params, options, workspaceId) =>
-      this.inWorkspace(path, params, options, workspaceId),
-    );
-    this.watches = new ServerWatches((path, params, options, workspaceId) =>
-      this.inWorkspace(path, params, options, workspaceId),
-    );
-    this.favorites = new ServerFavorites((path, params, options, workspaceId) =>
-      this.inWorkspace(path, params, options, workspaceId),
-    );
-    this.graph = new ServerGraph((path, params, options, workspaceId) =>
-      this.inWorkspace(path, params, options, workspaceId),
-    );
+    const inWorkspace = this.inWorkspace.bind(this);
+    this.references = new ServerReferences(inWorkspace);
+    this.watches = new ServerWatches(inWorkspace);
+    this.favorites = new ServerFavorites(inWorkspace);
+    this.graph = new ServerGraph(inWorkspace);
     this.markdown = new ServerMarkdowns(
       (path, params, options) => this.inWorkspace(path, params, options),
       (containerId, options) =>
@@ -285,9 +281,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
           options,
         ),
     );
-    this.reactions = new ServerReactions((path, params, options, workspaceId) =>
-      this.inWorkspace(path, params, options, workspaceId),
+    this.knowledge = new ServerKnowledge(inWorkspace, (path, params, fallbackName, options) =>
+      downloadWithProgress(
+        http,
+        underWorkspace(path),
+        this.workspaceOf(params),
+        fallbackName,
+        options,
+      ),
     );
+    this.reactions = new ServerReactions(inWorkspace);
     const request = this.#inContainer.bind(this);
     const learn = (containers: readonly Schemas['Container'][]): void => {
       this.learnPlaces(containers);
@@ -295,10 +298,7 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     this.wiki = new ServerWikis(request, learn);
     this.diary = new ServerDiaries(request, learn);
     this.course = new ServerCourses(request, learn);
-    this.spreadsheets = new ServerSpreadsheetImports(
-      (path, params, options, workspaceId) => this.inWorkspace(path, params, options, workspaceId),
-      learn,
-    );
+    this.spreadsheets = new ServerSpreadsheetImports(inWorkspace, learn);
   }
 
   /** A request under the workspace of the container `wikiId`, `diaryId`, or `courseId` names. */

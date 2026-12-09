@@ -17,8 +17,8 @@ use crate::error::StoreError;
 use crate::file_refs::{self, NewBodyFiles};
 use crate::search_outbox;
 use crate::{
-    body_docs, body_links, body_versions, comment_versions, containers, diaries, unit_progress,
-    unit_reviews,
+    body_docs, body_links, body_versions, comment_versions, containers, diaries, pages,
+    unit_progress, unit_reviews,
 };
 
 /// Whether the search server holds a document of the block: of a card or a page, but
@@ -66,6 +66,8 @@ pub(crate) async fn refresh(
     diaries::refresh(scope, block, Refreshing(())).await?;
     file_refs::refresh(scope, block, new_files, Refreshing(())).await?;
     body_links::refresh(scope, block, Refreshing(())).await?;
+    pages::front_matter::refresh(scope, block, before, Refreshing(())).await?;
+    pages::title_links::refresh(scope, block, before, Refreshing(())).await?;
     refresh_card_derived(scope, block).await?;
     let told = match before {
         Before::Absent | Before::Unknown => is_searched(block),

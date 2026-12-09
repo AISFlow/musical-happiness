@@ -129,8 +129,7 @@ async fn policies(conn: &mut sqlx::postgres::PgConnection) -> BTreeMap<(String, 
 
 /// Checks that a table is behind the wall: row-level security enabled and forced on
 /// the owner, the policy `org_wall` as `wall` is, and a column `org_id` that takes no
-/// NULL and, where the server does not write it, defaults to the organization of the
-/// transaction.
+/// NULL and, where the server does not write it, defaults to the organization of the transaction.
 async fn assert_behind_the_wall(
     conn: &mut sqlx::postgres::PgConnection,
     table: &str,
@@ -479,6 +478,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     crate::edu_and_stats::seed_for_tenancy(store, &user_id).await;
     crate::dav::seed_for_tenancy(store, &board.workspace_id, &user_id, username).await;
     crate::wiki_seals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
+    crate::notes::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     (card.id, user_id)
 }
 

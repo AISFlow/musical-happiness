@@ -55,6 +55,7 @@ mod graph;
 mod invitation_mail;
 mod invitations;
 mod items;
+mod knowledge;
 mod library;
 mod limits;
 mod lists;
@@ -123,8 +124,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTR
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
-use serde::Serialize;
-use utoipa_axum::router::OpenApiRouter;
+use {serde::Serialize, utoipa_axum::router::OpenApiRouter};
 
 pub(crate) use access::{
     BlockAction, refusal, require_admin, require_container_permission, require_container_visible,
@@ -252,6 +252,7 @@ fn routes() -> Routes {
         .merge(organizations::routes())
         .merge(overview::routes())
         .merge(references::routes())
+        .merge(knowledge::routes())
         .merge(graph::routes())
         .merge(search::routes())
         .merge(content_search::routes())

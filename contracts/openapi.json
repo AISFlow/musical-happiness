@@ -2925,6 +2925,145 @@
         ],
         "type": "object"
       },
+      "CanvasEdge": {
+        "description": "An edge between two nodes.",
+        "properties": {
+          "fromEnd": {
+            "description": "What it shows at its start: `none` or `arrow`.",
+            "type": "string"
+          },
+          "fromNode": {
+            "description": "The node it starts at.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its identifier in the canvas.",
+            "type": "string"
+          },
+          "label": {
+            "description": "What it says.",
+            "type": "string"
+          },
+          "toEnd": {
+            "description": "What it shows at its end: `arrow` where it is left out.",
+            "type": "string"
+          },
+          "toNode": {
+            "description": "The node it ends at.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "fromNode",
+          "toNode"
+        ],
+        "type": "object"
+      },
+      "CanvasImported": {
+        "description": "What importing a canvas onto a board made.",
+        "properties": {
+          "createdCardIds": {
+            "description": "The cards made, one a node of text, in the order of the nodes.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "placed": {
+            "description": "Whether the cards were placed where their nodes are, on the canvas view.",
+            "type": "boolean"
+          },
+          "relations": {
+            "description": "The edges made relations of the cards.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skippedEdges": {
+            "description": "The edges that made none: between nodes of no card, past what a card relates to,\nor on a board without a property of relations.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skippedNodes": {
+            "description": "The nodes that are no text (a file, a link, a group), which made nothing.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "createdCardIds",
+          "placed",
+          "relations",
+          "skippedEdges",
+          "skippedNodes"
+        ],
+        "type": "object"
+      },
+      "CanvasNode": {
+        "description": "A node of a canvas: a rectangle at whole coordinates, of a kind.",
+        "properties": {
+          "color": {
+            "description": "A color: `1` to `6`, or `#rrggbb`.",
+            "type": "string"
+          },
+          "file": {
+            "description": "The path of a node of a file.",
+            "type": "string"
+          },
+          "height": {
+            "description": "How high it is.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Its identifier in the canvas.",
+            "type": "string"
+          },
+          "label": {
+            "description": "The label of a group.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The Markdown of a node of text.",
+            "type": "string"
+          },
+          "type": {
+            "description": "`text`, `file`, `link` or `group`.",
+            "type": "string"
+          },
+          "url": {
+            "description": "The address of a node of a link.",
+            "type": "string"
+          },
+          "width": {
+            "description": "How wide it is.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "x": {
+            "description": "Where its left edge is.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "y": {
+            "description": "Where its top edge is.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "type": "object"
+      },
       "Capability": {
         "description": "What a plan grants: a number of something, or a thing it lets an organization do.",
         "enum": [
@@ -8311,6 +8450,18 @@
         ],
         "type": "string"
       },
+      "FilterOp": {
+        "description": "How a property compares with the value of a rule.",
+        "enum": [
+          "eq",
+          "neq",
+          "contains",
+          "gte",
+          "lte",
+          "exists"
+        ],
+        "type": "string"
+      },
       "FinishPasswordReset": {
         "properties": {
           "password": {
@@ -9581,7 +9732,8 @@
         "enum": [
           "fvoci",
           "trello",
-          "notion"
+          "notion",
+          "obsidian"
         ],
         "type": "string"
       },
@@ -10238,6 +10390,26 @@
         ],
         "type": "object"
       },
+      "JsonCanvas": {
+        "description": "A canvas.",
+        "properties": {
+          "edges": {
+            "description": "Its edges.",
+            "items": {
+              "$ref": "#/components/schemas/CanvasEdge"
+            },
+            "type": "array"
+          },
+          "nodes": {
+            "description": "Its nodes, the ones drawn last last.",
+            "items": {
+              "$ref": "#/components/schemas/CanvasNode"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "KeptBodyVersion": {
         "description": "The answer to an editor who asked to keep a body as a version now.",
         "properties": {
@@ -10749,6 +10921,10 @@
       "LinkedBlock": {
         "description": "A card, a page or a unit as a reference shows it: what it is called, and where it is.",
         "properties": {
+          "alias": {
+            "description": "The other name of a page a search for what a reference may name found it by\n(`searchReferences`), where its title has not every word: told of such a page\nalone.",
+            "type": "string"
+          },
           "containerId": {
             "description": "The identifier of the board, wiki or course it belongs to.",
             "type": "string"
@@ -12736,6 +12912,145 @@
         ],
         "type": "object"
       },
+      "NoteQuery": {
+        "additionalProperties": false,
+        "description": "A question over the pages of the wikis of a workspace that the asker reads.",
+        "properties": {
+          "containerIds": {
+            "description": "The wikis to look in, at most 100: those of them the asker reads. Empty, every\nwiki of the workspace the asker reads.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "description": "How many pages at most, from 1 to 200; 50 where it is left out.",
+            "format": "int32",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "propertyFilters": {
+            "description": "Rules every page found keeps, at most 8.",
+            "items": {
+              "$ref": "#/components/schemas/PropertyFilter"
+            },
+            "type": "array"
+          },
+          "sortBy": {
+            "description": "`updated_at` (the default), `created_at`, `title`, or `property:<name>`.",
+            "example": "property:status",
+            "type": "string"
+          },
+          "sortDir": {
+            "$ref": "#/components/schemas/NoteSortDir",
+            "description": "`desc` (the default) or `asc`."
+          },
+          "tagPrefix": {
+            "description": "A tag without its `#` (`research`): the pages of it and of the tags below it\n(`research/accounting`), whatever the case of the letters. Empty, every page.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "NoteQueryRow": {
+        "description": "A page a question of the notes found.",
+        "properties": {
+          "aliases": {
+            "description": "Its other names.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "containerId": {
+            "description": "The wiki it is of.",
+            "type": "string"
+          },
+          "containerTitle": {
+            "description": "The title of that wiki.",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "When it was made, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "icon": {
+            "description": "Its icon; empty for none.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The page's identifier.",
+            "type": "string"
+          },
+          "properties": {
+            "description": "Its properties, in their order.",
+            "items": {
+              "$ref": "#/components/schemas/PageProperty"
+            },
+            "type": "array"
+          },
+          "tags": {
+            "description": "Its tags.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When it was last changed, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "aliases",
+          "containerId",
+          "containerTitle",
+          "createdAt",
+          "icon",
+          "id",
+          "properties",
+          "tags",
+          "title",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "NoteSortDir": {
+        "description": "Which way the pages found are in their order.",
+        "enum": [
+          "asc",
+          "desc"
+        ],
+        "type": "string"
+      },
+      "NotesFound": {
+        "description": "What a question of the notes found.",
+        "properties": {
+          "notes": {
+            "description": "The pages, in the order asked for.",
+            "items": {
+              "$ref": "#/components/schemas/NoteQueryRow"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "Whether there were more than the limit.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "notes",
+          "truncated"
+        ],
+        "type": "object"
+      },
       "Notification": {
         "description": "One thing a person was told.",
         "properties": {
@@ -14672,6 +14987,39 @@
         },
         "type": "object"
       },
+      "PageFrontmatter": {
+        "additionalProperties": false,
+        "description": "The front matter of a page.",
+        "properties": {
+          "aliases": {
+            "description": "Other names of the page, each at most 120 characters and none twice whatever the\ncase of its letters: what a link by title (`[[…]]`) and a search for what a\nreference may name find it by, as by its title. At most 20.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "properties": {
+            "description": "The properties of the page, in their order, none of one name twice whatever the\ncase. At most 40.",
+            "items": {
+              "$ref": "#/components/schemas/PageProperty"
+            },
+            "type": "array"
+          },
+          "tags": {
+            "description": "The tags of the page without their `#`, each of levels divided by `/`\n(`research/accounting`), none twice whatever the case: a question of the notes\nasked of a tag finds those of the tags below it too. At most 30, each at most 100\ncharacters, of no space and no `#`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "aliases",
+          "properties",
+          "tags"
+        ],
+        "type": "object"
+      },
       "PageMove": {
         "additionalProperties": false,
         "description": "Where a page moves to, with every page below it: within its wiki.",
@@ -14773,6 +15121,30 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "PageProperty": {
+        "additionalProperties": false,
+        "description": "One property of a page: its name, its kind, and a value of that kind.",
+        "properties": {
+          "key": {
+            "description": "Its name, at most 60 characters, none of `aliases`, `tags`, `title`, `created`,\n`updated` and `icon`.",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/PropertyKind",
+            "description": "What kind of value it holds."
+          },
+          "value": {
+            "$ref": "#/components/schemas/PropertyScalar",
+            "description": "A text of at most 500 characters for `text`, `select` and `url` (an `http`,\n`https` or `mailto` address); a day as `2026-12-08` for `date`; a finite number\nfor `number`; `true` or `false` for `checkbox`."
+          }
+        },
+        "required": [
+          "key",
+          "type",
+          "value"
+        ],
         "type": "object"
       },
       "PageWithReactions": {
@@ -17782,6 +18154,41 @@
         ],
         "type": "string"
       },
+      "PropertyFilter": {
+        "additionalProperties": false,
+        "description": "A rule of a property: the pages whose property of the name compares so with `value`.",
+        "properties": {
+          "key": {
+            "description": "The name of the property, whatever the case of its letters.",
+            "type": "string"
+          },
+          "op": {
+            "$ref": "#/components/schemas/FilterOp",
+            "description": "How the property compares with `value`."
+          },
+          "value": {
+            "$ref": "#/components/schemas/PropertyScalar",
+            "description": "What it is compared with: a value of the property's kind; left out for `exists`."
+          }
+        },
+        "required": [
+          "key",
+          "op"
+        ],
+        "type": "object"
+      },
+      "PropertyKind": {
+        "description": "The kinds of value a property of a page holds.",
+        "enum": [
+          "text",
+          "number",
+          "date",
+          "checkbox",
+          "select",
+          "url"
+        ],
+        "type": "string"
+      },
       "PropertyOption": {
         "additionalProperties": false,
         "description": "A selectable option of a `select` or `multiSelect` `CardPropertyDefinition`.",
@@ -17805,6 +18212,24 @@
           "label"
         ],
         "type": "object"
+      },
+      "PropertyScalar": {
+        "description": "The value of a property, or one a question of the notes compares with.",
+        "oneOf": [
+          {
+            "description": "`true` or `false`.",
+            "type": "boolean"
+          },
+          {
+            "description": "A finite number.",
+            "format": "double",
+            "type": "number"
+          },
+          {
+            "description": "A text.",
+            "type": "string"
+          }
+        ]
       },
       "PropertyType": {
         "description": "The kind of values cards hold for a `CardPropertyDefinition`.",
@@ -20453,6 +20878,56 @@
           "passkey",
           "password",
           "windowMillis"
+        ],
+        "type": "object"
+      },
+      "StubPage": {
+        "additionalProperties": false,
+        "description": "A page to make for a link by title that waits for it.",
+        "properties": {
+          "parentId": {
+            "description": "The page to go below; left out or empty, the top of the wiki.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The title the link names, as the page is to be called.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "StubPageMade": {
+        "description": "The page a link by title waited for.",
+        "properties": {
+          "created": {
+            "description": "Whether it was made now.",
+            "type": "boolean"
+          },
+          "linkedSources": {
+            "description": "How many of those links became references to it.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "page": {
+            "$ref": "#/components/schemas/Page",
+            "description": "The page: made now, or the one already called so."
+          },
+          "resolvedStubs": {
+            "description": "How many pages of the wiki had a link by its title or other names that waited.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created",
+          "linkedSources",
+          "page",
+          "resolvedStubs"
         ],
         "type": "object"
       },
@@ -23451,6 +23926,68 @@
         ],
         "type": "object"
       },
+      "UnlinkedMention": {
+        "description": "A card, a page or a unit whose text names a note by its title or another name of\nit without a reference to it.",
+        "properties": {
+          "containerId": {
+            "description": "The board, wiki or course it is of.",
+            "type": "string"
+          },
+          "containerTitle": {
+            "description": "The title of that.",
+            "type": "string"
+          },
+          "matchedTerm": {
+            "description": "The title or other name the text holds, as the note has it.",
+            "type": "string"
+          },
+          "snippet": {
+            "description": "The text around the mention, at most about 160 characters.",
+            "type": "string"
+          },
+          "sourceId": {
+            "description": "The identifier of the card, page or unit whose text names it.",
+            "type": "string"
+          },
+          "sourceKind": {
+            "$ref": "#/components/schemas/LinkedKind",
+            "description": "What that is."
+          },
+          "sourceTitle": {
+            "description": "Its title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "containerId",
+          "containerTitle",
+          "matchedTerm",
+          "snippet",
+          "sourceId",
+          "sourceKind",
+          "sourceTitle"
+        ],
+        "type": "object"
+      },
+      "UnlinkedMentionLink": {
+        "additionalProperties": false,
+        "description": "A mention to make a reference of.",
+        "properties": {
+          "sourceId": {
+            "description": "The card, page or unit whose text names the note.",
+            "type": "string"
+          },
+          "term": {
+            "description": "The title or other name of the note its text holds.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceId",
+          "term"
+        ],
+        "type": "object"
+      },
       "UnreadNotifications": {
         "description": "How many notifications a person has not read.",
         "properties": {
@@ -23751,6 +24288,20 @@
           "role",
           "ssoRequired",
           "trashRetentionDays"
+        ],
+        "type": "object"
+      },
+      "VaultImport": {
+        "additionalProperties": false,
+        "description": "A vault of notes to import: uploaded via TUS v1.0.0 (`purpose=import`), a `.zip`.",
+        "properties": {
+          "uploadId": {
+            "description": "The TUS upload identifier of the vault's ZIP, once every byte has been uploaded.\nIt is removed by the import, whether the import succeeds or not.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uploadId"
         ],
         "type": "object"
       },
@@ -34424,6 +34975,125 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/unlinked-mentions": {
+      "get": {
+        "description": "The cards, pages and units of this workspace, on a board, a wiki or a course the user\nreads, whose text has the title of the block of the path (or, for a page, another\nname of it) and whose body has no reference to it: at most 50, the one changed last\nfirst, each with the words around the mention. Of the 5000 texts changed last; the\nASCII letters of a name are found whatever their case, any other letter as it is\nwritten. A diary is never looked in. 404 unless the block is a card, a page or a\nunit the user reads, as `getReferencesTo` answers.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "operationId": "getUnlinkedMentions",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the block.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UnlinkedMention"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The mentions."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "The mentions of a note that no link names",
+        "tags": [
+          "references"
+        ],
+        "x-fvoci-api-token": "read"
+      }
+    },
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/unlinked-mentions/link": {
+      "post": {
+        "description": "The first mention of `term` (the title of the block of the path, or another name of\nit) in the text `sourceId` becomes a reference to the block: a link by title of it\nfirst, else the first text that is it, outside code and links, not part of a longer\nword. For an editor of the text; it is written once, as against its last change. 404\nunless the user reads both; 400 at `/term` for a name the block is not called by;\n409 where the text no longer mentions it.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "linkUnlinkedMention",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the block.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnlinkedMentionLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedBlock"
+                }
+              }
+            },
+            "description": "The text that now names the block."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Link a mention of a note",
+        "tags": [
+          "references"
+        ],
+        "x-fvoci-api-token": "write"
+      }
+    },
     "/api/v1/w/{workspaceId}/boards": {
       "get": {
         "description": "The boards of the workspace that the user is a member of, and the workspace's open\nboards; a guest of the workspace gets only the former, an administrator every board\nof the workspace (what is on a private board they are no member of stays 404 to\nthem). Templates are not among them. Oldest first. 404 unless the user is a member of\nthe workspace.\n\nA personal API token is taken, of either scope (`read` or `write`).",
@@ -37076,6 +37746,78 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/import-canvas": {
+      "post": {
+        "description": "The cards of a JSON Canvas 1.0 file (at most 5 MiB, 413 past it; at most 500 nodes\nand 2000 edges, 400 past them), for whoever may add cards to the board, made in one\nwrite: a node of `text` a card, its first line the title (a `#` heading's text) and\nthe rest its body in Markdown; a node of a file, a link or a group makes nothing\n(`skippedNodes`). An edge between two nodes of text is a relation of the board's first\nproperty of relations, from the card it ends at to the card it starts at, as the\ncanvas view draws the arrow (`relations`); another, or one on a board without such a\nproperty, makes none (`skippedEdges`). With `viewId`, a view of the board, the cards\nare placed on it where their nodes are (`placed`).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "importCanvas",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A canvas view of the board, where the cards are placed where their nodes are.",
+            "in": "query",
+            "name": "viewId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JsonCanvas"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CanvasImported"
+                }
+              }
+            },
+            "description": "What the canvas made."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Import a canvas onto a board",
+        "tags": [
+          "boards"
+        ],
+        "x-fvoci-api-token": "write"
+      }
+    },
     "/api/v1/w/{workspaceId}/boards/{boardId}/import-spreadsheet": {
       "post": {
         "description": "Adds a card for each row of the `.csv`, `.tsv` or `.xlsx` file with something in the\ncolumns `options.columns` maps, after the board's last card, in one transaction: a\ncolumn is the cards' titles (`title`), their bodies in Markdown (`body`), a property of\nthe board (`property`, by `propertyId`), a property to add (`newProperty`), or\nnothing (`skip`). The options rows name that a `select` or `multiSelect` property\nlacks are added to it. A value that does not fit its property is left out with a\nwarning.\n\nFor whoever may add cards to the board (403, or 404 for a board that is not there\nfor them or no board of cards); one whose mapping adds a property, for whoever may\nchange its properties too (403). Where the caller may not, a property gets no\noptions, and a value naming one it lacks is left out with a warning. A mapping that\nis no mapping of the sheet's columns onto the board is 400 under `/columns/N`; a\nproperty mapped to that the board no longer has, or that is of a type that takes no\nvalues from a spreadsheet now, is 409; what `previewSpreadsheet` and\n`importSpreadsheetBoard` refuse is refused alike, and an import is one of the user's\nand the server's imports as there (429). The board's listeners hear of the board,\nwhere its properties changed, and of each card.",
@@ -37883,6 +38625,76 @@
         "tags": [
           "boards"
         ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/views/{viewId}/export-canvas": {
+      "get": {
+        "description": "The view as a `.canvas` file of JSON Canvas 1.0, for whoever reads the board: a node of\n`text` for each card but the board's templates (its id the card's), where the view\nplaced it or in the slot the view draws it in, 220 wide and 76 high, its text the\ncard's title as a heading and its body in Markdown, as `getCard` writes one with\n`format=markdown`; and an edge for each relation between two of them, from the card\na value names to the card that names it, labeled with the property's name. Offered as\na download named as the view is. 404 for a view of another board.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "operationId": "exportCanvas",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board view.",
+            "in": "path",
+            "name": "viewId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonCanvas"
+                }
+              }
+            },
+            "description": "The canvas.",
+            "headers": {
+              "Content-Disposition": {
+                "description": "`attachment`, named as the view is, `.canvas`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Export a canvas view as JSON Canvas",
+        "tags": [
+          "boards"
+        ],
+        "x-fvoci-api-token": "read"
       }
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/views/{viewId}/move": {
@@ -49922,6 +50734,60 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/notes/query": {
+      "post": {
+        "description": "The pages of the wikis of this workspace the user reads (of `containerIds` alone,\nwhere it names any) that keep every rule: of the tag `tagPrefix` or a tag below it,\nand each of `propertyFilters` (`eq`, `neq`, `contains`, `gte`, `lte`, `exists`; text\ncompared whatever the case of its ASCII letters, a number as a number, a date as its\ntext). In the order of `sortBy` and `sortDir`, at most `limit`, `truncated` where\nthere were more. Nothing of the question is code: it is read as data, and a diary is\nnever asked. 400 at the member refused.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "operationId": "queryNotes",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotesFound"
+                }
+              }
+            },
+            "description": "The pages found."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Ask the notes",
+        "tags": [
+          "wikis"
+        ],
+        "x-fvoci-api-token": "read"
+      }
+    },
     "/api/v1/w/{workspaceId}/onboard": {
       "post": {
         "description": "Copies the built-in welcome board for the user, as a private board of their own in\nthe workspace: what a new account starts on. It is written in the language of the\nuser's settings; where that is left to the device, or is one the board is not\nwritten in, in the one `Accept-Language` prefers; failing both, in English. Its dates\nare those of the day it is for the user: in the time zone of their settings, or, where\nthose leave it to the device, in the one `X-Fvoci-Time-Zone` says; else in UTC. Every\nrequest makes another copy.\n\nWhoever starts an organization asks for it. An account that comes into an\norganization as a member (by a link, by a registration made by a link, or by\nsigning in through the organization's provider) is given one without asking, in\nthe workspace it comes into, unless it has one: an account is given one once,\nwhatever it comes into after, and a guest none.",
@@ -50990,7 +51856,7 @@
     },
     "/api/v1/w/{workspaceId}/references/search": {
       "get": {
-        "description": "The cards, pages and units of this workspace, on a board, a wiki or a course the user\nreads, whose title has every word of `q` in it, as spaces divide it and whatever the\ncase of the letters (of every letter, not only ASCII); `%` and `_` are characters like\nany other. At most 20, the one changed last first; without `q`, the 20 changed last.\nBodies are not looked into. What is in the trash, what is on a template, a chapter of\na course, and a block whose `isTemplate` is `true` (for a card, a template of its\nboard's cards) are never found. A `q` of more than 200 characters is 400.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "The cards, pages and units of this workspace, on a board, a wiki or a course the user\nreads, whose title has every word of `q` in it, as spaces divide it and whatever the\ncase of the letters (of every letter, not only ASCII); `%` and `_` are characters like\nany other. At most 20, the one changed last first; without `q`, the 20 changed last.\nAfter them, up to 20 in all, the pages of the wikis the user reads one of whose other\nnames (`aliases` of `getPageProperties`) has every word of `q`, each told once with\nthat name as `alias`. Bodies are not looked into. What is in the trash, what is on a\ntemplate, a chapter of a course, and a block whose `isTemplate` is `true` (for a card,\na template of its board's cards) are never found. A `q` of more than 200 characters is\n400.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "searchReferences",
         "parameters": [
           {
@@ -55695,6 +56561,129 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/wikis/import-obsidian": {
+      "post": {
+        "description": "An Obsidian vault, as a `.zip` uploaded for an import, made a wiki of this workspace,\nas `importArchive` imports with `format` `obsidian` and under its limits and its\nanswer. A `.md` file is a page, its folder the page of the folder's name (made where\nthe vault has no note of it), and the wiki is called as the folder that holds the\nwhole vault, if one does. A note's front matter gives the page its `title`, its\n`icon`, its `aliases`, its `tags` and its properties, of the kind its value is (a\nnumber, `true` or `false`, a day `YYYY-MM-DD`, an `http`, `https` or `mailto`\naddress, else a text); what is no such value is left out, with a warning. A link by\ntitle (`[[name]]`, `[[folder/name|shown]]`) to a note of the vault, by its path, its\nname, its title or another name of it, is a reference to its page; to nothing of it,\nit stays a link by title that waits for its page. An embed of a file of the vault\n(`![[picture.png]]`) is the file, found by its path or its name. What is under a\nfolder of a dot (`.obsidian/`, `.trash/`) and a `.canvas` are left out. For a\nmember who is no guest; a session alone.",
+        "operationId": "importObsidianVault",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportSummary"
+                }
+              }
+            },
+            "description": "Summary of the wiki, pages and files created by the import."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Import a vault of notes as a wiki",
+        "tags": [
+          "wikis"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/export-obsidian.zip": {
+      "get": {
+        "description": "A ZIP of the wiki as an Obsidian vault, for those `exportContainerMarkdown` gives a\nwiki's Markdown to and under its limits; a session alone. A folder of the wiki's name\nholds a `.md` file of each page where `exportContainerMarkdown` puts it, and the files\nthe pages show in `attachments/`, named as they were uploaded. A file starts with its\nfront matter in YAML: `title`, `aliases` and `tags` as lists, `icon`, `created` and\n`updated` in UTC, and each property of `getPageProperties` by its name, a number,\n`true` or `false` and a day (`YYYY-MM-DD`) as they are and any text quoted. Then its\nbody in Markdown, but that a page the ZIP holds is linked by title as a vault links\n(`[[folder/name|title]]`), and that a link by title of its text (`[[Title]]`) stays\none. `importObsidianVault` makes the wiki again from it.",
+        "operationId": "exportObsidianVault",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is.",
+            "in": "path",
+            "name": "wikiId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "description": "The bytes of a file, as the body of an answer.",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The ZIP of the vault.",
+            "headers": {
+              "Content-Disposition": {
+                "description": "`attachment; filename=\"obsidian-YYYY-MM-DD.zip\"; filename*=UTF-8''obsidian-YYYY-MM-DD.zip`, for the day (UTC).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "The size of the ZIP in bytes.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Export a wiki as a vault of notes",
+        "tags": [
+          "wikis"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages": {
       "get": {
         "description": "Every page of the wiki without its body, for the wiki's members: each names the page\nit is below (`parentId`, empty at the top of the wiki), which is how they are a\ntree. By `order` as strings compare by code unit, then by `id`: the pages of one\nparent are in their order when they are taken out of the list as it is.\n\nA personal API token is taken, of either scope (`read` or `write`).",
@@ -55806,6 +56795,79 @@
           }
         },
         "summary": "Make a page",
+        "tags": [
+          "wikis"
+        ],
+        "x-fvoci-api-token": "write"
+      }
+    },
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/from-stub": {
+      "post": {
+        "description": "The page of the wiki called `title`, by its title or by another name, whatever the\ncase of the letters: 200 with it and `created` `false` where there is one. Else one\nis made with the title, below `parentId` (left out or empty, the top) and last\nthere, as `createPage` makes one, and 201 with it: the links by its title\n(`[[title]]`) of up to 50 pages of the wiki become references to it, as their editor\nwrites them (`linkedSources`), and those of the others, if more waited for it\n(`resolvedStubs`), name it as they are. For editors of the wiki. Two asked at once\nmake one page.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "createPageFromStub",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is.",
+            "in": "path",
+            "name": "wikiId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StubPage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StubPageMade"
+                }
+              }
+            },
+            "description": "The page already called so."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StubPageMade"
+                }
+              }
+            },
+            "description": "The page made."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Make the page a link by title waits for",
         "tags": [
           "wikis"
         ],
@@ -57344,6 +58406,138 @@
         "tags": [
           "wikis"
         ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/properties": {
+      "get": {
+        "description": "Its other names (`aliases`), its tags (`tags`, without `#`, `/` dividing a tag from\nthe tag above it) and its properties, each with its type, as a vault of notes writes\nthem above a note. For whoever reads the wiki.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "operationId": "getPageProperties",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is.",
+            "in": "path",
+            "name": "wikiId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the page: a page of the wiki of the path. 404 for a page of another wiki.",
+            "in": "path",
+            "name": "pageId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageFrontmatter"
+                }
+              }
+            },
+            "description": "The front matter of the page."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "The front matter of a page",
+        "tags": [
+          "wikis"
+        ],
+        "x-fvoci-api-token": "read"
+      },
+      "put": {
+        "description": "The page's front matter becomes the body, whole, kept as it is cleaned: names and\ntags trimmed, `#` taken from a tag, the second of two the same whatever the case left\nout. At most 20 other names (120 characters each, without ``, ``, `|`), 30 tags\n(100 characters, without spaces, `#` or `,`) and 40 properties (a name of 60\ncharacters without `:` or `#`, not `aliases`, `tags`, `title`, `created`, `updated`\nor `icon`; a value of its type: `text` and `select` of 500 characters, a finite\n`number`, a `checkbox` `true` or `false`, a `date` `YYYY-MM-DD`, an `http`, `https`\nor `mailto` `url`); 400 at the member refused. An empty body takes it away. For\neditors of the wiki; the page is written once, and its wiki's members are told as of\nany write of it. A page that names another by one of its new names in a link by title\n(`[[name]]`) finds it from now on.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "putPageProperties",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is.",
+            "in": "path",
+            "name": "wikiId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the page: a page of the wiki of the path. 404 for a page of another wiki.",
+            "in": "path",
+            "name": "pageId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageFrontmatter"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageFrontmatter"
+                }
+              }
+            },
+            "description": "The front matter as it is kept."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Change the front matter of a page",
+        "tags": [
+          "wikis"
+        ],
+        "x-fvoci-api-token": "write"
       }
     },
     "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/restore": {

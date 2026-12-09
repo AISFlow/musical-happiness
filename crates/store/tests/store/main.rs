@@ -86,6 +86,7 @@ mod mail_bounce_windows;
 mod mail_outbox;
 mod mail_outbox_causes;
 mod mail_suppressions;
+mod notes;
 mod notifications;
 mod observe;
 mod oidc;

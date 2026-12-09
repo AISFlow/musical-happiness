@@ -59,6 +59,7 @@ mod handle;
 mod hidden;
 mod id;
 mod invitation;
+pub mod knowledge;
 mod linked;
 mod mail_outbox;
 mod mail_suppression;

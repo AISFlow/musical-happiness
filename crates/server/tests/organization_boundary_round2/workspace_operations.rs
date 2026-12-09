@@ -14,6 +14,8 @@ mod fsrs;
 mod goals;
 #[path = "workspace_operations/identity.rs"]
 mod identity;
+#[path = "workspace_operations/knowledge.rs"]
+mod knowledge;
 #[path = "workspace_operations/library.rs"]
 mod library;
 #[path = "workspace_operations/lifecycle.rs"]
@@ -378,6 +380,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     keep_a_diary(&mut first).await;
     keep_webhooks(&mut first).await;
     trips::exercise(&mut first).await;
+    knowledge::exercise(&mut first).await;
     fsrs::exercise(&mut first).await;
     goals::exercise(&mut first).await;
     lifecycle::exercise(&mut first, &server).await;
@@ -400,6 +403,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     keep_a_diary(&mut second).await;
     keep_webhooks(&mut second).await;
     trips::exercise(&mut second).await;
+    knowledge::exercise(&mut second).await;
     fsrs::exercise(&mut second).await;
     goals::exercise(&mut second).await;
     lifecycle::exercise(&mut second, &server).await;
