@@ -23,7 +23,7 @@ use fvoci_model::{
 use super::SourceSnapshot;
 use crate::app::App;
 use crate::app::accept_language::Device;
-use crate::app::public_sites::{OpenedSite, SiteClone};
+use crate::app::public_sites::{OpenedSite, SiteClone, accept_suggestions};
 use crate::error::AppError;
 
 impl App {
@@ -113,6 +113,7 @@ async fn snapshot_without_people(opened: &OpenedSite) -> Result<SourceSnapshot, 
             block.hide_people(&people);
         }
     }
+    blocks.iter_mut().for_each(accept_suggestions);
     Ok(SourceSnapshot {
         container,
         blocks,
