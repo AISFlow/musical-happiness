@@ -42,6 +42,27 @@ pub struct CompleteTusUpload<'a> {
     pub completed_at: i64,
 }
 
+/// Settles `settle`, the reservation that held a written blob's `bytes`, in the
+/// transaction that commits the blob, giving back the `freed` bytes of what the blob
+/// replaced; with none, the reservation still holds the bytes for a later transaction to
+/// settle with the `files` row that refers to the blob, or to release with the blob's
+/// reference ([`Store::release_held_blob`]). Until then the bytes count as reserved, as
+/// they do when the counters are computed again from the rows, which know no file of the
+/// blob yet.
+pub(crate) async fn settle_written_blob_in_tx(
+    scope: &mut Scope<'_>,
+    settle: Option<SettleReservation<'_>>,
+    bytes: i64,
+    freed: i64,
+) -> Result<(), StoreError> {
+    match settle {
+        Some(res) => {
+            storage_quota::settle_replacing_in_tx(scope, res.id, bytes, freed, res.cap).await
+        }
+        None => storage_quota::adjust_used_bytes_in_tx(scope, None, -freed.max(0)).await,
+    }
+}
+
 /// Result of atomically deduplicating or registering a freshly uploaded blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlobCommitOutcome {
@@ -273,7 +294,8 @@ pub(crate) async fn attach_staged_files_in_tx(
 
 impl Store {
     /// Checks `(org_id, sha256)`, increments `ref_count` under `FOR UPDATE`, records any
-    /// attached `files` row, and settles `reservation_id` atomically (dedup hit).
+    /// attached `files` row, and settles `settle` atomically (dedup hit); with no
+    /// reservation to settle, the caller's still holds the bytes.
     ///
     /// # Errors
     ///
@@ -283,8 +305,7 @@ impl Store {
         &self,
         sha256: Sha256Digest,
         logical_bytes: i64,
-        reservation_id: &str,
-        cap: i64,
+        settle: Option<SettleReservation<'_>>,
         attach: Option<BlobAttach<'_>>,
     ) -> Result<Option<BlobRef>, StoreError> {
         self.transaction(async |scope| {
@@ -293,15 +314,15 @@ impl Store {
                 return Ok(None);
             };
             let freed = attach::attach_in_tx(scope, &blob, held).await?;
-            storage_quota::settle_replacing_in_tx(scope, reservation_id, logical_bytes, freed, cap)
-                .await?;
+            settle_written_blob_in_tx(scope, settle, logical_bytes, freed).await?;
             Ok(Some(blob))
         })
         .await
     }
 
     /// Atomically deduplicates or inserts `new_blob_id`, clears its `writing` mark,
-    /// records any attached `files` row, and settles `reservation_id`.
+    /// records any attached `files` row, and settles `settle`; with no reservation to
+    /// settle, the caller's still holds the bytes.
     ///
     /// # Errors
     ///
@@ -312,8 +333,7 @@ impl Store {
         new_blob_id: &str,
         sha256: Sha256Digest,
         size: i64,
-        reservation_id: &str,
-        cap: i64,
+        settle: Option<SettleReservation<'_>>,
         attach: Option<BlobAttach<'_>>,
     ) -> Result<BlobCommitOutcome, StoreError> {
         self.transaction(async |scope| {
@@ -330,7 +350,7 @@ impl Store {
                 dedup_or_insert_in_tx(scope, new_blob_id, sha256, size, held.prelocked_blob())
                     .await?;
             let freed = attach::attach_in_tx(scope, outcome.blob_ref(), held).await?;
-            storage_quota::settle_replacing_in_tx(scope, reservation_id, size, freed, cap).await?;
+            settle_written_blob_in_tx(scope, settle, size, freed).await?;
             Ok(outcome)
         })
         .await
@@ -373,6 +393,30 @@ impl Store {
                 storage_quota::adjust_used_bytes_in_tx(scope, None, -total_bytes).await?;
             }
             Ok(zeroed)
+        })
+        .await
+    }
+
+    /// Gives up a blob committed with its reservation held before any `files` row
+    /// came to refer to it: releases the reservation `reservation_id` and, only if it was
+    /// still held, the reference to `blob_id` it was held for, dooming the blob when that
+    /// was its last; answers with the paths doomed. Asked again, or after the reservation
+    /// was settled with the blob's file, it changes nothing: the reservation is gone, so
+    /// no reference is given back twice.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] on transaction failure.
+    pub async fn release_held_blob(
+        &self,
+        blob_id: &str,
+        reservation_id: &str,
+    ) -> Result<Vec<String>, StoreError> {
+        self.transaction(async |scope| {
+            if !storage_quota::release_in_tx(scope, reservation_id, None).await? {
+                return Ok(Vec::new());
+            }
+            dec_refs_in_tx(scope, &[(blob_id.to_owned(), None)]).await
         })
         .await
     }

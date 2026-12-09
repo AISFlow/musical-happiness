@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Done as _, TripIds, World, text};
+use super::{Done as _, TripIds, World, said, text};
 use crate::common::ROOT_WS;
 
 impl World {
@@ -10,30 +10,12 @@ impl World {
     pub(super) async fn trip_fixtures(&self, trip: &str) -> TripIds {
         let client = &self.ts.client;
         let base = format!("{ROOT_WS}/trips/{trip}");
-        let post = async |suffix: &str, body: Value| -> String {
+        let post = async |suffix: &str, body: Value| -> Value {
             let res = client.post(&format!("{base}/{suffix}"), &body).await;
             res.check_done();
-            text(&res.value(), "id")
+            res.value()
         };
         let traveler = post("travelers", json!({"name": "Alex"})).await;
-        let stop = post(
-            "stops",
-            json!({
-                "dayDate": "2026-07-10",
-                "title": "Trailhead",
-                "arriveTime": "09:00",
-                "departTime": "10:00",
-                "lat": 36.1069,
-                "lng": -112.1129
-            }),
-        )
-        .await;
-        let wishlist = post("wishlist", json!({"title": "Cafe"})).await;
-        let booking = post(
-            "bookings",
-            json!({"bookingKind": "lodging", "provider": "Lodge"}),
-        )
-        .await;
         let expense = post(
             "expenses",
             json!({
@@ -44,22 +26,26 @@ impl World {
             }),
         )
         .await;
-        let task = post("tasks", json!({"title": "Passport"})).await;
-        let packing = post("packing", json!({"title": "Jacket"})).await;
-        let contact = post(
-            "contacts",
-            json!({"name": "Ranger", "phone": "+1-555-0100"}),
+        let note = post("notes", json!({"title": "Canyon", "dayDate": "2026-07-10"})).await;
+        let note_id = text(&note, "id");
+        // A body written to the note is a version of it, as a page's is.
+        client
+            .patch(
+                &format!("{base}/notes/{note_id}"),
+                &json!({"readAt": note["updatedAt"], "body": said()}),
+            )
+            .await
+            .check_ok();
+        let comment = post(
+            &format!("notes/{note_id}/comments"),
+            json!({"body": said()}),
         )
         .await;
         TripIds {
-            traveler,
-            stop,
-            wishlist,
-            booking,
-            expense,
-            task,
-            packing,
-            contact,
+            traveler: text(&traveler, "id"),
+            expense: text(&expense, "id"),
+            note: note_id,
+            comment: text(&comment, "id"),
         }
     }
 }

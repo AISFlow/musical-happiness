@@ -41,6 +41,7 @@ async function readOnce(refuse?: 403 | 404) {
       tell = listen;
       return () => undefined;
     },
+    members: () => Promise.resolve([]),
     myPermissions: () => new Promise((answer) => answers.push(answer)),
   } as unknown as Backend;
   const store = new TripStore(stub, shared, trip.id);

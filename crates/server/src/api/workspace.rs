@@ -330,7 +330,9 @@ delegable_wall!(
     InCourse => COURSES
 );
 session_wall!(
-    /// A workspace as an operation on trips enters it (session-only, trips only).
+    /// A workspace as an operation on a trip and its notes, travelers and expenses enters it:
+    /// [`InWorkspace`] that reaches trips (`ContainerKind::Trip`) and nothing else
+    /// (zero diary/board/wiki/course access, session-only).
     InTrip => TRIPS
 );
 session_wall!(

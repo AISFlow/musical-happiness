@@ -818,17 +818,8 @@ pub(crate) async fn insert_block_at(
     how: Written<'_>,
 ) -> Result<Vec<NamedCards>, StoreError> {
     let mut rooms = CardRooms::default();
-    insert_block_inner(
-        scope,
-        block,
-        user_id,
-        at,
-        how,
-        None,
-        &mut rooms,
-        Posting::Each,
-    )
-    .await
+    let actor = BlockActor::same(user_id);
+    insert_block_among(scope, block, actor, at, how, &mut rooms, Posting::Each).await
 }
 
 /// Stores a block as [`insert_block_at`] does, one of many blocks of one write: the room
@@ -837,13 +828,13 @@ pub(crate) async fn insert_block_at(
 pub(crate) async fn insert_block_among(
     scope: &mut Scope<'_>,
     block: &mut Block,
-    user_id: &str,
+    actor: BlockActor<'_>,
     at: Option<i64>,
     how: Written<'_>,
     rooms: &mut CardRooms,
     posting: Posting,
 ) -> Result<Vec<NamedCards>, StoreError> {
-    insert_block_inner(scope, block, user_id, at, how, None, rooms, posting).await
+    insert_block_inner(scope, block, actor, at, how, None, rooms, posting).await
 }
 
 #[expect(
@@ -854,7 +845,7 @@ pub(crate) async fn insert_block_among(
 async fn insert_block_inner(
     scope: &mut Scope<'_>,
     block: &mut Block,
-    user_id: &str,
+    actor: BlockActor<'_>,
     at: Option<i64>,
     how: Written<'_>,
     preloaded: Option<(ContainerKind, Block)>,
@@ -891,13 +882,12 @@ async fn insert_block_inner(
     let now = at.unwrap_or_else(|| scope.now_millis());
     block.updated_at = now;
     block.deleted_at = None;
-    user_id.clone_into(&mut block.modified_by);
+    actor.modified_by.clone_into(&mut block.modified_by);
 
     page_places::check(block, kind, parent_type)?;
     comment_places::check(block, parent_type, existing.as_ref())?;
     comment_places::sign(block, existing.as_ref(), scope.agent(), scope.rule());
-    // A block that moves must not end up below itself: checked before card hierarchy
-    // rules so moving a card onto a block below it always reports `ParentBelowBlock`.
+    // Checked before card hierarchy rules so moving onto a descendant reports `ParentBelowBlock`.
     if let Some(before) = &existing
         && !block.parent_id.is_empty()
         && block.parent_id != before.parent_id
@@ -914,19 +904,20 @@ async fn insert_block_inner(
     if card_room::adds_card(block, existing.as_ref()) {
         rooms.take(scope, block).await?;
     }
+    let modifier = actor.modified_by;
     if let Some(existing) = &existing {
-        write::update_existing_block_row(scope, existing, block, user_id, now, how, rooms).await?;
+        write::update_existing_block_row(scope, existing, block, modifier, now, how, rooms).await?;
     } else {
-        user_id.clone_into(&mut block.created_by);
+        actor.created_by.clone_into(&mut block.created_by);
         block.created_at = now;
         block.edited_at = 0;
         crate::journals::stamp_entry_body_time(block, None);
         crate::card_recurrence::settle_new(scope, block, how.telling).await?;
         insert_block_row(scope, block, how.new_files).await?;
-        crate::card_events::note_created(scope, block, user_id).await?;
+        crate::card_events::note_created(scope, block, modifier).await?;
         let made = std::slice::from_ref(block);
-        crate::webhook_outbox::note_made(scope, made, user_id, posting).await?;
-        notification_noting::note_named(scope, block, None, user_id, how.telling).await?;
+        crate::webhook_outbox::note_made(scope, made, modifier, posting).await?;
+        notification_noting::note_named(scope, block, None, modifier, how.telling).await?;
     }
     board_automations::note_written(scope, kind, existing.as_ref(), block, how.telling);
     Ok(named)
@@ -939,11 +930,11 @@ mod previews;
 mod renumbering;
 mod write;
 pub(crate) use new_cards::{insert_new_cards, store_new_cards};
-use write::{BodyColumns, push_body};
 pub(crate) use write::{
-    insert_block_row, insert_blocks, parents_first, patch_block, patch_block_naming, patched,
-    store_blocks,
+    BlockActor, BlockCreators, insert_block_row, insert_blocks, parents_first, patch_block,
+    patch_block_naming, patched, store_blocks, stream_block_batches,
 };
+use write::{BodyColumns, push_body};
 
 #[cfg(test)]
 mod tests;

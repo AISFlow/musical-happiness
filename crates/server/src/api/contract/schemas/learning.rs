@@ -1,8 +1,10 @@
-//! Course, study unit, FSRS flashcard and reader schemas for the OpenAPI contract document.
+//! Course, study unit, FSRS flashcard, reader, and routine schemas for the OpenAPI
+//! contract document.
 
 use super::Members;
 
-/// Learning module schemas (courses, units, reviews, schedules, and FSRS flashcards).
+/// Learning module schemas (courses, units, reviews, schedules, FSRS flashcards, and the
+/// routines of a workspace).
 pub(in crate::api::contract) const LEARNING: &[(&str, Members)] = &[
     ("NewCourse", Members::AsWritten),
     ("UnitKind", Members::AsWritten),
@@ -88,6 +90,23 @@ pub(in crate::api::contract) const LEARNING: &[(&str, Members)] = &[
     ("DeletedJournalEntry", Members::All),
     ("NewJournalEntry", Members::Only(&[])),
     ("JournalEntryPatch", Members::Only(&[])),
+    ("RoutineKind", Members::AsWritten),
+    ("RoutineColor", Members::AsWritten),
+    ("RoutineLog", Members::All),
+    ("RoutineTeam", Members::All),
+    (
+        "RoutineView",
+        Members::AllBut(&["createdBy", "archivedAt", "todayLog", "team"]),
+    ),
+    ("RoutineList", Members::All),
+    ("TodayRoutine", Members::All),
+    ("TodayRoutines", Members::All),
+    ("RoutineTeamDay", Members::All),
+    ("RoutineParticipant", Members::All),
+    ("RoutineParticipants", Members::All),
+    ("CreateRoutine", Members::Only(&["title", "kind"])),
+    ("PatchRoutine", Members::Only(&[])),
+    ("PutRoutineLog", Members::Only(&["value"])),
     // The reader: its feeds, items and highlights.
     ("ReaderSourceKind", Members::AsWritten),
     ("HighlightColor", Members::AsWritten),

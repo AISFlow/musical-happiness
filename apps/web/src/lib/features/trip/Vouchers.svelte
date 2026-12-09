@@ -1,5 +1,5 @@
 <!--
-  The files of a stop, a booking or an expense (vouchers, receipts): each by
+  The files of an expense (receipts): each by
   its name, opened in the viewer; and, for one who may change the trip, a
   button that attaches another (uploaded to the trip, then named on the row).
 -->

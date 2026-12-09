@@ -25,7 +25,7 @@ use super::common::{
 };
 use reach::{REACHED_BY_ITEM, REFUSED_IN_REACH, guest_fsrs_empty};
 
-pub(super) use inventory::WORKSPACE_ROUTES;
+pub(super) use {inventory::workspace_routes, paths::refusing_routes};
 
 #[test]
 fn the_workspace_route_inventory_covers_every_operation_in_the_contract() {
@@ -44,8 +44,7 @@ fn the_workspace_route_inventory_covers_every_operation_in_the_contract() {
         .collect();
     assert_eq!(
         operations,
-        WORKSPACE_ROUTES
-            .iter()
+        workspace_routes()
             .map(|(_, _, operation)| *operation)
             .collect(),
         "every workspace route is exercised, not only its read routes"
@@ -81,10 +80,8 @@ pub(super) enum Asker {
     GuestElsewhere,
 }
 
-/// The workspace is looked at before the body is read: a body that is no JSON changes
-/// nothing of the refusal of a workspace the asker is not in (a guest is in it, and is
-/// told). A body that is JSON but names nothing found answers 404 of its own, which hid
-/// a refusal made after the body was read (`importArchive` did so once).
+/// The workspace is checked before the body is read: malformed or non-existent JSON
+/// targets answer 404 identically to an absent workspace.
 async fn compare_malformed_bodies(
     client: &Client,
     hidden: &str,
@@ -118,7 +115,9 @@ fn route_body(operation: &str, user_id: &str, workspace: &str) -> Value {
         | "getWorkspaceUsersById"
         | "reorderFavorites"
         | "resolveReferences" => json!([]),
-        "importArchive" => json!({"uploadId": "missing-upload"}),
+        "importArchive" | "inspectMigration" | "commitMigration" => {
+            json!({"uploadId": "missing-upload"})
+        }
         "appendCardMarkdown" => json!({"markdown": "said"}),
         "aiAssist" => {
             json!({"containerId": UNKNOWN_ID, "blockId": UNKNOWN_ID, "action": "summarize"})
@@ -203,7 +202,7 @@ pub(super) async fn compare_workspace_routes(
     hidden_id: &str,
 ) -> Vec<String> {
     let mut violations = Vec::new();
-    for (method, suffix, operation) in WORKSPACE_ROUTES {
+    for (method, suffix, operation) in workspace_routes() {
         let suffix = fill_with_nothing(suffix);
         let body = |workspace: &str| route_body(operation, user_id, workspace);
         let send = async |workspace: &str| {

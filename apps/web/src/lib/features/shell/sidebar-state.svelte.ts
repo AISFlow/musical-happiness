@@ -23,4 +23,19 @@ export class SidebarState {
     this.collapsed = collapsed;
     writeStored(SIDEBAR_STORAGE_KEY, collapsed ? 'collapsed' : 'open');
   }
+
+  /** `action`, then the drawer put away; none when there is no `action`. */
+  closeDrawerThen(action?: () => void): (() => void) | undefined {
+    return action ? () => (action(), (this.drawerOpen = false), undefined) : undefined;
+  }
+
+  /** A page of the sidebar whose opening also puts the drawer away. */
+  drawerEntry(entry?: { active: boolean; onOpen: () => void }) {
+    return (
+      entry && {
+        active: entry.active,
+        onOpen: () => void (entry.onOpen(), (this.drawerOpen = false)),
+      }
+    );
+  }
 }
