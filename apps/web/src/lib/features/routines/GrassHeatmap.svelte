@@ -244,14 +244,15 @@
     cursor: pointer;
   }
 
-  rect:focus-visible {
-    stroke: var(--ring);
-    stroke-width: 2;
-  }
-
   rect.today {
     stroke: var(--foreground);
     stroke-width: 1;
+  }
+
+  /* After `.today`, which is as specific: today is the grid's tab stop and shows the ring too. */
+  rect:focus-visible {
+    stroke: var(--ring);
+    stroke-width: 2;
   }
 
   .l0 {

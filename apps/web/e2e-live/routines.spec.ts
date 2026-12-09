@@ -180,8 +180,13 @@ test('routines: one-tap days, grass by keyboard, backfilled notes, team dock, To
     await expect(strip).toBeVisible();
     const stripRun = strip.locator(`[data-routine-id="${run.id}"]`);
     await expect(stripRun).toHaveAttribute('aria-pressed', 'true');
+    // The button flips before the server answers: read the list only after the DELETE has.
+    const cleared = page.waitForResponse(
+      (answer) => answer.url().includes('/logs/') && answer.request().method() === 'DELETE',
+    );
     await stripRun.click();
     await expect(stripRun).toHaveAttribute('aria-pressed', 'false');
+    expect((await cleared).ok()).toBe(true);
     const list = await made<Schemas['RoutineList']>(api.get(`${at}/routines`));
     expect(list.routines.find((one) => one.id === run.id)?.todayLog ?? null).toBeNull();
     await strip.getByTestId('today-routines-all').click();

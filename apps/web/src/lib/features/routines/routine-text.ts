@@ -50,3 +50,20 @@ export function dayLine(
   if (log?.note) parts.push(log.note);
   return parts.join(' · ');
 }
+
+/** `done` of the week's `target` days; English says "day" when the target is one. */
+export function weekProgressText(done: number, target: number): string {
+  return target === 1
+    ? m.routine_week_progress_one({ done })
+    : m.routine_week_progress({ done, target });
+}
+
+/** A target of `count` days a week, as the editor offers it. */
+export function daysAWeekText(count: number): string {
+  return count === 1 ? m.routine_days_option_one() : m.routine_days_option({ count });
+}
+
+/** The `count` days a member checked in this week. */
+export function daysThisWeekText(count: number): string {
+  return count === 1 ? m.routine_team_week_one() : m.routine_team_week({ count });
+}

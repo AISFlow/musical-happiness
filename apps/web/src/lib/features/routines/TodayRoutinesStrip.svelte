@@ -21,7 +21,7 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import { DayWrites } from './day-writes.ts';
-  import { amountText } from './routine-text.ts';
+  import { amountText, weekProgressText } from './routine-text.ts';
   import { stepOf, todayMismatch, valueText } from './routine-view.ts';
 
   interface Props {
@@ -212,10 +212,7 @@
                     locale,
                   )}
                 {:else}
-                  {m.routine_week_progress({
-                    done: routine.thisWeekDone,
-                    target: routine.targetDaysPerWeek,
-                  })}
+                  {weekProgressText(routine.thisWeekDone, routine.targetDaysPerWeek)}
                 {/if}
               </span>
             </span>

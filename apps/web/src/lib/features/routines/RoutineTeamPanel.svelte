@@ -14,7 +14,7 @@
   import type { RoutineParticipants, RoutineView } from '$lib/state/routine-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
-  import { dateText, dayState } from './routine-text.ts';
+  import { dateText, dayState, daysThisWeekText } from './routine-text.ts';
   import type { RoutinesStore } from './routines.svelte.ts';
 
   interface Props {
@@ -111,7 +111,7 @@
                   <span class="sr-only">{m.routine_team_today_done()}</span>
                 </span>
               {/if}
-              <span class="week">{m.routine_team_week({ count: row.thisWeekDone })}</span>
+              <span class="week">{daysThisWeekText(row.thisWeekDone)}</span>
             </div>
             <svg
               role="img"

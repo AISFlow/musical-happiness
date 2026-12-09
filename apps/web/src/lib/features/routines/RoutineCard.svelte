@@ -21,7 +21,7 @@
 
   import GrassHeatmap from './GrassHeatmap.svelte';
   import RoutineSparkline from './RoutineSparkline.svelte';
-  import { amountText, dayLine } from './routine-text.ts';
+  import { amountText, dayLine, weekProgressText } from './routine-text.ts';
   import { stepOf, valueText } from './routine-view.ts';
   import type { RoutinesStore } from './routines.svelte.ts';
 
@@ -68,10 +68,7 @@
         </span>
         <span>{m.routine_best({ count: routine.bestWeeklyStreak })}</span>
         <span data-testid="routine-week">
-          {m.routine_week_progress({
-            done: routine.thisWeekDone,
-            target: routine.targetDaysPerWeek,
-          })}
+          {weekProgressText(routine.thisWeekDone, routine.targetDaysPerWeek)}
         </span>
       </p>
     </div>

@@ -18,6 +18,7 @@
 
   import RoutineSurface from './RoutineSurface.svelte';
   import type { RoutinesStore } from './routines.svelte.ts';
+  import { daysAWeekText } from './routine-text.ts';
   import { COLOR_NAMES } from './routine-words.ts';
 
   interface Props {
@@ -176,10 +177,10 @@
       <legend>{m.routine_field_days()}</legend>
       <div class="days">
         {#each [1, 2, 3, 4, 5, 6, 7] as count (count)}
-          <label class="choice day" title={m.routine_days_option({ count })}>
+          <label class="choice day" title={daysAWeekText(count)}>
             <input type="radio" name="{uid}-days" value={count} bind:group={days} />
             <span aria-hidden="true">{count}</span>
-            <span class="sr-only">{m.routine_days_option({ count })}</span>
+            <span class="sr-only">{daysAWeekText(count)}</span>
           </label>
         {/each}
       </div>
