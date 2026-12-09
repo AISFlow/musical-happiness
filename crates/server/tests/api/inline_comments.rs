@@ -576,6 +576,9 @@ async fn a_commenters_thread_is_marked_in_the_body_by_the_server() {
         .await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
 
+    th.teardown().await;
+}
+
 /// A board's card template takes no inline thread (it would note mentions for a card
 /// nobody reads): its threads answer as a block that is not there.
 #[tokio::test]
