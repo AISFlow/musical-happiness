@@ -313,7 +313,12 @@ async fn assert_made_in_march(ts: &TestServer) {
         "{:?}",
         titles(&pages)
     );
-    assert_eq!(month.parent_id, page(&pages, "2024").id);
+    assert_eq!(
+        month.parent_id,
+        page(&pages, "2024").id,
+        "the month is under its year: {:?}",
+        titles(&pages)
+    );
     assert!(!titles(&pages).contains(&"2024-02"), "{:?}", titles(&pages));
 }
 

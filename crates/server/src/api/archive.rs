@@ -366,14 +366,10 @@ async fn handle_import(InContainer(ws): InContainer, headers: HeaderMap, body: B
     let ws = ws.require_no_guest()?;
     let user_id = ws.caller.user_id.clone();
     // Membership is checked before reading the body; the upload belongs to this workspace.
-    let ImportRequest {
-        upload_id,
-        format,
-        grouping,
-    } = decode_object(&body)?;
-    // Verify ownership, workspace, liveness, and purpose BEFORE acquiring an import slot
-    // so another user's upload is always 404 even when the server is busy, and a 429
-    // refusal never closes the caller's uploaded archive.
+    let request: ImportRequest = decode_object(&body)?;
+    let upload_id = request.upload_id;
+    // Ownership, workspace, liveness and purpose come BEFORE an import slot: another user's
+    // upload is 404 even when the server is busy, and a 429 never closes the caller's upload.
     let preview = ws.app.workspace_upload(&upload_id, &user_id).await?;
     if preview.closed_at.is_some() {
         return Err(AppError::not_found("upload"));
@@ -391,7 +387,7 @@ async fn handle_import(InContainer(ws): InContainer, headers: HeaderMap, body: B
         .claim_import_upload(&upload_id, &user_id, &ws.workspace_id)
         .await?;
     let notes = NoteImport {
-        grouping,
+        grouping: request.grouping,
         file_name: None,
         device: device(&headers),
     };
@@ -402,7 +398,7 @@ async fn handle_import(InContainer(ws): InContainer, headers: HeaderMap, body: B
         .app
         .spawn_tracked(async move {
             let _slot = slot;
-            app.import_upload_grouped(&upload, &archive_path, format, notes)
+            app.import_upload_grouped(&upload, &archive_path, request.format, notes)
                 .await
         })
         .await

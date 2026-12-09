@@ -112,6 +112,7 @@ fn a_note_that_writes_more_than_a_body_holds_is_cut() {
         note.markdown.len()
     );
     assert!(note.markdown.starts_with(&shown), "the first part is kept");
+    assert!(note.cut, "and the note is said to be cut");
 }
 
 #[test]
@@ -155,7 +156,8 @@ fn base64_refuses_padding_past_its_group_without_holding_it() {
     decoder
         .push(b"=\n", &mut sink)
         .expect("the padding's last letter");
-    let refused = decoder.push(&[b'='; 64 * 1024], &mut sink);
+    let padding = vec![b'='; 64 * 1024];
+    let refused = decoder.push(&padding, &mut sink);
     assert!(refused.is_err(), "a `=` past the padded group is refused");
     decoder.finish(&mut sink).expect("finish");
     assert_eq!(out, b"ABCA");
@@ -163,7 +165,8 @@ fn base64_refuses_padding_past_its_group_without_holding_it() {
 
 #[tokio::test]
 async fn enex_tags_past_the_most_a_note_has_are_counted_not_kept() {
-    let tags: String = (0..5_000).map(|n| format!("<tag>t{n}</tag>")).collect();
+    let tags: Vec<String> = (0..5_000).map(|n| format!("<tag>t{n}</tag>")).collect();
+    let tags = tags.concat();
     let enex = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<en-export><note><title>Tagged</title>\
          <content><![CDATA[<en-note>x</en-note>]]></content><tag>t1</tag>{tags}</note></en-export>"
@@ -177,6 +180,11 @@ async fn enex_tags_past_the_most_a_note_has_are_counted_not_kept() {
     let tags = &exported.notes[0].tags;
     assert_eq!(tags.len(), 99, "the first 100, one of them twice: {tags:?}");
     assert_eq!(tags[..2], ["t1", "t0"]);
+    assert_eq!(
+        tags.last().map(String::as_str),
+        Some("t98"),
+        "none past the 100th"
+    );
     assert!(
         exported.summary.warnings.iter().any(|warning| {
             warning.code == ImportWarningCode::ContentTruncated
@@ -298,9 +306,10 @@ fn block_references_past_the_room_of_a_page_are_left_as_written() {
 
 #[test]
 fn deep_blocks_of_many_lines_are_cut_at_the_most_a_page_is() {
-    let nested: String = (0..13)
+    let nested: Vec<String> = (0..13)
         .map(|depth| format!("{}- {depth}\n", "\t".repeat(depth)))
         .collect();
+    let nested = nested.concat();
     let page = format!("{nested}{}", "x\n".repeat(200_000));
     let outline = parse_outline(&page);
     let most = 256 * 1024;
