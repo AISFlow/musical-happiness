@@ -106,9 +106,12 @@
                 void trash.read();
                 trashOpen = true;
               },
-              onImportDayOne: () => {
-                importingDayOne = true;
-              },
+              // Offered where the backend imports one: the memory backend does not.
+              onImportDayOne: store.workspace.backend.importDiaryDayOne
+                ? () => {
+                    importingDayOne = true;
+                  }
+                : undefined,
               onDelete: () => {
                 deleting = true;
               },

@@ -68,12 +68,17 @@
     errorText = undefined;
     try {
       const targetBoardId = mode === 'append' ? board.boardId : undefined;
+      const reported = Math.max(0, ...board.workspace.problems.map((problem) => problem.id));
       const run = () => board.workspace.importArchive(chosen, format, targetBoardId);
       const result = await whileHere(board, () =>
         mode === 'append' ? board.writeJoined(run) : run(),
       );
       if (!result) {
-        errorText = m.app_problem_import();
+        // A failed import is reported as a problem of the workspace: its error says why.
+        const problem = board.workspace.problems.findLast(
+          (one) => one.id > reported && one.action === 'import',
+        );
+        errorText = problem?.error ? importErrorText(problem.error) : m.app_problem_import();
         return;
       }
       if (mode === 'append') {

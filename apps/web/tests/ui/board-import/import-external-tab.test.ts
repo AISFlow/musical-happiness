@@ -3,13 +3,15 @@
  * - a file read on the sheet tab does not stay behind an empty picker once the
  *   reader has looked at the other tab and come back;
  * - a file chosen for one format is let go, picker and all, when the format changes;
- * - a board made whose views cannot then be read is said, not passed over.
+ * - a board made whose views cannot then be read is said, not passed over;
+ * - a refused import says what the server refused, not only that it failed.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ImportSpreadsheetDialog from '$lib/features/board-import/ImportSpreadsheetDialog.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import { BackendError } from '$lib/state/problems.ts';
 
 import { openFirstBoard } from '../../state/support.ts';
@@ -87,5 +89,19 @@ describe('the tabs of the import dialog', () => {
     await waitFor(() => {
       expect(report).toHaveBeenCalledWith('load', refused);
     });
+  });
+
+  it('say what the server refused of a calendar import', async () => {
+    const { board } = await openFirstBoard();
+    const refused = new BackendError(403, { detail: 'not yours' });
+    vi.spyOn(board.workspace.backend, 'importArchive').mockRejectedValue(refused);
+    render(ImportSpreadsheetDialog, { props: { open: true, board } });
+    await fireEvent.click(await screen.findByTestId('import-source-external'));
+    await chooseFile('import-external-file', calendar());
+
+    await fireEvent.click(screen.getByTestId('import-external-submit'));
+
+    const said = await screen.findByTestId('import-external-error');
+    expect(said.textContent.trim()).toBe(m.board_import_error_forbidden());
   });
 });
