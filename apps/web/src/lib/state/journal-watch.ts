@@ -13,22 +13,35 @@ import {
   matchesJournalFilters,
   monthBounds,
   summaryFromJournalDetail,
+  type JournalEntriesPage,
   type JournalEntriesQuery,
   type JournalEntryDetail,
   type JournalEntrySummary,
+  type Journals,
+  type JournalTagCount,
 } from './journal-types.ts';
 import type { Workspace } from './workspace.svelte.ts';
+
+/** The most rows one request of a live re-read asks for: the server's `limit` cap. */
+const ROWS_PER_REQUEST = 100;
+
+/** Where a page of the timeline starts: after the row of `beforeRecordedAt` and `beforeId`. */
+export interface JournalCursor {
+  readonly beforeRecordedAt: number;
+  readonly beforeId: string;
+}
 
 /** Builds the keyset/filter query for `listEntries`. */
 export function journalEntriesQuery(
   tagFilter: string | undefined,
   monthFilter: string,
   timeZone: string | undefined,
-  cursor?: { beforeRecordedAt: number; beforeId: string },
+  cursor?: JournalCursor,
+  limit = JOURNAL_PAGE_LIMIT,
 ): JournalEntriesQuery {
   const bounds = monthBounds(monthFilter, timeZone);
   return {
-    limit: JOURNAL_PAGE_LIMIT,
+    limit,
     ...(cursor ?? {}),
     ...(tagFilter ? { tag: tagFilter } : {}),
     ...(bounds ?? {}),
@@ -43,7 +56,10 @@ export interface JournalWatchStore {
   entriesStatus: string;
   members: ContainerMember[];
   entries: JournalEntrySummary[];
+  readonly tagFilter: string | undefined;
+  readonly monthFilter: string;
   openEntry: JournalEntryStore | undefined;
+  api(): Promise<Journals>;
   load(initialEntryId?: string): Promise<void>;
   reloadEntries(): Promise<void>;
 }
@@ -52,6 +68,107 @@ export interface JournalWatchHooks {
   refreshPermissions(): void;
   markMissing(evict?: boolean): void;
   refreshTags(): void;
+  /** Re-reads the rows the reader has loaded, as deep as they go (`liveJournalRows`). */
+  refreshRows(): void;
+}
+
+/** What a live re-read takes of a `JournalStore` beyond its public state. */
+export interface JournalRowsHost {
+  /** The store's current reading of its timeline; a load, a reload or a filter starts a new one. */
+  reading(): number;
+  /** Puts the rows, the cursor after them and the tags in place together. */
+  take(page: JournalEntriesPage, tags: JournalTagCount[]): void;
+}
+
+/**
+ * Reads the timeline again from the top, as deep as `loaded` reached, so that a live change
+ * keeps the rail where the reader took it: pages of up to 100 rows until one gets to the
+ * last loaded row (or to where it would be, if it went) or the timeline ends. The rows come
+ * fresh (titles, previews, task counts, seals), entries made since come in their places,
+ * and the page's cursor is the one after the last row read.
+ */
+export async function readJournalWindow(
+  list: (limit: number, cursor?: JournalCursor) => Promise<JournalEntriesPage>,
+  loaded: readonly JournalEntrySummary[],
+): Promise<JournalEntriesPage> {
+  const last = loaded.at(-1);
+  const want = Math.max(loaded.length, JOURNAL_PAGE_LIMIT);
+  const entries: JournalEntrySummary[] = [];
+  const seen = new Set<string>();
+  let cursor: JournalCursor | undefined;
+  for (;;) {
+    const left = want - entries.length;
+    const page = await list(
+      Math.min(left > 0 ? left : JOURNAL_PAGE_LIMIT, ROWS_PER_REQUEST),
+      cursor,
+    );
+    const before = entries.length;
+    for (const entry of page.entries) {
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      entries.push(entry);
+    }
+    const end = entries.at(-1);
+    const reached = !last || (end !== undefined && compareJournalSummary(end, last) >= 0);
+    const { nextBeforeRecordedAt: beforeRecordedAt, nextBeforeId: beforeId } = page;
+    if (!page.hasMore || reached || entries.length === before) return { ...page, entries };
+    if (beforeRecordedAt === undefined || !beforeId) return { ...page, entries };
+    cursor = { beforeRecordedAt, beforeId };
+  }
+}
+
+/**
+ * A live re-read of a journal's loaded rows and its tags (`readJournalWindow`), one at a
+ * time: changes that come while one runs ask for one more after it. A load, a reload or a
+ * filter that started after the change, or took the rail over while it read, reads the
+ * change itself, and what this read is dropped; a page more or a write that moved the rows
+ * makes it read again; a timeline still being read is read again from page 1.
+ */
+export function liveJournalRows(store: JournalWatchStore, host: JournalRowsHost): () => void {
+  let [running, again, asked] = [false, false, 0];
+  const once = async (): Promise<void> => {
+    // A load, a reload or a filter that started after the change was told reads it already.
+    if (host.reading() !== asked) return;
+    if (store.entriesStatus !== 'ready') return store.reloadEntries();
+    const [reading, loaded] = [host.reading(), store.entries];
+    const { tagFilter, monthFilter, workspace, journalId } = store;
+    const timeZone = workspace.regional.timeZone;
+    try {
+      const api = await store.api();
+      const [page, tags] = await Promise.all([
+        readJournalWindow(
+          (limit, cursor) =>
+            api.listEntries(
+              journalId,
+              journalEntriesQuery(tagFilter, monthFilter, timeZone, cursor, limit),
+            ),
+          loaded,
+        ),
+        api.listTags(journalId),
+      ]);
+      if (host.reading() !== reading) return;
+      if (store.entries === loaded) host.take(page, tags);
+      else again = true;
+    } catch (error) {
+      if (host.reading() === reading) store.workspace.report('load', error);
+    }
+  };
+  const drain = async (): Promise<void> => {
+    do {
+      again = false;
+      await once();
+    } while (again);
+    running = false;
+  };
+  return () => {
+    asked = host.reading();
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    void drain();
+  };
 }
 
 /** Upserts `detail` when it satisfies active filters, or removes it otherwise. */
@@ -107,7 +224,7 @@ export function applyJournalChange(
     hooks.markMissing(true);
   } else if (change.kind === 'journalEntries') {
     if (change.entryIds.length > 0) {
-      void store.reloadEntries();
+      hooks.refreshRows();
       const activeId = store.openEntry?.entryId;
       if (activeId && change.entryIds.includes(activeId)) void store.openEntry?.refresh();
     }

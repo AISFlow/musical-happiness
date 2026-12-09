@@ -28,6 +28,7 @@ import {
   applyJournalChange,
   applyJournalDetailToList,
   journalEntriesQuery,
+  liveJournalRows,
 } from './journal-watch.ts';
 import { containerOfWorkspace, roleOf } from './board-parts.ts';
 import { ContainerPresence } from './board-presence.svelte.ts';
@@ -169,22 +170,16 @@ export class JournalStore implements ActiveJournal, Shareable {
     return this.#closed;
   }
 
+  /** Reads the permissions again after a join; if that fails, those of `fallbackRole`. */
   async #refreshPermissions(fallbackRole: MemberRole): Promise<void> {
     const permSeq = this.#permGate.nextSeq();
-    try {
-      const perms = await this.workspace.backend.myPermissions(this.journalId);
-      if (!this.#isClosed()) this.#permGate.take(perms, permSeq);
-    } catch {
-      if (!this.#isClosed()) {
-        this.#permGate.take(
-          permissionsOfRole(fallbackRole, {
-            isGuest: this.workspace.info?.role === 'guest',
-            isWorkspaceAdmin: this.workspace.info?.role === 'admin',
-          }),
-          permSeq,
-        );
-      }
-    }
+    const ofRole = (): ContainerPermissions =>
+      permissionsOfRole(fallbackRole, {
+        isGuest: this.workspace.info?.role === 'guest',
+        isWorkspaceAdmin: this.workspace.info?.role === 'admin',
+      });
+    const perms = await this.workspace.backend.myPermissions(this.journalId).catch(ofRole);
+    if (!this.#isClosed()) this.#permGate.take(perms, permSeq);
   }
 
   #markMissing(evict = false): void {
@@ -481,6 +476,10 @@ export class JournalStore implements ActiveJournal, Shareable {
         this.#markMissing(evict);
       },
       refreshTags: () => void this.#refreshTags(),
+      refreshRows: liveJournalRows(this, {
+        reading: () => this.#entriesSeq,
+        take: (page, tags) => this.#applyEntries(page, tags, ++this.#tagsSeq),
+      }),
     };
     this.#unlisten = this.workspace.backend.watchContainer(this.journalId, (change: Change) => {
       if (!this.#closed) applyJournalChange(this, hooks, change);
@@ -489,7 +488,7 @@ export class JournalStore implements ActiveJournal, Shareable {
 
   close(): void {
     if (this.#closed) return;
-    this.#closed = true;
+    [this.#closed, this.#entriesSeq] = [true, this.#entriesSeq + 1];
     this.#unlisten?.();
     this.#unlisten = undefined;
     this.openEntry?.close();

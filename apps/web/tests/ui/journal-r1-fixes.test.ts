@@ -250,10 +250,13 @@ describe('P2-3 & P2-4: WS live sync, filter compliance, and #refreshTags sequenc
       expect(permSpy).toHaveBeenCalled();
     });
 
-    // blocksDeleted removes entry and refreshes tags.
+    // blocksDeleted removes entry and refreshes tags. The entry goes where the server keeps
+    // it too: a live re-read of the rail still under way reads the rows again, and an entry
+    // that is still there would come back.
     const listTagsSpy = vi.fn().mockResolvedValue([]);
     const resolvedApi = await store.api();
     resolvedApi.listTags = listTagsSpy;
+    await api.deleteEntry(journal.id, created.id);
     emit({ kind: 'blocksDeleted', containerId: journal.id, blockIds: [created.id] });
     await waitFor(() => {
       expect(store.entries).toHaveLength(0);
