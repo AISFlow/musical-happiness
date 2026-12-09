@@ -15,7 +15,8 @@ use crate::dav::DAV_NODE_COLUMNS;
 use crate::db::{FromRow as _, Id, Row, Sql};
 use crate::error::StoreError;
 use crate::library_items::{
-    lock_existing_bib_matches_in_tx, plan_bib_upserts, upsert_library_item_row_in_tx,
+    bib_matches_in_tx, lock_existing_bib_matches_in_tx, plan_bib_upserts,
+    upsert_library_item_row_in_tx,
 };
 
 pub(super) fn parse_opt_authors(
@@ -422,6 +423,20 @@ impl Store {
             PaperVisibilityKind::Owner => LibraryVisibility::Owner,
             PaperVisibilityKind::Workspace => LibraryVisibility::Workspace(workspace_id.to_owned()),
         };
+        // The analysis is planned from an unheld read and done before the transaction, so
+        // that no connection or item row is held while it runs; a plan the held read
+        // changes is analyzed again inside.
+        let unheld = self
+            .with_conn(async |scope| bib_matches_in_tx(scope, owner_id, &valid).await)
+            .await?;
+        let (_, _, planned) = plan_bib_upserts(owner_id, &default_vis, &valid, unheld)?;
+        let analyses: Vec<_> = planned
+            .into_iter()
+            .map(|upsert| {
+                let analyzed = crate::paper::analyze_item_metadata(&upsert);
+                (upsert, analyzed)
+            })
+            .collect();
         self.transaction(async |scope| {
             if let LibraryVisibility::Workspace(ref ws) = default_vis {
                 let mut member = scope.sql(
@@ -441,8 +456,11 @@ impl Store {
             let (imported, updated, upserts) =
                 plan_bib_upserts(owner_id, &default_vis, &valid, existing)?;
             let mut view_keys: Vec<(ZoteroLibraryId, ZoteroItemKey)> = Vec::new();
-            for upsert in upserts {
-                let analyzed = crate::paper::analyze_item_metadata(&upsert);
+            for (at, upsert) in upserts.into_iter().enumerate() {
+                let analyzed = match analyses.get(at) {
+                    Some((planned, analyzed)) if *planned == upsert => analyzed.clone(),
+                    _ => crate::paper::analyze_item_metadata(&upsert),
+                };
                 let stored = upsert_library_item_row_in_tx(scope, &upsert, &analyzed).await?;
                 if view_keys.len() < 50 {
                     view_keys.push((stored.library_id, stored.item_key));

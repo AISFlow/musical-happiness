@@ -135,9 +135,7 @@ pub(crate) use mail_upkeep::start as start_mail_upkeep;
 pub(crate) use notifications::start_upkeep as start_notification_upkeep;
 pub use notifications::tend as tend_notifications;
 pub use paper_ingest::tend as tend_paper_ingest;
-pub(crate) use paper_ingest::{
-    start_upkeep as start_paper_ingest_upkeep, warm_analyzer as warm_paper_analyzer,
-};
+pub(crate) use paper_ingest::{ready as ready_papers, start_upkeep as start_paper_ingest_upkeep};
 pub use paper_library::{LibraryItemLocator, PaperReader};
 #[cfg(feature = "test-util")]
 pub use paper_remote::PaperRemoteOverride;
@@ -357,7 +355,7 @@ struct Inner {
     dav_token_limits: crate::auth::api_token::TokenLimits,
     pdf_extractor: fvoci_pdf_text::Extractor,
     paper_http: reqwest::Client,
-    paper_ingest_turn: tokio::sync::Mutex<()>,
+    paper_upkeep: paper_ingest::Upkeep,
     #[cfg(feature = "test-util")]
     paper_remote_override: std::sync::Mutex<Option<paper_remote::PaperRemoteOverride>>,
     #[cfg(feature = "test-util")]
@@ -493,10 +491,5 @@ impl App {
     }
     pub(crate) fn upload_concurrency(&self) -> &upload_limits::UploadConcurrency {
         &self.inner.upload_concurrency
-    }
-
-    /// Sandboxed child-process PDF text extractor (`fvoci-pdf-text`).
-    pub fn pdf_extractor(&self) -> &fvoci_pdf_text::Extractor {
-        &self.inner.pdf_extractor
     }
 }

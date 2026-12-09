@@ -125,7 +125,7 @@ impl App {
                 basemap,
                 dav_token_limits,
                 settings,
-                paper_ingest_turn: tokio::sync::Mutex::new(()),
+                paper_upkeep: super::paper_ingest::Upkeep::default(),
                 #[cfg(feature = "test-util")]
                 paper_remote_override: std::sync::Mutex::default(),
                 #[cfg(feature = "test-util")]

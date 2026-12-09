@@ -179,6 +179,21 @@ mod tests {
             "clean_text must stay O(n), took {:?}",
             started.elapsed()
         );
+        // Linear in what it keeps: a million characters under no cap. Counting what was
+        // kept at every character, as the cleaning once did, takes minutes on this.
+        let million = "word ".repeat(200_000);
+        let started = std::time::Instant::now();
+        let cleaned = super::super::clean_text(&million, usize::MAX);
+        assert_eq!(
+            cleaned.len(),
+            million.len() - 1,
+            "the last space is trimmed"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "clean_text of a million characters took {:?}",
+            started.elapsed()
+        );
 
         let mut many_authors = String::from("TY  - JOUR\nTI  - Hyper-authored paper\n");
         for i in 0..800 {

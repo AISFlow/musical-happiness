@@ -613,7 +613,7 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 15] = [
+    const ALLOWED: [&str; 17] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
@@ -634,8 +634,10 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         // housekeeping's sweep of those whose wait ran out does, and for the operator
         // who removes one at once, which the store removes only while it waits.
         "app/org_deletion.rs",
-        // Background library PDF/Zotero ingest drain: named from claimed job rows.
+        // Background library PDF/Zotero ingest drain: named from claimed job rows, and
+        // the reindex its upkeep queues from the stale pages' rows.
         "app/paper_ingest.rs",
+        "app/paper_ingest/upkeep.rs",
         // The application's own `App::scoped`.
         "app/reach.rs",
         "app/templates.rs",

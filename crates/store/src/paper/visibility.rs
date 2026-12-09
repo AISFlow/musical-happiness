@@ -7,7 +7,7 @@
 //! managed `Shared Library` copy only when no other `library_items` row references it.
 //!
 //! Locks follow the strict global rank order:
-//! `Users -> LibraryItem (sorted) -> DavTree (sorted) -> Blob (sorted, once) -> OrgStorage`.
+//! `Users -> DavTree (sorted) -> LibraryItem (sorted) -> Blob (sorted, once) -> OrgStorage`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -30,6 +30,7 @@ use crate::dav::nodes::find_child_in_tx;
 use crate::dav::tree;
 use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
+use crate::library_items::item_lock_key;
 use crate::storage_quota;
 
 const SHARED_LIBRARY_DIR: &str = "Shared Library";
@@ -145,15 +146,14 @@ async fn check_non_guest_workspace_member_in_tx(
     }
 }
 
-async fn lock_owner_items_in_tx(
+/// The caller's items of `sorted_keys`, held under `lock` if given: read unheld first to find
+/// the trees of their files, held before the items as a WebDAV `PUT` or `DELETE` holds them.
+async fn owner_items_in_tx(
     scope: &mut Scope<'_>,
     caller_id: &str,
     sorted_keys: &[(ZoteroLibraryId, ZoteroItemKey)],
+    lock: Option<RowLock>,
 ) -> Result<HashMap<(ZoteroLibraryId, ZoteroItemKey), LibraryItem>, StoreError> {
-    let lock_keys: Vec<String> = sorted_keys
-        .iter()
-        .map(|(lib, key)| format!("{caller_id}:{lib}:{}", key.as_str()))
-        .collect();
     let mut sql = scope.sql(
         "SELECT org_id, owner_id, library_id, item_key, visibility, workspace_id, \
          title, authors, year::bigint, doi, venue, citekey, dav_node_id, created_at, \
@@ -166,12 +166,18 @@ async fn lock_owner_items_in_tx(
             .push_bind(", ", key.as_str())
             .push(")");
     }
-    sql.push(") ORDER BY library_id ASC, item_key ASC")
-        .push_lock(scope.rows_lock(
+    sql.push(") ORDER BY library_id ASC, item_key ASC");
+    if let Some(lock) = lock {
+        let lock_keys: Vec<String> = sorted_keys
+            .iter()
+            .map(|(lib, key)| item_lock_key(caller_id, *lib, key.as_str()))
+            .collect();
+        sql.push_lock(scope.rows_lock(
             LockRank::LibraryItem,
             lock_keys.iter().map(String::as_str),
-            RowLock::Update,
+            lock,
         ));
+    }
     let rows: Vec<LibraryItem> = scope.all(sql).await?;
     Ok(rows
         .into_iter()
@@ -324,13 +330,27 @@ async fn run_visibility_batch_in_tx(
             find_root_in_tx(scope, DavRootKind::Workspace, workspace_id).await?
         }
     };
-    let locked_items = lock_owner_items_in_tx(scope, caller_id, sorted_keys).await?;
-    let (mut not_found, mut touched, mut changing) = (Vec::new(), Vec::new(), Vec::new());
-    let mut tree_nodes: BTreeSet<String> = personal_root
+    let peeked = owner_items_in_tx(scope, caller_id, sorted_keys, None).await?;
+    let tree_nodes: BTreeSet<&str> = personal_root
         .iter()
         .chain(workspace_root.iter())
-        .map(|r| r.id.clone())
+        .map(|r| r.id.as_str())
+        .chain(peeked.values().filter_map(|it| it.dav_node_id.as_deref()))
         .collect();
+    // The root of the space the items go to was made above: there is a tree to hold.
+    tree::lock_trees_in_tx(scope, &tree_nodes.iter().copied().collect::<Vec<_>>()).await?;
+    let locked_items =
+        owner_items_in_tx(scope, caller_id, sorted_keys, Some(RowLock::Update)).await?;
+    // A file given to an item between the two reads is of a tree not held: try again.
+    let held = |it: &LibraryItem| {
+        it.dav_node_id
+            .as_deref()
+            .is_none_or(|n| tree_nodes.contains(n))
+    };
+    if !locked_items.values().all(held) {
+        return Err(StoreError::not_found("dav_node"));
+    }
+    let (mut not_found, mut touched, mut changing) = (Vec::new(), Vec::new(), Vec::new());
     for (lib_id, key) in unique_items {
         let Some(item) = locked_items.get(&(*lib_id, key.clone())) else {
             not_found.push(key.as_str().to_owned());
@@ -344,9 +364,6 @@ async fn run_visibility_batch_in_tx(
         }
         touched.push((*lib_id, key.clone()));
         if item.visibility != desired {
-            if let Some(ref nid) = item.dav_node_id {
-                tree_nodes.insert(nid.clone());
-            }
             changing.push(item.clone());
         }
     }
@@ -355,7 +372,6 @@ async fn run_visibility_batch_in_tx(
     } else {
         execute_changing_items_in_tx(
             scope,
-            &tree_nodes,
             &changing,
             workspace_id,
             &desired,
@@ -383,13 +399,8 @@ async fn run_visibility_batch_in_tx(
     })
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal batch transition helper grouping already-validated transaction state"
-)]
 async fn execute_changing_items_in_tx(
     scope: &mut Scope<'_>,
-    tree_nodes: &BTreeSet<String>,
     changing: &[LibraryItem],
     workspace_id: &str,
     desired: &LibraryVisibility,
@@ -397,8 +408,6 @@ async fn execute_changing_items_in_tx(
     workspace_root: Option<&DavNode>,
     storage_cap: i64,
 ) -> Result<Vec<String>, StoreError> {
-    let tree_refs: Vec<&str> = tree_nodes.iter().map(String::as_str).collect();
-    tree::lock_trees_in_tx(scope, &tree_refs).await?;
     let src_ids: Vec<&str> = changing
         .iter()
         .filter_map(|it| it.dav_node_id.as_deref())

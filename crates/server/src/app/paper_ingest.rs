@@ -22,11 +22,10 @@ use super::paper_zotero::{
 };
 use crate::auth::now_millis;
 use crate::error::AppError;
-use crate::metrics::{Job, JobOutcome};
-use crate::scheduler::RecurringTask;
 
-/// Interval between background extraction sweeps.
-const UPKEEP_INTERVAL: Duration = Duration::from_secs(2);
+mod upkeep;
+
+pub(crate) use upkeep::{Upkeep, start_upkeep};
 
 /// Jobs claimed per batch (matches `fvoci_pdf_text::Limits::concurrent_children = 2` so no
 /// leased job sits idle waiting for an extraction slot).
@@ -45,30 +44,28 @@ const ZOTERO_ZIP_TIMEOUT: Duration = Duration::from_secs(10);
 const FIRST_RETRY_MILLIS: i64 = 30_000;
 const MAX_RETRY_MILLIS: i64 = 60 * 60 * 1000;
 
-/// Warms the embedded Korean/multilingual analyzer dictionary on a blocking thread.
-pub(crate) fn warm_analyzer() {
-    fvoci_analyzer::load();
+/// Readies the papers at start: warms the analyzer's dictionary on a blocking thread, and
+/// says so if the owner of the search helpers is one the row-level security policies hold.
+pub(crate) async fn ready(app: &App) {
+    let _ = tokio::task::spawn_blocking(fvoci_analyzer::load).await;
+    match app.store().paper_search_owner_under_the_wall().await {
+        Ok(None) => {}
+        Ok(Some(owner)) => tracing::warn!(
+            owner,
+            "the owner of the paper search functions is not a superuser and has no \
+             BYPASSRLS, so the row-level security policies hold them and their indexes go \
+             unused: every search reads all the pages of its organization. Searches stay \
+             right; give the role that owns the tables BYPASSRLS for them to be fast"
+        ),
+        Err(error) => tracing::warn!(%error, "reading the owner of the paper search functions"),
+    }
 }
 
-/// Starts the recurring paper-ingestion upkeep task (runs only while holding the server lock).
-pub(crate) fn start_upkeep(app: App, stop: CancellationToken) -> RecurringTask {
-    RecurringTask::spawn("ingestPapers", UPKEEP_INTERVAL, move || {
-        let app = app.clone();
-        let stop = stop.clone();
-        async move {
-            if !app.holds_server_lock() {
-                return;
-            }
-            let outcome = match tend(&app, &stop).await {
-                Ok(_) => JobOutcome::Done,
-                Err(error) => {
-                    tracing::error!(%error, "paper ingest upkeep sweep failed");
-                    JobOutcome::Failed
-                }
-            };
-            app.metrics().job_ran(Job::IngestPapers, outcome);
-        }
-    })
+impl App {
+    /// Sandboxed child-process PDF text extractor (`fvoci-pdf-text`).
+    pub fn pdf_extractor(&self) -> &fvoci_pdf_text::Extractor {
+        &self.inner.pdf_extractor
+    }
 }
 
 /// Drains due `library_ingest_jobs` once (also called directly by integration tests).
@@ -77,7 +74,7 @@ pub(crate) fn start_upkeep(app: App, stop: CancellationToken) -> RecurringTask {
 ///
 /// Returns an error if claiming jobs fails.
 pub async fn tend(app: &App, stop: &CancellationToken) -> Result<usize, AppError> {
-    let Ok(_turn) = app.inner.paper_ingest_turn.try_lock() else {
+    let Ok(_turn) = app.inner.paper_upkeep.turn.try_lock() else {
         return Ok(0);
     };
     #[expect(
@@ -85,27 +82,6 @@ pub async fn tend(app: &App, stop: &CancellationToken) -> Result<usize, AppError
         reason = "cross-org background job queue drain"
     )]
     let everyone = app.housekeeping();
-
-    // Queue reindex jobs for any pages built by an older analyzer version.
-    if let Ok(stale) = everyone
-        .store()
-        .find_stale_analyzer_nodes(fvoci_analyzer::ANALYZER_VERSION, 16)
-        .await
-    {
-        for node in stale {
-            if let Ok(tenant) = Tenant::org(&node.org_id) {
-                let org_app = app.scoped(tenant);
-                let _ = org_app
-                    .store()
-                    .enqueue_library_ingest_job(
-                        &node.dav_node_id,
-                        &node.node_etag,
-                        IngestJobKind::Reindex,
-                    )
-                    .await;
-            }
-        }
-    }
 
     let mut total = 0_usize;
     for _ in 0..MAX_BATCHES_PER_SWEEP {

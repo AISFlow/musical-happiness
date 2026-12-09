@@ -23,7 +23,7 @@ use super::{file_takes, rust_sources};
 /// be as a handler's: it fails here, to be counted in by whoever read it.
 #[test]
 fn the_housekeepings_reach_is_taken_in_few_places() {
-    const TAKEN: [(&str, usize); 13] = [
+    const TAKEN: [(&str, usize); 14] = [
         ("api/admin.rs", 1),
         ("app/account_erasure.rs", 2),
         ("app/course_events.rs", 1),
@@ -33,6 +33,7 @@ fn the_housekeepings_reach_is_taken_in_few_places() {
         ("app/notifications.rs", 2),
         ("app/org_deletion.rs", 1),
         ("app/paper_ingest.rs", 1),
+        ("app/paper_ingest/upkeep.rs", 1),
         ("app/privacy_notice.rs", 2),
         ("app/webhook_drain.rs", 1),
         ("lib.rs", 8),

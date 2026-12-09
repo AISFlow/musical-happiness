@@ -312,9 +312,6 @@ pub(crate) enum LockRank {
     OrgPlan,
     /// TUS upload session (`uploads`), held before WebDAV nodes, blob catalog, or storage counters.
     Upload,
-    /// Bibliographic library item (`library_items`), held in sorted `(library_id, item_key)`
-    /// order before WebDAV trees and blobs during batch visibility or bibliography mutations.
-    LibraryItem,
     /// The root of a WebDAV tree (`dav_nodes` with no parent), held by every change of
     /// the tree before it reads the tree, the roots of two trees in the order of their
     /// identifiers (`dav::tree`).
@@ -323,6 +320,9 @@ pub(crate) enum LockRank {
     DavNode,
     /// WebDAV write lock (`dav_locks`), locked after its `dav_nodes` anchor and before `Blob`.
     DavLock,
+    /// Bibliographic library item (`library_items`), in sorted `(library_id, item_key)` order
+    /// after the WebDAV tree of its file, as a `PUT` or `DELETE` holds the tree, then the item.
+    LibraryItem,
     /// Content-addressed blob (`blobs`), held under `FOR UPDATE` on `(org_id, sha256)` or `blob_id`.
     Blob,
     /// Organization storage counter and reservations (`org_storage`, `storage_reservations`).
