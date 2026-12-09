@@ -1,10 +1,15 @@
 //! What every tracker's reader does to text: plain text written as Markdown, the days
-//! and times trackers write, and lists in one cell.
+//! and times trackers write, and the bound of one text.
 
-use fvoci_model::{JsonMap, TABLE_MAX_COLUMNS, check_date_value};
+use fvoci_model::{BODY_MAX_BYTES, JsonMap, TABLE_MAX_COLUMNS, check_date_value};
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
 use serde_json::Value;
+
+/// The most bytes of one description or comment converted (of JSON, or of a CSV cell):
+/// twice what a body holds ([`BODY_MAX_BYTES`]), so that no text read of one is larger
+/// than that allows. A longer one is left out of its issue, and the summary tells so.
+pub(crate) const MOST_TEXT_BYTES: usize = 2 * BODY_MAX_BYTES;
 
 /// `text` escaped so that Markdown reads every letter of it as text: each ASCII
 /// punctuation mark behind a backslash, which `CommonMark` reads as the mark itself.
@@ -17,6 +22,18 @@ pub(crate) fn escape_markdown(text: &str) -> String {
         out.push(letter);
     }
     out
+}
+
+/// The longest run of `letter` in `text`: a fence or code span of more is not closed by
+/// any of it.
+pub(crate) fn longest_run(text: &str, letter: char) -> usize {
+    let mut longest = 0;
+    let mut run = 0;
+    for found in text.chars() {
+        run = if found == letter { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    longest
 }
 
 /// Plain text as Markdown: each line escaped ([`escape_markdown`]) and its leading
@@ -194,14 +211,24 @@ pub(crate) fn attribution(author: &str, created_at: Option<i64>) -> String {
     }
 }
 
-/// The items of a cell that lists several, split at `separator`: each trimmed, and the
-/// blank ones left out.
-pub(crate) fn split_list(raw: &str, separator: char) -> Vec<String> {
-    raw.split(separator)
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-        .map(str::to_owned)
-        .collect()
+/// `text` where it is at most [`MOST_TEXT_BYTES`] long; else `None`, its leaving out
+/// (as `what` of the issue `key`) told in `skipped`.
+pub(crate) fn within_bound<'a>(
+    text: &'a str,
+    what: &str,
+    key: &str,
+    skipped: &mut Vec<(String, String)>,
+) -> Option<&'a str> {
+    if text.len() <= MOST_TEXT_BYTES {
+        return Some(text);
+    }
+    skipped.push((
+        key.to_owned(),
+        format!(
+            "{what} is left out: it is more than {MOST_TEXT_BYTES} bytes, more than a body holds"
+        ),
+    ));
+    None
 }
 
 /// `raw` trimmed, or `None` for a blank one.

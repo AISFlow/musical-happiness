@@ -66,8 +66,8 @@ struct GhComment {
 ///
 /// # Errors
 ///
-/// Returns 400 for JSON of none of the shapes read, and the error of a conversion past
-/// its deadline.
+/// Returns 400 for JSON of none of the shapes read (or whose issues have no number), and
+/// the error of a conversion past its deadline.
 pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, AppError> {
     let issues: Many<GhIssue> = read_lists(bytes, limits, |error| {
         not_a_shape("GitHub Issues", SHAPES, error)
@@ -84,11 +84,8 @@ pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, 
             continue;
         }
         if number.is_empty() {
-            return Err(not_a_shape(
-                "GitHub Issues",
-                SHAPES,
-                "an issue has no `number`",
-            ));
+            export.skip_keyless(issue.title.0.as_deref(), "number");
+            continue;
         }
         if export.title.is_empty() {
             let url = issue.html_url.0.as_deref().or(issue.url.0.as_deref());
@@ -96,6 +93,7 @@ pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, 
         }
         export.issues.push(issue_of(issue, &number));
     }
+    export.check_keys("GitHub Issues", SHAPES, "number")?;
     if export.title.is_empty() {
         "GitHub Issues".clone_into(&mut export.title);
     }

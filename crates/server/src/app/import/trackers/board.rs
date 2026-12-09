@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::links::{Keys, parents, predecessors};
 use super::properties::Properties;
-use super::text::{attribution, plain_markdown};
+use super::text::{MOST_TEXT_BYTES, attribution, plain_markdown};
 use super::{Export, Issue, IssueComment, TrackerLimits};
 use crate::app::import::markdown::{
     BodyContext, ExternalOnlyResolver, blocks_to_body, markdown_to_blocks, text_paragraph,
@@ -27,11 +27,13 @@ use crate::error::{AppError, ErrorKind};
 /// The most characters of a text value (a key, an assignee's name).
 const TEXT_VALUE_CHARS: usize = 200;
 
-/// Builds the board of `export`.
+/// Builds the board of `export`. A description or comment past the limits of a body is
+/// left out of its card, and the summary tells so.
 ///
 /// # Errors
 ///
-/// Returns 400 or 413 where a description or comment is past the limits of a body.
+/// Returns 413 past the nodes all bodies of an import hold together, and the error of a
+/// conversion past its deadline.
 pub(crate) fn build_board(
     format: ImportFormat,
     export: Export,
@@ -72,7 +74,7 @@ pub(crate) fn build_board(
         comments.extend(comment_blocks(
             &board_id,
             &card,
-            &issue.comments,
+            &issue,
             limits,
             &mut budget,
             summary,
@@ -211,8 +213,9 @@ fn card_block(
         &issue.key,
         limits,
         summary,
-    )?;
-    let body = blocks_to_body(body)?;
+    )
+    .and_then(blocks_to_body);
+    let body = left_out_where_past(body, &issue.key, "its description", summary)?.flatten();
     budget.charge(body.as_ref())?;
     let mut fields = JsonMap::new();
     fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(card.values));
@@ -229,17 +232,17 @@ fn card_block(
     })
 }
 
-/// The comments of a card, oldest first, each opening with who wrote it and when as
-/// text (a comment is stored as made now).
+/// The comments of the card of `issue`, oldest first, each opening with who wrote it and
+/// when as text (a comment is stored as made now).
 fn comment_blocks(
     board_id: &str,
     card: &Card<'_>,
-    comments: &[IssueComment],
+    issue: &Issue,
     limits: &TrackerLimits,
     budget: &mut BodyBudget,
     summary: &mut ImportSummary,
 ) -> Result<Vec<Block>, AppError> {
-    let mut ordered: Vec<&IssueComment> = comments.iter().collect();
+    let mut ordered: Vec<&IssueComment> = issue.comments.iter().collect();
     ordered.sort_by_key(|comment| comment.created_at.unwrap_or(0));
     let mut blocks = Vec::with_capacity(ordered.len());
     for comment in ordered {
@@ -247,14 +250,20 @@ fn comment_blocks(
         let author = comment.author.trim();
         // The author is named as text only: no account of the workspace is linked.
         let mut nodes = vec![text_paragraph(&attribution(author, comment.created_at))];
-        nodes.extend(markdown_body(
+        let body = markdown_body(
             &comment.markdown,
             BodyContext::Comment,
             author,
             limits,
             summary,
-        )?);
-        let body = blocks_to_body(nodes)?;
+        )
+        .and_then(|converted| {
+            nodes.extend(converted);
+            blocks_to_body(nodes)
+        });
+        let Some(body) = left_out_where_past(body, &issue.key, "a comment", summary)? else {
+            continue;
+        };
         budget.charge(body.as_ref())?;
         blocks.push(Block {
             id: new_id(),
@@ -268,7 +277,44 @@ fn comment_blocks(
     Ok(blocks)
 }
 
+/// What a body made of one text is: `None` where the text is past the limits of a body
+/// (or its Markdown past [`MOST_TEXT_BYTES`]), as the summary tells of `what` of the
+/// issue `key`.
+///
+/// # Errors
+///
+/// Returns any other error of making it.
+fn left_out_where_past<T>(
+    made: Result<T, AppError>,
+    key: &str,
+    what: &str,
+    summary: &mut ImportSummary,
+) -> Result<Option<T>, AppError> {
+    match made {
+        Ok(made) => Ok(Some(made)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::BadRequest | ErrorKind::PayloadTooLarge
+            ) =>
+        {
+            summary.push_skipped(
+                ImportWarningCode::UnsupportedEntrySkipped,
+                key,
+                format!("{what} is left out: {error}"),
+            );
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// The nodes of `markdown`, its notices told in the summary under `item`.
+///
+/// # Errors
+///
+/// Returns 413 for Markdown past [`MOST_TEXT_BYTES`], and 400 or 413 for one past the
+/// limits of a body.
 fn markdown_body(
     markdown: &str,
     context: BodyContext,
@@ -278,6 +324,14 @@ fn markdown_body(
 ) -> Result<Vec<Value>, AppError> {
     if markdown.trim().is_empty() {
         return Ok(Vec::new());
+    }
+    if markdown.len() > MOST_TEXT_BYTES {
+        return Err(AppError::too_large(
+            format_args!(
+                "its Markdown is more than {MOST_TEXT_BYTES} bytes, more than a body holds"
+            ),
+            u64::try_from(MOST_TEXT_BYTES).unwrap_or(u64::MAX),
+        ));
     }
     let read = |text: &str| {
         markdown_to_blocks(

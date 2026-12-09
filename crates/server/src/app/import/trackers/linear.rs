@@ -15,8 +15,8 @@
 
 use serde::Deserialize;
 
-use super::table::{Table, cell};
-use super::text::{non_blank, parse_day, parse_millis, split_list};
+use super::table::{CellLists, Table, cell};
+use super::text::{non_blank, parse_day, parse_millis, within_bound};
 use super::wire::{Many, Named, Ref, Text, names, read_lists};
 use super::{Export, Issue, IssueComment, TrackerLimits, not_a_shape};
 use crate::error::AppError;
@@ -46,23 +46,29 @@ pub(crate) fn read_csv(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, A
     let parent = col(&["Parent issue", "Parent"]);
     let project = col(&["Project", "Team"]);
     let mut export = Export::default();
+    let mut lists = CellLists::new(limits);
     for row in table.rows() {
         if export.title.is_empty() {
             cell(row, project).clone_into(&mut export.title);
         }
+        let key = cell(row, id);
+        let description = cell(row, description);
         export.issues.push(Issue {
-            key: cell(row, id).to_owned(),
+            key: key.to_owned(),
             title: cell(row, title).to_owned(),
-            description: cell(row, description).to_owned(),
+            description: within_bound(description, "its description", key, &mut export.skipped)
+                .unwrap_or_default()
+                .to_owned(),
             status: non_blank(cell(row, status)),
             priority: non_blank(cell(row, priority)),
-            labels: split_list(cell(row, labels), ','),
+            labels: lists.split([cell(row, labels)], ',', "labels", key)?,
             assignee: non_blank(cell(row, assignee)),
             due: parse_day(cell(row, due)),
             parent: non_blank(cell(row, parent)),
             ..Issue::default()
         });
     }
+    export.skipped.extend(lists.skipped);
     Ok(export)
 }
 
@@ -123,8 +129,8 @@ struct Answer {
 ///
 /// # Errors
 ///
-/// Returns 400 for JSON of none of the shapes read, and the error of a conversion past
-/// its deadline.
+/// Returns 400 for JSON of none of the shapes read (or whose issues have no
+/// identifier), and the error of a conversion past its deadline.
 pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, AppError> {
     let array = bytes
         .iter()
@@ -145,11 +151,8 @@ pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, 
     for issue in issues.0 {
         limits.deadline.check()?;
         let Some(key) = issue.identifier.0 else {
-            return Err(not_a_shape(
-                "Linear",
-                SHAPES,
-                "an issue has no `identifier`",
-            ));
+            export.skip_keyless(issue.title.0.as_deref(), "identifier");
+            continue;
         };
         if export.title.is_empty() {
             export.title = issue
@@ -189,6 +192,7 @@ pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, 
             ..Issue::default()
         });
     }
+    export.check_keys("Linear", SHAPES, "identifier")?;
     Ok(export)
 }
 

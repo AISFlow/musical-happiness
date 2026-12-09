@@ -8,11 +8,12 @@
 //! What it costs is held to the markup's length: tags that follow one another on a line
 //! are read in a loop, a panel's tag closes the panel of its name however deep it is (as
 //! Jira reads it, so at most one of each is open), each closer of a line is looked for
-//! from one place on at most once, and Markdown that grows past [`markdown_bound`] of the
-//! markup is given up for the markup as plain text.
+//! from one place on at most once, and Markdown is held to [`markdown_bound`] of the
+//! markup as it is written, line by line and within a code block, past which it is given
+//! up for the markup as plain text.
 
 use super::Deadline;
-use super::text::{escape_markdown, markdown_bound, plain_markdown};
+use super::text::{escape_markdown, longest_run, markdown_bound, plain_markdown};
 
 /// How deep marks nest before the rest is text.
 const MOST_MARKS: usize = 8;
@@ -33,37 +34,62 @@ const PANELS: [(&str, &str); 6] = [
 /// `markup` as Markdown. Once `deadline` passes, what is left is not read: the caller
 /// refuses the import then.
 pub(crate) fn jira_to_markdown(markup: &str, deadline: Deadline) -> String {
-    let most = markdown_bound(markup.len());
-    let mut writer = Writer::default();
+    let mut writer = Writer::new(markdown_bound(markup.len()));
     for (at, line) in markup.lines().enumerate() {
         if at % LINES_PER_LOOK == 0 && deadline.passed() {
             break;
         }
         writer.line(line);
-        if writer.out.len() > most {
-            return plain_markdown(markup);
+        if writer.over() {
+            break;
         }
     }
-    let written = writer.finish();
-    if written.len() > most {
-        return plain_markdown(markup);
-    }
-    written
+    // The writer is gone before the plain text is written.
+    writer.finish().unwrap_or_else(|| plain_markdown(markup))
 }
 
-#[derive(Default)]
 struct Writer {
     /// The Markdown written, a line feed after each line.
     out: String,
+    /// The most bytes of it: past them, nothing more is written.
+    most: usize,
     /// The code block open: its text (a line feed after each line) and its language.
     code: Option<(String, String)>,
+    /// The bytes the open code block will be written as, prefixes included, counted as its
+    /// lines are read: one that would pass the bound is given up before it is written.
+    code_cost: usize,
     /// The panels open, innermost last; no name twice.
     panels: Vec<&'static str>,
     in_table: bool,
 }
 
 impl Writer {
+    const fn new(most: usize) -> Self {
+        Self {
+            out: String::new(),
+            most,
+            code: None,
+            code_cost: 0,
+            panels: Vec::new(),
+            in_table: false,
+        }
+    }
+
+    /// Whether the Markdown passed its bound: what is written is given up.
+    const fn over(&self) -> bool {
+        self.out.len().saturating_add(self.code_cost) > self.most
+    }
+
     fn push(&mut self, line: &str) {
+        if self.over() {
+            return;
+        }
+        // The buffer grows as a `String` does, but never to more than its bound and a line.
+        let needed = self.out.len() + 2 * self.panels.len() + line.len() + 1;
+        if needed > self.out.capacity() {
+            let grown = (self.out.capacity() * 2).clamp(needed, self.most.max(needed));
+            self.out.reserve_exact(grown - self.out.len());
+        }
         for _ in &self.panels {
             self.out.push_str("> ");
         }
@@ -71,19 +97,30 @@ impl Writer {
         self.out.push('\n');
     }
 
-    /// One line of markup: the code it is part of, or its tags that open code or open
-    /// or close panels one after another, and then its text.
+    /// One line of markup: the code it is part of (and what follows the tag that closes
+    /// it), or its tags that open code or open or close panels one after another, and
+    /// then its text.
     fn line(&mut self, line: &str) {
         let mut rest = line;
         loop {
             if let Some((text, _)) = &mut self.code {
-                let end = rest.find("{code}").or_else(|| rest.find("{noformat}"));
-                text.push_str(&rest[..end.unwrap_or(rest.len())]);
-                text.push('\n');
-                if end.is_some() {
-                    self.close_code();
+                self.code_cost += 2 * self.panels.len() + rest.len() + 1;
+                if self.out.len().saturating_add(self.code_cost) > self.most {
+                    return;
                 }
-                return;
+                let Some((end, tag)) = code_closer(rest) else {
+                    text.push_str(rest);
+                    text.push('\n');
+                    return;
+                };
+                text.push_str(&rest[..end]);
+                text.push('\n');
+                self.close_code();
+                rest = &rest[end + tag.len()..];
+                if rest.trim().is_empty() {
+                    return;
+                }
+                continue;
             }
             let trimmed = rest.trim();
             let after = if let Some(language) = code_opener(trimmed) {
@@ -174,24 +211,48 @@ impl Writer {
     }
 
     fn close_code(&mut self) {
+        if self.over() {
+            return;
+        }
         let Some((text, language)) = self.code.take() else {
             return;
         };
+        self.code_cost = 0;
         let body = text.strip_suffix('\n').unwrap_or(&text);
         let fence = "`".repeat(longest_run(body, '`').max(2) + 1);
         self.push("");
         self.push(&format!("{fence}{language}"));
         for line in body.lines() {
+            if self.over() {
+                return;
+            }
             self.push(line);
         }
         self.push(&fence);
         self.push("");
     }
 
-    fn finish(mut self) -> String {
+    /// The Markdown, trimmed where it is: `None` where it passed its bound.
+    fn finish(mut self) -> Option<String> {
         self.close_code();
-        self.out.trim().to_owned()
+        if self.over() {
+            return None;
+        }
+        let end = self.out.trim_end().len();
+        self.out.truncate(end);
+        let start = self.out.len() - self.out.trim_start().len();
+        self.out.drain(..start);
+        Some(self.out)
     }
+}
+
+/// Where the first tag that closes a code block (`{code}` or `{noformat}`) is in
+/// `text`, and which it is.
+fn code_closer(text: &str) -> Option<(usize, &'static str)> {
+    ["{code}", "{noformat}"]
+        .into_iter()
+        .filter_map(|tag| Some((text.find(tag)?, tag)))
+        .min_by_key(|(at, _)| *at)
 }
 
 /// The language of a line that opens `{code}`, `{code:java}`, `{code:language=java}` or
@@ -284,16 +345,6 @@ fn split_cells<'a>(row: &'a str, separator: &str) -> Vec<&'a str> {
     let last_blank = cells.len() > 1 && cells.last().is_some_and(|cell| cell.trim().is_empty());
     let end = cells.len() - usize::from(last_blank);
     cells[usize::from(first_blank)..end.max(usize::from(first_blank))].to_vec()
-}
-
-fn longest_run(text: &str, letter: char) -> usize {
-    let mut longest = 0;
-    let mut run = 0;
-    for found in text.chars() {
-        run = if found == letter { run + 1 } else { 0 };
-        longest = longest.max(run);
-    }
-    longest
 }
 
 /// What closes a mark of a line: `]`, `}}`, `}`, `??`, and each of the [`MARKERS`].

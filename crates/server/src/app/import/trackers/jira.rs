@@ -17,11 +17,9 @@
 
 mod json;
 
-use csv::StringRecord;
-
 use super::jira_markup::jira_to_markdown;
-use super::table::{Table, cell, cells};
-use super::text::{non_blank, parse_day, parse_millis, split_list};
+use super::table::{CellLists, Table, cell, cells};
+use super::text::{non_blank, parse_day, parse_millis, within_bound};
 use super::{Deadline, Export, Issue, IssueComment, TrackerLimits};
 use crate::error::AppError;
 
@@ -68,45 +66,45 @@ pub(crate) fn read_csv(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, A
 
     let deadline = limits.deadline;
     let mut export = Export::default();
+    let mut lists = CellLists::new(limits);
     for row in table.rows() {
         deadline.check()?;
         if export.title.is_empty() {
             cell(row, project).clone_into(&mut export.title);
         }
+        let issue_key = cell(row, key);
+        let skipped = &mut export.skipped;
         let issue = Issue {
-            key: cell(row, key).to_owned(),
+            key: issue_key.to_owned(),
             aliases: non_blank(cell(row, id)).into_iter().collect(),
             title: cell(row, summary).to_owned(),
-            description: jira_to_markdown(cell(row, description), deadline),
+            description: within_bound(
+                cell(row, description),
+                "its description",
+                issue_key,
+                skipped,
+            )
+            .map_or_default(|markup| jira_to_markdown(markup, deadline)),
             status: non_blank(cell(row, status)),
             priority: non_blank(cell(row, priority)),
             kind: non_blank(cell(row, kind)),
-            labels: cells(row, &labels)
-                .into_iter()
-                .flat_map(|label| split_list(label, ' '))
-                .collect(),
+            labels: lists.split(cells(row, &labels), ' ', "labels", issue_key)?,
             assignee: non_blank(cell(row, assignee)),
             start: parse_day(cell(row, start)),
             due: parse_day(cell(row, due)),
             parent: non_blank(cell(row, parent)).or_else(|| non_blank(cell(row, epic))),
-            blocked_by: links(row, &inward),
-            blocks: links(row, &outward),
+            blocked_by: lists.split(cells(row, &inward), ',', "blocking issues", issue_key)?,
+            blocks: lists.split(cells(row, &outward), ',', "blocked issues", issue_key)?,
             comments: cells(row, &comments)
                 .into_iter()
+                .filter_map(|value| within_bound(value, "a comment", issue_key, skipped))
                 .map(|value| csv_comment(value, deadline))
                 .collect(),
         };
         export.issues.push(issue);
     }
+    export.skipped.extend(lists.skipped);
     Ok(export)
-}
-
-/// The keys in the link columns `columns` of `row`: one or more each, split at commas.
-fn links(row: &StringRecord, columns: &[usize]) -> Vec<String> {
-    cells(row, columns)
-        .into_iter()
-        .flat_map(|value| split_list(value, ','))
-        .collect()
 }
 
 /// A comment of a CSV cell: `<time>;<author>;<text>` where its first part is a time,

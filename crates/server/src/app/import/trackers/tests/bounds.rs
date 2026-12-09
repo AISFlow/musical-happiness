@@ -1,7 +1,9 @@
 //! What an export costs is held to its size: tags on one line read without recursion,
-//! panels and tables written without growing past their markup, closers looked for once,
-//! lists and comments refused as they pass their limits, links held to their limit as
-//! they are gathered, and a conversion past its deadline refused.
+//! panels, code and tables written without growing past their markup as they are
+//! written, an ADF document's tree held to what it shows, closers looked for once, lists
+//! and comments refused as they pass their limits and the lists of a row cut at theirs,
+//! links held to their limit as they are gathered, and a conversion past its deadline
+//! refused.
 
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -11,8 +13,10 @@ use serde_json::json;
 use super::super::adf::RichText;
 use super::super::jira_markup::jira_to_markdown;
 use super::super::links::{Keys, predecessors};
+use super::super::table::ROW_ITEMS;
 use super::super::text::markdown_bound;
 use super::super::{Deadline, Issue, TrackerLimits, convert_export};
+use super::heap::peak_of;
 use super::{card, convert, limits, property, value};
 use crate::app::import::summary::{ImportFormat, ImportSummary, ImportWarningCode};
 use crate::error::ErrorKind;
@@ -124,8 +128,8 @@ fn a_wide_table_is_written_without_filling_out_its_rows() {
     let narrow: RichText = serde_json::from_str(&wide_adf_table(3)).expect("an ADF document");
     assert_eq!(
         narrow.to_markdown(deadline()).expect("converted"),
-        "| c0 | c1 | c2 |\n| --- | --- | --- |\n| r0 |  |  |\n| r1 |  |  |\n| r2 |  |  |",
-        "a table a body holds is filled out"
+        "| c0 | c1 | c2 |\n| --- | --- | --- |\n| r0 |\n| r1 |\n| r2 |",
+        "of a table a body holds, the header row is filled out (Markdown fills the others)"
     );
 }
 
@@ -286,4 +290,154 @@ fn jira_fields_are_named_by_names_and_linear_issues_by_their_ids() {
     assert_eq!(child.parent_id, parent.id);
     let relation = property(&archive, "Blocked by");
     assert_eq!(super::predecessors(child, relation), [parent.id.as_str()]);
+}
+
+/// How much heap converting a text may take, at most, as times the bytes it may be
+/// written as ([`markdown_bound`]): the Markdown (and the room it grows into), the tree of
+/// what the text shows, and the plain text it falls back to.
+const HEAP_PER_BOUND: usize = 3;
+
+/// Converts the ADF document `json`, and the most heap that took.
+fn converted_adf(json: &str) -> (String, usize) {
+    let text: RichText = serde_json::from_str(json).expect("an ADF document");
+    let (written, peak) = peak_of(|| text.to_markdown(deadline()).expect("converted"));
+    assert!(
+        peak <= HEAP_PER_BOUND * markdown_bound(json.len()),
+        "{peak} bytes of heap to convert {} bytes of JSON",
+        json.len()
+    );
+    (written, peak)
+}
+
+fn text_cell(text: &str) -> serde_json::Value {
+    json!({"type": "tableCell", "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]})
+}
+
+#[test]
+fn a_table_of_rows_without_cells_is_written_without_them() {
+    // A row of twenty cells, then 200,000 rows that are a bare `0`.
+    let header = json!({"type": "tableRow", "content": (0..20).map(|at| text_cell(&format!("c{at}"))).collect::<Vec<_>>()});
+    let json = format!(
+        "{{\"type\": \"doc\", \"content\": [{{\"type\": \"table\", \"content\": [{header}{}]}}]}}",
+        ",0".repeat(200_000)
+    );
+    let (written, peak) = converted_adf(&json);
+    assert!(
+        peak <= json.len(),
+        "{peak} bytes of heap for {} of JSON",
+        json.len()
+    );
+    assert!(
+        written.starts_with("| c0 | c1 |") && written.ends_with("| --- |"),
+        "the table, its rows without cells left out: {}",
+        &written[..written.len().min(200)]
+    );
+}
+
+#[test]
+fn nested_tables_are_written_flat_in_their_cells_each_pipe_escaped_once() {
+    // Eight tables, each in a cell of the one around it under a row of twenty cells; the
+    // innermost holds 2,000 rows of one cell `a|b`.
+    let mut table = json!({"type": "table", "content": (0..2_000).map(|_| json!({"type": "tableRow", "content": [text_cell("a|b")]})).collect::<Vec<_>>()});
+    for _ in 1..8 {
+        let header = json!({"type": "tableRow", "content": (0..20).map(|at| text_cell(&format!("h{at}"))).collect::<Vec<_>>()});
+        let inner =
+            json!({"type": "tableRow", "content": [{"type": "tableCell", "content": [table]}]});
+        table = json!({"type": "table", "content": [header, inner]});
+    }
+    let json = json!({"type": "doc", "content": [table]}).to_string();
+    let (written, _) = converted_adf(&json);
+    assert!(written.len() <= json.len() / 4, "{} bytes", written.len());
+    assert!(written.starts_with("| h0 | h1 |"), "{}", &written[..80]);
+    assert!(
+        written.contains(" h19 a\\|b a\\|b "),
+        "the innermost rows, on the line of their cell"
+    );
+    assert!(!written.contains("\\\\|"), "a `|` escaped more than once");
+}
+
+#[test]
+fn nodes_that_show_nothing_are_not_held() {
+    // 200,000 objects of no node, then one text.
+    let json = format!(
+        "{{\"type\": \"doc\", \"content\": [{}{{\"type\": \"paragraph\", \"content\": [{{\"type\": \"text\", \"text\": \"kept\"}}]}}]}}",
+        "{\"a\": 0},".repeat(200_000)
+    );
+    let (written, peak) = converted_adf(&json);
+    assert_eq!(written, "kept");
+    assert!(
+        peak <= json.len(),
+        "{peak} bytes of heap for {} of JSON",
+        json.len()
+    );
+}
+
+#[test]
+fn code_in_quotes_is_given_up_as_soon_as_it_passes_its_bound() {
+    // Thirty quotes around a code block of 200,000 lines: each line would take sixty
+    // bytes of `> `, twenty times its JSON.
+    let mut node =
+        json!({"type": "codeBlock", "content": [{"type": "text", "text": "x\n".repeat(200_000)}]});
+    for _ in 0..30 {
+        node = json!({"type": "blockquote", "content": [node]});
+    }
+    let json = json!({"type": "doc", "content": [node]}).to_string();
+    let (written, _) = converted_adf(&json);
+    assert!(
+        written.len() <= markdown_bound(json.len()) && written.starts_with("x\\\nx"),
+        "the text alone: {}",
+        &written[..40]
+    );
+}
+
+#[test]
+fn a_code_block_of_markup_is_given_up_before_it_passes_its_bound() {
+    // Every panel open, then a code block of a million lines: each would take twelve
+    // bytes of `> `, thirteen times its markup. It is given up as its lines are read,
+    // before any is written.
+    let markup = format!(
+        "{{info}}{{note}}{{warning}}{{tip}}{{panel}}{{quote}}\n{{code}}\n{}",
+        "\n".repeat(1_000_000)
+    );
+    let (written, peak) = peak_of(|| jira_to_markdown(&markup, deadline()));
+    assert!(
+        peak <= 2 * markup.len(),
+        "{peak} bytes of heap for {} of markup",
+        markup.len()
+    );
+    assert!(written.len() <= markdown_bound(markup.len()));
+    let written = jira_to_markdown("{code:java}int x = 1;{code} then the fix", deadline());
+    assert!(
+        written.ends_with("```\n\nthen the fix"),
+        "what follows the tag that closes code is kept: {written}"
+    );
+}
+
+#[test]
+fn csv_lists_are_cut_per_row_and_counted_over_the_export() {
+    let words = |count: usize| vec!["a"; count].join(" ");
+    let csv = format!(
+        "Issue key,Summary,Labels,Labels\nK-1,One,{},{}\n",
+        words(ROW_ITEMS),
+        words(5)
+    );
+    let archive = convert(ImportFormat::Jira, &csv);
+    assert!(
+        archive
+            .summary
+            .skipped
+            .iter()
+            .any(|entry| entry.item == "K-1" && entry.reason.contains("labels past the first")),
+        "{:?}",
+        archive.summary.skipped
+    );
+    // Eleven labels over two rows, past the ten items of the export.
+    let csv = format!(
+        "Issue key,Summary,Labels\nK-1,One,{}\nK-2,Two,{}\n",
+        words(6),
+        words(5)
+    );
+    assert!(refusal(ImportFormat::Jira, &csv, &small_limits()).contains("more than 10 items"));
+    let csv = format!("Task ID,Name,Tags\n1,One,\"{}\"\n", ["t"; 11].join(","));
+    assert!(refusal(ImportFormat::Asana, &csv, &small_limits()).contains("more than 10 items"));
 }

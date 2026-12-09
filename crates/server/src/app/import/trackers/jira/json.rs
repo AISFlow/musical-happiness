@@ -261,12 +261,13 @@ impl<'de> Visitor<'de> for FieldsVisitor {
     }
 }
 
-/// Reads Jira's JSON.
+/// Reads Jira's JSON. An issue without a key is left out, as is a description or
+/// comment that cannot be converted ([`RichText::to_markdown`]); `skipped` tells so.
 ///
 /// # Errors
 ///
-/// Returns 400 for JSON of none of the shapes read, 413 for a text larger than a body
-/// holds, and the error of a conversion past its deadline.
+/// Returns 400 for JSON of none of the shapes read (or whose issues have no key), and
+/// the error of a conversion past its deadline.
 pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, AppError> {
     let array = bytes
         .iter()
@@ -293,19 +294,45 @@ pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, 
     let mut export = Export::default();
     for issue in search.issues.0 {
         deadline.check()?;
-        let Some(key) = issue.key.0 else {
-            return Err(not_a_shape("Jira", SHAPES, "an issue has no `key`"));
-        };
         let fields = issue.fields;
+        let Some(key) = issue.key.0 else {
+            export.skip_keyless(fields.summary.0.as_deref(), "key");
+            continue;
+        };
         if export.title.is_empty() {
             export.title = fields.project.0.clone().unwrap_or_default();
         }
         let (blocked_by, blocks) = blocking(fields.links);
+        let description = converted(
+            &fields.description,
+            "its description",
+            &key,
+            deadline,
+            &mut export.skipped,
+        );
+        let mut comments = Vec::with_capacity(fields.comments.0.len());
+        for comment in fields.comments.0 {
+            deadline.check()?;
+            let markdown = converted(
+                &comment.body,
+                "a comment",
+                &key,
+                deadline,
+                &mut export.skipped,
+            );
+            if let Some(markdown) = markdown {
+                comments.push(IssueComment {
+                    author: comment.author.0.unwrap_or_default(),
+                    markdown,
+                    created_at: comment.created.0.as_deref().and_then(parse_millis),
+                });
+            }
+        }
         export.issues.push(Issue {
             key,
             aliases: issue.id.0.into_iter().collect(),
             title: fields.summary.0.unwrap_or_default(),
-            description: fields.description.to_markdown(deadline)?,
+            description: description.unwrap_or_default(),
             status: fields.status.0,
             priority: fields.priority.0,
             kind: fields.kind.0,
@@ -316,15 +343,29 @@ pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, 
             parent: fields.parent.0.or(fields.epic),
             blocked_by,
             blocks,
-            comments: fields
-                .comments
-                .0
-                .into_iter()
-                .map(|comment| comment_of(comment, deadline))
-                .collect::<Result<_, _>>()?,
+            comments,
         });
     }
+    export.check_keys("Jira", SHAPES, "key")?;
     Ok(export)
+}
+
+/// The Markdown of `what` (a description or comment) of the issue `key`; `None` where
+/// it is left out, as `skipped` tells.
+fn converted(
+    text: &RichText,
+    what: &str,
+    key: &str,
+    deadline: Deadline,
+    skipped: &mut Vec<(String, String)>,
+) -> Option<String> {
+    match text.to_markdown(deadline) {
+        Ok(markdown) => Some(markdown),
+        Err(why) => {
+            skipped.push((key.to_owned(), format!("{what} is left out: {why}")));
+            None
+        }
+    }
 }
 
 /// The keys of the issues that block an issue and that it blocks, of its links.
@@ -343,13 +384,4 @@ fn blocking(links: Many<JiraLink>) -> (Vec<String>, Vec<String>) {
         blocked_by.extend(link.inward.0);
     }
     (blocked_by, blocks)
-}
-
-fn comment_of(comment: JiraComment, deadline: Deadline) -> Result<IssueComment, AppError> {
-    deadline.check()?;
-    Ok(IssueComment {
-        author: comment.author.0.unwrap_or_default(),
-        markdown: comment.body.to_markdown(deadline)?,
-        created_at: comment.created.0.as_deref().and_then(parse_millis),
-    })
 }

@@ -37,7 +37,9 @@ use super::bundle::{check_json_safety, read_bounded_file};
 use super::bundle_stream::check_parse_deadline;
 use super::staged::StagedArchive;
 use super::staged_authors::StagedAuthors;
-use super::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode};
+use super::summary::{
+    BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, truncate_chars,
+};
 use super::{App, ImportOptions};
 use crate::error::{AppError, Reason};
 
@@ -62,6 +64,10 @@ const MAX_COLUMNS: usize = 2_000;
 
 /// The views a board of issues has besides its cards (Kanban and Gantt).
 const VIEWS: usize = 2;
+
+/// The most items an import of an export makes: the board, its cards, their comments
+/// and its views.
+pub(crate) const MAX_ITEMS: usize = 1 + MAX_ISSUES + MAX_COMMENTS + VIEWS;
 
 /// One issue of an export, as each tracker's reader gives it.
 #[derive(Debug, Default, Clone)]
@@ -110,6 +116,42 @@ pub(crate) struct Export {
     pub(crate) issues: Vec<Issue>,
     /// What of the export was left out, and why: `(item, reason)`.
     pub(crate) skipped: Vec<(String, String)>,
+    /// How many issues were left out for having no key.
+    keyless: usize,
+}
+
+impl Export {
+    /// Leaves out an issue titled `title` that has no `member` (its key), telling so.
+    pub(crate) fn skip_keyless(&mut self, title: Option<&str>, member: &str) {
+        let title = title.map(str::trim).filter(|title| !title.is_empty());
+        self.skipped.push((
+            truncate_chars(title.unwrap_or("an issue"), 80),
+            format!("it has no `{member}`; it is left out"),
+        ));
+        self.keyless += 1;
+    }
+
+    /// Refuses an export of `tracker` whose every issue was left out for having no
+    /// `member`: it is no export of its `shapes`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the 400 of [`not_a_shape`].
+    pub(crate) fn check_keys(
+        &self,
+        tracker: &str,
+        shapes: &str,
+        member: &str,
+    ) -> Result<(), AppError> {
+        if self.issues.is_empty() && self.keyless > 0 {
+            return Err(not_a_shape(
+                tracker,
+                shapes,
+                format_args!("no issue has a `{member}`"),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// What an export is read with.
@@ -194,9 +236,8 @@ impl App {
             .map_err(|error| {
                 AppError::internal(format_args!("tracker conversion task failed: {error}"))
             })??;
-        let items = MAX_ISSUES + MAX_COMMENTS + VIEWS;
         let limits = BundleLimits {
-            max_entries: u64::try_from(items).unwrap_or(u64::MAX),
+            max_entries: u64::try_from(MAX_ITEMS).unwrap_or(u64::MAX),
             ..*limits
         };
         self.commit_staged_archive(staged, None, options, &limits)
