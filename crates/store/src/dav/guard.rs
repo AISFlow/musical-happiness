@@ -20,11 +20,13 @@ pub(crate) async fn ancestors_in_tx(
     scope: &mut Scope<'_>,
     node_id: &str,
 ) -> Result<Vec<String>, StoreError> {
-    let mut sql = scope
-        .sql("WITH RECURSIVE anc AS (SELECT parent_id AS id, 1 AS step FROM dav_nodes WHERE id = ");
+    let mut sql = scope.sql(
+        "WITH RECURSIVE anc AS (SELECT parent_id AS id, 1 AS step FROM dav_nodes \
+         WHERE deleted_at IS NULL AND id = ",
+    );
     sql.bind(Id(node_id)).push(
         " UNION ALL SELECT n.parent_id, a.step + 1 FROM dav_nodes AS n JOIN anc AS a \
-         ON n.id = a.id) CYCLE id SET in_cycle USING walked \
+         ON n.id = a.id WHERE n.deleted_at IS NULL) CYCLE id SET in_cycle USING walked \
          SELECT id FROM anc WHERE id IS NOT NULL AND NOT in_cycle ORDER BY step",
     );
     scope.all(sql).await
@@ -121,7 +123,11 @@ pub(crate) async fn node_in_tx(
     scope: &mut Scope<'_>,
     node_id: &str,
 ) -> Result<Option<DavNode>, StoreError> {
-    let mut sql = scope.sql(["SELECT ", DAV_NODE_COLUMNS, " FROM dav_nodes WHERE id = "]);
+    let mut sql = scope.sql([
+        "SELECT ",
+        DAV_NODE_COLUMNS,
+        " FROM dav_nodes WHERE deleted_at IS NULL AND id = ",
+    ]);
     sql.bind(Id(node_id));
     scope.first(sql).await
 }

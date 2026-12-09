@@ -383,6 +383,7 @@ pub(crate) fn purged_without_files(records: u64) -> Purged {
     Purged {
         records,
         files: Vec::new(),
+        zeroed_blob_paths: Vec::new(),
     }
 }
 

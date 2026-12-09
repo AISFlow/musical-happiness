@@ -8,10 +8,12 @@
   import CheckIcon from '@lucide/svelte/icons/check';
   import RepeatIcon from '@lucide/svelte/icons/repeat';
 
+  import DeadlineBadge from '$lib/components/deadline/DeadlineBadge.svelte';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { recurrenceText } from '$lib/components/recurrence/recurrence-text.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { parseCalendarDate } from '$lib/logic/dates.ts';
+  import { isFixedDeadline } from '$lib/logic/deadline.ts';
   import { doneChoices } from '$lib/logic/done-rule.ts';
   import type { TodayCardItem } from '$lib/state/backend.ts';
   import type { TodayHubStore } from '$lib/state/today-hub.svelte.ts';
@@ -101,6 +103,15 @@
                     <RepeatIcon class="size-3 shrink-0" aria-hidden="true" />
                     <span class="truncate">{repeatSummary}</span>
                   </span>
+                {/if}
+                {#if isFixedDeadline(card.deadlineTzMode) && typeof card.dueAtMillis === 'number'}
+                  <DeadlineBadge
+                    mode={card.deadlineTzMode}
+                    end={card.dueAtMillis}
+                    locale={store.workspace.locale}
+                    timeZone={store.workspace.regional.timeZone}
+                    hourCycle={store.workspace.regional.hourCycle}
+                  />
                 {/if}
                 <span
                   class={[

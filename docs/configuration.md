@@ -245,6 +245,7 @@ Cloudflare R2는 같은 규칙이 기본으로 7일이다. 다른 S3 호환 저�
 | 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
 |---|---|---|---|---|
 | `allow_public_links` | `FVOCI_ALLOW_PUBLIC_LINKS` | 참·거짓 | `false` | 참이면 보드와 위키를 읽기 토큰으로 공개 공유할 수 있다. 거짓이면 어느 읽기 토큰도 맞지 않는다 |
+| `feedback_form_token` | `FVOCI_FEEDBACK_FORM_TOKEN` | 문자열 | `""` | 비어 있지 않으면 앱 안의 네이티브 피드백(`POST /api/v1/feedback`)을 저장하면서 해당 보드 접수 폼으로도 함께 전달한다 |
 | `feature_flags` | — | 문자열에서 문자열로의 객체 | `{}` | 웹앱에 넘기는 기능 표시(`getClientConfig`의 `featureFlags`) |
 | `name_display` | `FVOCI_NAME_DISPLAY` | 문자열 | `"username"` | 웹앱이 다른 사용자의 이름을 보이는 방식(`getClientConfig`의 `nameDisplay`) |
 | `show_email_addresses` | `FVOCI_SHOW_EMAIL_ADDRESSES` | 참·거짓 | `false` | 사용자 목록에 이메일을 싣는지 |

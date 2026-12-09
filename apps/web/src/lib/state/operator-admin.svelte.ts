@@ -17,6 +17,7 @@ import {
   type PersonalDataPackage,
   type PrivacyDestructionEntry,
 } from './backend.ts';
+import { OperatorGrowthStore } from './operator-growth.svelte.ts';
 import { OperatorMailStore } from './operator-mail.svelte.ts';
 import { OperatorPlansStore } from './operator-plans.svelte.ts';
 
@@ -78,6 +79,8 @@ export class OperatorAdminStore {
   readonly mail: OperatorMailStore;
   /** The tab of the organizations' plans. */
   readonly plans: OperatorPlansStore;
+  /** The tab of the signup valve, waitlist, and native feedback inbox. */
+  readonly growth: OperatorGrowthStore;
 
   readonly selectedUser = $derived<OperatorUserSummary | undefined>(
     this.searchResults.find((user) => user.id === this.selectedUserId),
@@ -103,6 +106,7 @@ export class OperatorAdminStore {
     };
     this.mail = new OperatorMailStore(api, hooks);
     this.plans = new OperatorPlansStore(api, hooks);
+    this.growth = new OperatorGrowthStore(api, hooks);
   }
 
   #intercept(error: unknown, initialLoad = false): boolean {

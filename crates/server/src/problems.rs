@@ -20,6 +20,8 @@ use crate::error_response::problems_only;
 
 mod ai;
 mod archive;
+mod boards;
+mod diary;
 mod geo;
 mod passkeys;
 mod plans;
@@ -270,57 +272,12 @@ fn describe_the_rest(reason: Reason) -> &'static str {
         .or_else(|| describe_spreadsheet(reason))
         .or_else(|| describe_search(reason))
         .or_else(|| describe_page_tree(reason))
-        .or_else(|| describe_diary(reason))
+        .or_else(|| diary::describe_diary(reason))
         .or_else(|| webhooks::describe_webhooks(reason))
+        .or_else(|| describe_access(reason))
         .or_else(|| passkeys::describe_passkeys(reason))
+        .or_else(|| boards::describe_boards(reason))
         .unwrap_or_else(|| describe_editing_together(reason))
-}
-
-/// The descriptions of the reasons of a diary: its one entry a day, and how many
-/// entries and diaries there may be; and of how many units, chapters and emoji.
-fn describe_diary(reason: Reason) -> Option<&'static str> {
-    Some(match reason {
-        Reason::DayTaken => {
-            "Status 409. The day of the diary has an entry, and a diary has one entry a day: \
-             when an entry is restored from the trash to a day that was written anew since. \
-             Nothing was changed. Deleting the entry of the day makes room for the one in \
-             the trash. (Making the entry of a day that has one is no error: \
-             `createDiaryEntry` answers with the entry there is. An archive that holds two \
-             entries of one day is a bad request, as any archive that is wrong in itself.)"
-        }
-        Reason::TooManyEntries => {
-            "Status 400. The diary would have more entries than a diary may, which `limit` \
-             tells (40000; entries in the trash are not counted): when an entry is made, \
-             restored or imported. Nothing was changed."
-        }
-        Reason::TooManyDiaries => {
-            "Status 400. The space would have more diaries than a space may, which `limit` \
-             tells (20; diaries in the trash are not counted): when a diary is made, restored \
-             or imported. Nothing was changed."
-        }
-        Reason::TooManyUnits => {
-            "Status 400. The course would have more units than a course may, which `limit` \
-             tells (2000; units in the trash and chapters are not counted): when a unit is \
-             made, restored or imported. Nothing was changed. Deleting units makes room."
-        }
-        Reason::TooManyCards => {
-            "Status 400. The board would have more cards than a board may, which `limit` \
-             tells (10000; templates and cards in the trash are not counted, sub-cards are): \
-             when a card is made, copied, restored, imported, made from a template, or made \
-             as the next card of one that repeats. Nothing was changed. Deleting cards makes \
-             room; a template can still be made."
-        }
-        Reason::TooManyChapters => {
-            "Status 400. The course would have more chapters than a course may, which `limit` \
-             tells (200; chapters in the trash are not counted): when a chapter is made, \
-             restored or imported. Nothing was changed. Deleting chapters makes room."
-        }
-        Reason::TooManyReactions => {
-            "Status 400. The block has as many different emoji as a block may, which `limit` \
-             tells (20): when a reaction adds one it has not (`addReaction`). Nothing changed."
-        }
-        _ => return None,
-    })
 }
 
 /// The descriptions of the reasons of the limits of a wiki's tree, and of how many
@@ -818,49 +775,8 @@ async fn handle_problems(OriginalUri(asked): OriginalUri) -> Response {
     text_page(page)
 }
 
-fn describe_access(reason: Reason) -> Option<&'static str> {
-    Some(match reason {
-        Reason::AdminRequired => "Status 403. Only an administrator of the server may do this.",
-        Reason::PasswordConfirmationRequired => {
-            "Status 403, on SaaS operator endpoints (`/api/v1/operator/*`): the administrator session has not confirmed its password recently. Call `confirmPassword` and retry."
-        }
-        Reason::ProcessingSuspended => {
-            "Status 403: personal data processing for this account is suspended under PIPA Article 37. Workspace, container, API token, MCP, and WebSocket operations are blocked while `getMe`, `getMyPersonalData`, `reconsent`, account deletion, and `logout` remain available."
-        }
-        Reason::TeamSelfJoining => {
-            "Status 403. While joined as organization administrator, you cannot add yourself to a team. Another workspace administrator may add you. Direct board roles end with the administrative joining."
-        }
-        Reason::GuestRoleLimit => "Status 403. A guest of a workspace has no role above editor.",
-        Reason::GuestCannotJoinTeam => {
-            "Status 409. A guest of a workspace cannot be added to a team: only workspace members who work there belong to one."
-        }
-        Reason::SharingDisabled => {
-            "Status 403. Sharing a board with whoever has its link is turned off in the configuration of this server."
-        }
-        Reason::TokenForbiddenEndpoint => {
-            "Status 403, for a request with a personal API token (`Authorization: Bearer fvoci_pat_...`) to an operation that is not open to one: what is of the account (its password, sessions, tokens, notifications and settings), of who is on what (members, invitations, groups), of what is shared (public links), and of an administrator (`/org/...`). Status 401 for the handshake of the websocket, which a token opens for nothing. A token is sent in the `Authorization` header alone; in the session cookie it opens nothing. Sign in, or do it in the app."
-        }
-        Reason::TokenScopeInsufficient => {
-            "Status 403, for a request with a personal API token that reads only (`scope` `read`) to an operation that writes. Make a token that reads and writes (`createApiToken` with `scope` `write`)."
-        }
-        Reason::ApiTokensDisallowed => {
-            "Status 403, for a request with a personal API token to a workspace whose organization takes only sessions made through its provider and gives its workspaces to no token (`allowApiTokens` of the organization off). An administrator of it switches that on."
-        }
-        Reason::TokenRateLimited => {
-            "Status 429, for a request with a personal API token: the token, or the tokens that reach the workspace's organization together, sent as many requests as they may in a minute. Wait for as many seconds as `Retry-After` says."
-        }
-        Reason::TokenExpiredForOrganization => {
-            "Status 401, for a request with a personal API token to a workspace whose organization takes only sessions made through its provider: the token was made more than 90 days ago, which such an organization lets no token be, also one made to last longer before the organization took only such sessions. Its owner makes another."
-        }
-        Reason::TooManyApiTokens => {
-            "Status 400, for making a personal API token: the account holds as many tokens that open anything (not taken back, not past their end) as one may, which `limit` tells (25). Nothing was made. Taking one back makes room."
-        }
-        Reason::ProviderChanged => {
-            "Status 409, for making a personal API token from a session made through the organization's provider: the provider has been removed, switched off or changed since the session was made. Nothing was made, and the session stays signed in for the rest. Sign in through the provider again (`startOidcLogin`) and make the token from the session that comes of it."
-        }
-        _ => return None,
-    })
-}
+mod access;
+use self::access::describe_access;
 
 #[cfg(test)]
 mod tests;

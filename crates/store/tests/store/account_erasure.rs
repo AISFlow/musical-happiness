@@ -749,7 +749,7 @@ async fn record_course_meetings_and_exams(
                 title: "erasure exam".to_owned(),
                 exam_date: Some("2026-12-01".to_owned()),
                 max_score: 100.0,
-                description: String::new(),
+                ..NewCourseExam::default()
             }
             .check_request()
             .expect("valid exam"),

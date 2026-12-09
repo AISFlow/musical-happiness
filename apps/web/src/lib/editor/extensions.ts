@@ -47,6 +47,7 @@ import { FileBlock } from './file-block.ts';
 import { fileUrl } from './files.ts';
 import { KeyReadsCaret } from './key-caret.ts';
 import { BlockMath, InlineMath } from './math-nodes.ts';
+import type { NoteQueryHost } from './note-query.ts';
 import { Reference, type ReferenceOptions } from './reference.ts';
 import { isAllowedHref, isFileId, isUserId } from './schema.ts';
 import { BodyDocument, BodyTable, BodyTableCell, BodyTableHeader, BodyTableRow } from './table.ts';
@@ -328,6 +329,8 @@ export interface BodyExtensionOptions {
   reference?: Partial<ReferenceOptions>;
   /** Without it board views are drawn as views the reader may not see (board-view.ts). */
   boardView?: BoardViewOptions;
+  /** What the questions of the notes ask, as it is now; without it they are their text. */
+  notes?: () => NoteQueryHost | undefined;
   /** Without it none is written, and those there are drawn as what the reader may not see (transclusion.ts). */
   transclusion?: TransclusionOptions;
 }
@@ -346,7 +349,7 @@ export function bodyExtensions(options: BodyExtensionOptions = {}): AnyExtension
     TaskList,
     BodyTaskItem.configure({ nested: true }),
     Blockquote,
-    BodyCodeBlock,
+    BodyCodeBlock.configure({ notes: options.notes ?? (() => undefined) }),
     HorizontalRule,
     HardBreak,
     FileImage,
