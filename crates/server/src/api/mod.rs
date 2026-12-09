@@ -6,6 +6,7 @@ mod accounting_data;
 mod admin;
 mod ai;
 mod api_tokens;
+mod appearances;
 mod archive;
 mod attachments;
 mod auth;
@@ -17,6 +18,7 @@ mod board_spreadsheet;
 mod body;
 mod body_versions;
 mod booking_pages;
+mod bookmarks;
 mod calendar_feed;
 mod card_activity;
 mod card_comments;
@@ -271,7 +273,8 @@ fn routes() -> Routes {
         .merge(templates::routes())
         .merge(time_entries::routes())
         .merge(users::routes())
-        .merge(workspace::routes());
+        .merge(workspace::routes())
+        .merge(appearances::routes());
     Routes {
         json,
         accounting: accounting_data::routes(),
@@ -297,6 +300,7 @@ fn upload_routes() -> OpenApiRouter<App> {
         .merge(trip_xlsx::upload_routes())
         .merge(library::upload_routes())
         .merge(catalogs::upload_routes())
+        .merge(appearances::upload_routes())
 }
 
 /// The routes before a session: what asks whether the server is there needs none either.
@@ -363,20 +367,8 @@ pub fn router(app: &App) -> Router<App> {
         ))
 }
 
-/// The administration routes, with their full paths (`/api/v1/admin/...`).
-///
-/// They are to be served on the local Unix socket only, and refuse every request that
-/// arrives another way. Whatever else is asked on that socket gets a 404.
-pub fn admin_router() -> Router<App> {
-    // The one body this socket takes is a password; it gets the small limit, and the
-    // refusal in the API's own format.
-    admin::routes()
-        .layer(from_fn_with_state(
-            UNAUTHENTICATED_BODY_LIMIT,
-            limit_request_body,
-        ))
-        .layer(DefaultBodyLimit::disable())
-}
+/// The administration routes, served on the local Unix socket only ([`admin::router`]).
+pub use admin::router as admin_router;
 
 /// Refuses cross-site forged state-changing requests (`Origin` + `X-Requested-With`).
 pub(crate) async fn guard_against_forgery(

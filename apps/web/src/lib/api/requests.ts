@@ -18,6 +18,7 @@ import {
 } from '../state/backend.ts';
 import type { AccountingData } from '../state/accounting-types.ts';
 import type { ApiTokens } from '../state/api-tokens.ts';
+import type { PageAppearancesApi } from '../state/appearance-types.ts';
 import type { CalendarFeed } from '../state/calendar-feed.ts';
 import type { DavTokens } from '../state/dav-tokens.ts';
 import type { CardActivity } from '../state/activity-types.ts';
@@ -225,6 +226,10 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   /** The taste and place catalogs, fetched as their own chunk on first use (`catalogs.ts`). */
   readonly catalogs = lazyClient<CatalogsApi>(() =>
     import('./catalogs.ts').then(({ ServerCatalogs }) => new ServerCatalogs(this.#http)),
+  );
+  /** Page icons, cover banners and bookmark unfurls, fetched as their own chunk (`appearances.ts`). */
+  readonly pageAppearances = lazyClient<PageAppearancesApi>(() =>
+    import('./appearances.ts').then((api) => new api.ServerPageAppearances(this.#http)),
   );
   /** Passkeys, the step-up and organizations' deletion, fetched as their own chunk (`security.ts`). */
   readonly security = lazyClient<Security>(() =>

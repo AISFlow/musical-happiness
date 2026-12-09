@@ -118,7 +118,7 @@ impl Page {
     }
 
     /// Up to `limit` characters of the text under `index`, its spaces as they are.
-    pub(super) fn text_bounded(&self, index: usize, limit: usize) -> String {
+    pub(in crate::app) fn text_bounded(&self, index: usize, limit: usize) -> String {
         let mut text = String::new();
         let mut count = 0;
         let mut stack = vec![index];
@@ -169,7 +169,7 @@ impl Page {
 
 /// The page of `html`, as a browser would build it, without what [`LEFT_OUT`] names:
 /// of a page that passes a bound of [`Spent`] or [`READING_TIME`], what came before.
-pub(super) fn parse(html: &str) -> Page {
+pub(in crate::app) fn parse(html: &str) -> Page {
     parse_within(html, READING_TIME)
 }
 

@@ -4,6 +4,8 @@
 mod accounting;
 #[path = "workspace_operations/actions.rs"]
 mod actions;
+#[path = "workspace_operations/appearances.rs"]
+mod appearances;
 #[path = "workspace_operations/boards.rs"]
 mod boards;
 #[path = "workspace_operations/catalogs.rs"]
@@ -470,6 +472,7 @@ async fn exercise_all(case: &mut Case, server: &TestServer, fakes: &Fakes<'_>) {
     routines::exercise(case).await;
     accounting::exercise(case, server).await;
     catalogs::exercise(case).await;
+    appearances::exercise(case, fakes.site).await;
     service::exercise(case, server, fakes.oidc, fakes.smtp).await;
     mail_events::exercise(case, server, fakes.sns).await;
     case.assert_complete();

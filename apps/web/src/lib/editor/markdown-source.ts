@@ -191,6 +191,13 @@ class Writer {
         const label = this.label(attr(node, 'id'), true);
         return `![[${label}${heading === '' ? '' : `#${heading}`}]]`;
       }
+      case 'columnList': {
+        const cols = (node.content ?? []).map((col) => this.blocks(col.content ?? []));
+        if (cols.length < 2 || cols.length > 3 || cols.some((c) => c.trim() === '')) {
+          throw new Unwritable();
+        }
+        return `:::columns\n\n${cols.join('\n\n:::column\n\n')}\n\n:::`;
+      }
       default:
         throw new Unwritable();
     }

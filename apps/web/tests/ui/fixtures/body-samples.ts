@@ -100,6 +100,27 @@ export const SAMPLES: Record<'everything', DocNode> = {
         ],
       },
       { type: 'callout', attrs: { tone: 'tip' }, content: [paragraph(text('알아 두면 좋은 점.'))] },
+      {
+        type: 'columnList',
+        content: [
+          { type: 'columnItem', content: [paragraph(text('첫째 단'))] },
+          {
+            type: 'columnItem',
+            content: [
+              {
+                type: 'bookmarkCard',
+                attrs: {
+                  url: 'https://fvoci.dev/docs',
+                  domain: 'fvoci.dev',
+                  title: 'fvoci 문서',
+                  description: '다단 레이아웃과 북마크 카드 안내',
+                  siteName: 'fvoci',
+                },
+              },
+            ],
+          },
+        ],
+      },
     ],
   },
 };

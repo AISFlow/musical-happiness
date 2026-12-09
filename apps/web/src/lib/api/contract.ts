@@ -4653,6 +4653,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/appearances/{targetKind}/{targetId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read appearance (`icon`, gradient preset, or cover metadata) of a container or block. */
+        get: operations["getAppearance"];
+        /** Update appearance (`icon`, `coverKind`, `coverPreset`, `coverPosition`) of a container or block. */
+        put: operations["putAppearance"];
+        post?: never;
+        /** Clear all custom appearance settings (and release any cover image blob) on a container or block. */
+        delete: operations["deleteAppearance"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/appearances/{targetKind}/{targetId}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stream the uploaded cover image of a container or block (`nosniff`, sandboxed CSP, strong `ETag`). */
+        get: operations["getAppearanceCover"];
+        /** Upload a raster cover image (`<= 5 MiB`, PNG/JPEG/WebP/GIF/AVIF) via `StreamingBlobSink`. */
+        put: operations["uploadAppearanceCover"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/archive/export": {
         parameters: {
             query?: never;
@@ -6390,6 +6427,30 @@ export interface paths {
          *     sent. The card it became stays. Cancelling a slot cancelled before changes nothing.
          */
         post: operations["cancelBookedSlot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/bookmarks/unfurl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unfurl a web address into sanitized plain-text preview card metadata.
+         * @description Validates `http://` or `https://` and every redirect hop (`<= 3` hops) against private,
+         *     loopback, link-local, and metadata IPs via `egress::check_target` + `CheckedResolver`,
+         *     enforces a `5s` deadline and `<= 1 MiB` HTML read with zero forwarded credentials, omits
+         *     all third-party image URLs (PIPA zero-IP-leak), and refuses `diary` containers and
+         *     personal spaces (`403 bookmark_egress_disabled`).
+         */
+        post: operations["unfurlBookmark"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13625,6 +13686,11 @@ export interface components {
             workspaceId: string;
         };
         /**
+         * @description What an appearance row decorates (`container` or `block`).
+         * @enum {string}
+         */
+        AppearanceTargetKind: "container" | "block";
+        /**
          * @description How a `RandomAssignment` draws.
          * @enum {string}
          */
@@ -14303,7 +14369,7 @@ export interface components {
             /** @description The created, moved, or duplicated view block. */
             view: components["schemas"]["Block"];
         };
-        /** @description A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 8, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes. */
+        /** @description A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 9, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes. */
         Body: {
             [key: string]: unknown;
         };
@@ -15658,7 +15724,7 @@ export interface components {
          * @description Why the Markdown of a body does not hold one of its blocks as it is.
          * @enum {string}
          */
-        ComplexBlockReason: "merged_cell" | "cell_with_blocks" | "uneven_table" | "unwritten_formula" | "heading_with_break" | "markup_in_summary" | "board_view" | "transclusion_heading";
+        ComplexBlockReason: "merged_cell" | "cell_with_blocks" | "uneven_table" | "unwritten_formula" | "heading_with_break" | "markup_in_summary" | "board_view" | "transclusion_heading" | "column_layout" | "bookmark_card";
         /** @description A computed date, as a date value of one point. */
         ComputedDate: {
             /** @description The day (`YYYY-MM-DD`) or the moment (milliseconds since the Unix epoch). */
@@ -16163,6 +16229,21 @@ export interface components {
          * @enum {string}
          */
         CoverImageType: "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif";
+        /**
+         * @description Which kind of cover banner an appearance displays.
+         * @enum {string}
+         */
+        CoverKind: "none" | "gradient" | "blob";
+        /**
+         * @description Closed set of raster image MIME types accepted for cover uploads (SVG excluded).
+         * @enum {string}
+         */
+        CoverMime: "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/avif";
+        /**
+         * @description Closed whitelist of 10 semantic gradient cover tokens mapped to theme CSS variables.
+         * @enum {string}
+         */
+        CoverPreset: "slate" | "sand" | "sunset" | "amber" | "sage" | "forest" | "ocean" | "indigo" | "plum" | "rose";
         /** @description The body that makes a catalog. */
         CreateCatalog: {
             /** @description What it collects. */
@@ -21026,6 +21107,31 @@ export interface components {
             /** @description The identifier of the wiki the page is of. */
             wikiId: string;
         };
+        /** @description Appearance state of a container or block (`icon` + `cover`). */
+        PageAppearance: {
+            /** @description Active cover banner mode (`none`, `gradient`, or `blob`). */
+            coverKind: components["schemas"]["CoverKind"];
+            coverMime: components["schemas"]["CoverMime"] | null;
+            /**
+             * Format: int32
+             * @description Vertical focal point percentage (`0..=100`, default `50`).
+             */
+            coverPosition: number;
+            coverPreset: components["schemas"]["CoverPreset"] | null;
+            /** @description Optional emoji or short icon token (`1..=32` chars). */
+            icon: string | null;
+            /** @description Target identifier. */
+            targetId: string;
+            /** @description Target kind (`container` or `block`). */
+            targetKind: components["schemas"]["AppearanceTargetKind"];
+            /**
+             * Format: int64
+             * @description Last update timestamp in milliseconds since the Unix epoch (`0` when unset).
+             */
+            updatedAt: number;
+            /** @description Workspace identifier owning the target. */
+            workspaceId: string;
+        };
         /**
          * @description What a comment on a page is changed to: its text, written over the comment as it was
          *     read.
@@ -22313,6 +22419,18 @@ export interface components {
             updatedAt: number;
             /** @description A board's views, naming nobody; empty for a wiki. */
             views: components["schemas"]["Block"][];
+        };
+        /** @description Request body for `PUT /w/{workspaceId}/appearances/{targetKind}/{targetId}`. */
+        PutAppearanceRequest: {
+            coverKind?: components["schemas"]["CoverKind"] | null;
+            /**
+             * Format: int32
+             * @description Optional vertical focal position (`0..=100`).
+             */
+            coverPosition?: number | null;
+            coverPreset?: components["schemas"]["CoverPreset"] | null;
+            /** @description Optional icon update: omitted keeps current icon, `null` or `""` clears it. */
+            icon?: string | null;
         };
         /** @description One member's day of a routine to write. */
         PutRoutineLog: {
@@ -24753,6 +24871,30 @@ export interface components {
             sortOrder?: number | null;
             /** @description Updated linked user identifier (`Some(None)` clears). */
             userId?: string | null;
+        };
+        /** @description Request body for `POST /w/{workspaceId}/bookmarks/unfurl`. */
+        UnfurlBookmarkRequest: {
+            /** @description Optional container identifier where the bookmark is being inserted. */
+            containerId?: string | null;
+            /** @description Target `http://` or `https://` URL to unfurl. */
+            url: string;
+        };
+        /**
+         * @description Sanitized web preview card metadata returned by `POST /w/{workspaceId}/bookmarks/unfurl`.
+         *
+         *     Contains only plain text and the validated URL/domain — never third-party image URLs.
+         */
+        UnfurledBookmark: {
+            /** @description Sanitized plain-text description (`""` when absent). */
+            description: string;
+            /** @description Lowercase host/domain badge. */
+            domain: string;
+            /** @description Sanitized plain-text site name (`""` when absent). */
+            siteName: string;
+            /** @description Sanitized plain-text title (falls back to `domain` when the page has no title). */
+            title: string;
+            /** @description Resolved `http://` or `https://` URL (credentials stripped, capped at 2,048 chars). */
+            url: string;
         };
         /** @description A unit or chapter of a course. */
         Unit: {
@@ -32728,6 +32870,317 @@ export interface operations {
             };
         };
     };
+    getAppearance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The kind of appearance target: `container` or `block`. 400 for anything else. */
+                targetKind: string;
+                /** @description The identifier of the container or block whose icon or cover banner is read or changed. */
+                targetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current appearance state (defaults when unset). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageAppearance"];
+                };
+            };
+            /** @description Target does not exist or caller cannot view it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putAppearance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The kind of appearance target: `container` or `block`. 400 for anything else. */
+                targetKind: string;
+                /** @description The identifier of the container or block whose icon or cover banner is read or changed. */
+                targetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutAppearanceRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated appearance state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageAppearance"];
+                };
+            };
+            /** @description Invalid appearance fields. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Caller lacks edit permission on the owning container. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Target does not exist or caller cannot view it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteAppearance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The kind of appearance target: `container` or `block`. 400 for anything else. */
+                targetKind: string;
+                /** @description The identifier of the container or block whose icon or cover banner is read or changed. */
+                targetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Appearance cleared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Caller lacks edit permission on the owning container. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Target does not exist or caller cannot view it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getAppearanceCover: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` of the snapshot the client keeps, as an answer of this operation told it to the same user: where the snapshot reads the same now, it is answered 304 with no body, and the client shows the one it keeps. A list of tags is compared with each, and `W/` before one is not looked at. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The kind of appearance target: `container` or `block`. 400 for anything else. */
+                targetKind: string;
+                /** @description The identifier of the container or block whose icon or cover banner is read or changed. */
+                targetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cover image stream. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Cover image matches `If-None-Match`. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Target or blob cover does not exist, or caller cannot view it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    uploadAppearanceCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The kind of appearance target: `container` or `block`. 400 for anything else. */
+                targetKind: string;
+                /** @description The identifier of the container or block whose icon or cover banner is read or changed. */
+                targetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: binary
+                     * @description The file. An upload needs the part to have a file name; an archive to import
+                     *     does not.
+                     */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Cover uploaded and attached. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageAppearance"];
+                };
+            };
+            /** @description Missing file part or unsupported/non-raster image format. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Caller lacks edit permission on the owning container. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Target does not exist or caller cannot view it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Cover image exceeds 5 MiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Organization storage quota is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     exportWorkspaceArchive: {
         parameters: {
             query?: never;
@@ -35627,6 +36080,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BookedSlot"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unfurlBookmark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnfurlBookmarkRequest"];
+            };
+        };
+        responses: {
+            /** @description Sanitized web preview card metadata. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnfurledBookmark"];
+                };
+            };
+            /** @description Invalid or non-public URL (`bookmark_url_refused`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Refused in diaries/personal spaces (`bookmark_egress_disabled`) or read-only containers. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Workspace or specified `containerId` not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Target timed out, redirected > 3 times, exceeded 1 MiB, or was not HTML (`bookmark_fetch_failed`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Per-user outbound unfurl rate limit reached. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

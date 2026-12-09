@@ -14,11 +14,11 @@
 //! AI sees it.
 
 mod article;
-mod charset;
-mod dom;
+pub(in crate::app) mod charset;
+pub(in crate::app) mod dom;
 mod feed;
 mod fetch;
-mod limits;
+pub(in crate::app) mod limits;
 mod markdown;
 mod records;
 mod target;

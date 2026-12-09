@@ -21,10 +21,9 @@ use links::{
     rename_links_in, shown_view,
 };
 
-/// The version of the set of nodes and marks a stored body is written in: 4 added the
-/// file block, 5 the table, 6 the toggle (`details`) and the callout, 7 the board view
-/// (`boardView`), 8 the transclusion (`transclusion`).
-pub const BODY_VERSION: i64 = 8;
+/// The version of the set of nodes and marks a stored body is written in: 6 added toggle
+/// & callout, 7 `boardView`, 8 `transclusion`, 9 `columnList`/`columnItem` & `bookmarkCard`.
+pub const BODY_VERSION: i64 = 9;
 
 /// The largest body, as serialized JSON, in bytes.
 pub const BODY_MAX_BYTES: usize = 8 * 1024 * 1024;

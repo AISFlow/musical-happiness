@@ -10,6 +10,7 @@ import type { Awareness } from 'y-protocols/awareness';
 import type { Doc } from 'yjs';
 
 import type { BoardViewHost } from './board-view-read.ts';
+import type { UnfurlBookmarkFn } from './bookmark-card.ts';
 import type { NoteQueryHost } from './note-query.ts';
 import type { TransclusionHost } from './transclusion-read.ts';
 import type { SuggestionEntry } from './extensions.ts';
@@ -229,4 +230,6 @@ export interface BodyEditorProps {
   onClickSuggestion?: ((suggestionId: string, anchor: HTMLElement) => void) | undefined;
   /** Invoked after every document-changing editor transaction (e.g. to refresh suggestion list). */
   onEditorDocChange?: ((editor: Editor) => void) | undefined;
+  /** Optional SSRF-safe `/북마크` unfurl callback (`POST /w/{ws}/bookmarks/unfurl`). */
+  unfurlBookmark?: UnfurlBookmarkFn | undefined;
 }

@@ -180,6 +180,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteCalendarFeed"
         | "deleteCardCitation"
         | "deleteBlockCitation"
+        | "deleteAppearance"
         | "removeWorkspaceMember"
         | "removeMember" => 1,
         _ => 0,
@@ -256,6 +257,7 @@ impl Named {
             ("{highlightId}", &self.reader.highlight),
             ("{attachmentId}", &self.attachment),
             ("{blockId}", &self.card),
+            ("{targetKind}", "block"),
             ("{targetId}", &self.card),
             ("{wikiId}", &self.wiki),
             ("{pageId}", &self.page),

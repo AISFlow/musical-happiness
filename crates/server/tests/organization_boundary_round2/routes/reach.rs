@@ -318,6 +318,12 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "listBlockCitations",
     "createBlockCitation",
     "deleteBlockCitation",
+    "getAppearance",
+    "putAppearance",
+    "deleteAppearance",
+    "getAppearanceCover",
+    "uploadAppearanceCover",
+    "unfurlBookmark",
 ];
 
 /// The paper library and citation operations under `/w/{workspaceId}`.

@@ -91,6 +91,15 @@ export const callout = (tone: string, ...content: DocNode[]): DocNode => ({
   attrs: { tone },
   content,
 });
+export const column = (...content: DocNode[]): DocNode => ({ type: 'columnItem', content });
+export const columns = (...content: DocNode[]): DocNode => ({ type: 'columnList', content });
+export const bookmarkCard = (attrs: {
+  url: string;
+  domain: string;
+  title: string;
+  description?: string;
+  siteName?: string;
+}): DocNode => ({ type: 'bookmarkCard', attrs });
 
 /** The people the documents mention. The third (gone) is deliberately not among them. */
 export const PEOPLE: Record<string, string> = {
@@ -425,6 +434,28 @@ export const HAND_MADE: Record<string, DocNode> = {
     transclusion('01930000-0000-7000-8000-0000000c0002', 'Steps'),
     toggle([text('Hidden part')], transclusion('01930000-0000-7000-8000-0000000c0003', 'Risks')),
     paragraph(text('After it')),
+  ),
+  'columns and bookmark cards': doc(
+    columns(
+      column(heading(3, text('Left')), paragraph(text('First column'))),
+      column(
+        callout('info', paragraph(text('Second column note'))),
+        bookmarkCard({
+          url: 'https://example.com/article',
+          domain: 'example.com',
+          title: 'Example Article',
+          description: 'Clean server-unfurled summary',
+          siteName: 'Example',
+        }),
+      ),
+      column(
+        bookmarkCard({
+          url: 'https://fvoci.dev',
+          domain: 'fvoci.dev',
+          title: 'fvoci.dev',
+        }),
+      ),
+    ),
   ),
 };
 

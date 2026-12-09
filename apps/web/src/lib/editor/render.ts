@@ -364,6 +364,8 @@ class BodyDrawing {
         return drawTransclusionPlace(this.#page, node.attrs?.id, node.attrs?.heading);
       case 'details':
       case 'callout':
+      case 'columnList':
+      case 'bookmarkCard':
         return drawBlock(this.#page, node, childrenOf, (tag, part, line) =>
           line ? this.#textblock(tag, part) : this.#container(tag, part),
         );

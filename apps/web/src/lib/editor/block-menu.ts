@@ -16,7 +16,9 @@ import type { Editor } from '@tiptap/core';
 import { m } from '$lib/i18n/paraglide/messages.js';
 
 import { runEditorTidy } from './body-tidy.ts';
+import { bookmarkEntry } from './bookmark-card.ts';
 import { CALLOUT } from './callout.ts';
+import { columnEntries } from './columns.ts';
 import { canOpenBlockFormula, openBlockFormula } from './math-nodes.ts';
 import { DEFAULT_TONE } from './schema-rules.ts';
 import type { SlashEntry } from './slash-menu.ts';
@@ -226,6 +228,8 @@ export function slashEntries(
   filing?: (editor: Editor) => void,
 ): SlashEntry[] {
   const tables = tableEntries(editor);
+  const columns = columnEntries(editor);
+  const bookmarks = bookmarkEntry(editor);
   const files = uploads ? [fileEntry()] : [];
   const views = boardViews?.(editor) ?? [];
   const studio = [
@@ -236,6 +240,15 @@ export function slashEntries(
   // Outside a table its one entry makes one; inside, its entries change it, and come first.
   const inTable = tables.some((entry) => entry.value !== 'table');
   return inTable
-    ? [...tables, ...blockEntries(editor), ...files, ...tidy]
-    : [...blockEntries(editor), ...tables, ...views, ...files, ...studio, ...tidy];
+    ? [...tables, ...blockEntries(editor), ...bookmarks, ...files, ...tidy]
+    : [
+        ...blockEntries(editor),
+        ...columns,
+        ...bookmarks,
+        ...tables,
+        ...views,
+        ...files,
+        ...studio,
+        ...tidy,
+      ];
 }

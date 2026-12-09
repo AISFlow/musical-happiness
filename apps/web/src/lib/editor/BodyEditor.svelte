@@ -33,8 +33,10 @@
 
   import { slashEntries } from './block-menu.ts';
   import { boardViewEntry, type BoardViewOptions } from './board-view.ts';
+  import type { BookmarkCardOptions } from './bookmark-card.ts';
   import { noteQueryEntry } from './note-query.ts';
   import { BodyTidy, fromTidy } from './body-tidy.ts';
+  import './column-layout.css';
   import EditorTools from './EditorTools.svelte';
   import {
     BODY_FIELD,
@@ -102,6 +104,7 @@
     onClickInlineThread,
     onClickSuggestion,
     onEditorDocChange,
+    unfurlBookmark,
   }: BodyEditorProps = $props();
 
   let host: HTMLDivElement;
@@ -235,6 +238,11 @@
         render: suggestionList({ kind: 'transclusion', label: m.editor_suggest_transclusions }),
       }
     : { allowed: false };
+  const bookmark: BookmarkCardOptions = {
+    unfurl: (url: string) =>
+      unfurlBookmark ? unfurlBookmark(url) : Promise.reject(new Error('unfurl unavailable')),
+    choices: choiceList({ kind: 'bookmark-paste', label: m.editor_bookmark_paste_label }),
+  };
   /** What the slash menu offers to put in a body as wide as the page: a board view, a transclusion, or a note query. */
   const wideEntries = (current: Editor): SlashEntry[] => [
     ...(viewEntries?.(current) ?? []),
@@ -302,6 +310,7 @@
               said = { text: m.editor_suggest_refused(), kind: 'suggest' };
             }),
           },
+          bookmark,
           emoji: {
             search: async (query) => {
               const found = searchEmoji(await loadEmoji(getLocale()), query);

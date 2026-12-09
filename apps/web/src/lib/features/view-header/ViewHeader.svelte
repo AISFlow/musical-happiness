@@ -59,8 +59,9 @@
   import ChoiceTool from './ChoiceTool.svelte';
   import { conditionCount } from './filter-edit.ts';
   import QuickFilters from './QuickFilters.svelte';
+  import RoundNewButton from './RoundNewButton.svelte';
   import { asideTools, viewTitle, type Icon } from './texts.ts';
-  import { INSIGHTS_ICON, viewMenuActions } from './view-export.ts';
+  import { INSIGHTS_ICON, viewMenuActions, type BoardAppearanceMenu } from './view-export.ts';
   import {
     dependenciesChoices,
     dependenciesName,
@@ -100,6 +101,8 @@
     onOpenInsights?: (() => void) | undefined;
     /** Opens the board's automations, for its admins; without it, "…" offers none. */
     onOpenAutomations?: (() => void) | undefined;
+    /** The board's icon and cover in "…"; given to its editors where the page dresses it. */
+    appearance?: BoardAppearanceMenu | undefined;
   }
 
   let {
@@ -115,6 +118,7 @@
     onOpenRnrStudio,
     onOpenInsights,
     onOpenAutomations,
+    appearance,
   }: Props = $props();
 
   const pickers = new PickerPresentation();
@@ -273,6 +277,7 @@
       onOpenRnrStudio,
       onOpenInsights: row ? undefined : onOpenInsights,
       onOpenAutomations,
+      appearance,
     }),
   );
 
@@ -472,24 +477,7 @@
 <QuickFilters {board} />
 
 {#if canEdit && !row}
-  <!--
-    "New" in the folded layout: a round button at the bottom of the board,
-    where a thumb is. Placed against the box of the board page; it stays
-    clear of the home indicator and rides on top of the on-screen keyboard.
-    The lists of the views end `--fab-room` (the board page's) below their
-    last card, which then scrolls clear of it; a table's last rows scroll
-    above its summary row, which stays at the bottom.
-  -->
-  <Button
-    aria-label={m['ViewHeader.new']()}
-    title={m['ViewHeader.new']()}
-    data-testid="new-card"
-    data-round
-    class="absolute right-4 bottom-[calc(1rem+var(--safe-bottom)+var(--keyboard))] z-20 size-14 rounded-full shadow-lg"
-    onclick={onAddCard}
-  >
-    <PlusIcon class="size-6" />
-  </Button>
+  <RoundNewButton {onAddCard} />
 {/if}
 
 <!-- Outside the header: in the folded row an open search field leaves the rest of it out of reach. -->

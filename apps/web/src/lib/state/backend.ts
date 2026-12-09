@@ -82,6 +82,7 @@ import type { BookingsOfBackend } from './booking-types.ts';
 import type { ComputedOfBackend } from './computed-types.ts';
 import type { WatchesOfBackend } from './watch-types.ts';
 import type { StarterTemplatesOfBackend, WikiRevisionsOfBackend } from './wiki-revisions-types.ts';
+import type { PageAppearancesOfBackend } from './appearance-types.ts';
 import type { WikisOfBackend } from './wiki-types.ts';
 import type { UserOrganization, WorkspaceEntry, WorkspaceInfo } from './workspace-types.ts';
 
@@ -174,6 +175,7 @@ export interface Backend
     StarterTemplatesOfBackend,
     InlineCommentsOfBackend,
     MigrationsOfBackend,
+    PageAppearancesOfBackend,
     ServerAuthorityOfBackend {
   // The reader and the people around them.
   me(): Promise<User>;

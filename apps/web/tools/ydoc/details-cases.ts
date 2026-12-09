@@ -44,6 +44,13 @@ const embed = (attrs: Record<string, AttributeValue>, ...children: RawNode[]): R
   attrs,
   children,
 });
+const col = (...children: RawNode[]): RawNode => ({ element: 'columnItem', children });
+const cols = (...children: RawNode[]): RawNode => ({ element: 'columnList', children });
+const bookmark = (attrs: Record<string, AttributeValue>, ...children: RawNode[]): RawNode => ({
+  element: 'bookmarkCard',
+  attrs,
+  children,
+});
 const PAGE = '01930000-0000-7000-8000-00000000b001';
 /** The identifier of the `n`th view. */
 const viewNumber = (n: number): string =>
@@ -91,6 +98,17 @@ export const DETAILS_REFUSED: RawCase[] = [
   { name: 'a board view without its view', root: [{ element: 'boardView' }, line('a')] },
   { name: 'a transclusion of what is no identifier', root: [line('a'), embed({ id: 'page-1' })] },
   { name: 'a transclusion of an empty heading', root: [embed({ id: PAGE, heading: '' })] },
+  {
+    name: 'a bookmark card with a javascript url',
+    root: [
+      line('a'),
+      bookmark({ url: 'javascript:alert(1)', domain: 'example.com', title: 'Bad' }),
+    ],
+  },
+  {
+    name: 'a bookmark card without its url',
+    root: [bookmark({ domain: 'example.com', title: 'Missing' }), line('a')],
+  },
 ];
 
 export const DETAILS_REPAIRS: RawCase[] = [
@@ -147,6 +165,12 @@ export const DETAILS_REPAIRS: RawCase[] = [
   {
     name: 'a toggle whose second part is a paragraph, in a toggle: the inner one goes',
     root: [toggle('outer', line('kept'), details(summary(text('in')), line('loose')))],
+  },
+  // A row of one column, or of four, is kept as it is: two who each take a column off a
+  // row of three, or add one to a row of two, at once leave it (contracts/body-vectors.json).
+  {
+    name: 'nested column lists: the outer column list goes',
+    root: [line('a'), cols(col(line('left')), col(cols(col(line('x')), col(line('y')))))],
   },
 ];
 

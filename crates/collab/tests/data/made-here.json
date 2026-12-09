@@ -362,6 +362,26 @@
       "update": "AQsBAAcBB2RlZmF1bHQDCXBhcmFncmFwaAcAAQAGBgABARBzdWdnZXN0aW9uRGVsZXRlBG51bGxEAQIIIHJlbW92ZWRGAQMQc3VnZ2VzdGlvbkRlbGV0ZW17Im1ldGEiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGQwMDJ8MDE5MzAwMDAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDBjMDAxfDIwMjYtMTItMDlUMDA6MDA6MDAuMDAwWiJ9RgELEHN1Z2dlc3Rpb25JbnNlcnQEbnVsbEQBDAYgYWRkZWRGAQ0Qc3VnZ2VzdGlvbkluc2VydG17Im1ldGEiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGQwMDF8MDE5MzAwMDAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDBjMDAxfDIwMjYtMTItMDlUMDA6MDA6MDAuMDAwWiJ9RgETDWlubGluZUNvbW1lbnQEbnVsbEQBFAhyZXZpZXdlZEYBFQ1pbmxpbmVDb21tZW50M3sidGhyZWFkSWQiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGUwMDEifQA="
     },
     {
+      "name": "two columns",
+      "update": "AQkBAAcBB2RlZmF1bHQDCmNvbHVtbkxpc3QHAAEAAwpjb2x1bW5JdGVtBwABAQMJcGFyYWdyYXBoBwABAgYEAAEDBVJpZ2h0RwEBAwpjb2x1bW5JdGVtBwABCQMJcGFyYWdyYXBoBwABCgYEAAELBExlZnQA"
+    },
+    {
+      "name": "three columns with callout and bookmark card",
+      "update": "ARMBAAcBB2RlZmF1bHQDCmNvbHVtbkxpc3QHAAEAAwpjb2x1bW5JdGVtBwABAQMJcGFyYWdyYXBoBwABAgYEAAEDBUNvbCAzRwECAwxib29rbWFya0NhcmQoAAEJA3VybAF3Fmh0dHBzOi8vZnZvY2kuZGV2L2RvY3MoAAEJBmRvbWFpbgF3CWZ2b2NpLmRldigAAQkFdGl0bGUBdwpmdm9jaSBEb2NzRwEBAwpjb2x1bW5JdGVtBwABDQMHY2FsbG91dAcAAQ4DCXBhcmFncmFwaAcAAQ8GBAABEAROb3RlKAABDgR0b25lAXcEaW5mb0cBDQMKY29sdW1uSXRlbQcAARYDCXBhcmFncmFwaAcAARcGBAABGAVDb2wgMQA="
+    },
+    {
+      "name": "one column alone, as two who each take a column off a row of three leave it",
+      "update": "AQUBAAcBB2RlZmF1bHQDCmNvbHVtbkxpc3QHAAEAAwpjb2x1bW5JdGVtBwABAQMJcGFyYWdyYXBoBwABAgYEAAEDBE9ubHkA"
+    },
+    {
+      "name": "four columns, as two who each add a third to a row of two leave them",
+      "update": "AREBAAcBB2RlZmF1bHQDCmNvbHVtbkxpc3QHAAEAAwpjb2x1bW5JdGVtBwABAQMJcGFyYWdyYXBoBwABAgYEAAEDATRHAQEDCmNvbHVtbkl0ZW0HAAEFAwlwYXJhZ3JhcGgHAAEGBgQAAQcBM0cBBQMKY29sdW1uSXRlbQcAAQkDCXBhcmFncmFwaAcAAQoGBAABCwEyRwEJAwpjb2x1bW5JdGVtBwABDQMJcGFyYWdyYXBoBwABDgYEAAEPATEA"
+    },
+    {
+      "name": "a bookmark card with description and site name",
+      "update": "AQYBAAcBB2RlZmF1bHQDDGJvb2ttYXJrQ2FyZCgAAQADdXJsAXcZaHR0cHM6Ly9leGFtcGxlLmNvbS9ndWlkZSgAAQAGZG9tYWluAXcLZXhhbXBsZS5jb20oAAEABXRpdGxlAXcLRmllbGQgR3VpZGUoAAEAC2Rlc2NyaXB0aW9uAXccU2FuaXRpemVkIHBsYWluLXRleHQgc3VtbWFyeSgAAQAIc2l0ZU5hbWUBdw1FeGFtcGxlIFByZXNzAA=="
+    },
+    {
       "name": "a text of three runs: plain, bold, plain",
       "update": "AQcBAAcBB2RlZmF1bHQDCXBhcmFncmFwaAcAAQAGBAABAQYgcGxhaW5GAQIEYm9sZARudWxsRAEIBGJvbGRGAQkEYm9sZAJ7fUQBDQZwbGFpbiAA"
     },
@@ -1474,6 +1494,42 @@
       "json": null,
       "name": "a transclusion of an empty heading",
       "update": "AQMBAAcBB2RlZmF1bHQDDHRyYW5zY2x1c2lvbigAAQACaWQBdyQwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGIwMDEoAAEAB2hlYWRpbmcBdwABAQEAAw=="
+    },
+    {
+      "json": {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "a",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      },
+      "name": "a bookmark card with a javascript url",
+      "update": "AQcBAAcBB2RlZmF1bHQDCXBhcmFncmFwaAcAAQAGBAABAQFhhwEAAwxib29rbWFya0NhcmQoAAEDA3VybAF3E2phdmFzY3JpcHQ6YWxlcnQoMSkoAAEDBmRvbWFpbgF3C2V4YW1wbGUuY29tKAABAwV0aXRsZQF3A0JhZAEBAQME"
+    },
+    {
+      "json": {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "a",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      },
+      "name": "a bookmark card without its url",
+      "update": "AQYBAAcBB2RlZmF1bHQDDGJvb2ttYXJrQ2FyZCgAAQAGZG9tYWluAXcLZXhhbXBsZS5jb20oAAEABXRpdGxlAXcHTWlzc2luZ4cBAAMJcGFyYWdyYXBoBwABAwYEAAEEAWEBAQEAAw=="
     },
     {
       "json": {
@@ -2825,6 +2881,10 @@
     {
       "name": "a toggle whose second part is a paragraph, in a toggle: the inner one goes",
       "update": "AQ8BAAcBB2RlZmF1bHQDB2RldGFpbHMHAAEAAw5kZXRhaWxzU3VtbWFyeQcAAQEGBAABAgVvdXRlcocBAQMOZGV0YWlsc0NvbnRlbnQHAAEIAwlwYXJhZ3JhcGgHAAEJBgQAAQoEa2VwdIcBCQMHZGV0YWlscwcAAQ8DDmRldGFpbHNTdW1tYXJ5BwABEAYEAAERAmluhwEQAwlwYXJhZ3JhcGgHAAEUBgQAARUFbG9vc2UBAQEPDA=="
+    },
+    {
+      "name": "nested column lists: the outer column list goes",
+      "update": "ARIBAAcBB2RlZmF1bHQDCXBhcmFncmFwaAcAAQAGBAABAQFhhwEAAwpjb2x1bW5MaXN0BwABAwMKY29sdW1uSXRlbQcAAQQDCXBhcmFncmFwaAcAAQUGBAABBgRsZWZ0hwEEAwpjb2x1bW5JdGVtBwABCwMKY29sdW1uTGlzdAcAAQwDCmNvbHVtbkl0ZW0HAAENAwlwYXJhZ3JhcGgHAAEOBgQAAQ8BeIcBDQMKY29sdW1uSXRlbQcAAREDCXBhcmFncmFwaAcAARIGBAABEwF5AQEBCwo="
     },
     {
       "name": "two people each delete one of the two lines a toggle hides: the toggle goes",

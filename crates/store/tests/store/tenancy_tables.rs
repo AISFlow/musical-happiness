@@ -383,12 +383,10 @@ async fn filed_and_starred(store: &Store, workspace_id: &str, user_id: &str, boa
 }
 
 /// Stores, through `store`, something in every table of an organization: a workspace, a
-/// board with a member and the record of a change of its roles, a card and a comment
-/// whose text was changed, files, a public link, a subscription, a category with the board in
-/// it, an upload with a part, an object being written, a notification and one still to
-/// be made, and a board and a card in the trash. The user is made through `store`
-/// too, and so joins its organization. Returns the identifiers of the card that went to
-/// the trash and of the user.
+/// board with a member and role history, a card and an edited comment, files, a public link,
+/// a subscription, a category with the board in it, an upload with a part, an object being
+/// written, a notification and one still to be made, and a board and a card in the trash.
+/// Returns the identifiers of the card that went to the trash and of the user.
 async fn something_in_every_table(store: &Store, username: &str) -> (String, String) {
     // As on a server that has a search server: what changes is noted for it.
     store.keep_search_outbox();
@@ -474,6 +472,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     crate::edu_and_stats::seed_for_tenancy(store, &user_id).await;
     crate::dav::seed_for_tenancy(store, &board.workspace_id, &user_id, username).await;
     crate::wiki_seals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
+    crate::appearances::seed_for_tenancy(store, &board.workspace_id, &board_id).await;
     crate::notes::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     crate::inline_comments::seed_tenancy(store, &board, &comment.parent_id, &user_id).await;
     crate::journals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;

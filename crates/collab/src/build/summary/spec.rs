@@ -17,6 +17,7 @@ pub(super) const BLOCKS: &[&str] = &[
     "image",
     "file",
     "blockMath",
+    "bookmarkCard",
 ];
 pub(super) const DOCUMENT_BLOCKS: &[&str] = &[
     "paragraph",
@@ -30,11 +31,29 @@ pub(super) const DOCUMENT_BLOCKS: &[&str] = &[
     "image",
     "file",
     "blockMath",
+    "bookmarkCard",
     "table",
     "details",
     "callout",
     "boardView",
     "transclusion",
+    "columnList",
+];
+pub(super) const COLUMN_BLOCKS: &[&str] = &[
+    "paragraph",
+    "heading",
+    "bulletList",
+    "orderedList",
+    "taskList",
+    "blockquote",
+    "codeBlock",
+    "horizontalRule",
+    "image",
+    "file",
+    "blockMath",
+    "bookmarkCard",
+    "callout",
+    "boardView",
 ];
 /// The parts of a toggle, in the order it holds them.
 pub(super) const DETAILS_PARTS: &[&str] = &["detailsSummary", "detailsContent"];
@@ -49,6 +68,7 @@ pub(super) enum AttrRule {
     Boolean,
     Language,
     Id,
+    WebUrl,
     OneOf(&'static [&'static str]),
 }
 
@@ -99,6 +119,13 @@ const TRANSCLUSION_ATTRS: &[AttrSpec] = &[
     req("id", AttrRule::Id),
     opt("heading", AttrRule::NonEmptyText(300)),
 ];
+const BOOKMARK_CARD_ATTRS: &[AttrSpec] = &[
+    req("url", AttrRule::WebUrl),
+    req("domain", AttrRule::NonEmptyText(253)),
+    req("title", AttrRule::NonEmptyText(240)),
+    opt("description", AttrRule::Text(400)),
+    opt("siteName", AttrRule::Text(120)),
+];
 const MATH_ATTRS: &[AttrSpec] = &[req("latex", AttrRule::NonEmptyText(LATEX_MAX))];
 const CALLOUT_ATTRS: &[AttrSpec] = &[req(
     "tone",
@@ -110,6 +137,7 @@ pub(super) struct NodeSpec {
     pub(super) attrs: &'static [AttrSpec],
     pub(super) children: &'static [&'static str],
     pub(super) min_children: usize,
+    pub(super) max_children: Option<usize>,
 }
 
 const fn node_spec_def(
@@ -121,6 +149,21 @@ const fn node_spec_def(
         attrs,
         children,
         min_children,
+        max_children: None,
+    }
+}
+
+const fn bounded_node_spec_def(
+    attrs: &'static [AttrSpec],
+    children: &'static [&'static str],
+    min_children: usize,
+    max_children: usize,
+) -> NodeSpec {
+    NodeSpec {
+        attrs,
+        children,
+        min_children,
+        max_children: Some(max_children),
     }
 }
 
@@ -143,11 +186,18 @@ pub(super) fn node_spec(kind: &str) -> Option<NodeSpec> {
         "mention" => node_spec_def(MENTION_ATTRS, LEAF, 0),
         "reference" => node_spec_def(REFERENCE_ATTRS, LEAF, 0),
         "inlineMath" | "blockMath" => node_spec_def(MATH_ATTRS, LEAF, 0),
-        "details" => node_spec_def(&[], DETAILS_PARTS, DETAILS_PARTS.len()),
+        "details" => {
+            bounded_node_spec_def(&[], DETAILS_PARTS, DETAILS_PARTS.len(), DETAILS_PARTS.len())
+        }
         "detailsContent" => node_spec_def(&[], DOCUMENT_BLOCKS, 1),
+        // As many columns as the model's allowlist takes: one at least, for a row that two
+        // who each took a column off leave with one, and no most.
+        "columnList" => node_spec_def(&[], &["columnItem"], 1),
+        "columnItem" => node_spec_def(&[], COLUMN_BLOCKS, 1),
         "callout" => node_spec_def(CALLOUT_ATTRS, BLOCKS, 1),
         "boardView" => node_spec_def(BOARD_VIEW_ATTRS, LEAF, 0),
         "transclusion" => node_spec_def(TRANSCLUSION_ATTRS, LEAF, 0),
+        "bookmarkCard" => node_spec_def(BOOKMARK_CARD_ATTRS, LEAF, 0),
         _ => return None,
     })
 }
