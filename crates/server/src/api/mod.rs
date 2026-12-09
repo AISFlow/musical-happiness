@@ -254,24 +254,28 @@ fn routes() -> Routes {
         .merge(time_entries::routes())
         .merge(users::routes())
         .merge(workspace::routes());
-    let uploads = OpenApiRouter::new()
-        .merge(files::upload_routes())
-        .merge(uploads::routes())
-        .merge(wikis::upload_routes())
-        .merge(board_spreadsheet::upload_routes())
-        .merge(trips::upload_routes())
-        .merge(catalogs::upload_routes());
     // What asks whether the server is there needs no session either.
     let unauthenticated = unauthenticated_routes();
     Routes {
         json,
         unauthenticated,
-        uploads,
+        uploads: upload_routes(),
         shared: shared::routes()
             .merge(calendar_feed::feed_routes())
             .merge(board_forms::public_routes()),
         mail_events: mail_events::routes(),
     }
+}
+
+/// The routes that take files.
+fn upload_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .merge(files::upload_routes())
+        .merge(uploads::routes())
+        .merge(wikis::upload_routes())
+        .merge(board_spreadsheet::upload_routes())
+        .merge(trips::upload_routes())
+        .merge(catalogs::upload_routes())
 }
 
 fn unauthenticated_routes() -> OpenApiRouter<App> {
