@@ -60,6 +60,10 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 /// connection of the pool while its statement runs, and the pool serves everything
 /// else too.
 const DATABASE_SEARCHES_AT_ONCE: usize = 4;
+/// How many of [`DATABASE_SEARCHES_AT_ONCE`] the workspace assistant's readings of its
+/// sources may hold at once: a reading cut off at its time gives its turn of the hour
+/// back, and the other searches of the server keep the rest.
+const ASSISTANT_READS_AT_ONCE: usize = 2;
 
 /// How often the log says that searches are not answered, while they are not for the
 /// same reason.
@@ -77,6 +81,8 @@ pub struct Search {
     timeout: Duration,
     /// The searches of the database that may run at once ([`DATABASE_SEARCHES_AT_ONCE`]).
     database_searches: Arc<tokio::sync::Semaphore>,
+    /// The assistant's readings that may run at once ([`ASSISTANT_READS_AT_ONCE`]).
+    assistant_reads: Arc<tokio::sync::Semaphore>,
 }
 
 /// Where a search is asked.
@@ -173,6 +179,7 @@ impl Search {
             limiter: Limiter::new(settings.search_requests_per_second),
             timeout: settings.timeout,
             database_searches: Arc::new(tokio::sync::Semaphore::new(DATABASE_SEARCHES_AT_ONCE)),
+            assistant_reads: Arc::new(tokio::sync::Semaphore::new(ASSISTANT_READS_AT_ONCE)),
         })
     }
 
@@ -203,6 +210,18 @@ impl Search {
             return None;
         };
         Some(turn)
+    }
+
+    /// One of the searches of the database that may run at once, for a reading of the
+    /// workspace assistant's sources, and one of the [`ASSISTANT_READS_AT_ONCE`] of them,
+    /// once both are free; `None` if they are not by `by`. Both are held as
+    /// [`Search::database_turn`]'s is.
+    pub(crate) async fn assistant_turn(&self, by: Instant) -> Option<[OwnedSemaphorePermit; 2]> {
+        let reads = Arc::clone(&self.assistant_reads);
+        let Ok(Ok(read)) = tokio::time::timeout_at(by, reads.acquire_owned()).await else {
+            return None;
+        };
+        Some([read, self.database_turn(by).await?])
     }
 
     /// Whether the configuration names a search server, whatever became of it.
@@ -330,6 +349,32 @@ mod tests {
         assert!(
             engine.search_failure_is_news(start + Duration::from_secs(33), &down),
             "the same, once the time is past"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_assistant_holds_no_more_than_its_share_of_the_searches_of_the_database() {
+        let search = Search::from_config(&SearchSettings::default()).expect("the database");
+        let soon = || Instant::now() + Duration::from_millis(50);
+        let first = search.assistant_turn(soon()).await.expect("one reading");
+        let second = search.assistant_turn(soon()).await.expect("another");
+        assert!(
+            search.assistant_turn(soon()).await.is_none(),
+            "a third reading waits for one of the two"
+        );
+        let others = [
+            search.database_turn(soon()).await,
+            search.database_turn(soon()).await,
+        ];
+        assert!(
+            others.iter().all(Option::is_some),
+            "the other searches keep theirs"
+        );
+        drop((first, second));
+        drop(others);
+        assert!(
+            search.assistant_turn(soon()).await.is_some(),
+            "and once given back"
         );
     }
 }

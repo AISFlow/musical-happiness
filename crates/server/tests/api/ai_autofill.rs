@@ -278,6 +278,94 @@ async fn autofill_bounds_each_answer_and_the_run_and_writes_the_cards_that_finis
     fake.stop();
 }
 
+/// How many messages the fake was asked for.
+fn messages(fake: &FakeAnthropic) -> usize {
+    fake.requests()
+        .iter()
+        .filter(|request| request.path == "/v1/messages")
+        .count()
+}
+
+/// A request given up while its cards are being answered (the dialog's Stop, a closed
+/// dialog or tab) is given up on the server too: nothing is written, not even what is
+/// answered after it, no card is begun after it, and a card not begun takes no turn of
+/// the hour.
+#[tokio::test]
+async fn a_request_given_up_mid_run_writes_nothing_and_spends_no_turn_on_cards_not_begun() {
+    const SLOW: &str = "SLOW_CARD_MARKER_4412";
+    let fake = FakeAnthropic::start().await;
+    fake.set_answer("늦게 온 요약입니다.");
+    let settings = AiSettings {
+        ai_requests_per_user_hour: 6,
+        ..fake.settings()
+    };
+    let (ts, org_id) = server_with(settings).await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true})).await;
+    let board_id = create_autofill_board(admin, ROOT_WS, "private").await;
+    let mut cards = Vec::new();
+    for n in 0..4 {
+        cards.push(create_card(admin, ROOT_WS, &board_id, &format!("느린 카드 {n}"), SLOW).await);
+    }
+    for n in 0..2 {
+        let title = format!("빠른 카드 {n}");
+        cards.push(create_card(admin, ROOT_WS, &board_id, &title, "보통 내용").await);
+    }
+    // The first four are begun at once and answered late; the last two wait for them.
+    fake.answer_slowly_when_asked(SLOW, Duration::from_millis(1_500));
+
+    let run = json!({"cardIds": cards, "propertyId": "prop-summary", "preset": "summary"});
+    tokio::select! {
+        resp = autofill(admin, ROOT_WS, &board_id, &run) => {
+            panic!("answered before it was given up: {}", resp.text());
+        }
+        () = async {
+            while messages(&fake) < 4 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        } => {}
+    }
+    // Past the late answers, and past what a run that went on would have written.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        messages(&fake),
+        4,
+        "no card was begun after the request was given up"
+    );
+    for card in &cards {
+        let saved: Value = admin
+            .get(&format!("{ROOT_WS}/cards/{card}"))
+            .await
+            .ok_json();
+        assert_eq!(saved["properties"]["prop-summary"], Value::Null, "{card}");
+    }
+
+    // The four cards begun took four turns of six: two are left, for the next run.
+    let next: BoardAiAutofillResult = autofill(
+        admin,
+        ROOT_WS,
+        &board_id,
+        &json!({"cardIds": [cards[4], cards[5], cards[0]], "propertyId": "prop-summary", "preset": "summary"}),
+    )
+    .await
+    .ok_json();
+    let statuses: Vec<_> = next
+        .items
+        .iter()
+        .map(|item| (item.status, item.reason.as_deref()))
+        .collect();
+    assert_eq!(
+        statuses,
+        vec![
+            (BoardAiAutofillStatus::Updated, None),
+            (BoardAiAutofillStatus::Updated, None),
+            (BoardAiAutofillStatus::Failed, Some("ai_rate_limited")),
+        ]
+    );
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
 async fn verify_multiselect_and_custom_autofill(
     fake: &FakeAnthropic,
     admin: &Client,

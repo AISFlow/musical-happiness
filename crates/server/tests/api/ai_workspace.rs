@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::ai::{ORG_KEY, server_with, set, with_key};
 use crate::common::{ApiResponse, Client, ROOT_WS, Setup, UNKNOWN_ID};
-use crate::fake_anthropic::{ANSWERING_MODEL, FakeAnthropic, OPERATOR_KEY};
+use crate::fake_anthropic::{ANSWERING_MODEL, DELTAS, FakeAnthropic, Mode, OPERATOR_KEY};
 
 fn body_of(text: &str) -> Value {
     json!({"type": "doc", "content": [
@@ -433,6 +433,80 @@ async fn a_reading_of_the_sources_out_of_time_reads_nothing() {
         .await
         .expect("no error, only no time");
     assert_eq!(late, None);
+
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
+/// An ask whose reading of the sources is cut off at its time answers 503
+/// (`search_unavailable`) and gives its turn of the hour back: it asked the provider
+/// nothing, and asking again (with a narrower scope) costs what a search costs.
+#[tokio::test]
+async fn an_ask_cut_off_while_reading_gives_its_turn_back() {
+    let fake = FakeAnthropic::start().await;
+    let ts = Setup::local_mode()
+        .ai(AiSettings {
+            ai_requests_per_user_hour: 1,
+            ..fake.settings()
+        })
+        .search(SearchSettings {
+            timeout: Duration::ZERO,
+            ..SearchSettings::default()
+        })
+        .configure(with_key)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = crate::oidc::org_of(&ts).await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true})).await;
+    let _ = create_card(admin, ROOT_WS, "open", "보드", "회의", "화요일 회의 안건").await;
+
+    // One turn an hour: had the first ask kept it, the second would be refused (429).
+    for _ in 0..2 {
+        let cut = ask(admin, ROOT_WS, &json!({"question": "화요일 회의 안건"})).await;
+        cut.check_status(StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(cut.error_reason(), "search_unavailable");
+    }
+    assert_eq!(fake.count(), 0, "the provider was not asked");
+
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
+/// The answer is written within the deadline of a question: a provider that falls silent
+/// gives what it wrote by then, marked truncated, and its request is closed; the reader
+/// is not left waiting for the provider's minute of silence, past a proxy's limit.
+#[tokio::test]
+async fn an_answer_not_done_by_the_deadline_is_what_was_written_marked_truncated() {
+    let fake = FakeAnthropic::start().await;
+    let settings = AiSettings {
+        ask_deadline: Duration::from_secs(2),
+        ..fake.settings()
+    };
+    let (ts, org_id) = server_with(settings).await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true})).await;
+    let _ = create_card(admin, ROOT_WS, "open", "보드", "회의", "화요일 회의 안건").await;
+    fake.set_mode(Mode::Stall);
+
+    let begun = Instant::now();
+    let answered: WorkspaceAiAskResult = ask(admin, ROOT_WS, &json!({"question": "화요일 회의"}))
+        .await
+        .ok_json();
+    let took = begun.elapsed();
+    assert!(took < Duration::from_secs(20), "by the deadline: {took:?}");
+    assert!(answered.truncated);
+    assert_eq!(answered.answer_markdown, DELTAS[0].trim());
+    assert_eq!(answered.citations.len(), 1);
+    let closed = tokio::time::timeout(Duration::from_secs(10), async {
+        while fake.stalls_ended() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the request to the provider was closed");
 
     ts.stop().await.expect("the server stops");
     fake.stop();

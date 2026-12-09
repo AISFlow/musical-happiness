@@ -125,6 +125,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTR
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use tokio_util::sync::CancellationToken;
 use {serde::Serialize, utoipa_axum::router::OpenApiRouter};
 
 pub(crate) use access::{
@@ -419,12 +420,21 @@ pub(crate) fn foreign_origin() -> AppError {
         .with_reason(Reason::ForeignOrigin)
 }
 
-/// Runs the rest of the request in a tracked task so multi-step mutations finish even on disconnect.
+/// Cancelled once the client of a request has gone away (its connection closed): for a
+/// handler that gives up what no one waits for any more, where the rest run to completion.
+#[derive(Debug, Clone)]
+pub(crate) struct ClientGone(pub(crate) CancellationToken);
+
+/// Runs the rest of the request in a tracked task so multi-step mutations finish even on
+/// disconnect; the request's [`ClientGone`] is cancelled when this future is dropped.
 pub(crate) async fn run_to_completion(
     State(app): State<App>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
+    let gone = CancellationToken::new();
+    request.extensions_mut().insert(ClientGone(gone.clone()));
+    let _cancelled_when_dropped = gone.drop_guard();
     match app.spawn_tracked(next.run(request)).await {
         Ok(response) => response,
         // Let the panic layer see a panic of the handler as if it had happened here.

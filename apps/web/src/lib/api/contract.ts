@@ -4807,6 +4807,8 @@ export interface paths {
          *     cards on `boardId` using each card's body and recent comments, then commits updated values
          *     atomically. Requires board edit permission (`ManageCards`), rejects guests, diaries,
          *     templates, and non-board containers (404), and reuses the organization's AI key and limits.
+         *     A request given up (its connection closed) before the commit begins writes nothing and
+         *     begins no further card; a commit that has begun is completed.
          */
         post: operations["aiAutofillBoard"];
         delete?: never;

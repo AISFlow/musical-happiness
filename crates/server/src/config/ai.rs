@@ -46,6 +46,11 @@ const IDLE_TIMEOUT: Duration = Duration::from_mins(1);
 /// is reported as not done, and what was done is written.
 const AUTOFILL_DEADLINE: Duration = Duration::from_secs(25);
 
+/// How long a question to the workspace assistant may take, its sources read and its
+/// answer written: its answer is one JSON body too, silent until then (see
+/// [`AUTOFILL_DEADLINE`]). What was written by then is the answer, marked truncated.
+const ASK_DEADLINE: Duration = Duration::from_secs(25);
+
 /// How long the connection to the Anthropic API may take to be made.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -87,6 +92,10 @@ pub struct AiSettings {
     /// configuration file key: the tests shorten it.
     #[serde(skip)]
     pub autofill_deadline: Duration,
+    /// How long a question to the workspace assistant may take. Not a configuration
+    /// file key: the tests shorten it.
+    #[serde(skip)]
+    pub ask_deadline: Duration,
 }
 
 impl Default for AiSettings {
@@ -100,6 +109,7 @@ impl Default for AiSettings {
             timeout: REQUEST_TIMEOUT,
             idle_timeout: IDLE_TIMEOUT,
             autofill_deadline: AUTOFILL_DEADLINE,
+            ask_deadline: ASK_DEADLINE,
         }
     }
 }
@@ -171,6 +181,8 @@ pub struct AiService {
     pub connect_timeout: Duration,
     /// How long a board's autofill may generate, all its cards together.
     pub autofill_deadline: Duration,
+    /// How long a question to the workspace assistant may take, read and answered.
+    pub ask_deadline: Duration,
 }
 
 impl AiSettings {
@@ -218,6 +230,7 @@ impl AiSettings {
                 .max(Duration::from_millis(1)),
             connect_timeout: CONNECT_TIMEOUT,
             autofill_deadline: self.autofill_deadline,
+            ask_deadline: self.ask_deadline,
         })
     }
 }

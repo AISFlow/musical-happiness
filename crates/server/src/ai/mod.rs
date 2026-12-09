@@ -11,7 +11,7 @@ mod workspace_prompt;
 
 pub(crate) use anthropic::{Answering, Anthropic, CUT_SHORT, Failure, Finished, Piece};
 pub(crate) use autofill_prompt::{
-    AutofillAsk, AutofillTarget, parse_multi_select_value, parse_text_value,
+    AutofillAsk, AutofillTarget, offered_options, parse_multi_select_value, parse_text_value,
 };
 pub(crate) use limits::HourlyLimits;
 pub(crate) use prompt::{Ask, Attachment, Prompt, check_context_length};

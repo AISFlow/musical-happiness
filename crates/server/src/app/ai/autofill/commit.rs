@@ -77,8 +77,8 @@ impl App {
 
 /// The patches of the cards `items` updated that are still to be written, each item of a
 /// card left out made `skipped` with why: the card is gone, its value changed since it
-/// was read (`read_cards`), none of its options is there any more, or the value would
-/// make it too large.
+/// was read (`read_cards`), none of its options is there any more, the value holds what
+/// no card may (`U+0000`), or it would make the card too large.
 fn patches_of(
     items: &mut [BoardAiAutofillItem],
     live_cards: &HashMap<String, Block>,
@@ -120,6 +120,11 @@ fn patches_of(
         let Some(value) = &item.value else {
             continue;
         };
+        // One card the value cannot be stored in is left out, not the batch refused.
+        if matches!(value, BoardAiAutofillValue::Text(text) if text.contains('\0')) {
+            *item = skipped_item(&item.card_id, "invalid_value");
+            continue;
+        }
         let value = autofill_value_to_json(value);
         // One card the value would make too large is left out, not the batch refused.
         if !fits_with(live_card, &live_property.id, &value) {
@@ -164,4 +169,78 @@ fn fits_with(card: &Block, property_id: &str, value: &serde_json::Value) -> bool
     }
     serde_json::to_string(&fields)
         .is_ok_and(|json| json.chars().count() <= card.block_type.fields_max_chars())
+}
+
+#[cfg(test)]
+mod tests {
+    use fvoci_model::{BlockType, PropertyType};
+    use serde_json::json;
+
+    use super::*;
+
+    fn card(id: &str, summary: Option<&str>) -> Block {
+        let mut fields = JsonMap::new();
+        if let Some(text) = summary {
+            fields.insert(CARD_VALUES_FIELD.to_owned(), json!({ "p": text }));
+        }
+        Block {
+            id: id.to_owned(),
+            container_id: "board".to_owned(),
+            block_type: BlockType::Card,
+            fields,
+            ..Block::default()
+        }
+    }
+
+    fn updated(card_id: &str, text: String) -> BoardAiAutofillItem {
+        BoardAiAutofillItem {
+            card_id: card_id.to_owned(),
+            status: BoardAiAutofillStatus::Updated,
+            value: Some(BoardAiAutofillValue::Text(text)),
+            reason: None,
+        }
+    }
+
+    #[test]
+    fn a_card_left_out_says_why_and_leaves_the_others_written() {
+        let property = CardPropertyDefinition::new("p", "요약", PropertyType::Text);
+        let read: Vec<Block> = ["kept", "changed", "deleted", "large", "nul"]
+            .into_iter()
+            .map(|id| card(id, None))
+            .collect();
+        let live: HashMap<String, Block> = [
+            card("kept", None),
+            card("changed", Some("사람이 쓴 값")),
+            card("large", None),
+            card("nul", None),
+        ]
+        .into_iter()
+        .map(|block| (block.id.clone(), block))
+        .collect();
+        let too_large = "가".repeat(BlockType::Card.fields_max_chars());
+        let mut items = vec![
+            updated("kept", "요약".to_owned()),
+            updated("changed", "요약".to_owned()),
+            updated("deleted", "요약".to_owned()),
+            updated("large", too_large),
+            updated("nul", "a\u{0}b".to_owned()),
+        ];
+        let batch = patches_of(&mut items, &live, &property, &read).expect("patches");
+        assert_eq!(batch.block_ids, vec!["kept"]);
+        let said: Vec<_> = items
+            .iter()
+            .map(|item| (item.card_id.as_str(), item.status, item.reason.as_deref()))
+            .collect();
+        let skipped = BoardAiAutofillStatus::Skipped;
+        assert_eq!(
+            said,
+            vec![
+                ("kept", BoardAiAutofillStatus::Updated, None),
+                ("changed", skipped, Some("changed")),
+                ("deleted", skipped, Some("card_deleted")),
+                ("large", skipped, Some("too_long")),
+                ("nul", skipped, Some("invalid_value")),
+            ]
+        );
+    }
 }

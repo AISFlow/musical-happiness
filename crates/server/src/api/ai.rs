@@ -8,6 +8,7 @@
 
 use std::convert::Infallible;
 
+use axum::Extension;
 use axum::body::{Body, Bytes};
 use axum::extract::Path;
 use axum::http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE};
@@ -24,7 +25,7 @@ use utoipa_axum::routes;
 use super::contract::params::{BoardId, MemberWorkspaceId};
 use super::contract::tag;
 use super::workspace::{InShared, InWorkspace};
-use super::{ApiResult, decode_object, json_response};
+use super::{ApiResult, ClientGone, decode_object, json_response};
 use crate::app::{App, Assisting, Suggesting};
 use crate::error::AppError;
 
@@ -166,6 +167,8 @@ async fn handle_ai_ask_workspace(InShared(ws): InShared, body: Bytes) -> ApiResu
 /// cards on `boardId` using each card's body and recent comments, then commits updated values
 /// atomically. Requires board edit permission (`ManageCards`), rejects guests, diaries,
 /// templates, and non-board containers (404), and reuses the organization's AI key and limits.
+/// A request given up (its connection closed) before the commit begins writes nothing and
+/// begins no further card; a commit that has begun is completed.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/boards/{boardId}/ai-autofill",
@@ -182,6 +185,7 @@ async fn handle_ai_ask_workspace(InShared(ws): InShared, body: Bytes) -> ApiResu
 async fn handle_ai_autofill_board(
     ws: InWorkspace,
     Path((_workspace_id, board_id)): Path<(String, String)>,
+    Extension(ClientGone(gone)): Extension<ClientGone>,
     body: Bytes,
 ) -> ApiResult {
     let ws = ws.require_no_guest()?;
@@ -191,16 +195,13 @@ async fn handle_ai_autofill_board(
         .reach_autofill_board(&ws.caller.user_id, &board_id)
         .await?;
     let request: BoardAiAutofillRequest = decode_object(&body)?;
-    // To its end in a task of its own, within the deadline of an autofill: a client that
-    // goes away (a dialog closed, a proxy's limit) still has what was generated written,
-    // rather than its turns spent and nothing kept.
-    let (app, user_id, kind) = (ws.app.clone(), ws.caller.user_id.clone(), ws.kind);
-    let result = tokio::spawn(async move {
-        app.ai_autofill_board(&user_id, kind, &board_id, &request)
-            .await
-    })
-    .await
-    .map_err(|error| AppError::internal(format_args!("the autofill task failed: {error}")))??;
+    // Within the deadline of an autofill (under a proxy's own limit). A client that goes
+    // away (Stop, a dialog or tab closed) gives up its cards: nothing is written unless
+    // the commit had begun, which this request's task then completes.
+    let result = ws
+        .app
+        .ai_autofill_board(&ws.caller.user_id, ws.kind, &board_id, &request, &gone)
+        .await?;
     Ok(json_response(&result))
 }
 

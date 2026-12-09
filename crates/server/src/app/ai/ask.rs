@@ -5,9 +5,13 @@
 //! assembly. Every ask is counted before its sources are read: against the user's
 //! allowance of searches, and as a request to the assistant (its hourly limits), even
 //! when nothing matches and nothing is sent. The sources are then read as a search of
-//! the database is: one of the searches that may run at once, within the time of a
-//! search, or a 503 (`search_unavailable`). When nothing readable matches, the answer
-//! is empty and no citation is given, and the provider is not asked.
+//! the database is: one of the searches that may run at once (and of the fewer the
+//! assistant may hold of them), within the time of a search, or a 503
+//! (`search_unavailable`), and then its turn is given back: a reading cut off costs
+//! what a search costs. When nothing readable matches, the answer is empty and no
+//! citation is given, and the provider is not asked. The answer is written within the
+//! deadline of a question (`AiService::ask_deadline`); what was written by then is the
+//! answer, marked truncated.
 
 use std::collections::HashSet;
 
@@ -17,11 +21,12 @@ use fvoci_model::ai::{
 };
 use fvoci_model::{ContainerKinds, OrgKind};
 use fvoci_store::org_ai::{WorkspaceAiQuery, WorkspaceAiSnippet};
+use tokio::time::Instant;
 
 use super::terms::{build_citation_excerpt, build_prompt_snippet, extract_query_terms};
 use super::{App, READ_DENIED};
 use crate::ai::{WORKSPACE_ANSWER_MAX_TOKENS, WorkspaceAsk, WorkspaceSource};
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
 use crate::search;
 
@@ -41,8 +46,9 @@ impl App {
     /// searches too often, 403 (`ai_disabled`) when AI is disabled or in a personal space,
     /// 503 (`ai_not_configured` / `ai_key_unreadable`), 404 for scoped containers that do
     /// not exist or are hidden/diary/trip/template, 429 (`ai_rate_limited`), 503
-    /// (`search_unavailable`) when the sources are not read in time, 409 (`ai_refused`),
-    /// or 503 (`ai_unavailable`).
+    /// (`search_unavailable`, its turn given back) when the sources are not read in
+    /// time, 409 (`ai_refused`), or 503 (`ai_unavailable`, also when nothing of the
+    /// answer was written by the deadline).
     pub async fn ai_ask_workspace(
         &self,
         user_id: &str,
@@ -50,16 +56,18 @@ impl App {
         kind: OrgKind,
         request: &WorkspaceAiAskRequest,
     ) -> Result<WorkspaceAiAskResult, AppError> {
+        let by = Instant::now() + self.inner.assistant.service().ask_deadline;
         request.validate()?;
         self.search().count(user_id)?;
         let (key, model, provider) = self.ai_key_model_and_provider(kind).await?;
         let scoped_ids = self
             .verify_qa_scope(user_id, &request.scope_container_ids)
             .await?;
-        self.take_ai_turn(user_id, &self.handle_org_id()?)?;
+        let org_id = self.handle_org_id()?;
+        let turn = self.take_ai_turn(user_id, &org_id)?;
 
         let terms = extract_query_terms(&request.question);
-        let snippets = self
+        let read = self
             .retrieve_qa_snippets(WorkspaceAiQuery {
                 workspace_id: workspace_id.to_owned(),
                 user_id: user_id.to_owned(),
@@ -68,7 +76,13 @@ impl App {
                 terms: terms.clone(),
                 limit: AI_WORKSPACE_MAX_SNIPPETS,
             })
-            .await?;
+            .await;
+        if let Err(error) = &read
+            && error.reason() == Some(Reason::SearchUnavailable)
+        {
+            self.give_back_ai_turn(user_id, &org_id, turn);
+        }
+        let snippets = read?;
 
         if snippets.is_empty() {
             return Ok(WorkspaceAiAskResult {
@@ -104,7 +118,7 @@ impl App {
         citations.truncate(sent);
 
         let completed = self
-            .complete_prompt(&key, &model, &prompt, WORKSPACE_ANSWER_MAX_TOKENS)
+            .complete_prompt_by(&key, &model, &prompt, WORKSPACE_ANSWER_MAX_TOKENS, by)
             .await?;
         tracing::debug!(
             user_id,
@@ -123,9 +137,10 @@ impl App {
     }
 
     /// The snippets `query` finds, read as a search of the database is: once one of the
-    /// searches that may run at once is free, within the time of a search, in a task of
-    /// its own that holds that turn until its statement ends (the request may be given
-    /// up sooner; the statement is stopped by the time all the same).
+    /// searches that may run at once is free (of the fewer the assistant may hold),
+    /// within the time of a search, in a task of its own that holds that turn until its
+    /// statement ends (the request may be given up sooner; the statement is stopped by
+    /// the time all the same).
     ///
     /// # Errors
     ///
@@ -136,7 +151,7 @@ impl App {
         query: WorkspaceAiQuery,
     ) -> Result<Vec<WorkspaceAiSnippet>, AppError> {
         let by = self.search().deadline();
-        let Some(turn) = self.search().database_turn(by).await else {
+        let Some(turn) = self.search().assistant_turn(by).await else {
             tracing::warn!("the workspace assistant's sources waited for a turn too long");
             return Err(search::unavailable());
         };

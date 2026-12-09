@@ -9,7 +9,9 @@
 //! (`timed_out`); a failure of the provider rather than of one card (anything but
 //! `ai_refused`) starts no further card. It then re-verifies edit permissions and the live
 //! schema, leaves out a card whose value changed meanwhile or would no longer fit, and
-//! commits all the other values atomically via [`App::patch_blocks`].
+//! commits all the other values atomically via [`App::patch_blocks`]. A run whose client
+//! gave it up (Stop, a closed dialog) begins no further card, drops the requests under way
+//! and writes nothing; a commit that had begun is completed and told.
 
 mod commit;
 
@@ -25,12 +27,15 @@ use fvoci_model::ai::{
 };
 use fvoci_model::{
     Block, CARD_VALUES_FIELD, CardPropertyDefinition, Container, ContainerKind, OrgKind,
-    PropertyType, RefusalReason, Refusals,
+    PropertyOption, PropertyType, RefusalReason, Refusals,
 };
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 use super::App;
-use crate::ai::{AutofillAsk, AutofillTarget, parse_multi_select_value, parse_text_value};
+use crate::ai::{
+    AutofillAsk, AutofillTarget, offered_options, parse_multi_select_value, parse_text_value,
+};
 use crate::config::ai::ApiKey;
 use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
@@ -48,8 +53,12 @@ struct GenerationContext<'a> {
     key: &'a ApiKey,
     model: &'a str,
     property: &'a CardPropertyDefinition,
+    /// The options of a choice as its prompt offers them ([`offered_options`]).
+    options: &'a [PropertyOption],
     request: &'a BoardAiAutofillRequest,
     comments_by_card: &'a HashMap<String, Vec<String>>,
+    /// Cancelled once the client gave up the run.
+    given_up: &'a CancellationToken,
 }
 
 /// What became of one card's generation.
@@ -95,13 +104,15 @@ impl App {
     /// when the caller lacks edit permission or AI is disabled, 400 for invalid requests or
     /// unsupported properties, and, when no card got an answer, the first failure: 429
     /// (`ai_rate_limited`), 409 (`ai_refused`), or 503 for unconfigured/unavailable
-    /// provider errors.
+    /// provider errors. Returns 409 when `given_up` was cancelled before the commit
+    /// began: nothing was written.
     pub async fn ai_autofill_board(
         &self,
         user_id: &str,
         kind: OrgKind,
         board_id: &str,
         request: &BoardAiAutofillRequest,
+        given_up: &CancellationToken,
     ) -> Result<BoardAiAutofillResult, AppError> {
         let on = self.reach(user_id, board_id).await?;
         let board = on.require(ContainerPermission::ManageCards, AUTOFILL_DENIED)?;
@@ -122,17 +133,24 @@ impl App {
             .recent_card_comments(board_id, &request.card_ids, AI_AUTOFILL_COMMENTS_MAX)
             .await?;
 
+        let options = offered_options(&property.options);
         let ctx = GenerationContext {
             user_id,
             org_id: &org_id,
             key: &key,
             model: &model,
             property,
+            options: &options,
             request,
             comments_by_card: &comments_by_card,
+            given_up,
         };
         let (mut items, resolved_model) = self.generate_autofill_items(&ctx, &cards).await?;
 
+        // Once begun, the commit is not given up: this request's task completes it.
+        if given_up.is_cancelled() {
+            return Err(run_given_up());
+        }
         // The cards as they were read: a value written over one while the values were
         // generated is not overwritten.
         self.commit_autofill_updates(user_id, board_id, property, &cards, &mut items)
@@ -160,7 +178,9 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns the first failure when no card got an answer and one failed.
+    /// Returns the first failure when no card got an answer and one failed, and 409
+    /// once the client gave the run up: no card is begun after that, and the requests
+    /// under way are dropped.
     async fn generate_autofill_items(
         &self,
         ctx: &GenerationContext<'_>,
@@ -176,6 +196,10 @@ impl App {
         let mut waiting = cards.iter().enumerate();
         let mut running = FuturesUnordered::new();
         loop {
+            // A card begun takes a turn of the hour: none is begun for a client gone.
+            if ctx.given_up.is_cancelled() {
+                return Err(run_given_up());
+            }
             // Started in the order of the cards, as places free up: after a failure that
             // stops the generation, the next card started is one that is not asked.
             while running.len() < CARDS_AT_ONCE
@@ -183,9 +207,12 @@ impl App {
             {
                 running.push(self.generate_card(ctx, index, card, &stop));
             }
-            let Ok(Some((index, generated))) =
-                tokio::time::timeout_at(deadline, running.next()).await
-            else {
+            let next = tokio::select! {
+                biased;
+                () = ctx.given_up.cancelled() => return Err(run_given_up()),
+                next = tokio::time::timeout_at(deadline, running.next()) => next,
+            };
+            let Ok(Some((index, generated))) = next else {
                 break;
             };
             let card_id = &cards[index].id;
@@ -261,7 +288,7 @@ impl App {
                     Generated::Answered(skipped_item(&card.id, "too_long"), completed.model)
                 }
                 Ok(completed) => Generated::Answered(
-                    parse_card_outcome(&card.id, ctx.property, &completed.result),
+                    parse_card_outcome(&card.id, ctx, &completed.result),
                     completed.model,
                 ),
                 Err(error) => Generated::Failed(error),
@@ -277,6 +304,11 @@ fn property_value(card: &Block, property_id: &str) -> Option<serde_json::Value> 
         .get(CARD_VALUES_FIELD)
         .and_then(|values| values.get(property_id))
         .cloned()
+}
+
+/// What a run its client gave up answers, though no one reads it: nothing was written.
+fn run_given_up() -> AppError {
+    AppError::conflict("the autofill was given up by its client; nothing was written")
 }
 
 fn ensure_live_board(board: &Container) -> Result<(), AppError> {
@@ -335,7 +367,7 @@ fn build_card_prompt(
 ) -> (crate::ai::Prompt, u32) {
     let target = match ctx.property.property_type {
         PropertyType::MultiSelect => AutofillTarget::MultiSelect {
-            options: &ctx.property.options,
+            options: ctx.options,
         },
         _ => AutofillTarget::Text,
     };
@@ -359,12 +391,12 @@ fn build_card_prompt(
 
 fn parse_card_outcome(
     card_id: &str,
-    property: &CardPropertyDefinition,
+    ctx: &GenerationContext<'_>,
     raw: &str,
 ) -> BoardAiAutofillItem {
-    match property.property_type {
+    match ctx.property.property_type {
         PropertyType::MultiSelect => {
-            let matched = parse_multi_select_value(raw, &property.options);
+            let matched = parse_multi_select_value(raw, ctx.options);
             if matched.is_empty() {
                 skipped_item(card_id, "no_matching_options")
             } else {

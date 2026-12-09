@@ -36577,7 +36577,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/ai-autofill": {
       "post": {
-        "description": "Generates bounded values for one writable `text` or `multiSelect` property across 1..=20\ncards on `boardId` using each card's body and recent comments, then commits updated values\natomically. Requires board edit permission (`ManageCards`), rejects guests, diaries,\ntemplates, and non-board containers (404), and reuses the organization's AI key and limits.",
+        "description": "Generates bounded values for one writable `text` or `multiSelect` property across 1..=20\ncards on `boardId` using each card's body and recent comments, then commits updated values\natomically. Requires board edit permission (`ManageCards`), rejects guests, diaries,\ntemplates, and non-board containers (404), and reuses the organization's AI key and limits.\nA request given up (its connection closed) before the commit begins writes nothing and\nbegins no further card; a commit that has begun is completed.",
         "operationId": "aiAutofillBoard",
         "parameters": [
           {

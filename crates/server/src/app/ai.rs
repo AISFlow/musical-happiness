@@ -23,6 +23,8 @@ use fvoci_model::{
 };
 use fvoci_store::{ApiKeyChange, OrgAiChange, OrgAiSettings};
 
+use tokio::time::Instant;
+
 use super::App;
 use crate::ai::{Ask, Attachment, Failure, Prompt, check_context_length};
 use crate::config::ai::ApiKey;
@@ -242,8 +244,9 @@ impl App {
         })
     }
 
-    /// Counts a request of `user_id` in `org_id` against the hourly limits.
-    fn take_ai_turn(&self, user_id: &str, org_id: &str) -> Result<(), AppError> {
+    /// Counts a request of `user_id` in `org_id` against the hourly limits; returns when,
+    /// for [`App::give_back_ai_turn`].
+    fn take_ai_turn(&self, user_id: &str, org_id: &str) -> Result<Instant, AppError> {
         self.inner
             .assistant
             .limits()
@@ -255,6 +258,14 @@ impl App {
                     wait,
                 )
             })
+    }
+
+    /// Uncounts the request [`App::take_ai_turn`] counted at `taken`: it asked nothing.
+    fn give_back_ai_turn(&self, user_id: &str, org_id: &str, taken: Instant) {
+        self.inner
+            .assistant
+            .limits()
+            .give_back(user_id, org_id, taken);
     }
 
     /// Resolves key, model, and provider for the handle's organization (`kind`).
@@ -284,6 +295,28 @@ impl App {
         Ok((key, model))
     }
 
+    /// Asks Anthropic for one completion of at most `max_tokens`, to be read.
+    async fn assisting(
+        &self,
+        key: &ApiKey,
+        model: &str,
+        prompt: &Prompt,
+        max_tokens: u32,
+    ) -> Result<Assisting, AppError> {
+        let answering = self
+            .inner
+            .assistant
+            .anthropic()
+            .ask(key, model, prompt, max_tokens)
+            .await
+            .map_err(|failure| ai_failure(&failure))?;
+        Ok(Assisting::new(
+            answering,
+            model.to_owned(),
+            self.inner.assistant.service().keep_alive,
+        ))
+    }
+
     /// Runs one non-streaming prompt completion against Anthropic, of at most
     /// `max_tokens`, and collects the whole text.
     async fn complete_prompt(
@@ -293,20 +326,27 @@ impl App {
         prompt: &Prompt,
         max_tokens: u32,
     ) -> Result<AiAssistResult, AppError> {
-        let answering = self
-            .inner
-            .assistant
-            .anthropic()
-            .ask(key, model, prompt, max_tokens)
+        self.assisting(key, model, prompt, max_tokens)
+            .await?
+            .whole()
             .await
-            .map_err(|failure| ai_failure(&failure))?;
-        Assisting::new(
-            answering,
-            model.to_owned(),
-            self.inner.assistant.service().keep_alive,
-        )
-        .whole()
-        .await
+    }
+
+    /// [`App::complete_prompt`] by `by`: what was written by then, marked `truncated`,
+    /// if the answer is not done; 503 (`ai_unavailable`) if nothing was.
+    async fn complete_prompt_by(
+        &self,
+        key: &ApiKey,
+        model: &str,
+        prompt: &Prompt,
+        max_tokens: u32,
+        by: Instant,
+    ) -> Result<AiAssistResult, AppError> {
+        let asked = tokio::time::timeout_at(by, self.assisting(key, model, prompt, max_tokens));
+        let Ok(assisting) = asked.await else {
+            return Err(ai_failure(&Failure::Unreachable));
+        };
+        assisting?.whole_by(by).await
     }
 
     /// Whether a member of the handle's organization (`kind`) may use the assistant.

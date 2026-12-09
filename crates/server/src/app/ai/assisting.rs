@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use fvoci_model::{AiAssistResult, AiUsage};
+use tokio::time::Instant;
 
 use super::ai_failure;
 use crate::ai::{Answering, CUT_SHORT, Failure, Finished, Piece};
@@ -78,6 +79,35 @@ impl Assisting {
             }
         }
         Err(ai_failure(&Failure::Broken(CUT_SHORT.to_owned())))
+    }
+
+    /// The suggestion, read whole by `by`; if it is not done by then, what was written,
+    /// marked `truncated`, and the request to the provider is closed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Assisting::next`], and 503 (`ai_unavailable`) when
+    /// nothing was written by `by`.
+    pub(super) async fn whole_by(mut self, by: Instant) -> Result<AiAssistResult, AppError> {
+        loop {
+            // `next` is cancel-safe: a piece not read by `by` is not lost from `result`.
+            let Ok(piece) = tokio::time::timeout_at(by, self.next()).await else {
+                if self.result.trim().is_empty() {
+                    return Err(ai_failure(&Failure::Unreachable));
+                }
+                return Ok(AiAssistResult {
+                    result: self.result.trim().to_owned(),
+                    model: self.model.clone(),
+                    usage: None,
+                    truncated: true,
+                });
+            };
+            match piece? {
+                Some(Suggesting::Done(result)) => return Ok(result),
+                Some(Suggesting::Text(_) | Suggesting::Ping) => {}
+                None => return Err(ai_failure(&Failure::Broken(CUT_SHORT.to_owned()))),
+            }
+        }
     }
 
     fn result_of(&self, finished: Finished) -> AiAssistResult {
