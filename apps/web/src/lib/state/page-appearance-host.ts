@@ -17,14 +17,27 @@ const resolvedApis = new WeakMap<
   Awaited<ReturnType<NonNullable<Workspace['backend']['pageAppearances']>>>
 >();
 
+/** Where writes go once the reader has joined: an open board's (`BoardStore.writeJoined`). */
+interface JoiningContainer {
+  writeJoined<T>(write: () => Promise<T>): Promise<T>;
+}
+
+/**
+ * The host of a board's, card's or page's banner. A write on an open board the reader
+ * has not joined joins it first (`container`), as their other first writes there do: an
+ * appearance is written by the board's members alone.
+ */
 export function pageAppearanceHost(
   workspace: Pick<Workspace, 'backend'>,
   workspaceId: string | undefined,
   targetKind: AppearanceTargetKind,
   targetId: string,
+  container?: JoiningContainer,
 ): PageBannerHost | undefined {
   const loader = workspace.backend.pageAppearances;
   if (!loader || !workspaceId) return undefined;
+  const joined = <T>(write: () => Promise<T>): Promise<T> =>
+    container ? container.writeJoined(write) : write();
   return {
     load: async (signal) => {
       const api = await loader();
@@ -34,17 +47,17 @@ export function pageAppearanceHost(
     save: async (input) => {
       const api = await loader();
       resolvedApis.set(loader, api);
-      return api.put(workspaceId, targetKind, targetId, input);
+      return joined(() => api.put(workspaceId, targetKind, targetId, input));
     },
     clear: async () => {
       const api = await loader();
       resolvedApis.set(loader, api);
-      await api.remove(workspaceId, targetKind, targetId);
+      await joined(() => api.remove(workspaceId, targetKind, targetId));
     },
     uploadCover: async (file) => {
       const api = await loader();
       resolvedApis.set(loader, api);
-      return api.uploadCover(workspaceId, targetKind, targetId, file);
+      return joined(() => api.uploadCover(workspaceId, targetKind, targetId, file));
     },
     coverUrl: (appearance) => {
       if (appearance.coverKind !== 'blob') return undefined;

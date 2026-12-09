@@ -25,6 +25,7 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { pageBannerChunk } from '$lib/components/page-banner/banner-chunk.ts';
+  import { COVER_LOADING, type CoverMenu } from '$lib/components/page-banner/cover-menu.ts';
   import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
   import type { CardFrame } from '$lib/layout/presentation.ts';
   import { extractCardLocations } from '$lib/logic/board-locations.ts';
@@ -102,13 +103,14 @@
   });
 
   const summary = $derived(card.summary);
-  // The card's own cover, for its board's members: a reader by a public link reads none.
+  // The card's own cover, for whoever reads the board in the workspace, joined or not: a
+  // reader by a public link has no host (`SharedBackend` has no appearances) and reads none.
   const cardBannerHost = $derived(
-    summary && board.board?.workspaceId && board.role !== ''
-      ? pageAppearanceHost(board.workspace, board.board.workspaceId, 'block', summary.id)
+    summary && board.board?.workspaceId
+      ? pageAppearanceHost(board.workspace, board.board.workspaceId, 'block', summary.id, board)
       : undefined,
   );
-  let cardBanner = $state<{ addCover: () => void }>();
+  let cardBanner = $state<{ coverMenu: () => CoverMenu }>();
   $effect(() => {
     if (cardBannerHost) {
       untrack(() => {
@@ -205,7 +207,7 @@
   onDuplicate={() => void duplicate()}
   onVersions={showVersions}
   onDelete={() => void remove()}
-  onAddCover={cardBannerHost && board.canEdit ? () => cardBanner?.addCover() : undefined}
+  cover={cardBannerHost && board.canEdit ? (cardBanner?.coverMenu() ?? COVER_LOADING) : undefined}
   extraActions={headerActions}
 />
 <BodyVersions bind:open={versionsOpen} reading={versions} container={board} />

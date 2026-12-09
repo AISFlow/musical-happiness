@@ -17,7 +17,6 @@
   import CopyIcon from '@lucide/svelte/icons/copy';
   import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
   import HistoryIcon from '@lucide/svelte/icons/history';
-  import ImagePlusIcon from '@lucide/svelte/icons/image-plus';
   import LinkIcon from '@lucide/svelte/icons/link';
   import PanelRightIcon from '@lucide/svelte/icons/panel-right';
   import Redo2Icon from '@lucide/svelte/icons/redo-2';
@@ -31,6 +30,7 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
   import type { MenuAction } from '$lib/components/menu/actions.ts';
+  import { coverMenuActions, type CoverMenu } from '$lib/components/page-banner/cover-menu.ts';
   import { markdownActions } from '$lib/components/markdown/markdown-actions.ts';
   import WideContentToggle from '$lib/components/wide-content-toggle/WideContentToggle.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -61,8 +61,8 @@
     /** Opens the versions kept of the body. */
     onVersions: () => void;
     onDelete: () => void;
-    /** Puts a cover on the card, or opens its covers; none where it may have none. */
-    onAddCover?: (() => void) | undefined;
+    /** The card's cover in "…", as its banner reports it; none where it may have none. */
+    cover?: CoverMenu | undefined;
     /** Extra actions in the card header (e.g. personal timer). */
     extraActions?: Snippet<[CardStore]> | undefined;
   }
@@ -78,7 +78,7 @@
     onDuplicate,
     onVersions,
     onDelete,
-    onAddCover,
+    cover,
     extraActions,
   }: Props = $props();
 
@@ -146,14 +146,7 @@
         run: onDuplicate,
       });
     }
-    if (there && onAddCover) {
-      list.push({
-        id: 'add-cover',
-        label: m.banner_add_cover(),
-        icon: ImagePlusIcon,
-        run: onAddCover,
-      });
-    }
+    if (there) list.push(...coverMenuActions(cover, false));
     if (there) {
       list.push({
         id: 'copy-link',

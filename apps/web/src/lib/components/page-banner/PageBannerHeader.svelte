@@ -7,8 +7,8 @@
 
   Where the page already has a row of its own above its title (a card's dialog),
   `offerWhenUnset` is off: nothing is drawn until there is a cover, so the dialog's
-  layout does not move when the appearance arrives, and the host offers "add cover"
-  from its own menu through `addCover`.
+  layout does not move when the appearance arrives, and the host offers the cover's
+  lines from its own menu through `coverMenu` (`cover-menu.ts`).
 
   The icon has one home: the board's, card's or page's own field, through
   `onIconChange`; the appearance's icon is written only where none is given.
@@ -39,6 +39,7 @@
   import { randomEmoji } from '$lib/logic/random-emoji.ts';
 
   import { BannerState } from './banner-state.svelte.ts';
+  import type { CoverMenu } from './cover-menu.ts';
 
   interface Props {
     host: PageBannerHost;
@@ -77,9 +78,20 @@
     return untrack(() => new BannerState(host, workspaceId, targetKind, targetId));
   }
 
-  /** Puts a cover on, or opens the covers to choose from: for the host's own menu. */
-  export function addCover(): void {
-    void banner.addDefaultCover();
+  /** The cover as the host's own menu offers it: read where the menu is drawn, it follows. */
+  export function coverMenu(): CoverMenu {
+    const current = banner;
+    return {
+      state: current.loadFailed
+        ? 'failed'
+        : !current.loaded
+          ? 'loading'
+          : current.hasCover
+            ? 'set'
+            : 'none',
+      add: () => void current.addDefaultCover(),
+      remove: () => void current.removeCover(),
+    };
   }
   const shownIcon = $derived(icon ?? banner.appearance?.icon ?? '');
   /** Whether the row is drawn whatever the appearance holds: its place is kept before. */

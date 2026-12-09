@@ -61,7 +61,7 @@
   import QuickFilters from './QuickFilters.svelte';
   import RoundNewButton from './RoundNewButton.svelte';
   import { asideTools, viewTitle, type Icon } from './texts.ts';
-  import { INSIGHTS_ICON, viewMenuActions } from './view-export.ts';
+  import { INSIGHTS_ICON, viewMenuActions, type BoardAppearanceMenu } from './view-export.ts';
   import {
     dependenciesChoices,
     dependenciesName,
@@ -101,8 +101,8 @@
     onOpenInsights?: (() => void) | undefined;
     /** Opens the board's automations, for its admins; without it, "…" offers none. */
     onOpenAutomations?: (() => void) | undefined;
-    /** Puts a cover on the board, or opens its covers, from "…"; given to its editors. */
-    onAddCover?: (() => void) | undefined;
+    /** The board's icon and cover in "…"; given to its editors where the page dresses it. */
+    appearance?: BoardAppearanceMenu | undefined;
   }
 
   let {
@@ -118,7 +118,7 @@
     onOpenRnrStudio,
     onOpenInsights,
     onOpenAutomations,
-    onAddCover,
+    appearance,
   }: Props = $props();
 
   const pickers = new PickerPresentation();
@@ -277,7 +277,7 @@
       onOpenRnrStudio,
       onOpenInsights: row ? undefined : onOpenInsights,
       onOpenAutomations,
-      onAddCover,
+      appearance,
     }),
   );
 

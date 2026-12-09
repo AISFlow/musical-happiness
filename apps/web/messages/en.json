@@ -4344,6 +4344,7 @@
   "banner_reposition_done": "Save position",
   "banner_position_label": "Vertical cover position",
   "banner_remove_cover": "Remove",
+  "banner_menu_remove_cover": "Remove cover",
   "banner_upload_cover": "Upload image",
   "banner_gradients_label": "Gradient presets",
   "banner_uploading": "Uploading…",

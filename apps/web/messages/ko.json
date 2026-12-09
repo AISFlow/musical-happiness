@@ -4344,6 +4344,7 @@
   "banner_reposition_done": "위치 저장",
   "banner_position_label": "커버 세로 위치",
   "banner_remove_cover": "제거",
+  "banner_menu_remove_cover": "커버 제거",
   "banner_upload_cover": "이미지 업로드",
   "banner_gradients_label": "그라디언트 프리셋",
   "banner_uploading": "업로드 중…",
