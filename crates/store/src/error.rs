@@ -303,6 +303,8 @@ pub enum Taken {
     LinkUse,
     /// A slot of a booking page, or one overlapping it: it was booked first.
     Slot,
+    /// The card ID prefix of a board: another board of the workspace has it.
+    CardIdPrefix,
 }
 
 impl std::fmt::Display for Taken {
@@ -315,6 +317,7 @@ impl std::fmt::Display for Taken {
             Self::TeamName => "the name of the team",
             Self::LinkUse => "the last use of the invitation",
             Self::Slot => "the slot",
+            Self::CardIdPrefix => "the card ID prefix",
         })
     }
 }

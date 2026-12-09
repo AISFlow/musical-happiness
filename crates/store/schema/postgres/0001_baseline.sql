@@ -751,7 +751,7 @@ CREATE INDEX containers_workspace_id_is_template_idx ON containers (workspace_id
 CREATE UNIQUE INDEX containers_workspace_scope_key ON containers (id, workspace_id, org_id);
 CREATE INDEX containers_modified_by_idx ON containers (modified_by)
     WHERE modified_by IS NOT NULL;
-CREATE INDEX containers_workspace_card_id_prefix_idx
+CREATE UNIQUE INDEX containers_workspace_card_id_prefix_idx
     ON containers (workspace_id, card_id_prefix)
     WHERE card_id_prefix IS NOT NULL;
 CREATE TRIGGER diaries_of_a_space

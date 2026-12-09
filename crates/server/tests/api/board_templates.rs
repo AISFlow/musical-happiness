@@ -607,6 +607,44 @@ async fn project_unique_card_ids_in_cards_snapshot_and_queries() {
     ts.teardown().await;
 }
 
+/// A card ID prefix names one board of a workspace: a board made with one another board
+/// has, or changed to it, is refused (409), and so is a board brought back from the trash
+/// after another took its prefix, which keeps it.
+#[tokio::test]
+async fn a_card_id_prefix_names_one_board_of_a_workspace() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let make = |title: &str, prefix: &str| json!({"title": title, "visibility": "private", "cardIdPrefix": prefix});
+    let boards = format!("{TEST_WS}/boards");
+    let first: Container = ts
+        .client
+        .post(&boards, &make("First", "OPS"))
+        .await
+        .created_json();
+    let taken = ts.client.post(&boards, &make("Second", "OPS")).await;
+    taken.check_status(StatusCode::CONFLICT);
+    let second: Container = ts
+        .client
+        .post(&boards, &make("Second", "DEV"))
+        .await
+        .created_json();
+    let to_ops = json!({"cardIdPrefix": "OPS"});
+    let second_path = format!("{TEST_WS}/containers/{}", second.id);
+    let renamed = ts.client.patch(&second_path, &to_ops).await;
+    renamed.check_status(StatusCode::CONFLICT);
+
+    ts.client
+        .delete(&format!("{TEST_WS}/containers/{}", first.id))
+        .await
+        .check_no_content();
+    ts.client.patch(&second_path, &to_ops).await.check_ok();
+    let restore = format!("{TEST_WS}/containers/{}/restore", first.id);
+    let back = ts.client.post(&restore, &json!({})).await;
+    back.check_status(StatusCode::CONFLICT);
+    let kept: Container = ts.client.get(&second_path).await.ok_json();
+    assert_eq!(kept.card_id_prefix.as_deref(), Some("OPS"));
+    ts.teardown().await;
+}
+
 async fn assert_card_key_queries_and_rename(
     ts: &crate::common::TestServer,
     board_id: &str,
