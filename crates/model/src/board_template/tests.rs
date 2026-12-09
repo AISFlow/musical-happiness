@@ -116,3 +116,14 @@ fn validation_rejects_bad_recurrence_and_oversized_fields() {
     assert!(pointers.contains(&"/recurrence/time"), "{pointers:?}");
     assert!(pointers.contains(&"/recurrence/tz"), "{pointers:?}");
 }
+
+/// A time is four digits: one with a sign is refused as a request's mistake, never
+/// passed on to the database, whose check would refuse it as the server's.
+#[test]
+fn a_time_with_a_sign_is_no_time() {
+    for signed in ["+1:30", "-0:00", "09:+5", "+9:05"] {
+        assert_eq!(parse_hhmm(signed), None, "{signed}");
+    }
+    assert_eq!(parse_hhmm("09:05"), Some((9, 5)));
+    assert_eq!(parse_hhmm("23:59"), Some((23, 59)));
+}

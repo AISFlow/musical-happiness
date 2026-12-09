@@ -45,8 +45,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns [`DUPLICATE_CARD_DENIED`], 404 if not a card of the board, 507 (`storage_full`),
-    /// or 500 if storage copy fails.
+    /// Returns [`DUPLICATE_CARD_DENIED`], 404 if not a card of the board, 403 or 404 for a
+    /// board a copy's two-way links name, as for a new card, 507 (`storage_full`), or 500.
     pub async fn duplicate_card(
         &self,
         on: &Reached,
@@ -74,6 +74,10 @@ impl App {
             .store()
             .prepare_card_duplicate(board_id, card_id, duplicate_as)
             .await?;
+        for values in prepared.blocks.iter().filter_map(Block::card_values) {
+            self.check_card_relation_permissions(user_id, container, values, &[])
+                .await?;
+        }
         let file_ids: Vec<String> = prepared
             .source_files
             .iter()

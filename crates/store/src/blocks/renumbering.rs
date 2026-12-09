@@ -56,13 +56,12 @@ impl Store {
                         };
                     let before = find_block(scope, &candidate.id).await?;
                     insert_block(scope, &mut candidate, user_id).await?;
-                    let synced = relation_sync::sync_cards_after_write(
-                        scope,
-                        &[(before, candidate.clone())],
-                        &locked,
-                        user_id,
-                    )
-                    .await?;
+                    let written =
+                        relation_sync::with_next_cards(scope, vec![(before, candidate.clone())])
+                            .await?;
+                    let synced =
+                        relation_sync::sync_cards_after_write(scope, &written, &locked, user_id)
+                            .await?;
                     let mut changed =
                         settle_written(scope, std::slice::from_mut(&mut candidate)).await?;
                     changed.extend(synced);
@@ -138,6 +137,7 @@ impl Store {
                         .filter(|b| b.block_type == BlockType::Card)
                         .map(|after| (before_by_id.remove(&after.id), after.clone()))
                         .collect();
+                    let pairs = relation_sync::with_next_cards(scope, pairs).await?;
                     let synced =
                         relation_sync::sync_cards_after_write(scope, &pairs, &locked, user_id)
                             .await?;
@@ -199,13 +199,12 @@ impl Store {
                     let telling = Telling::of(scope);
                     let mut block =
                         patch_block(scope, block_id, patch, user_id, body_write, telling).await?;
-                    let synced = relation_sync::sync_cards_after_write(
-                        scope,
-                        &[(before, block.clone())],
-                        &locked,
-                        user_id,
-                    )
-                    .await?;
+                    let written =
+                        relation_sync::with_next_cards(scope, vec![(before, block.clone())])
+                            .await?;
+                    let synced =
+                        relation_sync::sync_cards_after_write(scope, &written, &locked, user_id)
+                            .await?;
                     let mut changed =
                         settle_written(scope, std::slice::from_mut(&mut block)).await?;
                     changed.extend(synced);
@@ -273,6 +272,7 @@ impl Store {
                     }
                     webhook_outbox::note_held_changes(scope, holding).await?;
                     card_values::check_named_cards(scope, &named).await?;
+                    let pairs = relation_sync::with_next_cards(scope, pairs).await?;
                     let synced =
                         relation_sync::sync_cards_after_write(scope, &pairs, &locked, user_id)
                             .await?;

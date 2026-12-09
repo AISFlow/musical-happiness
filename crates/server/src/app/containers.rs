@@ -229,9 +229,10 @@ impl App {
             self.collab()
                 .narrowing_access(self, &AccessScope::container(container_id));
         }
-        let (updated, reciprocals) = self
+        let (updated, reciprocals, linked) = self
             .patch_container_with_relations(patch, container_id, user_id)
             .await?;
+        self.tell(super::changes::Changes::in_workspace(&updated.workspace_id).changed(linked));
         let closed = scope_before.filter(|before| {
             *before == ContainerScope::OpenToRead
                 && ContainerScope::of(&updated) != ContainerScope::OpenToRead

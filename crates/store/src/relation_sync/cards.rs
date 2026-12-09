@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use fvoci_model::{
     Block, BlockError, BlockType, CARD_VALUES_FIELD, Container, ContainerKind, JsonMap,
-    PropertyType, RELATION_LIMIT, RelationError, RelationLink, RelationProblem, is_id,
-    relation_link_card,
+    PropertyType, RECURRED_TO_FIELD, RELATION_LIMIT, RelationError, RelationLink, RelationProblem,
+    is_id, relation_link_card,
 };
 use serde_json::Value;
 
@@ -75,6 +75,102 @@ pub(crate) async fn lock_with_paired_boards(
     } else {
         Ok(SyncAttempt::RetryWith(missing))
     }
+}
+
+/// Locks `board_id` and every board paired with it, as [`lock_with_paired_boards`] does,
+/// for a write that does not try again: one that finds a board paired while it waited
+/// fails before it writes anything.
+///
+/// # Errors
+///
+/// Returns [`StoreError::PairingsChanged`] if the board was paired with another while
+/// this waited for it, and what taking the locks returns.
+pub(crate) async fn lock_board_with_paired(
+    scope: &mut Scope<'_>,
+    board_id: &str,
+) -> Result<BTreeSet<String>, StoreError> {
+    match lock_with_paired_boards(scope, &[board_id], &BTreeSet::new()).await? {
+        SyncAttempt::Done(locked) => Ok(locked),
+        SyncAttempt::RetryWith(_) => Err(StoreError::PairingsChanged),
+    }
+}
+
+/// `written` with the next card each written card made as it was completed (one that
+/// names another next card, `recurredTo`, than it did before), as a card that is new: a
+/// next card is made with the completed card's values, whose two-way links it then has
+/// as well.
+///
+/// # Errors
+///
+/// Returns the store's error if a next card cannot be read.
+pub(crate) async fn with_next_cards(
+    scope: &mut Scope<'_>,
+    mut written: Vec<(Option<Block>, Block)>,
+) -> Result<Vec<(Option<Block>, Block)>, StoreError> {
+    let next_of = |block: &Block| {
+        block
+            .fields
+            .get(RECURRED_TO_FIELD)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let made: Vec<String> = written
+        .iter()
+        .filter_map(|(before, after)| {
+            let next = next_of(after)?;
+            (before.as_ref().and_then(next_of).as_deref() != Some(next.as_str())).then_some(next)
+        })
+        .collect();
+    for next in made {
+        if let Some(card) = blocks::find_block(scope, &next).await? {
+            written.push((None, card));
+        }
+    }
+    Ok(written)
+}
+
+/// Mirrors the links that the cards of `source_board` hold in `source_prop` onto the
+/// cards of `target_board` they name, in `target_prop`: a pairing made anew is two-way
+/// for the links that were there before it as well. A card the links would take past
+/// [`RELATION_LIMIT`] refuses the pairing. Returns the cards written.
+///
+/// # Errors
+///
+/// Returns [`StoreError::InvalidBlock`] with [`RelationProblem::TooMany`] for a card of
+/// `target_board` that would be linked from more cards than a value holds, and the
+/// store's error.
+pub(crate) async fn backfill_pairing(
+    scope: &mut Scope<'_>,
+    (source_board, source_prop): (&str, &str),
+    (target_board, target_prop): (&str, &str),
+    user_id: &str,
+) -> Result<Vec<Block>, StoreError> {
+    let mut sql = blocks::select_blocks(scope);
+    sql.push_bind(" WHERE container_id = ", Id(source_board))
+        // `properties` is CARD_VALUES_FIELD: a card that holds the property at all.
+        .push(" AND type = 'card' AND jsonb_typeof(fields -> 'properties' -> ")
+        .bind(source_prop)
+        .push(") = 'array'");
+    let sources = blocks::fetch_blocks(scope, sql).await?;
+    let mut updated: BTreeMap<String, Block> = BTreeMap::new();
+    for source in sources.iter().filter(|card| !card.is_template()) {
+        for target_card in relation_card_ids(Some(source), source_prop) {
+            if let Some(written) = apply_reciprocal_link(
+                scope,
+                target_board,
+                &target_card,
+                target_prop,
+                &source.id,
+                LinkMutation::Add,
+                user_id,
+            )
+            .await?
+            {
+                updated.insert(written.id.clone(), written);
+            }
+        }
+    }
+    Ok(updated.into_values().collect())
 }
 
 /// Synchronizes reciprocal two-way relation links for every card in `written` (`(before, after)`).

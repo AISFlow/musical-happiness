@@ -201,11 +201,15 @@ impl TemplateRecurrence {
     }
 }
 
-/// Parses a strict `HH:MM` 24-hour time string.
+/// Parses a strict `HH:MM` 24-hour time string: four ASCII digits, as the database's
+/// check of `recurrence_time` takes them (a sign, which `i8` parsing takes, is refused).
 #[must_use]
 pub fn parse_hhmm(raw: &str) -> Option<(i8, i8)> {
     let bytes = raw.as_bytes();
     if bytes.len() != 5 || bytes[2] != b':' {
+        return None;
+    }
+    if !bytes[..2].iter().chain(&bytes[3..]).all(u8::is_ascii_digit) {
         return None;
     }
     let hour = raw[..2].parse::<i8>().ok()?;

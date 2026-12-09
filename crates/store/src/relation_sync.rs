@@ -6,7 +6,11 @@
 
 mod cards;
 
-pub(crate) use cards::{lock_with_paired_boards, read_paired_boards, sync_cards_after_write};
+use cards::backfill_pairing;
+pub(crate) use cards::{
+    lock_board_with_paired, lock_with_paired_boards, read_paired_boards, sync_cards_after_write,
+    with_next_cards,
+};
 
 /// How often a write that spans paired boards tries to hold them all: each try that
 /// finds a board paired while it waited tries again with that board's lock too.
@@ -15,8 +19,8 @@ pub(crate) const MAX_LOCK_ATTEMPTS: usize = 3;
 use std::collections::{BTreeMap, BTreeSet};
 
 use fvoci_model::{
-    CardPropertyDefinition, Container, ContainerError, ContainerKind, ContainerPatch, PropertyType,
-    RefusalReason, Refusals, is_id,
+    Block, CardPropertyDefinition, Container, ContainerError, ContainerKind, ContainerPatch,
+    PropertyType, RefusalReason, Refusals, is_id,
 };
 
 use crate::Store;
@@ -38,7 +42,10 @@ impl Store {
     /// Applies `patch` to `container_id` and atomically creates, updates, or disconnects
     /// reciprocal two-way relation properties on linked boards inside one transaction.
     ///
-    /// Returns `(updated_board, reciprocally_updated_boards)`.
+    /// A pair made anew is two-way for the links its halves held before as well: they
+    /// are mirrored on the other half in the same transaction.
+    ///
+    /// Returns `(updated_board, reciprocally_updated_boards, cards_whose_links_were_mirrored)`.
     ///
     /// # Errors
     ///
@@ -52,7 +59,7 @@ impl Store {
         container_id: &str,
         patch: &ContainerPatch,
         user_id: &str,
-    ) -> Result<(Container, Vec<Container>), StoreError> {
+    ) -> Result<(Container, Vec<Container>, Vec<Block>), StoreError> {
         patch.validate().map_err(ContainerError::from)?;
         let mut extra_boards: BTreeSet<String> = BTreeSet::new();
         for _ in 0..MAX_LOCK_ATTEMPTS {
@@ -77,7 +84,7 @@ async fn patch_container_attempt(
     patch: &ContainerPatch,
     user_id: &str,
     extra_boards: &BTreeSet<String>,
-) -> Result<SyncAttempt<(Container, Vec<Container>)>, StoreError> {
+) -> Result<SyncAttempt<(Container, Vec<Container>, Vec<Block>)>, StoreError> {
     let mut boards_to_lock = read_paired_boards(scope, &[container_id]).await?;
     boards_to_lock.insert(container_id.to_owned());
     boards_to_lock.extend(extra_boards.iter().cloned());
@@ -108,7 +115,7 @@ async fn patch_container_attempt(
     patch.apply(&mut after);
     after.check_storable()?;
 
-    let reciprocals = reconcile_relation_pairings(
+    let (reciprocals, cards) = reconcile_relation_pairings(
         scope,
         &before,
         &mut after,
@@ -118,19 +125,23 @@ async fn patch_container_attempt(
     .await?;
     after.check_storable()?;
     containers::insert_container(scope, &mut after, user_id).await?;
-    Ok(SyncAttempt::Done((after, reciprocals)))
+    Ok(SyncAttempt::Done((after, reciprocals, cards)))
 }
 
+/// Writes the halves of the pairings `after` disconnects, pairs or names anew on the
+/// boards they are on, and mirrors the links of each pair made anew both ways. Returns
+/// the boards and the cards it wrote.
 async fn reconcile_relation_pairings(
     scope: &mut Scope<'_>,
     before: &Container,
     after: &mut Container,
     paired_names: &BTreeMap<String, String>,
     user_id: &str,
-) -> Result<Vec<Container>, StoreError> {
+) -> Result<(Vec<Container>, Vec<Block>), StoreError> {
     let mut touched_boards: BTreeMap<String, Container> = BTreeMap::new();
     disconnect_removed_pairings(scope, before, after, &mut touched_boards).await?;
-    sync_active_pairings(scope, before, after, paired_names, &mut touched_boards).await?;
+    let made =
+        sync_active_pairings(scope, before, after, paired_names, &mut touched_boards).await?;
 
     let mut saved = Vec::with_capacity(touched_boards.len());
     for (_, mut board) in touched_boards {
@@ -138,7 +149,18 @@ async fn reconcile_relation_pairings(
         containers::insert_container(scope, &mut board, user_id).await?;
         saved.push(board);
     }
-    Ok(saved)
+    let mut cards: BTreeMap<String, Block> = BTreeMap::new();
+    for ((board, prop), (target_board, target_prop)) in &made {
+        let halves = [(board, prop), (target_board, target_prop)];
+        for [(from_board, from_prop), (to_board, to_prop)] in [halves, [halves[1], halves[0]]] {
+            let source = (from_board.as_str(), from_prop.as_str());
+            let target = (to_board.as_str(), to_prop.as_str());
+            for card in backfill_pairing(scope, source, target, user_id).await? {
+                cards.insert(card.id.clone(), card);
+            }
+        }
+    }
+    Ok((saved, cards.into_values().collect()))
 }
 
 async fn disconnect_removed_pairings(
@@ -200,17 +222,23 @@ fn clear_reciprocal_link(
     }
 }
 
+/// A pair a patch made anew, as `(board, property)` of each half: the links its halves
+/// held before are mirrored on the other ([`backfill_pairing`]).
+type NewPair = ((String, String), (String, String));
+
 /// Writes the reciprocal half of each pairing of `after` that the patch pairs anew, or
 /// whose reciprocal property it names. A pairing that stays as it was is left as it is:
 /// its other half is not made again where it is gone (its board in the trash, or its
-/// property deleted), and the board it names is not asked for.
+/// property deleted), and the board it names is not asked for. Returns the pairs made
+/// anew.
 async fn sync_active_pairings(
     scope: &mut Scope<'_>,
     before: &Container,
     after: &mut Container,
     paired_names: &BTreeMap<String, String>,
     touched_boards: &mut BTreeMap<String, Container>,
-) -> Result<(), StoreError> {
+) -> Result<Vec<NewPair>, StoreError> {
+    let mut made = Vec::new();
     let props_snapshot = after.card_properties.clone();
     for prop in &props_snapshot {
         if prop.property_type != PropertyType::Relation {
@@ -239,52 +267,93 @@ async fn sync_active_pairings(
             || ReciprocalName::Default(default_reciprocal_name(after, prop)),
             |name| ReciprocalName::Asked(name.to_owned()),
         );
-        if target_board_id == after.id {
-            if let Some(target_prop_id) = prop.paired_property_id.as_deref() {
-                if target_prop_id == prop.id {
-                    return Err(refusal(
-                        "updatedCardProperties",
-                        "a relation property cannot be paired with itself",
-                    ));
-                }
-                ensure_reciprocal_property(
-                    &mut after.card_properties,
-                    target_prop_id,
-                    &name,
-                    &after.id,
-                    &prop.id,
-                )?;
+        let Some(target_prop_id) = prop.paired_property_id.as_deref() else {
+            if target_board_id != after.id {
+                check_target_board(scope, touched_boards, after, target_board_id).await?;
             }
             continue;
-        }
-
-        let Some(target_board) = load_mutable_board(scope, touched_boards, target_board_id).await?
-        else {
-            return Err(refusal(
-                "updatedCardProperties",
-                "paired target board was not found",
-            ));
         };
-        if target_board.kind != ContainerKind::Board
-            || target_board.is_template
-            || target_board.workspace_id != after.workspace_id
-        {
-            return Err(refusal(
-                "updatedCardProperties",
-                "paired target must be a non-template board in the same workspace",
+        let paired = if target_board_id == after.id {
+            if target_prop_id == prop.id {
+                return Err(refusal(
+                    "updatedCardProperties",
+                    "a relation property cannot be paired with itself",
+                ));
+            }
+            let source = (after.id.as_str(), prop.id.as_str());
+            ensure_reciprocal_property(&mut after.card_properties, target_prop_id, &name, source)?;
+            target_prop_id.to_owned()
+        } else {
+            let target = check_target_board(scope, touched_boards, after, target_board_id).await?;
+            pair_with_board(target, after, prop, target_prop_id, (&name, kept))?
+        };
+        if !kept {
+            made.push((
+                (after.id.clone(), prop.id.clone()),
+                (target_board_id.to_owned(), paired),
             ));
-        }
-        if let Some(target_prop_id) = prop.paired_property_id.as_deref() {
-            ensure_reciprocal_property(
-                &mut target_board.card_properties,
-                target_prop_id,
-                &name,
-                &after.id,
-                &prop.id,
-            )?;
         }
     }
-    Ok(())
+    Ok(made)
+}
+
+/// The board `target_board_id` names, read into `touched_boards`, if it may be paired
+/// with `source`: a non-template board of its workspace.
+async fn check_target_board<'t>(
+    scope: &mut Scope<'_>,
+    touched_boards: &'t mut BTreeMap<String, Container>,
+    source: &Container,
+    target_board_id: &str,
+) -> Result<&'t mut Container, StoreError> {
+    let Some(target_board) = load_mutable_board(scope, touched_boards, target_board_id).await?
+    else {
+        return Err(refusal(
+            "updatedCardProperties",
+            "paired target board was not found",
+        ));
+    };
+    if target_board.kind != ContainerKind::Board
+        || target_board.is_template
+        || target_board.workspace_id != source.workspace_id
+    {
+        return Err(refusal(
+            "updatedCardProperties",
+            "paired target must be a non-template board in the same workspace",
+        ));
+    }
+    Ok(target_board)
+}
+
+/// Writes the half of `prop` (a property of `after`) on `target`, the property
+/// `target_prop_id` names, and returns the identifier of that half. A pair made anew
+/// whose half is not there takes, rather than a second property, the half a pairing
+/// undone before left on `target` (a relation back to `after`, paired with nothing,
+/// named as this half would be), and `prop` is paired with it.
+fn pair_with_board(
+    target: &mut Container,
+    after: &mut Container,
+    prop: &CardPropertyDefinition,
+    target_prop_id: &str,
+    (name, kept): (&ReciprocalName, bool),
+) -> Result<String, StoreError> {
+    let mut paired = target_prop_id.to_owned();
+    if !kept
+        && !target.card_properties.iter().any(|p| p.id == paired)
+        && let Some(left) = target.card_properties.iter().find(|p| {
+            p.property_type == PropertyType::Relation
+                && p.paired_board_id.as_deref() == Some(after.id.as_str())
+                && p.paired_property_id.is_none()
+                && p.name == name.as_str()
+        })
+    {
+        left.id.clone_into(&mut paired);
+        if let Some(own) = after.card_properties.iter_mut().find(|p| p.id == prop.id) {
+            own.paired_property_id = Some(paired.clone());
+        }
+    }
+    let source = (after.id.as_str(), prop.id.as_str());
+    ensure_reciprocal_property(&mut target.card_properties, &paired, name, source)?;
+    Ok(paired)
 }
 
 /// The name a reciprocal property is given: one asked for by name renames the property
@@ -294,6 +363,14 @@ enum ReciprocalName {
     Asked(String),
     /// The source board's title, else the source property's name.
     Default(String),
+}
+
+impl ReciprocalName {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Asked(name) | Self::Default(name) => name,
+        }
+    }
 }
 
 /// The name `paired_names` gives the reciprocal property of `source_prop`, if it gives one.
@@ -328,8 +405,7 @@ fn ensure_reciprocal_property(
     target_props: &mut Vec<CardPropertyDefinition>,
     target_prop_id: &str,
     name: &ReciprocalName,
-    source_board_id: &str,
-    source_prop_id: &str,
+    (source_board_id, source_prop_id): (&str, &str),
 ) -> Result<(), StoreError> {
     if let Some(existing) = target_props.iter_mut().find(|p| p.id == target_prop_id) {
         if existing.property_type != PropertyType::Relation {
@@ -360,9 +436,7 @@ fn ensure_reciprocal_property(
     } else {
         target_props.push(CardPropertyDefinition {
             id: target_prop_id.to_owned(),
-            name: match name {
-                ReciprocalName::Asked(name) | ReciprocalName::Default(name) => name.clone(),
-            },
+            name: name.as_str().to_owned(),
             property_type: PropertyType::Relation,
             options: Vec::new(),
             paired_board_id: Some(source_board_id.to_owned()),

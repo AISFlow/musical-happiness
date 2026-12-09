@@ -13,8 +13,8 @@ use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS};
 
 #[path = "board_templates/failed_runs.rs"]
 mod failed_runs;
-#[path = "board_templates/trashed_pairs.rs"]
-mod trashed_pairs;
+#[path = "board_templates/pairs.rs"]
+mod pairs;
 
 /// A day, in milliseconds.
 const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;

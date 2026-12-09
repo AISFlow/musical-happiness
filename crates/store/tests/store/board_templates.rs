@@ -539,7 +539,7 @@ async fn two_way_relations_sync_and_deadlock_free_concurrent_writes() {
     let prop_ba = new_id();
     let mut paired_names = BTreeMap::new();
     paired_names.insert(prop_ab.clone(), "Linked Projects".to_owned());
-    let (updated_a, reciprocals) = test
+    let (updated_a, reciprocals, _linked) = test
         .patch_container_syncing_relations(
             &board_a.id,
             &ContainerPatch {
@@ -738,7 +738,7 @@ async fn assert_clear_and_disconnect(
         );
     }
 
-    let (_updated_a, disconnected) = test
+    let (_updated_a, disconnected, _linked) = test
         .patch_container_syncing_relations(
             source_board,
             &ContainerPatch {

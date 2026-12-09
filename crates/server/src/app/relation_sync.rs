@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 
 use fvoci_model::{
-    Container, ContainerKind, ContainerPatch, JsonMap, PropertyType, RefusalReason, Refusals, is_id,
+    Block, Container, ContainerKind, ContainerPatch, JsonMap, PropertyType, RefusalReason,
+    Refusals, is_id,
 };
 
 use super::App;
@@ -48,7 +49,8 @@ impl App {
     /// disconnected from a board that is no longer there (in the trash, or gone) asks
     /// nothing of it either, so that the board left behind stays its editors'.
     ///
-    /// Returns `(updated_board, reciprocally_updated_boards)`.
+    /// Returns `(updated_board, reciprocally_updated_boards, cards_whose_links_were_mirrored)`:
+    /// a pair made anew is two-way for the links its halves held before.
     ///
     /// # Errors
     ///
@@ -60,7 +62,7 @@ impl App {
         patch: &ContainerPatch,
         container_id: &str,
         user_id: &str,
-    ) -> Result<(Container, Vec<Container>), AppError> {
+    ) -> Result<(Container, Vec<Container>, Vec<Block>), AppError> {
         let before = self
             .store()
             .get_container(container_id)
@@ -73,7 +75,7 @@ impl App {
                 .store()
                 .patch_container(container_id, patch, user_id)
                 .await?;
-            return Ok((updated, Vec::new()));
+            return Ok((updated, Vec::new(), Vec::new()));
         }
 
         if before.kind != ContainerKind::Board || before.is_template {
