@@ -16,6 +16,7 @@
   import type { LinkedBlock } from '$lib/state/references.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
+  import UnlinkedMentions from './knowledge/UnlinkedMentions.svelte';
 
   interface Props {
     workspace: Workspace;
@@ -129,3 +130,10 @@
     {/if}
   </section>
 {/if}
+<UnlinkedMentions
+  {workspace}
+  {blockId}
+  onlinked={(linked: LinkedBlock) => {
+    if (!read.some((each) => each.id === linked.id)) read = [...read, linked];
+  }}
+/>

@@ -13,6 +13,7 @@ use crate::diary::{
     ENTRY_BODY_UPDATED_AT_FIELD, ENTRY_DATE_FIELD, ENTRY_MOOD_FIELD, ENTRY_PLACE_FIELD,
     ENTRY_WEATHER_FIELD, is_body_updated_at_value, is_date_value, is_mood_value, is_note_value,
 };
+use crate::knowledge::{PAGE_FRONTMATTER_FIELD, is_frontmatter_value};
 use crate::page::{PAGE_ICON_FIELD, PAGE_ORDER_FIELD, is_order_value};
 use crate::recurrence::{
     RECURRED_TO_NUMBER_FIELD, is_recurred_to_number_value, is_recurred_to_value,
@@ -71,9 +72,14 @@ pub(super) const ENTRY_FIELD_KINDS: [FieldKind; 5] = [
 ];
 
 /// The fields of a page whose value has one kind, as [`CARD_FIELD_KINDS`] has a card's.
-pub(super) const PAGE_FIELD_KINDS: [FieldKind; 2] = [
+pub(super) const PAGE_FIELD_KINDS: [FieldKind; 3] = [
     (PAGE_ICON_FIELD, "a string", Value::is_string),
     (PAGE_ORDER_FIELD, "an order the server made", is_order_value),
+    (
+        PAGE_FRONTMATTER_FIELD,
+        "front matter of other names, tags and properties",
+        is_frontmatter_value,
+    ),
 ];
 
 /// One rule of [`CARD_FIELD_KINDS`] or [`PAGE_FIELD_KINDS`]: the field, its kind as a

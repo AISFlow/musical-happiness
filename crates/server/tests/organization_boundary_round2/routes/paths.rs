@@ -2,7 +2,7 @@
 //! of a workspace, or about nothing.
 
 use super::super::common::UNKNOWN_ID;
-use super::{About, Items, THUMBS_UP, workspace_routes};
+use super::{About, Items, THUMBS_UP, fill_with_nothing, workspace_routes};
 
 impl Items<'_> {
     /// The path of `template` under `workspace` about these items, or about nothing:
@@ -94,10 +94,11 @@ impl Items<'_> {
             .replace("{itemKey}", "ABCD2345")
             .replace("{davNodeId}", UNKNOWN_ID)
             .replace("{citationId}", UNKNOWN_ID)
+            .replace("{nodeId}", UNKNOWN_ID)
             .replace("{categoryId}", &pick(self.category, UNKNOWN_ID))
             // An emoji is one, of something or of nothing.
             .replace("{emoji}", THUMBS_UP);
-        super::extra::of_nothing(filled)
+        fill_with_nothing(&super::extra::of_nothing(filled))
     }
 }
 

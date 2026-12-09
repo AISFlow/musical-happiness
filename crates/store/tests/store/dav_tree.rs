@@ -192,7 +192,7 @@ async fn a_lock_taken_after_the_checks_stops_the_write_of_another_account() {
     )];
     let locked_inner = DavRefusal::Locked { node_id: inner.id };
     let delete = test
-        .delete_dav_node(&dir, &guard(&alice, &[], &at_dir))
+        .delete_dav_node(&dir, &alice, &guard(&alice, &[], &at_dir))
         .await;
     assert_eq!(refusal(delete), locked_inner);
     let mut away = moving(&dir, &root.id, "moved");
@@ -228,7 +228,7 @@ async fn a_write_is_refused_where_its_place_is_no_more() {
     test.move_dav_subtree(away).await.expect("renamed");
     let newcomer = made(&test, &root.id, "a.txt", &alice).await;
     let stale = guard(&alice, &[], &at_file);
-    gone(test.delete_dav_node(&file, &stale).await);
+    gone(test.delete_dav_node(&file, &alice, &stale).await);
     let patch = test.proppatch_dav_node(&file, &[], DavLivePropPatch::default(), &stale);
     gone(patch.await);
     let lock = lock_at(DavLockPlace::Node(&file), &alice, "0", stale);
@@ -490,15 +490,36 @@ async fn a_tree_is_copied_moved_and_deleted_whole() {
             .await
             .is_some()
     );
-    test.delete_dav_node(&dir, &FREE).await.expect("delete dir");
+    test.delete_dav_node(&dir, &user, &FREE)
+        .await
+        .expect("delete dir");
+    assert_eq!(test.blob_ref_count(&blob_id).await.expect("rc"), Some(4));
+    assert_eq!(used_bytes(&test).await, 4000);
+    let target = fvoci_store::dav::DavTrashTarget::Personal(&user);
+    test.purge_deleted_dav_node(target, &dir)
+        .await
+        .expect("purge dir")
+        .expect("dir purged");
     assert_eq!(test.blob_ref_count(&blob_id).await.expect("rc"), Some(2));
     assert_eq!(used_bytes(&test).await, 2000);
     let deleted = test
-        .delete_dav_node(&dir3, &FREE)
+        .delete_dav_node(&dir3, &user, &FREE)
         .await
         .expect("delete dir3");
     assert_eq!(deleted.deleted_nodes, 5, "dir3, in, sub, f1 and f2");
-    assert_eq!(deleted.zeroed_blob_paths, vec![BlobKey::for_id(&blob_id)]);
+    assert_eq!(
+        deleted.zeroed_blob_paths,
+        Vec::<String>::new(),
+        "soft-delete frees no blobs"
+    );
+    assert_eq!(used_bytes(&test).await, 2000);
+    let purged = test
+        .purge_deleted_dav_node(target, &dir3)
+        .await
+        .expect("purge dir3")
+        .expect("dir3 purged");
+    assert_eq!(purged.deleted_nodes, 5);
+    assert_eq!(purged.zeroed_blob_paths, vec![BlobKey::for_id(&blob_id)]);
     assert_eq!(used_bytes(&test).await, 0);
     test.teardown().await;
 }

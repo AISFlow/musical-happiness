@@ -323,6 +323,9 @@ pub struct LoginOptions {
     /// Whether a registration opens nothing until the link mailed to its address
     /// confirms it, which signs it in (`email_verification`).
     pub email_verification: bool,
+    /// Active signup valve mode governing self-service registration.
+    #[serde(default)]
+    pub signup_valve: crate::signup_valve::SignupValve,
     /// Whether accounts sign in with passkeys here: on a server whose `server_url` is
     /// `https`, or `http` on `localhost`, which browsers make passkeys for.
     pub passkeys: bool,

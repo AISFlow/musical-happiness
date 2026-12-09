@@ -355,15 +355,15 @@ test.describe('a wiki looked after', () => {
         'There is nothing on this page yet.',
       );
       await expect(body).toContainText('You can read this page but not change it.');
-      // The wiki's menu is there to save and print it; nothing in it changes the wiki.
+      // The wiki's menu is there to save and print it, and to bring a vault in as another
+      // wiki; nothing in it changes this wiki.
       const menu = await barMenuLines(page, 'wiki-menu');
       expect(menu.actions).toEqual(expect.arrayContaining(['export', 'print']));
       expect(menu.actions).not.toContain('edit-wiki');
       expect(menu.actions).not.toContain('delete-wiki');
       if (!menu.narrow) {
-        expect(
-          menu.actions.filter((id) => !['export', 'export-markdown', 'print'].includes(id)),
-        ).toEqual([]);
+        const saving = ['export', 'export-markdown', 'export-vault', 'import-vault', 'print'];
+        expect(menu.actions.filter((id) => !saving.includes(id))).toEqual([]);
       }
       await expect(page.locator('[data-action="edit-wiki"]')).toHaveCount(0);
       await expect(page.locator('[data-action="delete-wiki"]')).toHaveCount(0);

@@ -233,7 +233,7 @@ pub(super) async fn handle_delete(ctx: &DavContext, req_headers: &HeaderMap) -> 
     let targets = checks.targets();
     match ctx
         .org_app()
-        .delete_dav_node(&target.id, &checks.guard(&targets))
+        .delete_dav_node(&target.id, &ctx.verified.user_id, &checks.guard(&targets))
         .await
     {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),

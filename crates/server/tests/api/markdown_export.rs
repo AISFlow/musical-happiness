@@ -14,7 +14,7 @@ use crate::files::{upload, uploaded_id};
 use crate::wiki_copies::{page, wiki, write};
 
 /// The entries of a ZIP, by name, as raw bytes.
-fn entry_bytes(response: &ApiResponse) -> BTreeMap<String, Vec<u8>> {
+pub(crate) fn entry_bytes(response: &ApiResponse) -> BTreeMap<String, Vec<u8>> {
     let mut zip = zip::ZipArchive::new(Cursor::new(response.body.clone())).expect("a ZIP");
     let mut entries = BTreeMap::new();
     for index in 0..zip.len() {
@@ -35,7 +35,7 @@ fn entries(response: &ApiResponse) -> BTreeMap<String, String> {
 }
 
 /// The Markdown export of `container_id`, as `client` asks for it.
-async fn exported(client: &Client, container_id: &str) -> ApiResponse {
+pub(crate) async fn exported(client: &Client, container_id: &str) -> ApiResponse {
     client
         .get(&format!(
             "{TEST_WS}/containers/{container_id}/markdown/export"
