@@ -121,7 +121,11 @@ mod tests {
         let emoji = "😀".repeat(300);
         let cut = sanitize_bookmark_text(&emoji, BOOKMARK_TITLE_MAX_CHARS);
         // 119 whole emoji (238 units) and the ellipsis: a 120th would not leave it room.
-        assert_eq!(cut.encode_utf16().count(), BOOKMARK_TITLE_MAX_CHARS - 1, "{cut}");
+        assert_eq!(
+            cut.encode_utf16().count(),
+            BOOKMARK_TITLE_MAX_CHARS - 1,
+            "{cut}"
+        );
         assert_eq!(cut.chars().filter(|ch| *ch == '😀').count(), 119, "{cut}");
         assert!(cut.ends_with('…'), "{cut}");
         // A pair is never split: one unit short of a whole emoji leaves it out.
