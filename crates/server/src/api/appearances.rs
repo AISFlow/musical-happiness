@@ -1,8 +1,8 @@
 //! Page and container appearance endpoints (`GET` / `PUT` / `DELETE` appearance & cover upload/serve).
 
 use axum::body::{Body, Bytes};
-use axum::extract::multipart::{Field, MultipartRejection};
-use axum::extract::{Multipart, Path};
+use axum::extract::multipart::{Field, MultipartError, MultipartRejection};
+use axum::extract::{DefaultBodyLimit, Multipart, Path};
 use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::IntoResponse;
@@ -45,8 +45,24 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_get_appearance_cover))
 }
 
+/// The cover's upload. The multipart parser buffers a part's headers until they end and
+/// reads past parts that are not the file, so the whole body is cut off at the image's
+/// limit and the form's allowance, whether or not the request declares its length.
 pub(super) fn upload_routes() -> OpenApiRouter<App> {
-    OpenApiRouter::new().routes(routes!(handle_upload_appearance_cover))
+    OpenApiRouter::new()
+        .routes(routes!(handle_upload_appearance_cover))
+        .layer(DefaultBodyLimit::max(
+            usize::try_from(COVER_MAX_BYTES.saturating_add(FORM_ALLOWANCE)).unwrap_or(usize::MAX),
+        ))
+}
+
+/// A failure to read the form, as the client is told it: a body past its limit is `413`.
+fn multipart_failure(error: &MultipartError) -> AppError {
+    if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        AppError::payload_too_large(COVER_MAX_BYTES)
+    } else {
+        AppError::bad_request(error.body_text())
+    }
 }
 
 fn parse_target_kind(raw: &str) -> Result<AppearanceTargetKind, AppError> {
@@ -233,7 +249,7 @@ async fn stream_cover_multipart(
         let field = tokio::time::timeout(crate::app::PART_IDLE_TIMEOUT, multipart.next_field())
             .await
             .map_err(|_| AppError::bad_request("cover upload timed out waiting for data"))?
-            .map_err(|err| AppError::bad_request(err.to_string()))?;
+            .map_err(|err| multipart_failure(&err))?;
         let Some(field) = field else {
             return Err(AppError::bad_request("missing `file` part").with_parameter(UPLOAD_FIELD));
         };
@@ -258,7 +274,7 @@ async fn ingest_cover_field(
     while let Some(chunk) = tokio::time::timeout(crate::app::PART_IDLE_TIMEOUT, field.chunk())
         .await
         .map_err(|_| AppError::bad_request("cover upload timed out waiting for data"))?
-        .map_err(|err| AppError::bad_request(err.to_string()))?
+        .map_err(|err| multipart_failure(&err))?
     {
         if chunk.is_empty() {
             continue;

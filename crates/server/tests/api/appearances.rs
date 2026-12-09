@@ -82,6 +82,34 @@ async fn appearance_rejects_svg_and_oversized_covers_with_zero_quota_leak() {
 }
 
 #[tokio::test]
+async fn a_cover_form_of_no_declared_length_is_cut_off_at_the_cover_limit() {
+    // Without a `Content-Length` the declared-length check cannot refuse the request, and
+    // a part that is not the file is read past on the way to it: the body as a whole is
+    // what the limit holds, so a large part before the file is refused, not read through.
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let base = format!("{TEST_WS}/appearances/container/{}", board.id);
+    let filler = vec![b'a'; 5 * 1024 * 1024 + 128 * 1024];
+    let form = Form::new().part("filler", Part::stream(filler)).part(
+        "file",
+        Part::bytes(TINY_PNG.to_vec()).file_name("cover.png"),
+    );
+    crate::common::Client::send(
+        ts.client
+            .request(reqwest::Method::PUT, &format!("{base}/cover"))
+            .multipart(form),
+    )
+    .await
+    .check_status(StatusCode::PAYLOAD_TOO_LARGE);
+    let shown: PageAppearance = ts.client.get(&base).await.ok_json();
+    assert_eq!(shown.cover_kind, CoverKind::None);
+
+    ts.teardown().await;
+}
+
+#[tokio::test]
 async fn appearance_cover_upload_headers_etag_replace_and_trash_purge() {
     let ts = Setup::native().start().await.init_basic().await;
     let wiki = ts
