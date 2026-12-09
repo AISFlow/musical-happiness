@@ -5,6 +5,7 @@
 import type {
   ActionButtonAction,
   ActionButtonPlacement,
+  ActionButtonPropValue,
   ActionButtonTargetKind,
 } from '$lib/editor/action-button-schema.ts';
 
@@ -19,6 +20,11 @@ export interface EditableActionStep {
   containerId: string;
   pageId: string;
   href: string;
+  /**
+   * The property values a `create_card` step gives its card. The form has no
+   * field for them: they go back as they came.
+   */
+  properties?: Readonly<Record<string, ActionButtonPropValue>> | undefined;
 }
 
 const DEFAULT_MARKDOWN = '## {{today}}\n\n- [ ] ';
@@ -55,6 +61,7 @@ export function toEditableActionStep(
       containerId: defaults.firstBoard,
       pageId: '',
       href: 'https://',
+      properties: action.properties,
     };
   }
   return {
@@ -87,6 +94,7 @@ export function serializeActionStep(step: EditableActionStep): ActionButtonActio
       type: 'create_card',
       boardId: step.boardId,
       title: step.title.trim(),
+      ...(step.properties ? { properties: { ...step.properties } } : {}),
     };
   }
   if (step.targetKind === 'board') {

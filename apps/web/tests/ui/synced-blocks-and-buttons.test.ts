@@ -1,9 +1,11 @@
 /**
  * Component and store tests for Wave 29M:
- * - Bi-directional Synced Blocks (`SyncedBlocksStore`, `SyncedBlockView.svelte`,
- *   `MemorySyncedBlocks`): live cross-instance refresh, location switcher privacy
- *   filtering, optimistic-concurrency conflict recovery, 1-click detach, uniform
- *   unseen placeholder, Diary refusal, and non-nesting enforcement.
+ * - Synced Blocks (`SyncedBlocksStore`, `SyncedBlockView.svelte`,
+ *   `MemorySyncedBlocks`): live cross-instance refresh, usages read from the
+ *   bodies that embed one, location switcher privacy filtering, saves that
+ *   never write over another's edit, a stale cache read again when shown,
+ *   empty bodies, 1-click detach, uniform unseen placeholder, Diary refusal,
+ *   and non-nesting enforcement.
  * - 1-Click Declarative `/버튼` (`ActionButtonBlock.svelte`, `ActionButtonConfigPopover.svelte`,
  *   `executeActionButton`): sequential `insert_blocks` + `create_card` + `open_target`,
  *   double-submit lock, `ProblemDetails` error alert, and configuration editing.
@@ -18,8 +20,9 @@ import type {
   ActionButtonConfig,
   ActionButtonNodeContext,
 } from '$lib/editor/action-button-read.ts';
-import type { DocNode } from '$lib/editor/schema.ts';
+import { emptyDoc, type DocNode } from '$lib/editor/schema.ts';
 import { BackendError } from '$lib/state/backend.ts';
+import type { World } from '$lib/state/memory/world.ts';
 import { syncedBlocksStore } from '$lib/state/synced-blocks.svelte.ts';
 
 import { openFirstBoard } from '../state/support.ts';
@@ -34,6 +37,19 @@ const docWithText = (text: string): DocNode => ({
   type: 'doc',
   content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
 });
+
+/** A body that embeds the synced block `id`. */
+const embedding = (id: string): DocNode => ({
+  type: 'doc',
+  content: [{ type: 'syncedBlock', attrs: { id } }],
+});
+
+/** Gives a block of the memory world `body`, as a save of it would. */
+function writeBody(world: World, blockId: string, body: DocNode): void {
+  const block = world.blocks.get(blockId);
+  if (!block) throw new Error(`no block ${blockId}`);
+  block.body = body;
+}
 
 function fakeRouter(): { router: Router; go: ReturnType<typeof vi.fn> } {
   const go = vi.fn();
@@ -63,10 +79,10 @@ describe('Synced Blocks store, isolation, and live UI', () => {
     const api = await backend.syncedBlocks();
     const created = await api.create(wsId, {
       sourceContainerId: wiki.id,
-      blockId: pageA.id,
       bodyJson: docWithText('Initial shared agenda'),
     });
-    await api.attachUsage(wsId, created.id, boardId, alphaCard.id);
+    writeBody(world, pageA.id, embedding(created.id));
+    writeBody(world, alphaCard.id, embedding(created.id));
 
     // A second workspace user who reads the open wiki but NOT the private board sees only 1 usage.
     const secondUserId = [...world.users.keys()].find((id) => id !== workspace.me?.id);
@@ -76,13 +92,13 @@ describe('Synced Blocks store, isolation, and live UI', () => {
         visibility: 'private',
       });
       const secretPage = await backend.wiki.createPage(privateWiki.id, { title: 'Private Only' });
-      await api.attachUsage(wsId, created.id, privateWiki.id, secretPage.id);
+      writeBody(world, secretPage.id, embedding(created.id));
       const otherView = await backend
         .as(secondUserId)
         .syncedBlocks()
         .then((s) => s.get(wsId, created.id));
       expect(otherView.usages.some((u) => u.blockId === secretPage.id)).toBe(false);
-      await api.detachUsage(wsId, created.id, secretPage.id);
+      writeBody(world, secretPage.id, docWithText('No longer'));
     }
 
     const { router, go } = fakeRouter();
@@ -141,7 +157,9 @@ describe('Synced Blocks store, isolation, and live UI', () => {
       .mockRejectedValueOnce(
         new BackendError(409, { detail: 'conflict', reason: 'version_conflict' }),
       );
-    await syncedBlocksStore(workspace).save(created.id, docWithText('Stale edit'), 'other-token');
+    await syncedBlocksStore(workspace).save(created.id, docWithText('Stale edit'), 'other-token', {
+      version: 3,
+    });
     expect(spyUpdate).toHaveBeenCalledTimes(1);
 
     await vi.waitFor(() => {
@@ -163,7 +181,7 @@ describe('Synced Blocks store, isolation, and live UI', () => {
     expect(detach.mock.calls[0]?.[0]).toEqual(docWithText('Version 3 remote edit'));
   });
 
-  it('refuses diary source/attach, blocks nested syncedBlock, and shows uniform unseen placeholder', async () => {
+  it('refuses a diary source as nothing, blocks nested syncedBlock, and shows uniform unseen placeholder', async () => {
     const { workspace, backend, world } = await openFirstBoard();
     const wsId = workspace.info?.id;
     if (!wsId) throw new Error('missing workspace id');
@@ -173,13 +191,13 @@ describe('Synced Blocks store, isolation, and live UI', () => {
     const diary = await backend.diary.createDiary(diaryWsId, { title: 'My Diary' });
     const api = await backend.syncedBlocks();
 
-    // Diary source is strictly refused.
+    // A diary source is refused as the server refuses it: 404, as for nothing.
     await expect(
       api.create(diaryWsId, {
         sourceContainerId: diary.id,
         bodyJson: docWithText('secret'),
       }),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ status: 404 });
 
     // Nested syncedBlock inside bodyJson is strictly refused (`400 nested_synced_block`).
     const wiki = await backend.wiki.createWiki(wsId, { title: 'Docs', visibility: 'private' });
@@ -210,6 +228,105 @@ describe('Synced Blocks store, isolation, and live UI', () => {
         'unseen',
       );
     });
+  });
+});
+
+describe('Synced Blocks saves, cache and bodies', () => {
+  async function shownBlock(): Promise<{
+    workspace: Awaited<ReturnType<typeof openFirstBoard>>['workspace'];
+    world: World;
+    wsId: string;
+    id: string;
+    api: Awaited<ReturnType<Awaited<ReturnType<typeof openFirstBoard>>['backend']['syncedBlocks']>>;
+    store: ReturnType<typeof syncedBlocksStore>;
+  }> {
+    const { workspace, backend, world } = await openFirstBoard();
+    const wsId = workspace.info?.id;
+    if (!wsId) throw new Error('missing workspace id');
+    const wiki = await backend.wiki.createWiki(wsId, { title: 'Shared', visibility: 'open' });
+    const api = await backend.syncedBlocks();
+    const created = await api.create(wsId, {
+      sourceContainerId: wiki.id,
+      bodyJson: docWithText('v1'),
+    });
+    const store = syncedBlocksStore(workspace);
+    return { workspace, world, wsId, id: created.id, api, store };
+  }
+
+  it('sends a second save after the first, from the version the first lands on', async () => {
+    const { id, store } = await shownBlock();
+    const release = store.acquire(id);
+    await vi.waitFor(() => {
+      expect(store.entry(id).view?.version).toBe(1);
+    });
+    const base = { version: 1 };
+    const [first, second] = await Promise.all([
+      store.save(id, docWithText('typed'), 'editor', base),
+      // What an editor that goes away flushes while the first is in flight.
+      store.save(id, docWithText('typed more'), 'editor', base),
+    ]);
+    expect([first?.version, second?.version]).toEqual([2, 3]);
+    expect(store.entry(id).conflict).toBe(false);
+    expect(store.entry(id).view?.bodyJson).toEqual(docWithText('typed more'));
+    release();
+  });
+
+  it('meets a write from elsewhere as a conflict instead of writing over it', async () => {
+    const { wsId, id, api, store } = await shownBlock();
+    const release = store.acquire(id);
+    await vi.waitFor(() => {
+      expect(store.entry(id).view?.version).toBe(1);
+    });
+    // What this editor typed was made on version 1; another place saves version 2,
+    // which reaches this store before the typing is saved.
+    const base = { version: 1 };
+    await api.update(wsId, id, { expectedVersion: 1, bodyJson: docWithText('from B') });
+    await vi.waitFor(() => {
+      expect(store.entry(id).view?.version).toBe(2);
+    });
+    const saved = await store.save(id, docWithText('from A'), 'editor', base);
+    expect(saved).toBeUndefined();
+    expect(store.entry(id).conflict).toBe(true);
+    const latest = await api.get(wsId, id);
+    expect(latest.bodyJson).toEqual(docWithText('from B'));
+    release();
+  });
+
+  it('reads a cached block again when it is shown again after nobody showed it', async () => {
+    const { wsId, id, api, store } = await shownBlock();
+    const release = store.acquire(id);
+    await vi.waitFor(() => {
+      expect(store.entry(id).view?.version).toBe(1);
+    });
+    release();
+    await api.update(wsId, id, { expectedVersion: 1, bodyJson: docWithText('while away') });
+    const again = store.acquire(id);
+    await vi.waitFor(() => {
+      expect(store.entry(id).view?.version).toBe(2);
+    });
+    again();
+  });
+
+  it('makes and empties a synced block with an empty document, and lists what embeds it', async () => {
+    const { world, wsId, id, api } = await shownBlock();
+    const view = await api.get(wsId, id);
+    const empty = await api.create(wsId, {
+      sourceContainerId: view.sourceContainerId,
+      bodyJson: emptyDoc(),
+    });
+    expect(empty.bodyJson).toBeNull();
+    const cleared = await api.update(wsId, id, { expectedVersion: 1, bodyJson: emptyDoc() });
+    expect(cleared.bodyJson).toBeNull();
+    const kept = await api.update(wsId, id, { expectedVersion: 2, title: 'Named' });
+    expect(kept.bodyJson).toBeNull();
+    expect(kept.title).toBe('Named');
+
+    const page = [...world.blocks.values()].find((block) => block.type === 'card');
+    if (!page) throw new Error('missing seeded card');
+    writeBody(world, page.id, embedding(id));
+    expect((await api.get(wsId, id)).usages.map((usage) => usage.blockId)).toEqual([page.id]);
+    writeBody(world, page.id, docWithText('moved on'));
+    expect((await api.get(wsId, id)).usages).toEqual([]);
   });
 });
 

@@ -81,6 +81,8 @@ test('a table is made, written in and changed with the keyboard alone', async ({
     'Table',
     'Board view',
     'Embed a note',
+    'Synced block',
+    'Button',
     'File or image',
     'Tidy document',
   ]);

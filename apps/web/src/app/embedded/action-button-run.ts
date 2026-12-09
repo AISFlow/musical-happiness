@@ -57,8 +57,15 @@ async function runInsertBlocks(
   if (!nodeContext.editable || !nodeContext.insertBlocks) {
     throw new Error(m.action_button_readonly_insert());
   }
-  const rendered = renderActionTemplate(action.markdown, templateCtx);
-  const { markdownToBlocks } = await import('$lib/editor/markdown.ts');
+  const [{ markdownToBlocks }, { escaped }] = await Promise.all([
+    import('$lib/editor/markdown.ts'),
+    import('$lib/editor/markdown-source.ts'),
+  ]);
+  // The clicker's name is words, not Markdown: `Kim_Lee` or `# Ops` stays as written.
+  const rendered = renderActionTemplate(action.markdown, {
+    ...templateCtx,
+    caller: escaped(templateCtx.caller),
+  });
   const { content } = markdownToBlocks(rendered);
   const validNodes = content.filter(
     (node) => validateDoc({ type: 'doc', content: [node] }).length === 0,
@@ -98,7 +105,32 @@ async function runCreateCard(
   });
 }
 
-function runOpenTarget(action: OpenTargetAction, workspace: Workspace, router: Router): void {
+/**
+ * A tab for the address of a `url` step, opened while the click still counts: one
+ * opened after the steps before it (a card made over the network) is blocked, by
+ * Safari first. Nothing it opens may reach back to this page.
+ */
+function openTabNow(config: ActionButtonConfig): OpenedTab {
+  const hasUrl = config.actions.some(
+    (action) => action.type === 'open_target' && action.targetKind === 'url',
+  );
+  if (!hasUrl) return { window: null };
+  const opened = window.open('', '_blank');
+  if (opened) opened.opener = null;
+  return { window: opened };
+}
+
+/** The tab `openTabNow` opened, until the first `url` step takes it. */
+interface OpenedTab {
+  window: Window | null;
+}
+
+function runOpenTarget(
+  action: OpenTargetAction,
+  workspace: Workspace,
+  router: Router,
+  tab: OpenedTab,
+): void {
   const workspaceId = workspace.info?.id;
   if (action.targetKind === 'board' && action.containerId && workspaceId) {
     router.go({ workspaceId, boardId: action.containerId });
@@ -109,7 +141,10 @@ function runOpenTarget(action: OpenTargetAction, workspace: Workspace, router: R
     return;
   }
   if (action.targetKind === 'url' && action.href && isAllowedHref(action.href)) {
-    window.open(action.href, '_blank', 'noopener,noreferrer');
+    const opened = tab.window;
+    tab.window = null;
+    if (opened && !opened.closed) opened.location.replace(action.href);
+    else window.open(action.href, '_blank', 'noopener,noreferrer');
   }
 }
 
@@ -119,6 +154,7 @@ async function runStep(
   workspace: Workspace,
   router: Router,
   nodeContext: ActionButtonNodeContext,
+  tab: OpenedTab,
 ): Promise<void> {
   switch (action.type) {
     case 'insert_blocks':
@@ -128,7 +164,7 @@ async function runStep(
       await runCreateCard(action, templateCtx, workspace);
       return;
     case 'open_target':
-      runOpenTarget(action, workspace, router);
+      runOpenTarget(action, workspace, router, tab);
       return;
   }
 }
@@ -145,12 +181,15 @@ export async function executeActionButton(
     timeZone: workspace.regional.timeZone,
     caller: callerName(workspace),
   };
+  const tab = openTabNow(config);
   try {
     for (const step of config.actions) {
-      await runStep(step, templateCtx, workspace, router, nodeContext);
+      await runStep(step, templateCtx, workspace, router, nodeContext, tab);
     }
     return { ok: true };
   } catch (error) {
+    // The address it was opened for is not reached.
+    tab.window?.close();
     return { ok: false, message: errorMessageOf(error) };
   }
 }

@@ -229,7 +229,9 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   );
   /** Synced blocks, fetched as their own chunk on first use (`synced-blocks.ts`). */
   readonly syncedBlocks = lazyClient<SyncedBlocks>(() =>
-    import('./synced-blocks.ts').then(({ ServerSyncedBlocks }) => new ServerSyncedBlocks(this.#http)),
+    import('./synced-blocks.ts').then(
+      ({ ServerSyncedBlocks }) => new ServerSyncedBlocks(this.#http),
+    ),
   );
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;

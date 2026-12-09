@@ -45,6 +45,7 @@
 
   let running = $state(false);
   let configuring = $state(false);
+  let configureButton = $state<HTMLButtonElement | undefined>(undefined);
   let statusText = $state('');
   let errorText = $state('');
   let clearTimer: ReturnType<typeof setTimeout> | undefined;
@@ -133,6 +134,7 @@
         class="cfg-btn"
         aria-label={m.action_button_configure()}
         aria-expanded={configuring}
+        bind:this={configureButton}
         data-testid="action-button-configure"
         onclick={() => {
           configuring = !configuring;
@@ -163,6 +165,7 @@
       onDelete={nodeContext.removeNode ? handleDelete : undefined}
       onClose={() => {
         configuring = false;
+        configureButton?.focus();
       }}
     />
   {/if}

@@ -82,7 +82,6 @@ async function seedSyncedWorkspace(
   const syncedResp = await api.post(`${at}/synced-blocks`, {
     data: {
       sourceContainerId: wiki.id,
-      blockId: pageA.id,
       title: 'Shared Goals',
       bodyJson: {
         type: 'doc',
@@ -92,11 +91,6 @@ async function seedSyncedWorkspace(
   });
   expect(syncedResp.ok(), await syncedResp.text()).toBe(true);
   const synced = (await syncedResp.json()) as Schemas['SyncedBlockView'];
-
-  const attachResp = await api.post(`${at}/synced-blocks/${synced.id}/usages`, {
-    data: { containerId: wiki.id, blockId: pageB.id },
-  });
-  expect(attachResp.ok(), await attachResp.text()).toBe(true);
 
   const actionsJson = JSON.stringify([
     {

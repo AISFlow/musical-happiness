@@ -1,10 +1,12 @@
 <!--
-  Bi-directional Synced Block live view (`synced-block.ts`, `SyncedBlockHost.svelte`).
+  Synced Block live view (`synced-block.ts`, `SyncedBlockHost.svelte`).
 
   Subscribes to workspace live `syncedBlockChanged` updates through
   `syncedBlocksStore(workspace)`. Editing in any open Wiki page, Board card,
   or Course unit saves with optimistic concurrency (`expectedVersion`) and
-  propagates simultaneously to every other synced instance.
+  propagates simultaneously to every other synced instance. A write of
+  elsewhere does not replace what is typed here and not yet saved: its save,
+  from the version it was typed on, meets the conflict bar instead.
 
   Nested synced blocks are disabled (`syncedBlocks={undefined}`). Unauthorized
   or deleted synced blocks render the uniform unavailable placeholder with zero
@@ -35,7 +37,7 @@
   import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
   import { fileSourceOf } from '$lib/state/file-source.ts';
   import type { SyncedBlockUsage } from '$lib/state/synced-block-types.ts';
-  import { syncedBlocksStore } from '$lib/state/synced-blocks.svelte.ts';
+  import { syncedBlocksStore, type SyncedBlockBase } from '$lib/state/synced-blocks.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import type { Router } from '../router.svelte.ts';
@@ -63,6 +65,8 @@
   let editorRevision = $state(0);
 
   let seenRevision = 0;
+  // The version the editor's content was made on: what its saves expect.
+  const editorBase: SyncedBlockBase = { version: 0 };
   const saveState = {
     dirty: false,
     queuedAfterSave: false,
@@ -100,9 +104,10 @@
       clearTimeout(debounceTimer);
       clearTimeout(copyTimer);
       clearTimeout(savedTimer);
+      // Sent after a save in flight, from the version that one lands on.
       if (saveState.dirty && saveState.pendingDoc !== undefined) {
         saveState.dirty = false;
-        void activeStore.save(id, saveState.pendingDoc, editorToken);
+        void activeStore.save(id, saveState.pendingDoc, editorToken, editorBase);
       }
       release();
     };
@@ -112,22 +117,31 @@
     if (canEdit) editorChunk.load();
   });
 
-  // Refresh the inner editor only when an external instance or remote tab updates the block.
+  // Refresh the inner editor only when an external instance or remote tab updates the
+  // block, and nothing typed here waits to be saved or was refused as a conflict: that is
+  // kept, and its save, from the version it was typed on, meets the conflict; Reload
+  // (`reload`) leaves it.
   $effect(() => {
     const currentRevision = entry.revision;
     const lastBy = entry.lastEditedBy;
     if (entry.status !== 'ready' || currentRevision === seenRevision) return;
     seenRevision = currentRevision;
-    if (lastBy !== editorToken) {
-      untrack(() => {
-        clearTimeout(debounceTimer);
-        saveState.dirty = false;
-        saveState.queuedAfterSave = false;
-        saveState.pendingDoc = undefined;
-        editorRevision += 1;
-      });
-    }
+    if (lastBy === editorToken) return;
+    untrack(() => {
+      if (saveState.dirty || entry.saving || entry.conflict) return;
+      editorBase.version = entry.view?.version ?? editorBase.version;
+      editorRevision += 1;
+    });
   });
+
+  /** Takes the latest version, leaving what was typed here and not saved. */
+  function reload(): void {
+    clearTimeout(debounceTimer);
+    saveState.dirty = false;
+    saveState.queuedAfterSave = false;
+    saveState.pendingDoc = undefined;
+    void store.load(syncedBlockId, { force: true, clearConflict: true });
+  }
 
   function scheduleSave(nextDoc: DocNode | null): void {
     saveState.pendingDoc = nextDoc;
@@ -152,7 +166,7 @@
     const docToSave = saveState.pendingDoc;
     saveState.dirty = false;
     saveState.queuedAfterSave = false;
-    const updated = await store.save(syncedBlockId, docToSave, editorToken);
+    const updated = await store.save(syncedBlockId, docToSave, editorToken, editorBase);
     if (updated) {
       clearTimeout(savedTimer);
       savedNotice = true;
@@ -260,14 +274,7 @@
     {#if entry.conflict}
       <div class="conflict-bar" role="alert" data-testid="synced-block-conflict">
         <span>{m.synced_block_conflict()}</span>
-        <button
-          type="button"
-          class="retry-btn"
-          data-testid="synced-block-reload"
-          onclick={() => {
-            void store.load(syncedBlockId, { force: true, clearConflict: true });
-          }}
-        >
+        <button type="button" class="retry-btn" data-testid="synced-block-reload" onclick={reload}>
           {m.synced_block_reload()}
         </button>
       </div>

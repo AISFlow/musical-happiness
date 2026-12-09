@@ -1,7 +1,8 @@
 /**
- * Lazy server client for workspace-scoped bi-directional Synced Blocks
+ * Lazy server client for workspace-scoped Synced Blocks
  * (`/api/v1/w/{workspaceId}/synced-blocks/*`).
  */
+import type { DocNode } from '../editor/schema.ts';
 import type {
   CreateSyncedBlockInput,
   SyncedBlocks,
@@ -33,7 +34,6 @@ function viewOf(raw: Schemas['SyncedBlockView']): SyncedBlockView {
     sourceContainerId: raw.sourceContainerId,
     title: raw.title,
     bodyJson: bodyOf(raw.bodyJson),
-    bodyMarkdown: raw.bodyMarkdown,
     version: raw.version,
     canEdit: raw.canEdit,
     createdBy: raw.createdBy,
@@ -41,6 +41,11 @@ function viewOf(raw: Schemas['SyncedBlockView']): SyncedBlockView {
     updatedAt: raw.updatedAt,
     usages: raw.usages.map(usageOf),
   };
+}
+
+/** A body as the contract sends it: `null` for none. */
+function wireBody(body: DocNode | null): Schemas['Body'] | null {
+  return body as unknown as Schemas['Body'] | null;
 }
 
 export class ServerSyncedBlocks implements SyncedBlocks {
@@ -53,10 +58,8 @@ export class ServerSyncedBlocks implements SyncedBlocks {
   async create(workspaceId: string, input: CreateSyncedBlockInput): Promise<SyncedBlockView> {
     const json: Schemas['CreateSyncedBlockRequest'] = {
       sourceContainerId: input.sourceContainerId,
-      bodyJson: input.bodyJson as unknown as Schemas['Body'],
-      ...(input.blockId !== undefined ? { blockId: input.blockId } : {}),
+      ...(input.bodyJson !== undefined ? { bodyJson: wireBody(input.bodyJson) } : {}),
       ...(input.title !== undefined ? { title: input.title } : {}),
-      ...(input.bodyMarkdown !== undefined ? { bodyMarkdown: input.bodyMarkdown } : {}),
     };
     const raw = await this.#http.request<Schemas['SyncedBlockView']>(
       underWorkspace('/synced-blocks'),
@@ -81,9 +84,8 @@ export class ServerSyncedBlocks implements SyncedBlocks {
   ): Promise<SyncedBlockView> {
     const json: Schemas['UpdateSyncedBlockRequest'] = {
       expectedVersion: input.expectedVersion,
-      bodyJson: input.bodyJson as unknown as Schemas['Body'],
+      ...(input.bodyJson !== undefined ? { bodyJson: wireBody(input.bodyJson) } : {}),
       ...(input.title !== undefined ? { title: input.title } : {}),
-      ...(input.bodyMarkdown !== undefined ? { bodyMarkdown: input.bodyMarkdown } : {}),
     };
     const raw = await this.#http.request<Schemas['SyncedBlockView']>(
       underWorkspace('/synced-blocks/{syncedBlockId}'),
@@ -97,28 +99,6 @@ export class ServerSyncedBlocks implements SyncedBlocks {
     await this.#http.request(
       underWorkspace('/synced-blocks/{syncedBlockId}'),
       { workspaceId, syncedBlockId },
-      { method: 'DELETE' },
-    );
-  }
-
-  async attachUsage(
-    workspaceId: string,
-    syncedBlockId: string,
-    containerId: string,
-    blockId: string,
-  ): Promise<void> {
-    const json: Schemas['AttachSyncedBlockUsageRequest'] = { containerId, blockId };
-    await this.#http.request(
-      underWorkspace('/synced-blocks/{syncedBlockId}/usages'),
-      { workspaceId, syncedBlockId },
-      { method: 'POST', json },
-    );
-  }
-
-  async detachUsage(workspaceId: string, syncedBlockId: string, blockId: string): Promise<void> {
-    await this.#http.request(
-      underWorkspace('/synced-blocks/{syncedBlockId}/usages/{blockId}'),
-      { workspaceId, syncedBlockId, blockId },
       { method: 'DELETE' },
     );
   }

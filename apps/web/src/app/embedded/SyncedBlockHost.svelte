@@ -1,5 +1,5 @@
 <!--
-  What draws and manages bi-directional synced blocks inside the workspace's
+  What draws and manages synced blocks inside the workspace's
   bodies (`embeddedSyncedBlocks(workspace).drawing`, `synced-block.ts`,
   `synced-block-read.ts`). Set while the workspace's pane is shown.
 
@@ -74,14 +74,10 @@
           else place.replaceChildren();
         };
       },
-      createSyncedBlock: async (containerId: string, blockId: string, initialBody?: DocNode) => {
-        const created = await store.create(containerId, blockId, initialBody);
+      createSyncedBlock: async (containerId: string, initialBody?: DocNode) => {
+        const created = await store.create(containerId, initialBody);
         return created?.id;
       },
-      attachUsage: (syncedBlockId: string, containerId: string, blockId: string) =>
-        store.attachUsage(syncedBlockId, containerId, blockId),
-      detachUsage: (syncedBlockId: string, blockId: string) =>
-        store.detachUsage(syncedBlockId, blockId),
     };
   }
 

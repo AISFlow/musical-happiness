@@ -1,16 +1,18 @@
 /**
- * Reactive workspace-scoped store for bi-directional Synced Blocks
- * (`SyncedBlockView.svelte`, `SyncedBlockHost.svelte`).
+ * Reactive workspace-scoped store for Synced Blocks (`SyncedBlockView.svelte`,
+ * `SyncedBlockHost.svelte`).
  *
  * Ref-counts active mounts (`acquire`/`release`), subscribes to workspace
  * `syncedBlockChanged` and `resync` events while any block is mounted, orders
- * concurrent reads/writes with per-ID sequence guards, and tracks
- * `lastEditedBy` so same-tab split panes sync instantly without resetting the
- * active editor's caret.
+ * concurrent reads with per-ID sequence guards, and sends the saves of one
+ * synced block one after another, each from the version its editor's content
+ * was made on (`SyncedBlockBase`): a write that came from elsewhere meanwhile is
+ * met as a conflict, never written over. A cached block that nobody shows
+ * hears no events, so it is read again when it is shown again.
  */
 import { SvelteMap } from 'svelte/reactivity';
 
-import { emptyDoc, type DocNode } from '../editor/schema.ts';
+import type { DocNode } from '../editor/schema.ts';
 
 import { isBackendError, type Change } from './backend.ts';
 import type { SyncedBlocks, SyncedBlockView } from './synced-block-types.ts';
@@ -28,6 +30,14 @@ export interface SyncedBlockEntry {
   readonly error?: unknown;
 }
 
+/**
+ * The version an editor's content was made on: what its saves expect, which
+ * the store moves on with each of them that lands.
+ */
+export interface SyncedBlockBase {
+  version: number;
+}
+
 export class SyncedBlocksStore {
   readonly #workspace: Workspace;
   readonly #entries = new SvelteMap<string, SyncedBlockEntry>();
@@ -35,6 +45,10 @@ export class SyncedBlocksStore {
   readonly #refs = new Map<string, number>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- request sequencing, never rendered
   readonly #seq = new Map<string, number>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- the save each next one waits for, never rendered
+  readonly #saves = new Map<string, Promise<unknown>>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- cached blocks no event keeps fresh, never rendered
+  readonly #stale = new Set<string>();
   #unwatch: (() => void) | undefined;
   #watchedWorkspaceId: string | undefined;
 
@@ -54,15 +68,21 @@ export class SyncedBlocksStore {
     );
   }
 
-  /** Registers an active mount of `syncedBlockId`, starting live listening and loading it. */
+  /**
+   * Registers an active mount of `syncedBlockId`, starting live listening and
+   * loading it, or reading it again where what is cached may be stale: it was
+   * shown by nobody since, it could not be seen (access may have been given
+   * since), or it failed.
+   */
   acquire(syncedBlockId: string): () => void {
     this.#syncWorkspace();
     const next = (this.#refs.get(syncedBlockId) ?? 0) + 1;
     this.#refs.set(syncedBlockId, next);
     this.#ensureWatching();
     const existing = this.#entries.get(syncedBlockId);
-    if (!existing || existing.status === 'failed') {
-      void this.load(syncedBlockId);
+    if (existing?.status !== 'ready' || this.#stale.has(syncedBlockId)) {
+      this.#stale.delete(syncedBlockId);
+      void this.load(syncedBlockId, { force: true });
     }
     let released = false;
     return () => {
@@ -71,6 +91,7 @@ export class SyncedBlocksStore {
       const left = (this.#refs.get(syncedBlockId) ?? 1) - 1;
       if (left <= 0) {
         this.#refs.delete(syncedBlockId);
+        this.#stale.add(syncedBlockId);
       } else {
         this.#refs.set(syncedBlockId, left);
       }
@@ -122,8 +143,8 @@ export class SyncedBlocksStore {
         view,
         revision: (current?.revision ?? 0) + (bodyChanged ? 1 : 0),
         lastEditedBy: preservedEditor,
-        saving: false,
-        conflict: false,
+        saving: current?.saving ?? false,
+        conflict: options.clearConflict === true ? false : (current?.conflict ?? false),
       });
       return view;
     } catch (error) {
@@ -149,7 +170,6 @@ export class SyncedBlocksStore {
   /** Creates a new synced block owned by `sourceContainerId` and caches it immediately. */
   async create(
     sourceContainerId: string,
-    blockId?: string,
     initialBody?: DocNode,
     title?: string,
   ): Promise<SyncedBlockView | undefined> {
@@ -160,9 +180,8 @@ export class SyncedBlocksStore {
     try {
       const view = await api.create(workspaceId, {
         sourceContainerId,
-        blockId,
         title,
-        bodyJson: initialBody ?? emptyDoc(),
+        bodyJson: initialBody ?? null,
       });
       this.#bumpSeq(view.id);
       this.#entries.set(view.id, {
@@ -179,12 +198,34 @@ export class SyncedBlocksStore {
     }
   }
 
-  /** Persists edits with optimistic concurrency (`expectedVersion`) and updates sibling mounts. */
-  async save(
+  /**
+   * Saves `bodyJson` as the body of `syncedBlockId` after the saves of it sent
+   * before, expecting `base.version` as it is when this one is sent: the
+   * version the editor's content was made on, which each save that lands moves
+   * on. A write of elsewhere since makes it a conflict (`entry.conflict`).
+   */
+  save(
     syncedBlockId: string,
     bodyJson: DocNode | null,
     editorToken: string,
+    base: SyncedBlockBase,
     title?: string,
+  ): Promise<SyncedBlockView | undefined> {
+    const before = this.#saves.get(syncedBlockId) ?? Promise.resolve();
+    const sent = before.then(() => this.#send(syncedBlockId, bodyJson, editorToken, base, title));
+    this.#saves.set(syncedBlockId, sent);
+    void sent.finally(() => {
+      if (this.#saves.get(syncedBlockId) === sent) this.#saves.delete(syncedBlockId);
+    });
+    return sent;
+  }
+
+  async #send(
+    syncedBlockId: string,
+    bodyJson: DocNode | null,
+    editorToken: string,
+    base: SyncedBlockBase,
+    title: string | undefined,
   ): Promise<SyncedBlockView | undefined> {
     this.#syncWorkspace();
     const workspaceId = this.#workspace.info?.id;
@@ -192,18 +233,26 @@ export class SyncedBlocksStore {
     const current = this.#entries.get(syncedBlockId);
     if (!workspaceId || !api || current?.status !== 'ready' || !current.view) return undefined;
 
-    const expectedVersion = current.view.version;
     const mine = this.#bumpSeq(syncedBlockId);
     this.#entries.set(syncedBlockId, { ...current, saving: true, error: undefined });
 
     try {
       const updated = await api.update(workspaceId, syncedBlockId, {
-        expectedVersion,
-        bodyJson: bodyJson ?? emptyDoc(),
+        expectedVersion: base.version,
+        bodyJson,
         ...(title !== undefined ? { title } : {}),
       });
-      if (mine !== this.#seq.get(syncedBlockId)) return updated;
+      base.version = updated.version;
       const latest = this.#entries.get(syncedBlockId);
+      // A read sent after this save may have been answered before it landed: what
+      // is newer stays.
+      if (
+        mine !== this.#seq.get(syncedBlockId) &&
+        (latest?.view?.version ?? 0) >= updated.version
+      ) {
+        if (latest) this.#entries.set(syncedBlockId, { ...latest, saving: false });
+        return updated;
+      }
       this.#entries.set(syncedBlockId, {
         status: 'ready',
         view: updated,
@@ -214,7 +263,6 @@ export class SyncedBlocksStore {
       });
       return updated;
     } catch (error) {
-      if (mine !== this.#seq.get(syncedBlockId)) return undefined;
       const latest = this.#entries.get(syncedBlockId);
       if (isBackendError(error) && error.status === 409 && error.reason === 'version_conflict') {
         this.#entries.set(syncedBlockId, {
@@ -243,36 +291,6 @@ export class SyncedBlocksStore {
       });
       this.#workspace.report('save', error);
       return undefined;
-    }
-  }
-
-  /** Records a usage link when a synced block is pasted into `containerId`/`blockId`. */
-  async attachUsage(syncedBlockId: string, containerId: string, blockId: string): Promise<void> {
-    const workspaceId = this.#workspace.info?.id;
-    const api = await this.#api();
-    if (!workspaceId || !api) return;
-    try {
-      await api.attachUsage(workspaceId, syncedBlockId, containerId, blockId);
-      if (this.#refs.has(syncedBlockId)) {
-        void this.load(syncedBlockId, { force: true });
-      }
-    } catch (error) {
-      this.#workspace.report('save', error);
-    }
-  }
-
-  /** Removes a usage link when a synced block is detached into local blocks. */
-  async detachUsage(syncedBlockId: string, blockId: string): Promise<void> {
-    const workspaceId = this.#workspace.info?.id;
-    const api = await this.#api();
-    if (!workspaceId || !api) return;
-    try {
-      await api.detachUsage(workspaceId, syncedBlockId, blockId);
-      if (this.#refs.has(syncedBlockId)) {
-        void this.load(syncedBlockId, { force: true });
-      }
-    } catch (error) {
-      this.#workspace.report('save', error);
     }
   }
 
@@ -329,6 +347,7 @@ export class SyncedBlocksStore {
     this.#watchedWorkspaceId = currentWs;
     this.#entries.clear();
     this.#seq.clear();
+    this.#stale.clear();
   }
 
   #ensureWatching(): void {
@@ -341,28 +360,35 @@ export class SyncedBlocksStore {
   #stopWatching(): void {
     this.#unwatch?.();
     this.#unwatch = undefined;
+    // Nothing is heard of them from now on.
+    for (const id of this.#entries.keys()) this.#stale.add(id);
   }
 
   #onChange(change: Change): void {
     const workspaceId = this.#workspace.info?.id;
     if (change.kind === 'resync') {
-      for (const id of this.#refs.keys()) {
-        void this.load(id, { force: true });
+      for (const id of this.#entries.keys()) {
+        if (this.#refs.has(id)) void this.load(id, { force: true });
+        else this.#stale.add(id);
       }
       return;
     }
     if (change.kind !== 'syncedBlock') return;
     if (workspaceId && change.workspaceId !== '' && change.workspaceId !== workspaceId) return;
-    if (!this.#refs.has(change.syncedBlockId) && !this.#entries.has(change.syncedBlockId)) return;
+    if (!this.#entries.has(change.syncedBlockId)) return;
     if (change.deleted) {
       this.#markDeleted(change.syncedBlockId);
+      return;
+    }
+    // A cached block nobody shows is read again when it is shown again.
+    if (!this.#refs.has(change.syncedBlockId)) {
+      this.#stale.add(change.syncedBlockId);
       return;
     }
     const existing = this.#entries.get(change.syncedBlockId);
     // Avoid racing with our own in-flight save whose response carries `version + 1`
     // (or `409 version_conflict` if another writer won).
     if (existing?.saving && change.version <= (existing.view?.version ?? 0) + 1) return;
-    // Refetch on newer version OR usage updates when active.
     if (!existing?.view || change.version >= existing.view.version) {
       void this.load(change.syncedBlockId, { force: true });
     }
@@ -371,7 +397,7 @@ export class SyncedBlocksStore {
 
 const byWorkspace = new WeakMap<Workspace, SyncedBlocksStore>();
 
-/** Returns the workspace's reactive store for bi-directional synced blocks. */
+/** Returns the workspace's reactive store for synced blocks. */
 export function syncedBlocksStore(workspace: Workspace): SyncedBlocksStore {
   let held = byWorkspace.get(workspace);
   if (!held) {

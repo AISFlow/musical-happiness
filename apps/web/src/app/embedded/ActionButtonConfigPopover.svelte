@@ -66,6 +66,10 @@
   );
   let validationError = $state('');
   let wikiPagesByWiki = $state<Record<string, readonly WikiPage[]>>({});
+  // The wikis whose pages were asked for: typing in a step while they load asks again
+  // for none.
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- requests made, never rendered
+  const requestedWikis = new Set<string>();
 
   // Load pages on demand for any wiki selected by an `open_target` page step.
   $effect(() => {
@@ -81,7 +85,8 @@
       }
     }
     for (const wikiId of needed) {
-      if (wikiPagesByWiki[wikiId] !== undefined) continue;
+      if (wikiPagesByWiki[wikiId] !== undefined || requestedWikis.has(wikiId)) continue;
+      requestedWikis.add(wikiId);
       const wikiBackend = workspace.backend.wiki;
       if (!wikiBackend) {
         wikiPagesByWiki = { ...wikiPagesByWiki, [wikiId]: [] };
@@ -103,20 +108,48 @@
             }
           }
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           wikiPagesByWiki = { ...wikiPagesByWiki, [wikiId]: [] };
+          workspace.report('load', error);
         });
     }
   });
 
-  $effect(() =>
-    on(document, 'keydown', (event) => {
+  /** The word for `icon` in the picker. */
+  function iconName(icon: ActionButtonIcon): string {
+    switch (icon) {
+      case 'plus':
+        return m.action_button_icon_plus();
+      case 'play':
+        return m.action_button_icon_play();
+      case 'sparkles':
+        return m.action_button_icon_sparkles();
+      case 'file-plus':
+        return m.action_button_icon_file_plus();
+      case 'square-plus':
+        return m.action_button_icon_square_plus();
+      case 'arrow-up-right':
+        return m.action_button_icon_arrow_up_right();
+      case 'check-square':
+        return m.action_button_icon_check_square();
+      case 'zap':
+        return m.action_button_icon_zap();
+      case 'calendar':
+        return m.action_button_icon_calendar();
+      case 'bookmark':
+        return m.action_button_icon_bookmark();
+    }
+  }
+
+  /** Escape closes the panel where it is pressed, and nothing around it (a dialog). */
+  function closeOnEscape(form: HTMLFormElement): () => void {
+    return on(form, 'keydown', (event) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
         onClose();
       }
-    }),
-  );
+    });
+  }
 
   function addStep(): void {
     if (steps.length >= ACTION_BUTTON_ACTIONS_MAX) return;
@@ -165,6 +198,7 @@
   aria-label={m.action_button_configure()}
   data-testid="action-button-config"
   onsubmit={submit}
+  {@attach closeOnEscape}
 >
   <header class="panel-head">
     <h3 class="panel-title">{m.action_button_configure()}</h3>
@@ -182,6 +216,9 @@
         maxlength={ACTION_BUTTON_LABEL_MAX}
         bind:value={label}
         data-testid="action-button-label-input"
+        {@attach (input: HTMLInputElement) => {
+          input.focus();
+        }}
       />
     </label>
 
@@ -189,7 +226,7 @@
       <span class="field-label">{m.action_button_icon_field()}</span>
       <select class="control" bind:value={icon} data-testid="action-button-icon-select">
         {#each ACTION_BUTTON_ICONS as item (item)}
-          <option value={item}>{item}</option>
+          <option value={item}>{iconName(item)}</option>
         {/each}
       </select>
     </label>

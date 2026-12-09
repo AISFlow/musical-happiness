@@ -1,6 +1,7 @@
 <!--
-  Header bar of a bi-directional synced block (`SyncedBlockView.svelte`):
-  - `"N곳에서 동기화 중"` location switcher popover (caller-readable usages only)
+  Header bar of a synced block (`SyncedBlockView.svelte`):
+  - `"N곳에서 동기화 중"` location switcher: a disclosure of the caller-readable
+    usages, a list of links of buttons; Escape closes it and gives the focus back
   - `"동기화 링크 복사"` clipboard button with accessible status notice
   - `"동기화 해제"` detach button (when the host editor is editable)
 -->
@@ -41,23 +42,26 @@
 
   let locationsOpen = $state(false);
   let headerEl = $state<HTMLElement | undefined>(undefined);
+  let triggerEl = $state<HTMLButtonElement | undefined>(undefined);
+  const listId = $props.id();
 
   $effect(() => {
     if (!locationsOpen) return;
-    const offKey = on(document, 'keydown', (event) => {
-      if (event.key === 'Escape') locationsOpen = false;
-    });
-    const offClick = on(document, 'pointerdown', (event) => {
+    return on(document, 'pointerdown', (event) => {
       const target = event.target;
       if (headerEl && target instanceof Node && !headerEl.contains(target)) {
         locationsOpen = false;
       }
     });
-    return () => {
-      offKey();
-      offClick();
-    };
   });
+
+  /** Escape closes the list where it is pressed, and nothing around it (a dialog). */
+  function onKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || !locationsOpen) return;
+    event.stopPropagation();
+    locationsOpen = false;
+    triggerEl?.focus();
+  }
 
   function kindLabel(usage: SyncedBlockUsage): string {
     switch (usage.containerKind) {
@@ -74,52 +78,61 @@
 </script>
 
 <header class="synced-bar" bind:this={headerEl}>
-  <div class="usage-wrap">
+  <div class="usage-wrap" {@attach (wrap: HTMLElement) => on(wrap, 'keydown', onKeydown)}>
     <button
       type="button"
       class="usage-trigger"
       aria-expanded={locationsOpen}
-      aria-haspopup="menu"
+      aria-controls={listId}
+      bind:this={triggerEl}
       data-testid="synced-block-usages-toggle"
       onclick={() => {
         locationsOpen = !locationsOpen;
       }}
     >
       <RefreshCwIcon class="icon-sm" aria-hidden="true" />
-      <span>{m.synced_block_usage_count({ count: usages.length })}</span>
+      <span>
+        {usages.length === 1
+          ? m.synced_block_usage_count_one()
+          : m.synced_block_usage_count_other({ count: usages.length })}
+      </span>
       <ChevronDownIcon class="icon-xs" aria-hidden="true" />
     </button>
 
     {#if locationsOpen}
       <div
+        id={listId}
         class="usage-menu"
-        role="menu"
+        role="group"
         aria-label={m.synced_block_usages_label()}
         data-testid="synced-block-usages-menu"
       >
         {#if usages.length === 0}
           <p class="usage-empty">{m.synced_block_usages_empty()}</p>
         {:else}
-          {#each usages as usage (usage.blockId)}
-            <button
-              type="button"
-              role="menuitem"
-              class="usage-item"
-              data-testid="synced-block-usage-item"
-              data-usage-block-id={usage.blockId}
-              onclick={() => {
-                locationsOpen = false;
-                onOpenUsage(usage);
-              }}
-            >
-              <span class="usage-title">
-                {usage.blockTitle || m.editor_reference_untitled()}
-              </span>
-              <span class="usage-meta">
-                {usage.containerTitle} · {kindLabel(usage)}
-              </span>
-            </button>
-          {/each}
+          <ul class="usage-list">
+            {#each usages as usage (usage.blockId)}
+              <li>
+                <button
+                  type="button"
+                  class="usage-item"
+                  data-testid="synced-block-usage-item"
+                  data-usage-block-id={usage.blockId}
+                  onclick={() => {
+                    locationsOpen = false;
+                    onOpenUsage(usage);
+                  }}
+                >
+                  <span class="usage-title">
+                    {usage.blockTitle || m.editor_reference_untitled()}
+                  </span>
+                  <span class="usage-meta">
+                    {usage.containerTitle} · {kindLabel(usage)}
+                  </span>
+                </button>
+              </li>
+            {/each}
+          </ul>
         {/if}
       </div>
     {/if}
@@ -233,6 +246,11 @@
     color: var(--popover-foreground);
     padding: 0.25rem;
     box-shadow: 0 6px 18px color-mix(in oklch, var(--foreground) 12%, transparent);
+  }
+  .usage-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
   .usage-item {
     display: flex;

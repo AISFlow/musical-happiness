@@ -252,8 +252,10 @@
     {:else}
       <label class="field">
         <span class="field-label">{m.action_button_url_label()}</span>
+        <!-- Text, not `url`: an address of the app (`/w/…`) is allowed (`isAllowedHref`). -->
         <input
-          type="url"
+          type="text"
+          inputmode="url"
           class="control"
           value={step.href}
           placeholder="https://"
