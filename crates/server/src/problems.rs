@@ -21,6 +21,7 @@ use crate::error_response::problems_only;
 mod ai;
 mod archive;
 mod geo;
+mod passkeys;
 mod plans;
 mod seals;
 mod sign_in;
@@ -271,6 +272,7 @@ fn describe_the_rest(reason: Reason) -> &'static str {
         .or_else(|| describe_page_tree(reason))
         .or_else(|| describe_diary(reason))
         .or_else(|| webhooks::describe_webhooks(reason))
+        .or_else(|| passkeys::describe_passkeys(reason))
         .unwrap_or_else(|| describe_editing_together(reason))
 }
 

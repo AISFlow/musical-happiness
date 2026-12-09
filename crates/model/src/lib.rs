@@ -65,11 +65,13 @@ mod notification;
 mod oidc;
 mod oidc_domains;
 mod org_admin;
+pub mod org_deletion;
 mod org_kind;
 mod organization;
 mod overview;
 mod page;
 mod page_tree;
+pub mod passkey;
 mod person_name;
 mod personal_data;
 mod problem;
@@ -323,8 +325,6 @@ pub use handle::{
     derive_handle_base, handle, handle_member, made_handle_in_password, numbered_handles,
     random_handle,
 };
-pub use hidden::is_invisible_or_control;
-pub use id::{is_id, new_id};
 pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
     Invitation, InvitationMail, InvitationPreview, InvitationToken, NewInvitation,
@@ -498,3 +498,4 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;
+pub use {hidden::is_invisible_or_control, id::is_id, id::new_id};
