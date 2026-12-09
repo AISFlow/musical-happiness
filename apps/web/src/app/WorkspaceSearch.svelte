@@ -30,7 +30,7 @@
 
   import type { LazyChunk } from '$lib/chunk-reload.svelte.ts';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
-  import { workspaceAiKeysLabel } from '$lib/features/ai/ai-keys.ts';
+  import { workspaceAiKeysLabel } from '$lib/keys.ts';
   import {
     opensSearch,
     searchKeysLabel,

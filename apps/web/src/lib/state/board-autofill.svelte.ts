@@ -72,12 +72,34 @@ export function isAutofillableProperty(template: PropertyTemplate): boolean {
   );
 }
 
-/** Applies atomically committed AI autofill values onto the board store immediately. */
-export function applyAutofillResult(board: BoardStore, result: BoardAiAutofillResult): void {
-  const updates: Record<string, string | string[]> = Object.create(null) as Record<
-    string,
-    string | string[]
-  >;
+/** What each of `cardIds` holds of `propertyId` now, as text to compare. */
+export function autofillValuesOf(
+  board: BoardStore,
+  cardIds: readonly string[],
+  propertyId: string,
+): Readonly<Record<string, string>> {
+  const values = Object.create(null) as Record<string, string>;
+  for (const card of board.cards) {
+    if (cardIds.includes(card.id)) {
+      values[card.id] = JSON.stringify(card.fields.properties[propertyId] ?? null);
+    }
+  }
+  return values;
+}
+
+/**
+ * Applies committed AI autofill values onto the board store at once, to the cards that
+ * still hold what they held when the run began (`before`, from {@link autofillValuesOf}):
+ * a card that changed meanwhile — the commit's own change event, a collaborator's newer
+ * edit, or one of this user's — keeps what it has, the change events being newer than this
+ * answer.
+ */
+export function applyAutofillResult(
+  board: BoardStore,
+  result: BoardAiAutofillResult,
+  before: Readonly<Record<string, string>>,
+): void {
+  const updates = Object.create(null) as Record<string, string | string[]>;
   let count = 0;
   for (const item of result.items) {
     if (item.status === 'updated' && item.value !== null) {
@@ -89,6 +111,8 @@ export function applyAutofillResult(board: BoardStore, result: BoardAiAutofillRe
   board.cards = board.cards.map((card) => {
     const nextValue = updates[card.id];
     if (nextValue === undefined) return card;
+    const now = JSON.stringify(card.fields.properties[result.propertyId] ?? null);
+    if (now !== before[card.id]) return card;
     return {
       ...card,
       fields: {

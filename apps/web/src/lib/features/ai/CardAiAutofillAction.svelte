@@ -6,8 +6,6 @@
   `BoardAiAutofillDialog.svelte` chunk.
 -->
 <script lang="ts">
-  import { onDestroy } from 'svelte';
-
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { offersAssistant } from '$lib/state/assistant.ts';
   import {
@@ -38,9 +36,14 @@
       autofillableProperties(board.board?.cardProperties ?? []).length > 0,
   );
 
-  const availability = $derived.by(
-    () => new AiAvailabilityHolder(assistant, workspaceId, eligible),
-  );
+  const availability = $derived(new AiAvailabilityHolder(assistant, workspaceId, eligible));
+  // Each holder is let go once another replaces it, and when the board goes.
+  $effect(() => {
+    const current = availability;
+    return () => {
+      current.dispose();
+    };
+  });
 
   const host: BoardAutofillHost = {
     get available() {
@@ -52,10 +55,6 @@
   };
 
   $effect(() => opener.attach(host));
-
-  onDestroy(() => {
-    availability.dispose();
-  });
 </script>
 
 {#if opener.open && opener.cardIds.length > 0}

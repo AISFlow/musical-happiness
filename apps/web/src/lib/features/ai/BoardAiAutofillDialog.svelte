@@ -26,7 +26,11 @@
   import * as Dialog from '$lib/ui/dialog/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
-  import { applyAutofillResult, autofillableProperties } from '$lib/state/board-autofill.svelte.ts';
+  import {
+    applyAutofillResult,
+    autofillableProperties,
+    autofillValuesOf,
+  } from '$lib/state/board-autofill.svelte.ts';
   import { assistProblem } from './ai-problem.ts';
 
   interface Props {
@@ -107,6 +111,7 @@
     running = control;
     problem = '';
     result = undefined;
+    const before = autofillValuesOf(board, effectiveCardIds, propertyId);
     try {
       const answered = await assistant.autofillBoard(
         workspaceId,
@@ -121,7 +126,7 @@
         control.signal,
       );
       if (disposed || seq !== runSeq || running !== control) return;
-      applyAutofillResult(board, answered);
+      applyAutofillResult(board, answered, before);
       result = answered;
       onApplied?.(answered);
     } catch (error) {
@@ -144,12 +149,30 @@
         return m.ai_autofill_reason_no_matching_options();
       case 'empty_result':
         return m.ai_autofill_reason_empty_result();
+      case 'too_long':
+        return m.ai_autofill_reason_too_long();
+      case 'changed':
+        return m.ai_autofill_reason_changed();
+      case 'card_deleted':
+        return m.ai_autofill_reason_card_deleted();
+      case 'timed_out':
+        return m.ai_autofill_reason_timed_out();
       case 'ai_rate_limited':
         return m.ai_refused_rate_limited();
       case 'ai_refused':
         return m.ai_refused_refused();
+      case 'ai_unavailable':
+        return m.ai_refused_unavailable();
+      case 'ai_not_configured':
+        return m.ai_refused_not_configured();
+      case 'ai_key_unreadable':
+        return m.ai_refused_key_unreadable();
+      case 'ai_disabled':
+        return m.ai_refused_disabled();
+      case undefined:
+        return '';
       default:
-        return item.reason ?? '';
+        return m.ai_autofill_reason_failed();
     }
   }
 

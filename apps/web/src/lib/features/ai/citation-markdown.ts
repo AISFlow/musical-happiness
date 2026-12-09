@@ -191,21 +191,23 @@ function splitCitations(text: string, valid: ReadonlySet<number>): CitationInlin
   return out;
 }
 
+/** What a link of an answer is resolved against: what resolves to another origin leads elsewhere. */
+const IN_APP = 'https://in-app.invalid';
+
+/**
+ * A link of an answer as a path of this app, or `undefined` for one that leads elsewhere
+ * (another site, `//host`, `/\\host`, `mailto:`), which is shown as its text: the answer
+ * is written from sources the asker reads, and a link out could carry their words to
+ * whoever planted it in one of them. The sources themselves are reached by their citations.
+ */
 function sanitizeHref(href: string): string | undefined {
   const trimmed = href.trim();
-  if (!trimmed) return undefined;
-  if (trimmed.startsWith('/')) return trimmed;
+  if (!trimmed.startsWith('/')) return undefined;
   try {
-    const parsed = new URL(trimmed);
-    if (
-      parsed.protocol === 'https:' ||
-      parsed.protocol === 'http:' ||
-      parsed.protocol === 'mailto:'
-    ) {
-      return parsed.href;
-    }
+    const parsed = new URL(trimmed, IN_APP);
+    if (parsed.origin !== IN_APP) return undefined;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
   } catch {
     return undefined;
   }
-  return undefined;
 }

@@ -179,8 +179,8 @@
             {#if editable && !board.board?.isTemplate && !card.fields.isTemplate && isAutofillableProperty(template) && autofill?.available}
               <button
                 type="button"
-                aria-label={m.ai_autofill_action()}
-                title={m.ai_autofill_action()}
+                aria-label={m.ai_autofill_action_for({ name: template.name })}
+                title={m.ai_autofill_action_for({ name: template.name })}
                 data-testid="card-ai-autofill-{template.id}"
                 aria-haspopup="dialog"
                 class="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring roomy:size-touch"

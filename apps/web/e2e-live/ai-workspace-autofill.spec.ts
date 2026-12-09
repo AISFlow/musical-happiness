@@ -154,7 +154,6 @@ test('Wave 29P: workspace cited AI Q&A (Mod+J), zero Diary/private leak, board A
     const qaDialog = page.getByTestId('workspace-ai-dialog');
     await expect(qaDialog).toBeVisible();
     await expect(qaDialog.getByTestId('workspace-ai-unconfigured')).toBeVisible();
-    expect(await qaDialog.textContent()).not.toContain('0% 원천 차단');
     await page.keyboard.press('Escape');
     await expect(qaDialog).toHaveCount(0);
 
@@ -202,7 +201,7 @@ test('Wave 29P: workspace cited AI Q&A (Mod+J), zero Diary/private leak, board A
       expect(resp.status()).toBe(200);
       const body = (await resp.json()) as { answerMarkdown: string; citations: unknown[] };
       expect(body.citations).toEqual([]);
-      expect(body.answerMarkdown).toBe('관련 문서를 찾지 못했습니다');
+      expect(body.answerMarkdown).toBe('');
     }
     expect((await providerRequests(base)).length).toBe(beforeCanary);
 

@@ -1,7 +1,8 @@
 /**
- * Per-workspace reactive Q&A session state for `WorkspaceAiDialog.svelte`.
+ * Reactive Q&A session state of one workspace for `WorkspaceAiDialog.svelte`.
  * Encapsulates abortable ask requests, scope/kind toggles, citation focus, and
- * clipboard copy with sequence guards so switching workspaces drops stale state.
+ * clipboard copy with sequence guards; `dispose` stops its request and drops what
+ * comes back, once another workspace's session replaces it.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import {
@@ -24,10 +25,12 @@ export class WorkspaceQaSession {
   notice = $state('');
   activeCitation = $state<number | undefined>(undefined);
   expandedSources = $state<Record<number, boolean>>({});
+  readonly #workspaceId: string | undefined;
   #askSeq = 0;
   #disposed = false;
 
-  constructor(seed: string) {
+  constructor(workspaceId: string | undefined, seed: string) {
+    this.#workspaceId = workspaceId;
     this.question = seed.trim().slice(0, AI_WORKSPACE_QUESTION_MAX_CHARS);
   }
 
@@ -84,11 +87,8 @@ export class WorkspaceQaSession {
     this.expandedSources = { ...this.expandedSources, [index]: true };
   }
 
-  async submit(
-    assistant: Assistant | undefined,
-    workspaceId: string | undefined,
-    language: string,
-  ): Promise<void> {
+  async submit(assistant: Assistant | undefined, language: string): Promise<void> {
+    const workspaceId = this.#workspaceId;
     const trimmed = this.question.trim();
     if (!trimmed || !workspaceId || !assistant?.askWorkspace) return;
     this.stop();
@@ -129,7 +129,8 @@ export class WorkspaceQaSession {
       await navigator.clipboard.writeText(this.result.answerMarkdown);
       if (!this.#disposed && seq === this.#askSeq) this.notice = m.ai_assist_copied();
     } catch {
-      if (!this.#disposed && seq === this.#askSeq) this.problem = m.ai_refused_failed();
+      // Said beside the answer, which stays: `problem` takes the answer's place.
+      if (!this.#disposed && seq === this.#askSeq) this.notice = m.ai_qa_copy_failed();
     }
   }
 }

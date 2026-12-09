@@ -164,7 +164,7 @@ export class MemoryAssistant implements Assistant {
     }
     if (citations.length === 0) {
       return {
-        answerMarkdown: '관련 문서를 찾지 못했습니다',
+        answerMarkdown: '',
         citations: [],
         model: 'memory-assistant',
         provider: 'anthropic',
@@ -193,8 +193,15 @@ export class MemoryAssistant implements Assistant {
       fail(404, 'board not found');
     }
     if (!memoryPermissionsOf(this.#world, this.#userId, boardId).canEdit) fail(403, 'forbidden');
-    if (input.cardIds.length === 0 || input.cardIds.length > AI_AUTOFILL_MAX_CARDS) {
+    if (
+      input.cardIds.length === 0 ||
+      input.cardIds.length > AI_AUTOFILL_MAX_CARDS ||
+      new Set(input.cardIds).size !== input.cardIds.length
+    ) {
       fail(400, 'invalid cardIds');
+    }
+    if (input.preset === 'custom' && !input.customInstruction?.trim()) {
+      fail(400, 'customInstruction is required');
     }
     const prop = board.cardProperties.find((item) => item.id === input.propertyId);
     if (!prop || (prop.type !== 'text' && prop.type !== 'multiSelect')) {
@@ -205,10 +212,15 @@ export class MemoryAssistant implements Assistant {
     }
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     await Promise.resolve();
-    const items: BoardAiAutofillItem[] = [];
-    for (const cardId of input.cardIds) {
+    // Every card is found before any is written, as the server reads them all first.
+    const cards = input.cardIds.map((cardId) => {
       const card = this.#world.blocks.get(cardId);
       if (card?.containerId !== boardId || card.type !== 'card') fail(404, 'card not found');
+      return card;
+    });
+    const items: BoardAiAutofillItem[] = [];
+    for (const card of cards) {
+      const cardId = card.id;
       const title = card.title.trim();
       if (!title) {
         items.push({ cardId, status: 'skipped', value: null, reason: 'empty_card' });

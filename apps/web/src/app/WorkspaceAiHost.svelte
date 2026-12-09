@@ -10,13 +10,9 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { workspaceAiDialogChunk } from '$lib/features/ai/ai-chunks.ts';
-  import {
-    opensWorkspaceAi,
-    workspaceAiKeysLabel,
-    workspaceAiKeysNames,
-  } from '$lib/features/ai/ai-keys.ts';
   import { Opener } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { opensWorkspaceAi, workspaceAiKeysLabel, workspaceAiKeysNames } from '$lib/keys.ts';
   import { overlayOpen } from '$lib/layout/back.svelte.ts';
   import { offersAssistant, type WorkspaceAiCitation } from '$lib/state/assistant.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';

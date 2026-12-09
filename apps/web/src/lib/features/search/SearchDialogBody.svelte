@@ -13,6 +13,7 @@
   import XIcon from '@lucide/svelte/icons/x';
 
   import { arrowChoice } from '$lib/components/arrow-choice.ts';
+  import { opensWorkspaceAi } from '$lib/keys.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
@@ -174,6 +175,13 @@
    * ⌘/Ctrl+Enter opens none of them in a new tab.
    */
   function onkeydown(event: KeyboardEvent): void {
+    // The key shown beside "Ask workspace AI" asks it from here too, rather than doing
+    // the browser's own (Ctrl+J opens its downloads).
+    if (onAskAi && opensWorkspaceAi(event)) {
+      event.preventDefault();
+      if (!event.repeat) onAskAi(session.query.trim());
+      return;
+    }
     const move = listMove(event);
     const row = rows[activeIndex];
     const stale = session.status === 'searching' && !row?.place;

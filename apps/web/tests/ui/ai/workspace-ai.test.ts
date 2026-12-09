@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import WorkspaceAiDialog from '$lib/features/ai/WorkspaceAiDialog.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import type { Assistant, WorkspaceAiAskInput, WorkspaceAiCitation } from '$lib/state/assistant.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { seedWorld } from '$lib/state/memory/seed.ts';
@@ -67,9 +68,38 @@ describe('WorkspaceAiDialog', () => {
         returnTo: () => undefined,
       },
     });
-    const empty = await screen.findByTestId('workspace-ai-unconfigured');
-    expect(empty.textContent).not.toMatch(/0% 원천 차단/);
+    await screen.findByTestId('workspace-ai-unconfigured');
     expect(screen.queryByTestId('workspace-ai-input')).toBeNull();
+  });
+
+  it("says in the reader's words that no document matched, with no answer to copy", async () => {
+    const askSpy = vi.fn((_wsId: string, _input: WorkspaceAiAskInput) =>
+      Promise.resolve({
+        answerMarkdown: '',
+        citations: [],
+        model: 'claude-opus-5-5',
+        provider: 'anthropic',
+        truncated: false,
+      }),
+    );
+    const { workspace } = makeWorkspace(true, askSpy);
+    render(WorkspaceAiDialog, {
+      props: {
+        open: true,
+        workspace,
+        hrefOf: () => '#',
+        onJump: vi.fn(),
+        returnTo: () => undefined,
+      },
+    });
+    await fireEvent.input(await screen.findByTestId('workspace-ai-input'), {
+      target: { value: '없는 이야기' },
+    });
+    await fireEvent.click(screen.getByTestId('workspace-ai-submit'));
+    const none = await screen.findByTestId('workspace-ai-no-match');
+    expect(none.textContent.trim()).toBe(m.ai_qa_no_match());
+    expect(screen.queryByTestId('ai-qa-answer')).toBeNull();
+    expect(screen.queryByTestId('workspace-ai-copy')).toBeNull();
   });
 
   it('excludes diary containers from scope chips, cites answers, expands sources, and jumps', async () => {

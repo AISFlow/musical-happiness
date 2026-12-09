@@ -9,7 +9,7 @@
   import SparklesIcon from '@lucide/svelte/icons/sparkles';
   import SquareIcon from '@lucide/svelte/icons/square';
   import XIcon from '@lucide/svelte/icons/x';
-  import { onDestroy, tick } from 'svelte';
+  import { tick } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isComposing } from '$lib/keys.ts';
@@ -59,18 +59,36 @@
     { kind: 'course', label: m.ai_qa_kind_course },
   ];
 
-  /** Readable non-diary, non-trip, non-template containers available for scoping. */
+  const availability = $derived(new AiAvailabilityHolder(assistant, workspaceId, open));
+  /** A session per workspace: another workspace, or another opening question, is a new one. */
+  const session = $derived(new WorkspaceQaSession(workspaceId, initialQuestion));
+
+  // Each instance is let go once another replaces it, and when the dialog goes: the
+  // request of a session for another workspace is stopped, not left to spend a turn.
+  $effect(() => {
+    const current = availability;
+    return () => {
+      current.dispose();
+    };
+  });
+  $effect(() => {
+    const current = session;
+    return () => {
+      current.dispose();
+    };
+  });
+
+  /**
+   * Non-diary, non-trip, non-template containers available for scoping, of the kinds
+   * asked about (all of them while none is picked).
+   */
   const scopeContainers = $derived(
     workspace.containers.filter(
       (container) =>
         !container.isTemplate &&
-        (container.kind === 'board' || container.kind === 'wiki' || container.kind === 'course'),
+        (container.kind === 'board' || container.kind === 'wiki' || container.kind === 'course') &&
+        (session.selectedKinds.length === 0 || session.selectedKinds.includes(container.kind)),
     ),
-  );
-
-  const availability = $derived.by(() => new AiAvailabilityHolder(assistant, workspaceId, open));
-  const session = $derived.by(
-    () => new WorkspaceQaSession(workspaceId ? initialQuestion : initialQuestion),
   );
 
   function containerLabel(container: { title: string; kind: string }): string {
@@ -92,18 +110,13 @@
     },
   );
 
-  onDestroy(() => {
-    availability.dispose();
-    session.dispose();
-  });
-
   export function focusField(): void {
     field?.focus();
     field?.select();
   }
 
   function submit(): void {
-    void session.submit(assistant, workspaceId, workspace.locale);
+    void session.submit(assistant, workspace.locale);
   }
 
   function handleFieldKeydown(event: KeyboardEvent): void {
@@ -208,7 +221,8 @@
           bind:value={session.question}
           rows={2}
           maxlength={AI_WORKSPACE_QUESTION_MAX_CHARS}
-          disabled={session.asking !== undefined}
+          readonly={session.asking !== undefined}
+          aria-busy={session.asking !== undefined}
           placeholder={m.ai_qa_placeholder()}
           aria-label={m.ai_qa_title()}
           class="min-h-14 resize-none text-sm"
@@ -291,7 +305,7 @@
 
         {#if scopeContainers.length > 0}
           <div
-            class="flex flex-wrap items-center gap-1"
+            class="flex max-h-28 flex-wrap items-center gap-1 overflow-y-auto"
             role="group"
             aria-label={m.ai_qa_scope_label()}
             data-testid="workspace-ai-scope"
@@ -312,7 +326,7 @@
             >
               {m.ai_qa_scope_all()}
             </button>
-            {#each scopeContainers.slice(0, 12) as container (container.id)}
+            {#each scopeContainers as container (container.id)}
               {@const picked = session.selectedContainerIds.includes(container.id)}
               <button
                 type="button"
@@ -352,6 +366,10 @@
             data-testid="workspace-ai-problem"
           >
             {session.problem}
+          </p>
+        {:else if session.result?.citations.length === 0}
+          <p class="px-1 py-4 text-sm text-muted-foreground" data-testid="workspace-ai-no-match">
+            {m.ai_qa_no_match()}
           </p>
         {:else if session.result}
           <div class="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3">

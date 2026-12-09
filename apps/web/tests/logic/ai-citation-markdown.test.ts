@@ -1,20 +1,16 @@
 /**
  * Unit tests for safe citation Markdown parsing (`citation-markdown.ts`) and
- * ⌘J / Ctrl+J workspace AI shortcut matching (`ai-keys.ts`).
+ * ⌘J / Ctrl+J workspace AI shortcut matching (`keys.ts`).
  */
 import { describe, expect, it } from 'vitest';
 
-import {
-  opensWorkspaceAi,
-  workspaceAiKeysLabel,
-  workspaceAiKeysNames,
-} from '$lib/features/ai/ai-keys.ts';
+import { opensWorkspaceAi, workspaceAiKeysLabel, workspaceAiKeysNames } from '$lib/keys.ts';
 import { parseCitedMarkdown } from '$lib/features/ai/citation-markdown.ts';
 
 describe('parseCitedMarkdown', () => {
   it('parses headings, lists, emphasis, safe links, and valid inline citations', () => {
     const blocks = parseCitedMarkdown(
-      '# 배포 요약\n\n스테이징은 **5월 14일**입니다 [1]. 없는 인용은 [9] 그대로 둡니다.\n\n- 체크리스트 확인 [2]\n- [문서](https://example.com/guide)',
+      '# 배포 요약\n\n스테이징은 **5월 14일**입니다 [1]. 없는 인용은 [9] 그대로 둡니다.\n\n- 체크리스트 확인 [2]\n- [문서](/w/ws-1/wiki/w-1?page=p-1#top)',
       new Set([1, 2]),
     );
     expect(blocks).toHaveLength(3);
@@ -38,7 +34,7 @@ describe('parseCitedMarkdown', () => {
       expect(blocks[2].items[1]).toEqual([
         {
           kind: 'link',
-          href: 'https://example.com/guide',
+          href: '/w/ws-1/wiki/w-1?page=p-1#top',
           children: [{ kind: 'text', text: '문서' }],
         },
       ]);
@@ -52,6 +48,30 @@ describe('parseCitedMarkdown', () => {
         kind: 'paragraph',
         children: [
           { kind: 'text', text: '클릭' },
+          { kind: 'text', text: ' ' },
+          { kind: 'citation', index: 1 },
+        ],
+      },
+    ]);
+  });
+});
+
+describe('links of an answer', () => {
+  // A source the asker reads can tell the model to link out with what other sources say:
+  // only a path of this app is a link, anything else is shown as its text.
+  it.each([
+    'https://attacker.example/?q=secret',
+    'http://attacker.example/',
+    '//attacker.example/?q=secret',
+    '/\\attacker.example/?q=secret',
+    'mailto:attacker@example.com?body=secret',
+  ])('shows %s as text', (href) => {
+    const blocks = parseCitedMarkdown(`[출처](${href}) [1]`, new Set([1]));
+    expect(blocks).toEqual([
+      {
+        kind: 'paragraph',
+        children: [
+          { kind: 'text', text: '출처' },
           { kind: 'text', text: ' ' },
           { kind: 'citation', index: 1 },
         ],
