@@ -2,30 +2,44 @@
 //!
 //! Verifies `ContainerPermission::ManageCards` on a live non-template board, validates that
 //! `propertyId` names a writable `text` or `multiSelect` property, reads each card's bounded
-//! body and recent comments, generates bounded values via the organization's AI provider,
-//! re-verifies edit permissions and live schema before committing all updated card values
-//! atomically via [`App::patch_blocks`].
+//! body and recent comments, and generates bounded values via the organization's AI
+//! provider: [`CARDS_AT_ONCE`] cards at a time, each answer within the tokens its
+//! property's value takes, all of them within the deadline of an autofill
+//! (`AiService::autofill_deadline`). A card not done by then is reported `failed`
+//! (`timed_out`); a failure of the provider rather than of one card (anything but
+//! `ai_refused`) starts no further card. It then re-verifies edit permissions and the live
+//! schema, leaves out a card whose value changed meanwhile or would no longer fit, and
+//! commits all the other values atomically via [`App::patch_blocks`].
 
-use std::collections::{HashMap, HashSet};
+mod commit;
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use futures_util::StreamExt as _;
+use futures_util::stream::FuturesUnordered;
 use fvoci_model::ai::{
     AI_AUTOFILL_COMMENTS_MAX, BoardAiAutofillItem, BoardAiAutofillRequest, BoardAiAutofillResult,
     BoardAiAutofillStatus, BoardAiAutofillValue,
 };
 use fvoci_model::{
-    Block, BlockPatchBatch, CardPatch, CardPropertyDefinition, Container, ContainerKind, JsonMap,
-    OrgKind, PropertyType, RefusalReason, Refusals,
+    Block, CARD_VALUES_FIELD, CardPropertyDefinition, Container, ContainerKind, OrgKind,
+    PropertyType, RefusalReason, Refusals,
 };
+use tokio::time::Instant;
 
 use super::App;
 use crate::ai::{AutofillAsk, AutofillTarget, parse_multi_select_value, parse_text_value};
-use crate::app::ChangeNotification;
 use crate::config::ai::ApiKey;
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
 
 /// Denial message returned when a board reader lacks edit permission for AI autofill.
 const AUTOFILL_DENIED: &str = "access denied to autofill board properties";
+
+/// How many cards are generated at once: each is one request to the provider.
+const CARDS_AT_ONCE: usize = 4;
 
 /// Context carried into per-card generation after initial authorization and validation.
 struct GenerationContext<'a> {
@@ -38,7 +52,40 @@ struct GenerationContext<'a> {
     comments_by_card: &'a HashMap<String, Vec<String>>,
 }
 
+/// What became of one card's generation.
+enum Generated {
+    /// Done without the provider's answer: skipped, or failed before it was asked.
+    Item(BoardAiAutofillItem),
+    /// The provider answered, as the model it names.
+    Answered(BoardAiAutofillItem, String),
+    /// The provider, or the limits, refused it.
+    Failed(AppError),
+}
+
+/// Why no further card is started, once a failure is not one card's alone.
+#[derive(Default)]
+struct Stop {
+    stopped: AtomicBool,
+    reason: OnceLock<&'static str>,
+}
+
 impl App {
+    /// Reaches `board_id` as autofill does, before its request is read: a container
+    /// that is no live board the caller may edit answers alike whatever is sent.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 for what is no board of the handle's reach or a template, and 403
+    /// for a caller who may not edit its cards.
+    pub async fn reach_autofill_board(
+        &self,
+        user_id: &str,
+        board_id: &str,
+    ) -> Result<(), AppError> {
+        let on = self.reach(user_id, board_id).await?;
+        ensure_live_board(on.require(ContainerPermission::ManageCards, AUTOFILL_DENIED)?)
+    }
+
     /// Generates and atomically writes values for one writable `text` or `multiSelect`
     /// property across `1..=20` cards on `board_id`.
     ///
@@ -46,8 +93,9 @@ impl App {
     ///
     /// Returns 404 for unknown/hidden/non-board/template containers or missing cards, 403
     /// when the caller lacks edit permission or AI is disabled, 400 for invalid requests or
-    /// unsupported properties, 429 (`ai_rate_limited`), 409 (`ai_refused`), or 503 for
-    /// unconfigured/unavailable provider errors.
+    /// unsupported properties, and, when no card got an answer, the first failure: 429
+    /// (`ai_rate_limited`), 409 (`ai_refused`), or 503 for unconfigured/unavailable
+    /// provider errors.
     pub async fn ai_autofill_board(
         &self,
         user_id: &str,
@@ -85,7 +133,9 @@ impl App {
         };
         let (mut items, resolved_model) = self.generate_autofill_items(&ctx, &cards).await?;
 
-        self.commit_autofill_updates(user_id, board_id, property, &mut items)
+        // The cards as they were read: a value written over one while the values were
+        // generated is not overwritten.
+        self.commit_autofill_updates(user_id, board_id, property, &cards, &mut items)
             .await?;
 
         tracing::debug!(
@@ -104,165 +154,129 @@ impl App {
         })
     }
 
+    /// The item of every card, in their order: [`CARDS_AT_ONCE`] generated at once,
+    /// until the deadline of an autofill. A card not done by then, begun or not, is
+    /// `failed` (`timed_out`); its request is given up.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first failure when no card got an answer and one failed.
     async fn generate_autofill_items(
         &self,
         ctx: &GenerationContext<'_>,
         cards: &[Block],
     ) -> Result<(Vec<BoardAiAutofillItem>, String), AppError> {
-        let mut items = Vec::with_capacity(cards.len());
+        let deadline = Instant::now() + self.inner.assistant.service().autofill_deadline;
+        let stop = Stop::default();
+        let mut items: Vec<Option<BoardAiAutofillItem>> = cards.iter().map(|_| None).collect();
         let mut resolved_model = ctx.model.to_owned();
-        let mut attempted = 0usize;
+        let mut answered = false;
+        let mut first_failure: Option<AppError> = None;
 
-        for card in cards {
-            let body_text = card.body.as_ref().map_or_default(fvoci_model::Body::text);
-            let comment_refs: Vec<&str> = ctx
-                .comments_by_card
-                .get(&card.id)
-                .map_or_else(Vec::new, |list| list.iter().map(String::as_str).collect());
-            if card.title.trim().is_empty()
-                && body_text.trim().is_empty()
-                && comment_refs.is_empty()
+        let mut waiting = cards.iter().enumerate();
+        let mut running = FuturesUnordered::new();
+        loop {
+            // Started in the order of the cards, as places free up: after a failure that
+            // stops the generation, the next card started is one that is not asked.
+            while running.len() < CARDS_AT_ONCE
+                && let Some((index, card)) = waiting.next()
             {
-                items.push(skipped_item(&card.id, "empty_card"));
-                continue;
+                running.push(self.generate_card(ctx, index, card, &stop));
             }
-
-            if let Err(error) = self.take_ai_turn(ctx.user_id, ctx.org_id) {
-                if attempted == 0 {
-                    return Err(error);
+            let Ok(Some((index, generated))) =
+                tokio::time::timeout_at(deadline, running.next()).await
+            else {
+                break;
+            };
+            let card_id = &cards[index].id;
+            items[index] = Some(match generated {
+                Generated::Item(item) => item,
+                Generated::Answered(item, model) => {
+                    answered = true;
+                    resolved_model = model;
+                    item
                 }
-                items.push(failed_item(&card.id, "ai_rate_limited"));
-                continue;
-            }
-            attempted += 1;
-
-            let prompt = build_card_prompt(ctx, card, &body_text, &comment_refs);
-            match self.complete_prompt(ctx.key, ctx.model, &prompt).await {
-                Ok(completed) => {
-                    resolved_model = completed.model;
-                    items.push(parse_card_outcome(
-                        &card.id,
-                        ctx.property,
-                        &completed.result,
-                    ));
-                }
-                Err(error) => {
-                    if cards.len() == 1 {
-                        return Err(error);
+                Generated::Failed(error) => {
+                    let reason = error.reason().map_or("ai_unavailable", Reason::as_str);
+                    if error.reason() != Some(Reason::AiRefused) {
+                        stop.reason.get_or_init(|| reason);
+                        stop.stopped.store(true, Ordering::Release);
                     }
-                    let reason = error
-                        .reason()
-                        .map_or("ai_unavailable", crate::error::Reason::as_str);
-                    items.push(failed_item(&card.id, reason));
+                    first_failure.get_or_insert(error);
+                    failed_item(card_id, reason)
                 }
-            }
+            });
         }
+        drop(running);
+
+        if !answered && let Some(error) = first_failure {
+            return Err(error);
+        }
+        let items = items
+            .into_iter()
+            .zip(cards)
+            .map(|(item, card)| item.unwrap_or_else(|| failed_item(&card.id, "timed_out")))
+            .collect();
         Ok((items, resolved_model))
     }
 
-    /// Re-verifies board edit permission, live property definition, and live cards before
-    /// writing all generated property values in one atomic transaction (TOCTOU-safe).
-    async fn commit_autofill_updates(
-        &self,
-        user_id: &str,
-        board_id: &str,
-        initial_property: &CardPropertyDefinition,
-        items: &mut [BoardAiAutofillItem],
-    ) -> Result<(), AppError> {
-        if !items
-            .iter()
-            .any(|item| item.status == BoardAiAutofillStatus::Updated && item.value.is_some())
-        {
-            return Ok(());
-        }
-
-        let live_on = self.reach(user_id, board_id).await?;
-        let live_board = live_on.require(ContainerPermission::ManageCards, AUTOFILL_DENIED)?;
-        ensure_live_board(live_board)?;
-        let live_property = resolve_writable_property(live_board, &initial_property.id)?;
-        if live_property.property_type != initial_property.property_type {
-            return Err(refuse_property(
-                "property type changed while autofill was running",
-            ));
-        }
-
-        let live_option_ids: HashSet<&str> = live_property
-            .options
-            .iter()
-            .map(|opt| opt.id.as_str())
-            .collect();
-        let candidate_ids: Vec<String> = items
-            .iter()
-            .filter(|item| item.status == BoardAiAutofillStatus::Updated)
-            .map(|item| item.card_id.clone())
-            .collect();
-        let live_blocks = self.store().get_blocks_by_ids(&candidate_ids).await?;
-        let live_card_ids: HashSet<String> = live_blocks
-            .into_iter()
-            .filter(|block| {
-                block.container_id == board_id
-                    && block.block_type == fvoci_model::BlockType::Card
-                    && !block.is_template()
-            })
-            .map(|block| block.id)
-            .collect();
-
-        let mut block_ids = Vec::new();
-        let mut block_patches = Vec::new();
-        for item in items.iter_mut() {
-            if item.status != BoardAiAutofillStatus::Updated {
-                continue;
-            }
-            if !live_card_ids.contains(&item.card_id) {
-                *item = skipped_item(&item.card_id, "card_deleted");
-                continue;
-            }
-            if let Some(BoardAiAutofillValue::Options(ids)) = &mut item.value {
-                ids.retain(|id| live_option_ids.contains(id.as_str()));
-                if ids.is_empty() {
-                    *item = skipped_item(&item.card_id, "no_matching_options");
-                    continue;
-                }
-            }
-            let Some(value) = &item.value else {
-                continue;
+    /// The generation of the card `index` of the request. What needs no request (an
+    /// empty card, one after the generation stopped) and the turn of the hourly limits
+    /// are decided when it is started, in the order of the cards; the request is what
+    /// the future then waits for.
+    fn generate_card<'a>(
+        &'a self,
+        ctx: &'a GenerationContext<'a>,
+        index: usize,
+        card: &'a Block,
+        stop: &Stop,
+    ) -> impl Future<Output = (usize, Generated)> + 'a {
+        let body_text = card.body.as_ref().map_or_default(fvoci_model::Body::text);
+        let comments: Vec<&str> = ctx
+            .comments_by_card
+            .get(&card.id)
+            .map_or_else(Vec::new, |list| list.iter().map(String::as_str).collect());
+        let started =
+            if card.title.trim().is_empty() && body_text.trim().is_empty() && comments.is_empty() {
+                Err(Generated::Item(skipped_item(&card.id, "empty_card")))
+            } else if stop.stopped.load(Ordering::Acquire) {
+                let reason = stop.reason.get().copied().unwrap_or("ai_unavailable");
+                Err(Generated::Item(failed_item(&card.id, reason)))
+            } else if let Err(error) = self.take_ai_turn(ctx.user_id, ctx.org_id) {
+                Err(Generated::Failed(error))
+            } else {
+                Ok(build_card_prompt(ctx, card, &body_text, &comments))
             };
-            let mut updated_properties = JsonMap::new();
-            updated_properties.insert(live_property.id.clone(), autofill_value_to_json(value));
-            let patch = CardPatch {
-                updated_properties,
-                ..CardPatch::default()
-            }
-            .to_block_patch()?;
-            block_ids.push(item.card_id.clone());
-            block_patches.push(patch);
+        async move {
+            let (prompt, max_tokens) = match started {
+                Ok(started) => started,
+                Err(generated) => return (index, generated),
+            };
+            let generated = match self
+                .complete_prompt(ctx.key, ctx.model, &prompt, max_tokens)
+                .await
+            {
+                // An answer cut at its length is a beginning, not a value.
+                Ok(completed) if completed.truncated => {
+                    Generated::Answered(skipped_item(&card.id, "too_long"), completed.model)
+                }
+                Ok(completed) => Generated::Answered(
+                    parse_card_outcome(&card.id, ctx.property, &completed.result),
+                    completed.model,
+                ),
+                Err(error) => Generated::Failed(error),
+            };
+            (index, generated)
         }
-
-        if block_ids.is_empty() {
-            return Ok(());
-        }
-        let batch = BlockPatchBatch {
-            block_ids,
-            block_patches,
-        };
-        self.patch_blocks(
-            &live_board.workspace_id,
-            &batch,
-            user_id,
-            ChangeNotification::Send,
-        )
-        .await?;
-        Ok(())
     }
 }
 
-fn autofill_value_to_json(value: &BoardAiAutofillValue) -> serde_json::Value {
-    match value {
-        BoardAiAutofillValue::Text(text) => serde_json::Value::String(text.clone()),
-        BoardAiAutofillValue::Options(ids) => {
-            serde_json::Value::Array(ids.iter().cloned().map(serde_json::Value::String).collect())
-        }
-    }
+/// What `card` holds of the property `property_id`, if anything.
+fn property_value(card: &Block, property_id: &str) -> Option<serde_json::Value> {
+    card.fields
+        .get(CARD_VALUES_FIELD)
+        .and_then(|values| values.get(property_id))
+        .cloned()
 }
 
 fn ensure_live_board(board: &Container) -> Result<(), AppError> {
@@ -312,19 +326,20 @@ fn refuse_property(message: &str) -> AppError {
     refused.into()
 }
 
+/// The prompt of `card`, and the most tokens its answer may take.
 fn build_card_prompt(
     ctx: &GenerationContext<'_>,
     card: &Block,
     body_text: &str,
     comments: &[&str],
-) -> crate::ai::Prompt {
+) -> (crate::ai::Prompt, u32) {
     let target = match ctx.property.property_type {
         PropertyType::MultiSelect => AutofillTarget::MultiSelect {
             options: &ctx.property.options,
         },
         _ => AutofillTarget::Text,
     };
-    AutofillAsk {
+    let prompt = AutofillAsk {
         property_name: if ctx.property.name.trim().is_empty() {
             &ctx.property.id
         } else {
@@ -338,7 +353,8 @@ fn build_card_prompt(
         comments,
         language: ctx.request.language.as_deref(),
     }
-    .prompt()
+    .prompt();
+    (prompt, target.max_tokens())
 }
 
 fn parse_card_outcome(

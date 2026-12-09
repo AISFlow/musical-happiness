@@ -40,6 +40,12 @@ const REQUEST_TIMEOUT: Duration = Duration::from_mins(10);
 /// pieces of it. The streamed answer sends a piece, or a ping, every few seconds.
 const IDLE_TIMEOUT: Duration = Duration::from_mins(1);
 
+/// How long a board's autofill may generate, all its cards together: its answer is one
+/// JSON body, silent until then, and a proxy in front ends a connection quiet for longer
+/// than its own limit (often 30 s or a minute, [`KEEP_ALIVE`]). A card not done by then
+/// is reported as not done, and what was done is written.
+const AUTOFILL_DEADLINE: Duration = Duration::from_secs(25);
+
 /// How long the connection to the Anthropic API may take to be made.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -77,6 +83,10 @@ pub struct AiSettings {
     /// the tests shorten it.
     #[serde(skip)]
     pub idle_timeout: Duration,
+    /// How long a board's autofill may generate, all its cards together. Not a
+    /// configuration file key: the tests shorten it.
+    #[serde(skip)]
+    pub autofill_deadline: Duration,
 }
 
 impl Default for AiSettings {
@@ -89,6 +99,7 @@ impl Default for AiSettings {
             ai_requests_per_org_hour: 200,
             timeout: REQUEST_TIMEOUT,
             idle_timeout: IDLE_TIMEOUT,
+            autofill_deadline: AUTOFILL_DEADLINE,
         }
     }
 }
@@ -158,6 +169,8 @@ pub struct AiService {
     pub keep_alive: Duration,
     /// How long making the connection may take.
     pub connect_timeout: Duration,
+    /// How long a board's autofill may generate, all its cards together.
+    pub autofill_deadline: Duration,
 }
 
 impl AiSettings {
@@ -204,6 +217,7 @@ impl AiSettings {
                 .min(idle_timeout / 3)
                 .max(Duration::from_millis(1)),
             connect_timeout: CONNECT_TIMEOUT,
+            autofill_deadline: self.autofill_deadline,
         })
     }
 }

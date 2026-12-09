@@ -3,15 +3,18 @@
 //! containers are hard-excluded in SQL before prompt assembly and never reach the AI provider.
 
 use fvoci_model::WorkspaceRole;
-use fvoci_model::ai::{AI_WORKSPACE_NO_MATCH_ANSWER, WorkspaceAiAskResult, WorkspaceAiKind};
+use std::time::{Duration, Instant};
+
+use fvoci_model::ai::{WorkspaceAiAskResult, WorkspaceAiKind};
 use fvoci_server::config::ai::AiSettings;
+use fvoci_server::config::search::SearchSettings;
 use fvoci_store::org_ai::WorkspaceAiQuery;
 use fvoci_store::{ApiKeyChange, OrgAiChange};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::ai::{ORG_KEY, server_with, set};
-use crate::common::{ApiResponse, Client, ROOT_WS, UNKNOWN_ID};
+use crate::ai::{ORG_KEY, server_with, set, with_key};
+use crate::common::{ApiResponse, Client, ROOT_WS, Setup, UNKNOWN_ID};
 use crate::fake_anthropic::{ANSWERING_MODEL, FakeAnthropic, OPERATOR_KEY};
 
 fn body_of(text: &str) -> Value {
@@ -297,8 +300,13 @@ async fn verify_workspace_qa_filters(
     );
 }
 
+/// Every ask is counted before its sources are read, also one that matches nothing:
+/// reading the sources is a search of the whole workspace, so asking without end is
+/// bounded by the hourly limit even with a key the provider would refuse. A question
+/// that matches nothing gets an empty answer and no citation, and the provider is not
+/// asked.
 #[tokio::test]
-async fn zero_matching_snippets_returns_gracefully_without_calling_provider_or_burning_quota() {
+async fn every_ask_takes_a_turn_before_its_sources_are_read_and_no_match_asks_no_provider() {
     let fake = FakeAnthropic::start().await;
     let settings = AiSettings {
         ai_requests_per_user_hour: 1,
@@ -325,29 +333,106 @@ async fn zero_matching_snippets_returns_gracefully_without_calling_provider_or_b
     )
     .await
     .ok_json();
-    assert_eq!(empty.answer_markdown, AI_WORKSPACE_NO_MATCH_ANSWER);
+    assert_eq!(empty.answer_markdown, "", "no words of any language");
     assert_eq!(empty.citations.len(), 0);
     assert!(empty.usage.is_none());
     assert!(!empty.truncated);
     assert_eq!(
         fake.count(),
         0,
-        "0-match query must never call external LLM"
+        "a question matching nothing asks no provider"
     );
 
-    // Because 0-match burned no rate limit, the next matching query still succeeds.
-    let matched: WorkspaceAiAskResult =
-        ask(admin, ROOT_WS, &json!({"question": "화요일 회의 안건"}))
-            .await
-            .ok_json();
-    assert_eq!(matched.citations.len(), 1);
-    assert_eq!(fake.count(), 1);
+    // The ask that matched nothing took the hour's one turn: the next is refused before
+    // anything is read, matching or not.
+    for question in ["화요일 회의 안건", "존재하지않는초특수토큰xyz998877"] {
+        let limited = ask(admin, ROOT_WS, &json!({ "question": question })).await;
+        limited.check_status(StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(limited.error_reason(), "ai_rate_limited");
+    }
+    assert_eq!(fake.count(), 0);
 
-    // Second matching query exceeds the 1/hour quota.
-    let limited = ask(admin, ROOT_WS, &json!({"question": "화요일 회의 안건"})).await;
-    limited.check_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(limited.error_reason(), "ai_rate_limited");
-    assert_eq!(fake.count(), 1);
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
+/// An ask reads the sources of the whole workspace as a search does, so it is counted
+/// with the user's searches: past that allowance it is refused before anything is read,
+/// whatever the hourly limit of the assistant still allows.
+#[tokio::test]
+async fn asks_are_counted_with_the_users_searches() {
+    let fake = FakeAnthropic::start().await;
+    let ts = Setup::local_mode()
+        .ai(fake.settings())
+        .search(SearchSettings {
+            search_requests_per_second: 1,
+            ..SearchSettings::default()
+        })
+        .configure(with_key)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = crate::oidc::org_of(&ts).await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true})).await;
+
+    // One a second, and two at once after a pause: of eight sent at once, some are
+    // refused however slowly the machine gets through them.
+    let question = json!({"question": "존재하지않는초특수토큰xyz998877"});
+    let asked =
+        futures_util::future::join_all((0..8).map(|_| ask(admin, ROOT_WS, &question))).await;
+    let refused = asked
+        .iter()
+        .filter(|resp| resp.status == StatusCode::TOO_MANY_REQUESTS)
+        .count();
+    let statuses: Vec<StatusCode> = asked.iter().map(|resp| resp.status).collect();
+    assert!(refused >= 1, "{statuses:?}");
+    for resp in &asked {
+        assert!(
+            [StatusCode::OK, StatusCode::TOO_MANY_REQUESTS].contains(&resp.status),
+            "{}",
+            resp.text()
+        );
+    }
+    assert_eq!(fake.count(), 0);
+
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
+/// Reading the sources is held to its deadline: a reading that is out of time reads
+/// nothing and says so (`None`), and the ask answers 503 rather than scanning on.
+#[tokio::test]
+async fn a_reading_of_the_sources_out_of_time_reads_nothing() {
+    let fake = FakeAnthropic::start().await;
+    let (ts, org_id) = server_with(fake.settings()).await;
+    let admin = &ts.client;
+    let _ = create_card(admin, ROOT_WS, "open", "보드", "회의", "화요일 회의 안건").await;
+    let store = ts
+        .app
+        .store()
+        .for_org(&org_id)
+        .expect("the organization's store");
+    let query = WorkspaceAiQuery {
+        workspace_id: ROOT_WS.trim_start_matches("/w/").to_owned(),
+        user_id: admin.me().await.id,
+        scope_container_ids: Vec::new(),
+        include_kinds: WorkspaceAiKind::ALL.to_vec(),
+        terms: vec!["회의".to_owned()],
+        limit: 8,
+    };
+    let in_time = Instant::now() + Duration::from_secs(30);
+    let found = store
+        .retrieve_workspace_ai_snippets(&query, in_time)
+        .await
+        .expect("read");
+    assert_eq!(found.map(|found| found.len()), Some(1), "read in time");
+    let late = store
+        .retrieve_workspace_ai_snippets(&query, Instant::now())
+        .await
+        .expect("no error, only no time");
+    assert_eq!(late, None);
 
     ts.stop().await.expect("the server stops");
     fake.stop();
@@ -404,7 +489,7 @@ async fn diary_canary_is_never_retrieved_or_sent_to_provider() {
     let shared_miss: WorkspaceAiAskResult = ask(client, ROOT_WS, &json!({"question": CANARY}))
         .await
         .ok_json();
-    assert_eq!(shared_miss.answer_markdown, AI_WORKSPACE_NO_MATCH_ANSWER);
+    assert_eq!(shared_miss.answer_markdown, "");
     assert_eq!(shared_miss.citations.len(), 0);
 
     // 2. Naming the Diary container in `scopeContainerIds` is uniformly rejected with 404.
@@ -431,17 +516,20 @@ async fn diary_canary_is_never_retrieved_or_sent_to_provider() {
 
     // 4. Direct PG18 SQL-level gate proof: even bypassing HTTP and querying personal org store,
     //    `retrieve_workspace_ai_snippets` enforces `o.kind <> 'personal'` and `c.kind <> 'diary'`.
+    let query = WorkspaceAiQuery {
+        workspace_id: own.id.clone(),
+        user_id: actor_id.clone(),
+        scope_container_ids: vec![diary_id.clone()],
+        include_kinds: WorkspaceAiKind::ALL.to_vec(),
+        terms: vec![CANARY.to_ascii_lowercase()],
+        limit: 8,
+    };
+    let in_time = Instant::now() + Duration::from_secs(30);
     let sql_hits = own_store
-        .retrieve_workspace_ai_snippets(&WorkspaceAiQuery {
-            workspace_id: &own.id,
-            user_id: &actor_id,
-            scope_container_ids: std::slice::from_ref(&diary_id),
-            include_kinds: &WorkspaceAiKind::ALL,
-            terms: &[CANARY.to_lowercase()],
-            limit: 8,
-        })
+        .retrieve_workspace_ai_snippets(&query, in_time)
         .await
-        .expect("sql query runs cleanly");
+        .expect("sql query runs cleanly")
+        .expect("read in time");
     assert!(
         sql_hits.is_empty(),
         "SQL gate must return 0 diary rows: {sql_hits:?}"
@@ -503,7 +591,7 @@ async fn private_containers_without_membership_are_never_retrieved_or_leaked() {
         let miss: WorkspaceAiAskResult = ask(member, ROOT_WS, &json!({"question": canary}))
             .await
             .ok_json();
-        assert_eq!(miss.answer_markdown, AI_WORKSPACE_NO_MATCH_ANSWER);
+        assert_eq!(miss.answer_markdown, "");
         assert_eq!(miss.citations.len(), 0);
     }
     // Scoping to unauthorized private container returns identical 404 to unknown UUID.
@@ -533,7 +621,7 @@ async fn private_containers_without_membership_are_never_retrieved_or_leaked() {
     let admin_miss: WorkspaceAiAskResult = ask(member, ROOT_WS, &json!({"question": WIKI_CANARY}))
         .await
         .ok_json();
-    assert_eq!(admin_miss.answer_markdown, AI_WORKSPACE_NO_MATCH_ANSWER);
+    assert_eq!(admin_miss.answer_markdown, "");
     assert_eq!(admin_miss.citations.len(), 0);
     ask(
         member,
@@ -568,7 +656,7 @@ async fn private_containers_without_membership_are_never_retrieved_or_leaked() {
         ask(member, ROOT_WS, &json!({"question": BOARD_CANARY}))
             .await
             .ok_json();
-    assert_eq!(still_hidden.answer_markdown, AI_WORKSPACE_NO_MATCH_ANSWER);
+    assert_eq!(still_hidden.answer_markdown, "");
     assert_eq!(fake.count(), 1);
 
     ts.stop().await.expect("the server stops");

@@ -133,8 +133,10 @@ async fn handle_ai_assist(InShared(ws): InShared, headers: HeaderMap, body: Byte
 /// in SQL from readable non-diary, non-template boards, wikis, and courses in the workspace,
 /// and returns a grounded Markdown answer with clickable `[1]..[N]` citations. Diaries and
 /// private containers the caller cannot read are excluded in SQL and rejected (404) if named
-/// in `scopeContainerIds`. Returns `"관련 문서를 찾지 못했습니다"` without calling the external
-/// provider when zero readable snippets match.
+/// in `scopeContainerIds`. Every ask counts against the caller's search allowance and the
+/// hourly AI limits before anything is read; the sources are read within the time of a
+/// search (503 `search_unavailable` otherwise). Returns an empty answer without citations,
+/// and without calling the external provider, when zero readable snippets match.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/ai/ask",
@@ -183,11 +185,22 @@ async fn handle_ai_autofill_board(
     body: Bytes,
 ) -> ApiResult {
     let ws = ws.require_no_guest()?;
-    let request: BoardAiAutofillRequest = decode_object(&body)?;
-    let result = ws
-        .app
-        .ai_autofill_board(&ws.caller.user_id, ws.kind, &board_id, &request)
+    // The board before the body: what names no board the caller may edit answers alike,
+    // whatever is sent.
+    ws.app
+        .reach_autofill_board(&ws.caller.user_id, &board_id)
         .await?;
+    let request: BoardAiAutofillRequest = decode_object(&body)?;
+    // To its end in a task of its own, within the deadline of an autofill: a client that
+    // goes away (a dialog closed, a proxy's limit) still has what was generated written,
+    // rather than its turns spent and nothing kept.
+    let (app, user_id, kind) = (ws.app.clone(), ws.caller.user_id.clone(), ws.kind);
+    let result = tokio::spawn(async move {
+        app.ai_autofill_board(&user_id, kind, &board_id, &request)
+            .await
+    })
+    .await
+    .map_err(|error| AppError::internal(format_args!("the autofill task failed: {error}")))??;
     Ok(json_response(&result))
 }
 

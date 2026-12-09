@@ -15,7 +15,7 @@ pub(crate) use autofill_prompt::{
 };
 pub(crate) use limits::HourlyLimits;
 pub(crate) use prompt::{Ask, Attachment, Prompt, check_context_length};
-pub(crate) use workspace_prompt::{WorkspaceAsk, WorkspaceSource};
+pub(crate) use workspace_prompt::{WORKSPACE_ANSWER_MAX_TOKENS, WorkspaceAsk, WorkspaceSource};
 
 use crate::config::ai::AiService;
 

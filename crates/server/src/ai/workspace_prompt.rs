@@ -4,7 +4,7 @@
 //! cryptographic fences (`<sources-{hex}>`, `<question-{hex}>`) so hostile document text
 //! cannot forge tags or hijack instructions.
 
-use std::fmt::{self, Write as _};
+use std::fmt;
 
 use fvoci_model::ai::{
     AI_WORKSPACE_CONTEXT_MAX_CHARS, AI_WORKSPACE_SNIPPET_MAX_CHARS, WorkspaceAiKind,
@@ -12,6 +12,10 @@ use fvoci_model::ai::{
 use fvoci_model::first_chars;
 
 use super::prompt::{Fence, Prompt};
+
+/// The most tokens an answer to a workspace question may take: a grounded answer of a
+/// few paragraphs, which also bounds how long the provider is waited for.
+pub(crate) const WORKSPACE_ANSWER_MAX_TOKENS: u32 = 2_048;
 
 /// One bounded, authorized workspace source snippet passed to the model.
 #[derive(Clone, Copy)]
@@ -63,16 +67,18 @@ impl fmt::Debug for WorkspaceAsk<'_> {
 }
 
 impl WorkspaceAsk<'_> {
-    /// Builds the fenced system and user prompts for this question and its sources.
+    /// Builds the fenced system and user prompts for this question and its sources, and
+    /// says how many of the sources, from the first, it holds: those the context had no
+    /// room for are not in it.
     ///
     /// # Panics
     ///
     /// Panics if the operating system cannot supply random bytes ([`Fence::drawn`]).
-    pub(crate) fn prompt(&self) -> Prompt {
+    pub(crate) fn prompt(&self) -> (Prompt, usize) {
         self.compose(Fence::drawn())
     }
 
-    fn compose(&self, fence: Fence) -> Prompt {
+    fn compose(&self, fence: Fence) -> (Prompt, usize) {
         let sources_tag = format!("sources-{:016x}", fence.0);
         let question_tag = format!("question-{:016x}", fence.0);
         let language = self.language.map_or_else(
@@ -94,26 +100,26 @@ impl WorkspaceAsk<'_> {
              {language}"
         );
 
-        let body = format_sources(self.sources);
+        let (body, sent) = format_sources(self.sources);
         let question = self.question.trim();
         let user = format!(
             "<{sources_tag}>\n{body}\n</{sources_tag}>\n\n\
              <{question_tag}>\n{question}\n</{question_tag}>"
         );
-        Prompt { system, user }
+        (Prompt { system, user }, sent)
     }
 }
 
 /// Formats sources within [`AI_WORKSPACE_SNIPPET_MAX_CHARS`] per snippet and
-/// [`AI_WORKSPACE_CONTEXT_MAX_CHARS`] across the whole context block.
-fn format_sources(sources: &[WorkspaceSource<'_>]) -> String {
+/// [`AI_WORKSPACE_CONTEXT_MAX_CHARS`] across the whole context block, and says how many,
+/// from the first, it holds: a source whose header has no room is left out whole, with
+/// those after it.
+fn format_sources(sources: &[WorkspaceSource<'_>]) -> (String, usize) {
     let mut out = String::new();
     let mut remaining_chars = AI_WORKSPACE_CONTEXT_MAX_CHARS;
+    let mut sent = 0;
 
     for source in sources {
-        if remaining_chars == 0 {
-            break;
-        }
         let container_label = source.container_title.trim();
         let header = if container_label.is_empty() {
             format!(
@@ -134,26 +140,19 @@ fn format_sources(sources: &[WorkspaceSource<'_>]) -> String {
         let sep = if out.is_empty() { "" } else { "\n\n" };
         let overhead = sep.chars().count() + header.chars().count();
         if overhead >= remaining_chars {
-            let cut_header =
-                first_chars(&header, remaining_chars.saturating_sub(sep.chars().count()));
-            if !cut_header.is_empty() {
-                out.push_str(sep);
-                out.push_str(cut_header);
-            }
             break;
         }
         out.push_str(sep);
         out.push_str(&header);
         remaining_chars -= overhead;
+        sent += 1;
 
         let snippet_budget = remaining_chars.min(AI_WORKSPACE_SNIPPET_MAX_CHARS);
         let snippet = first_chars(source.snippet.trim(), snippet_budget);
-        if !snippet.is_empty() {
-            let _ = write!(out, "{snippet}");
-            remaining_chars = remaining_chars.saturating_sub(snippet.chars().count());
-        }
+        out.push_str(snippet);
+        remaining_chars = remaining_chars.saturating_sub(snippet.chars().count());
     }
-    out
+    (out, sent)
 }
 
 #[cfg(test)]
@@ -180,7 +179,8 @@ mod tests {
         assert!(!format!("{ask:?}").contains("배포 절차"));
         assert!(!format!("{:?}", sources[0]).contains("배포 가이드"));
 
-        let prompt = ask.compose(FENCE);
+        let (prompt, sent) = ask.compose(FENCE);
+        assert_eq!(sent, 1);
         assert!(prompt.system.contains("<sources-1122334455667788>"));
         assert!(prompt.system.contains("<question-1122334455667788>"));
         assert!(prompt.system.contains("untrusted document data"));
@@ -207,12 +207,21 @@ mod tests {
                 snippet: &long,
             })
             .collect();
-        let formatted = format_sources(&sources);
+        let (formatted, sent) = format_sources(&sources);
         assert!(
             formatted.chars().count() <= AI_WORKSPACE_CONTEXT_MAX_CHARS,
             "formatted chars {} exceeded {}",
             formatted.chars().count(),
             AI_WORKSPACE_CONTEXT_MAX_CHARS
         );
+        // Every source counted as sent has its whole header in the context, and none
+        // after them has any: a citation names only what the model was given.
+        assert!(sent < sources.len(), "the cap leaves some out");
+        for source in &sources[..sent] {
+            assert!(formatted.contains(&format!("[{}] (board / 보드) 카드\n", source.index)));
+        }
+        for source in &sources[sent..] {
+            assert!(!formatted.contains(&format!("[{}] ", source.index)));
+        }
     }
 }

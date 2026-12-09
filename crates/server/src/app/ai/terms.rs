@@ -156,7 +156,9 @@ const KO_PARTICLES: &[&str] = &[
 /// tokens if every token was a stopword.
 #[must_use]
 pub(super) fn extract_query_terms(question: &str) -> Vec<String> {
-    let normalized: String = question.nfc().collect::<String>().to_lowercase();
+    // ASCII letters alone are folded, as the database folds what it searches
+    // (`lower(… COLLATE "C")`): a word folded further would find nothing there.
+    let normalized: String = question.nfc().collect::<String>().to_ascii_lowercase();
     let raw_tokens: Vec<&str> = normalized
         .split(|ch: char| !ch.is_alphanumeric())
         .filter(|token| !token.is_empty())
@@ -266,7 +268,8 @@ fn collapse_whitespace(input: &str) -> String {
 }
 
 fn slice_around_match(chars: &[char], terms: &[String], max_chars: usize) -> String {
-    let lower: Vec<char> = chars.iter().flat_map(|ch| ch.to_lowercase()).collect();
+    // One folded character for each: a position in it is one in `chars`.
+    let lower: Vec<char> = chars.iter().map(char::to_ascii_lowercase).collect();
     let match_pos = find_earliest_term_char_pos(&lower, terms)
         .unwrap_or(0)
         .min(chars.len());
@@ -351,6 +354,13 @@ mod tests {
         );
         assert!(!terms.iter().any(|term| term == "언제인가요"));
         assert!(!terms.iter().any(|term| term == "알려주세요"));
+    }
+
+    #[test]
+    fn folds_ascii_letters_alone_as_the_database_does() {
+        // A word folded further than `lower(… COLLATE "C")` folds would match nothing.
+        let terms = extract_query_terms("Москва Übersicht QA");
+        assert_eq!(terms, vec!["Москва", "Übersicht", "qa"]);
     }
 
     #[test]

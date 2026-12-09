@@ -35,7 +35,7 @@ fn the_answer() -> String {
     DELTAS.concat()
 }
 
-fn with_key(config: &mut Configuration) {
+pub(crate) fn with_key(config: &mut Configuration) {
     config.secret_key = Some(secret_key());
 }
 

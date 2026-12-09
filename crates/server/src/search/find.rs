@@ -100,7 +100,7 @@ impl Asked {
 
 /// The 503 of a search that was not answered in time, or that the search server did
 /// not answer.
-pub(super) fn unavailable() -> AppError {
+pub(crate) fn unavailable() -> AppError {
     AppError::service_unavailable("the search is not available for now")
         .with_reason(Reason::SearchUnavailable)
 }

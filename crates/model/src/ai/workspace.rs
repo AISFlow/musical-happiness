@@ -28,9 +28,6 @@ pub const AI_WORKSPACE_CONTEXT_MAX_CHARS: usize = 12_000;
 /// Maximum characters included in each returned citation excerpt.
 pub const AI_WORKSPACE_EXCERPT_MAX_CHARS: usize = 300;
 
-/// Graceful answer returned without invoking the external provider when no readable snippets match.
-pub const AI_WORKSPACE_NO_MATCH_ANSWER: &str = "관련 문서를 찾지 못했습니다";
-
 /// Maximum cards accepted in a single board AI property autofill request.
 pub const AI_AUTOFILL_MAX_CARDS: usize = 20;
 
@@ -226,7 +223,8 @@ pub struct WorkspaceAiCitation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceAiAskResult {
-    /// Grounded Markdown answer with inline `[1]`, `[2]` citations.
+    /// Grounded Markdown answer with inline `[1]`, `[2]` citations; empty, with no
+    /// citation, when nothing readable matched (the reader says so in its own words).
     pub answer_markdown: String,
     /// Numbered source documents provided as context, in citation order.
     pub citations: Vec<WorkspaceAiCitation>,

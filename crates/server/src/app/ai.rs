@@ -1,6 +1,10 @@
 //! The AI assistant of an organization: org settings, key checks, block assist,
 //! workspace-wide cited Q&A (`ask`), and board property autofill (`autofill`).
 //!
+//! Nothing reaches the provider before the checks of the request, of what it names, of
+//! the settings and of the limits have passed; every request asks for no more tokens
+//! than its answer takes (`Anthropic::ask`'s `max_tokens`).
+//!
 //! Requests enter through shared/board walls (`InShared` / `InWorkspace`), excluding
 //! diaries and personal spaces. Org keys are sealed with the server's key and take
 //! precedence over the operator key.
@@ -13,9 +17,9 @@ mod terms;
 pub use assisting::{Assisting, Suggesting};
 
 use fvoci_model::{
-    AI_MAX_ATTACHMENTS_BYTES, AiAction, AiAssistRequest, AiAssistResult, AiKeySource, AiStatus,
-    AiTestOutcome, Block, BlockType, OrgAiSettingsChange, OrgAiSettingsView, OrgAiTestRequest,
-    OrgAiTestResult, OrgKind, RefusalReason, Refusals, ai_key_hint,
+    AI_MAX_ATTACHMENTS_BYTES, AI_MAX_OUTPUT_TOKENS, AiAction, AiAssistRequest, AiAssistResult,
+    AiKeySource, AiStatus, AiTestOutcome, Block, BlockType, OrgAiSettingsChange, OrgAiSettingsView,
+    OrgAiTestRequest, OrgAiTestResult, OrgKind, RefusalReason, Refusals, ai_key_hint,
 };
 use fvoci_store::{ApiKeyChange, OrgAiChange, OrgAiSettings};
 
@@ -280,18 +284,20 @@ impl App {
         Ok((key, model))
     }
 
-    /// Runs one non-streaming prompt completion against Anthropic and collects the whole text.
+    /// Runs one non-streaming prompt completion against Anthropic, of at most
+    /// `max_tokens`, and collects the whole text.
     async fn complete_prompt(
         &self,
         key: &ApiKey,
         model: &str,
         prompt: &Prompt,
+        max_tokens: u32,
     ) -> Result<AiAssistResult, AppError> {
         let answering = self
             .inner
             .assistant
             .anthropic()
-            .ask(key, model, prompt)
+            .ask(key, model, prompt, max_tokens)
             .await
             .map_err(|failure| ai_failure(&failure))?;
         Assisting::new(
@@ -415,7 +421,7 @@ impl App {
             .inner
             .assistant
             .anthropic()
-            .ask(&key, &model, &prompt)
+            .ask(&key, &model, &prompt, AI_MAX_OUTPUT_TOKENS)
             .await
             .map_err(|failure| ai_failure(&failure))?;
         tracing::debug!(

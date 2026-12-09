@@ -4219,8 +4219,10 @@ export interface paths {
          *     in SQL from readable non-diary, non-template boards, wikis, and courses in the workspace,
          *     and returns a grounded Markdown answer with clickable `[1]..[N]` citations. Diaries and
          *     private containers the caller cannot read are excluded in SQL and rejected (404) if named
-         *     in `scopeContainerIds`. Returns `"관련 문서를 찾지 못했습니다"` without calling the external
-         *     provider when zero readable snippets match.
+         *     in `scopeContainerIds`. Every ask counts against the caller's search allowance and the
+         *     hourly AI limits before anything is read; the sources are read within the time of a
+         *     search (503 `search_unavailable` otherwise). Returns an empty answer without citations,
+         *     and without calling the external provider, when zero readable snippets match.
          */
         post: operations["aiAskWorkspace"];
         delete?: never;
@@ -23022,7 +23024,10 @@ export interface components {
         };
         /** @description Grounded answer returned by workspace-wide AI Q&A (`POST /w/{workspaceId}/ai/ask`). */
         WorkspaceAiAskResult: {
-            /** @description Grounded Markdown answer with inline `[1]`, `[2]` citations. */
+            /**
+             * @description Grounded Markdown answer with inline `[1]`, `[2]` citations; empty, with no
+             *     citation, when nothing readable matched (the reader says so in its own words).
+             */
             answerMarkdown: string;
             /** @description Numbered source documents provided as context, in citation order. */
             citations: components["schemas"]["WorkspaceAiCitation"][];

@@ -1,6 +1,8 @@
 //! Integration tests for board DB AI property autofill
 //! (`POST /api/v1/w/{workspaceId}/boards/{boardId}/ai-autofill`).
 
+use std::time::{Duration, Instant};
+
 use fvoci_model::ai::{BoardAiAutofillResult, BoardAiAutofillStatus, BoardAiAutofillValue};
 use fvoci_server::config::ai::AiSettings;
 use reqwest::StatusCode;
@@ -139,11 +141,17 @@ async fn autofill_writes_text_and_multiselect_atomically_from_body_and_comments(
 
     let requests = fake.requests();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].api_key.as_deref(), Some(ORG_KEY));
-    let first_user = requests[0].body["messages"][0]["content"]
-        .as_str()
-        .expect("prompt");
-    assert!(first_user.contains("세션 쿠키 저장소"), "body in prompt");
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.api_key.as_deref() == Some(ORG_KEY))
+    );
+    // The cards are asked at once: which request came first is not said.
+    let first_user = requests
+        .iter()
+        .filter_map(|request| request.body["messages"][0]["content"].as_str())
+        .find(|content| content.contains("세션 쿠키 저장소"))
+        .expect("card1's body in a prompt");
     assert!(
         first_user.contains("금요일 전까지 보안 리뷰"),
         "comment in prompt"
@@ -159,9 +167,112 @@ async fn autofill_writes_text_and_multiselect_atomically_from_body_and_comments(
         saved1["properties"]["prop-summary"],
         "인증 모듈 PostgreSQL 마이그레이션 완료 후 배포 예정입니다."
     );
+    let saved2: Value = admin
+        .get(&format!("{ROOT_WS}/cards/{card2}"))
+        .await
+        .ok_json();
+    assert_eq!(
+        saved2["properties"]["prop-summary"],
+        "인증 모듈 PostgreSQL 마이그레이션 완료 후 배포 예정입니다."
+    );
 
     // MultiSelect autofill maps labels to option IDs and drops hallucinated tags.
     verify_multiselect_and_custom_autofill(&fake, admin, &board_id, &card1).await;
+
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
+/// One autofill is bounded as a whole and in each answer: each card's request asks for
+/// no more tokens than its property's value takes, the cards are asked a few at a time
+/// within one deadline, and a card not answered by then is reported `timed_out` with
+/// nothing written to it, while the cards that were answered are written together.
+#[tokio::test]
+async fn autofill_bounds_each_answer_and_the_run_and_writes_the_cards_that_finished() {
+    const STALLS: &str = "STALLING_CARD_MARKER_7731";
+    let fake = FakeAnthropic::start().await;
+    fake.set_answer("짧은 요약입니다.");
+    let settings = AiSettings {
+        autofill_deadline: Duration::from_secs(3),
+        ..fake.settings()
+    };
+    let (ts, org_id) = server_with(settings).await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true})).await;
+
+    let board_id = create_autofill_board(admin, ROOT_WS, "private").await;
+    let first = create_card(admin, ROOT_WS, &board_id, "첫 카드", "평범한 내용").await;
+    let stalled = create_card(admin, ROOT_WS, &board_id, "멈추는 카드", STALLS).await;
+    let last = create_card(admin, ROOT_WS, &board_id, "셋째 카드", "다른 내용").await;
+    fake.stall_when_asked(STALLS);
+
+    let begun = Instant::now();
+    let result: BoardAiAutofillResult = autofill(
+        admin,
+        ROOT_WS,
+        &board_id,
+        &json!({"cardIds": [first, stalled, last], "propertyId": "prop-summary", "preset": "summary"}),
+    )
+    .await
+    .ok_json();
+    let took = begun.elapsed();
+    assert!(
+        took < Duration::from_secs(30),
+        "answered by the deadline, not after the provider's minute of silence: {took:?}"
+    );
+    let statuses: Vec<_> = result
+        .items
+        .iter()
+        .map(|item| (item.card_id.as_str(), item.status, item.reason.as_deref()))
+        .collect();
+    assert_eq!(
+        statuses,
+        vec![
+            (first.as_str(), BoardAiAutofillStatus::Updated, None),
+            (
+                stalled.as_str(),
+                BoardAiAutofillStatus::Failed,
+                Some("timed_out")
+            ),
+            (last.as_str(), BoardAiAutofillStatus::Updated, None),
+        ]
+    );
+    for (card, written) in [
+        (&first, json!("짧은 요약입니다.")),
+        (&stalled, Value::Null),
+        (&last, json!("짧은 요약입니다.")),
+    ] {
+        let saved: Value = admin
+            .get(&format!("{ROOT_WS}/cards/{card}"))
+            .await
+            .ok_json();
+        assert_eq!(saved["properties"]["prop-summary"], written, "{card}");
+    }
+    let budgets: Vec<u64> = fake
+        .requests()
+        .iter()
+        .filter(|request| request.path == "/v1/messages")
+        .map(|request| request.body["max_tokens"].as_u64().expect("max_tokens"))
+        .collect();
+    assert_eq!(budgets.len(), 3, "each card asked once");
+    assert!(
+        budgets.iter().all(|budget| (1..=2_048).contains(budget)),
+        "a text value's budget, not the assistant's 16,384: {budgets:?}"
+    );
+
+    // A choice of options is a few short labels: a far smaller budget.
+    fake.set_answer("- 백엔드");
+    let tags: BoardAiAutofillResult = autofill(
+        admin,
+        ROOT_WS,
+        &board_id,
+        &json!({"cardIds": [first], "propertyId": "prop-tags", "preset": "keywords"}),
+    )
+    .await
+    .ok_json();
+    assert_eq!(tags.items[0].status, BoardAiAutofillStatus::Updated);
+    let tags_budget = fake.last().body["max_tokens"].as_u64().expect("max_tokens");
+    assert!((1..=256).contains(&tags_budget), "{tags_budget}");
 
     ts.stop().await.expect("the server stops");
     fake.stop();

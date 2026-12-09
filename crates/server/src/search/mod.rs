@@ -36,8 +36,10 @@ mod worker;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::Instant;
 
+pub(crate) use find::unavailable;
 pub use find::{Asked, AskedError, MAX_LIMIT, MAX_TEXT_CHARS};
 pub use upkeep::{reindex, tend};
 pub(crate) use upkeep::{settle_at_start, start_upkeep, stop_upkeep};
@@ -47,6 +49,7 @@ use limit::Limiter;
 use version::Versions;
 
 use crate::config::search::SearchSettings;
+use crate::error::AppError;
 
 /// How long the upkeep leaves a search server that did not answer alone, at first
 /// and at most; doubled with every failure in a row.
@@ -171,6 +174,35 @@ impl Search {
             timeout: settings.timeout,
             database_searches: Arc::new(tokio::sync::Semaphore::new(DATABASE_SEARCHES_AT_ONCE)),
         })
+    }
+
+    /// Counts a search of the database other than a search of bodies (the workspace
+    /// assistant's reading of its sources) against `user_id`'s allowance: the same one
+    /// every search of theirs takes from.
+    ///
+    /// # Errors
+    ///
+    /// Returns a 429 for a user who searches too often.
+    pub(crate) fn count(&self, user_id: &str) -> Result<(), AppError> {
+        self.limiter
+            .take(user_id, Instant::now())
+            .map_err(AppError::rate_limited)
+    }
+
+    /// When a search of the database begun now is to be over: the time of a search.
+    pub(crate) fn deadline(&self) -> Instant {
+        Instant::now() + self.timeout
+    }
+
+    /// One of the searches of the database that may run at once
+    /// ([`DATABASE_SEARCHES_AT_ONCE`]), once it is free; `None` if none is by `by`. It
+    /// is held for as long as the statement runs: a task that runs it owns it.
+    pub(crate) async fn database_turn(&self, by: Instant) -> Option<OwnedSemaphorePermit> {
+        let turn = Arc::clone(&self.database_searches);
+        let Ok(Ok(turn)) = tokio::time::timeout_at(by, turn.acquire_owned()).await else {
+            return None;
+        };
+        Some(turn)
     }
 
     /// Whether the configuration names a search server, whatever became of it.

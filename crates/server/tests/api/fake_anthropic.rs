@@ -70,6 +70,9 @@ struct State {
     mode: Mutex<Mode>,
     answer: Mutex<Option<String>>,
     rejected_keys: Mutex<Vec<String>>,
+    /// A message whose request holds this text falls silent ([`Mode::Stall`]), whatever
+    /// the mode.
+    stall_on: Mutex<Option<String>>,
     /// How many silent answers ([`Mode::Stall`]) were let go: their connection closed.
     stalls_ended: AtomicUsize,
 }
@@ -150,6 +153,12 @@ impl FakeAnthropic {
             .push(key.to_owned());
     }
 
+    /// Falls silent ([`Mode::Stall`]) on every message whose request holds `marker`, and
+    /// answers the others as the mode says.
+    pub(crate) fn stall_when_asked(&self, marker: &str) {
+        *self.state.stall_on.lock().expect("the fake's lock") = Some(marker.to_owned());
+    }
+
     /// How many silent answers ([`Mode::Stall`]) ended: the assistant closed their
     /// connection.
     pub(crate) fn stalls_ended(&self) -> usize {
@@ -209,6 +218,10 @@ async fn answer(
     }
     if method != Method::POST || path != "/v1/messages" {
         return error(404, "not_found_error");
+    }
+    let stall_on = state.stall_on.lock().expect("the fake's lock").clone();
+    if stall_on.is_some_and(|marker| String::from_utf8_lossy(&body).contains(&marker)) {
+        return stalled(&state);
     }
     let mode = *state.mode.lock().expect("the fake's lock");
     let custom = state.answer.lock().expect("the fake's lock").clone();

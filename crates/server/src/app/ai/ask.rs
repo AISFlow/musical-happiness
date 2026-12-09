@@ -2,24 +2,28 @@
 //!
 //! All visibility, workspace, organization, and non-diary exclusions are enforced both on
 //! explicit `scopeContainerIds` and inside PostgreSQL before any snippet enters prompt
-//! assembly. When zero readable snippets match, the endpoint returns a calm empty answer
-//! without consuming a rate-limit turn or contacting the external AI provider.
+//! assembly. Every ask is counted before its sources are read: against the user's
+//! allowance of searches, and as a request to the assistant (its hourly limits), even
+//! when nothing matches and nothing is sent. The sources are then read as a search of
+//! the database is: one of the searches that may run at once, within the time of a
+//! search, or a 503 (`search_unavailable`). When nothing readable matches, the answer
+//! is empty and no citation is given, and the provider is not asked.
 
 use std::collections::HashSet;
 
 use fvoci_model::ai::{
-    AI_WORKSPACE_EXCERPT_MAX_CHARS, AI_WORKSPACE_MAX_SNIPPETS, AI_WORKSPACE_NO_MATCH_ANSWER,
-    AI_WORKSPACE_SNIPPET_MAX_CHARS, WorkspaceAiAskRequest, WorkspaceAiAskResult,
-    WorkspaceAiCitation,
+    AI_WORKSPACE_EXCERPT_MAX_CHARS, AI_WORKSPACE_MAX_SNIPPETS, AI_WORKSPACE_SNIPPET_MAX_CHARS,
+    WorkspaceAiAskRequest, WorkspaceAiAskResult, WorkspaceAiCitation,
 };
 use fvoci_model::{ContainerKinds, OrgKind};
 use fvoci_store::org_ai::{WorkspaceAiQuery, WorkspaceAiSnippet};
 
 use super::terms::{build_citation_excerpt, build_prompt_snippet, extract_query_terms};
 use super::{App, READ_DENIED};
-use crate::ai::{WorkspaceAsk, WorkspaceSource};
+use crate::ai::{WORKSPACE_ANSWER_MAX_TOKENS, WorkspaceAsk, WorkspaceSource};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
+use crate::search;
 
 /// Container kinds eligible for workspace-wide AI Q&A (excludes `Diary` and `Trip`).
 const QA_CONTAINER_KINDS: ContainerKinds = ContainerKinds::BOARDS
@@ -28,14 +32,17 @@ const QA_CONTAINER_KINDS: ContainerKinds = ContainerKinds::BOARDS
 
 impl App {
     /// Answers a natural-language question across readable non-diary containers in
-    /// `workspace_id`, returning grounded Markdown with numbered inline citations.
+    /// `workspace_id`, returning grounded Markdown with numbered inline citations; an
+    /// empty answer without citations when nothing readable matches.
     ///
     /// # Errors
     ///
-    /// Returns 400 for invalid request members, 404 for scoped containers that do not exist
-    /// or are hidden/diary/trip/template, 403 (`ai_disabled`) when AI is disabled or in a
-    /// personal space, 503 (`ai_not_configured` / `ai_key_unreadable`), 429
-    /// (`ai_rate_limited`), 409 (`ai_refused`), or 503 (`ai_unavailable`).
+    /// Returns 400 for invalid request members, 429 (`rate_limited`) for a user who
+    /// searches too often, 403 (`ai_disabled`) when AI is disabled or in a personal space,
+    /// 503 (`ai_not_configured` / `ai_key_unreadable`), 404 for scoped containers that do
+    /// not exist or are hidden/diary/trip/template, 429 (`ai_rate_limited`), 503
+    /// (`search_unavailable`) when the sources are not read in time, 409 (`ai_refused`),
+    /// or 503 (`ai_unavailable`).
     pub async fn ai_ask_workspace(
         &self,
         user_id: &str,
@@ -44,28 +51,28 @@ impl App {
         request: &WorkspaceAiAskRequest,
     ) -> Result<WorkspaceAiAskResult, AppError> {
         request.validate()?;
+        self.search().count(user_id)?;
+        let (key, model, provider) = self.ai_key_model_and_provider(kind).await?;
         let scoped_ids = self
             .verify_qa_scope(user_id, &request.scope_container_ids)
             .await?;
-        let (key, model, provider) = self.ai_key_model_and_provider(kind).await?;
+        self.take_ai_turn(user_id, &self.handle_org_id()?)?;
 
         let terms = extract_query_terms(&request.question);
-        let include_kinds = request.resolved_kinds();
         let snippets = self
-            .store()
-            .retrieve_workspace_ai_snippets(&WorkspaceAiQuery {
-                workspace_id,
-                user_id,
-                scope_container_ids: &scoped_ids,
-                include_kinds: &include_kinds,
-                terms: &terms,
+            .retrieve_qa_snippets(WorkspaceAiQuery {
+                workspace_id: workspace_id.to_owned(),
+                user_id: user_id.to_owned(),
+                scope_container_ids: scoped_ids,
+                include_kinds: request.resolved_kinds(),
+                terms: terms.clone(),
                 limit: AI_WORKSPACE_MAX_SNIPPETS,
             })
             .await?;
 
         if snippets.is_empty() {
             return Ok(WorkspaceAiAskResult {
-                answer_markdown: AI_WORKSPACE_NO_MATCH_ANSWER.to_owned(),
+                answer_markdown: String::new(),
                 citations: Vec::new(),
                 model,
                 provider,
@@ -74,7 +81,7 @@ impl App {
             });
         }
 
-        let (prompt_snippets, citations) = prepare_citations(&snippets, &terms);
+        let (prompt_snippets, mut citations) = prepare_citations(&snippets, &terms);
         let sources: Vec<WorkspaceSource<'_>> = snippets
             .iter()
             .zip(prompt_snippets.iter())
@@ -87,20 +94,22 @@ impl App {
                 snippet: text,
             })
             .collect();
-        let prompt = WorkspaceAsk {
+        let (prompt, sent) = WorkspaceAsk {
             question: request.question.trim(),
             sources: &sources,
             language: request.language.as_deref(),
         }
         .prompt();
+        // A source the context had no room for was not seen: it is not cited.
+        citations.truncate(sent);
 
-        self.take_ai_turn(user_id, &self.handle_org_id()?)?;
-        let completed = self.complete_prompt(&key, &model, &prompt).await?;
+        let completed = self
+            .complete_prompt(&key, &model, &prompt, WORKSPACE_ANSWER_MAX_TOKENS)
+            .await?;
         tracing::debug!(
             user_id,
             workspace_id,
             citation_count = citations.len(),
-            scoped_containers = scoped_ids.len(),
             "AiAskWorkspace"
         );
         Ok(WorkspaceAiAskResult {
@@ -111,6 +120,48 @@ impl App {
             usage: completed.usage,
             truncated: completed.truncated,
         })
+    }
+
+    /// The snippets `query` finds, read as a search of the database is: once one of the
+    /// searches that may run at once is free, within the time of a search, in a task of
+    /// its own that holds that turn until its statement ends (the request may be given
+    /// up sooner; the statement is stopped by the time all the same).
+    ///
+    /// # Errors
+    ///
+    /// Returns 503 (`search_unavailable`) when no turn is free, no connection is given,
+    /// or the statement does not end in time, and the store's error otherwise.
+    async fn retrieve_qa_snippets(
+        &self,
+        query: WorkspaceAiQuery,
+    ) -> Result<Vec<WorkspaceAiSnippet>, AppError> {
+        let by = self.search().deadline();
+        let Some(turn) = self.search().database_turn(by).await else {
+            tracing::warn!("the workspace assistant's sources waited for a turn too long");
+            return Err(search::unavailable());
+        };
+        let store = self.store().clone();
+        let reading = tokio::spawn(async move {
+            let _turn = turn;
+            store
+                .retrieve_workspace_ai_snippets(&query, by.into_std())
+                .await
+        });
+        let Ok(read) = tokio::time::timeout_at(by, reading).await else {
+            tracing::warn!("the workspace assistant's sources were not read in time");
+            return Err(search::unavailable());
+        };
+        match read
+            .map_err(|error| AppError::internal(format_args!("the reading failed: {error}")))?
+        {
+            Ok(Some(snippets)) => Ok(snippets),
+            Ok(None) => {
+                tracing::warn!("the workspace assistant's sources were not read in time");
+                Err(search::unavailable())
+            }
+            Err(error) if error.is_pool_timeout() => Err(search::unavailable()),
+            Err(error) => Err(AppError::from(error)),
+        }
     }
 
     /// Verifies that every explicit container ID in `scope_container_ids` names a live,

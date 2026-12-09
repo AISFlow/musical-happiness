@@ -550,11 +550,22 @@ async fn ask_the_assistant(case: &mut Case) {
         )
         .await
         .value();
+    let ours: Vec<Value> = case
+        .client
+        .get(&format!("/w/{}/containers", case.workspace))
+        .await
+        .ok_json();
+    let ours: BTreeSet<&str> = ours.iter().filter_map(|c| c["id"].as_str()).collect();
+    let cited = qa["citations"].as_array().expect("citations");
     assert!(
-        qa["citations"]
-            .as_array()
-            .is_some_and(|list| list.iter().any(|c| c["blockId"] == card)),
-        "workspace AI Q&A cites only this organization's card: {qa}"
+        cited.iter().any(|c| c["blockId"] == card),
+        "workspace AI Q&A cites this organization's card: {qa}"
+    );
+    assert!(
+        cited.iter().all(|c| c["containerId"]
+            .as_str()
+            .is_some_and(|id| ours.contains(id))),
+        "workspace AI Q&A cites nothing of another organization: {qa}"
     );
     let autofill = case
         .run(
