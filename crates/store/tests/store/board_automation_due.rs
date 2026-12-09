@@ -1,9 +1,10 @@
 //! How the rules of `dueReached` run: the server's sweep of deadlines fires each rule
 //! once a deadline, on the card as it is when the sweep settles it.
 
+use fvoci_model::scheduling::deadline::DeadlineTzMode;
 use fvoci_model::{
-    AutomationRunOutcome, Block, BlockType, CardPropertyDefinition, Container, ContainerVisibility,
-    PropertyType, new_id, utc_date,
+    AutomationRunOutcome, Block, BlockType, CardPropertyDefinition, Container, ContainerPatch,
+    ContainerVisibility, PropertyType, new_id, utc_date,
 };
 use serde_json::json;
 
@@ -53,6 +54,60 @@ async fn a_deadline_fires_a_rule_once_whether_the_card_is_as_it_asks_or_not() {
         .await
         .expect("counted");
     assert_eq!(taken, 2, "both deadlines are taken, and asked of no more");
+    assert_eq!(scene.runs(&rule).await, [AutomationRunOutcome::Applied]);
+    scene.test.teardown().await;
+}
+
+/// A whole day is one deadline whichever zone it ends in: a rule that took it while it
+/// ended in the reader's zone does not take it again once the due property's days end in
+/// `AoE`, nor in UTC, though the card's row now holds the moment each ends. Nor does the
+/// sweep choose it again: its SQL keys the day as the rule's claim does.
+#[tokio::test]
+async fn a_day_taken_is_not_taken_again_when_the_due_property_ends_it_elsewhere() {
+    let scene = scene().await;
+    let rule = scene
+        .make(json!({
+            "name": "Overdue",
+            "trigger": {"type": "dueReached"},
+            "conditions": [{"type": "propertyEquals", "propertyId": "status", "value": "doing"}],
+            "actions": [{"type": "addComment", "text": "Overdue."}],
+        }))
+        .await;
+    let now = now();
+    // Two days ago: its end in `AoE`, noon UTC of yesterday, has come too.
+    let day = utc_date(now - 2 * 24 * 60 * 60 * 1000).expect("a day");
+    let (card, _) = scene
+        .card("Late", json!({"status": "doing", "due": {"from": day}}))
+        .await;
+    let chosen = async || {
+        scene
+            .test
+            .due_candidates(&scene.board_id, now)
+            .await
+            .expect("chosen")
+    };
+    assert_eq!(chosen().await, std::slice::from_ref(&card.id));
+    let fired = scene.test.fire_due_automations(now).await.expect("swept");
+    assert_eq!(fired.len(), 1, "taken where the day ends for the reader");
+    assert!(chosen().await.is_empty(), "chosen again once taken");
+    for mode in [DeadlineTzMode::Aoe, DeadlineTzMode::Utc] {
+        let patch = ContainerPatch {
+            updated_card_properties: vec![CardPropertyDefinition {
+                deadline_tz_mode: mode,
+                ..CardPropertyDefinition::new("due", "Due", PropertyType::Date)
+            }],
+            ..ContainerPatch::default()
+        };
+        scene
+            .test
+            .patch_container(&scene.board_id, &patch, &scene.admin)
+            .await
+            .expect("the mode is changed");
+        assert!(chosen().await.is_empty(), "{mode:?} chooses it again");
+        let again = scene.test.fire_due_automations(now).await.expect("swept");
+        assert!(again.is_empty(), "{mode:?} takes it again: {again:?}");
+    }
+    assert_eq!(scene.comments_on(&card.id).await.len(), 1);
     assert_eq!(scene.runs(&rule).await, [AutomationRunOutcome::Applied]);
     scene.test.teardown().await;
 }

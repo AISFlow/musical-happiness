@@ -91,13 +91,15 @@ async fn board_with_a_status(test: &TestStore, actor: &str) -> (String, String) 
         title: "statuses".to_owned(),
         card_properties: vec![
             CardPropertyDefinition {
-                id: "status".to_owned(),
-                name: "Status".to_owned(),
-                property_type: PropertyType::Select,
                 options: vec![
                     PropertyOption::new("todo".to_owned(), "Todo", PropertyColor::Gray),
                     PropertyOption::new("done".to_owned(), "Done", PropertyColor::Green),
                 ],
+                ..CardPropertyDefinition::new(
+                    "status".to_owned(),
+                    "Status".to_owned(),
+                    PropertyType::Select,
+                )
             },
             CardPropertyDefinition::new("note", "Note", PropertyType::Text),
         ],

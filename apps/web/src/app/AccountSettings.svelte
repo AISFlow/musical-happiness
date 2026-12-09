@@ -24,6 +24,7 @@
   import PasskeysSection from '$lib/features/account/PasskeysSection.svelte';
   import { leavableOrganizations } from '$lib/features/account/organization-leaving.ts';
   import PersonalPrivacySection from '$lib/features/account/PersonalPrivacySection.svelte';
+  import { confirmPassword } from '$lib/state/account.ts';
   import type { NewApiToken } from '$lib/state/api-tokens.ts';
   import type { NewDavToken } from '$lib/state/dav-tokens.ts';
   import {
@@ -34,7 +35,6 @@
     type PersonalPrivacy,
     type UserOrganization,
   } from '$lib/state/backend.ts';
-  import { confirmPassword } from '$lib/state/account.ts';
   import { leaveOrganization } from '$lib/state/workspace-entry.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -61,7 +61,7 @@
     /** The security part (the passkeys) was asked for by name (`/?settings=security`). */
     securityAsked?: boolean;
     /** Asks for the account to be deleted. */
-    onDelete: (username: string, password: string) => Promise<void>;
+    onDelete: (username: string, password: string, immediate?: boolean) => Promise<void>;
     /** The reader left the organization. */
     onLeft: (orgId: string) => void;
   }
@@ -194,13 +194,23 @@
   />
 {/if}
 {#if workspace.me && privacy}
+  {@const currentPrivacy = privacy}
   <PersonalPrivacySection
     me={workspace.me}
     locale={workspace.locale}
     timeZone={workspace.regional.timeZone}
-    exportPersonalData={() => signedIn(() => privacy.personalData())}
+    exportPersonalData={() => signedIn(() => currentPrivacy.personalData())}
+    exportPersonalArchive={currentPrivacy.exportPersonalArchive
+      ? () =>
+          signedIn(
+            () =>
+              currentPrivacy.exportPersonalArchive?.() ??
+              Promise.reject(new Error('Personal archive export unavailable')),
+          )
+      : undefined}
+    confirmPassword={(pw: string) => signedIn(() => confirmPassword(workspace, pw))}
     readCollectionNotice={() =>
-      signedIn(() => privacy.personalData()).then((pkg) => pkg.collectionNotice)}
+      signedIn(() => currentPrivacy.personalData()).then((pkg) => pkg.collectionNotice)}
     reveal={privacyAsked}
   />
 {/if}

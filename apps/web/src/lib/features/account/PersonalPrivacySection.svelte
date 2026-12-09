@@ -14,8 +14,16 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { dateOfInstant } from '$lib/logic/dates.ts';
   import { fileName, saveBlob } from '$lib/save.ts';
-  import type { CollectionNotice, PersonalDataPackage, User } from '$lib/state/backend.ts';
+  import {
+    isBackendError,
+    isPasswordConfirmationRequired,
+    type CollectionNotice,
+    type PersonalDataPackage,
+    type User,
+  } from '$lib/state/backend.ts';
   import { Button } from '$lib/ui/button/index.js';
+  import { Input } from '$lib/ui/input/index.js';
+  import { Label } from '$lib/ui/label/index.js';
 
   import CollectionSources from './CollectionSources.svelte';
 
@@ -24,6 +32,10 @@
     locale: string;
     timeZone: string;
     exportPersonalData: () => Promise<PersonalDataPackage>;
+    /** Streams the caller's PIPA Article 35 portable ZIP archive. */
+    exportPersonalArchive?: (() => Promise<Blob>) | undefined;
+    /** Confirms the account password for step-up protected ZIP export. */
+    confirmPassword?: ((password: string) => Promise<void>) | undefined;
     /** Where the account's personal data came from, read as the section opens. */
     readCollectionNotice: () => Promise<CollectionNotice>;
     /** The section was asked for by name (the yearly notice's link): it comes into view. */
@@ -35,6 +47,8 @@
     locale,
     timeZone,
     exportPersonalData,
+    exportPersonalArchive,
+    confirmPassword,
     readCollectionNotice,
     reveal = false,
   }: Props = $props();
@@ -44,8 +58,13 @@
     if (reveal) section.scrollIntoView({ block: 'nearest' });
   }
 
+  const uid = $props.id();
   let working = $state(false);
+  let archiveWorking = $state(false);
   let exported = $state(false);
+  let archiveExported = $state(false);
+  let needStepUp = $state(false);
+  let stepUpPassword = $state('');
   let problem = $state('');
 
   const whenFormatter = $derived(
@@ -76,6 +95,55 @@
     } finally {
       working = false;
     }
+  }
+  async function downloadPersonalArchive(): Promise<void> {
+    if (archiveWorking || !exportPersonalArchive) return;
+    archiveWorking = true;
+    archiveExported = false;
+    problem = '';
+    try {
+      const blob = await exportPersonalArchive();
+      const day = dateOfInstant(Date.now(), timeZone);
+      const name = fileName(`fvoci-my-data-${day}`, '.zip', 'fvoci-my-data');
+      saveBlob(blob, name);
+      needStepUp = false;
+      stepUpPassword = '';
+      archiveExported = true;
+    } catch (error) {
+      if (isPasswordConfirmationRequired(error) && confirmPassword && me.hasPassword !== false) {
+        needStepUp = true;
+      } else if (isBackendError(error) && error.status === 429) {
+        problem = m.account_privacy_archive_rate_limited();
+      } else {
+        problem = m.account_privacy_export_failed();
+      }
+    } finally {
+      archiveWorking = false;
+    }
+  }
+
+  async function confirmAndDownloadArchive(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (archiveWorking || !confirmPassword || !stepUpPassword) return;
+    archiveWorking = true;
+    problem = '';
+    try {
+      await confirmPassword(stepUpPassword);
+      stepUpPassword = '';
+      needStepUp = false;
+    } catch (error) {
+      if (isBackendError(error) && error.reason === 'invalid_credentials') {
+        problem = m.account_invalid_credentials();
+      } else if (isBackendError(error) && error.status === 429) {
+        problem = m.account_rate_limited();
+      } else {
+        problem = m.account_privacy_export_failed();
+      }
+      archiveWorking = false;
+      return;
+    }
+    archiveWorking = false;
+    await downloadPersonalArchive();
   }
 </script>
 
@@ -135,11 +203,71 @@
       <DownloadIcon class="size-4" aria-hidden="true" />
       <span>{working ? m.account_working() : m.account_privacy_export_button()}</span>
     </Button>
+    {#if exportPersonalArchive}
+      <Button
+        type="button"
+        variant="outline"
+        class="roomy:min-h-touch"
+        disabled={archiveWorking}
+        data-testid="export-personal-archive"
+        onclick={() => void downloadPersonalArchive()}
+      >
+        <DownloadIcon class="size-4" aria-hidden="true" />
+        <span>{archiveWorking ? m.account_working() : m.account_privacy_archive_button()}</span>
+      </Button>
+    {/if}
   </div>
+
+  {#if needStepUp && confirmPassword}
+    <form
+      class="grid gap-2 rounded-md border p-3 text-sm"
+      onsubmit={(event) => void confirmAndDownloadArchive(event)}
+      data-testid="export-archive-step-up"
+    >
+      <p class="text-muted-foreground">{m.account_privacy_step_up_hint()}</p>
+      <div class="grid gap-1.5">
+        <Label for="{uid}-step-up">{m.account_password_current()}</Label>
+        <Input
+          id="{uid}-step-up"
+          type="password"
+          bind:value={stepUpPassword}
+          autocomplete="current-password"
+          required
+          class="roomy:h-touch roomy:text-base"
+        />
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <Button type="submit" size="sm" class="roomy:min-h-touch" disabled={archiveWorking}>
+          {archiveWorking ? m.account_working() : m.account_privacy_step_up_submit()}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          class="roomy:min-h-touch"
+          onclick={() => {
+            needStepUp = false;
+            stepUpPassword = '';
+          }}
+        >
+          {m.shared_cancel()}
+        </Button>
+      </div>
+    </form>
+  {/if}
 
   {#if exported}
     <p class="text-xs text-muted-foreground" role="status" data-testid="export-personal-data-done">
       {m.account_privacy_export_done()}
+    </p>
+  {/if}
+  {#if archiveExported}
+    <p
+      class="text-xs text-muted-foreground"
+      role="status"
+      data-testid="export-personal-archive-done"
+    >
+      {m.account_privacy_archive_done()}
     </p>
   {/if}
   {#if problem}

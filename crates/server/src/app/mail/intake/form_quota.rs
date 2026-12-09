@@ -7,10 +7,10 @@ use fvoci_model::PeriodYm;
 use fvoci_store::ClaimedMail;
 use serde::Deserialize;
 
-use super::content::{Content, one_line};
-use super::{Letter, Mailer, Written};
 use crate::app::App;
 use crate::app::language::Language;
+use crate::app::mail::content::{Content, one_line};
+use crate::app::mail::{Letter, Mailer, Written};
 use crate::auth::now_millis;
 use crate::error::AppError;
 
@@ -27,7 +27,10 @@ struct FormQuotaMail {
 impl App {
     /// Writes the notice `mail`: withdrawn once its month is over, or its recipient is
     /// no longer an administrator in use of the organization, or has another address.
-    pub(super) async fn write_form_quota(&self, mail: &ClaimedMail) -> Result<Written, AppError> {
+    pub(in crate::app::mail) async fn write_form_quota(
+        &self,
+        mail: &ClaimedMail,
+    ) -> Result<Written, AppError> {
         let Ok(fields) = Mailer::fields::<FormQuotaMail>(&mail.payload) else {
             return Ok(Written::Unreadable);
         };
@@ -68,12 +71,7 @@ impl App {
 impl Content {
     /// The notice that the forms of `org_name` took the cap of `period`: they take a
     /// tenth more, then none until the next month, whose start is told in UTC.
-    pub(super) fn form_quota(
-        link: &str,
-        language: Language,
-        period: PeriodYm,
-        org_name: &str,
-    ) -> Self {
+    fn form_quota(link: &str, language: Language, period: PeriodYm, org_name: &str) -> Self {
         let resets = period.resets_at().strftime("%Y-%m-%d %H:%M UTC");
         let org = one_line(org_name, 80);
         let (subject, intro, ending) = match language {
