@@ -212,25 +212,13 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     ));
   #fsrs: Promise<FsrsApi> | undefined;
   /** The taste and place catalogs, fetched as their own chunk on first use (`catalogs.ts`). */
-  readonly catalogs = (): Promise<CatalogsApi> =>
-    (this.#catalogs ??= import('./catalogs.ts').then(
-      ({ ServerCatalogs }) => new ServerCatalogs(this.#http),
-      (error: unknown) => {
-        this.#catalogs = undefined;
-        throw error;
-      },
-    ));
-  #catalogs: Promise<CatalogsApi> | undefined;
+  readonly catalogs = loadOnce<CatalogsApi>(() =>
+    import('./catalogs.ts').then(({ ServerCatalogs }) => new ServerCatalogs(this.#http)),
+  );
   /** Passkeys, the step-up and organizations' deletion, fetched as their own chunk (`security.ts`). */
-  readonly security = (): Promise<Security> =>
-    (this.#security ??= import('./security.ts').then(
-      ({ ServerSecurity }) => new ServerSecurity(this.#http),
-      (error: unknown) => {
-        this.#security = undefined;
-        throw error;
-      },
-    ));
-  #security: Promise<Security> | undefined;
+  readonly security = loadOnce<Security>(() =>
+    import('./security.ts').then(({ ServerSecurity }) => new ServerSecurity(this.#http)),
+  );
   /** The reader of a shared workspace, fetched as its own chunk on first use (`reader.ts`). */
   readonly reader = (): Promise<ReaderApi> =>
     (this.#reader ??= import('./reader.ts').then(
