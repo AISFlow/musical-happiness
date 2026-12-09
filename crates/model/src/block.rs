@@ -137,9 +137,9 @@ impl BlockType {
     /// # Errors
     ///
     /// Returns [`BlockError::BodyNotAllowed`] for a body of a type without one, those of
-    /// [`Body::check_comment`] for a comment's, [`BlockError::BoardViewNotAllowed`] for a
-    /// board view in the body of a comment or an entry, and [`BlockError::BodyTooLarge`]
-    /// if the serialized body exceeds [`crate::BODY_MAX_BYTES`].
+    /// [`Body::check_comment`] for a comment's, those of [`Body::check_no_workspace_embeds`]
+    /// for a comment's or an entry's, and [`BlockError::BodyTooLarge`] if the serialized
+    /// body exceeds [`crate::BODY_MAX_BYTES`].
     pub fn check_body(self, body: Option<&Body>) -> Result<(), BlockError> {
         let Some(body) = body else {
             return Ok(());
@@ -150,8 +150,8 @@ impl BlockType {
         if self == Self::Comment {
             body.check_comment()?;
         }
-        if !self.shows_board_views() && body.has_board_views() {
-            return Err(BlockError::BoardViewNotAllowed);
+        if !self.shows_board_views() {
+            body.check_no_workspace_embeds()?;
         }
         body.check_size().map_err(|_| BlockError::BodyTooLarge)
     }

@@ -215,7 +215,7 @@ impl Writer<'_> {
                     },
                 );
                 let val = attr_text(node, if is_synced { "id" } else { "label" });
-                names::synced_or_button_markdown(kind(node), val, |s| {
+                names::synced_or_button_markdown(self.names, kind(node), val, |s| {
                     escape(s, Line::Inside, Within::Paragraph)
                 })
             }

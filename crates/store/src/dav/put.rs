@@ -8,7 +8,7 @@ use fvoci_model::dav::{DavNode, DavNodeKind, DavWriteGuard, is_finder_metadata_c
 use fvoci_model::{BlobKey, BlobRef, Sha256Digest, new_id};
 
 use crate::Store;
-use crate::blobs::{self, CommitBlobFile, CompleteTusUpload};
+use crate::blobs::{self, BlobAttach, CompleteTusUpload, SettleReservation};
 use crate::dav::DAV_NODE_COLUMNS;
 use crate::dav::nodes::{find_child_in_tx, lock_dav_nodes_in_tx};
 use crate::dav::{guard, tree};
@@ -283,7 +283,7 @@ async fn swap_in_blob_in_tx(
     };
     let (node, created) =
         upsert_dav_resource_row_in_tx(scope, &input, &parent, existing.as_ref(), &blob_id).await?;
-    // A blob just recorded has its reference already.
+    crate::paper::jobs::on_dav_resource_written_in_tx(scope, &node, existing.as_ref()).await?;
     let mut deltas = Vec::with_capacity(2);
     if hit.is_some() {
         deltas.push((blob_id.clone(), None, 1));
@@ -297,8 +297,6 @@ async fn swap_in_blob_in_tx(
     if let Some(complete) = input.complete_upload {
         uploads::mark_tus_upload_completed_in_tx(scope, complete, &node.id).await?;
     }
-    // The old bytes go before the new ones are counted: a file saved again near the cap
-    // fits as it did.
     storage_quota::adjust_used_bytes_in_tx(scope, None, -old_size).await?;
     Ok(Some(Swapped {
         node,
@@ -352,32 +350,15 @@ impl Store {
     /// Returns [`StoreError::NoOrganization`], [`StoreError::NotFound`], or [`StoreError::Database`].
     pub async fn commit_empty_blob(
         &self,
-        reservation_id: &str,
-        cap: i64,
-        attach: Option<CommitBlobFile<'_>>,
+        settle: Option<SettleReservation<'_>>,
+        attach: Option<BlobAttach<'_>>,
     ) -> Result<BlobRef, StoreError> {
         self.transaction(async |scope| {
-            if let Some(complete) = attach.and_then(|a| a.complete_upload) {
-                uploads::lock_and_verify_tus_lease_in_tx(scope, complete).await?;
-            }
-            let blob = blobs::acquire_empty_blob_in_tx(scope).await?;
-            if let Some(CommitBlobFile {
-                file,
-                complete_upload,
-            }) = attach
-            {
-                let mut record = file.clone();
-                record.path = blob.path();
-                record.size = 0;
-                record.blob_id = Some(blob.blob_id.clone());
-                crate::files::check_new_path(&record.path)?;
-                crate::files::save_file_record(scope, &record).await?;
-                if let Some(complete) = complete_upload {
-                    uploads::mark_tus_upload_completed_in_tx(scope, complete, &record.stored_name)
-                        .await?;
-                }
-            }
-            storage_quota::settle_in_tx(scope, reservation_id, 0, cap).await?;
+            let held =
+                blobs::attach::hold(scope, attach, fvoci_model::dav::empty_blob_sha256()).await?;
+            let blob = blobs::acquire_empty_blob_in_tx(scope, held.prelocked_blob()).await?;
+            let freed = blobs::attach::attach_in_tx(scope, &blob, held).await?;
+            blobs::settle_written_blob_in_tx(scope, settle, 0, freed).await?;
             Ok(blob)
         })
         .await

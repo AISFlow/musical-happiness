@@ -16,9 +16,10 @@ pub(super) fn describe_seals(reason: Reason) -> Option<&'static str> {
              and retry with the newer version."
         }
         Reason::SyncedBlockLimit => {
-            "Status 409 from `createSyncedBlock` or `attachSyncedBlockUsage`. The workspace or \
-             synced block reached its bounded capacity (200 synced blocks per workspace or 200 \
-             host usages per synced block)."
+            "Status 409 from `createSyncedBlock`. The workspace holds 200 synced blocks, each \
+             embedded by a body or written within the hour. Remove the `syncedBlock` node of \
+             one no longer needed from the bodies that embed it: an hour later it gives its \
+             place to a new one."
         }
         Reason::NestedSyncedBlock => {
             "Status 400 from `createSyncedBlock` or `updateSyncedBlock`. A synced block's body \

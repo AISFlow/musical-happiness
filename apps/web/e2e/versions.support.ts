@@ -7,6 +7,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
 import { boardPath } from './address.ts';
+import { goInside } from './wiki.support.ts';
 
 /** What `(window as unknown as { fvociDev: Dev }).fvociDev` offers a test (src/app/backend.ts). Only what is used here. */
 export interface DevBackend {
@@ -37,9 +38,16 @@ export const paragraph = (text: string): object => ({
   content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
 });
 
-/** Opens a card that has a body, by its address, and waits until its editor is there. */
-export async function openTaskCard(page: Page): Promise<Place> {
-  await page.goto('/');
+/**
+ * Opens a card that has a body, by its address, and waits until its editor is there. With
+ * `before`, the app opens with its organization (`?org=1`), `before` runs on its first
+ * board, and the card opens within the app, so that what `before` did is kept.
+ */
+export async function openTaskCard(
+  page: Page,
+  before?: (page: Page) => Promise<void>,
+): Promise<Place> {
+  await page.goto(before ? '/?org=1' : '/');
   await expect(page.getByTestId('board-page')).toBeVisible();
   const place = await page.evaluate(async () => {
     const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
@@ -54,7 +62,13 @@ export async function openTaskCard(page: Page): Promise<Place> {
     const first = [...views].sort((a, b) => a.title.localeCompare(b.title))[0];
     return { boardId: board.id, viewId: first?.id ?? '', cardId: card.id };
   });
-  await page.goto(boardPath(place.boardId, place.viewId, place.cardId));
+  const address = boardPath(place.boardId, place.viewId, place.cardId);
+  if (before) {
+    await before(page);
+    await goInside(page, address);
+  } else {
+    await page.goto(address);
+  }
   await expect(page.getByTestId('card-dialog')).toBeVisible();
   await expect(page.getByTestId('card-body')).toHaveAttribute('data-editor', 'ready');
   return place;

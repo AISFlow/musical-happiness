@@ -11,9 +11,13 @@
   const boardFormsChunk = new LazyChunk(
     () => import('$lib/features/forms/BoardFormsSection.svelte'),
   );
+  const orgDeletionBannerChunk = new LazyChunk(
+    () => import('$lib/features/organization/OrgDeletionBanner.svelte'),
+  );
+  const secretNavChunk = new LazyChunk(() => import('./AccountingNavButton.svelte'));
 
-  /** The address of the page asked for the privacy settings, and they were opened: once a page. */
-  let privacySettingsTaken = false;
+  /** The address of the page asked for a part of the settings, and they were opened: once a page. */
+  let settingsPartTaken = false;
 </script>
 
 <script lang="ts">
@@ -24,8 +28,9 @@
   import type { FilePlace } from '$lib/file-viewer/session.svelte.ts';
   import { daysLeft } from '$lib/features/account/account-deletion.ts';
   import {
-    asksForPrivacySettings,
-    withoutPrivacySettingsAsked,
+    settingsPartAsked,
+    withoutSettingsPartAsked,
+    type SettingsPart,
   } from '$lib/features/account/collection-sources.ts';
   import ReconsentBanner from '$lib/features/account/ReconsentBanner.svelte';
   import NextCardToast from '$lib/features/card/NextCardToast.svelte';
@@ -34,10 +39,12 @@
     provideBoardShareSection,
     type BoardShareSection,
   } from '$lib/features/shell/board-share-section.ts';
+  import { provideMigrationOpener } from '$lib/features/shell/migration-opener.ts';
   import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
   import { reconsentStatusOf, type LegalPolicy } from '$lib/logic/legal-links.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
-  import { passwordChanged, recordReconsent } from '$lib/state/account.ts';
+  import { confirmPassword, passwordChanged, recordReconsent } from '$lib/state/account.ts';
+  import type { OrgDeletion } from '$lib/state/security.ts';
   import {
     isOwnSpace,
     type Account,
@@ -106,6 +113,20 @@
   const privacy = $derived(account ?? workspace.backend.privacy);
   // A board's share dialog draws its intake forms, fetched the first time one opens.
   provideBoardShareSection(boardForms);
+  provideMigrationOpener({
+    href: () => {
+      const workspaceId = workspace.info?.id;
+      return workspaceId && workspace.backend.migrations
+        ? router.href({ kind: 'migrate', workspaceId })
+        : undefined;
+    },
+    open: () => {
+      const workspaceId = workspace.info?.id;
+      if (!workspaceId || !workspace.backend.migrations) return;
+      settingsOpen = false;
+      router.go({ kind: 'migrate', workspaceId });
+    },
+  });
   const formUrl = (token: string): string =>
     new URL(router.href({ formToken: token }), location.href).href;
   const isOperatorAdmin = $derived(workspace.me?.isAdmin === true);
@@ -145,17 +166,38 @@
     if (settingsOpen && privacy) accountSettingsChunk.ensure();
   });
 
-  /** The settings were opened at their privacy part, by the yearly privacy notice's link. */
-  let privacyAsked = $state(false);
+  /** The organizations the reader administers that wait to be deleted, read as the shell starts. */
+  let deletionsWaiting = $state.raw<readonly OrgDeletion[]>([]);
+
+  onMount(() => {
+    if (!account || workspace.me?.processingSuspendedAt !== undefined) return;
+    let alive = true;
+    const currentAccount = account;
+    signedIn(() => currentAccount.orgDeletionsWaiting()).then(
+      (waiting) => {
+        if (alive) deletionsWaiting = waiting;
+      },
+      () => {
+        if (alive) deletionsWaiting = [];
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  });
+
+  /** The part the settings were opened at by name (the yearly privacy notice's link, say). */
+  let partAsked = $state<SettingsPart | undefined>(undefined);
 
   onMount(() => {
     // The shell comes again after a sign-out and in: what the address asked is done.
-    if (privacySettingsTaken || !asksForPrivacySettings(initialSearch)) return;
-    privacySettingsTaken = true;
-    privacyAsked = true;
+    const asked = settingsPartAsked(initialSearch);
+    if (settingsPartTaken || asked === undefined) return;
+    settingsPartTaken = true;
+    partAsked = asked;
     settingsOpen = true;
     // Told once: a reload does not open them again.
-    const address = withoutPrivacySettingsAsked(location.href);
+    const address = withoutSettingsPartAsked(location.href);
     if (address !== undefined) history.replaceState(history.state, '', address);
   });
 
@@ -210,13 +252,15 @@
   const openTodayHub = (): void => {
     router.go({ todayHub: true });
   };
-  const openGraph = (): void => {
+  /** Opens a page of the workspace shown that its kind alone names. */
+  const openPage =
+    (kind: 'graph' | 'routines' | 'library' | 'goals' | 'catalog' | 'reader') => (): void => {
+      const workspaceId = workspace.info?.id;
+      if (workspaceId) router.go({ kind, workspaceId });
+    };
+  const openSecretModule = (slug: string): void => {
     const workspaceId = workspace.info?.id;
-    if (workspaceId) router.go({ kind: 'graph', workspaceId });
-  };
-  const openReader = (): void => {
-    const workspaceId = workspace.info?.id;
-    if (workspaceId) router.go({ kind: 'reader', workspaceId });
+    if (workspaceId) router.go({ kind: 'workspaceModule', workspaceId, slug });
   };
   const openOperatorAdmin = (): void => {
     router.go({ operatorAdmin: true });
@@ -252,7 +296,8 @@
           onUnlink={unlink}
           {justLinked}
           {linkedAsked}
-          {privacyAsked}
+          privacyAsked={partAsked === 'privacy'}
+          securityAsked={partAsked === 'security'}
           onDelete={askDeletion}
           onLeft={(orgId: string) => {
             administered.left(orgId);
@@ -273,7 +318,27 @@
   {/if}
 {/snippet}
 
-{#snippet policyBanner()}
+{#snippet banners()}
+  {#if account && deletionsWaiting.length > 0}
+    {@const accounts = account}
+    <LazyView chunk={orgDeletionBannerChunk} quiet>
+      {#snippet children(OrgDeletionBanner)}
+        <OrgDeletionBanner
+          waiting={deletionsWaiting}
+          locale={workspace.locale}
+          security={() => accounts.security()}
+          {signedIn}
+          confirmPassword={(password: string) =>
+            signedIn(() => confirmPassword(workspace, password))}
+          onCancelled={() => {
+            location.reload();
+          }}
+          {onProvider}
+          inert={paneCovered()}
+        />
+      {/snippet}
+    </LazyView>
+  {/if}
   {#if legalPolicy && privacy && reconsentStatus.required}
     <ReconsentBanner
       policy={legalPolicy}
@@ -284,13 +349,27 @@
   {/if}
 {/snippet}
 
+{#snippet secretModuleNav(afterOpen: () => void)}
+  <LazyView chunk={secretNavChunk} quiet>
+    {#snippet children(SecretNavButton)}
+      <SecretNavButton
+        active={router.route.kind === 'workspaceModule'}
+        onOpen={(slug: string) => {
+          openSecretModule(slug);
+          afterOpen();
+        }}
+      />
+    {/snippet}
+  </LazyView>
+{/snippet}
+
 <AppShell
   {workspace}
   {initialSearch}
   orgHref={administered.orgId ? router.href({ orgId: administered.orgId }) : undefined}
   adminHref={isOperatorAdmin ? router.href({ operatorAdmin: true }) : undefined}
   onOpenOperatorAdmin={isOperatorAdmin ? openOperatorAdmin : undefined}
-  banner={reconsentStatus.required ? policyBanner : undefined}
+  banner={reconsentStatus.required || deletionsWaiting.length > 0 ? banners : undefined}
   onSwitchWorkspace={(workspaceId: string) => {
     router.go({ workspaceId });
   }}
@@ -310,10 +389,25 @@
     onOpen: openTodayHub,
   }}
   graph={workspace.backend.graph
-    ? { active: router.route.kind === 'graph', onOpen: openGraph }
+    ? { active: router.route.kind === 'graph', onOpen: openPage('graph') }
+    : undefined}
+  routines={workspace.backend.routines
+    ? { active: router.route.kind === 'routines', onOpen: openPage('routines') }
+    : undefined}
+  library={workspace.backend.library
+    ? { active: router.route.kind === 'library', onOpen: openPage('library') }
+    : undefined}
+  goals={workspace.backend.goals
+    ? { active: router.route.kind === 'goals', onOpen: openPage('goals') }
+    : undefined}
+  catalog={workspace.backend.catalogs
+    ? { active: router.route.kind === 'catalog', onOpen: openPage('catalog') }
+    : undefined}
+  secretNav={workspace.secretAccountingEnabled && workspace.backend.accountingData
+    ? secretModuleNav
     : undefined}
   reader={readerIn(workspace.backend, workspace.info)
-    ? { active: router.route.kind === 'reader', onOpen: openReader }
+    ? { active: router.route.kind === 'reader', onOpen: openPage('reader') }
     : undefined}
   containerHref={(container: ContainerPlace) => router.href(placeRoute(container))}
   favoritePlaces={workspace.backend.favorites
@@ -340,7 +434,7 @@
     (open: boolean) => {
       settingsOpen = open;
       // Asked for once: the next opening is the reader's own.
-      if (!open) privacyAsked = false;
+      if (!open) partAsked = undefined;
     }
   }
   bind:shortcutsOpen

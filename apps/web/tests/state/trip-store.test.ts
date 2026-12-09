@@ -1,12 +1,15 @@
 /**
  * A trip's store over the memory backend, as over the server: an own-space
- * trip keeps its places (no map service until its owner opts in), changes
- * show at once and are read back, a refused change is told and undone, a
- * change elsewhere is read again, and a read that a change (or the trip's
- * deletion) overtook is dropped rather than shown. A refused change leaves the
- * screen even when the read after it fails; rates are saved one after another;
- * who may edit is asked again when the trip's sharing changes. A trip's copy
- * takes its plan, and its files are well formed. Every name and place is made up.
+ * trip keeps its places (no map service until its owner opts in), a trip is
+ * made with its notes (an overview, a note a day of its dates, the Plan B),
+ * changes show at once and are read back, the places a note names are on the
+ * trip with the way of its day, a refused change is told and undone, a change
+ * elsewhere (a note written in its room among them) is read again, and a read
+ * that a change (or the trip's deletion)
+ * overtook is dropped rather than shown. A refused change leaves the screen
+ * even when the read after it fails; rates are saved one after another; who
+ * may edit is asked again when the trip's sharing changes. A trip's copy takes
+ * its notes, and its files are well formed. Every name and place is made up.
  */
 
 /** A backend over `trips`, telling its changes to `tell`, with `permissions` asked by turns. */
@@ -21,13 +24,16 @@ function stubBackend(
       tell?.(listen);
       return () => undefined;
     },
+    members: () => Promise.resolve([]),
     myPermissions: permissions,
   } as unknown as Backend;
 }
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
 
 import { isBackendError, type Backend } from '$lib/state/backend.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
+import { FIELD, roomsOf } from '$lib/state/memory/rooms.ts';
 import { seedWorld } from '$lib/state/memory/seed.ts';
 import { ownSpaceOf } from '$lib/state/memory/spaces.ts';
 import { exportText } from '$lib/state/memory/trip-exports.ts';
@@ -93,53 +99,112 @@ describe('a trip in memory', () => {
     expect((await trips.snapshot(own, mine.id)).geoStatus.externalGeoAllowed).toBe(true);
   });
 
-  it('shows a change at once, reads it back, and ripples a day', async () => {
+  it('refuses a new home currency of a trip with a budget that leaves the budget out, as the server does', async () => {
+    const { backend, shared } = makeEnv();
+    const trips = await backend.trips();
+    const trip = await createTrip(backend, shared, { title: 'Budgeted', visibility: 'open' });
+    await trips.putSettings(shared, trip.id, { budgetHomeMinor: 100 });
+    const refusal = await trips
+      .putSettings(shared, trip.id, { homeCurrency: 'JPY' })
+      .catch((error: unknown) => error);
+    expect(isBackendError(refusal) && refusal.status).toBe(400);
+    expect(isBackendError(refusal) && refusal.errors[0]?.pointer).toBe('/budgetHomeMinor');
+    expect((await trips.snapshot(shared, trip.id)).settings).toMatchObject({
+      homeCurrency: 'KRW',
+      budgetHomeMinor: 100,
+    });
+    const moved = await trips.putSettings(shared, trip.id, {
+      homeCurrency: 'JPY',
+      budgetHomeMinor: 100,
+    });
+    expect(moved).toMatchObject({ homeCurrency: 'JPY', budgetHomeMinor: 100 });
+    // The same currency again, and a trip without a budget, need no word of it.
+    await trips.putSettings(shared, trip.id, { homeCurrency: 'JPY' });
+    await trips.putSettings(shared, trip.id, { budgetHomeMinor: null });
+    await trips.putSettings(shared, trip.id, { homeCurrency: 'USD' });
+  });
+
+  it('makes a trip with a note a day of its dates, between its overview and its Plan B', async () => {
+    const { backend, shared } = makeEnv();
+    const trip = await createTrip(backend, shared, {
+      title: 'Coast',
+      visibility: 'open',
+      startDate: '2031-05-01',
+      endDate: '2031-05-03',
+    });
+    const store = await openStore(backend, shared, trip.id);
+    expect(store.snapshot?.notes.map((note) => [note.sectionKind, note.dayDate ?? null])).toEqual([
+      ['overview', null],
+      ['day', '2031-05-01'],
+      ['day', '2031-05-02'],
+      ['day', '2031-05-03'],
+      ['plan_b', null],
+    ]);
+    const undated = await createTrip(backend, shared, { title: 'Someday', visibility: 'open' });
+    const read = await (await backend.trips()).snapshot(shared, undated.id);
+    expect(read.notes.map((note) => note.sectionKind)).toEqual(['overview', 'day', 'plan_b']);
+  });
+
+  it('shows a change at once, reads it back, and puts the places of a note on the trip', async () => {
     const { backend, shared } = makeEnv();
     const trip = await createTrip(backend, shared, { title: 'Coast', visibility: 'open' });
     const store = await openStore(backend, shared, trip.id);
-    const first = await store.add('stops', {
-      title: 'Lookout',
+    const day = store.snapshot?.notes.find((note) => note.sectionKind === 'day');
+    if (!day) throw new Error('no day note');
+
+    const renaming = store.patchNote(day.id, { title: 'Harbor day' });
+    expect(store.snapshot?.notes.find((note) => note.id === day.id)?.title).toBe('Harbor day');
+    await renaming;
+
+    const read = await (await backend.trips()).note(shared, trip.id, day.id);
+    await store.patchNote(day.id, {
       dayDate: '2031-05-01',
-      arriveTime: '09:00',
-      departTime: '10:05',
-    });
-    const second = await store.add('stops', {
-      title: 'Harbor',
-      dayDate: '2031-05-01',
-      arriveTime: '10:20',
-      transitMinutes: 35,
+      readAt: read.updatedAt,
+      body: {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            content: [{ type: 'text', text: '09:00 Harbor 37.5000, 127.0000' }],
+          },
+          { type: 'paragraph', content: [{ type: 'text', text: 'Lookout 37.5050, 127.0050' }] },
+        ],
+      },
     });
     await vi.waitFor(() => {
-      expect(
-        store.snapshot?.stops.find((one) => one.id === second.id)?.transitConflictMinutes,
-      ).toBe(20);
+      expect(store.snapshot?.extractedPlaces.map((place) => [place.label, place.time])).toEqual([
+        ['Harbor', '09:00'],
+        ['Lookout', undefined],
+      ]);
     });
+    const summary = store.snapshot?.daySummaries.find((one) => one.noteId === day.id);
+    expect(summary?.dayDate).toBe('2031-05-01');
+    expect(summary?.legs.map((leg) => leg.mode)).toEqual(['walk']);
 
-    const patching = store.patch('stops', first.id, { title: 'Sunrise lookout' });
-    expect(store.snapshot?.stops.find((one) => one.id === first.id)?.title).toBe('Sunrise lookout');
-    await patching;
-
-    await store.shiftDay('2031-05-01', second.id, 30);
+    const added = await store.addNote({ title: 'Day 2', sectionKind: 'day', after: day.id });
     await vi.waitFor(() => {
-      const moved = store.snapshot?.stops.find((one) => one.id === second.id);
-      expect(moved?.arriveTime).toBe('10:50');
-      expect(moved?.transitConflictMinutes).toBeNull();
+      const ids = store.snapshot?.notes.map((note) => note.id) ?? [];
+      expect(ids.indexOf(added.id)).toBe(ids.indexOf(day.id) + 1);
     });
-    expect(store.snapshot?.days.map((day) => day.dayDate)).toEqual(['2031-05-01']);
+    const removing = store.removeNote(added.id);
+    expect(store.snapshot?.notes.some((note) => note.id === added.id)).toBe(false);
+    await removing;
   });
 
   it('tells a refused change and shows what is saved again', async () => {
     const { backend, shared } = makeEnv();
     const trip = await createTrip(backend, shared, { title: 'Hills', visibility: 'open' });
     const store = await openStore(backend, shared, trip.id);
-    const stop = await store.add('stops', { title: 'Pass', dayDate: '2031-07-01' });
+    const day = store.snapshot?.notes.find((note) => note.sectionKind === 'day');
+    if (!day) throw new Error('no day note');
+    await store.patchNote(day.id, { dayDate: '2031-07-01' });
     const refused = await store
-      .patch('stops', stop.id, { dayDate: 'someday' })
+      .patchNote(day.id, { dayDate: 'someday' })
       .catch((error: unknown) => error);
     expect(isBackendError(refused) && refused.status).toBe(400);
     expect(store.problem).toBe(refused);
     await vi.waitFor(() => {
-      expect(store.snapshot?.stops.find((one) => one.id === stop.id)?.dayDate).toBe('2031-07-01');
+      expect(store.snapshot?.notes.find((note) => note.id === day.id)?.dayDate).toBe('2031-07-01');
     });
   });
 
@@ -148,10 +213,50 @@ describe('a trip in memory', () => {
     const trip = await createTrip(backend, shared, { title: 'Islands', visibility: 'open' });
     const store = await openStore(backend, shared, trip.id);
     const elsewhere = await new MemoryBackend(world, readerId).trips();
-    await elsewhere.add(shared, trip.id, 'packing', { title: 'Sunscreen', scope: 'shared' });
+    await elsewhere.add(shared, trip.id, 'travelers', { name: 'Robin' });
     await vi.waitFor(() => {
-      expect(store.snapshot?.packingItems.map((item) => item.title)).toEqual(['Sunscreen']);
+      expect(store.snapshot?.travelers.map((one) => one.name)).toEqual(['Robin']);
     });
+    await elsewhere.addNote(shared, trip.id, { title: 'Day 2', sectionKind: 'day' });
+    await vi.waitFor(() => {
+      expect(store.snapshot?.notes.map((note) => note.title)).toContain('Day 2');
+    });
+  });
+
+  it('reads again when a note is written in its room, and leaves the room as it is', async () => {
+    const { world, readerId, backend, shared } = makeEnv();
+    const trip = await createTrip(backend, shared, { title: 'Ridge', visibility: 'open' });
+    const store = await openStore(backend, shared, trip.id);
+    const day = store.snapshot?.notes.find((note) => note.sectionKind === 'day');
+    if (!day) throw new Error('no day note');
+    // Another tab writes the day in its room; the server tells the trip of the note's page.
+    const lost: string[] = [];
+    const room = new MemoryBackend(world, readerId).openDoc(shared, trip.id, day.id, {
+      state: () => undefined,
+      discarded: (why) => lost.push(why),
+    });
+    await vi.waitFor(() => {
+      expect(room.state.status).toBe('joined');
+    });
+    const doc = room.state.doc;
+    if (!doc) throw new Error('joined without a document');
+    const line = new Y.XmlElement('paragraph');
+    line.insert(0, [new Y.XmlText('10:00 Tower 37.5512, 126.9882')]);
+    const body = doc.getXmlFragment(FIELD);
+    body.insert(body.length, [line]);
+    await vi.waitFor(() => {
+      expect(room.state.pending).toBe(false);
+    });
+    roomsOf(world).flush();
+
+    await vi.waitFor(() => {
+      expect(
+        store.snapshot?.extractedPlaces.map((place) => [place.noteId, place.label, place.time]),
+      ).toEqual([[day.id, 'Tower', '10:00']]);
+    });
+    expect(lost).toEqual([]);
+    expect(room.state.status).toBe('joined');
+    room.close();
   });
 
   it('keeps a deleted trip gone when a read from before it arrives', async () => {
@@ -172,6 +277,7 @@ describe('a trip in memory', () => {
           tell = listen;
           return () => undefined;
         },
+        members: () => Promise.resolve([]),
         myPermissions: () => new Promise(() => undefined),
       } as unknown as Backend,
       shared,
@@ -207,6 +313,7 @@ describe('a trip in memory', () => {
       {
         trips: () => Promise.resolve(slow),
         watchContainer: () => () => undefined,
+        members: () => Promise.resolve([]),
         myPermissions: (id: string) => backend.myPermissions(id),
       } as unknown as Backend,
       shared,
@@ -233,17 +340,17 @@ describe('a trip in memory', () => {
     const { backend, shared } = makeEnv();
     const real = await backend.trips();
     const trip = await createTrip(backend, shared, { title: 'Ridge', visibility: 'open' });
-    const made = await real.add(shared, trip.id, 'stops', { title: 'Pass', dayDate: '2031-07-01' });
+    const made = await real.add(shared, trip.id, 'travelers', { name: 'Robin' });
     let reads = 0;
     let finish: (() => void) | undefined;
-    // The first read answers; the rest fail (offline). A title is taken late, parking never.
+    // The first read answers; the rest fail (offline). A name is taken late, a role never.
     const offline = {
       snapshot: (...args: Parameters<Trips['snapshot']>) => {
         reads += 1;
         return reads === 1 ? real.snapshot(...args) : Promise.reject(new Error('offline'));
       },
-      patch: (_w: string, _t: string, _l: string, _id: string, patch: { title?: string }) =>
-        patch.title
+      patch: (_w: string, _t: string, _l: string, _id: string, patch: { name?: string }) =>
+        patch.name
           ? new Promise((resolve) => {
               finish = () => {
                 resolve({});
@@ -252,19 +359,19 @@ describe('a trip in memory', () => {
           : Promise.reject(new Error('refused')),
     } as unknown as Trips;
     const store = await openStore(stubBackend(offline), shared, trip.id);
-    const titled = store.patch('stops', made.id, { title: 'Summit' });
+    const named = store.patch('travelers', made.id, { name: 'Robin K.' });
     const refused = await store
-      .patch('stops', made.id, { parking: 'Lot C' })
+      .patch('travelers', made.id, { role: 'Driver' })
       .catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(Error);
-    const shown = () => store.snapshot?.stops.find((one) => one.id === made.id);
-    // The refused parking is gone; the title still on its way stays.
-    expect(shown()?.parking).toBe('');
-    expect(shown()?.title).toBe('Summit');
+    const shown = () => store.snapshot?.travelers.find((one) => one.id === made.id);
+    // The refused role is gone; the name still on its way stays.
+    expect(shown()?.role).toBe('');
+    expect(shown()?.name).toBe('Robin K.');
     finish?.();
-    await titled;
+    await named;
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(shown()?.title).toBe('Summit');
+    expect(shown()?.name).toBe('Robin K.');
     expect(store.status).toBe('ready');
   });
 
@@ -365,75 +472,98 @@ describe('a trip in memory', () => {
     store.close();
   });
 
-  it('clears the measured legs a change of the stops makes another, and no others', async () => {
+  it('optimistically clears startDate, endDate, and budgetHomeMinor and inserts added notes before reload', async () => {
     const { backend, shared } = makeEnv();
     const real = await backend.trips();
-    const trip = await createTrip(backend, shared, { title: 'Coast', visibility: 'open' });
-    const day = '2031-06-01';
-    const measured = { routePolyline: '_p~iF~ps|U', distanceKm: 12.5, transitMinutes: 20 };
-    const made: string[] = [];
-    for (const [index, title] of ['North', 'Middle', 'South', 'Last'].entries()) {
-      const row = await real.add(shared, trip.id, 'stops', {
-        title,
-        dayDate: day,
-        sortOrder: (index + 1) * 10,
-        lat: 33 + index / 10,
-        lng: 126.5,
-        ...(index > 0 ? measured : {}),
-      });
-      made.push(row.id);
-    }
-    const [, middle, south, last] = made as [string, string, string, string];
-    const store = await openStore(backend, shared, trip.id);
-    const legOf = async (id: string) => {
-      const row = (await real.snapshot(shared, trip.id)).stops.find((one) => one.id === id);
-      return [row?.routePolyline ?? null, row?.distanceKm ?? null, row?.transitMinutes ?? null];
+    const trip = await createTrip(backend, shared, {
+      title: 'Clearing & Add',
+      visibility: 'open',
+      startDate: '2031-06-01',
+      endDate: '2031-06-03',
+    });
+    await real.putSettings(shared, trip.id, { budgetHomeMinor: 250_000 });
+    let allowReload: (() => void) | undefined;
+    let reads = 0;
+    const delayed: Trips = {
+      ...real,
+      snapshot: (...args: Parameters<Trips['snapshot']>) => {
+        reads += 1;
+        if (reads === 1) return real.snapshot(...args);
+        return new Promise<TripSnapshot>((resolve) => {
+          allowReload = () => {
+            void real.snapshot(...args).then(resolve);
+          };
+        });
+      },
+      putSettings: (...args: Parameters<Trips['putSettings']>) => real.putSettings(...args),
+      addNote: (...args: Parameters<Trips['addNote']>) => real.addNote(...args),
     };
-    const kept = ['_p~iF~ps|U', 12.5, 20];
-    const cleared = [null, null, null];
+    const store = await openStore(stubBackend(delayed), shared, trip.id);
+    expect(store.snapshot?.settings.budgetHomeMinor).toBe(250_000);
 
-    // The middle stop moved: its leg in and the leg out of it; the last is left.
-    await store.patch('stops', middle, { lat: 35 });
-    expect(await legOf(middle)).toEqual(cleared);
-    expect(await legOf(south)).toEqual(cleared);
-    expect(await legOf(last)).toEqual(kept);
-    expect(store.snapshot?.stops.find((one) => one.id === middle)?.distanceKm ?? null).toBeNull();
+    // Clearing startDate, endDate, and budgetHomeMinor reflects immediately before reload completes.
+    const clearing = store.putSettings({
+      startDate: null,
+      endDate: null,
+      budgetHomeMinor: null,
+    });
+    expect(store.snapshot?.settings.startDate).toBeNull();
+    expect(store.snapshot?.settings.endDate).toBeNull();
+    expect(store.snapshot?.settings.budgetHomeMinor).toBeNull();
+    await clearing;
 
-    // A title changed leaves every leg as it is.
-    await store.patch('stops', last, { title: 'Last of all' });
-    expect(await legOf(last)).toEqual(kept);
-
-    // The stop before the last taken away: the last's leg is of another start now.
-    await store.remove('stops', south);
-    expect(await legOf(last)).toEqual(cleared);
-    expect(store.problem).toBeUndefined();
-    store.close();
+    // Adding a day inserts it into snapshot.notes immediately upon resolution, before slow reload finishes.
+    const lastDay = store.snapshot?.notes.filter((n) => n.sectionKind === 'day').at(-1);
+    const made = await store.addNote({
+      title: 'Day 4',
+      sectionKind: 'day',
+      dayDate: '2031-06-04',
+      after: lastDay?.id,
+    });
+    expect(store.snapshot?.notes.some((n) => n.id === made.id)).toBe(true);
+    allowReload?.();
   });
 });
 
 describe('a trip copied and exported in memory', () => {
-  it('copies a trip with its plan, so that the copy opens', async () => {
+  it('copies a trip with its notes, so that the copy opens', async () => {
     const { backend, shared } = makeEnv();
     const trips = await backend.trips();
     const trip = await createTrip(backend, shared, { title: 'Delta', visibility: 'open' });
-    await trips.add(shared, trip.id, 'stops', { title: 'Lookout', dayDate: '2031-05-01' });
+    await trips.addNote(shared, trip.id, { title: 'Lookout day', sectionKind: 'day' });
     const copy = await backend.duplicateContainer(trip.id, false, shared);
     const read = await trips.snapshot(shared, copy.id);
-    expect(read.stops.map((one) => one.title)).toEqual(['Lookout']);
+    const original = await trips.snapshot(shared, trip.id);
+    expect(read.notes.map((one) => one.title)).toEqual(original.notes.map((one) => one.title));
     expect(read.settings.containerId).toBe(copy.id);
-    expect(read.stops[0]?.containerId).toBe(copy.id);
+    expect(read.notes[0]?.tripId).toBe(copy.id);
   });
 
   it('writes GPX in its namespace and events with a stamp and an end only after the start', async () => {
     const { backend, shared } = makeEnv();
     const trips = await backend.trips();
-    const trip = await createTrip(backend, shared, { title: 'Hills', visibility: 'open' });
-    await trips.add(shared, trip.id, 'stops', {
-      title: 'Pass\rView',
-      dayDate: '2031-05-01',
-      arriveTime: '09:00',
-      lat: 33.4,
-      lng: 126.5,
+    const trip = await createTrip(backend, shared, {
+      title: 'Hills',
+      visibility: 'open',
+      startDate: '2031-05-01',
+    });
+    const day = (await trips.snapshot(shared, trip.id)).notes.find((n) => n.sectionKind === 'day');
+    if (!day) throw new Error('no day note');
+    await trips.patchNote(shared, trip.id, day.id, {
+      readAt: day.updatedAt,
+      body: {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            content: [
+              { type: 'text', text: '09:00 Pass' },
+              { type: 'hardBreak' },
+              { type: 'text', text: 'View 33.4000, 126.5000' },
+            ],
+          },
+        ],
+      },
     });
     const snapshot = await trips.snapshot(shared, trip.id);
     expect(exportText(snapshot, 'gpx')).toContain('xmlns="http://www.topografix.com/GPX/1/1"');
@@ -441,6 +571,6 @@ describe('a trip copied and exported in memory', () => {
     expect(ics).toMatch(/\r\nDTSTAMP:\d{8}T\d{6}Z\r\n/);
     expect(ics).toContain('DTSTART:20310501T090000');
     expect(ics).not.toContain('DTEND');
-    expect(ics).toContain('SUMMARY:Pass\\nView');
+    expect(ics).toContain('SUMMARY:Pass View');
   });
 });

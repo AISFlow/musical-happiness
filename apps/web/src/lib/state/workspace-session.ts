@@ -156,8 +156,14 @@ export class WorkspaceSession {
     return () => void this.#disposers.delete(dispose);
   }
 
-  refresh(): Promise<void> {
-    return refreshVisitSidebar(this.#visit);
+  async refresh(): Promise<void> {
+    await refreshVisitSidebar(this.#visit);
+  }
+
+  /** As `refresh`, failing with why the list could not be read: for a reader who asked. */
+  async refreshOrFail(): Promise<void> {
+    const failure = await refreshVisitSidebar(this.#visit);
+    if (failure) throw failure.error;
   }
 
   async #readSessionBootstrap(session: number): Promise<

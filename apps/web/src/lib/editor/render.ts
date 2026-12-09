@@ -467,8 +467,14 @@ export function drawBlocks(blocks: DocNode[], options: RenderBodyOptions = {}): 
 }
 
 /**
- * Draws a stored body as DOM nodes, or returns validation problems when invalid.
- * `null`/`undefined` yields an empty fragment; mentions without a user ID draw as unknown.
+ * The body as DOM nodes, or why it cannot be shown.
+ *
+ * `doc` is the stored document as it came from the server, already parsed
+ * from JSON; `null` or `undefined` is an empty body, not a failure. A
+ * document the validator refuses is not drawn, not even in part: the result
+ * says so and the caller decides what to show in its place. A mention that
+ * names nobody (as an anonymous reader gets them) is drawn, named by the
+ * caller's `resolveUser` (the app's says "Unknown user").
  */
 export function renderBody(doc: unknown, options: RenderBodyOptions = {}): RenderedBody {
   const page = options.document ?? document;

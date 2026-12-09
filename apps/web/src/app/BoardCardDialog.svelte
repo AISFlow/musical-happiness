@@ -11,10 +11,14 @@
   const createFsrsCardChunk = new LazyChunk(
     () => import('$lib/features/fsrs/CreateFsrsCardDialog.svelte'),
   );
+  const cardCitationsChunk = new LazyChunk(
+    () => import('$lib/features/library/CardCitationsDialog.svelte'),
+  );
 </script>
 
 <script lang="ts">
   import LayersIcon from '@lucide/svelte/icons/layers';
+  import QuoteIcon from '@lucide/svelte/icons/quote';
   import type { Editor as TiptapEditor } from '@tiptap/core';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
@@ -52,6 +56,8 @@
   const studios = new BodyStudios();
   let flashcardOpen = $state(false);
   let flashcardCardId = $state<string | undefined>(undefined);
+  let citationsOpen = $state(false);
+  let citationsCardId = $state<string | undefined>(undefined);
 
   async function insertInto(cardId: string, markdown: string): Promise<boolean> {
     const held = bodyEditor;
@@ -75,7 +81,7 @@
     bodyEditor = { cardId: id, editor };
     studios.adopt(id, editor);
   }}
-  {...studios.slash}
+  {...studios.slashFor(workspace.secretAccountingEnabled)}
 >
   {#snippet headerActions(card: CardStore)}
     {#if !isSharedRoute(router.route) && workspace.backend.time && workspace.me?.id && !board.board?.isTemplate && card.summary && !card.summary.fields.isTemplate && !card.missing}
@@ -100,6 +106,19 @@
         <LayersIcon class="size-4" />
       </IconButton>
     {/if}
+    {#if !isSharedRoute(router.route) && workspace.backend.library && workspace.me?.id && !board.board?.isTemplate && card.summary && !card.summary.fields.isTemplate && !card.missing && board.board?.workspaceId}
+      <IconButton
+        label={m.card_citations_open()}
+        data-testid="card-citations-open"
+        onclick={() => {
+          cardCitationsChunk.ensure();
+          citationsCardId = card.cardId;
+          citationsOpen = true;
+        }}
+      >
+        <QuoteIcon class="size-4" />
+      </IconButton>
+    {/if}
     {@const assistant = workspace.backend.assistant}
     {@const workspaceId = board.board?.workspaceId}
     {#if assistant && workspaceId && offersAssistant(workspace.info) && !isSharedRoute(router.route) && workspace.me?.id && card.summary && !card.missing}
@@ -116,7 +135,7 @@
   {/snippet}
 </CardDialog>
 
-<BodyStudiosHost {studios} />
+<BodyStudiosHost {studios} secret={workspace.secretAccountingEnabled} />
 
 {#if workspace.backend.fsrs && board.board?.workspaceId && flashcardCardId}
   {@const cardWorkspaceId = board.board.workspaceId}
@@ -130,6 +149,22 @@
         deckContainerId={board.boardId}
         initialSource={{ kind: 'card', containerId: board.boardId, targetId: targetCardId }}
         lockSource
+      />
+    {/snippet}
+  </LazyDialog>
+{/if}
+
+{#if workspace.backend.library && board.board?.workspaceId && citationsCardId}
+  {@const cardWorkspaceId = board.board.workspaceId}
+  {@const targetCardId = citationsCardId}
+  <LazyDialog chunk={cardCitationsChunk} bind:open={citationsOpen}>
+    {#snippet children(CardCitationsDialog)}
+      <CardCitationsDialog
+        bind:open={citationsOpen}
+        {workspace}
+        workspaceId={cardWorkspaceId}
+        cardId={targetCardId}
+        canEdit={board.canEdit}
       />
     {/snippet}
   </LazyDialog>

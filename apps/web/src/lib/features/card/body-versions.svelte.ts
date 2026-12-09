@@ -26,6 +26,8 @@ import type { Doc as YDoc } from 'yjs';
 import type { DocNode } from '$lib/editor/schema.ts';
 import { isBackendError, type CardDetail } from '$lib/state/backend.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
+import type { TripNoteStore } from '$lib/state/trip-note.svelte.ts';
+import type { TripNoteDetail } from '$lib/state/trip-types.ts';
 import type {
   BodyVersion,
   BodyVersionContent,
@@ -140,6 +142,25 @@ export function unitVersions(unit: UnitStore): VersionsSource {
     current: () => bodyNow(unit.room, unit.body),
     applyRestored: (restored) => {
       unit.applyRestored(restored as CourseUnitDetail);
+    },
+  };
+}
+
+/** The versions of a trip note's body, once the trip's calls are loaded. */
+export function noteVersions(note: TripNoteStore): VersionsSource {
+  const trips = note.trip.loaded;
+  if (!trips) throw new Error('the trip is not open');
+  return {
+    workspace: note.workspace,
+    versions: trips.bodyVersions,
+    ownerId: note.trip.tripId,
+    itemId: note.noteId,
+    settle: () => note.settleBody(),
+    writable: () => note.room?.writable ?? false,
+    opening: () => opening(note),
+    current: () => bodyNow(note.room, note.body),
+    applyRestored: (restored) => {
+      note.applyRestored(restored as TripNoteDetail);
     },
   };
 }

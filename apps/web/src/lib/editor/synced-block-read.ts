@@ -24,15 +24,15 @@ export type MountSyncedBlock = (
   context: SyncedBlockDetachContext,
 ) => () => void;
 
-/** What the app provides to a body that may display or create synced blocks. */
+/**
+ * What the app provides to a body that may display or create synced blocks.
+ * Which blocks embed a synced block is not told here: the server reads it from
+ * every body it stores.
+ */
 export interface SyncedBlockHost {
   mount: MountSyncedBlock;
-  /** Creates a new synced block owned by the current container and records its first usage. */
+  /** Creates a new synced block owned by the current container. */
   createSyncedBlock?: (initialBody?: DocNode) => Promise<string | undefined>;
-  /** Records usage of an existing synced block in the current block. */
-  attachUsage?: (syncedBlockId: string) => Promise<void>;
-  /** Removes usage of a synced block from the current block. */
-  detachUsage?: (syncedBlockId: string) => Promise<void>;
   /** Workspace identifier for parsing pasted synced-block links. */
   workspaceId?: string;
 }
@@ -64,7 +64,11 @@ export function drawSyncedBlock(
   return syncedBlockId && mount ? mount(place, syncedBlockId, context) : drawUnseen(place);
 }
 
-/** Mounts every synced block placeholder inside a rendered read-only body (`BodyView.svelte`). */
+/**
+ * Mounts every synced block placeholder inside a rendered read-only body
+ * (`BodyView.svelte`). `_placed` are what was placed in `root`, so that an
+ * attachment draws again when they change.
+ */
 export function mountSyncedBlocks(
   root: HTMLElement,
   mount: MountSyncedBlock | undefined,

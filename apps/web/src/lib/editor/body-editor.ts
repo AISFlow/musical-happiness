@@ -169,7 +169,7 @@ export interface BodyEditorProps {
   /**
    * Opens the academic table and citation studio for this editor, which
    * puts what it builds at the caret. With it, `/` offers the studio
-   * outside a table. Read when the editor is made.
+   * outside a table. Read whenever the slash menu opens.
    */
   academic?: ((editor: Editor) => void) | undefined;
   /** Opens the filing comparison studio for this editor, as `academic` opens its studio. */

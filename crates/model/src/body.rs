@@ -390,6 +390,25 @@ impl Body {
         Ok(())
     }
 
+    /// Checks the body of a block that shows nothing of its workspace, a comment's or a
+    /// diary entry's ([`crate::BlockType::shows_board_views`]): it has no board view, no
+    /// synced block and no action button.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlockError::BoardViewNotAllowed`] for a board view and
+    /// [`BlockError::EmbedNotAllowed`] for a synced block or an action button.
+    pub fn check_no_workspace_embeds(&self) -> Result<(), BlockError> {
+        if self.has_board_views() {
+            return Err(BlockError::BoardViewNotAllowed);
+        }
+        if any_node(&self.document, &is_synced_block) || any_node(&self.document, &is_action_button)
+        {
+            return Err(BlockError::EmbedNotAllowed);
+        }
+        Ok(())
+    }
+
     /// Empties the `id` of every reference that names none of `shown`, the `viewId`
     /// of every board view, the `id` of every synced block, and the `actionsJson` of
     /// every action button: the body as it goes to whoever reads a board by its link.
@@ -401,12 +420,14 @@ impl Body {
     }
 
     /// Puts in every reference and every board view what `rename` gives for the
-    /// identifier it holds ([`Self::linked_ids`]), and leaves one it gives nothing for as
-    /// it is: a copy of a body names, and shows, the copies of what was copied with it.
+    /// identifier it holds ([`Self::linked_ids`]), and in an action button's actions for
+    /// each board and page they name; leaves one it gives nothing for as it is: a copy of
+    /// a body names, shows and acts on the copies of what was copied with it.
     pub fn rename_links(&mut self, rename: impl Fn(&str) -> Option<String>) {
         rename_links_in(&mut self.document, &|kind, id| match kind {
             Link::Reference | Link::BoardView => rename(id),
-            Link::SyncedBlock | Link::ActionButton => None,
+            Link::ActionButton => crate::action_button::rename_action_targets(id, &rename),
+            Link::SyncedBlock => None,
         });
     }
 

@@ -253,9 +253,45 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
+              // The routines' strings, loaded with their page and Today's strip alone.
+              name: 'i18n-routines',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]routine_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // The accounting data workbench's strings, fetched with its page only where an
+              // organization has the module on: kept out of the board's group.
+              name: 'i18n-accounting',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]accounting_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // The goals' strings, loaded with the goals' page alone.
+              name: 'i18n-goals',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]goals_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // The taste and place catalogs' strings, loaded lazily with their page and map.
+              name: 'i18n-catalog',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]catalog_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
               // The reader's strings (articles, feeds, highlights), loaded with its page.
               name: 'i18n-reader',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]reader_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // Paper RAG library & card citation strings, loaded lazily with the Library screen & dialog.
+              name: 'i18n-library',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]library_/i,
               minShareCount: 2,
               includeDependenciesRecursively: false,
             },

@@ -14,6 +14,9 @@ import { fail } from './refuse.ts';
 import { copy } from './shapes.ts';
 import type { World } from './world.ts';
 
+/** Fallback shared organization ID when `world.workspace.orgId` is not explicitly seeded. */
+export const MEMORY_SHARED_ORG_ID = '01930000-0000-7000-8000-00000000f001';
+
 /** The user's own space; made, with its default category, the first time it is asked for. */
 export function ownSpaceOf(world: World, userId: string): WorkspaceInfo {
   const kept = world.ownSpaces.get(userId);
@@ -44,6 +47,10 @@ export function ownSpaceOf(world: World, userId: string): WorkspaceInfo {
 export function workspacesOf(world: World, userId: string): WorkspaceInfo[] {
   const shared = copy(world.workspace);
   if (world.workspaceGuests.has(userId)) shared.role = 'guest';
+  // The secret accounting data module is told to the members alone, as the server does.
+  const orgId = shared.orgId ?? MEMORY_SHARED_ORG_ID;
+  const secret = shared.kind !== 'personal' && world.secretAccountingOrgs.has(orgId);
+  if (secret && shared.role !== 'guest') shared.secretAccountingEnabled = true;
   return [shared, copy(ownSpaceOf(world, userId))];
 }
 

@@ -12,6 +12,7 @@ pub(crate) mod tag {
     pub(crate) const DIARIES: &str = "diaries";
     pub(crate) const COURSES: &str = "courses";
     pub(crate) const TRIPS: &str = "trips";
+    pub(crate) const GOALS: &str = "goals";
     pub(crate) const READER: &str = "reader";
     pub(crate) const MEMBERS: &str = "members";
     pub(crate) const PUBLIC_LINKS: &str = "public-links";
@@ -22,6 +23,7 @@ pub(crate) mod tag {
     pub(crate) const SYNCED_BLOCKS: &str = "synced-blocks";
     pub(crate) const SIDEBAR: &str = "sidebar";
     pub(crate) const FILES: &str = "files";
+    pub(crate) const LIBRARY: &str = "library";
     pub(crate) const ARCHIVES: &str = "archives";
     pub(crate) const SUBSCRIPTIONS: &str = "subscriptions";
     pub(crate) const NOTIFICATIONS: &str = "notifications";
@@ -32,10 +34,11 @@ pub(crate) mod tag {
     pub(crate) const MCP: &str = "mcp";
     pub(crate) const AI: &str = "ai";
     pub(crate) const OPERATOR: &str = "operator";
+    pub(crate) const CATALOGS: &str = "catalogs";
 }
 
 /// The tags in the order the document lists them, each with what it is about.
-pub(super) const TAGS: [(&str, &str); 29] = [
+pub(super) const TAGS: [(&str, &str); 32] = [
     (
         tag::SYSTEM,
         "Whether the server is there, and what a client must know before it signs in.",
@@ -94,6 +97,12 @@ pub(super) const TAGS: [(&str, &str); 29] = [
          `.xlsx` workbook import.",
     ),
     (
+        tag::GOALS,
+        "The objectives of a workspace (OKR): key results counted by hand or read live \
+         from a board's cards or the owner's time, only where the caller reads the source, \
+         aligned two levels deep, and weekly traffic-light check-ins.",
+    ),
+    (
         tag::READER,
         "The reader of a workspace: the pages its members clip, kept as Markdown to read \
          offline, the RSS and Atom feeds they subscribe to, and the passages they mark, \
@@ -137,6 +146,12 @@ pub(super) const TAGS: [(&str, &str); 29] = [
         "A user's categories and the boards filed under them.",
     ),
     (tag::FILES, "The files of a board."),
+    (
+        tag::LIBRARY,
+        "Private-by-default paper library, page-level Korean/multilingual search, DOI/arXiv \
+         ingestion, bibliography import, and card/wiki citations with permission-filtered Lab \
+         Citation Backlinks.",
+    ),
     (tag::ARCHIVES, "Exporting boards and importing them."),
     (tag::SUBSCRIPTIONS, "Subscriptions to blocks."),
     (
@@ -173,6 +188,14 @@ pub(super) const TAGS: [(&str, &str); 29] = [
         "The Model Context Protocol server, by which an agent with a personal API token \
          reads and writes what the token reaches through tools, as the operations above \
          do.",
+    ),
+    (
+        tag::CATALOGS,
+        "Taste and place catalogs: the collections of a workspace where its members record \
+         what they ate, drank, read, watched and visited, each entry with a rating in half \
+         stars, a one-line review, tags, a cover photo and a place on the map read offline \
+         from a pasted map link. A guest of the workspace is not answered. Nothing of a \
+         catalog is sent to an outside service: no webhook, no AI, no map service.",
     ),
     (
         tag::AI,

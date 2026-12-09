@@ -19,7 +19,7 @@ use crate::app::loose_objects::WrittenPlace;
 use crate::app::plans::StorageReservationGuard;
 use crate::auth::secret::new_secret;
 use crate::error::AppError;
-use crate::file_text::extract_file_text_from_path_async;
+use crate::file_text::extract_path_with_pdf_async;
 use crate::metrics::{ContainerWork, CourseSource};
 
 /// Stored size and extracted plain text outcome produced by [`StagedFiles::store`].
@@ -131,7 +131,13 @@ impl StagedFiles {
             remove_unpacked(&unpacked).await;
             return Err(error);
         }
-        let extraction = match extract_file_text_from_path_async(unpacked.clone(), size).await {
+        let extraction = match extract_path_with_pdf_async(
+            self.app.pdf_extractor(),
+            unpacked.clone(),
+            size,
+        )
+        .await
+        {
             Ok(extracted) => StoredTextExtraction::Completed(extracted),
             Err(error) => {
                 tracing::warn!(%error, "staged import text extraction task failed; leaving unextracted");

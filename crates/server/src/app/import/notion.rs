@@ -29,6 +29,7 @@ use super::bundle_stream::check_parse_deadline;
 use super::markdown_nodes::BodyBudget;
 use super::notion_csv::ParsedCsvDatabase;
 use super::staged::StagedArchive;
+use super::staged_authors::AuthorCollector;
 use super::summary::{
     BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, truncate_chars,
 };
@@ -130,6 +131,7 @@ pub(crate) async fn convert_notion_bundle(
     let lookup = Arc::new(build_asset_lookup(&logical_entries, md_to_block_id));
     let mut containers = Vec::new();
     let mut body_budget = BodyBudget::default();
+    let mut authors = AuthorCollector::default();
     let mut conversion = Conversion {
         bundle,
         lookup: &lookup,
@@ -137,6 +139,7 @@ pub(crate) async fn convert_notion_bundle(
         deadline,
         body_budget: &mut body_budget,
         summary: &mut summary,
+        authors: &mut authors,
     };
 
     if !wiki_plan.pages.is_empty() {
@@ -154,6 +157,7 @@ pub(crate) async fn convert_notion_bundle(
     Ok(StagedArchive {
         containers,
         summary,
+        authors: authors.finish(),
     })
 }
 
@@ -229,6 +233,7 @@ struct Conversion<'a> {
     deadline: Instant,
     body_budget: &'a mut BodyBudget,
     summary: &'a mut ImportSummary,
+    authors: &'a mut AuthorCollector,
 }
 
 /// Builds deterministic lookup tables for relative paths, Notion `<32hex>` page IDs,

@@ -114,17 +114,28 @@ pub enum ActionButtonAction {
         #[serde(rename = "targetKind")]
         target_kind: ActionButtonTargetKind,
         /// Target container ID for `page` and `board` destinations.
+        /// `null` is refused, as the web app refuses it: a member is left out or set.
         #[serde(
             rename = "containerId",
             default,
+            deserialize_with = "crate::serde_util::non_null",
             skip_serializing_if = "Option::is_none"
         )]
         container_id: Option<String>,
         /// Target page ID for `page` destinations.
-        #[serde(rename = "pageId", default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            rename = "pageId",
+            default,
+            deserialize_with = "crate::serde_util::non_null",
+            skip_serializing_if = "Option::is_none"
+        )]
         page_id: Option<String>,
         /// Destination address for `url` destinations.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "crate::serde_util::non_null",
+            skip_serializing_if = "Option::is_none"
+        )]
         href: Option<String>,
     },
 }
@@ -233,9 +244,72 @@ pub fn has_workspace_references(raw: &str) -> bool {
     })
 }
 
+/// The `actionsJson` `raw` with each board, container and page it names that `rename`
+/// gives a new identifier for named so, as a body copied with its board is pointed at
+/// the copies; `None` where it names none of them, or is no valid list of actions.
+///
+/// # Panics
+///
+/// Never: actions hold strings, numbers and booleans alone, which always serialize.
+#[must_use]
+pub fn rename_action_targets(
+    raw: &str,
+    rename: &impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let mut actions = parse_action_button_actions(raw)?;
+    let mut renamed = false;
+    for action in &mut actions {
+        let named: Vec<&mut String> = match action {
+            ActionButtonAction::InsertBlocks { .. } => Vec::new(),
+            ActionButtonAction::CreateCard { board_id, .. } => vec![board_id],
+            ActionButtonAction::OpenTarget {
+                container_id,
+                page_id,
+                ..
+            } => container_id.iter_mut().chain(page_id.iter_mut()).collect(),
+        };
+        for id in named {
+            if let Some(new_id) = rename(id) {
+                *id = new_id;
+                renamed = true;
+            }
+        }
+    }
+    renamed.then(|| {
+        serde_json::to_string(&actions)
+            .expect("actions of strings, numbers and booleans always serialize")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_names_the_copies_of_what_its_actions_name() {
+        let (board, copy) = (
+            "018f0000-0000-7000-8000-000000000001",
+            "018f0000-0000-7000-8000-0000000000c1",
+        );
+        let other = "018f0000-0000-7000-8000-000000000003";
+        let raw = serde_json::json!([
+            {"type": "create_card", "boardId": board, "title": "New task"},
+            {"type": "open_target", "targetKind": "board", "containerId": other}
+        ])
+        .to_string();
+        let rename = |id: &str| (id == board).then(|| copy.to_owned());
+        let renamed = rename_action_targets(&raw, &rename).expect("the board is renamed");
+        let actions = parse_action_button_actions(&renamed).expect("still valid");
+        assert!(matches!(
+            &actions[0],
+            ActionButtonAction::CreateCard { board_id, .. } if board_id == copy
+        ));
+        assert!(matches!(
+            &actions[1],
+            ActionButtonAction::OpenTarget { container_id: Some(id), .. } if id == other
+        ));
+        assert_eq!(rename_action_targets(&raw, &|_: &str| None), None);
+    }
 
     #[test]
     fn valid_actions_round_trip() {

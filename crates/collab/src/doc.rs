@@ -430,8 +430,10 @@ impl BodyDoc {
     }
 
     /// The stored file names referenced by `image` and `file` blocks in the document,
-    /// deduplicated in exact document order (matching [`Body::file_ids`]). Uses the
-    /// block cache when populated, otherwise projects the document.
+    /// deduplicated in exact document order (matching [`Body::file_ids`]). Each call
+    /// returns new copies of the names: from the block cache when it is populated, in
+    /// `O(files)` (or `O(blocks)` where the order of the cached names is not kept), and
+    /// otherwise by projecting the whole document.
     #[must_use]
     pub fn file_ids(&self) -> Vec<String> {
         if let Some(cache) = &self.cache {

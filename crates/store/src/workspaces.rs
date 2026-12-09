@@ -5,6 +5,7 @@
 //! the workspaces of the system organization out of an answer.
 
 mod reader;
+pub(crate) mod routines;
 
 use fvoci_model::{
     Block, Container, ContainerKinds, ContainerVisibility, GuestInvitationsChange, OrgKind,

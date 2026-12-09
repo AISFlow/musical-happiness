@@ -10,7 +10,10 @@
   import { humanFileSize } from '$lib/logic/file-size.ts';
   import { isBackendError } from '$lib/state/backend.ts';
   import type { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
-  import type { EntitlementGrantRequest } from '$lib/state/plan-types.ts';
+  import type {
+    EntitlementGrantRequest,
+    OperatorSecretModulesRequest,
+  } from '$lib/state/plan-types.ts';
   import {
     billingSummary,
     CAPABILITY_NAMES,
@@ -25,6 +28,7 @@
 
   import { formatOperatorTimestamp, operatorErrorMessage } from './operator-export.ts';
   import PlanForm from './PlanForm.svelte';
+  import SecretModulesForm from './SecretModulesForm.svelte';
 
   interface Props {
     store: OperatorAdminStore;
@@ -107,6 +111,7 @@
   }
 
   const grant = (request: EntitlementGrantRequest) => plans.grant(request);
+  const switchSecret = (request: OperatorSecretModulesRequest) => plans.switchSecret(request);
 </script>
 
 <div class="grid gap-6" data-testid="operator-plans-tab">
@@ -194,5 +199,10 @@
         <PlanForm {plan} {grant} />
       {/key}
     </section>
+  {/if}
+  {#if plans.secret}
+    {#key plans.secret.orgId}
+      <SecretModulesForm modules={plans.secret} {switchSecret} />
+    {/key}
   {/if}
 </div>

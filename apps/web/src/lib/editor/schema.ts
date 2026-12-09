@@ -59,9 +59,15 @@ export {
 } from './schema-rules.ts';
 
 /**
- * The version of this list. Version 2–8 added formulas, references, files, tables,
- * toggles/callouts, board views, and transclusions; version 9 added `syncedBlock`
- * (bi-directional synced content) and `actionButton` (1-click declarative button).
+ * The version of this list. A stored body carries the version it was written
+ * under. Version 2 added the two formula nodes, `inlineMath` and `blockMath`;
+ * version 3 the `reference` to a card or a page; version 4 the `file` block;
+ * version 5 the table and its rows and cells; version 6 the toggle (`details`,
+ * its `detailsSummary` and `detailsContent`) and the `callout`; version 7 the
+ * board view (`boardView`), a view of a board shown live in the body; version 8
+ * the `transclusion`, a card, a page or a unit (or its part below one heading)
+ * shown whole in the body; version 9 the `syncedBlock`, content of the
+ * workspace shown and edited in place, and the `actionButton`.
  */
 export const BODY_VERSION = 9;
 
@@ -245,7 +251,14 @@ function checkAttributes(
 const CELLS = new Set(['tableCell', 'tableHeader']);
 
 /**
- * Attributes allowed on a read-only shown body (e.g. emptied identifiers on a public link).
+ * The attributes a node of a body that is only shown may have, where they are
+ * not those it is written with. Whoever reads a shared board with its read
+ * token alone gets every mention with an empty `userId` (an unknown user), a
+ * reference or a transclusion of anything outside the board with an empty
+ * `id` and no heading, every board view with an empty `viewId`, every synced
+ * block with an empty `id` and every action button with an empty
+ * `actionsJson`: each is drawn as what cannot be seen or used, and never
+ * written back.
  */
 const SHOWN_ATTRS: Record<string, Record<string, AttributeSpec>> = {
   mention: { userId: required(isText(100)) },

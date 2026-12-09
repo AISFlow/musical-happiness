@@ -15,8 +15,14 @@
   const todayHubChunk = new LazyChunk(() => import('./TodayHubPage.svelte'));
   const tripPageChunk = new LazyChunk(() => import('./TripPage.svelte'));
   const studioPageChunk = new LazyChunk(() => import('./DocumentStudioPage.svelte'));
+  const accountingPageChunk = new LazyChunk(() => import('./AccountingDataPage.svelte'));
   const graphPageChunk = new LazyChunk(() => import('./GraphPage.svelte'));
+  const routinesPageChunk = new LazyChunk(() => import('./RoutinesPage.svelte'));
+  const migrationHubChunk = new LazyChunk(() => import('./MigrationHubPage.svelte'));
+  const goalsPageChunk = new LazyChunk(() => import('./GoalsPage.svelte'));
+  const catalogPageChunk = new LazyChunk(() => import('./CatalogPage.svelte'));
   const readerPageChunk = new LazyChunk(() => import('./ReaderPage.svelte'));
+  const libraryPageChunk = new LazyChunk(() => import('./LibraryPage.svelte'));
 </script>
 
 <script lang="ts">
@@ -32,6 +38,7 @@
   import { confirmPassword } from '$lib/state/account.ts';
   import { isOwnSpace, type WorkspaceInfo } from '$lib/state/backend.ts';
   import { newKinds } from '$lib/state/new-container.ts';
+  import { isGuest } from '$lib/state/people.ts';
   import { readerIn } from '$lib/state/reader-types.ts';
   import { followDeviceTimeZone } from '$lib/state/time-zone-sync.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -289,6 +296,75 @@
     <LazyView chunk={graphPageChunk}>
       {#snippet children(GraphPage)}
         <GraphPage {workspace} {router} {workspaceId} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
+{:else if router.route.kind === 'routines'}
+  {#if workspace.backend.routines && !isGuest(workspace)}
+    {@const workspaceId = router.route.workspaceId}
+    <LazyView chunk={routinesPageChunk}>
+      {#snippet children(RoutinesPage)}
+        <RoutinesPage {workspace} {workspaceId} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
+{:else if router.route.kind === 'migrate'}
+  {#if workspace.backend.migrations && !isGuest(workspace)}
+    {@const workspaceId = router.route.workspaceId}
+    <LazyView chunk={migrationHubChunk}>
+      {#snippet children(MigrationHubPage)}
+        <MigrationHubPage {workspace} {router} {workspaceId} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
+{:else if router.route.kind === 'library'}
+  {#if workspace.backend.library}
+    {@const workspaceId = router.route.workspaceId}
+    {@const loadApi = workspace.backend.library}
+    <LazyView chunk={libraryPageChunk}>
+      {#snippet children(LibraryPage)}
+        <LibraryPage {workspace} {router} {workspaceId} {loadApi} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
+{:else if router.route.kind === 'goals'}
+  {#if workspace.backend.goals && !isGuest(workspace)}
+    {@const { workspaceId, goalId } = router.route}
+    <LazyView chunk={goalsPageChunk}>
+      {#snippet children(GoalsPage)}
+        <GoalsPage {workspace} {router} {workspaceId} {goalId} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
+{:else if router.route.kind === 'catalog'}
+  {#if workspace.backend.catalogs && !isGuest(workspace)}
+    {@const workspaceId = router.route.workspaceId}
+    <LazyView chunk={catalogPageChunk}>
+      {#snippet children(CatalogPage)}
+        <CatalogPage {workspace} {workspaceId} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
+{:else if router.route.kind === 'workspaceModule'}
+  {@const accounting = workspace.backend.accountingData}
+  {#if accounting && workspace.secretAccountingEnabled && !isOwnSpace(shown)}
+    {@const workspaceId = router.route.workspaceId}
+    {@const slug = router.route.slug}
+    <LazyView chunk={accountingPageChunk}>
+      {#snippet children(AccountingDataPage)}
+        <AccountingDataPage {workspace} {router} {workspaceId} {slug} load={accounting} />
       {/snippet}
     </LazyView>
   {:else}

@@ -8,8 +8,7 @@
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { currencyExponent } from '$lib/logic/trip-settle.ts';
-  import { parseMoney } from '$lib/logic/trip-timeline.ts';
+  import { currencyExponent, parseMoney } from '$lib/logic/trip-settle.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import type {
     NewTripExpense,

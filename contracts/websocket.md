@@ -116,7 +116,7 @@
 | `patchMe` | 이름이 바뀌면 그 사람이 구성원인(손님 포함) 워크스페이스마다 `userChanged`. 바꾸는 것이 없는 요청은 아무것도 내지 않는다 |
 | `leaveOrganization` | 나간 사람의 연결 가운데 그 조직의 워크스페이스를 구독한 것에 워크스페이스마다 `workspaceUnsubscribed`(`workspace access ended`). 그 워크스페이스들의 방이 나간 사람을 다시 묻는다(`docLeft`). 나간 사람이 혼자 관리하던 보드가 워크스페이스의 다른 관리자에게 넘어가면 그 보드의 `containerMemberChanged`(새 관리자). 워크스페이스에서 사람을 뺄 때처럼 다른 사람에게 그 사람이 빠졌다는 메시지는 없다 |
 | `addReaction`, `removeReaction` | 반응이 생기거나 없어지면 그 블록의 `reactionsChanged`. 이미 있는 반응을 다시 달거나 없는 반응을 떼면 아무것도 내지 않는다. 블록은 바뀌지 않아 `blockChanged`는 없고, 알림도 없다. 따로 돌며 보내고, 보낼 때 반응을 다시 읽는다: 잇달아 단 것과 뗀 것은 늦게 읽은 것이 늦게 간다 |
-| `updateSyncedBlock`, `attachSyncedBlockUsage`, `detachSyncedBlockUsage`, `deleteSyncedBlock` | 그 동기화 블록의 원천 그릇을 읽는 연결에 `syncedBlockChanged`(`deleteSyncedBlock`은 `deleted: true`) |
+| `updateSyncedBlock`, `deleteSyncedBlock` | 그 동기화 블록의 원천 그릇을 읽는 연결에 `syncedBlockChanged`(`deleteSyncedBlock`은 `deleted: true`) |
 | `patchUserSettings`, `patchClientState` | 메시지 없음 |
 | `readNotification`, `readNotifications`, 알림 작업이 알림을 만들거나 늘릴 때 | 그 사용자의 연결에 `notificationsChanged`(위의 규칙) |
 

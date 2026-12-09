@@ -1,18 +1,18 @@
-//! Application operations for workspace-scoped bi-directional synced blocks:
-//! permission checks on `source_container_id`, caller-scoped usage visibility filtering,
-//! diary exclusion, optimistic concurrency, and live WebSocket broadcast.
+//! Application operations for workspace-scoped synced blocks: permission checks on
+//! `source_container_id`, caller-scoped usage visibility filtering, diary exclusion,
+//! optimistic concurrency, and live WebSocket broadcast. Which blocks embed a synced
+//! block is not asked here: the store puts it down from every write of a body.
 
 use std::collections::HashMap;
 
 use fvoci_model::synced_block::{
-    AttachSyncedBlockUsageRequest, CreateSyncedBlockRequest, SYNCED_BLOCK_BODY_MAX_BYTES,
-    SYNCED_BLOCK_USAGES_MAX, SYNCED_BLOCKS_PER_WORKSPACE, SyncedBlockError, SyncedBlockUsage,
-    SyncedBlockView, UpdateSyncedBlockRequest, validate_synced_block_content,
+    CreateSyncedBlockRequest, SYNCED_BLOCK_BODY_MAX_BYTES, SYNCED_BLOCKS_PER_WORKSPACE,
+    SyncedBlockError, SyncedBlockUsage, SyncedBlockView, UpdateSyncedBlockRequest,
+    validate_synced_block_content,
 };
 use fvoci_model::{ContainerKind, new_id};
 use fvoci_store::synced_blocks::{
-    AttachUsageOutcome, CreateSyncedBlockOutcome, NewSyncedBlock, StoredSyncedBlock,
-    UpdateSyncedBlockOutcome,
+    CreateSyncedBlockOutcome, NewSyncedBlock, StoredSyncedBlock, UpdateSyncedBlockOutcome,
 };
 
 use super::App;
@@ -29,7 +29,6 @@ enum EditAccess {
 const WHAT: &str = "synced block";
 const CREATE_DENIED: &str = "access denied to create a synced block in this container";
 const EDIT_DENIED: &str = "access denied to edit this synced block";
-const USAGE_DENIED: &str = "access denied to attach or detach a synced block in this container";
 const DELETE_DENIED: &str = "access denied to delete this synced block";
 
 impl App {
@@ -38,21 +37,25 @@ impl App {
     /// # Errors
     ///
     /// Returns 404 if the source container is unreadable, missing, or a diary; 403 if the
-    /// caller lacks `Edit` permission on it; 400 on body/title/recursion violations; 409 if
-    /// the workspace reached [`SYNCED_BLOCKS_PER_WORKSPACE`].
+    /// caller lacks `Edit` permission on it; 400 on body/title/recursion violations or an
+    /// image or file of another container; 409 if the workspace reached
+    /// [`SYNCED_BLOCKS_PER_WORKSPACE`].
     pub(crate) async fn create_synced_block(
         &self,
         workspace_id: &str,
         user_id: &str,
         request: CreateSyncedBlockRequest,
     ) -> Result<SyncedBlockView, AppError> {
-        validate_synced_block_content(&request.title, &request.body_json, &request.body_markdown)
+        validate_synced_block_content(&request.title, request.body_json.as_ref())
             .map_err(map_validation_error)?;
         let reached = self.reach(user_id, &request.source_container_id).await?;
         let source = reached.require(ContainerPermission::ManageCards, CREATE_DENIED)?;
         if source.kind == ContainerKind::Diary {
             return Err(AppError::not_found("container"));
         }
+        // Its files are read from its container, as a card's from its board.
+        self.check_body_files(&request.source_container_id, request.body_json.as_ref())
+            .await?;
         let id = new_id();
         let outcome = self
             .store()
@@ -61,9 +64,7 @@ impl App {
                 workspace_id,
                 source_container_id: &request.source_container_id,
                 title: &request.title,
-                body_json: &request.body_json,
-                body_markdown: &request.body_markdown,
-                initial_block_id: request.block_id.as_deref(),
+                body_json: request.body_json.as_ref(),
                 created_by: user_id,
             })
             .await?;
@@ -76,9 +77,6 @@ impl App {
             }
             CreateSyncedBlockOutcome::SourceNotFound => {
                 return Err(AppError::not_found("container"));
-            }
-            CreateSyncedBlockOutcome::BlockNotFound => {
-                return Err(AppError::not_found("block"));
             }
         };
         self.to_synced_block_view(user_id, created, EditAccess::ReadWrite)
@@ -135,7 +133,7 @@ impl App {
             ));
         }
         let title_check = request.title.as_deref().unwrap_or("");
-        validate_synced_block_content(title_check, &request.body_json, &request.body_markdown)
+        validate_synced_block_content(title_check, request.body_json.new_body())
             .map_err(map_validation_error)?;
         let existing = self
             .store()
@@ -144,6 +142,8 @@ impl App {
             .ok_or_else(|| AppError::not_found(WHAT))?;
         let reached = self.reach(user_id, &existing.source_container_id).await?;
         reached.require_through(ContainerPermission::ManageCards, EDIT_DENIED, WHAT)?;
+        self.check_body_files(&existing.source_container_id, request.body_json.new_body())
+            .await?;
 
         let outcome = self
             .store()
@@ -152,7 +152,6 @@ impl App {
                 synced_block_id,
                 request.title.as_deref(),
                 &request.body_json,
-                &request.body_markdown,
                 request.expected_version,
             )
             .await?;
@@ -176,115 +175,6 @@ impl App {
         );
         self.to_synced_block_view(user_id, updated, EditAccess::ReadWrite)
             .await
-    }
-
-    /// Records a host block usage of `synced_block_id` after verifying `View` on the synced
-    /// block's source container and `Edit` on the target host container (never a diary).
-    ///
-    /// # Errors
-    ///
-    /// Returns 404 if the synced block or host container/block is missing, unreadable, or a
-    /// diary; 403 if the caller lacks `Edit` on the host container; 409 on usage limit.
-    pub(crate) async fn attach_synced_block_usage(
-        &self,
-        workspace_id: &str,
-        user_id: &str,
-        synced_block_id: &str,
-        request: AttachSyncedBlockUsageRequest,
-    ) -> Result<(), AppError> {
-        let existing = self
-            .store()
-            .get_synced_block(workspace_id, synced_block_id)
-            .await?
-            .ok_or_else(|| AppError::not_found(WHAT))?;
-        let source_reach = self.reach(user_id, &existing.source_container_id).await?;
-        if !source_reach.grant().allows(ContainerPermission::View) {
-            return Err(AppError::not_found(WHAT));
-        }
-        let target_reach = self.reach(user_id, &request.container_id).await?;
-        let target = target_reach.require(ContainerPermission::ManageCards, USAGE_DENIED)?;
-        if target.kind == ContainerKind::Diary {
-            return Err(AppError::not_found("container"));
-        }
-        match self
-            .store()
-            .attach_synced_block_usage(
-                workspace_id,
-                synced_block_id,
-                &request.container_id,
-                &request.block_id,
-            )
-            .await?
-        {
-            AttachUsageOutcome::Attached {
-                source_container_id,
-                version,
-            } => {
-                self.notify_synced_block_changed(
-                    workspace_id,
-                    &source_container_id,
-                    synced_block_id,
-                    version,
-                    SyncedBlockChange::Updated,
-                );
-                Ok(())
-            }
-            AttachUsageOutcome::SyncedBlockNotFound => Err(AppError::not_found(WHAT)),
-            AttachUsageOutcome::TargetNotFound => Err(AppError::not_found("block")),
-            AttachUsageOutcome::LimitReached => {
-                Err(AppError::conflict("synced block usage limit reached")
-                    .with_reason(Reason::SyncedBlockLimit)
-                    .with_limit(u64::try_from(SYNCED_BLOCK_USAGES_MAX).unwrap_or(u64::MAX)))
-            }
-        }
-    }
-
-    /// Detaches one host block usage of `synced_block_id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns 404 if the synced block is missing or unreadable; 403 if the caller lacks
-    /// `Edit` on both the host container and the source container.
-    pub(crate) async fn detach_synced_block_usage(
-        &self,
-        workspace_id: &str,
-        user_id: &str,
-        synced_block_id: &str,
-        block_id: &str,
-    ) -> Result<(), AppError> {
-        let target = self
-            .store()
-            .get_synced_block_usage_target(workspace_id, synced_block_id, block_id)
-            .await?
-            .ok_or_else(|| AppError::not_found(WHAT))?;
-        let source_reach = self.reach(user_id, &target.source_container_id).await?;
-        if !source_reach.grant().allows(ContainerPermission::View) {
-            return Err(AppError::not_found(WHAT));
-        }
-        let mut allowed = source_reach
-            .grant()
-            .allows(ContainerPermission::ManageCards);
-        if !allowed && let Some(usage_container_id) = target.usage_container_id.as_deref() {
-            let usage_reach = self.reach(user_id, usage_container_id).await?;
-            allowed = usage_reach.grant().allows(ContainerPermission::ManageCards);
-        }
-        if !allowed {
-            return Err(AppError::forbidden(USAGE_DENIED));
-        }
-        let removed = self
-            .store()
-            .detach_synced_block_usage(workspace_id, synced_block_id, block_id)
-            .await?;
-        if removed {
-            self.notify_synced_block_changed(
-                workspace_id,
-                &target.source_container_id,
-                synced_block_id,
-                target.version,
-                SyncedBlockChange::Updated,
-            );
-        }
-        Ok(())
     }
 
     /// Deletes a synced block and notifies open tabs viewing it.
@@ -336,7 +226,6 @@ impl App {
             can_edit: access == EditAccess::ReadWrite,
             version: stored.version,
             body_json: stored.body_json,
-            body_markdown: stored.body_markdown,
             usages,
             created_by: stored.created_by,
             created_at: stored.created_at,
@@ -409,9 +298,6 @@ fn map_validation_error(error: SyncedBlockError) -> AppError {
         SyncedBlockError::NestedSyncedBlock => AppError::bad_request(error)
             .with_reason(Reason::NestedSyncedBlock)
             .with_field("bodyJson"),
-        SyncedBlockError::MarkdownTooLong => {
-            AppError::bad_request(error).with_field("bodyMarkdown")
-        }
         SyncedBlockError::InvalidExpectedVersion => {
             AppError::bad_request(error).with_field("expectedVersion")
         }

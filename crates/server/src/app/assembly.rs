@@ -46,11 +46,7 @@ impl App {
             request_wall::RequestWall::new(unscoped_store, auth.cached_reads_max_age().clone());
         let login_limiter =
             LoginLimiter::new(Limits::from_config(config)).with_metrics(metrics.clone());
-        let password_work = HashQueue::new(
-            usize::try_from(config.password_hash_concurrency).unwrap_or(usize::MAX),
-            usize::try_from(config.password_hash_queue).unwrap_or(usize::MAX),
-            std::time::Duration::from_secs(config.password_hash_queue_seconds),
-        );
+        let password_work = Self::build_password_work(config);
         let ws = Hub::new(
             Audience::new(store.clone()),
             auth.clone(),
@@ -60,10 +56,7 @@ impl App {
         let files = files.measured(metrics.clone());
         let (webhooks, oidc, reader) = Self::outbound_clients(config)?;
         let upload_concurrency = upload_limits::UploadConcurrency::new(config.uploads);
-        let slots =
-            |capacity: u32| slots::Slots::new(usize::try_from(capacity).unwrap_or(usize::MAX));
-        let exports = slots(config.max_concurrent_exports);
-        let imports = slots(config.max_concurrent_imports);
+        let slots = |c: u32| slots::Slots::new(usize::try_from(c).unwrap_or(usize::MAX));
         let collab = Collab::with_metrics(&config.collab, &metrics)
             .context("unable to find the executable to start the collab workers from")?;
         let search = Search::from_config(&config.search).context("unable to set up the search")?;
@@ -71,6 +64,7 @@ impl App {
             .context("unable to set up the AI assistant")?;
         let geo = crate::geo::GeoProxy::new(config.geo.service()?)
             .context("unable to set up the Google Maps geo proxy")?;
+        let accounting = Self::build_accounting(config)?;
         let basemap = BasemapStore::from_plan(settings.map_tiles())
             .context("unable to initialize the basemap tiles storage")?;
         // From before the first request: what changes is noted for the search server.
@@ -90,7 +84,8 @@ impl App {
                 reset_limiter: LoginLimiter::new(Limits::from_config(config)),
                 mail,
                 mail_events,
-                settings,
+                pdf_extractor: Self::build_pdf_extractor(config)?,
+                paper_http: super::paper_remote::build_paper_http_client(Addresses::PublicOnly)?,
                 auth,
                 login_limiter,
                 password_work,
@@ -111,8 +106,8 @@ impl App {
                 )),
                 readiness: readiness::Kept::default(),
                 template_stock: template_stock::TemplateStock::default(),
-                exports,
-                imports,
+                exports: slots(config.max_concurrent_exports),
+                imports: slots(config.max_concurrent_imports),
                 collab,
                 server_lock: server_lock::Holder::default(),
                 shared_reads: SharedReads::default(),
@@ -123,13 +118,30 @@ impl App {
                 search,
                 assistant,
                 geo,
+                accounting,
                 reader,
                 basemap,
                 dav_token_limits,
+                settings,
+                paper_upkeep: super::paper_ingest::Upkeep::default(),
+                #[cfg(feature = "test-util")]
+                paper_remote_override: std::sync::Mutex::default(),
                 #[cfg(feature = "test-util")]
                 schedule_now_millis: std::sync::Mutex::default(),
             }),
         })
+    }
+
+    fn build_pdf_extractor(config: &Configuration) -> anyhow::Result<fvoci_pdf_text::Extractor> {
+        let cmd = match &config.collab.worker_command {
+            Some(w) => fvoci_pdf_text::ChildCommand::of_executable(w.program.clone()),
+            None => fvoci_pdf_text::ChildCommand::this_executable()
+                .context("unable to find the executable to start the PDF text extractor from")?,
+        };
+        Ok(fvoci_pdf_text::Extractor::new(
+            cmd,
+            fvoci_pdf_text::Limits::default(),
+        ))
     }
 
     /// Hands the store what the configuration sets of it: how many versions of a
@@ -144,6 +156,25 @@ impl App {
         store.set_file_versions_kept(config.max_file_versions);
         store.set_entitlement_mode(settings.entitlements());
         store.run_automations(automations::GATE);
+    }
+
+    fn build_password_work(config: &Configuration) -> HashQueue {
+        HashQueue::new(
+            usize::try_from(config.password_hash_concurrency).unwrap_or(usize::MAX),
+            usize::try_from(config.password_hash_queue).unwrap_or(usize::MAX),
+            std::time::Duration::from_secs(config.password_hash_queue_seconds),
+        )
+    }
+
+    fn build_accounting(
+        config: &Configuration,
+    ) -> anyhow::Result<Option<super::accounting_data::AccountingBridge>> {
+        config
+            .accounting_data
+            .service()?
+            .map(super::accounting_data::AccountingBridge::new)
+            .transpose()
+            .context("unable to set up the accounting data service's client")
     }
 
     fn build_mailer(
@@ -189,5 +220,25 @@ impl App {
         ))
         .context("unable to set up the client of the reader")?;
         Ok((webhooks, oidc, reader))
+    }
+
+    /// Waits for the turn to create a user's default category.
+    pub(crate) async fn default_category_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner.default_category.lock().await
+    }
+
+    /// Waits for the turn to check pending-upload limits and open a new upload session.
+    pub(crate) async fn opening_upload_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner.opening_upload.lock().await
+    }
+
+    /// Per-IP rate limits on failed WebDAV device token guesses.
+    pub(crate) fn dav_token_limits(&self) -> &crate::auth::api_token::TokenLimits {
+        &self.inner.dav_token_limits
+    }
+
+    /// Bounded large-upload concurrency slots and in-flight S3 part semaphore.
+    pub(crate) fn upload_concurrency(&self) -> &super::upload_limits::UploadConcurrency {
+        &self.inner.upload_concurrency
     }
 }

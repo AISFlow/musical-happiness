@@ -82,7 +82,8 @@ async fn without_the_database_the_server_is_alive_and_not_ready_and_says_no_more
 #[tokio::test]
 async fn readiness_refuses_a_database_missing_a_required_table() {
     let server = Setup::native().start().await;
-    server.execute_as_owner("DROP TABLE sessions").await;
+    // With what holds to its sessions: a step-up's challenge.
+    server.execute_as_owner("DROP TABLE sessions CASCADE").await;
     assert!(
         server.app.store().count_live_sessions(1, 0).await.is_err(),
         "session operations cannot run with the incomplete schema"

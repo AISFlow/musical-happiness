@@ -20,9 +20,11 @@ import type {
 } from '../state/backend.ts';
 
 import { safeOidcAuthorizationUrl } from '../state/oidc.ts';
+import type { OrgDeletion } from '../state/security.ts';
 
 import { userOf, workspacesOf, type Schemas } from './convert.ts';
 import type { Http } from './http.ts';
+import { orgDeletionsWaiting } from './org-deletions.ts';
 
 /**
  * The account as the server takes it: a handle or a display name that is empty is left
@@ -158,6 +160,7 @@ export class AccountRequests {
       mailEnabled: options.mailEnabled,
       emailVerification: options.emailVerification,
       organizationRequired: options.organizationRequired,
+      passkeys: options.passkeys,
     };
   }
 
@@ -314,6 +317,10 @@ export class AccountRequests {
     return workspacesOf(
       await this.#http.request<Schemas['UserWorkspace'][]>('/api/v1/users/me/workspaces'),
     );
+  }
+
+  orgDeletionsWaiting(): Promise<OrgDeletion[]> {
+    return orgDeletionsWaiting(this.#http);
   }
 
   async organizations(): Promise<UserOrganization[]> {
