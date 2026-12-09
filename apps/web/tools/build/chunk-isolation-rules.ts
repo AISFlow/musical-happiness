@@ -50,6 +50,9 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n-file-versions',
   'i18n-rnr',
   'i18n-fsrs',
+  'i18n-routines',
+  'i18n-accounting',
+  'i18n-catalog',
   'i18n-reader',
 ]);
 
@@ -68,6 +71,9 @@ export const FORBIDDEN_PREAUTH_MODULES = [
   'src/lib/state/memory/operator-shared.ts',
   'src/lib/state/operator-mail.svelte.ts',
   'src/lib/features/operator-admin/MailSuppressionsTab.svelte',
+  'src/lib/features/operator-admin/SecretModulesForm.svelte',
+  'src/lib/state/memory/secret-modules.ts',
+  'src/app/AccountingNavButton.svelte',
   'src/lib/components/file-viewer/FileVersionDiffDialog.svelte',
   'src/lib/components/file-viewer/FileEditor.svelte',
   'src/lib/file-viewer/editing.svelte.ts',
@@ -75,6 +81,9 @@ export const FORBIDDEN_PREAUTH_MODULES = [
   'src/lib/features/wiki/ImportDocumentDialog.svelte',
   'src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
   'src/lib/features/board-import/spreadsheet-mapping.ts',
+  'src/app/MigrationHubPage.svelte',
+  'src/lib/api/migrations.ts',
+  'src/lib/state/memory/migrations.ts',
 ] as const;
 
 /** Lazy-split module suffixes forbidden inside `WorkspaceShellHost`, `BoardPage`, `WikiPage`, and `FileViewer` static closures. */
@@ -108,6 +117,9 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/state/memory/operator-shared.ts',
   'src/lib/state/operator-mail.svelte.ts',
   'src/lib/features/operator-admin/MailSuppressionsTab.svelte',
+  'src/lib/features/operator-admin/SecretModulesForm.svelte',
+  'src/lib/state/memory/secret-modules.ts',
+  'src/app/AccountingNavButton.svelte',
   'src/lib/features/academic/AcademicStudio.svelte',
   'src/lib/features/academic/stats/ols.ts',
   'src/lib/features/academic/export/docx.ts',
@@ -145,6 +157,18 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/fsrs.ts',
   'src/lib/state/fsrs.svelte.ts',
   'src/lib/state/memory/fsrs.ts',
+  'src/lib/api/routines.ts',
+  'src/lib/state/memory/routines.ts',
+  'src/app/MigrationHubPage.svelte',
+  'src/lib/api/migrations.ts',
+  'src/lib/state/memory/migrations.ts',
+  'src/app/AccountingNavButton.svelte',
+  'src/app/AccountingDataPage.svelte',
+  'src/lib/api/accounting-data.ts',
+  'src/lib/features/accounting-data/AccountingWorkbench.svelte',
+  'src/lib/features/accounting-data/workbench.svelte.ts',
+  'src/app/CatalogPage.svelte',
+  'src/lib/api/catalogs.ts',
   'src/lib/components/page-banner/PageBannerHeader.svelte',
   'src/lib/components/page-banner/banner-state.svelte.ts',
   'src/lib/api/appearances.ts',
@@ -200,6 +224,28 @@ export const LAZY_FEATURES: readonly {
   // into pre-auth boot, WorkspaceShellHost, Kanban, BoardPage, WikiPage, or FileViewer.
   { directory: 'node_modules/katex/', opens: [] },
   { directory: 'src/lib/features/fsrs/', opens: [] },
+  // Routines and their grass: their page, and Today's strip, which the hub fetches when shown.
+  { directory: 'src/lib/features/routines/', opens: [] },
+  { directory: 'src/lib/features/migration-hub/', opens: [] },
+  // The secret accounting data workbench: fetched only when its page opens, which only an
+  // organization the operator turned the module on for has (`WorkspacePane`); its calls
+  // come with it (`ServerRequests.accountingData`).
+  {
+    directory: 'src/lib/features/accounting-data/',
+    opens: [],
+    elsewhere: [
+      'src/app/AccountingDataPage.svelte',
+      'src/app/AccountingNavButton.svelte',
+      'src/lib/api/accounting-data.ts',
+    ],
+  },
+  // The taste and place catalogs: fetched with their page (`CatalogPage`), their client
+  // with them (`ServerRequests.catalogs`), the vector map only when the map is shown.
+  {
+    directory: 'src/lib/features/catalog/',
+    opens: [],
+    elsewhere: ['src/lib/api/catalogs.ts', 'src/app/CatalogPage.svelte'],
+  },
   // The reader (clips, feeds, highlights): its page is fetched when it is opened, its
   // client (`api/reader.ts`) on its first request.
   { directory: 'src/lib/features/reader/', opens: [], elsewhere: ['src/lib/api/reader.ts'] },

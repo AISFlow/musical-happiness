@@ -99,6 +99,9 @@ pub(crate) async fn remove_containers(
     Ok(Purged { records, files })
 }
 
+/// Gives back the blobs that go with the containers besides their files, in the same
+/// pass: a workspace that goes takes its catalog covers, its WebDAV drive and the covers
+/// of its pages and boards along; a due purge, the covers whose page or board went.
 async fn collect_sidecar_blobs(
     scope: &mut Scope<'_>,
     which: Trashed<'_>,
@@ -107,6 +110,11 @@ async fn collect_sidecar_blobs(
 ) -> Result<(), StoreError> {
     match which {
         Trashed::OfWorkspace(workspace_id) => {
+            let covers = crate::catalogs::release_workspace_covers(scope, workspace_id).await?;
+            for (blob, org_id, bytes) in covers {
+                deltas.push((blob, org_id.clone(), -1));
+                *freed_by_org.entry(org_id).or_default() += bytes;
+            }
             let (of_drive, drive_bytes) =
                 crate::dav::tree::take_workspace_tree_in_tx(scope, workspace_id).await?;
             let (of_appearances, appearance_bytes) =

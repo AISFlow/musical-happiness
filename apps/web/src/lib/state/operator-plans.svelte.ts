@@ -9,6 +9,8 @@ import type {
   EntitlementGrantRequest,
   OperatorOrgEntitlements,
   OperatorProductStats,
+  OperatorSecretModules,
+  OperatorSecretModulesRequest,
 } from './plan-types.ts';
 
 /** What the owning store does for this one. */
@@ -17,6 +19,8 @@ export interface OperatorPlansHooks {
   intercept(error: unknown): boolean;
   /** Called after a plan was set: the overview's counts of the records moved. */
   changed(): Promise<void>;
+  /** Called after a secret module was switched: the workspaces list it. */
+  secretSwitched?(): void;
 }
 
 export class OperatorPlansStore {
@@ -25,6 +29,8 @@ export class OperatorPlansStore {
 
   /** The plan read or set last, of the organization named last. */
   plan = $state.raw<OperatorOrgEntitlements | undefined>(undefined);
+  /** Its secret modules, read with the plan; undefined while they are not. */
+  secret = $state.raw<OperatorSecretModules | undefined>(undefined);
   loading = $state(false);
   error = $state.raw<unknown>(undefined);
 
@@ -52,11 +58,15 @@ export class OperatorPlansStore {
   async load(orgId: string): Promise<void> {
     const gen = ++this.#gen;
     this.plan = undefined;
+    this.secret = undefined;
     this.loading = true;
     this.error = undefined;
     try {
-      const plan = await this.#api.orgEntitlements(orgId);
-      if (gen === this.#gen) this.plan = plan;
+      const [plan, secret] = await Promise.all([
+        this.#api.orgEntitlements(orgId),
+        this.#api.orgSecretModules(orgId),
+      ]);
+      if (gen === this.#gen) [this.plan, this.secret] = [plan, secret];
     } catch (error) {
       if (gen === this.#gen && !this.#hooks.intercept(error)) this.error = error;
     } finally {
@@ -68,6 +78,7 @@ export class OperatorPlansStore {
   forget(): void {
     this.#gen++;
     this.plan = undefined;
+    this.secret = undefined;
     this.loading = false;
     this.error = undefined;
   }
@@ -90,6 +101,31 @@ export class OperatorPlansStore {
     }
     if (gen !== this.#gen) return undefined;
     this.plan = set;
+    await this.#hooks.changed();
+    return set;
+  }
+
+  /**
+   * Turns the secret modules of the organization shown on or off as `request` says,
+   * and shows them as set. Rejects with what the server refused, for the form to say;
+   * undefined when the owning store handled it, or the organization shown changed.
+   */
+  async switchSecret(
+    request: OperatorSecretModulesRequest,
+  ): Promise<OperatorSecretModules | undefined> {
+    const shown = this.secret;
+    if (!shown) return undefined;
+    const gen = this.#gen;
+    let set: OperatorSecretModules;
+    try {
+      set = await this.#api.setOrgSecretModules(shown.orgId, request);
+    } catch (error) {
+      if (this.#hooks.intercept(error)) return undefined;
+      throw error;
+    }
+    if (gen !== this.#gen) return undefined;
+    this.secret = set;
+    this.#hooks.secretSwitched?.();
     await this.#hooks.changed();
     return set;
   }

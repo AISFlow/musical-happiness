@@ -25,6 +25,8 @@ import type {
   EntitlementGrantRequest,
   OperatorOrgEntitlements,
   OperatorProductStats,
+  OperatorSecretModules,
+  OperatorSecretModulesRequest,
 } from '../state/plan-types.ts';
 
 import type { Schemas } from './convert.ts';
@@ -117,6 +119,25 @@ export class ServerOperatorAdmin implements OperatorAdminApi {
     const json: Schemas['EntitlementGrantRequest'] = request;
     return this.#http.request<Schemas['OperatorOrgEntitlements']>(
       '/api/v1/operator/orgs/{orgId}/entitlements',
+      { orgId },
+      { method: 'PUT', json },
+    );
+  }
+
+  orgSecretModules(orgId: string): Promise<OperatorSecretModules> {
+    return this.#http.request<Schemas['OperatorSecretModules']>(
+      '/api/v1/operator/orgs/{orgId}/secret-modules',
+      { orgId },
+    );
+  }
+
+  setOrgSecretModules(
+    orgId: string,
+    request: OperatorSecretModulesRequest,
+  ): Promise<OperatorSecretModules> {
+    const json: Schemas['OperatorSecretModulesRequest'] = request;
+    return this.#http.request<Schemas['OperatorSecretModules']>(
+      '/api/v1/operator/orgs/{orgId}/secret-modules',
       { orgId },
       { method: 'PUT', json },
     );

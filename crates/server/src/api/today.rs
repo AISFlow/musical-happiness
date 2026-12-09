@@ -1,5 +1,9 @@
 //! Account-wide (`GET /users/me/today`) and workspace (`GET /w/{workspaceId}/today`)
 //! `'Today'` hub endpoints.
+//!
+//! The workspace's routines, whose day Today's strip checks in, are served from `routines`.
+
+mod routines;
 
 use axum::extract::State;
 use axum::http::HeaderMap;
@@ -18,6 +22,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_account_today))
         .routes(routes!(handle_get_workspace_today))
+        .merge(routines::routes())
 }
 
 /// Today across all open workspaces

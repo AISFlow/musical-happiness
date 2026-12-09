@@ -239,19 +239,16 @@
           ...(shownHost ? transclusionEntry(current) : []),
         ]
       : undefined;
-  /** The studios, where the body's page offers them; read when the editor is made. */
-  const studio = untrack(() => academic);
-  const filingStudio = untrack(() => filing);
   const bookmark: BookmarkCardOptions = {
     unfurl: (url: string) =>
       unfurlBookmark ? unfurlBookmark(url) : Promise.reject(new Error('unfurl unavailable')),
     choices: choiceList({ kind: 'bookmark-paste', label: m.editor_bookmark_paste_label }),
   };
 
-  /** The slash menu: the kinds of block, tables, board views, and a file where files can be added (block-menu.ts). */
+  /** The slash menu: the kinds of block, tables, board views, studios where enabled, and a file where files can be added (block-menu.ts). */
   const slashMenu = SlashMenu.configure({
     entries: (current) =>
-      slashEntries(current, uploadFile !== undefined, wideEntries, studio, filingStudio),
+      slashEntries(current, uploadFile !== undefined, wideEntries, academic, filing),
     render: suggestionList({ kind: 'slash', label: m.editor_slash_label }),
   });
 

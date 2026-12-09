@@ -68,7 +68,13 @@ struct FetchedHtml {
 impl BookmarkClient {
     /// Builds a guarded bookmark unfurl client for `addresses`.
     pub(crate) fn new(addresses: Addresses) -> Result<Self, reqwest::Error> {
-        let resolver = CheckedResolver::new(addresses);
+        Self::resolving_with(CheckedResolver::new(addresses), addresses)
+    }
+
+    fn resolving_with(
+        resolver: CheckedResolver,
+        addresses: Addresses,
+    ) -> Result<Self, reqwest::Error> {
         let http = guarded_client_with(resolver)
             .connect_timeout(CONNECT_TIMEOUT)
             .referer(false)
@@ -107,15 +113,7 @@ impl BookmarkClient {
                 .header("accept-encoding", "identity")
                 .send()
                 .await
-                .map_err(|err| {
-                    if is_refused_address(&err) {
-                        UnfurlFailure::Refused("bookmark host resolved to a non-public IP address")
-                    } else if err.is_timeout() {
-                        UnfurlFailure::Fetch("bookmark target timed out")
-                    } else {
-                        UnfurlFailure::Fetch("bookmark target could not be reached")
-                    }
-                })?;
+                .map_err(fetch_failure)?;
             let status = response.status().as_u16();
             if matches!(status, 301 | 302 | 303 | 307 | 308) {
                 let Some(loc) = response
@@ -134,10 +132,7 @@ impl BookmarkClient {
                         "bookmark exceeded maximum of 3 redirects",
                     ));
                 }
-                let joined = url
-                    .join(loc)
-                    .map_err(|_| UnfurlFailure::Refused("redirect Location is not a valid URL"))?;
-                url = validate_bookmark_url(joined, self.addresses)?;
+                url = next_hop(&url, loc, self.addresses)?;
                 continue;
             }
             if !(200..=299).contains(&status) {
@@ -167,6 +162,20 @@ impl BookmarkClient {
 }
 
 /// Validates an `http://` or `https://` URL through [`crate::egress::check_target`].
+/// What the client is told of a request that failed, with its cause logged (without
+/// the address, which is the member's).
+fn fetch_failure(err: reqwest::Error) -> UnfurlFailure {
+    let failure = if is_refused_address(&err) {
+        UnfurlFailure::Refused("bookmark host resolved to a non-public IP address")
+    } else if err.is_timeout() {
+        UnfurlFailure::Fetch("bookmark target timed out")
+    } else {
+        UnfurlFailure::Fetch("bookmark target could not be reached")
+    };
+    tracing::debug!(error = %err.without_url(), "a bookmark fetch failed");
+    failure
+}
+
 fn parse_and_validate_url(raw: &str, addresses: Addresses) -> Result<Url, UnfurlFailure> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -175,6 +184,15 @@ fn parse_and_validate_url(raw: &str, addresses: Addresses) -> Result<Url, Unfurl
     let parsed = Url::parse(trimmed)
         .map_err(|_| UnfurlFailure::Refused("bookmark URL must be a valid http or https URL"))?;
     validate_bookmark_url(parsed, addresses)
+}
+
+/// The URL a redirect's `Location` names from `url`, checked as the first one was before
+/// it is followed.
+fn next_hop(url: &Url, location: &str, addresses: Addresses) -> Result<Url, UnfurlFailure> {
+    let joined = url
+        .join(location)
+        .map_err(|_| UnfurlFailure::Refused("redirect Location is not a valid URL"))?;
+    validate_bookmark_url(joined, addresses)
 }
 
 fn validate_bookmark_url(mut url: Url, addresses: Addresses) -> Result<Url, UnfurlFailure> {
@@ -243,11 +261,10 @@ async fn read_bounded_body(mut response: reqwest::Response) -> Result<Vec<u8>, U
         ));
     }
     let mut buf = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| UnfurlFailure::Fetch("error reading bookmark response stream"))?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(|err| {
+        tracing::debug!(error = %err.without_url(), "a bookmark response broke off");
+        UnfurlFailure::Fetch("error reading bookmark response stream")
+    })? {
         if buf.len().saturating_add(chunk.len()) > UNFURL_MAX_BYTES {
             return Err(UnfurlFailure::Fetch(
                 "bookmark response exceeds 1 MiB limit",
@@ -268,7 +285,8 @@ fn extract_metadata(fetched: &FetchedHtml) -> UnfurledBookmark {
     let mut twitter_desc = None;
     let mut site_name = None;
     for idx in page.elements("meta") {
-        let Some(content) = page.attr(idx, "content") else {
+        // A blank value says nothing: it leaves the next source of the field its turn.
+        let Some(content) = page.attr(idx, "content").filter(|c| !c.trim().is_empty()) else {
             continue;
         };
         let key = page
@@ -294,13 +312,16 @@ fn extract_metadata(fetched: &FetchedHtml) -> UnfurledBookmark {
         .first()
         .map(|&idx| page.text_bounded(idx, BOOKMARK_TITLE_MAX_CHARS * 2));
     let domain = canonical_domain(&page, &fetched.final_url);
-    let title_raw = og_title.or(twitter_title).or(doc_title).unwrap_or_default();
-    let mut title = sanitize_bookmark_text(&title_raw, BOOKMARK_TITLE_MAX_CHARS);
-    if title.is_empty() {
-        title.clone_from(&domain);
-    }
-    let desc_raw = og_desc.or(meta_desc).or(twitter_desc).unwrap_or_default();
-    let description = sanitize_bookmark_text(&desc_raw, BOOKMARK_DESCRIPTION_MAX_CHARS);
+    let title = first_shown(
+        [og_title, twitter_title, doc_title],
+        BOOKMARK_TITLE_MAX_CHARS,
+    )
+    .unwrap_or_else(|| domain.clone());
+    let description = first_shown(
+        [og_desc, meta_desc, twitter_desc],
+        BOOKMARK_DESCRIPTION_MAX_CHARS,
+    )
+    .unwrap_or_default();
     let site_name =
         sanitize_bookmark_text(&site_name.unwrap_or_default(), BOOKMARK_SITE_NAME_MAX_CHARS);
     UnfurledBookmark {
@@ -310,6 +331,16 @@ fn extract_metadata(fetched: &FetchedHtml) -> UnfurledBookmark {
         description,
         site_name,
     }
+}
+
+/// The first of `sources`, in their order, that still says something once sanitized: one
+/// left empty (only spaces or invisible characters) gives the next its turn.
+fn first_shown<const N: usize>(sources: [Option<String>; N], max_units: usize) -> Option<String> {
+    sources
+        .into_iter()
+        .flatten()
+        .map(|raw| sanitize_bookmark_text(&raw, max_units))
+        .find(|text| !text.is_empty())
 }
 
 fn canonical_domain(page: &dom::Page, final_url: &Url) -> String {
@@ -407,40 +438,12 @@ impl App {
         let fetched = client.fetch_html(url).await.map_err(map_unfurl_failure)?;
         tokio::task::spawn_blocking(move || extract_metadata(&fetched))
             .await
-            .map_err(|_| AppError::internal("bookmark HTML parser panicked"))
+            .map_err(|error| {
+                tracing::error!(%error, "the bookmark HTML parser did not finish");
+                AppError::internal("bookmark HTML parser panicked")
+            })
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn validates_http_and_https_while_refusing_private_and_credentialed_urls() {
-        assert!(
-            parse_and_validate_url("https://example.com/docs#sec", Addresses::PublicOnly).is_ok()
-        );
-        assert!(parse_and_validate_url("http://example.com/legacy", Addresses::PublicOnly).is_ok());
-        for bad in [
-            "ftp://example.com/",
-            "javascript:alert(1)",
-            "file:///etc/passwd",
-            "https://user:pass@example.com/",
-            "http://127.0.0.1/",
-            "https://10.0.0.1/",
-            "http://169.254.169.254/latest/meta-data/",
-            "http://[::1]/",
-            "https://[fe80::1]/",
-            "http://0x7f.1/",
-            "http://0177.0.0.1/",
-        ] {
-            assert!(
-                matches!(
-                    parse_and_validate_url(bad, Addresses::PublicOnly),
-                    Err(UnfurlFailure::Refused(_))
-                ),
-                "expected refusal for {bad}"
-            );
-        }
-    }
-}
+mod tests;

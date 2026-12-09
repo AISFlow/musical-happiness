@@ -79,7 +79,10 @@ const DOCUMENT_COLUMNS: &str = "b.id, w.org_id, bo.workspace_id, b.container_id,
 /// Starts the statement that reads `columns` of the blocks that have a document, with
 /// their boards `bo` and workspaces `w`: the cards and the pages of the boards and
 /// wikis that are no templates, but no block whose `isTemplate` is `true` (for a card,
-/// a template of its board's cards). What is in the trash is no block, and has none. More `AND` conditions on `b` may follow.
+/// a template of its board's cards). What is in the trash is no block, and has none. A
+/// trip's notes are pages too, but no trip is held in the index: they are searched in
+/// the database, by who reads the trip (`trips::search`). More `AND` conditions on `b`
+/// may follow.
 pub(crate) fn select_documents(scope: &Scope<'_>, columns: &'static str) -> Sql {
     // Only the JSON `true`, as `block_derived` reads it: not `1`, nor `"true"`.
     let no_template = scope.json_is_not_true("b.fields", fvoci_model::TEMPLATE_FIELD);
@@ -91,7 +94,9 @@ pub(crate) fn select_documents(scope: &Scope<'_>, columns: &'static str) -> Sql 
     sql.push(&scope.same_organization(&[("bo", "b")]))
         .push(" JOIN workspaces AS w ON w.id = bo.workspace_id")
         .push(&scope.same_organization(&[("w", "bo")]))
-        .push(" WHERE bo.is_template = false AND bo.is_builtin = false AND ")
+        .push(" WHERE bo.is_template = false AND bo.is_builtin = false")
+        .push_bind(" AND bo.kind <> ", ContainerKind::Trip.as_str())
+        .push(" AND ")
         .push(&no_template)
         .push(" AND b.type IN (")
         .bind_list(

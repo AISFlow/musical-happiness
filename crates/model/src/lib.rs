@@ -2,8 +2,8 @@
 
 #[macro_use]
 mod words;
-
 mod account_deletion;
+pub mod accounting_data;
 mod ai;
 mod allowlist;
 mod api_token;
@@ -26,6 +26,7 @@ mod card_event;
 mod card_order;
 mod card_property;
 mod card_revert;
+pub mod catalog;
 mod category;
 mod client_config;
 mod collection_source;
@@ -84,6 +85,7 @@ pub mod reader;
 mod recurrence;
 mod refusal;
 mod relation;
+pub mod routine;
 mod search;
 mod serde_util;
 mod settings;
@@ -97,6 +99,7 @@ mod time_entry;
 mod today;
 mod trip;
 mod trip_geo;
+mod trip_places;
 mod trip_settlement;
 mod unit;
 mod unit_progress;
@@ -108,8 +111,6 @@ mod view_fields;
 mod webhook;
 pub mod wiki_seal;
 mod workspace;
-mod workspace_entry;
-
 pub use account_deletion::{
     ACCOUNT_DELETION_GRACE_DAYS, AccountDeletion, AccountDeletionAsked, DeleteAccountRequest,
     DeletionProof, Leaving, LeavingOrganization, OrganizationName,
@@ -211,12 +212,10 @@ pub use category::{
     CategoryError, CategoryType, ContainerCategoryWebsocketData, DEFAULT_CATEGORY_NAME,
     SidebarVisibility,
 };
-pub use client_config::ClientConfig;
 pub use collection_source::{
     AccountOrigin, CollectionNotice, CollectionSource, DirectCollection, InvitationCollection,
     OidcCollection, SuspensionLaw, SuspensionRight,
 };
-pub use comment_version::CommentVersion;
 pub use compliance::{
     AdminPrivilegeChannel, AdminPrivilegeEntry, AdminPrivilegePage, ConsentRecord, ConsentSource,
     OPERATOR_NOTE_MAX_CHARS, OPERATOR_REASON_MAX_CHARS, OPERATOR_REGISTER_DEFAULT_LIMIT,
@@ -273,7 +272,6 @@ pub use date_value::{
     DateValueError, add_days, check_date_value, date_property_ids, day_at, days_between,
     is_calendar_date, move_dates, utc_date,
 };
-pub use deleted_item::DeletedItem;
 pub use diary::{
     DAYS_PER_LIST, DIARIES_PER_SPACE, DeletedDiaryEntry, DiaryDate, DiaryDay, DiaryEntry,
     DiaryEntryPatch, DiaryMaking, DiaryRun, ENTRIES_PER_DIARY, ENTRY_BODY_UPDATED_AT_FIELD,
@@ -326,8 +324,6 @@ pub use handle::{
     derive_handle_base, handle, handle_member, made_handle_in_password, numbered_handles,
     random_handle,
 };
-pub use hidden::is_invisible_or_control;
-pub use id::{is_id, new_id};
 pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
     Invitation, InvitationMail, InvitationPreview, InvitationToken, NewInvitation,
@@ -369,7 +365,9 @@ pub use page::{
     DeletedPage, NewPage, OrderError, PAGE_ICON_FIELD, PAGE_ORDER_FIELD, Page, PageDuplicate,
     PageMove, PageNode, PagePatch, is_order, order_between, sort_pages,
 };
-pub use page_tree::{DEFAULT_PAGE_DEPTH, DEFAULT_WIKI_PAGES, PageLimits, PageTree, Place};
+pub use page_tree::{
+    DEFAULT_PAGE_DEPTH, DEFAULT_WIKI_PAGES, PageLimits, PageTree, Place, spread_orders,
+};
 pub use person_name::{
     Credential, MAX_CREDENTIALS, NAME_PART_MAX_LENGTH, NameShown, PersonName, PersonNameChange,
     Title, UnknownCode,
@@ -432,29 +430,26 @@ pub use time_entry::{
 };
 pub use today::{
     AccountToday, TODAY_SECTION_LIMIT, TodayCardItem, TodayMeetingItem, TodayReviewEntry,
-    TodayTripCancelWarning, TodayTripCheckinSummary, TodayTripItem, TodayTripStopSummary,
-    TodayUnitEntry, TodayWorkspaceMeta, WorkspaceToday,
+    TodayTripItem, TodayTripNote, TodayUnitEntry, TodayWorkspaceMeta, WorkspaceToday,
 };
 pub use trip::{
-    NewTripBooking, NewTripContact, NewTripExpense, NewTripPackingItem, NewTripStop, NewTripTask,
-    NewTripTraveler, NewTripWishlistItem, ParseTripEnumError, SharedTripSnapshot,
-    TRIP_MAX_AMOUNT_MINOR, TRIP_MAX_CURRENCY_CHARS, TRIP_MAX_FILE_IDS, TRIP_MAX_NOTE_CHARS,
-    TRIP_MAX_POLYLINE_CHARS, TRIP_MAX_PRINCIPLES, TRIP_MAX_SHORT_CHARS, TRIP_MAX_SORT_ORDER,
-    TRIP_MAX_SPLITS_PER_EXPENSE, TRIP_MAX_TITLE_CHARS, TRIP_MAX_URL_CHARS, TripBooking,
-    TripBookingKind, TripBookingPatch, TripContact, TripContactPatch, TripDayShiftRequest,
-    TripDayShiftResult, TripExpense, TripExpenseCategory, TripExpensePatch, TripExpenseSplit,
-    TripExpenseSplitInput, TripExpenseSplitMode, TripImportCounts, TripImportResult, TripList,
-    TripPackingItem, TripPackingItemPatch, TripPackingScope, TripSettings, TripSettingsUpdate,
-    TripSnapshot, TripStop, TripStopDemoteRequest, TripStopPatch, TripTask, TripTaskPatch,
-    TripTransitMode, TripTraveler, TripTravelerPatch, TripWishlistCategory, TripWishlistItem,
-    TripWishlistItemPatch, TripWishlistPromoteRequest, is_trip_date_time, is_web_url,
-    validate_expense_splits,
+    NewTripExpense, NewTripNote, NewTripTraveler, ParseTripEnumError, SharedTripSnapshot,
+    TRIP_DAY_DATE_FIELD, TRIP_MAX_AMOUNT_MINOR, TRIP_MAX_CURRENCY_CHARS, TRIP_MAX_FILE_IDS,
+    TRIP_MAX_NOTE_CHARS, TRIP_MAX_SEEDED_DAYS, TRIP_MAX_SHORT_CHARS, TRIP_MAX_SORT_ORDER,
+    TRIP_MAX_SPLITS_PER_EXPENSE, TRIP_MAX_TITLE_CHARS, TRIP_SECTION_FIELD, TripExpense,
+    TripExpenseCategory, TripExpensePatch, TripExpenseSplit, TripExpenseSplitInput,
+    TripExpenseSplitMode, TripImportCounts, TripImportResult, TripList, TripNote, TripNotePatch,
+    TripNoteSeed, TripSectionKind, TripSeedLanguage, TripSettings, TripSettingsUpdate,
+    TripSnapshot, TripTransitMode, TripTraveler, TripTravelerPatch, check_note_fields, is_web_url,
+    note_field_map, note_fields, seed_trip_notes, validate_expense_splits,
 };
 pub use trip_geo::{
-    LONG_DRIVE_FUEL_THRESHOLD_KM, ShiftedStopTimes, TripDaySummary, TripShiftError,
-    build_trip_days_and_enrich_stops, compute_stay_minutes, decode_polyline,
-    estimate_route_haversine, format_hhmm, haversine_km, parse_hhmm, parse_location_text,
-    plan_day_shift,
+    decode_polyline, estimate_route_haversine, format_hhmm, parse_hhmm, parse_location_text,
+};
+pub use trip_places::{
+    NotePlace, TRIP_MAX_PLACES_PER_NOTE, TRIP_NOTE_LINE_TYPES, TRIP_PLACE_LABEL_MAX_CHARS,
+    TripDaySummary, TripLeg, TripNotePlace, TripPlan, extract_note_places,
+    extract_trip_note_places,
 };
 pub use trip_settlement::{
     TripCategoryTotal, TripCurrencyTotal, TripDayExpenseTotal, TripSettlementSummary,
@@ -499,5 +494,6 @@ pub use webhook::{
     WebhookEndpointPatch, WebhookEvent, WebhookEventType, WebhookFormSubmission, WebhookMember,
     WebhookPayload, WebhookPayloadFormat, WebhookTest,
 };
-pub use workspace::{GuestInvitationsChange, Workspace};
-pub use workspace_entry::WorkspaceEntry;
+pub use workspace::{GuestInvitationsChange, Workspace, WorkspaceEntry};
+pub use {client_config::ClientConfig, comment_version::CommentVersion, deleted_item::DeletedItem};
+pub use {hidden::is_invisible_or_control, id::is_id, id::new_id};

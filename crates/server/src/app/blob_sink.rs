@@ -1,19 +1,15 @@
-//! Unified constant-memory streaming blob sink (`StreamingBlobSink`) with Cloudflare R2
-//! strict `10 MiB` equal non-trailing part-length enforcement, incremental SHA-256,
-//! atomic organization storage reservation, and content deduplication (`blobs`).
-//!
-//! Shared by HTTP single-request uploads, TUS v1.0.0, and WebDAV `PUT`:
-//! - Holds at most one bounded [`BLOB_PART_BYTES`] (`10,485,760` B) buffer per upload.
-//! - Streams `<= 10 MiB` bypass multipart (zero `PutObject` on dedup hit; one `PutObject`
-//!   to `blobs/{uuid}` on miss).
-//! - Streams `> 10 MiB` emit strictly `10,485,760`-byte non-trailing `UploadPart`s,
-//!   bounded by `max_in_flight_s3_parts`, and atomically deduplicate on completion.
-//! - Reservation lives inside the sink; dropping an unfinished sink immediately aborts
-//!   multipart, removes temp files, releases the reservation, and counts the abort metric.
+//! Unified constant-memory streaming blob sink (`StreamingBlobSink`) shared by HTTP
+//! single-request uploads, TUS v1.0.0, and WebDAV `PUT`:
+//! - Holds at most one bounded [`BLOB_PART_BYTES`] (`10,485,760` B) buffer per upload;
+//!   `<= 10 MiB` bypasses multipart, `> 10 MiB` emits equal `10 MiB` non-trailing parts.
+//! - Tracks incremental SHA-256, atomic storage reservation, and content deduplication,
+//!   and cleans up multipart/temp/reservation on drop.
 
+mod cover;
 mod dav;
 mod finalize;
 
+pub(crate) use self::cover::CoverPlace;
 pub use self::dav::DavPutTarget;
 pub(crate) use self::dav::cleanup_dav_outcome;
 
@@ -21,13 +17,14 @@ use std::path::PathBuf;
 
 use bytes::Bytes;
 use fvoci_model::{BLOB_PART_BYTES, BlobKey, BlobRef, CleanFilename, FileRecord, new_id};
-use fvoci_store::CommitBlobFile;
+use fvoci_store::BlobAttach;
 use sha2::{Digest as _, Sha256};
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt as _;
 
+pub(super) use self::finalize::HeldBlob;
 pub(crate) use self::finalize::finish_blob_outcome;
-use self::finalize::{abort_reason_for, cleanup_aborted_sink};
+use self::finalize::{Reservation, abort_reason_for, cleanup_aborted_sink};
 use super::App;
 use super::files::{
     StoredTextExtraction, apply_text_extraction, extract_captured_upload, stored_extension,
@@ -246,8 +243,30 @@ impl StreamingBlobSink {
     /// # Errors
     ///
     /// Returns `507 storage_full` or storage/database errors; aborts cleanly on error.
-    pub async fn finish(mut self) -> Result<SinkOutcome, AppError> {
-        let result = self.finish_inner(None).await;
+    pub async fn finish(self) -> Result<SinkOutcome, AppError> {
+        self.finish_recording(None).await
+    }
+
+    /// Finalizes the upload and records `attach` (the cover of a catalog entry) in the
+    /// same transaction as the blob's deduplication and the settlement of its
+    /// reservation: no reference is ever counted without what holds it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `404` if what `attach` names is gone, `507 storage_full`, or
+    /// storage/database errors; aborts cleanly on error.
+    pub(crate) async fn finish_attached(
+        self,
+        attach: BlobAttach<'_>,
+    ) -> Result<SinkOutcome, AppError> {
+        self.finish_recording(Some(attach)).await
+    }
+
+    async fn finish_recording(
+        mut self,
+        attach: Option<BlobAttach<'_>>,
+    ) -> Result<SinkOutcome, AppError> {
+        let result = self.finish_inner(attach, Reservation::Settle).await;
         if let Err(error) = result {
             let reason = abort_reason_for(&error);
             self.abort_internal(reason).await;
@@ -269,7 +288,7 @@ impl StreamingBlobSink {
             None => CapturedUpload::NotCandidate,
         };
         let extraction = extract_captured_upload(captured).await;
-        let result = self.finish_inner(None).await;
+        let result = self.finish_inner(None, Reservation::Settle).await;
         match result {
             Ok(outcome) => {
                 self.finished = true;
@@ -325,11 +344,11 @@ impl StreamingBlobSink {
             blob_id: None,
         };
         apply_text_extraction(&mut record, extraction);
-        let attach = CommitBlobFile {
+        let attach = BlobAttach::File {
             file: &record,
             complete_upload: None,
         };
-        let result = self.finish_inner(Some(attach)).await;
+        let result = self.finish_inner(Some(attach), Reservation::Settle).await;
         if let Err(error) = result {
             let reason = abort_reason_for(&error);
             self.abort_internal(reason).await;

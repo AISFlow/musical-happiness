@@ -9,9 +9,15 @@ use fvoci_model::{
     BlobKey, Block, BlockType, Container, ContainerKind, ContainerVisibility, Sha256Digest,
     Workspace, new_id,
 };
-use fvoci_store::{Erasing, ErasureEnd, ErasureStart, Store};
+use fvoci_store::{
+    AppearanceMutation, CommitCover, Erasing, ErasureEnd, ErasureStart, LooseState,
+    SettleReservation, Store, StoreError,
+};
 
 use crate::common;
+
+/// The storage cap of the tests' organizations.
+const CAP: i64 = 10 * 1024 * 1024;
 
 pub(crate) async fn seed_for_tenancy(store: &Store, workspace_id: &str, board_id: &str) {
     let outcome = store
@@ -36,25 +42,78 @@ pub(crate) async fn seed_for_tenancy(store: &Store, workspace_id: &str, board_id
     );
 }
 
-async fn commit_cover_blob(store: &Store, seed: u8, size: i64) -> (String, String) {
-    let blob_id = new_id();
-    let path = BlobKey::for_id(&blob_id);
-    let digest = Sha256Digest::from([seed; 32]);
+/// A cover image to upload in a test: its target, its content (`seed` repeated) and type.
+#[derive(Clone, Copy)]
+struct Cover<'a> {
+    workspace_id: &'a str,
+    target_kind: AppearanceTargetKind,
+    target_id: &'a str,
+    seed: u8,
+    size: i64,
+    mime: CoverMime,
+}
+
+impl<'a> Cover<'a> {
+    fn of(
+        workspace_id: &'a str,
+        (target_kind, target_id): (AppearanceTargetKind, &'a str),
+        seed: u8,
+        size: i64,
+        mime: CoverMime,
+    ) -> Self {
+        Self {
+            workspace_id,
+            target_kind,
+            target_id,
+            seed,
+            size,
+            mime,
+        }
+    }
+}
+
+/// Uploads `cover` as the blob sink does: the organization's blob of the content if it
+/// has one, else the object marked as being written and committed with the cover.
+/// Returns the outcome and the blob the cover names, with its path.
+async fn upload_cover(store: &Store, cover: Cover<'_>) -> (AppearanceMutation, String, String) {
     let res = store
-        .reserve_storage(size, 10 * 1024 * 1024, i64::MAX)
+        .reserve_storage(cover.size, CAP, i64::MAX)
         .await
         .expect("reserve storage");
-    store
-        .mark_writing(&path, i64::MAX)
+    let commit = CommitCover {
+        workspace_id: cover.workspace_id,
+        target_kind: cover.target_kind,
+        target_id: cover.target_id,
+        mime: cover.mime,
+        sha256: Sha256Digest::from([cover.seed; 32]),
+        size: cover.size,
+        reservation: SettleReservation {
+            id: &res.id,
+            cap: CAP,
+        },
+    };
+    let hit = store.commit_cover_blob_hit(commit).await.expect("hit");
+    let outcome = if let Some(outcome) = hit {
+        outcome
+    } else {
+        let blob_id = new_id();
+        store
+            .mark_writing(&BlobKey::for_id(&blob_id), i64::MAX)
+            .await
+            .expect("mark writing");
+        store
+            .commit_uploaded_cover(commit, &blob_id)
+            .await
+            .expect("commit uploaded cover")
+    };
+    let blob_id = store
+        .get_appearance_cover_blob(cover.workspace_id, cover.target_kind, cover.target_id)
         .await
-        .expect("mark writing");
-    let outcome = store
-        .commit_uploaded_blob(&blob_id, digest, size, &res.id, 10 * 1024 * 1024, None)
-        .await
-        .expect("commit uploaded blob");
-    let committed_id = outcome.blob_ref().blob_id.clone();
-    let committed_path = BlobKey::for_id(&committed_id);
-    (committed_id, committed_path)
+        .expect("cover blob")
+        .expect("a blob cover")
+        .blob_id;
+    let path = BlobKey::for_id(&blob_id);
+    (outcome, blob_id, path)
 }
 
 async fn doomed_paths(store: &Store) -> Vec<String> {
@@ -112,18 +171,17 @@ async fn appearance_crud_gradient_and_blob_refcount_replacement() {
     assert_eq!(set_grad.appearance.cover_preset, Some(CoverPreset::Forest));
     assert_eq!(set_grad.appearance.cover_position, 30);
 
-    let (blob_a, path_a) = commit_cover_blob(&test, 0x11, 2048).await;
-    let attached_a = test
-        .attach_appearance_cover(
+    let (attached_a, blob_a, path_a) = upload_cover(
+        &test,
+        Cover::of(
             &workspace_id,
-            AppearanceTargetKind::Container,
-            board_id,
-            &blob_a,
+            (AppearanceTargetKind::Container, board_id),
+            0x11,
             2048,
             CoverMime::Png,
-        )
-        .await
-        .expect("attach blob A");
+        ),
+    )
+    .await;
     assert_eq!(attached_a.doomed_paths, Vec::<String>::new());
     assert_eq!(attached_a.appearance.icon.as_deref(), Some("📘"));
     assert_eq!(attached_a.appearance.cover_kind, CoverKind::Blob);
@@ -140,18 +198,17 @@ async fn appearance_crud_gradient_and_blob_refcount_replacement() {
     );
 
     // Replacing cover blob A with blob B atomically decrements blob A to 0 and dooms it.
-    let (blob_b, path_b) = commit_cover_blob(&test, 0x22, 4096).await;
-    let attached_b = test
-        .attach_appearance_cover(
+    let (attached_b, blob_b, path_b) = upload_cover(
+        &test,
+        Cover::of(
             &workspace_id,
-            AppearanceTargetKind::Container,
-            board_id,
-            &blob_b,
+            (AppearanceTargetKind::Container, board_id),
+            0x22,
             4096,
             CoverMime::Webp,
-        )
-        .await
-        .expect("attach blob B");
+        ),
+    )
+    .await;
     assert_eq!(attached_b.doomed_paths, vec![path_a.clone()]);
     assert_eq!(test.blob_ref_count(&blob_a).await.expect("ref a"), None);
     assert_eq!(test.blob_ref_count(&blob_b).await.expect("ref b"), Some(1));
@@ -206,29 +263,28 @@ async fn trash_restore_preserves_appearance_and_purge_releases_cover_blobs() {
         ..Block::default()
     };
     common::insert_blocks(&test, std::slice::from_mut(&mut page), &user_id).await;
-
-    let (wiki_blob, wiki_path) = commit_cover_blob(&test, 0x33, 1500).await;
-    let (page_blob, page_path) = commit_cover_blob(&test, 0x44, 2500).await;
-    test.attach_appearance_cover(
-        &workspace_id,
-        AppearanceTargetKind::Container,
-        &wiki.id,
-        &wiki_blob,
-        1500,
-        CoverMime::Jpeg,
+    let (_, wiki_blob, wiki_path) = upload_cover(
+        &test,
+        Cover::of(
+            &workspace_id,
+            (AppearanceTargetKind::Container, &wiki.id),
+            0x33,
+            1500,
+            CoverMime::Jpeg,
+        ),
     )
-    .await
-    .expect("attach wiki cover");
-    test.attach_appearance_cover(
-        &workspace_id,
-        AppearanceTargetKind::Block,
-        &page.id,
-        &page_blob,
-        2500,
-        CoverMime::Png,
+    .await;
+    let (_, page_blob, page_path) = upload_cover(
+        &test,
+        Cover::of(
+            &workspace_id,
+            (AppearanceTargetKind::Block, &page.id),
+            0x44,
+            2500,
+            CoverMime::Png,
+        ),
     )
-    .await
-    .expect("attach page cover");
+    .await;
     assert_eq!(used_bytes(&test).await, 4000);
 
     // Soft-delete the wiki (and its page): before retention expires, purge leaves covers intact.
@@ -328,32 +384,30 @@ async fn workspace_purge_and_account_erasure_release_cover_blobs() {
         .await
         .expect("create extra ws");
     let extra_boards = common::create_test_boards(&org_store, &extra_ws.id, &carol, 1).await;
-    let (ws_blob, ws_path) = commit_cover_blob(&org_store, 0x55, 1024).await;
-    org_store
-        .attach_appearance_cover(
+    let (_, ws_blob, ws_path) = upload_cover(
+        &org_store,
+        Cover::of(
             &extra_ws.id,
-            AppearanceTargetKind::Container,
-            &extra_boards[0].id,
-            &ws_blob,
+            (AppearanceTargetKind::Container, &extra_boards[0].id),
+            0x55,
             1024,
             CoverMime::Gif,
-        )
-        .await
-        .expect("attach extra ws cover");
+        ),
+    )
+    .await;
 
     let main_boards = common::create_test_boards(&org_store, &ws_id, &carol, 1).await;
-    let (erased_blob, erased_path) = commit_cover_blob(&org_store, 0x66, 3072).await;
-    org_store
-        .attach_appearance_cover(
+    let (_, _, erased_path) = upload_cover(
+        &org_store,
+        Cover::of(
             &ws_id,
-            AppearanceTargetKind::Container,
-            &main_boards[0].id,
-            &erased_blob,
+            (AppearanceTargetKind::Container, &main_boards[0].id),
+            0x66,
             3072,
             CoverMime::Avif,
-        )
-        .await
-        .expect("attach main ws cover");
+        ),
+    )
+    .await;
     assert_eq!(used_bytes(&org_store).await, 4096);
 
     org_store
@@ -376,7 +430,7 @@ async fn workspace_purge_and_account_erasure_release_cover_blobs() {
     assert_eq!(used_bytes(&org_store).await, 3072);
     assert!(doomed_paths(&test).await.contains(&ws_path));
 
-    // Full account erasure removes Carol's sole organization and dooms `erased_blob`.
+    // Full account erasure removes Carol's sole organization and dooms its cover's blob.
     let begun = test
         .begin_account_erasure(&carol, 1_000, Erasing::AtOnce)
         .await
@@ -400,6 +454,209 @@ async fn workspace_purge_and_account_erasure_release_cover_blobs() {
         ErasureEnd::Erased
     );
     assert!(doomed_paths(&test).await.contains(&erased_path));
+
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn a_cover_position_set_alone_is_kept() {
+    // Only an appearance that reads as none at all goes without a row: a position set on
+    // a page with no icon and no cover yet, or left when the icon is cleared, is kept.
+    let test = common::setup().await;
+    let user_id = common::user(&test, "frank").await;
+    let workspace_id = common::workspace_of(&test, &[&user_id]).await;
+    let boards = common::create_test_boards(&test, &workspace_id, &user_id, 1).await;
+    let board_id = &boards[0].id;
+    let put = |request: PutAppearanceRequest| {
+        let test = &test;
+        let workspace_id = &workspace_id;
+        async move {
+            test.put_appearance(
+                workspace_id,
+                AppearanceTargetKind::Container,
+                board_id,
+                &request,
+            )
+            .await
+            .expect("put")
+            .expect("valid")
+            .appearance
+        }
+    };
+    let placed = put(PutAppearanceRequest {
+        icon: Some(Some("🧭".to_owned())),
+        cover_kind: None,
+        cover_preset: None,
+        cover_position: Some(20),
+    })
+    .await;
+    assert_eq!(placed.cover_position, 20);
+    let cleared = put(PutAppearanceRequest {
+        icon: Some(None),
+        cover_kind: None,
+        cover_preset: None,
+        cover_position: None,
+    })
+    .await;
+    assert_eq!((cleared.icon, cleared.cover_position), (None, 20));
+    let read = test
+        .get_appearance(&workspace_id, AppearanceTargetKind::Container, board_id)
+        .await
+        .expect("get");
+    assert_eq!(read.cover_position, 20);
+    let reset = put(PutAppearanceRequest {
+        icon: None,
+        cover_kind: None,
+        cover_preset: None,
+        cover_position: Some(50),
+    })
+    .await;
+    assert_eq!(reset.cover_position, 50);
+
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn a_cover_whose_target_went_while_it_streamed_counts_nothing() {
+    // The blob, the cover that names it and the reservation are one transaction: a
+    // target removed while its image streamed in leaves no blob counted that no cover
+    // names, and the object is still marked as being written for the sink to give up.
+    let test = common::setup().await;
+    let user_id = common::user(&test, "dana").await;
+    let workspace_id = common::workspace_of(&test, &[&user_id]).await;
+    let boards = common::create_test_boards(&test, &workspace_id, &user_id, 2).await;
+    let (gone, kept) = (&boards[0].id, &boards[1].id);
+    let cover = |target_id, seed| Cover {
+        workspace_id: &workspace_id,
+        target_kind: AppearanceTargetKind::Container,
+        target_id,
+        seed,
+        size: 2048,
+        mime: CoverMime::Png,
+    };
+    // The organization holds the second image already, under the kept board.
+    let (_, held_blob, _) = upload_cover(&test, cover(kept, 0x78)).await;
+    assert_eq!(used_bytes(&test).await, 2048);
+    test.delete_container(gone, &user_id)
+        .await
+        .expect("trash the target");
+
+    for (seed, written) in [(0x77, true), (0x78, false)] {
+        let res = test
+            .reserve_storage(2048, CAP, i64::MAX)
+            .await
+            .expect("reserve storage");
+        let commit = CommitCover {
+            workspace_id: &workspace_id,
+            target_kind: AppearanceTargetKind::Container,
+            target_id: gone,
+            mime: CoverMime::Png,
+            sha256: Sha256Digest::from([seed; 32]),
+            size: 2048,
+            reservation: SettleReservation {
+                id: &res.id,
+                cap: CAP,
+            },
+        };
+        let blob_id = new_id();
+        let path = BlobKey::for_id(&blob_id);
+        let refused = if written {
+            test.mark_writing(&path, i64::MAX)
+                .await
+                .expect("mark writing");
+            test.commit_uploaded_cover(commit, &blob_id).await.err()
+        } else {
+            test.commit_cover_blob_hit(commit).await.err()
+        };
+        assert!(
+            matches!(refused, Some(StoreError::NotFound(_))),
+            "seed {seed:#x}: {refused:?}"
+        );
+        assert_eq!(
+            test.blob_ref_count(&blob_id).await.expect("ref"),
+            None,
+            "seed {seed:#x}: no new blob is counted"
+        );
+        let counters = test.org_storage_counters().await.expect("counters");
+        assert_eq!(
+            counters.used_bytes, 2048,
+            "seed {seed:#x}: no bytes are counted"
+        );
+        assert_eq!(
+            counters.reserved_bytes, 2048,
+            "seed {seed:#x}: the reservation is left for the sink to release"
+        );
+        test.release_storage_reservation(&res.id)
+            .await
+            .expect("release reservation");
+        if written {
+            let marked = test
+                .system()
+                .loose_objects()
+                .await
+                .expect("loose_objects")
+                .into_iter()
+                .any(|object| object.path == path && object.state == LooseState::Writing);
+            assert!(marked, "the written object is still marked for the sink");
+        }
+    }
+    assert_eq!(
+        test.blob_ref_count(&held_blob).await.expect("ref"),
+        Some(1),
+        "the blob the organization held gains no reference"
+    );
+
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn the_same_image_again_and_two_swapped_covers_net_out() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "erin").await;
+    let workspace_id = common::workspace_of(&test, &[&user_id]).await;
+    let boards = common::create_test_boards(&test, &workspace_id, &user_id, 2).await;
+    let (first, second) = (&boards[0].id, &boards[1].id);
+    let cover = |target_id, seed, size| Cover {
+        workspace_id: &workspace_id,
+        target_kind: AppearanceTargetKind::Container,
+        target_id,
+        seed,
+        size,
+        mime: CoverMime::Jpeg,
+    };
+    let (_, x, x_path) = upload_cover(&test, cover(first, 0x81, 1000)).await;
+    let (_, y, _) = upload_cover(&test, cover(second, 0x82, 3000)).await;
+    assert_eq!(used_bytes(&test).await, 4000);
+
+    // The same image again: one reference, its bytes once, nothing doomed.
+    let (again, again_blob, _) = upload_cover(&test, cover(first, 0x81, 1000)).await;
+    assert_eq!(again_blob, x);
+    assert_eq!(again.doomed_paths, Vec::<String>::new());
+    assert_eq!(test.blob_ref_count(&x).await.expect("ref x"), Some(1));
+    assert_eq!(used_bytes(&test).await, 4000);
+
+    // The first board takes the second's image: that one is shared, the first's is gone.
+    let (took, took_blob, _) = upload_cover(&test, cover(first, 0x82, 3000)).await;
+    assert_eq!(took_blob, y);
+    assert_eq!(took.doomed_paths, vec![x_path.clone()]);
+    assert_eq!(test.blob_ref_count(&x).await.expect("ref x"), None);
+    assert_eq!(test.blob_ref_count(&y).await.expect("ref y"), Some(2));
+    assert_eq!(used_bytes(&test).await, 6000);
+    assert!(doomed_paths(&test).await.contains(&x_path));
+
+    // The second board takes a new image: the shared one keeps the first board's reference.
+    let (_, z, _) = upload_cover(&test, cover(second, 0x83, 500)).await;
+    assert_eq!(test.blob_ref_count(&y).await.expect("ref y"), Some(1));
+    assert_eq!(test.blob_ref_count(&z).await.expect("ref z"), Some(1));
+    assert_eq!(used_bytes(&test).await, 3500);
+    assert_eq!(
+        test.recompute_all_org_storage()
+            .await
+            .expect("reconcile")
+            .total_abs_drift_bytes,
+        0,
+        "what the covers name is what is counted"
+    );
 
     test.teardown().await;
 }

@@ -147,8 +147,9 @@ pub(crate) async fn container_trashed(
 }
 
 /// Forgets what a single block `block_id` on `container_id` that was removed for good
-/// (without entering the trash) leaves behind, using direct indexed deletes instead of
-/// scanning every derived table across the organization.
+/// (without entering the trash) leaves behind, its appearance and the cover blob that
+/// holds included, using direct indexed deletes instead of scanning every derived table
+/// across the organization.
 pub(crate) async fn forget_block(
     scope: &mut Scope<'_>,
     block_id: &str,
@@ -211,7 +212,7 @@ pub(crate) async fn forget_block(
         names.dedup();
         file_refs::mark(scope, Some((container_id, &names))).await?;
     }
-    Ok(())
+    crate::appearances::forget_block_in_tx(scope, block_id).await
 }
 
 /// Forgets what blocks that are gone for good, neither on a board nor in the trash,

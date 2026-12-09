@@ -23,29 +23,23 @@ use crate::common::{
 
 use reached::{NAMING, REACHED, Reaches};
 
+/// What a trip holds: a traveler, an expense, and a day's note with a body and a
+/// comment of its own.
 #[derive(Debug, Clone)]
 struct TripIds {
     traveler: String,
-    stop: String,
-    wishlist: String,
-    booking: String,
     expense: String,
-    task: String,
-    packing: String,
-    contact: String,
+    note: String,
+    comment: String,
 }
 
 impl TripIds {
     fn unknown() -> Self {
         Self {
             traveler: UNKNOWN_ID.to_owned(),
-            stop: UNKNOWN_ID.to_owned(),
-            wishlist: UNKNOWN_ID.to_owned(),
-            booking: UNKNOWN_ID.to_owned(),
             expense: UNKNOWN_ID.to_owned(),
-            task: UNKNOWN_ID.to_owned(),
-            packing: UNKNOWN_ID.to_owned(),
-            contact: UNKNOWN_ID.to_owned(),
+            note: UNKNOWN_ID.to_owned(),
+            comment: UNKNOWN_ID.to_owned(),
         }
     }
 }
@@ -315,30 +309,12 @@ impl World {
     async fn trip_fixtures(&self, trip: &str) -> TripIds {
         let client = &self.ts.client;
         let base = format!("{ROOT_WS}/trips/{trip}");
-        let post = async |suffix: &str, body: Value| -> String {
+        let post = async |suffix: &str, body: Value| -> Value {
             let res = client.post(&format!("{base}/{suffix}"), &body).await;
             res.check_done();
-            text(&res.value(), "id")
+            res.value()
         };
         let traveler = post("travelers", json!({"name": "Alex"})).await;
-        let stop = post(
-            "stops",
-            json!({
-                "dayDate": "2026-07-10",
-                "title": "Trailhead",
-                "arriveTime": "09:00",
-                "departTime": "10:00",
-                "lat": 36.1069,
-                "lng": -112.1129
-            }),
-        )
-        .await;
-        let wishlist = post("wishlist", json!({"title": "Cafe"})).await;
-        let booking = post(
-            "bookings",
-            json!({"bookingKind": "lodging", "provider": "Lodge"}),
-        )
-        .await;
         let expense = post(
             "expenses",
             json!({
@@ -349,22 +325,26 @@ impl World {
             }),
         )
         .await;
-        let task = post("tasks", json!({"title": "Passport"})).await;
-        let packing = post("packing", json!({"title": "Jacket"})).await;
-        let contact = post(
-            "contacts",
-            json!({"name": "Ranger", "phone": "+1-555-0100"}),
+        let note = post("notes", json!({"title": "Canyon", "dayDate": "2026-07-10"})).await;
+        let note_id = text(&note, "id");
+        // A body written to the note is a version of it, as a page's is.
+        client
+            .patch(
+                &format!("{base}/notes/{note_id}"),
+                &json!({"readAt": note["updatedAt"], "body": said()}),
+            )
+            .await
+            .check_ok();
+        let comment = post(
+            &format!("notes/{note_id}/comments"),
+            json!({"body": said()}),
         )
         .await;
         TripIds {
-            traveler,
-            stop,
-            wishlist,
-            booking,
-            expense,
-            task,
-            packing,
-            contact,
+            traveler: text(&traveler, "id"),
+            expense: text(&expense, "id"),
+            note: note_id,
+            comment: text(&comment, "id"),
         }
     }
 
@@ -558,6 +538,13 @@ impl World {
                 );
                 self.ts.client.delete(&unit).await
             }
+            "restoreTripNoteComment" => {
+                let comment = format!(
+                    "{ROOT_WS}/trips/{}/notes/{}/comments/{}",
+                    things.container, things.trip.note, things.trip.comment
+                );
+                self.ts.client.delete(&comment).await
+            }
             "restoreUnitComment" => {
                 let comment = format!(
                     "{ROOT_WS}/courses/{}/units/{}/comments/{}",
@@ -591,23 +578,17 @@ impl World {
             .replace("{meetingId}", &things.meeting)
             .replace("{examId}", &things.exam)
             .replace("{reviewId}", &things.review)
-            .replace("{noteId}", &things.note)
-            .replace("{tripId}", &things.container)
-            .replace("{travelerId}", &things.trip.traveler)
-            .replace("{stopId}", &things.trip.stop)
-            .replace("{dayDate}", "2026-07-10")
             .replace(
-                "{itemId}",
-                if template.contains("/packing/") {
-                    &things.trip.packing
+                "{noteId}",
+                if template.contains("/trips/") {
+                    &things.trip.note
                 } else {
-                    &things.trip.wishlist
+                    &things.note
                 },
             )
-            .replace("{bookingId}", &things.trip.booking)
+            .replace("{tripId}", &things.container)
+            .replace("{travelerId}", &things.trip.traveler)
             .replace("{expenseId}", &things.trip.expense)
-            .replace("{taskId}", &things.trip.task)
-            .replace("{contactId}", &things.trip.contact)
             .replace("{monthDay}", "11-21")
             .replace("{boardId}", &things.container)
             .replace("{wikiId}", &things.container)
@@ -618,7 +599,14 @@ impl World {
             .replace("{attachmentId}", &things.attachment)
             .replace("{blockId}", block)
             .replace("{pageId}", block)
-            .replace("{commentId}", &things.comment)
+            .replace(
+                "{commentId}",
+                if template.contains("/trips/") {
+                    &things.trip.comment
+                } else {
+                    &things.comment
+                },
+            )
             .replace("{fileId}", &things.file)
             .replace("{uploadId}", &things.upload)
             .replace(
@@ -677,6 +665,10 @@ impl World {
             "importPage" => req.multipart(part(
                 fvoci_server::file_text::fixtures::build_simple_docx(&["kind test"]),
                 "kind.docx",
+            )),
+            "replaceTripFromXlsx" => req.multipart(part(
+                fvoci_server::app::trip_template_xlsx().expect("the template"),
+                "trip.xlsx",
             )),
             "importSpreadsheetCards" => {
                 req.multipart(part(b"Title\nkind test\n".to_vec(), "kind.csv"))
@@ -749,10 +741,16 @@ impl World {
             "createCardAttachment" => json!({"fileId": things.file, "title": "kept.txt"}),
             "appendCardMarkdown" => json!({"markdown": "said"}),
             "copyContainerToWorkspace" => json!({"targetWorkspaceId": things.workspace}),
-            "createCardComment" | "createPageComment" | "createUnitComment" => {
+            "createCardComment"
+            | "createPageComment"
+            | "createUnitComment"
+            | "createTripNoteComment" => {
                 json!({"body": said()})
             }
-            "patchCardComment" | "patchPageComment" | "patchUnitComment" => {
+            "patchCardComment"
+            | "patchPageComment"
+            | "patchUnitComment"
+            | "patchTripNoteComment" => {
                 json!({"body": said(), "readAt": 1})
             }
             "putTripSettings" => {
@@ -760,15 +758,8 @@ impl World {
             }
             "createTripTraveler" => json!({"name": "Sam"}),
             "patchTripTraveler" => json!({"name": "Alex Updated"}),
-            "createTripStop" => json!({"dayDate": "2026-07-10", "title": "Viewpoint"}),
-            "patchTripStop" => json!({"title": "Trailhead Updated"}),
-            "shiftTripDay" => json!({"fromStopId": things.trip.stop, "deltaMinutes": 15}),
-            "demoteTripStop" => json!({"category": "attraction"}),
-            "createTripWishlistItem" => json!({"title": "Backup Museum"}),
-            "patchTripWishlistItem" => json!({"title": "Cafe Updated"}),
-            "promoteTripWishlistItem" => json!({"dayDate": "2026-07-11"}),
-            "createTripBooking" => json!({"bookingKind": "lodging", "provider": "Cabin"}),
-            "patchTripBooking" => json!({"provider": "Lodge Updated"}),
+            "createTripNote" => json!({"title": "Rest day", "dayDate": "2026-07-11"}),
+            "patchTripNote" => json!({"title": "Canyon Updated"}),
             "createTripExpense" => json!({
                 "expenseDate": "2026-07-10",
                 "title": "Coffee",
@@ -776,12 +767,6 @@ impl World {
                 "currency": "USD"
             }),
             "patchTripExpense" => json!({"title": "Lunch Updated"}),
-            "createTripTask" => json!({"title": "Visa"}),
-            "patchTripTask" => json!({"done": true}),
-            "createTripPackingItem" => json!({"title": "Sunscreen"}),
-            "patchTripPackingItem" => json!({"packed": true}),
-            "createTripContact" => json!({"name": "Clinic", "phone": "+1-555-0199"}),
-            "patchTripContact" => json!({"name": "Ranger Updated"}),
             "parseTripLocation" => json!({"text": "36.1069, -112.1129"}),
             "searchTripPlaces" => json!({"query": "Grand Canyon"}),
             "computeTripRoute" => json!({
@@ -830,10 +815,10 @@ fn operations_that_name_one() -> Vec<(Method, String, String)> {
     .expect("the contract is JSON");
     let mut found = Vec::new();
     for (path, methods) in contract["paths"].as_object().expect("paths") {
-        // Personal time entry routes use `{entryId}` for a time entry, not a diary entry.
-        if path.starts_with("/api/v1/users/me/time/")
-            || !NAMING.iter().any(|parameter| path.contains(parameter))
-        {
+        // There `{entryId}` is a time entry, or a workspace catalog's entry: no diary entry.
+        let rest = path.strip_prefix("/api/v1").unwrap_or(path);
+        let skip = ["/users/me/time/", "/w/{workspaceId}/catalogs/"];
+        if skip.iter().any(|p| rest.starts_with(p)) || !NAMING.iter().any(|n| path.contains(n)) {
             continue;
         }
         for (method, operation) in methods.as_object().expect("operations") {
