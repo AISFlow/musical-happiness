@@ -1552,7 +1552,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/operator/waitlist/{entryId}": {
+    "/api/v1/operator/waitlist/{waitlistEntryId}": {
         parameters: {
             query?: never;
             header?: never;
@@ -23751,7 +23751,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description The identifier of a signup waitlist entry. */
-                entryId: string;
+                waitlistEntryId: string;
             };
             cookie?: never;
         };

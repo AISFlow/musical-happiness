@@ -238,7 +238,7 @@ parameter!(SealsLimit: Query "limit", u32, False, "The most seals listed (1-100,
 parameter!(FsrsExportBom: Query "bom", bool, False, "`true` (default) prefixes the Anki `.tsv` export with a UTF-8 BOM for Excel and Anki compatibility; `false` omits the BOM.");
 parameter!(DavNodeId: Path "nodeId", String, True, "The identifier of a soft-deleted WebDAV file or folder in Trash.");
 parameter!(TrashDavScope: Query "scope", String, False, "Optional WebDAV trash scope: `workspace` (default, workspace admins and personal owners) or `personal` (caller's private personal WebDAV root in this organization).");
-parameter!(WaitlistEntryId: Path "entryId", String, True, "The identifier of a signup waitlist entry.");
+parameter!(WaitlistEntryId: Path "waitlistEntryId", String, True, "The identifier of a signup waitlist entry.");
 parameter!(FeedbackId: Path "feedbackId", String, True, "The identifier of a stored native feedback submission.");
 parameter!(ReaderWorkspaceId: Path "workspaceId", String, True, "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.");
 parameter!(ReaderFeedId: Path "readerFeedId", String, True, "The identifier of a feed the workspace subscribes to.");

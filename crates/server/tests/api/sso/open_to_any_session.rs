@@ -71,6 +71,10 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     // organization content, matching `getMyOrganizations` and `getMyWorkspaces`).
     "getMyPersonalData",
     "getMyWorkspaces",
+    // The PIPA Article 35 archive of the account: what it holds of organizations is read
+    // of the workspaces the session is let into (`workspaces_let_in`), which leaves out
+    // those of an organization the session does not open.
+    "exportMyPersonalData",
     // The account's passkeys are its own, as its password is, and so is the step-up of
     // its session; a session a passkey signs in with is made without the provider, and
     // opens no organization that takes only sessions made through it (`passkeys`).
@@ -108,6 +112,8 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "submitPublicForm",
     "getUserSettings",
     "hello",
+    // Asking to be told when sign-up opens comes before there is an account.
+    "joinWaitlist",
     // Leaving an organization is the account's own, as deleting the account takes it
     // out of one: the session that leaves need not open it.
     "leaveOrganization",
@@ -118,18 +124,24 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "startPasskeyLogin",
     "logout",
     // The server's operator (`users.is_admin` and a recent `confirmPassword`): account
-    // metadata, the PIPA registers, SSO recovery, the mail suppression list (digests) and
-    // the organizations' plans, and removing at once one that waits to be deleted,
-    // never an organization's content or a personal space.
+    // metadata, the PIPA registers, SSO recovery, the mail suppression list (digests),
+    // the organizations' plans, the sign-up valve, its waitlist and the product feedback,
+    // and removing at once one that waits to be deleted, never an organization's content
+    // or a personal space.
     "operatorEraseUser",
+    "operatorDeleteFeedback",
+    "operatorEraseWaitlistEntry",
     "operatorGetOrgEntitlements",
     "operatorGetPersonalDataPackage",
+    "operatorGetSignupValve",
     "operatorInspectAuditRegister",
     "operatorLiftMailSuppression",
     "operatorListAuditRegister",
     "operatorListDestructionRegister",
+    "operatorListFeedback",
     "operatorListMailSuppressions",
     "operatorListPrivilegeRegister",
+    "operatorListWaitlist",
     "operatorLookupMailSuppression",
     "operatorOverview",
     "operatorProductStats",
@@ -137,6 +149,7 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "operatorReleaseOrgSso",
     "operatorSearchUsers",
     "operatorSetOrgEntitlements",
+    "operatorSetSignupValve",
     "operatorSetUserSuspension",
     "operatorSuppressMailAddress",
     "operatorUpdatePolicies",
@@ -183,6 +196,9 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "startOidcCarryOver",
     "startOidcLogin",
     "stopTimeEntry",
+    // Feedback on the product goes to the server's operator, and names nothing of an
+    // organization.
+    "submitFeedback",
     // The mail providers' events are posted by SNS and a relay, signed, and look at no
     // session: a browser's is not read, and they name no organization.
     "takeSignedMailEvent",

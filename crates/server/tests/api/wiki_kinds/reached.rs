@@ -46,6 +46,7 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("patchContainer", Reaches::EVERY),
     ("deleteContainer", Reaches::EVERY),
     ("restoreContainer", Reaches::EVERY),
+    ("purgeDeletedContainer", Reaches::EVERY),
     // Who is on it (boards, wikis and courses; diaries have no people).
     ("getMembers", Reaches::SHARED),
     ("addMember", Reaches::SHARED),

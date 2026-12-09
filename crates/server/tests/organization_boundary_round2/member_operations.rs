@@ -267,6 +267,7 @@ impl Named {
             .replace("{domainId}", "a-domain-never-made")
             .replace("{nodeId}", "a-node-never-made")
             .replace("{feedbackId}", "a-feedback-never-made")
+            .replace("{waitlistEntryId}", "a-waitlist-entry-never-made")
     }
 
     fn body(&self, operation: &str) -> Value {

@@ -26173,14 +26173,14 @@
         ]
       }
     },
-    "/api/v1/operator/waitlist/{entryId}": {
+    "/api/v1/operator/waitlist/{waitlistEntryId}": {
       "delete": {
         "operationId": "operatorEraseWaitlistEntry",
         "parameters": [
           {
             "description": "The identifier of a signup waitlist entry.",
             "in": "path",
-            "name": "entryId",
+            "name": "waitlistEntryId",
             "required": true,
             "schema": {
               "type": "string"

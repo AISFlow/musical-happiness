@@ -93,8 +93,8 @@ where
 
 impl App {
     /// Verifies caller step-up proof for self-service PIPA Article 35 portable export:
-    /// recent password confirmation (15m) for password accounts, or fresh SSO sign-in (5m)
-    /// for passwordless accounts.
+    /// a recent step-up (15m: the password or a passkey, as the operator's console takes)
+    /// for password accounts, or a fresh SSO sign-in (5m) for passwordless accounts.
     pub(crate) async fn require_personal_export_step_up(
         &self,
         session: &Session,
@@ -105,8 +105,8 @@ impl App {
             require_fresh_sign_in(session, now, "export personal data")?;
         } else {
             let confirmed_recently = session
-                .password_confirmed_at
-                .is_some_and(|at| now.saturating_sub(at) <= OPERATOR_STEP_UP_WINDOW_MILLIS);
+                .step_up
+                .is_some_and(|step_up| step_up.within(now, OPERATOR_STEP_UP_WINDOW_MILLIS));
             if !confirmed_recently {
                 return Err(AppError::password_confirmation_required());
             }

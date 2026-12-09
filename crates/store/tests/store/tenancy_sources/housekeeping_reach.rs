@@ -11,7 +11,8 @@ use super::{file_takes, rust_sources};
 /// in `lib.rs`, the housekeeping, the upkeep of the search index, the list of whom to
 /// tell and the notifications read long ago, the meetings that come up, the reminders
 /// of due dates and the automations they fire, the yearly privacy notice as it is swept
-/// and as the drain writes it, the removal of the organizations whose 30 days ran out),
+/// and as the drain writes it, the removal of the organizations whose 30 days ran out,
+/// the waitlist's addresses kept past their time),
 /// the erasing of an account, which is of several organizations, and the operator's
 /// command on the administration socket. Nothing that answers the request of a session or a token is
 /// among them: a handler that took it would read every organization for whoever asked.
@@ -28,7 +29,7 @@ fn the_housekeepings_reach_is_taken_in_few_places() {
         ("app/course_events.rs", 1),
         ("app/due_automations.rs", 1),
         ("app/due_reminders.rs", 1),
-        ("app/housekeeping.rs", 2),
+        ("app/housekeeping.rs", 3),
         ("app/notifications.rs", 2),
         ("app/org_deletion.rs", 1),
         ("app/privacy_notice.rs", 2),

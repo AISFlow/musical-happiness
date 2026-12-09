@@ -508,7 +508,7 @@ impl World {
     async fn prepare(&self, operation: &str, things: &Things) {
         let at = format!("{ROOT_WS}/containers/{}", things.container);
         let deleted = match operation {
-            "restoreContainer" => self.ts.client.delete(&at).await,
+            "restoreContainer" | "purgeDeletedContainer" => self.ts.client.delete(&at).await,
             "batchRestoreCards" => {
                 let batch = format!("{ROOT_WS}/boards/{}/cards/batch-delete", things.container);
                 self.ts
@@ -1042,7 +1042,7 @@ async fn a_diary_is_there_to_the_operations_of_its_rows_and_to_no_other() {
             diary.container, diary.block
         );
         match operation.as_str() {
-            "restoreContainer" => {
+            "restoreContainer" | "purgeDeletedContainer" => {
                 let at = format!("/w/{own}/containers/{}", diary.container);
                 client.delete(&at).await.check_done();
             }
