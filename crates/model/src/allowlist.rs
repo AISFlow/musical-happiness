@@ -74,7 +74,8 @@ const DOCUMENT_ONLY: [&str; 6] = [
 ];
 
 /// The nodes that stand inside one column (`columnItem`) of a [`columnList`]: [`BLOCKS`],
-/// `callout`, and `boardView` (nested `columnList`, `table`, and `details` are refused).
+/// `callout`, and `boardView` (a nested `columnList`, a `table`, a `details` and a
+/// `transclusion` are refused).
 const COLUMN_EXTRA: [&str; 2] = ["callout", "boardView"];
 const COLUMN_BLOCKS: [&str; BLOCKS.len() + COLUMN_EXTRA.len()] = {
     let mut nodes = [""; BLOCKS.len() + COLUMN_EXTRA.len()];

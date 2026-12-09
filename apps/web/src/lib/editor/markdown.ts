@@ -353,7 +353,8 @@ class Converter {
   }
 
   #columns(tokens: readonly Token[], start: number, nodes: DocNode[]): number {
-    const { endIndex, columns } = columnsRun(tokens, start);
+    const { endIndex, columns, closed } = columnsRun(tokens, start);
+    if (!closed) return -1;
     if (this.#inside > 0 || this.#inColumn || columns.length < 2 || columns.length > 3) {
       this.note('columns');
       for (const slice of columns) nodes.push(...this.blocks(slice));
@@ -385,8 +386,10 @@ class Converter {
         index = this.#details(tokens, index, nodes);
         continue;
       }
-      if (opensColumns(token)) {
-        index = this.#columns(tokens, index, nodes);
+      // A `:::columns` that no `:::` closes is a line of text, read below.
+      const end = opensColumns(token) ? this.#columns(tokens, index, nodes) : -1;
+      if (end >= 0) {
+        index = end;
         continue;
       }
       switch (token.type) {

@@ -144,6 +144,20 @@ describe('a row of columns in Markdown', () => {
     expect(read.content.map((node) => node.type)).toEqual(['paragraph']);
     expect(read.notes.columns).toBe(1);
   });
+
+  it('that is never closed is a line of text, and what follows is read as it stands', () => {
+    const read = markdownToBlocks(
+      'Use :::columns like this:\n\n:::columns\n\nleft\n\n:::column\n\nright',
+    );
+    expect(read.content.map((node) => node.type)).toEqual([
+      'paragraph',
+      'paragraph',
+      'paragraph',
+      'paragraph',
+      'paragraph',
+    ]);
+    expect(read.content[1]?.content?.[0]?.text).toBe(':::columns');
+  });
 });
 
 describe('a pasted address', () => {
