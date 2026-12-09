@@ -27,7 +27,8 @@ use crate::app::import::document::{document_to_body, map_extract_error};
 use crate::app::import::staged::StagedArchive;
 use crate::app::import::staged_authors::StagedAuthor;
 use crate::app::import::summary::{
-    BundleLimits, ImportSummary, ImportWarning, ImportWarningCode, MAX_REPORTED_WARNINGS,
+    BundleLimits, ImportFormat, ImportSummary, ImportWarning, ImportWarningCode,
+    MAX_REPORTED_WARNINGS,
 };
 use crate::app::import::{MAX_ENTRIES, SpreadsheetUpload};
 use crate::error::{AppError, Reason};
@@ -237,9 +238,7 @@ async fn inspect_zip_bundle(
     let temp_root = app.config().tmp_dir();
     let bundle = SafeBundle::open(path, &temp_root, *limits).await?;
     let format = detect_markdown_bundle_format(&bundle, nesting);
-    let staged =
-        crate::app::import::notion::convert_notion_bundle(&bundle, limits, app.limits().pages)
-            .await?;
+    let staged = convert_markdown_bundle(app, &bundle, limits, format).await?;
     let (target_modules, estimated_items, attachment_count, warnings) = summarize_staged(&staged);
 
     Ok(RawInspection {
@@ -251,6 +250,23 @@ async fn inspect_zip_bundle(
         raw_authors: staged.authors.authors,
         warnings,
     })
+}
+
+/// The staged wiki of a Markdown bundle: an Obsidian vault by the vault's own converter
+/// (front matter, `[[links]]` by title, embeds), a Notion export by Notion's.
+pub(super) async fn convert_markdown_bundle(
+    app: &App,
+    bundle: &SafeBundle,
+    limits: &BundleLimits,
+    format: MigrationFormat,
+) -> Result<StagedArchive, AppError> {
+    let as_import = if format == MigrationFormat::Obsidian {
+        ImportFormat::Obsidian
+    } else {
+        ImportFormat::Notion
+    };
+    crate::app::import::obsidian::convert_bundle(as_import, bundle, limits, app.limits().pages)
+        .await
 }
 
 pub(super) fn detect_markdown_bundle_format(

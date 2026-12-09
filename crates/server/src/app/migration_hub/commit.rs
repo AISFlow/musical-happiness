@@ -16,8 +16,8 @@ use super::academic;
 use super::authors::apply_staged_authors;
 use super::commit_files::{commit_document, commit_spreadsheet};
 use super::inspect::{
-    ZipKind, classify_zip, detect_markdown_bundle_format, lowercase_extension, read_file_header,
-    starts_with_json_object,
+    ZipKind, classify_zip, convert_markdown_bundle, detect_markdown_bundle_format,
+    lowercase_extension, read_file_header, starts_with_json_object,
 };
 use super::left_out::unlink_left_out;
 use super::registry::{MigrationFormat, container_route_path};
@@ -286,9 +286,7 @@ async fn commit_bundle(
         Some(opened) => opened,
         None => SafeBundle::open(&job.archive_path, &app.config().tmp_dir(), limits).await?,
     };
-    let mut staged =
-        crate::app::import::notion::convert_notion_bundle(&bundle, &limits, app.limits().pages)
-            .await?;
+    let mut staged = convert_markdown_bundle(app, &bundle, &limits, format).await?;
     if format == MigrationFormat::Obsidian {
         rename_default_obsidian_wiki(&mut staged.containers, &job.upload.name);
     }
@@ -331,7 +329,7 @@ fn rename_default_obsidian_wiki(containers: &mut [StagedContainer], upload_name:
         clean_stem.as_str()
     };
     for item in containers {
-        if item.container.kind == ContainerKind::Wiki && item.container.title == "Notion Import" {
+        if item.container.kind == ContainerKind::Wiki && item.container.title == "Obsidian vault" {
             fallback.clone_into(&mut item.container.title);
         }
     }

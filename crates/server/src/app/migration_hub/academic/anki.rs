@@ -17,7 +17,7 @@ use fvoci_model::fsrs::{
 };
 use fvoci_model::{
     Block, BlockType, Container, ContainerKind, ContainerVisibility, JsonMap, PAGE_ORDER_FIELD,
-    new_id, order_between,
+    WorkspaceRole, new_id, order_between,
 };
 use serde_json::{Value, json};
 
@@ -134,13 +134,31 @@ pub(in super::super) async fn commit_anki(
             Ok((summary, PRODUCT.to_owned()))
         }
         Err(error) => {
-            if let Some(course) = course.as_deref()
-                && let Err(cleanup) = app.delete_container(course, &job.user_id).await
-            {
-                tracing::warn!(%cleanup, course_id = %course, "the media course of a failed deck import stays");
+            if let Some(course) = course.as_deref() {
+                discard_course(app, job, course).await;
             }
             Err(error.into())
         }
+    }
+}
+
+/// Removes the media course of a deck whose cards were not stored: deleted, then purged
+/// from the Trash, so that a failed import leaves nothing to restore.
+async fn discard_course(app: &App, job: &CommitJob, course: &str) {
+    let removed = match app.delete_container(course, &job.user_id).await {
+        Ok(()) => {
+            app.purge_deleted_container(
+                &job.workspace_id,
+                course,
+                &job.user_id,
+                WorkspaceRole::Member,
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    };
+    if let Err(cleanup) = removed {
+        tracing::warn!(%cleanup, course_id = %course, "the media course of a failed deck import stays");
     }
 }
 
