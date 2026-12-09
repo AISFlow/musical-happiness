@@ -1,5 +1,4 @@
-//! The application layer: what the server does, independent of HTTP.
-//! [`App`] holds shared state across area modules.
+//! The application layer, what the server does apart from HTTP: [`App`] holds its state.
 
 mod about;
 mod accept_language;
