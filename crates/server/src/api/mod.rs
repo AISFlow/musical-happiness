@@ -258,11 +258,9 @@ fn routes() -> Routes {
         .merge(board_spreadsheet::upload_routes())
         .merge(trips::upload_routes())
         .merge(catalogs::upload_routes());
-    // What asks whether the server is there needs no session either.
-    let unauthenticated = unauthenticated_routes();
     Routes {
         json,
-        unauthenticated,
+        unauthenticated: unauthenticated_routes(),
         uploads,
         shared: shared::routes()
             .merge(calendar_feed::feed_routes())
@@ -272,6 +270,7 @@ fn routes() -> Routes {
     }
 }
 
+/// The routes that need no session, what asks whether the server is there among them.
 fn unauthenticated_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .merge(auth::unauthenticated_routes())
