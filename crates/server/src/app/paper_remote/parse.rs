@@ -9,6 +9,7 @@ use fvoci_model::dav::library_item::{
 };
 use fvoci_model::paper::deterministic_citekey;
 use quick_xml::Reader;
+use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::Event;
 use reqwest::Url;
 use unicode_normalization::UnicodeNormalization as _;
@@ -293,10 +294,12 @@ pub(crate) fn parse_arxiv_atom(
     cfg: &PaperRemoteConfig,
 ) -> Result<ResolvedRemotePaper, AppError> {
     let mut reader = Reader::from_reader(bytes);
-    reader.config_mut().trim_text(true);
     let mut buf = Vec::with_capacity(512);
     let (mut in_entry, mut in_author) = (false, false);
     let mut tag: Vec<u8> = Vec::new();
+    // The text of the element being read, which comes in pieces: a reference (`&amp;`,
+    // `&#38;`) apart from the text around it. It is taken whole at the element's end.
+    let mut text = String::new();
     let mut acc = ArxivEntryAcc::default();
     let mut events = 0_usize;
 
@@ -315,10 +318,19 @@ pub(crate) fn parse_arxiv_atom(
                     in_author = true;
                 }
                 tag = name;
+                text.clear();
             }
             Ok(Event::End(e)) => {
-                let raw_name = e.name();
-                match raw_name.as_ref() {
+                let cleaned = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                if in_entry && !cleaned.is_empty() {
+                    if in_author && tag == b"name" {
+                        acc.apply_author_name(&cleaned);
+                    } else if !in_author {
+                        acc.apply_entry_tag(&tag, &cleaned);
+                    }
+                }
+                text.clear();
+                match e.name().as_ref() {
                     b"entry" => break,
                     b"author" => in_author = false,
                     _ => {}
@@ -326,14 +338,17 @@ pub(crate) fn parse_arxiv_atom(
                 tag.clear();
             }
             Ok(Event::Text(t)) if in_entry => {
-                let Ok(text) = t.decode() else { continue };
-                let cleaned = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                if !cleaned.is_empty() {
-                    if in_author && tag == b"name" {
-                        acc.apply_author_name(&cleaned);
-                    } else if !in_author {
-                        acc.apply_entry_tag(&tag, &cleaned);
-                    }
+                if let Ok(piece) = t.decode() {
+                    text.push_str(&piece);
+                }
+            }
+            Ok(Event::GeneralRef(r)) if in_entry => {
+                if let Ok(Some(ch)) = r.resolve_char_ref() {
+                    text.push(ch);
+                } else if let Ok(name) = r.decode()
+                    && let Some(resolved) = resolve_predefined_entity(&name)
+                {
+                    text.push_str(resolved);
                 }
             }
             Ok(Event::Eof) => break,

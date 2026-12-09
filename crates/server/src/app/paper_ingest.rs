@@ -158,7 +158,24 @@ async fn process_job(app: App, job: ClaimedIngestJob, stop: CancellationToken) {
                 )
                 .await;
         }
-        JobResult::Stale => {}
+        JobResult::Stale => requeue_moved_on(&org_app, &job).await,
+    }
+}
+
+/// Queues `job` again for its file as the file is now, if the file moved on from the etag
+/// the job was for: a `PROPPATCH` gives the file a new etag without a new body, and the
+/// Windows WebDAV client sends one after every `PUT`. The job would otherwise stay
+/// `running` until its lease ran out, and go to the dead letters.
+async fn requeue_moved_on(org_app: &App, job: &ClaimedIngestJob) {
+    let Ok(Some(node)) = org_app.store().get_dav_node(&job.dav_node_id).await else {
+        return;
+    };
+    if node.etag != job.node_etag {
+        let store = org_app.store();
+        let queued = store.enqueue_library_ingest_job(&node.id, &node.etag, job.job_kind);
+        if let Err(error) = queued.await {
+            tracing::warn!(%error, dav_node_id = %node.id, "requeueing a paper job failed");
+        }
     }
 }
 
