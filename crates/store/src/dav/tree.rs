@@ -216,7 +216,8 @@ pub(crate) async fn held_by_live_subtree_in_tx(
 
 /// Soft-deletes `root_id` and its live descendants into Trash: sets `deleted_at`,
 /// `deleted_by`, and a shared `deletion_id`, removes their `dav_locks`, and keeps
-/// `blobs.ref_count` and `org_storage.used_bytes` intact until permanent purge.
+/// `blobs.ref_count` and `org_storage.used_bytes` intact until permanent purge. Their
+/// `updated_at`, the modification time clients read, is left as it was.
 pub(crate) async fn soft_delete_subtree_in_tx(
     scope: &mut Scope<'_>,
     root_id: &str,
@@ -234,7 +235,6 @@ pub(crate) async fn soft_delete_subtree_in_tx(
     upd.bind(Time(now))
         .push_bind(", deleted_by = ", OptId(deleted_by))
         .push_bind(", deletion_id = ", Id(&deletion_id))
-        .push_bind(", updated_at = ", Time(now))
         .push(" WHERE deleted_at IS NULL AND id IN (SELECT id FROM tree WHERE NOT in_cycle)");
     let deleted_nodes = scope.execute(upd).await?;
     if deleted_nodes == 0 {
@@ -277,55 +277,22 @@ pub(crate) async fn lock_blobs_of_trees_in_tx(
         .collect()
 }
 
-/// Holds the blobs referenced by a `COPY` (live source subtree + optional replaced
-/// destination subtree including any trashed children under it).
+/// Holds the blobs referenced by the live subtree of `source_id`, which a `COPY` copies.
 pub(crate) async fn lock_blobs_for_copy_in_tx(
     scope: &mut Scope<'_>,
-    source_id: Option<&str>,
-    dest_id: Option<&str>,
+    source_id: &str,
     keys: &[&str],
 ) -> Result<Vec<(String, String, i64, i64)>, StoreError> {
     if keys.is_empty() {
         return Ok(Vec::new());
     }
-    let mut sql = scope.sql("WITH RECURSIVE ");
-    let mut has_src = false;
-    if let Some(src) = source_id {
-        has_src = true;
-        sql.push(
-            "src_tree AS (SELECT id, parent_id, blob_id FROM dav_nodes \
-             WHERE deleted_at IS NULL AND id = ",
-        )
-        .bind(Id(src))
-        .push(
-            " UNION ALL SELECT c.id, c.parent_id, c.blob_id FROM dav_nodes AS c \
-             JOIN src_tree AS t ON c.parent_id = t.id WHERE c.deleted_at IS NULL\
-             ) CYCLE id SET in_cycle USING walked",
-        );
-    }
-    if let Some(dst) = dest_id {
-        if has_src {
-            sql.push(", ");
-        }
-        sql.push("dst_tree AS (SELECT id, parent_id, blob_id FROM dav_nodes WHERE id = ")
-            .bind(Id(dst))
-            .push(
-                " UNION ALL SELECT c.id, c.parent_id, c.blob_id FROM dav_nodes AS c \
-                 JOIN dst_tree AS t ON c.parent_id = t.id\
-                 ) CYCLE id SET in_cycle USING walked",
-            );
-    }
-    sql.push(" SELECT b.blob_id, b.org_id, b.ref_count, b.size FROM blobs AS b WHERE ");
-    match (source_id.is_some(), dest_id.is_some()) {
-        (true, true) => sql.push(
-            "(b.blob_id IN (SELECT blob_id FROM src_tree WHERE NOT in_cycle) \
-             OR b.blob_id IN (SELECT blob_id FROM dst_tree WHERE NOT in_cycle))",
-        ),
-        (true, false) => sql.push("b.blob_id IN (SELECT blob_id FROM src_tree WHERE NOT in_cycle)"),
-        (false, true) => sql.push("b.blob_id IN (SELECT blob_id FROM dst_tree WHERE NOT in_cycle)"),
-        (false, false) => return Ok(Vec::new()),
-    };
-    sql.push(" ORDER BY b.blob_id").push_lock(scope.rows_lock(
+    let mut sql = live_subtree_sql(
+        scope,
+        &[source_id],
+        "SELECT b.blob_id, b.org_id, b.ref_count, b.size FROM blobs AS b \
+         WHERE b.blob_id IN (SELECT blob_id FROM tree WHERE NOT in_cycle) ORDER BY b.blob_id",
+    );
+    sql.push_lock(scope.rows_lock(
         LockRank::Blob,
         keys.iter().copied(),
         RowLock::Update.of("b"),

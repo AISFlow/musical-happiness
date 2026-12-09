@@ -206,12 +206,13 @@ impl Store {
             let mut del = scope.sql("DELETE FROM signup_waitlist WHERE id = ");
             del.changing_no_access()
                 .bind(Id(entry_id))
-                .push(" RETURNING email");
-            let Some(row) = scope.fetch_optional(del).await? else {
+                .push(" RETURNING id");
+            if scope.fetch_optional(del).await?.is_none() {
                 return Ok(false);
-            };
-            let email = row.text(0)?;
-            let subject_ref = subject_ref_hash("waitlist", &email.to_lowercase());
+            }
+            // The digest of the row's random identifier, as of every other erasure: one
+            // of the address would let whoever guesses an address find it in the register.
+            let subject_ref = subject_ref_hash("waitlist", entry_id);
             let destruction = NewPrivacyDestruction {
                 subject_ref: &subject_ref,
                 kind: PrivacyDestructionKind::WaitlistErased,

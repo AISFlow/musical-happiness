@@ -46782,7 +46782,7 @@
     },
     "/api/v1/w/{workspaceId}/trash": {
       "delete": {
-        "description": "Permanently purges all trashed containers accessible to the caller in this workspace\n(and for workspace admins or personal space owners, all trashed blocks and WebDAV files),\nfreeing organization storage quota and deleting unreferenced blobs post-commit.",
+        "description": "Permanently purges all trashed containers accessible to the caller in this workspace\n(and for workspace admins or personal space owners, all trashed blocks and the trashed\nWebDAV files of the workspace and of their own personal drive in this organization),\nfreeing organization storage quota and deleting unreferenced blobs post-commit.",
         "operationId": "emptyWorkspaceTrash",
         "parameters": [
           {
@@ -46952,7 +46952,7 @@
             }
           },
           {
-            "description": "Optional WebDAV trash scope: `workspace` (default, workspace admins and personal owners) or `personal` (caller's private personal WebDAV root in this organization).",
+            "description": "Optional WebDAV trash scope: `workspace` (default, workspace admins: the workspace's drive and the admin's own personal drive in this organization) or `personal` (caller's private personal WebDAV root in this organization).",
             "in": "query",
             "name": "scope",
             "required": false,
@@ -47039,7 +47039,7 @@
             }
           },
           {
-            "description": "Optional WebDAV trash scope: `workspace` (default, workspace admins and personal owners) or `personal` (caller's private personal WebDAV root in this organization).",
+            "description": "Optional WebDAV trash scope: `workspace` (default, workspace admins: the workspace's drive and the admin's own personal drive in this organization) or `personal` (caller's private personal WebDAV root in this organization).",
             "in": "query",
             "name": "scope",
             "required": false,
@@ -47093,7 +47093,7 @@
             }
           },
           {
-            "description": "Optional WebDAV trash scope: `workspace` (default, workspace admins and personal owners) or `personal` (caller's private personal WebDAV root in this organization).",
+            "description": "Optional WebDAV trash scope: `workspace` (default, workspace admins: the workspace's drive and the admin's own personal drive in this organization) or `personal` (caller's private personal WebDAV root in this organization).",
             "in": "query",
             "name": "scope",
             "required": false,

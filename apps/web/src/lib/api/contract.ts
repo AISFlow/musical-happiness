@@ -9294,7 +9294,8 @@ export interface paths {
         /**
          * Empty workspace Trash
          * @description Permanently purges all trashed containers accessible to the caller in this workspace
-         *     (and for workspace admins or personal space owners, all trashed blocks and WebDAV files),
+         *     (and for workspace admins or personal space owners, all trashed blocks and the trashed
+         *     WebDAV files of the workspace and of their own personal drive in this organization),
          *     freeing organization storage quota and deleting unreferenced blobs post-commit.
          */
         delete: operations["emptyWorkspaceTrash"];
@@ -36870,7 +36871,7 @@ export interface operations {
     getDeletedDavNodes: {
         parameters: {
             query?: {
-                /** @description Optional WebDAV trash scope: `workspace` (default, workspace admins and personal owners) or `personal` (caller's private personal WebDAV root in this organization). */
+                /** @description Optional WebDAV trash scope: `workspace` (default, workspace admins: the workspace's drive and the admin's own personal drive in this organization) or `personal` (caller's private personal WebDAV root in this organization). */
                 scope?: string;
                 /** @description The page, counted from 0. Left out, the first one. Below 0 or above 2147483647 is 400. */
                 page?: number;
@@ -36909,7 +36910,7 @@ export interface operations {
     purgeDeletedDavNode: {
         parameters: {
             query?: {
-                /** @description Optional WebDAV trash scope: `workspace` (default, workspace admins and personal owners) or `personal` (caller's private personal WebDAV root in this organization). */
+                /** @description Optional WebDAV trash scope: `workspace` (default, workspace admins: the workspace's drive and the admin's own personal drive in this organization) or `personal` (caller's private personal WebDAV root in this organization). */
                 scope?: string;
             };
             header?: never;
@@ -36944,7 +36945,7 @@ export interface operations {
     restoreDeletedDavNode: {
         parameters: {
             query?: {
-                /** @description Optional WebDAV trash scope: `workspace` (default, workspace admins and personal owners) or `personal` (caller's private personal WebDAV root in this organization). */
+                /** @description Optional WebDAV trash scope: `workspace` (default, workspace admins: the workspace's drive and the admin's own personal drive in this organization) or `personal` (caller's private personal WebDAV root in this organization). */
                 scope?: string;
             };
             header?: never;

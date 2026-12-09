@@ -23,7 +23,6 @@ use fvoci_model::{
 use serde_json::json;
 
 use crate::account_erasure::RemovedOrganization;
-use crate::org_erasure::remove_organization;
 use crate::audit::{self, AuditEntry};
 use crate::db::{Id, LockRank, Row, RowLock, Scope, Time};
 use crate::error::StoreError;
@@ -31,6 +30,7 @@ use crate::operator_compliance::{
     NewOperatorAudit, NewPrivacyDestruction, record_operator_audit_in_tx,
     record_privacy_destruction_in_tx, subject_ref_hash,
 };
+use crate::org_erasure::remove_organization;
 use crate::{Store, loose_objects, org_admin};
 use fvoci_model::BlobKey;
 

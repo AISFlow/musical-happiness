@@ -6,22 +6,25 @@ use std::collections::BTreeMap;
 
 use fvoci_model::DeletedDavItem;
 use fvoci_model::dav::{DavNode, DavNodeKind};
-use fvoci_model::new_id;
 
 use crate::Store;
 use crate::blocks::Paging;
 use crate::dav::DAV_NODE_COLUMNS;
 use crate::dav::nodes::{DeleteDavOutcome, find_child_in_tx, is_unique_violation};
 use crate::dav::tree;
-use crate::db::{Id, LockRank, RowLock, Scope, Sql, Time};
+use crate::db::{Id, LockRank, RowLock, Scope, Sql};
 use crate::entitlements::TrashCutoff;
 use crate::error::StoreError;
+
+/// Most nodes one statement of Empty Trash names, well under PostgreSQL's 65,535 bound
+/// values.
+const TRASH_BATCH: usize = 10_000;
 
 /// Which WebDAV root(s) a Trash operation targets within the handle's organization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DavTrashTarget<'a> {
-    /// A workspace's WebDAV drive, optionally also covering the owner's personal drive
-    /// when operating inside their personal space.
+    /// A workspace's WebDAV drive, optionally also covering one member's personal drive
+    /// of the organization: the administrator's own, whose Trash this is.
     Workspace {
         /// Workspace identifier.
         workspace_id: &'a str,
@@ -168,10 +171,15 @@ pub(crate) async fn take_dav_trash_in_tx(
         return Ok((0, Vec::new(), 0));
     }
     let refs: Vec<&str> = top_ids.iter().map(String::as_str).collect();
-    let held = tree::held_by_subtrees_in_tx(scope, &refs).await?;
-    let mut del = scope.sql("DELETE FROM dav_nodes WHERE id IN (");
-    del.bind_list(refs.iter().map(|id| Id(id))).push(")");
-    scope.execute(del).await?;
+    // A statement binds at most 65,535 values: the nodes go in batches, whose references
+    // the caller lets go of in one pass (`apply_locked_deltas_in_tx` sums them by blob).
+    let mut held = Vec::new();
+    for batch in refs.chunks(TRASH_BATCH) {
+        held.extend(tree::held_by_subtrees_in_tx(scope, batch).await?);
+        let mut del = scope.sql("DELETE FROM dav_nodes WHERE id IN (");
+        del.bind_list(batch.iter().map(|id| Id(id))).push(")");
+        scope.execute(del).await?;
+    }
     let (deltas, bytes) = tree::dropping(&held);
     let count = u64::try_from(tree::node_count(&held)).unwrap_or(0);
     Ok((count, deltas, bytes))
@@ -274,16 +282,15 @@ impl Store {
             if find_child_in_tx(scope, &parent_id, &name).await?.is_some() {
                 return Ok(DavRestoreOutcome::NameConflict);
             }
-            let now = scope.now_millis();
+            // Each node comes back as it was deleted: its content, its etag and the
+            // modification time clients read (`updated_at`) are those it had.
             let mut upd = tree::subtree_sql(
                 scope,
                 &[node_id],
-                "UPDATE dav_nodes SET deleted_at = NULL, deleted_by = NULL, deletion_id = NULL, \
-                 etag = ",
+                "UPDATE dav_nodes SET deleted_at = NULL, deleted_by = NULL, deletion_id = NULL \
+                 WHERE deletion_id = ",
             );
-            upd.bind(new_id())
-                .push_bind(", updated_at = ", Time(now))
-                .push_bind(" WHERE deletion_id = ", Id(&deletion_id))
+            upd.bind(Id(&deletion_id))
                 .push(" AND id IN (SELECT id FROM tree WHERE NOT in_cycle)");
             if let Err(err) = scope.execute(upd).await {
                 if is_unique_violation(&err) {
