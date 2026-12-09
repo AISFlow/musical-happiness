@@ -41,7 +41,6 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         ))
         .merge(super::trip_expenses::routes())
         .merge(super::trip_notes::routes())
-        .merge(super::trip_note_items::routes())
         .merge(super::trip_xlsx::routes())
         .merge(super::trip_geo::routes())
 }

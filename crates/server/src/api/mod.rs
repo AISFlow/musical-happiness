@@ -96,7 +96,6 @@ mod today;
 mod trash;
 mod trip_expenses;
 mod trip_geo;
-mod trip_note_items;
 mod trip_notes;
 mod trip_xlsx;
 mod trips;
