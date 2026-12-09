@@ -8882,6 +8882,25 @@
         ],
         "type": "object"
       },
+      "InlineCommentAnchor": {
+        "additionalProperties": false,
+        "description": "Where a new thread's text is, for who may comment on a body but not write in it: the\nstart and end of the chosen text as relative positions of the Y library\n(`Y.encodeRelativePosition`, version 1), in base64. The server marks the text between\nthem with the thread, as an editor's editor does.",
+        "properties": {
+          "end": {
+            "description": "Where the chosen text ends.",
+            "type": "string"
+          },
+          "start": {
+            "description": "Where the chosen text starts.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "end",
+          "start"
+        ],
+        "type": "object"
+      },
       "InlineCommentMessage": {
         "description": "One message inside an inline comment thread.",
         "properties": {
@@ -8961,6 +8980,13 @@
           "anchorQuote": {
             "description": "Fallback excerpt captured when the thread was created (`<= 500` characters).",
             "type": "string"
+          },
+          "anchored": {
+            "description": "Answering `createInlineCommentThread` with an `anchor`: whether the server marked\nthe text with the thread (not where the text changed meanwhile, or is all other\nthreads'). Absent otherwise.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "blockId": {
             "description": "Block (page, card, or unit) this thread is anchored to.",
@@ -11052,6 +11078,17 @@
         "additionalProperties": false,
         "description": "Request payload to create an inline comment thread with its initial message.",
         "properties": {
+          "anchor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InlineCommentAnchor",
+                "description": "Where the text is, for a writer who may not write in the body."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "anchorQuote": {
             "description": "Fallback excerpt of the selected prose (`<= 500` characters).",
             "type": "string"
@@ -32022,7 +32059,7 @@
         "x-fvoci-api-token": "read"
       },
       "post": {
-        "description": "Atomically creates an anchored inline comment thread (`<= 300` per block), its initial\nmessage (`1..=4,000` characters), and `@mention` notifications for shared non-diary\ncontainers. The threads of a block hold at most 2,000 messages and 500,000 characters\ntogether. Commenters without full edit rights may create threads. Diaries and\nunreadable blocks answer 404.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "description": "Atomically creates an anchored inline comment thread (`<= 300` per block), its initial\nmessage (`1..=4,000` characters), and `@mention` notifications for shared non-diary\ncontainers. The threads of a block hold at most 2,000 messages and 500,000 characters\ntogether. Commenters without full edit rights may create threads, and give its\n`anchor`: the server marks the text with the thread in the body's shared document\n(`anchored` says whether it did; not where the text changed meanwhile or is all other\nthreads'). Diaries and unreadable blocks answer 404.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "createInlineCommentThread",
         "parameters": [
           {

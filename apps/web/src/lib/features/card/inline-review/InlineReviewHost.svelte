@@ -13,6 +13,7 @@
   import { MediaQuery } from 'svelte/reactivity';
 
   import { anchorThread, findInlineCommentRange } from '$lib/editor/inline-comment-mark.ts';
+  import { encodeRange } from '$lib/editor/shared-place.ts';
   import { focusRevealed } from '$lib/focus.ts';
   import {
     acceptAllSuggestions,
@@ -211,12 +212,18 @@
     const currentStore = store;
     const picked = bridge.pendingSelection;
     if (!currentStore || !picked) return false;
-    const created = await currentStore.createThread({ anchorQuote: picked.quote, body });
+    // Who may not write has the server mark the text, where it is held in the shared document.
+    const writer = editor && !editor.isDestroyed && canEdit ? editor : undefined;
+    const anchor = !writer && picked.held ? encodeRange(picked.held) : undefined;
+    const created = await currentStore.createThread({
+      anchorQuote: picked.quote,
+      body,
+      ...(anchor ? { anchor } : {}),
+    });
     if (!created) return false;
     // Where the quote is now: the document may have changed while the comment was written.
     const now = bridge.pendingSelection ?? picked;
-    const anchored =
-      editor && !editor.isDestroyed && canEdit && anchorThread(editor, created.id, now);
+    const anchored = writer ? anchorThread(writer, created.id, now) : created.anchored === true;
     if (!anchored) currentStore.error = 'unanchored';
     activeThreadId = created.id;
     bridge.clearPending();

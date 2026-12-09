@@ -13,6 +13,7 @@ import type { TransclusionHost } from './transclusion-read.ts';
 import type { SuggestionEntry } from './extensions.ts';
 import type { ReferenceDrawing } from './reference-chip.ts';
 import type { DocNode } from './schema.ts';
+import type { HeldRange } from './shared-place.ts';
 import type { EditorReviewMode } from './suggestion-marks.ts';
 import type { UploadKind } from './uploads.ts';
 
@@ -21,6 +22,8 @@ export interface InlineCommentSelection {
   from: number;
   to: number;
   quote: string;
+  /** The range held in the shared document, which follows what anybody types meanwhile. */
+  held?: HeldRange | undefined;
 }
 
 /** Dispatches editor clicks on inline comment highlight marks or tracked suggestion marks. */

@@ -79,6 +79,7 @@ impl Store {
                     edited_at: None,
                     created_at: now,
                 }],
+                anchored: None,
             })
         })
         .await

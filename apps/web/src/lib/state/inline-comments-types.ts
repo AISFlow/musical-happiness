@@ -28,12 +28,16 @@ export interface InlineCommentThread {
   createdAt: number;
   updatedAt: number;
   messages: InlineCommentMessage[];
+  /** On a thread made with an `anchor`: whether the server marked its text. */
+  anchored?: boolean | null;
 }
 
 export interface NewInlineCommentThreadRequest {
   anchorQuote?: string;
   body: string;
   mentions?: string[];
+  /** Where the text is, for the server to mark: given by who may comment and not write. */
+  anchor?: { start: string; end: string } | null;
 }
 
 export interface NewInlineCommentMessageRequest {

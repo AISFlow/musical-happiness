@@ -476,3 +476,105 @@ async fn inline_thread_changes_are_told_to_the_readers_of_the_block() {
 
     th.teardown().await;
 }
+
+/// The relative positions, version 1, in base64, of `from` and `to` in the text of the
+/// first line of the document of `state`: as a commenter's editor holds what it chose.
+fn held_in(state: &[u8], from: u32, to: u32) -> serde_json::Value {
+    use base64::Engine as _;
+    use fvoci_collab::yrs::updates::decoder::Decode as _;
+    use fvoci_collab::yrs::updates::encoder::Encode as _;
+    use fvoci_collab::yrs::{
+        Assoc, Doc, StickyIndex, Transact as _, Update, XmlFragment as _, XmlOut,
+    };
+
+    let doc = Doc::new();
+    let update = Update::decode_v1(state).expect("a state");
+    doc.transact_mut().apply_update(update).expect("applied");
+    let root = doc.get_or_insert_xml_fragment(fvoci_collab::FIELD);
+    let txn = doc.transact();
+    let Some(XmlOut::Element(line)) = root.get(&txn, 0) else {
+        panic!("no first line");
+    };
+    let Some(text @ XmlOut::Text(_)) = line.get(&txn, 0) else {
+        panic!("no text in the first line");
+    };
+    let at = text.as_ptr();
+    let encode = |index| {
+        let held = StickyIndex::at(&txn, at, index, Assoc::After).expect("a position");
+        base64::engine::general_purpose::STANDARD.encode(held.encode_v1())
+    };
+    json!({"start": encode(from), "end": encode(to)})
+}
+
+/// A commenter's editor writes nothing into a body: the server marks the text a new
+/// thread of theirs quotes, where its `anchor` holds it, and the room sends it to them.
+#[tokio::test]
+async fn a_commenters_thread_is_marked_in_the_body_by_the_server() {
+    let th = Setup::native().start().await.init_basic().await;
+    let body = crate::rooms::paragraphs(&["Confirm rollout safety"]);
+    let t = crate::rooms::table(&th, &body).await;
+    let commenter = th.client2.me().await.id;
+    crate::rooms::give(&th, &t.board_id, &commenter, "commenter").await;
+    let mut reader = crate::rooms::Peer::connect(&th.client2, 102).await;
+    let joined = reader.joined(TEST_WORKSPACE_ID, &t.card_id).await;
+    assert_eq!(joined["mode"], json!("read"), "{joined}");
+    let user = th.client.me().await.id;
+    let app = th
+        .app
+        .enter_workspace_as(
+            fvoci_server::app::Asker::with_password(&user),
+            TEST_WORKSPACE_ID,
+        )
+        .await
+        .expect("the membership is read")
+        .expect("a member")
+        .app;
+    let state = th
+        .app
+        .collab()
+        .open(&app, &t.card_id)
+        .await
+        .expect("open")
+        .state;
+
+    let base = format!("{TEST_WS}/blocks/{}/inline-threads", t.card_id);
+    let thread: InlineCommentThread = th
+        .client2
+        .post(
+            &base,
+            &json!({"anchorQuote": "rollout safety", "body": "Who checks it?",
+                "anchor": held_in(&state, 8, 22)}),
+        )
+        .await
+        .created_json();
+    assert_eq!(thread.anchored, Some(true));
+    reader.settle().await;
+    let marked = json!({"type": "paragraph", "content": [
+        {"type": "text", "text": "Confirm "},
+        {"type": "text", "text": "rollout safety",
+            "marks": [{"type": "inlineComment", "attrs": {"threadId": thread.id}}]},
+    ]});
+    assert_eq!(reader.body().expect("a body")["content"], json!([marked]));
+
+    // Text that is no longer the quote is not marked; the thread is kept all the same.
+    let other: InlineCommentThread = th
+        .client2
+        .post(
+            &base,
+            &json!({"anchorQuote": "rollback plan", "body": "Missing?",
+                "anchor": held_in(&state, 0, 7)}),
+        )
+        .await
+        .created_json();
+    assert_eq!(other.anchored, Some(false));
+    let refused = th
+        .client2
+        .post(
+            &base,
+            &json!({"anchorQuote": "q", "body": "b", "anchor": {"start": "!", "end": "!"}}),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+
+    th.teardown().await;
+}

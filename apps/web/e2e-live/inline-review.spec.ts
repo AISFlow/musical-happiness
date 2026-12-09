@@ -198,10 +198,18 @@ test('inline comment threads: owner + comment-only colleague, resolve/reopen, re
     .fill('Add canary rollback checklist');
   await commenterPage.getByTestId('inline-comment-composer-submit').click();
   await expect(commenterPage.getByTestId('inline-thread-card')).toHaveCount(2);
+  // The commenter writes nothing into the body: the server marks the text, the room brings it.
+  await expect(
+    commenterPage.locator('[data-testid="page-body"] span[data-inline-comment-thread]'),
+  ).toHaveCount(2);
+  await expect(commenterPage.getByTestId('inline-review-error')).toHaveCount(0);
 
   // 3. Owner resolves the first thread -> moves to Resolved tab -> reopens -> persists on reload.
   await ownerPage.reload();
   await expect(ownerPage.getByTestId('inline-thread-card')).toHaveCount(2);
+  await expect(
+    ownerPage.locator('[data-testid="page-body"] span[data-inline-comment-thread]'),
+  ).toHaveCount(2);
   await ownerPage
     .getByTestId('inline-thread-card')
     .first()

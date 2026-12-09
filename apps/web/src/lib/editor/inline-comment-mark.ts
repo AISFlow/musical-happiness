@@ -11,29 +11,51 @@ import { TextSelection } from '@tiptap/pm/state';
 
 import type { InlineCommentSelection } from './body-editor.ts';
 import { isBlockId } from './schema-rules.ts';
+import { holdRange, rangeNow } from './shared-place.ts';
 
 /** The longest quote a thread keeps of the text it is anchored to (the server's limit). */
 const QUOTE_MAX = 500;
 
+/** The quote of `text`: trimmed, and its first letters only, a whole letter each. */
+function quoteOf(text: string): string {
+  return Array.from(text.trim()).slice(0, QUOTE_MAX).join('').trim();
+}
+
 /**
- * What is chosen in `editor` to comment on, with its quote: the editor's own selection,
- * or, in a read-only editor, the page's selection inside it. Nothing for a selection
- * with no text.
+ * What is chosen in `editor` to comment on, with its quote and the range held in the
+ * shared document (`holdRange`), which follows what anybody types until the comment is
+ * written: the editor's own selection, or, in a read-only editor, the page's selection
+ * inside it. Nothing for a selection with no text.
  */
 export function commentSelectionOf(editor: Editor): InlineCommentSelection | undefined {
   const { selection, doc } = editor.state;
+  let range: { from: number; to: number } | undefined;
   if (selection instanceof TextSelection && !selection.empty) {
-    const quote = doc.textBetween(selection.from, selection.to, ' ').trim().slice(0, QUOTE_MAX);
-    if (quote !== '') return { from: selection.from, to: selection.to, quote };
+    range = { from: selection.from, to: selection.to };
+  } else {
+    range = chosenOnPage(editor);
   }
+  if (!range) return undefined;
+  const quote = quoteOf(doc.textBetween(range.from, range.to, ' '));
+  if (quote === '') return undefined;
+  return { ...range, quote, held: holdRange(editor.state, range.from, range.to) };
+}
+
+/** The page's selection inside a read-only editor, as positions of its document. */
+function chosenOnPage(editor: Editor): { from: number; to: number } | undefined {
   const chosen = editor.view.dom.ownerDocument.getSelection();
   if (!chosen || chosen.isCollapsed || !chosen.anchorNode || !chosen.focusNode) return undefined;
   if (!editor.view.dom.contains(chosen.anchorNode) || !editor.view.dom.contains(chosen.focusNode)) {
     return undefined;
   }
-  const quote = chosen.toString().trim().slice(0, QUOTE_MAX);
-  if (quote === '') return undefined;
-  return { from: selection.from, to: selection.to, quote };
+  try {
+    const anchor = editor.view.posAtDOM(chosen.anchorNode, chosen.anchorOffset);
+    const focus = editor.view.posAtDOM(chosen.focusNode, chosen.focusOffset);
+    if (anchor === focus) return undefined;
+    return { from: Math.min(anchor, focus), to: Math.max(anchor, focus) };
+  } catch {
+    return undefined;
+  }
 }
 
 declare module '@tiptap/core' {
@@ -155,8 +177,9 @@ export function uncommentedRanges(
 
 /**
  * Anchors the thread `threadId` to what was chosen for it, `picked`, as it is in the
- * document now (followed through every change since: `InlineReviewBridge.follow`), if
- * that still says the quote and some of it is no other thread's. Whether it did.
+ * document now: held in the shared document (`rangeNow`), or, in an editor bound to
+ * none, followed by its own changes (`InlineReviewBridge.follow`). Only where that still
+ * says the quote and some of it is no other thread's. Whether it did.
  */
 export function anchorThread(
   editor: Editor,
@@ -165,11 +188,13 @@ export function anchorThread(
 ): boolean {
   const { doc } = editor.state;
   const type = editor.schema.marks.inlineComment;
-  if (!type || !isBlockId(threadId) || picked.from >= picked.to) return false;
-  if (picked.to > doc.content.size) return false;
-  const said = doc.textBetween(picked.from, picked.to, ' ').trim().slice(0, QUOTE_MAX);
-  if (said !== picked.quote) return false;
-  const ranges = uncommentedRanges(doc, picked.from, picked.to);
+  if (!type || !isBlockId(threadId)) return false;
+  const now = picked.held ? rangeNow(editor.state, picked.held) : undefined;
+  if (now === null) return false;
+  const { from, to } = now ?? picked;
+  if (from >= to || to > doc.content.size) return false;
+  if (quoteOf(doc.textBetween(from, to, ' ')) !== picked.quote) return false;
+  const ranges = uncommentedRanges(doc, from, to);
   if (ranges.length === 0) return false;
   const mark = type.create({ threadId });
   const tr = editor.state.tr;

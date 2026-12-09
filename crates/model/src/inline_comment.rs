@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use utoipa::ToSchema;
@@ -182,7 +184,38 @@ pub struct InlineCommentThread {
     pub updated_at: i64,
     /// Messages in the thread, oldest first.
     pub messages: Vec<InlineCommentMessage>,
+    /// Answering `createInlineCommentThread` with an `anchor`: whether the server marked
+    /// the text with the thread (not where the text changed meanwhile, or is all other
+    /// threads'). Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchored: Option<bool>,
 }
+
+/// Where a new thread's text is, for who may comment on a body but not write in it: the
+/// start and end of the chosen text as relative positions of the Y library
+/// (`Y.encodeRelativePosition`, version 1), in base64. The server marks the text between
+/// them with the thread, as an editor's editor does.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InlineCommentAnchor {
+    /// Where the chosen text starts.
+    pub start: String,
+    /// Where the chosen text ends.
+    pub end: String,
+}
+
+/// A checked [`InlineCommentAnchor`]: its two positions, decoded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedInlineCommentAnchor {
+    /// Where the chosen text starts.
+    pub start: Vec<u8>,
+    /// Where the chosen text ends.
+    pub end: Vec<u8>,
+}
+
+/// The most bytes a relative position of an anchor takes: one names an item by its
+/// client and clock (or a type by its name) in a few varints.
+pub const INLINE_COMMENT_ANCHOR_POSITION_MAX_BYTES: usize = 64;
 
 /// Request payload to create an inline comment thread with its initial message.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
@@ -196,6 +229,9 @@ pub struct NewInlineCommentThread {
     /// Optional explicit user IDs mentioned in this message (up to 50).
     #[serde(default)]
     pub mentions: Vec<String>,
+    /// Where the text is, for a writer who may not write in the body.
+    #[serde(default)]
+    pub anchor: Option<InlineCommentAnchor>,
 }
 
 /// Validated payload to create an inline comment thread.
@@ -203,6 +239,8 @@ pub struct NewInlineCommentThread {
 pub struct CheckedNewInlineCommentThread {
     /// Validated fallback excerpt (`<= 500` characters, no NUL).
     pub anchor_quote: String,
+    /// Where the text is, decoded.
+    pub anchor: Option<CheckedInlineCommentAnchor>,
     /// Validated non-empty body (`1..=4,000` characters, no NUL).
     pub body: String,
     /// Deduplicated explicit mentioned user IDs.
@@ -216,16 +254,21 @@ impl NewInlineCommentThread {
     ///
     /// # Errors
     ///
-    /// Returns [`Refusals`] naming every invalid field (`anchorQuote`, `body`, `mentions`).
+    /// Returns [`Refusals`] naming every invalid field (`anchorQuote`, `anchor`, `body`,
+    /// `mentions`).
     pub fn check_request(self) -> Result<CheckedNewInlineCommentThread, Refusals> {
         let mut refused = Refusals::new();
         let anchor_quote = validate_anchor_quote(&self.anchor_quote, &mut refused);
+        let anchor = self
+            .anchor
+            .and_then(|anchor| validate_anchor(&anchor, &mut refused));
         let body = validate_body(&self.body, &mut refused);
         let mentioned_user_ids = validate_mentions(self.mentions, &mut refused);
         refused.into_result()?;
         let mentioned_handles = extract_mention_handles(&body);
         Ok(CheckedNewInlineCommentThread {
             anchor_quote,
+            anchor,
             body,
             mentioned_user_ids,
             mentioned_handles,
@@ -320,6 +363,31 @@ fn validate_anchor_quote(raw: &str, refused: &mut Refusals) -> String {
         );
     }
     trimmed
+}
+
+fn validate_anchor(
+    raw: &InlineCommentAnchor,
+    refused: &mut Refusals,
+) -> Option<CheckedInlineCommentAnchor> {
+    let decode = |position: &str| {
+        STANDARD
+            .decode(position)
+            .ok()
+            .filter(|bytes| (1..=INLINE_COMMENT_ANCHOR_POSITION_MAX_BYTES).contains(&bytes.len()))
+    };
+    let decoded = (raw.start.len() <= 2 * INLINE_COMMENT_ANCHOR_POSITION_MAX_BYTES
+        && raw.end.len() <= 2 * INLINE_COMMENT_ANCHOR_POSITION_MAX_BYTES)
+        .then(|| decode(&raw.start).zip(decode(&raw.end)))
+        .flatten();
+    let Some((start, end)) = decoded else {
+        refused.refuse(
+            "anchor",
+            RefusalReason::Invalid,
+            "an anchor is two relative positions in base64",
+        );
+        return None;
+    };
+    Some(CheckedInlineCommentAnchor { start, end })
 }
 
 fn validate_body(raw: &str, refused: &mut Refusals) -> String {
@@ -421,74 +489,4 @@ const fn is_handle_byte(byte: u8) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn extract_handles_ignores_emails_and_trailing_punctuation() {
-        let handles = extract_mention_handles(
-            "Hi @Alice, please ask @bob.smith. Skip mail@example.com and @alice again (@carol_1)!",
-        );
-        assert_eq!(handles, vec!["alice", "bob.smith", "carol_1"]);
-    }
-
-    #[test]
-    fn new_thread_validates_bounds_and_nul() {
-        let ok = NewInlineCommentThread {
-            anchor_quote: "  선택된 문장  ".to_owned(),
-            body: "확인 부탁해요 @Reviewer".to_owned(),
-            mentions: vec![
-                "01930000-0000-7000-8000-000000000001".to_owned(),
-                "01930000-0000-7000-8000-000000000001".to_owned(),
-            ],
-        }
-        .check_request()
-        .expect("valid thread");
-        assert_eq!(ok.anchor_quote, "선택된 문장");
-        assert_eq!(ok.mentioned_user_ids.len(), 1);
-        assert_eq!(ok.mentioned_handles, vec!["reviewer"]);
-
-        let too_long_quote = NewInlineCommentThread {
-            anchor_quote: "가".repeat(INLINE_COMMENT_ANCHOR_MAX_CHARS + 1),
-            body: "ok".to_owned(),
-            mentions: Vec::new(),
-        }
-        .check_request();
-        assert!(too_long_quote.is_err());
-
-        let empty_body = NewInlineCommentThread {
-            anchor_quote: "quote".to_owned(),
-            body: "   ".to_owned(),
-            mentions: Vec::new(),
-        }
-        .check_request();
-        assert!(empty_body.is_err());
-
-        let nul_body = NewInlineCommentThread {
-            anchor_quote: "quote".to_owned(),
-            body: "bad\0text".to_owned(),
-            mentions: Vec::new(),
-        }
-        .check_request();
-        assert!(nul_body.is_err());
-    }
-
-    #[test]
-    fn status_and_filter_round_trip() {
-        assert_eq!(
-            "open".parse::<InlineCommentStatus>(),
-            Ok(InlineCommentStatus::Open)
-        );
-        assert_eq!(
-            "resolved".parse::<InlineCommentStatus>(),
-            Ok(InlineCommentStatus::Resolved)
-        );
-        assert!("closed".parse::<InlineCommentStatus>().is_err());
-
-        assert_eq!(
-            "all".parse::<InlineCommentStatusFilter>(),
-            Ok(InlineCommentStatusFilter::All)
-        );
-        assert!("other".parse::<InlineCommentStatusFilter>().is_err());
-    }
-}
+mod tests;

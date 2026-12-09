@@ -268,6 +268,7 @@ fn decode_thread(row: &Row) -> Result<InlineCommentThread, StoreError> {
         created_at: row.time(9)?,
         updated_at: row.time(10)?,
         messages: Vec::new(),
+        anchored: None,
     })
 }
 

@@ -11,9 +11,10 @@ pub(super) const INLINE_COMMENTS: &[(&str, Members)] = &[
     ),
     (
         "InlineCommentThread",
-        Members::AllBut(&["createdBy", "resolvedBy", "resolvedAt"]),
+        Members::AllBut(&["createdBy", "resolvedBy", "resolvedAt", "anchored"]),
     ),
     ("NewInlineCommentThread", Members::Only(&["body"])),
+    ("InlineCommentAnchor", Members::All),
     ("NewInlineCommentMessage", Members::Only(&["body"])),
     ("InlineCommentMessagePatch", Members::Only(&["body"])),
 ];

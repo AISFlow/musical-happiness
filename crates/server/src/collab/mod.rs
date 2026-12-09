@@ -47,7 +47,7 @@ mod versions;
 mod whole;
 pub mod worker;
 
-pub use append::Appender;
+pub use append::{Appender, CommentAnchor};
 pub use queue::Outgoing;
 pub(crate) use removal::Deletion;
 #[cfg(feature = "test-util")]

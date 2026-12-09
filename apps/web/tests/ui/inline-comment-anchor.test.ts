@@ -3,16 +3,24 @@
  * through every change made while the comment was written, and never in place of
  * another thread's anchor.
  */
-import { Editor } from '@tiptap/core';
+import { Editor, getSchema } from '@tiptap/core';
+import { prosemirrorJSONToYXmlFragment } from '@tiptap/y-tiptap';
+import { render } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
 
+import { BODY_FIELD } from '$lib/editor/body-editor.ts';
+import BodyEditor from '$lib/editor/BodyEditor.svelte';
 import { bodyExtensions } from '$lib/editor/extensions.ts';
 import {
   anchorThread,
   commentSelectionOf,
   findInlineCommentRange,
 } from '$lib/editor/inline-comment-mark.ts';
+import { encodeRange } from '$lib/editor/shared-place.ts';
 import { InlineReviewBridge } from '$lib/features/card/inline-review-bridge.svelte.ts';
+
+import { doc, paragraph, text } from '../support/body-docs.ts';
 
 const A = '01930000-0000-7000-8000-00000000e001';
 const B = '01930000-0000-7000-8000-00000000e002';
@@ -36,8 +44,39 @@ function writing(text: string): Editor {
   return editor;
 }
 
+/** A body edited together, and its editor: written in, or only read. */
+function shared(line: string, canWrite: boolean): { shared: Y.Doc; ed: Editor } {
+  const made = new Y.Doc();
+  const body = doc(paragraph(text(line)));
+  prosemirrorJSONToYXmlFragment(getSchema(bodyExtensions()), body, made.getXmlFragment(BODY_FIELD));
+  const { container } = render(BodyEditor, {
+    doc: null,
+    collab: made,
+    canWrite,
+    editable: canWrite,
+  });
+  const root = container.querySelector<HTMLElement & { editor?: Editor }>('.ProseMirror');
+  if (!root?.editor) throw new Error('no editor');
+  return { shared: made, ed: root.editor };
+}
+
+/** The text of the first line of a shared body, as another editor holds it. */
+function firstText(of: Y.Doc): Y.XmlText {
+  return (of.getXmlFragment(BODY_FIELD).get(0) as Y.XmlElement).get(0) as Y.XmlText;
+}
+
+/** Another editor types `letters` at the start of the first line, and the room sends it. */
+function typedByAnother(into: Y.Doc, letters: string): void {
+  const other = new Y.Doc();
+  Y.applyUpdate(other, Y.encodeStateAsUpdate(into));
+  const vector = Y.encodeStateVector(other);
+  firstText(other).insert(0, letters);
+  Y.applyUpdate(into, Y.encodeStateAsUpdate(other, vector), 'room');
+  other.destroy();
+}
+
 /** Chooses the first `words` in the text, as the bubble hands them to the bridge. */
-function choose(ed: Editor, words: string): { from: number; to: number; quote: string } {
+function choose(ed: Editor, words: string): ReturnType<typeof commentSelectionOf> & {} {
   const from = ed.state.doc.textContent.indexOf(words) + 1;
   ed.commands.setTextSelection({ from, to: from + words.length });
   const picked = commentSelectionOf(ed);
@@ -93,5 +132,32 @@ describe('a new thread’s anchor', () => {
     expect(anchorThread(ed, A, choose(ed, 'key assumption'))).toBe(true);
     expect(anchorThread(ed, B, choose(ed, 'key'))).toBe(false);
     expect(anchored(ed, A)).toBe('key assumption');
+  });
+
+  it('keeps to its text when another editor types in the same line', () => {
+    const { shared: body, ed } = shared('Confirm rollout safety before Friday.', true);
+    const picked = choose(ed, 'rollout safety');
+    expect(picked.held).toBeDefined();
+    // The binding writes the changed line anew: a mapping of positions loses them.
+    typedByAnother(body, 'Please ');
+    expect(ed.state.doc.textContent).toBe('Please Confirm rollout safety before Friday.');
+    expect(anchorThread(ed, A, picked)).toBe(true);
+    expect(anchored(ed, A)).toBe('rollout safety');
+  });
+
+  it('is held for the server as two relative positions when the reader may not write', () => {
+    const { shared: body, ed } = shared('Confirm rollout safety before Friday.', false);
+    const picked = choose(ed, 'rollout safety');
+    if (!picked.held) throw new Error('nothing held');
+    const sent = encodeRange(picked.held);
+    typedByAnother(body, 'Please ');
+    const read = (base64: string) =>
+      Y.createAbsolutePositionFromRelativePosition(
+        Y.decodeRelativePosition(Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0))),
+        body,
+      );
+    const [start, end] = [read(sent.start), read(sent.end)];
+    expect(start?.type).toBe(firstText(body));
+    expect([start?.index, end?.index]).toEqual([15, 29]);
   });
 });

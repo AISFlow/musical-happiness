@@ -76,7 +76,7 @@ export class MemoryInlineComments implements InlineCommentsApi {
     }
     const list = blockThreads(this.#world, blockId);
     if (list.length >= 300) {
-      return Promise.reject(new BackendError(409, { detail: 'too many threads on block' }));
+      return Promise.reject(new BackendError(400, { detail: 'too many threads on block' }));
     }
     const now = Date.now();
     const threadId = createId('block');
@@ -103,6 +103,8 @@ export class MemoryInlineComments implements InlineCommentsApi {
       messages: [message],
     };
     list.push(thread);
+    // No shared document here to mark the text in, as the server does.
+    if (request.anchor) return this.#told(blockId, { ...structuredClone(thread), anchored: false });
     return this.#told(blockId, structuredClone(thread));
   }
 
@@ -119,7 +121,7 @@ export class MemoryInlineComments implements InlineCommentsApi {
     const thread = blockThreads(this.#world, blockId).find((t) => t.id === threadId);
     if (!thread) return Promise.reject(new BackendError(404, { detail: 'thread not found' }));
     if (thread.messages.length >= 100) {
-      return Promise.reject(new BackendError(409, { detail: 'too many messages in thread' }));
+      return Promise.reject(new BackendError(400, { detail: 'too many messages in thread' }));
     }
     const now = Date.now();
     const message: InlineCommentMessage = {

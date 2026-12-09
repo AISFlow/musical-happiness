@@ -97,8 +97,10 @@ async fn handle_list_inline_comment_threads(
 /// Atomically creates an anchored inline comment thread (`<= 300` per block), its initial
 /// message (`1..=4,000` characters), and `@mention` notifications for shared non-diary
 /// containers. The threads of a block hold at most 2,000 messages and 500,000 characters
-/// together. Commenters without full edit rights may create threads. Diaries and
-/// unreadable blocks answer 404.
+/// together. Commenters without full edit rights may create threads, and give its
+/// `anchor`: the server marks the text with the thread in the body's shared document
+/// (`anchored` says whether it did; not where the text changed meanwhile or is all other
+/// threads'). Diaries and unreadable blocks answer 404.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/blocks/{blockId}/inline-threads",

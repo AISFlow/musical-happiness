@@ -4397,8 +4397,10 @@ export interface paths {
          * @description Atomically creates an anchored inline comment thread (`<= 300` per block), its initial
          *     message (`1..=4,000` characters), and `@mention` notifications for shared non-diary
          *     containers. The threads of a block hold at most 2,000 messages and 500,000 characters
-         *     together. Commenters without full edit rights may create threads. Diaries and
-         *     unreadable blocks answer 404.
+         *     together. Commenters without full edit rights may create threads, and give its
+         *     `anchor`: the server marks the text with the thread in the body's shared document
+         *     (`anchored` says whether it did; not where the text changed meanwhile or is all other
+         *     threads'). Diaries and unreadable blocks answer 404.
          *
          *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
@@ -15474,6 +15476,18 @@ export interface components {
              */
             target: components["schemas"]["ColumnTarget"];
         };
+        /**
+         * @description Where a new thread's text is, for who may comment on a body but not write in it: the
+         *     start and end of the chosen text as relative positions of the Y library
+         *     (`Y.encodeRelativePosition`, version 1), in base64. The server marks the text between
+         *     them with the thread, as an editor's editor does.
+         */
+        InlineCommentAnchor: {
+            /** @description Where the chosen text ends. */
+            end: string;
+            /** @description Where the chosen text starts. */
+            start: string;
+        };
         /** @description One message inside an inline comment thread. */
         InlineCommentMessage: {
             /** @description Identifier of the message's author, or `None` after account erasure. */
@@ -15511,6 +15525,12 @@ export interface components {
         InlineCommentThread: {
             /** @description Fallback excerpt captured when the thread was created (`<= 500` characters). */
             anchorQuote: string;
+            /**
+             * @description Answering `createInlineCommentThread` with an `anchor`: whether the server marked
+             *     the text with the thread (not where the text changed meanwhile, or is all other
+             *     threads'). Absent otherwise.
+             */
+            anchored?: boolean | null;
             /** @description Block (page, card, or unit) this thread is anchored to. */
             blockId: string;
             /** @description Container (wiki, board, or course) holding the block. */
@@ -16636,6 +16656,7 @@ export interface components {
         };
         /** @description Request payload to create an inline comment thread with its initial message. */
         NewInlineCommentThread: {
+            anchor?: components["schemas"]["InlineCommentAnchor"] | null;
             /** @description Fallback excerpt of the selected prose (`<= 500` characters). */
             anchorQuote?: string;
             /** @description Initial message text (`1..=4,000` characters). */

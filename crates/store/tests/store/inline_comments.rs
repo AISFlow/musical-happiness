@@ -31,6 +31,7 @@ pub(crate) async fn seed_tenancy(
         anchor_quote: "anchored excerpt".to_owned(),
         body: "tenancy inline comment".to_owned(),
         mentions: Vec::new(),
+        anchor: None,
     }
     .check_request()
     .expect("valid inline thread request");
@@ -85,6 +86,7 @@ async fn inline_comment_crud_and_status_filtering() {
                 anchor_quote: "first quote".to_owned(),
                 body: "First note".to_owned(),
                 mentions: Vec::new(),
+                anchor: None,
             }
             .check_request()
             .expect("valid"),
@@ -188,6 +190,7 @@ async fn inline_comment_deleting_last_message_removes_empty_thread() {
                 anchor_quote: "quote".to_owned(),
                 body: "First".to_owned(),
                 mentions: Vec::new(),
+                anchor: None,
             }
             .check_request()
             .expect("valid"),
@@ -259,6 +262,7 @@ async fn inline_comment_enforces_thread_and_message_limits() {
                 anchor_quote: "seed".to_owned(),
                 body: "first".to_owned(),
                 mentions: Vec::new(),
+                anchor: None,
             }
             .check_request()
             .expect("valid"),
@@ -290,6 +294,7 @@ async fn inline_comment_enforces_thread_and_message_limits() {
                 anchor_quote: "overflow".to_owned(),
                 body: "301st".to_owned(),
                 mentions: Vec::new(),
+                anchor: None,
             }
             .check_request()
             .expect("valid"),
@@ -351,6 +356,7 @@ async fn inline_comment_mentions_notify_shared_only_and_exclude_personal_and_dia
             anchor_quote: "quote".to_owned(),
             body: "Ping @bob and @alice".to_owned(),
             mentions: vec![carol.clone()],
+            anchor: None,
         }
         .check_request()
         .expect("valid"),
@@ -415,6 +421,7 @@ async fn inline_comment_mentions_notify_shared_only_and_exclude_personal_and_dia
             anchor_quote: "secret".to_owned(),
             body: "note @bob".to_owned(),
             mentions: vec![bob.clone()],
+            anchor: None,
         }
         .check_request()
         .expect("valid"),
@@ -454,6 +461,7 @@ async fn inline_comments_handle_account_erasure() {
                 anchor_quote: "shared text".to_owned(),
                 body: "comment from leaver".to_owned(),
                 mentions: Vec::new(),
+                anchor: None,
             }
             .check_request()
             .expect("valid"),
@@ -643,6 +651,7 @@ async fn inline_comment_threads_of_a_block_hold_a_bounded_budget() {
         anchor_quote: "q".to_owned(),
         body: "x".to_owned(),
         mentions: Vec::new(),
+        anchor: None,
     }
     .check_request()
     .expect("valid");
@@ -733,6 +742,7 @@ async fn an_edited_inline_comment_tells_only_who_it_names_anew() {
                 anchor_quote: "quote".to_owned(),
                 body: "Ping @bob".to_owned(),
                 mentions: Vec::new(),
+                anchor: None,
             }
             .check_request()
             .expect("valid"),

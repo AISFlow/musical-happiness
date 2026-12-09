@@ -4,18 +4,20 @@
 //! (`ContainerKinds::LINKED`: boards, wikis, and courses; diaries are never reachable),
 //! verifies block visibility and container permissions via [`Reached::require_through`],
 //! and delegates atomic persistence and `@mention` outbox writes to [`fvoci_store::Store`].
-//! Each write tells the readers of the block's container `inlineThreadsChanged`.
+//! Each write tells the readers of the block's container `inlineThreadsChanged`. A new
+//! thread's `anchor` is marked in the body by the server ([`crate::collab::Collab::anchor`]).
 
 use fvoci_model::BlockType;
 use fvoci_model::inline_comment::{
-    InlineCommentMessage, InlineCommentMessagePatch, InlineCommentStatus,
-    InlineCommentStatusFilter, InlineCommentThread, NewInlineCommentMessage,
+    CheckedInlineCommentAnchor, InlineCommentMessage, InlineCommentMessagePatch,
+    InlineCommentStatus, InlineCommentStatusFilter, InlineCommentThread, NewInlineCommentMessage,
     NewInlineCommentThread,
 };
 use fvoci_store::inline_comments::InlineCommentPlace;
 
 use super::{App, Reached};
 use crate::auth::now_millis;
+use crate::collab::CommentAnchor;
 use crate::error::{AppError, OrMissing};
 use crate::permissions::ContainerPermission;
 
@@ -89,12 +91,39 @@ impl App {
             container_id: &block.container_id,
             block_id: &block.id,
         };
-        let thread = self
+        let mut thread = self
             .store()
             .create_inline_comment_thread(place, user_id, &checked, now_millis())
             .await?;
+        if let Some(anchor) = &checked.anchor {
+            thread.anchored = Some(self.anchor_thread(user_id, &thread, anchor).await);
+        }
         self.announce_inline_threads(workspace_id, &block);
         Ok(thread)
+    }
+
+    /// Marks the text a new thread quotes with it, for a writer whose editor may not
+    /// write in the body (a commenter): whether it did. The thread is there either way,
+    /// so what fails is logged, not answered.
+    async fn anchor_thread(
+        &self,
+        user_id: &str,
+        thread: &InlineCommentThread,
+        anchor: &CheckedInlineCommentAnchor,
+    ) -> bool {
+        let at = CommentAnchor {
+            start: &anchor.start,
+            end: &anchor.end,
+            thread_id: &thread.id,
+            quote: &thread.anchor_quote,
+        };
+        self.collab()
+            .anchor(self, &thread.block_id, user_id, at)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, thread_id = thread.id, "an inline thread was not anchored");
+                false
+            })
     }
 
     /// Appends a reply message to `thread_id` on `block_id`.
