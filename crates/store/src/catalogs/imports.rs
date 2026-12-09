@@ -56,12 +56,16 @@ impl Store {
             let mut room = CATALOG_MAX_ENTRIES.saturating_sub(held);
             let (mut existing, mut over_limit) = (0_u32, 0_u32);
             let mut fresh: Vec<&CatalogEntryDraft> = Vec::new();
+            // A place is known once it is kept: one past the room, named again, is past
+            // it again, never there already.
             for place in places {
-                if !known.insert(PlaceKey::of_draft(place)) {
+                let key = PlaceKey::of_draft(place);
+                if known.contains(&key) {
                     existing += 1;
                 } else if room == 0 {
                     over_limit += 1;
                 } else {
+                    known.insert(key);
                     room -= 1;
                     fresh.push(place);
                 }

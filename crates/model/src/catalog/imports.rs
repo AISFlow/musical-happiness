@@ -8,8 +8,9 @@ use super::{Catalog, CatalogEntryDraft, NewCatalog};
 /// The most places one import keeps; what a file has past them is counted, not kept.
 pub const IMPORT_MAX_PLACES: usize = 5_000;
 
-/// How finely two places are told apart: coordinates are compared rounded to 1e-5
-/// degrees, about a meter, so the same pin saved in two lists is one place.
+/// How finely two places are told apart: by the cell of 1e-5 degrees (about a meter)
+/// their coordinates round to, so the same pin saved in two lists is one place; two
+/// pins a centimeter apart on either side of a cell's edge are two.
 const PLACE_GRID: f64 = 100_000.0;
 
 /// The catalog an import of places goes to.

@@ -53,11 +53,12 @@ impl Store {
             let mut kept = ImportKept::default();
             let mut fresh: Vec<&ImportedFeed> = Vec::new();
             for feed in feeds {
-                if !known.insert(feed.feed_url.clone()) {
+                if known.contains(&feed.feed_url) {
                     kept.existing += 1;
                 } else if room == 0 {
                     kept.over_limit += 1;
                 } else {
+                    known.insert(feed.feed_url.clone());
                     room -= 1;
                     fresh.push(feed);
                 }
@@ -107,11 +108,12 @@ impl Store {
             let mut kept = ImportKept::default();
             let mut fresh: Vec<&ImportedBookmark> = Vec::new();
             for bookmark in bookmarks {
-                if !known.insert(bookmark.item.url.clone()) {
+                if known.contains(&bookmark.item.url) {
                     kept.existing += 1;
                 } else if room == 0 {
                     kept.over_limit += 1;
                 } else {
+                    known.insert(bookmark.item.url.clone());
                     room -= 1;
                     fresh.push(bookmark);
                 }
