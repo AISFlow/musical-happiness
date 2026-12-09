@@ -60,6 +60,9 @@ export class BarFocus {
   /** The cards of the rows as they were drawn last, from the top. Not reactive. */
   #shown: string[] = [];
 
+  /** The bar a pointer presses, from its mousedown to the next mouseup anywhere. Not reactive. */
+  #pressed: string | undefined;
+
   /** To be made while a component is: it keeps the focus from then on. */
   constructor(source: FocusSource) {
     this.#source = source;
@@ -113,6 +116,16 @@ export class BarFocus {
     this.#source.onOpenCard(cardId);
   };
 
+  /** A pointer presses a bar: the focus the press gives it comes next. */
+  readonly barPressed = (cardId: string): void => {
+    this.#pressed = cardId;
+  };
+
+  /** The press is over, wherever it ended. */
+  readonly released = (): void => {
+    this.#pressed = undefined;
+  };
+
   /**
    * A bar took the focus: the stop of the Tab key is on it from now on. The
    * page brings a focused bar into the box by itself, but knows nothing of
@@ -120,13 +133,17 @@ export class BarFocus {
    * under it is scrolled out from under it. (Room kept at the left by the
    * style sheet, `scroll-padding`, would do it too, and would scroll the
    * days away whenever a title took the focus: the titles lie in that room.)
+   *
+   * Not while a pointer presses it: the press is on the part in sight, and
+   * the days would move the bar out from under the pointer before it lets
+   * go, so that the release, and the click, would fall beside the bar.
    */
   readonly barFocused = (cardId: string, bar: HTMLElement): void => {
     this.#focused = cardId;
     this.viaTitle = undefined;
     if (this.pointed !== cardId) this.pointed = undefined;
     const scroller = this.#source.scroller();
-    if (!scroller) return;
+    if (!scroller || this.#pressed === cardId) return;
     const titles = scroller.querySelector('[data-gantt-corner]')?.getBoundingClientRect().right;
     const hidden = (titles ?? 0) - bar.getBoundingClientRect().left;
     if (hidden > 0) scroller.scrollLeft -= hidden + this.#source.rem() / 2;

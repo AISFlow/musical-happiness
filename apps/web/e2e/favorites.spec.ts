@@ -13,6 +13,7 @@ import { ON_A_CARD } from './address.ts';
 import {
   boardMenu,
   FIRST_BOARD,
+  FIRST_BOARD_DAY,
   hideSidebar,
   openApp,
   pane,
@@ -59,6 +60,8 @@ async function starTheBoard(page: Page): Promise<void> {
 test('a board and a card are starred, listed in the sidebar, and moved by the keyboard', async ({
   page,
 }) => {
+  // The board opens on a Gantt, which scrolls to today: the first card is its first bar.
+  await page.clock.setFixedTime(FIRST_BOARD_DAY);
   await openApp(page);
   await starTheBoard(page);
 
@@ -89,6 +92,8 @@ test('a board and a card are starred, listed in the sidebar, and moved by the ke
 test('the search starts with the stars and what was opened last, and goes there', async ({
   page,
 }) => {
+  // The board opens on a Gantt, which scrolls to today: the first card is its first bar.
+  await page.clock.setFixedTime(FIRST_BOARD_DAY);
   await openApp(page);
   await starTheBoard(page);
   await page.locator('[data-card]').first().click();
