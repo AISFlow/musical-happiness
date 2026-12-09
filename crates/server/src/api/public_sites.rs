@@ -6,13 +6,16 @@
 //! the client's address: a session that comes along is not read. An address that opens
 //! no site, a site taken down, a site of an organization whose public links are off, and
 //! one whose container is in the trash answer alike, 404; each such answer counts
-//! against the client's address as a public link's does (`App::shared_reads`).
+//! against the client's address as a public link's does (`App::shared_reads`). What
+//! they answer is no page of the site: search engines are told not to index it
+//! (`X-Robots-Tag`), and a file only where the site lets them index its pages.
 
 use axum::body::Bytes;
 use axum::extract::rejection::RawPathParamsRejection;
-use axum::extract::{FromRequestParts, Path, RawPathParams, State};
+use axum::extract::{Extension, FromRequestParts, Path, RawPathParams, State};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, Method};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method};
+use axum::response::Response;
 use fvoci_model::{
     ContainerKinds, CopiedContainerResult, OrgKind, Page, PublicSite, PublicSiteHit,
     PublicSiteShell,
@@ -35,7 +38,7 @@ use super::{
     ApiResult, RequiredSession, created, decode_object, device, json_response, no_content,
     require_container_permission,
 };
-use crate::app::{App, OpenedSite, SITE_SEARCH_MAX_CHARS, SITE_SEARCH_MAX_HITS, SiteClone};
+use crate::app::{App, FILE, OpenedSite, SITE_SEARCH_MAX_CHARS, SITE_SEARCH_MAX_HITS, SiteClone};
 use crate::client_address::ClientAddress;
 use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
@@ -45,6 +48,16 @@ const SLUG: &str = "slug";
 
 /// How many hits a search of a site answers with unless it asks for fewer.
 const DEFAULT_HITS: i64 = 20;
+
+/// The header that tells search engines whether to index what it comes with.
+const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
+
+/// `response`, which search engines are told not to index nor follow.
+fn not_indexed(mut response: Response) -> Response {
+    let value = HeaderValue::from_static("noindex, nofollow");
+    response.headers_mut().insert(X_ROBOTS_TAG, value);
+    response
+}
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -133,6 +146,7 @@ async fn handle_set_settings(
     Path((_, container_id)): Path<(String, String)>,
     body: Bytes,
 ) -> ApiResult {
+    let user_id = ws.caller.user_id.clone();
     let (app, kind) = managed(ws, &container_id).await?;
     if !app.config().allow_public_links {
         return Err(
@@ -147,7 +161,7 @@ async fn handle_set_settings(
     }
     let mut site: PublicSite = decode_object(&body)?;
     site.container_id = container_id;
-    let site = app.put_public_site(site).await?;
+    let site = app.put_public_site(site, &user_id).await?;
     tracing::debug!(
         container_id = site.container_id,
         enabled = site.enabled,
@@ -233,7 +247,7 @@ impl FromRequestParts<App> for InPublicSite {
     responses((status = 200, description = "The site.", body = PublicSiteShell)),
 )]
 async fn handle_get_site(InPublicSite(site): InPublicSite) -> ApiResult {
-    Ok(json_response(&site.shell().await?))
+    Ok(not_indexed(json_response(&site.shell().await?)))
 }
 
 /// A page of a published site
@@ -257,13 +271,16 @@ async fn handle_get_site_page(
     InPublicSite(site): InPublicSite,
     Path((_, page_id)): Path<(String, String)>,
 ) -> ApiResult {
-    Ok(json_response(&site.page(&page_id).await?))
+    Ok(not_indexed(json_response(&site.page(&page_id).await?)))
 }
 
 /// A file of a published site
 ///
-/// What `getFile` gives of a file of the site's board or wiki, read as `getPublicSite`
-/// is: a file of another container is not there.
+/// What `getFile` gives of a file the site shows, read as `getPublicSite` is: an image
+/// or a file of the body of one of its pages or cards. A file of another container, and
+/// one that only an attachment, a comment or a card template has, is not there (404).
+/// Search engines are told not to index it (`X-Robots-Tag`) unless the site lets them
+/// index its pages.
 #[utoipa::path(
     get,
     path = "/public/sites/{slug}/files/{fileId}",
@@ -282,11 +299,20 @@ async fn handle_get_site_file(
     method: Method,
     headers: HeaderMap,
 ) -> ApiResult {
+    // A file the site does not show is as missing as one that does not exist.
+    if !site.shows_file(&file_id).await? {
+        return Err(AppError::not_found(FILE));
+    }
     let asked = FileRequest {
         method: &method,
         headers: &headers,
     };
-    serve_container_file(&site.app, site.container_id(), &file_id, asked).await
+    let served = serve_container_file(&site.app, site.container_id(), &file_id, asked).await?;
+    Ok(if site.site.allow_indexing {
+        served
+    } else {
+        not_indexed(served)
+    })
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -303,7 +329,9 @@ struct SiteSearchQuery {
 /// nothing else. Those whose title holds every word first, then the most recently
 /// changed; each with a piece of its text around the first word. 404 where the site does
 /// not let readers search it (`allowSearch`), as for an address that opens nothing; 400
-/// for a `q` longer than 200 characters or a `limit` outside 1 to 30.
+/// for a `q` longer than 200 characters or a `limit` outside 1 to 30; 429 for a client
+/// address that searches more often than a user may (`Retry-After` says how long to
+/// wait); 503 while the searches of sites are busy, or for one that took too long.
 #[utoipa::path(
     get,
     path = "/public/sites/{slug}/search",
@@ -315,11 +343,14 @@ struct SiteSearchQuery {
 )]
 async fn handle_search_site(
     InPublicSite(site): InPublicSite,
+    client: Option<Extension<ClientAddress>>,
     QueryParams(query): QueryParams<SiteSearchQuery>,
 ) -> ApiResult {
     if !site.site.allow_search {
         return Err(AppError::not_found("site"));
     }
+    let address = client.and_then(|Extension(address)| address.0);
+    site.app.search().sites().admit(address)?;
     let most = SITE_SEARCH_MAX_CHARS;
     if query.q.chars().count() > most {
         return Err(AppError::bad_request(format_args!(
@@ -339,7 +370,9 @@ async fn handle_search_site(
                     .with_parameter("limit")
             })?,
     };
-    Ok(json_response(&site.search(&query.q, limit).await?))
+    Ok(not_indexed(json_response(
+        &site.search(&query.q, limit).await?,
+    )))
 }
 
 /// What `clonePublicSite` takes.
@@ -356,16 +389,18 @@ pub(crate) struct PublicSiteCloneRequest {
 /// Copy a published site into a workspace of your own
 ///
 /// Copies the site's wiki (its pages, their tree and bodies) or board (its properties,
-/// views and cards) with their attachments and the files their bodies show into
+/// views and cards) with the files their bodies show, as the site shows them, into
 /// `workspaceId`, where the user becomes the copy's admin: a template, holding nothing
-/// of the people it came from. Comments, versions, reactions and members are not
-/// copied; makers and writers become the user; mentions become plain text; the values
+/// of the people it came from. Attachments, comments, versions, reactions and members
+/// are not copied; makers and writers become the user; mentions become plain text; the values
 /// of person properties and the people of views' filters are emptied; a reference to
 /// anything outside the copy becomes plain text. The copy is held to the target
 /// organization's limits (pages, and storage: 507 with the reason `storage_full`). 404
 /// for an address that opens no site, or a site that is not to be copied
-/// (`allowTemplateClone`, or its organization's `allowCopyOut`); 400 without
-/// `workspaceId`; 404 for a workspace the user does not work in, or only as a guest.
+/// (`allowTemplateClone`, or its organization's `allowCopyOut`), which counts against
+/// the client's address as a read of it does (429 after many); 400 without
+/// `workspaceId`, whatever the address; 404 for a workspace the user does not work in,
+/// or only as a guest.
 #[utoipa::path(
     post,
     path = "/public/sites/{slug}/clone",
@@ -381,6 +416,7 @@ async fn handle_clone_site(
     State(app): State<App>,
     RequiredSession(session): RequiredSession,
     Path(slug): Path<String>,
+    client: Option<Extension<ClientAddress>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
@@ -389,6 +425,7 @@ async fn handle_clone_site(
         slug: &slug,
         workspace_id: &request.workspace_id,
         title: request.title.as_deref(),
+        address: client.and_then(|Extension(address)| address.0),
     };
     let copied = app
         .clone_public_site(&session, clone, &device(&headers))

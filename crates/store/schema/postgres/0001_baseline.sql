@@ -1991,6 +1991,7 @@ CREATE POLICY org_wall ON public_links USING (
 -- the whole server, whichever organization holds it; it is read before the
 -- organization is known. A site is shown while `enabled` and its organization has its
 -- public links on; it is indexed by search engines only with `allow_indexing`.
+-- `modified_by` is the admin who last kept its settings, as for a public link.
 CREATE TABLE public_sites (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     container_id uuid NOT NULL,
@@ -2001,15 +2002,20 @@ CREATE TABLE public_sites (
     allow_search boolean NOT NULL DEFAULT true,
     allow_template_clone boolean NOT NULL DEFAULT false,
     allow_indexing boolean NOT NULL DEFAULT false,
+    modified_by uuid,
     updated_at timestamptz NOT NULL,
     CONSTRAINT public_sites_pkey PRIMARY KEY (org_id, container_id),
     CONSTRAINT public_sites_slug_check CHECK (slug ~ '^[a-z0-9][a-z0-9-]{2,62}[a-z0-9]$'),
     CONSTRAINT public_sites_site_title_check CHECK (char_length(site_title) <= 120),
     CONSTRAINT public_sites_site_description_check CHECK (char_length(site_description) <= 300),
     CONSTRAINT public_sites_container_org_fkey
-        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT public_sites_modified_by_fkey
+        FOREIGN KEY (modified_by) REFERENCES users (id) ON DELETE SET NULL
 );
 CREATE UNIQUE INDEX public_sites_slug_key ON public_sites (slug);
+CREATE INDEX public_sites_modified_by_idx ON public_sites (modified_by)
+    WHERE modified_by IS NOT NULL;
 CREATE TRIGGER public_sites_of_shared_containers
     BEFORE INSERT OR UPDATE OF org_id, container_id ON public_sites
     FOR EACH ROW EXECUTE FUNCTION public_sites_of_shared_containers();

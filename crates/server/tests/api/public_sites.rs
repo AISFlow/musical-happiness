@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::common::{
     ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer, UNKNOWN_ID,
 };
+use crate::files::{upload_in, uploaded_id};
 use crate::references::made;
 
 /// A server where an account starts organizations of its own: a reader's elsewhere.
@@ -159,6 +160,37 @@ async fn a_published_wiki_is_read_searched_and_described_without_a_session() {
         let (status, _, _) = page_of(&th, &format!("/s/{slug}")).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "/s/{slug}");
     }
+    th.teardown().await;
+}
+
+/// A client address searches sites as often as a user searches, and no more: past that
+/// it is told how long to wait (429, `Retry-After`), and it still reads the site.
+#[tokio::test]
+async fn an_address_that_searches_a_site_too_often_is_told_to_wait() {
+    let th = Setup::local_mode()
+        .configure(|config| config.search.search_requests_per_second = 1)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let owner = &th.client;
+    let mine = made(owner, TEST_WS, "open", "Handbook").await;
+    let site = json!({"slug": "handbook", "enabled": true});
+    publish(owner, &mine.wiki, site).await.check_ok();
+    let anonymous = th.anonymous();
+    // Two at once, then one a second: eight asked one after another meet the limit.
+    let mut answers = Vec::new();
+    for _ in 0..8 {
+        answers.push(anonymous.get("/public/sites/handbook/search?q=hand").await);
+    }
+    answers[0].check_ok();
+    let statuses: Vec<StatusCode> = answers.iter().map(|answer| answer.status).collect();
+    let refused = answers
+        .iter()
+        .find(|answer| answer.status == StatusCode::TOO_MANY_REQUESTS)
+        .unwrap_or_else(|| panic!("no search was held back: {statuses:?}"));
+    assert!(!refused.header("retry-after").is_empty(), "{statuses:?}");
+    anonymous.get("/public/sites/handbook").await.check_ok();
     th.teardown().await;
 }
 
@@ -482,5 +514,150 @@ async fn a_board_site_is_copied_without_its_people_templates_or_comments() {
         "{}",
         comments.text()
     );
+    th.teardown().await;
+}
+
+/// A reference in a card's body keeps its identifier on the site for a card the site
+/// shows, and not for a card template, which the site does not show.
+#[tokio::test]
+async fn a_reference_to_a_card_template_keeps_no_identifier_on_the_site() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let owner = &th.client;
+    let mine = made(owner, TEST_WS, "open", "Linked").await;
+    let cards = format!("{TEST_WS}/boards/{}/cards", mine.board);
+    let id_of = |answer: ApiResponse| answer.value()["id"].as_str().expect("a card").to_owned();
+    let template = json!({"title": "A template", "isTemplate": true});
+    let template = id_of(owner.post(&cards, &template).await);
+    let other = id_of(owner.post(&cards, &json!({"title": "Other"})).await);
+    let refer = |id: &str| json!({"type": "reference", "attrs": {"id": id}});
+    let body = json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [refer(&other), refer(&template)]},
+    ]});
+    let card = json!({"title": "Names both", "body": body});
+    let card = id_of(owner.post(&cards, &card).await);
+    publish(owner, &mine.board, json!({"slug": "linked", "enabled": true}))
+        .await
+        .check_ok();
+    let page = th
+        .anonymous()
+        .get(&format!("/public/sites/linked/pages/{card}"))
+        .await;
+    page.check_ok();
+    assert!(page.text().contains(&other), "{}", page.text());
+    assert!(!page.text().contains(&template), "{}", page.text());
+    th.teardown().await;
+}
+
+/// A site serves the files it shows, those of its cards' bodies, and no other file of its
+/// board: not an attachment's, nor one no block shows. A copy takes those files alone.
+/// Search engines are told not to index what the site's API answers, nor its files
+/// unless the site lets them index its pages. The page of what is not the site's is the
+/// site's page, missing (404).
+#[tokio::test]
+async fn a_site_serves_and_copies_only_the_files_it_shows() {
+    let th = Setup::local_mode()
+        .configure(open)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let owner = &th.client;
+    let mine = made(owner, TEST_WS, "private", "Assets").await;
+    let upload = |name: &'static str| {
+        let (owner, board) = (owner, &mine.board);
+        async move { uploaded_id(&upload_in(owner, TEST_WORKSPACE_ID, board, name, b"bytes").await) }
+    };
+    let shown = upload("shown.png").await;
+    let attached = upload("internal.pdf").await;
+    let loose = upload("loose.txt").await;
+    let image = json!({"type": "image", "attrs": {"fileId": shown}});
+    let cards = format!("{TEST_WS}/boards/{}/cards", mine.board);
+    let card = json!({"title": "Shows", "body": {"type": "doc", "content": [image]}});
+    let card: Value = owner.post(&cards, &card).await.created_json();
+    let card_id = card["id"].as_str().expect("a card");
+    let attachment = json!({"fileId": attached});
+    owner
+        .post(&format!("{cards}/{card_id}/attachments"), &attachment)
+        .await
+        .check_created();
+    let site = json!({"slug": "assets", "enabled": true, "allowTemplateClone": true});
+    publish(owner, &mine.board, site).await.check_ok();
+
+    let anonymous = th.anonymous();
+    let file = |id: &str| format!("/public/sites/assets/files/{id}");
+    let served = anonymous.get(&file(&shown)).await;
+    served.check_ok();
+    assert_eq!(served.header("x-robots-tag"), "noindex, nofollow");
+    for hidden in [&attached, &loose] {
+        anonymous.get(&file(hidden)).await.check_not_found();
+    }
+    let shell = anonymous.get("/public/sites/assets").await;
+    assert_eq!(shell.header("x-robots-tag"), "noindex, nofollow");
+    let (status, _, _) = page_of(&th, &format!("/s/assets/{card_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, html) = page_of(&th, &format!("/s/assets/{}", mine.page)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        html.contains("<title>Assets (its container)</title>"),
+        "{html}"
+    );
+    let indexed = json!({"slug": "assets", "enabled": true, "allowTemplateClone": true,
+        "allowIndexing": true});
+    publish(owner, &mine.board, indexed).await.check_ok();
+    assert_eq!(
+        anonymous.get(&file(&shown)).await.header("x-robots-tag"),
+        ""
+    );
+    let shell = anonymous.get("/public/sites/assets").await;
+    assert_eq!(shell.header("x-robots-tag"), "noindex, nofollow");
+
+    let reader = &th.client2;
+    let theirs: UserWorkspace = reader
+        .post("/org", &json!({"name": "Readers"}))
+        .await
+        .created_json();
+    let into = json!({"workspaceId": theirs.id});
+    let copied = reader.post("/public/sites/assets/clone", &into).await;
+    copied.check_created();
+    let copy = copied.value()["container"]["id"]
+        .as_str()
+        .expect("a copy")
+        .to_owned();
+    let files = reader
+        .get(&format!("/w/{}/containers/{copy}/files", theirs.id))
+        .await;
+    files.check_ok();
+    assert!(files.text().contains("shown.png"), "{}", files.text());
+    for left in ["internal.pdf", "loose.txt"] {
+        assert!(!files.text().contains(left), "{left}: {}", files.text());
+    }
+    th.teardown().await;
+}
+
+/// A copy asked of an address is checked as a read of it is: one without a workspace is
+/// refused before any site is looked up, and the copies of addresses that open nothing
+/// count against the client's address, which every site's reads then hold back.
+#[tokio::test]
+async fn copies_of_addresses_that_open_nothing_count_against_the_client() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let owner = &th.client;
+    let mine = made(owner, TEST_WS, "open", "Guide").await;
+    let site = json!({"slug": "guide", "enabled": true, "allowTemplateClone": true});
+    publish(owner, &mine.wiki, site).await.check_ok();
+    let reader = &th.client2;
+    let nowhere = json!({"workspaceId": ""});
+    for slug in ["guide", "no-such-site"] {
+        let path = format!("/public/sites/{slug}/clone");
+        reader.post(&path, &nowhere).await.check_bad_request();
+    }
+    let into = json!({"workspaceId": TEST_WORKSPACE_ID});
+    for at in 0..fvoci_server::app::MAX_SHARED_READ_FAILURES {
+        let path = format!("/public/sites/guess-{at}/clone");
+        reader.post(&path, &into).await.check_not_found();
+    }
+    let held = reader.post("/public/sites/guide/clone", &into).await;
+    held.check_status(StatusCode::TOO_MANY_REQUESTS);
+    let read = th.anonymous().get("/public/sites/guide").await;
+    read.check_status(StatusCode::TOO_MANY_REQUESTS);
     th.teardown().await;
 }

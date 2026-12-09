@@ -73,7 +73,7 @@ pub(crate) async fn shared_and_published(
         .expect("the board is shared");
     let slug = format!("{}-site", label.replace('.', "-"));
     store
-        .put_public_site(&site(board_id, &slug))
+        .put_public_site(&site(board_id, &slug), user_id)
         .await
         .expect("the board is a site");
 }
@@ -115,11 +115,18 @@ async fn a_site_has_an_address_no_other_has_and_is_found_by_it_while_enabled() {
         "never published"
     );
     let kept = test
-        .put_public_site(&site(&wiki, "handbook"))
+        .put_public_site(&site(&wiki, "handbook"), &user_id)
         .await
         .expect("kept");
     assert!(kept.updated_at > 0, "{kept:?}");
     assert_eq!(kept.slug, "handbook");
+    let by = format!("SELECT modified_by::text FROM public_sites WHERE container_id = '{wiki}'");
+    let recorded = test.system().texts_unchecked(&by).await.expect("read");
+    assert_eq!(
+        recorded,
+        std::slice::from_ref(&user_id),
+        "who published it is recorded"
+    );
     let opened = test
         .system()
         .open_public_site("handbook")
@@ -135,7 +142,9 @@ async fn a_site_has_an_address_no_other_has_and_is_found_by_it_while_enabled() {
         (test.org_id.as_str(), ContainerKind::Wiki, wiki.as_str())
     );
 
-    let taken = test.put_public_site(&site(&board, "handbook")).await;
+    let taken = test
+        .put_public_site(&site(&board, "handbook"), &user_id)
+        .await;
     assert!(
         matches!(taken, Err(StoreError::Conflict(Taken::SiteSlug))),
         "{taken:?}"
@@ -146,7 +155,9 @@ async fn a_site_has_an_address_no_other_has_and_is_found_by_it_while_enabled() {
     let bob = common::user(&other, "bob").await;
     common::works_in(&other, &other_workspace, &bob).await;
     let theirs = container(&other, &other_workspace, ContainerKind::Board, &bob).await;
-    let taken = other.put_public_site(&site(&theirs, "handbook")).await;
+    let taken = other
+        .put_public_site(&site(&theirs, "handbook"), &bob)
+        .await;
     assert!(
         matches!(taken, Err(StoreError::Conflict(Taken::SiteSlug))),
         "another organization's site has the address too: {taken:?}"
@@ -156,7 +167,7 @@ async fn a_site_has_an_address_no_other_has_and_is_found_by_it_while_enabled() {
         enabled: false,
         ..site(&wiki, "handbook")
     };
-    test.put_public_site(&off).await.expect("kept");
+    test.put_public_site(&off, &user_id).await.expect("kept");
     let opened = test
         .system()
         .open_public_site("handbook")
@@ -165,7 +176,7 @@ async fn a_site_has_an_address_no_other_has_and_is_found_by_it_while_enabled() {
     assert!(opened.is_none(), "a site taken down is not found");
     assert!(test.delete_public_site(&wiki).await.expect("deleted"));
     other
-        .put_public_site(&site(&theirs, "handbook"))
+        .put_public_site(&site(&theirs, "handbook"), &bob)
         .await
         .expect("a forgotten address is free");
     test.teardown().await;
@@ -178,7 +189,7 @@ async fn a_site_of_an_organization_whose_public_links_are_off_is_not_found() {
     let test = common::setup().await;
     let user_id = common::user(&test, "ann").await;
     let board = container(&test, &test.workspace_id, ContainerKind::Board, &user_id).await;
-    test.put_public_site(&site(&board, "roadmap"))
+    test.put_public_site(&site(&board, "roadmap"), &user_id)
         .await
         .expect("kept");
     let system = test.system();
@@ -226,7 +237,9 @@ async fn a_diary_and_what_is_of_a_users_own_space_are_never_sites() {
         .id;
     let own_board = container(&own, &own_workspace, ContainerKind::Board, &user_id).await;
 
-    let refused = own.put_public_site(&site(&diary, "my-diary")).await;
+    let refused = own
+        .put_public_site(&site(&diary, "my-diary"), &user_id)
+        .await;
     assert!(
         matches!(refused, Err(StoreError::NotFound(_))),
         "a diary is no board nor wiki: {refused:?}"

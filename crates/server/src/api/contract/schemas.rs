@@ -5,10 +5,10 @@ mod passkeys;
 mod sites;
 mod words;
 use {learning::LEARNING, passkeys::PASSKEYS, sites::SITES, words::WORDS};
-
 /// Every schema table combined for [`super::document`].
 pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
-    [SCHEMAS, WORDS, LEARNING, PASSKEYS, SITES].into_iter().flatten()
+    let tables = [SCHEMAS, WORDS, LEARNING, PASSKEYS, SITES];
+    tables.into_iter().flatten()
 }
 
 /// Which members of a schema are always there.

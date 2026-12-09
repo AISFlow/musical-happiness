@@ -334,7 +334,7 @@ Meilisearch(`search_engine`이 `"meilisearch"`)는 서버가 `search_index`라�
 | `search_api_key` | `FVOCI_SEARCH_API_KEY` | 문자열 | `""` | 사용자·비밀번호 대신 쓰는 API 키(공백 없는 ASCII). 검색 서버가 Elasticsearch나 OpenSearch(`search_engine`이 `"opensearch"`)면 인코딩된 키를 `Authorization: ApiKey …`로 보낸다: Elasticsearch가 받고, OpenSearch는 3.7 이상에서 그 인증을 켠 경우(보안 플러그인에 API 키 인증이 설정된 경우)에만 받으며 구형 OpenSearch는 받지 않는다. Meilisearch(`"meilisearch"`)면 같은 키를 `Authorization: Bearer …`로 보낸다(마스터 키나 위 권한의 키). 루프백이 아닌 주소의 Meilisearch에는 이 키가 있어야 하고, 없으면 시작하지 않는다. 사용자·비밀번호와 함께 주면 시작하지 않는다 |
 | `search_index` | `FVOCI_SEARCH_INDEX` | 문자열 | `"fvoci"` | 이 서버의 색인 이름. 소문자·숫자·`-`·`_`로 100자까지, 글자나 숫자로 시작한다. 서버 하나(DB 하나)에 색인 하나다: 같은 검색 서버를 여러 fvoci 서버가 쓰면 저마다 다른 이름을 준다. 같은 이름을 주면 서로의 색인을 지우고 다시 만들고, DB를 복제한 서버(스테이징)가 운영 서버와 같은 이름을 쓰면 운영 서버의 색인에 쓴다 |
 | `search_ca_file` | `FVOCI_SEARCH_CA_FILE` | 문자열 | `""` | 검색 서버 HTTPS 연결에만 추가로 신뢰할 루트 인증서 PEM 파일 경로(시스템 루트에 더하며 OIDC·웹훅·S3·메일 클라이언트의 TLS 신뢰에는 영향을 주지 않는다). `search_url` 없이 주거나 파일을 읽을 수 없거나 유효한 인증서가 없으면 시작하지 않는다 |
-| `search_requests_per_second` | `FVOCI_SEARCH_REQUESTS_PER_SECOND` | 정수 | `5` | 한 사람이 1초에 할 수 있는 검색 수(쉬었다가는 한 번에 그 두 배까지). 검색 서버에서 찾든 DB에서 찾든 같다. 넘으면 429와 `Retry-After`. `0`이면 한도가 없다 |
+| `search_requests_per_second` | `FVOCI_SEARCH_REQUESTS_PER_SECOND` | 정수 | `5` | 한 사람이 1초에 할 수 있는 검색 수(쉬었다가는 한 번에 그 두 배까지). 검색 서버에서 찾든 DB에서 찾든 같다. 공개 사이트(`/s/{slug}`)의 검색은 접속 주소(IPv6는 /64)마다 같은 수이고, 서버 전체에서 한 번에 둘까지 돈다. 넘으면 429와 `Retry-After`. `0`이면 한도가 없다 |
 
 ## 키: 조직의 로그인 공급자
 

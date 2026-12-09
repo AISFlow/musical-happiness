@@ -7,7 +7,8 @@
 //! and in `X-Robots-Tag`; one that does says `index, follow`, which the server's
 //! default `noindex` (`send_robots_tag`) leaves as it is. An address that opens no site
 //! is the page as any other path gets it, with 404, and counts against the client's
-//! address as a public link's reads do.
+//! address as a public link's reads do; a page that is not the site's is the site's
+//! page with 404, where the app says so, and one that could not be read, with 503.
 
 use std::sync::Arc;
 
@@ -85,30 +86,45 @@ async fn handle_site(
                 .await;
         }
     };
-    let head = head_of(&opened, param("pageId")).await;
-    web.render_index(Some(&head), StatusCode::OK).await
+    let (head, status) = head_of(&opened, param("pageId")).await;
+    web.render_index(Some(&head), status).await
 }
 
 /// What the head of the page of `opened` says, for the page or the card `page_id` of
-/// it if there is one.
-async fn head_of(opened: &OpenedSite, page_id: &str) -> SiteHead {
+/// it if there is one, and the status it is answered with: 404 for a page that is not
+/// the site's, 503 where that could not be read.
+async fn head_of(opened: &OpenedSite, page_id: &str) -> (SiteHead, StatusCode) {
     let site_title = opened.title().await.unwrap_or_else(|error| {
         tracing::warn!(%error, "the title of a site could not be read");
         opened.site.site_title.clone()
     });
-    // A page that is not the site's has no title here: the app tells the reader so.
+    let mut status = StatusCode::OK;
     let page_title = match page_id {
         "" => None,
-        page_id => opened.page(page_id).await.ok().map(|page| page.title),
+        page_id => match opened.page_title(page_id).await {
+            Ok(title) => Some(title),
+            // A page that is not the site's has no title here: the app tells the reader so.
+            Err(error) if error.status() == StatusCode::NOT_FOUND.as_u16() => {
+                status = StatusCode::NOT_FOUND;
+                None
+            }
+            // Whether it is the site's is not known: not a page to keep as it is.
+            Err(error) => {
+                tracing::warn!(%error, "the title of a page of a site could not be read");
+                status = StatusCode::SERVICE_UNAVAILABLE;
+                None
+            }
+        },
     };
-    SiteHead {
+    let head = SiteHead {
         title: match page_title {
             Some(page) if !page.trim().is_empty() => format!("{page} · {site_title}"),
             _ => site_title,
         },
         description: opened.site.site_description.clone(),
         indexed: opened.site.allow_indexing,
-    }
+    };
+    (head, status)
 }
 
 impl WebRoot {
