@@ -9,7 +9,8 @@ use fvoci_model::{
     Block, BlockType, Container, ContainerKind, ContainerVisibility, DiaryMaking, PublicLinkChange,
     PublicSite, new_id,
 };
-use fvoci_store::{SiteSearch, Store, StoreError, Taken};
+use fvoci_store::public_sites::SiteSearch;
+use fvoci_store::{Store, StoreError, Taken};
 
 use crate::boards::new_board;
 use crate::common;

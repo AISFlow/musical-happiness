@@ -309,11 +309,16 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
 ];
 
 /// Whether `path` names a container or something that is of one by its parameters.
-/// The personal time entry routes use `{entryId}` for a time entry, not a diary entry;
-/// a site's pages and files are named by the site, which reaches no other kind.
+/// There `{entryId}` is a time entry, or a workspace catalog's entry: no diary entry; a
+/// site's pages and files are named by the site, which reaches no other kind.
 pub(super) fn names_a_container(path: &str) -> bool {
-    !path.starts_with("/api/v1/users/me/time/")
-        && !path.starts_with("/api/v1/public/sites/")
+    let rest = path.strip_prefix("/api/v1").unwrap_or(path);
+    let elsewhere = [
+        "/users/me/time/",
+        "/w/{workspaceId}/catalogs/",
+        "/public/sites/",
+    ];
+    !elsewhere.iter().any(|prefix| rest.starts_with(prefix))
         && NAMING.iter().any(|parameter| path.contains(parameter))
 }
 

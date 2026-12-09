@@ -2,6 +2,8 @@
 
 #[path = "workspace_operations/actions.rs"]
 mod actions;
+#[path = "workspace_operations/catalogs.rs"]
+mod catalogs;
 #[path = "workspace_operations/files.rs"]
 mod files;
 #[path = "workspace_operations/fsrs.rs"]
@@ -420,6 +422,7 @@ async fn exercise_all(case: &mut Case, server: &TestServer, fakes: &Fakes<'_>) {
     lifecycle::exercise(case, server).await;
     reader::exercise(case, fakes.site).await;
     seals::exercise(case, server).await;
+    catalogs::exercise(case).await;
     service::exercise(case, server, fakes.oidc, fakes.smtp).await;
     mail_events::exercise(case, server, fakes.sns).await;
     case.assert_complete();

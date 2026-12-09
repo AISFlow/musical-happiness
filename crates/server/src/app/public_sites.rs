@@ -17,7 +17,8 @@ use fvoci_model::{
     Block, BlockType, Body, ContainerKind, ContainerKinds, Page, PersonProperties, PublicSite,
     PublicSiteHit, PublicSiteShell,
 };
-use fvoci_store::{SiteSearch, StoreError, Taken};
+use fvoci_store::public_sites::SiteSearch;
+use fvoci_store::{StoreError, Taken};
 
 use super::{App, CardPreviews, ListPage};
 use crate::error::{AppError, OrMissing as _, Reason};

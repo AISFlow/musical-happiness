@@ -535,9 +535,13 @@ async fn a_reference_to_a_card_template_keeps_no_identifier_on_the_site() {
     ]});
     let card = json!({"title": "Names both", "body": body});
     let card = id_of(owner.post(&cards, &card).await);
-    publish(owner, &mine.board, json!({"slug": "linked", "enabled": true}))
-        .await
-        .check_ok();
+    publish(
+        owner,
+        &mine.board,
+        json!({"slug": "linked", "enabled": true}),
+    )
+    .await
+    .check_ok();
     let page = th
         .anonymous()
         .get(&format!("/public/sites/linked/pages/{card}"))
