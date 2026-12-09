@@ -13,6 +13,7 @@ mod automations_due;
 mod automations_told;
 mod batch_last_comments;
 mod block_insert;
+mod catalogs;
 mod common;
 
 mod account_deletion;

@@ -4,6 +4,8 @@
 mod accounting;
 #[path = "workspace_operations/actions.rs"]
 mod actions;
+#[path = "workspace_operations/catalogs.rs"]
+mod catalogs;
 #[path = "workspace_operations/files.rs"]
 mod files;
 #[path = "workspace_operations/fsrs.rs"]
@@ -367,6 +369,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     reader::exercise(&mut first, &site.url).await;
     seals::exercise(&mut first, &server).await;
     accounting::exercise(&mut first, &server).await;
+    catalogs::exercise(&mut first).await;
     service::exercise(&mut first, &server, &fake, &smtp).await;
     mail_events::exercise(&mut first, &server, &sns).await;
     first.assert_complete();
@@ -384,6 +387,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     reader::exercise(&mut second, &site.url).await;
     seals::exercise(&mut second, &server).await;
     accounting::exercise(&mut second, &server).await;
+    catalogs::exercise(&mut second).await;
     service::exercise(&mut second, &server, &fake, &smtp).await;
     mail_events::exercise(&mut second, &server, &sns).await;
     second.assert_complete();

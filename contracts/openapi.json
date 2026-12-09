@@ -3597,6 +3597,404 @@
           }
         ]
       },
+      "Catalog": {
+        "description": "A catalog of a workspace, as a member reads it.",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/CatalogCategory",
+            "description": "What it collects."
+          },
+          "createdAt": {
+            "description": "When it was made, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdBy": {
+            "description": "Who made it.",
+            "type": "string"
+          },
+          "description": {
+            "description": "What it is about (at most 1,000 characters).",
+            "type": "string"
+          },
+          "entryCount": {
+            "description": "How many entries it has.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "icon": {
+            "description": "An emoji or two shown beside the title; empty for the category's own.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "placedCount": {
+            "description": "How many of them have a place on the map.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sortOrder": {
+            "description": "Where it stands in the workspace's list of catalogs, the smallest first.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "description": "Its title (1..=100 characters).",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When it last changed, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workspaceId": {
+            "description": "The workspace it is in.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "createdAt",
+          "createdBy",
+          "description",
+          "entryCount",
+          "icon",
+          "id",
+          "placedCount",
+          "sortOrder",
+          "title",
+          "updatedAt",
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "CatalogCategory": {
+        "description": "What a catalog collects: it picks the words and the icons a client shows.",
+        "enum": [
+          "dining",
+          "cafe_drink",
+          "book",
+          "film",
+          "exhibition",
+          "other"
+        ],
+        "type": "string"
+      },
+      "CatalogCover": {
+        "description": "The cover photo of an entry, served by `getCatalogEntryCover`.",
+        "properties": {
+          "contentType": {
+            "$ref": "#/components/schemas/CoverImageType",
+            "description": "Its format."
+          },
+          "version": {
+            "description": "What changes whenever another photo takes its place: a client adds it to the\nphoto's address so that a cache never shows the old one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contentType",
+          "version"
+        ],
+        "type": "object"
+      },
+      "CatalogEntry": {
+        "description": "One entry of a catalog: a place, a dish, a book, a film or a show, as it was liked.",
+        "properties": {
+          "catalogId": {
+            "description": "The catalog it is in.",
+            "type": "string"
+          },
+          "countryCode": {
+            "description": "The ISO 3166-1 alpha-2 country of its place, upper case.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cover": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CatalogCover",
+                "description": "Its cover photo, if it has one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "description": "When it was recorded, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdBy": {
+            "description": "Who recorded it.",
+            "type": "string"
+          },
+          "experiencedOn": {
+            "description": "The day it was experienced (`YYYY-MM-DD`); empty if not known.",
+            "type": "string"
+          },
+          "formattedAddress": {
+            "description": "The address of its place.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "lat": {
+            "description": "Latitude of its place in WGS84 degrees; with `lng`, or neither.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "lng": {
+            "description": "Longitude of its place in WGS84 degrees; with `lat`, or neither.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "mapsUrl": {
+            "description": "A link to its place on a map (`https` only); empty if none.",
+            "type": "string"
+          },
+          "notes": {
+            "description": "Longer notes (at most 10,000 characters).",
+            "type": "string"
+          },
+          "oneLiner": {
+            "description": "The one-line review (at most 300 characters).",
+            "type": "string"
+          },
+          "placeName": {
+            "description": "The name of its place.",
+            "type": "string"
+          },
+          "ratingHalf": {
+            "description": "Its rating in half stars, `1` (0.5) to `10` (5.0); `None` if not rated.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "region": {
+            "description": "The city or neighborhood of its place, which the recap counts.",
+            "type": "string"
+          },
+          "subtitle": {
+            "description": "Who or where it is of: a neighborhood, a chef, an author, a director, a winery.",
+            "type": "string"
+          },
+          "tags": {
+            "description": "Its tags (at most 10).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Its title (1..=200 characters).",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When it last changed, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workspaceId": {
+            "description": "The workspace of its catalog.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "catalogId",
+          "countryCode",
+          "cover",
+          "createdAt",
+          "createdBy",
+          "experiencedOn",
+          "formattedAddress",
+          "id",
+          "lat",
+          "lng",
+          "mapsUrl",
+          "notes",
+          "oneLiner",
+          "placeName",
+          "ratingHalf",
+          "region",
+          "subtitle",
+          "tags",
+          "title",
+          "updatedAt",
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "CatalogEntryPage": {
+        "description": "A page of entries, newest day first.",
+        "properties": {
+          "entries": {
+            "description": "The entries of the page.",
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "What the next page asks for as `cursor`; `None` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entries",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "CatalogRecap": {
+        "description": "What a catalog, or every catalog of a workspace, holds for a year or for all time,\ncounted by the server.",
+        "properties": {
+          "averageRatingHalf": {
+            "description": "The mean rating in half stars (`1.0..=10.0`); `None` with nothing rated.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "firstDay": {
+            "description": "The first day an entry was experienced, or empty.",
+            "type": "string"
+          },
+          "lastDay": {
+            "description": "The last day an entry was experienced, or empty.",
+            "type": "string"
+          },
+          "monthlyCounts": {
+            "description": "How many entries were experienced in each month, January first: of the year, or,\nfor all time, of every year together.",
+            "items": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "photoCount": {
+            "description": "How many of them have a cover photo.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "placedCount": {
+            "description": "How many of them have a place on the map.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ratedCount": {
+            "description": "How many of them are rated.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ratingHistogram": {
+            "description": "How many entries have each rating: index 0 is half a star, index 9 five stars.",
+            "items": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "topCountries": {
+            "description": "The countries most entries are in, at most ten.",
+            "items": {
+              "$ref": "#/components/schemas/CatalogTally"
+            },
+            "type": "array"
+          },
+          "topEntries": {
+            "description": "The five best rated entries, the newest first among equals.",
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            },
+            "type": "array"
+          },
+          "topRegions": {
+            "description": "The regions most entries are in, at most ten.",
+            "items": {
+              "$ref": "#/components/schemas/CatalogTally"
+            },
+            "type": "array"
+          },
+          "totalCount": {
+            "description": "How many entries there are.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "year": {
+            "description": "The year counted; `None` for all time.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "averageRatingHalf",
+          "firstDay",
+          "lastDay",
+          "monthlyCounts",
+          "photoCount",
+          "placedCount",
+          "ratedCount",
+          "ratingHistogram",
+          "topCountries",
+          "topEntries",
+          "topRegions",
+          "totalCount",
+          "year"
+        ],
+        "type": "object"
+      },
+      "CatalogTally": {
+        "description": "A name and how many entries have it, for the recap.",
+        "properties": {
+          "count": {
+            "description": "How many entries have it.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "The country code or the region.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "name"
+        ],
+        "type": "object"
+      },
       "Category": {
         "description": "A sidebar category of one user in one workspace.",
         "properties": {
@@ -5226,6 +5624,130 @@
           "today",
           "todayCount",
           "units"
+        ],
+        "type": "object"
+      },
+      "CoverImageType": {
+        "description": "The formats a cover photo may have: raster images a browser shows, never SVG, whose\nscripts would run where the photo is opened.",
+        "enum": [
+          "image/jpeg",
+          "image/png",
+          "image/webp",
+          "image/gif",
+          "image/avif"
+        ],
+        "type": "string"
+      },
+      "CreateCatalog": {
+        "additionalProperties": false,
+        "description": "The body that makes a catalog.",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/CatalogCategory",
+            "description": "What it collects."
+          },
+          "description": {
+            "description": "What it is about (at most 1,000 characters).",
+            "type": "string"
+          },
+          "icon": {
+            "description": "An emoji or two shown beside the title.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Its title (1..=100 characters).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "category"
+        ],
+        "type": "object"
+      },
+      "CreateCatalogEntry": {
+        "additionalProperties": false,
+        "description": "The body that records an entry in a catalog.",
+        "properties": {
+          "countryCode": {
+            "description": "The ISO 3166-1 alpha-2 country of its place.",
+            "type": "string"
+          },
+          "experiencedOn": {
+            "description": "The day it was experienced (`YYYY-MM-DD`), or empty.",
+            "type": "string"
+          },
+          "formattedAddress": {
+            "description": "The address of its place.",
+            "type": "string"
+          },
+          "lat": {
+            "description": "Latitude of its place; with `lng`.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "lng": {
+            "description": "Longitude of its place; with `lat`.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "locationText": {
+            "description": "A Google or Apple Maps link or coordinates (decimal or DMS) pasted as they are:\nread offline for the place. Not with `lat` and `lng`.",
+            "type": "string"
+          },
+          "mapsUrl": {
+            "description": "A link to its place on a map (`https`); its coordinates are read from it, offline,\nwhen the body gives none.",
+            "type": "string"
+          },
+          "notes": {
+            "description": "Longer notes (at most 10,000 characters).",
+            "type": "string"
+          },
+          "oneLiner": {
+            "description": "The one-line review (at most 300 characters).",
+            "type": "string"
+          },
+          "placeName": {
+            "description": "The name of its place; taken from a map link's label when left empty.",
+            "type": "string"
+          },
+          "ratingHalf": {
+            "description": "Its rating in half stars, `1` (0.5) to `10` (5.0).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "region": {
+            "description": "The city or neighborhood of its place.",
+            "type": "string"
+          },
+          "subtitle": {
+            "description": "A neighborhood, a chef, an author, a director or a winery.",
+            "type": "string"
+          },
+          "tags": {
+            "description": "Its tags (at most 10, each at most 40 characters without spaces).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Its title (1..=200 characters).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
         ],
         "type": "object"
       },
@@ -12984,6 +13506,21 @@
         ],
         "description": "A page as `getPage` reads it, and the reactions to it."
       },
+      "ParseCatalogLocation": {
+        "additionalProperties": false,
+        "description": "The body that asks the server to read a place offline from a map link or coordinates.",
+        "properties": {
+          "text": {
+            "description": "A Google or Apple Maps link, decimal coordinates, or DMS coordinates (at most 2,048 characters).",
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "Passkey": {
         "description": "A passkey of the account, as its person sees it in their settings.",
         "properties": {
@@ -13360,6 +13897,172 @@
           "id",
           "name"
         ],
+        "type": "object"
+      },
+      "PatchCatalog": {
+        "additionalProperties": false,
+        "description": "The body that changes a catalog: what it leaves out stays as it is.",
+        "properties": {
+          "category": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CatalogCategory",
+                "description": "What it collects now."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "description": "Its new description.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "icon": {
+            "description": "Its new icon; empty for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sortOrder": {
+            "description": "Where it stands now in the workspace's list of catalogs.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Its new title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "PatchCatalogEntry": {
+        "additionalProperties": false,
+        "description": "The body that changes an entry: what it leaves out stays as it is.",
+        "properties": {
+          "countryCode": {
+            "description": "Its place's new country; empty takes it away.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "experiencedOn": {
+            "description": "The day it was experienced now, or empty.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "formattedAddress": {
+            "description": "Its place's new address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lat": {
+            "description": "Its place's new latitude, with `lng`; `null` with `null` takes it off the map.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "lng": {
+            "description": "Its place's new longitude, with `lat`.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "locationText": {
+            "description": "A map link or coordinates read offline for its new place; empty takes the place\noff the map. Not with `lat` and `lng`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mapsUrl": {
+            "description": "Its new map link; its coordinates are read from it, offline, when the body says\nnothing else of the place.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "description": "Its new notes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "oneLiner": {
+            "description": "Its new one-line review.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "placeName": {
+            "description": "Its place's new name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ratingHalf": {
+            "description": "Its new rating in half stars; `null` takes the rating away.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "region": {
+            "description": "Its place's new region.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtitle": {
+            "description": "Its new subtitle.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "description": "Its new tags.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Its new title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "PatchFsrsCard": {
@@ -36125,6 +36828,1109 @@
         "x-fvoci-api-token": "write"
       }
     },
+    "/api/v1/w/{workspaceId}/catalog-entries": {
+      "get": {
+        "description": "A page of the entries of every catalog of the workspace together, or of the one\n`catalogId` names, as `listCatalogEntries` lists them: what the map of every place\nand a search of the catalogs read.",
+        "operationId": "listWorkspaceCatalogEntries",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The one catalog whose entries are listed or counted; every catalog of the workspace when left out.",
+            "in": "query",
+            "name": "catalogId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The lowest rating in stars, in halves (`0.5` to `5`, as `3` or `3.5`); unrated entries are left out.",
+            "in": "query",
+            "name": "minRating",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A tag every entry listed has (a leading `#` is dropped).",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The year (`YYYY`) the entries were experienced in.",
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` lists the entries on the map alone, `false` those off it.",
+            "in": "query",
+            "name": "hasLocation",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Words each in the title, subtitle, one-line review, place name or region of every entry listed (at most 10 words).",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `nextCursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many entries a page has at most (1-500, default 60).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntryPage"
+                }
+              }
+            },
+            "description": "A page of the workspace's entries."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List the entries of every catalog of a workspace",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalog-location/parse": {
+      "post": {
+        "description": "Reads `(lat, lng)` and a label from a Google Maps or Apple Maps link, decimal\ncoordinates, or degrees, minutes and seconds, without asking any map service: a short\nlink that only a redirect would resolve names no place (400 at `text`).",
+        "operationId": "parseCatalogLocation",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ParseCatalogLocation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TripParsedLocation"
+                }
+              }
+            },
+            "description": "The place read."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Read a place from a map link or coordinates (offline)",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalog-recap": {
+      "get": {
+        "description": "The recap of `getCatalogRecap` for the entries of every catalog of the workspace\ntogether, or of the one `catalogId` names.",
+        "operationId": "getWorkspaceCatalogRecap",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The year (`YYYY`) the entries were experienced in.",
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The one catalog whose entries are listed or counted; every catalog of the workspace when left out.",
+            "in": "query",
+            "name": "catalogId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogRecap"
+                }
+              }
+            },
+            "description": "The recap."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Recap every catalog of a workspace",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalogs": {
+      "get": {
+        "description": "The catalogs of the workspace by `sortOrder`, then the oldest first, each with how\nmany entries it has and how many of them are on the map.",
+        "operationId": "listCatalogs",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Catalog"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The catalogs of the workspace."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List the catalogs of a workspace",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "post": {
+        "description": "Makes a catalog in the workspace, last in its order: a title (1 to 100 characters), a\ncategory (`dining`, `cafe_drink`, `book`, `film`, `exhibition` or `other`), an icon\n(an emoji, at most 16 characters) and a description (at most 1,000). A workspace has\nat most 50 catalogs: one more is refused (400 at `title`).",
+        "operationId": "createCatalog",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCatalog"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            },
+            "description": "The catalog made."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Make a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}": {
+      "delete": {
+        "description": "Deletes a catalog and every entry of it, for good; their cover photos are given back\nto the organization's storage. Its maker or an administrator of the workspace may; for\nanybody else the catalog is not there (404).",
+        "operationId": "deleteCatalog",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The catalog was deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Delete a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "get": {
+        "operationId": "getCatalog",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            },
+            "description": "The catalog."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Read a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "patch": {
+        "description": "Changes what the body names of a catalog: its title, category, icon, description and\nplace in the order (`sortOrder`). Any member who works in the workspace may.",
+        "operationId": "updateCatalog",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchCatalog"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            },
+            "description": "The catalog as changed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Change a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}/entries": {
+      "get": {
+        "description": "A page of the entries of the catalog, the newest day first (an entry without a day\nafter those with one, the newest recorded first), narrowed by every filter given: the\nlowest rating, a tag, a year, whether on the map, and words (`q`) each in the title,\nsubtitle, one-line review, place name or region. `nextCursor` asks for the next page.",
+        "operationId": "listCatalogEntries",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The lowest rating in stars, in halves (`0.5` to `5`, as `3` or `3.5`); unrated entries are left out.",
+            "in": "query",
+            "name": "minRating",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A tag every entry listed has (a leading `#` is dropped).",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The year (`YYYY`) the entries were experienced in.",
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` lists the entries on the map alone, `false` those off it.",
+            "in": "query",
+            "name": "hasLocation",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Words each in the title, subtitle, one-line review, place name or region of every entry listed (at most 10 words).",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `nextCursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many entries a page has at most (1-500, default 60).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntryPage"
+                }
+              }
+            },
+            "description": "A page of the catalog's entries."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List the entries of a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "post": {
+        "description": "Records an entry: a title (1 to 200 characters), and as the body gives them a\nsubtitle, a rating in half stars (`1` to `10`), a one-line review (at most 300\ncharacters), notes (at most 10,000), the day it was experienced (`YYYY-MM-DD`), tags\n(at most 10), and its place: `lat` and `lng`, or `locationText` (a Google or Apple\nMaps link or coordinates, read offline), or else the coordinates of `mapsUrl`. A\ncatalog has at most 10,000 entries.",
+        "operationId": "createCatalogEntry",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCatalogEntry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntry"
+                }
+              }
+            },
+            "description": "The entry recorded."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Record an entry in a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}/entries/{entryId}": {
+      "delete": {
+        "description": "Deletes an entry for good, and gives its cover photo back to the organization's\nstorage. Who recorded it or an administrator of the workspace may; for anybody else\nthe entry is not there (404).",
+        "operationId": "deleteCatalogEntry",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an entry of the catalog of the path.",
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The entry was deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Delete an entry of a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "get": {
+        "operationId": "getCatalogEntry",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an entry of the catalog of the path.",
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntry"
+                }
+              }
+            },
+            "description": "The entry."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Read an entry of a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "patch": {
+        "description": "Changes what the body names of an entry; `null` takes a rating away, and `lat` and\n`lng` both `null`, or `locationText` empty, take the place off the map. A new\n`mapsUrl` with nothing else of the place moves it to the link's coordinates, where the\nlink has some. Any member who works in the workspace may.",
+        "operationId": "updateCatalogEntry",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an entry of the catalog of the path.",
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchCatalogEntry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntry"
+                }
+              }
+            },
+            "description": "The entry as changed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Change an entry of a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}/entries/{entryId}/cover": {
+      "delete": {
+        "description": "Takes the cover off and gives it back to the organization's storage; an entry without\none is answered as it is. Any member who works in the workspace may.",
+        "operationId": "deleteCatalogEntryCover",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an entry of the catalog of the path.",
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntry"
+                }
+              }
+            },
+            "description": "The entry without a cover."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Take the cover photo off an entry",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "get": {
+        "description": "The photo as it was stored, with its format's `Content-Type` and an `ETag` that\nchanges with it; 404 for an entry without one.",
+        "operationId": "getCatalogEntryCover",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an entry of the catalog of the path.",
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `version` of the cover, which a client puts in its address so that a new photo is not read from a cache; not read by the server.",
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "description": "The bytes of a file, as the body of an answer.",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The photo."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Read the cover photo of an entry",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "put": {
+        "description": "The body is the photo: a JPEG, PNG, WebP, GIF or AVIF image of at most 10 MiB (413\npast it), known by its leading bytes whatever `Content-Type` says; anything else,\nSVG included, is refused (422). Its bytes count against the organization's storage\n(507 `storage_full`). The cover the entry had is replaced and given back. Any member\nwho works in the workspace may.",
+        "operationId": "putCatalogEntryCover",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an entry of the catalog of the path.",
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "description": "The bytes of a file, as the body of an answer.",
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntry"
+                }
+              }
+            },
+            "description": "The entry with its new cover."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Put a cover photo on an entry",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}/recap": {
+      "get": {
+        "description": "What a catalog holds for a year (`year`) or for all time, counted by the server: how\nmany entries, on the map, rated and with a photo; the mean rating and how many have\neach; the five best rated; the countries and regions most are in; and how many fall in\neach month.",
+        "operationId": "getCatalogRecap",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The year (`YYYY`) the entries were experienced in.",
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogRecap"
+                }
+              }
+            },
+            "description": "The recap."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Recap a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/categories": {
       "get": {
         "description": "The user's categories in the workspace, each with the boards filed under it. A user who\nhas none yet gets the default category made. A guest of the workspace has theirs\ntoo, with the boards they are on and no other, whatever they filed before; the\nroutes that change the sidebar are for who works in the workspace.\n\nThe categories come by `sortOrder`, lowest first, and among those with the same one\nthe oldest first. The boards of a category come in the order the user gave them,\nand by identifier among those with the same place.",
@@ -52126,6 +53932,10 @@
     {
       "description": "The Model Context Protocol server, by which an agent with a personal API token reads and writes what the token reaches through tools, as the operations above do.",
       "name": "mcp"
+    },
+    {
+      "description": "Taste and place catalogs: the collections of a workspace where its members record what they ate, drank, read, watched and visited, each entry with a rating in half stars, a one-line review, tags, a cover photo and a place on the map read offline from a pasted map link. A guest of the workspace is not answered. Nothing of a catalog is sent to an outside service: no webhook, no AI, no map service.",
+      "name": "catalogs"
     },
     {
       "description": "The AI assistant: an organization's settings of it, for its administrators, and the suggestions it makes about a card or a wiki page its members read. Nothing is sent to the provider until an administrator turns it on, and nothing of a diary ever is.",

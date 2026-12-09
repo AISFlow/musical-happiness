@@ -81,7 +81,7 @@ async fn commit_test_file_blob(
             digest,
             size,
             Some(fvoci_store::SettleReservation::new(&res.id, cap)),
-            Some(fvoci_store::CommitBlobFile {
+            Some(fvoci_store::BlobAttach::File {
                 file: &file,
                 complete_upload: None,
             }),
@@ -204,7 +204,7 @@ async fn concurrent_identical_blob_commits_and_ref_count_zero_deletion() {
             s.mark_writing(&path, expires).await.unwrap();
             let file = staged_file_record(&board_id, &format!("dup-{idx}.bin"), size, path, &uid);
             b.wait().await;
-            let attach = fvoci_store::CommitBlobFile {
+            let attach = fvoci_store::BlobAttach::File {
                 file: &file,
                 complete_upload: None,
             };
@@ -401,7 +401,7 @@ async fn commit_uploaded_blob_with_missing_container_rolls_back_atomically() {
             Sha256Digest::from([0xCD; 32]),
             size,
             Some(fvoci_store::SettleReservation::new(&res.id, cap)),
-            Some(fvoci_store::CommitBlobFile {
+            Some(fvoci_store::BlobAttach::File {
                 file: &missing_file,
                 complete_upload: None,
             }),
@@ -534,7 +534,7 @@ async fn concurrent_file_versions_sharing_blob_do_not_deadlock() {
             Sha256Digest::from([0x42; 32]),
             size,
             Some(fvoci_store::SettleReservation::new(&res.id, cap)),
-            Some(fvoci_store::CommitBlobFile {
+            Some(fvoci_store::BlobAttach::File {
                 file: &base_file,
                 complete_upload: None,
             }),
