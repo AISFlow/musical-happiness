@@ -581,6 +581,14 @@ fn a_fence_is_closed_by_its_own_letter_at_least_as_long() {
     assert_eq!(outline.blocks[0].text, "````\n```\nid:: kept\n````");
     assert_eq!(outline.blocks[0].uid, None, "a line of code is no property");
     assert_eq!(outline.blocks[1].text, "~~~\n- not a block\n~~~");
+    // Backticks that open no fence, their run closed within the line.
+    let spans = outline_of("- ```x``` tail\n  id:: a\n- next");
+    assert_eq!(spans.blocks.len(), 2, "{:?}", spans.blocks);
+    assert_eq!(
+        spans.blocks[0].uid.as_deref(),
+        Some("a"),
+        "the property is read"
+    );
     let out = inline(
         "````\n```\n__a__\n````\n__b__",
         Dialect::Roam,

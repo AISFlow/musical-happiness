@@ -221,11 +221,18 @@ impl Fence {
         if length < 3 {
             return false;
         }
-        // Opened and closed on one line, as Roam writes a line of code.
-        let closed = letter == '`' && run_at_end(&line[length..], letter) >= length;
-        if !closed {
-            self.open = Some((letter, length));
+        let rest = &line[length..];
+        if letter == '`' {
+            // Opened and closed on one line, as Roam writes a line of code.
+            if run_at_end(rest, letter) >= length {
+                return true;
+            }
+            // A fence's info string holds no backtick: this run is code within the line.
+            if rest.contains(letter) {
+                return false;
+            }
         }
+        self.open = Some((letter, length));
         true
     }
 }

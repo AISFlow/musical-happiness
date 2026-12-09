@@ -203,3 +203,25 @@ async fn every_reader_is_refused_past_the_imports_deadline() {
     let staged = stage(exported, None, Grouping::None, &limits, &options, late).await;
     assert!(is_late(&staged), "pages");
 }
+
+#[tokio::test]
+async fn a_graph_is_refused_once_its_pages_together_hold_more_than_an_import_may() {
+    // Each page of three million empty blocks fits what an import holds (each block is
+    // taken at its own size); two of them do not, however they are split into pages.
+    let page = "-\n".repeat(3_000_000);
+    let dir = TempDir::new();
+    let limits = BundleLimits::default();
+    let one = dir.bundle(&[("graph/pages/a.md", page.as_bytes())]).await;
+    let read = read_outliner(&one, ImportFormat::Logseq, &limits, in_time()).await;
+    assert_eq!(read.expect("one page fits").notes.len(), 1);
+    drop(one);
+    let two = dir
+        .bundle(&[
+            ("graph/pages/a.md", page.as_bytes()),
+            ("graph/pages/b.md", page.as_bytes()),
+        ])
+        .await;
+    let read = read_outliner(&two, ImportFormat::Logseq, &limits, in_time()).await;
+    let refused = read.expect_err("two pages are past what an import holds");
+    assert_eq!(refused.status(), 413, "{refused}");
+}
