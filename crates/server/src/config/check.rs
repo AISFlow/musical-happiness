@@ -62,6 +62,7 @@ impl Configuration {
         self.check_login_limits()?;
         self.check_days()?;
         let largest = self.check_upload_limits()?;
+        self.large_bodies.check()?;
         self.smtp.check()?;
         self.mail.check(&self.smtp, self.secret_key.as_ref())?;
         self.mail_events.check(self.secret_key.as_ref())?;

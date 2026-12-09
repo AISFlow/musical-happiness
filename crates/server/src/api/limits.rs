@@ -1,8 +1,11 @@
 //! Limits on the size of request bodies.
 //!
 //! A body over the limit is refused with 413, the limit and the reason
-//! `request_too_large`, before any handler runs and without being kept in memory.
+//! `request_too_large`, before any handler runs and without being kept in memory. A
+//! large body of a route that takes a session first takes a permit
+//! ([`large_bodies`](super::large_bodies)).
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::{Body, BodyDataStream, HttpBody as _};
@@ -11,9 +14,10 @@ use axum::http::header::{CONTENT_LENGTH, EXPECT};
 use axum::http::{Extensions, HeaderMap};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use bytes::BytesMut;
+use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt as _;
 
+use super::large_bodies::{AccountBody, LargeBodies};
 use super::session::{claims_session, session_of};
 use crate::app::App;
 use crate::auth::api_token;
@@ -48,11 +52,12 @@ const DISCARD_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) struct BodyLimit(pub(crate) u64);
 
 /// The limit of the routes that take a session, with what it takes to tell whether a
-/// request has one.
+/// request has one, and the permits its large bodies take.
 #[derive(Clone)]
 pub(crate) struct SessionBodyLimit {
     pub(crate) app: App,
     pub(crate) limit: BodyLimit,
+    pub(crate) large_bodies: Arc<LargeBodies>,
 }
 
 /// [`limit_request_body`] for the routes that take a session: the room beyond that of
@@ -64,45 +69,73 @@ pub(crate) struct SessionBodyLimit {
 /// is no session's (or no token's) is answered as the route would answer it (401), with
 /// nothing of the body kept: a made-up token does not buy the larger allowance.
 /// Smaller requests are not looked up here; the route does that.
+///
+/// A body over the small limit then takes a permit of its account's: the session's
+/// user, or the token's ([`large_bodies`](super::large_bodies)).
 pub(crate) async fn limit_session_request_body(
-    State(SessionBodyLimit { app, limit }): State<SessionBodyLimit>,
+    State(SessionBodyLimit {
+        app,
+        limit,
+        large_bodies,
+    }): State<SessionBodyLimit>,
     request: Request,
     next: Next,
 ) -> Response {
-    let small = UNAUTHENTICATED_BODY_LIMIT.0;
+    // A request that claims no session gets the room of the routes that need none: the
+    // body is read before anyone looks at who sends it, and "anyone" should not be able
+    // to make the server hold more than that. One that sends no more needs no more.
+    let small = BodyLimit(limit.0.min(UNAUTHENTICATED_BODY_LIMIT.0));
     let largest = declared_length(&request).or_else(|| request.body().size_hint().upper());
     let claims = claims_session(&app, request.headers());
-    let wants_the_room = claims && largest.is_none_or(|length| length > small);
-    let room = if wants_the_room {
-        match room_of(&app, request.headers(), request.extensions()).await {
-            Ok(room) => room,
-            Err(error) => {
-                let (parts, body) = request.into_parts();
-                if !waits_to_send(&parts.headers) {
-                    discard(body.into_data_stream(), 0).await;
-                }
-                return error.into_response();
+    if !claims || largest.is_some_and(|length| length <= small.0) {
+        return limit_request_body(State(small), request, next).await;
+    }
+    let account = match room_of(&app, request.headers(), request.extensions()).await {
+        Ok(Room::Large(account)) => account,
+        Ok(Room::Small) => return limit_request_body(State(small), request, next).await,
+        Err(error) => {
+            let (parts, body) = request.into_parts();
+            if !waits_to_send(&parts.headers) {
+                discard(body.into_data_stream(), 0).await;
             }
+            return error.into_response();
         }
-    } else {
-        Room::Granted
     };
-    let limit = if claims && room == Room::Granted {
-        limit
-    } else {
-        // A request that claims no session gets the room of the routes that need none:
-        // the body is read before anyone looks at who sends it, and "anyone" should not
-        // be able to make the server hold more than that.
-        BodyLimit(limit.0.min(UNAUTHENTICATED_BODY_LIMIT.0))
-    };
-    limit_request_body(State(limit), request, next).await
+    limit_account_body(
+        AccountBody::new(large_bodies, account),
+        limit,
+        request,
+        next,
+    )
+    .await
 }
 
-/// Whether whoever sends a request has the room of the routes that take a session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// [`limit_request_body`] for a request of an account that may send a body up to
+/// `limit`: one over [`UNAUTHENTICATED_BODY_LIMIT`] takes the account's permit first,
+/// and holds it until the handler has answered ([`large_bodies`](super::large_bodies)).
+pub(super) async fn limit_account_body(
+    mut large: AccountBody,
+    BodyLimit(limit): BodyLimit,
+    request: Request,
+    next: Next,
+) -> Response {
+    let (parts, body) = request.into_parts();
+    match read_body(&parts.headers, body, limit, Some(&mut large)).await {
+        Ok(read) => {
+            let answer = next.run(Request::from_parts(parts, Body::from(read))).await;
+            drop(large);
+            answer
+        }
+        Err(error) => error.into_response(),
+    }
+}
+
+/// How large a body whoever sends a request may send to the routes that take a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Room {
-    /// A session, or a personal API token that writes.
-    Granted,
+    /// A session, or a personal API token that writes: up to the limit, by the account
+    /// of this user's identifier.
+    Large(String),
     /// A token that reads only: no more than a request without a session.
     Small,
 }
@@ -124,8 +157,10 @@ async fn room_of(
         let address = extensions
             .get::<ClientAddress>()
             .and_then(|ClientAddress(address)| *address);
-        let writes = app.token_writes(token, address).await?;
-        return Ok(if writes { Room::Granted } else { Room::Small });
+        return Ok(match app.token_writer(token, address).await? {
+            Some(user_id) => Room::Large(user_id),
+            None => Room::Small,
+        });
     }
     if let Some(token) = bearer_token(headers)
         && token.starts_with(fvoci_model::dav::DAV_TOKEN_PREFIX)
@@ -133,12 +168,13 @@ async fn room_of(
         let address = extensions
             .get::<ClientAddress>()
             .and_then(|ClientAddress(address)| *address);
-        app.verify_dav_token(token, fvoci_model::dav::DavTokenScope::LibrarySync, address)
+        let verified = app
+            .verify_dav_token(token, fvoci_model::dav::DavTokenScope::LibrarySync, address)
             .await?;
-        return Ok(Room::Granted);
+        return Ok(Room::Large(verified.user_id));
     }
-    session_of(app, headers, extensions).await?;
-    Ok(Room::Granted)
+    let session = session_of(app, headers, extensions).await?;
+    Ok(Room::Large(session.user_id))
 }
 
 /// The length declared by `Content-Length`, if present and valid.
@@ -197,35 +233,74 @@ pub(crate) async fn limit_request_body(
     request: Request,
     next: Next,
 ) -> Response {
-    let declared = declared_length(&request);
     let (parts, body) = request.into_parts();
+    match read_body(&parts.headers, body, limit, None).await {
+        Ok(read) => next.run(Request::from_parts(parts, Body::from(read))).await,
+        Err(error) => error.into_response(),
+    }
+}
+
+/// Reads a request body of at most `limit` bytes. Where `large` is given, a body over
+/// [`UNAUTHENTICATED_BODY_LIMIT`] first takes its permit: before any of it is read if it
+/// declares its length, else as soon as it passes that limit. Once it holds the permit
+/// it must arrive whole by the permit's deadline.
+///
+/// # Errors
+///
+/// Returns 413 (`request_too_large`) for a body over the limit, 429
+/// (`large_bodies_busy`) where no permit is free, and 400 for a body that cannot be read
+/// or does not arrive in time. What is left of a refused body is read and thrown away
+/// first ([`discard`]), unless the client waits to send it.
+async fn read_body(
+    headers: &HeaderMap,
+    body: Body,
+    limit: u64,
+    mut large: Option<&mut AccountBody>,
+) -> Result<Bytes, AppError> {
+    let small = UNAUTHENTICATED_BODY_LIMIT.0;
+    let declared = declared_header_length(headers);
     let mut stream = body.into_data_stream();
-    if declared.is_some_and(|length| length > limit) {
-        if !waits_to_send(&parts.headers) {
+    let refused = match (declared, large.as_deref_mut()) {
+        (Some(length), _) if length > limit => Some(too_large(limit)),
+        (Some(length), Some(large)) if length > small => large.take().err(),
+        _ => None,
+    };
+    if let Some(error) = refused {
+        if !waits_to_send(headers) {
             discard(stream, 0).await;
         }
-        return too_large(limit).into_response();
+        return Err(error);
     }
 
     let capacity = usize::try_from(declared.unwrap_or(0).min(limit)).unwrap_or(0);
     let mut read = BytesMut::with_capacity(capacity);
-    while let Some(chunk) = stream.next().await {
-        let chunk = match chunk {
-            Ok(chunk) => chunk,
-            Err(error) => {
-                tracing::debug!(%error, "a request body could not be read");
-                return AppError::bad_request("the request body could not be read").into_response();
-            }
+    loop {
+        let chunk = match large.as_deref().and_then(AccountBody::deadline) {
+            Some(deadline) => tokio::time::timeout_at(deadline, stream.next())
+                .await
+                .map_err(|_| AppError::bad_request("the request body did not arrive in time"))?,
+            None => stream.next().await,
         };
-        if byte_count(read.len()).saturating_add(byte_count(chunk.len())) > limit {
+        let Some(chunk) = chunk else {
+            return Ok(read.freeze());
+        };
+        let chunk = chunk.map_err(|error| {
+            tracing::debug!(%error, "a request body could not be read");
+            AppError::bad_request("the request body could not be read")
+        })?;
+        let length = byte_count(read.len()).saturating_add(byte_count(chunk.len()));
+        let refused = match large.as_deref_mut() {
+            _ if length > limit => Some(too_large(limit)),
+            Some(large) if length > small => large.take().err(),
+            _ => None,
+        };
+        if let Some(error) = refused {
             drop(read);
             discard(stream, byte_count(chunk.len())).await;
-            return too_large(limit).into_response();
+            return Err(error);
         }
         read.extend_from_slice(&chunk);
     }
-    next.run(Request::from_parts(parts, Body::from(read.freeze())))
-        .await
 }
 
 /// The refusal of a body of more than `limit` bytes.

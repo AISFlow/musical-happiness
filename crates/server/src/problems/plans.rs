@@ -32,6 +32,13 @@ pub(super) fn describe_plans(reason: Reason) -> Option<&'static str> {
             "Status 429. Concurrent large uploads hit the server or organization cap. Wait \
              `retryAfter` (`Retry-After`) seconds before trying again."
         }
+        Reason::LargeBodiesBusy => {
+            "Status 429 from any operation that takes JSON. The request's body is over \
+             64 KiB, and its account (by its session or its personal API token) or the \
+             server has as many such bodies being read and decoded as it may: two of one \
+             account and eight of the server, unless the server is configured otherwise. \
+             Nothing was done. Wait `retryAfter` (`Retry-After`) seconds and send it again."
+        }
         Reason::StorageFull => {
             "Status 507. Storing the upload, copy, or archive would take the organization's \
              logical storage past its quota (`limit`, in bytes). Delete unused files or purge \

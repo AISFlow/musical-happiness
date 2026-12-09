@@ -3,8 +3,11 @@
 //! A body that is not the JSON a route expects is a bad request (400), whatever is wrong
 //! with it: not JSON at all, the wrong type, `null`, a member of the wrong type.
 
+use std::fmt;
+
 use fvoci_model::{Body, BodyChange, BodyError, DiaryEntryPatch, JsonMap};
-use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde::de::{self, DeserializeOwned, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
 use crate::error::AppError;
@@ -31,23 +34,93 @@ pub(crate) fn decode_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, AppErro
 pub(crate) fn json_object(body: Value) -> Result<JsonMap, AppError> {
     match body {
         Value::Object(object) => Ok(object),
-        _ => Err(AppError::bad_request(
-            "the request body is not a JSON object",
-        )),
+        _ => Err(not_an_object()),
     }
+}
+
+/// The refusal of a body that is JSON, but no object.
+fn not_an_object() -> AppError {
+    AppError::bad_request("the request body is not a JSON object")
 }
 
 /// Decodes a request body that must be a JSON object.
 ///
-/// Decoding the body straight into a record type would also accept a JSON array, read
-/// as the record's members in order.
+/// Decoding a body into a [`Value`] first takes about 16 times its length, so the body
+/// is read as JSON without keeping it ([`Checked`]), and then decoded straight into `T`.
+/// It is checked to be an object first: a record type takes a JSON array too, as its
+/// members in order. A body `T` refuses that way is decoded again through a [`Value`],
+/// as [`decode_object_with`] decodes, so that the answer stays what it was: the error of
+/// the first member in the order of their names, without a position, and a member sent
+/// twice taken at its last value.
 ///
 /// # Errors
 ///
 /// Returns a bad request if the body is not a JSON object with the expected members.
 pub(crate) fn decode_object<T: DeserializeOwned>(body: &[u8]) -> Result<T, AppError> {
+    serde_json::from_slice::<Checked>(body).map_err(AppError::bad_request)?;
+    if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(not_an_object());
+    }
+    if let Ok(decoded) = serde_json::from_slice(body) {
+        return Ok(decoded);
+    }
+    // Refused, or a member sent twice: answered as before, whatever it costs.
     let (decoded, ()) = decode_object_with(body, |_| ())?;
     Ok(decoded)
+}
+
+/// JSON read whole and kept nowhere: what a [`Value`] would refuse is refused, with the
+/// same error at the same place (strings are read as strings, so that a lone surrogate
+/// or a byte that is no UTF-8 is refused, as [`de::IgnoredAny`] would not), and nothing
+/// is built.
+struct Checked;
+
+impl<'de> Deserialize<'de> for Checked {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(Checked)
+    }
+}
+
+impl<'de> Visitor<'de> for Checked {
+    type Value = Self;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("any JSON")
+    }
+
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Self, A::Error> {
+        while items.next_element::<Self>()?.is_some() {}
+        Ok(self)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<Self, A::Error> {
+        while members.next_entry::<Self, Self>()?.is_some() {}
+        Ok(self)
+    }
 }
 
 /// Decodes a request body that must be a JSON object, after `prepare` had a look at its
@@ -160,6 +233,84 @@ mod tests {
                 title: "x".to_owned()
             },
             "an object with the members is decoded"
+        );
+    }
+
+    /// A record of two members that may not be left out.
+    #[derive(Debug, Deserialize, PartialEq)]
+    struct Pair {
+        a: u32,
+        b: u32,
+    }
+
+    /// Checks that `body` is answered by [`decode_object`] as it is when decoded through
+    /// a JSON tree.
+    #[track_caller]
+    fn check_answered_as_through_a_tree<T>(body: &[u8])
+    where
+        T: DeserializeOwned + PartialEq + fmt::Debug,
+    {
+        let straight = decode_object::<T>(body);
+        let through = decode_object_with::<T, ()>(body, |_| ()).map(|(decoded, ())| decoded);
+        let shown = String::from_utf8_lossy(body);
+        match (&straight, &through) {
+            (Ok(straight), Ok(through)) => assert_eq!(straight, through, "{shown}"),
+            (Err(straight), Err(through)) => assert_eq!(
+                (straight.kind(), straight.to_string()),
+                (through.kind(), through.to_string()),
+                "{shown}"
+            ),
+            _ => panic!("{shown}: {straight:?}, through a tree {through:?}"),
+        }
+    }
+
+    /// Decoding a body straight into its record answers as decoding it through a JSON
+    /// tree did, whatever is wrong with it: the same error for JSON that is broken
+    /// anywhere (in a member the record ignores too: a lone surrogate, a byte that is no
+    /// UTF-8, a number out of range), for JSON that is no object, and for the first
+    /// member in the order of their names; and a member sent twice is taken at its last
+    /// value.
+    #[test]
+    fn a_body_is_answered_as_through_a_json_tree() {
+        let records: [&[u8]; 21] = [
+            b"",
+            b"{",
+            b"nope",
+            b"null",
+            b"[]",
+            b"[0, 0, 0]",
+            br#"["x"]"#,
+            b"7",
+            br#""text""#,
+            br#"{"title": 7}"#,
+            br#"{"title": 7, "more": }"#,
+            br#"{"title": "x"} x"#,
+            br#"{"more": "\ud800", "title": "x"}"#,
+            b"{\"more\": \"\xff\", \"title\": \"x\"}",
+            b"{\"more\": \"\x01\"}",
+            br#"{"more": 1e400}"#,
+            br#"{"more": [1, {"a": [true, null, -2.5]}], "title": "x"}"#,
+            br#"{"title": "x", "title": "y"}"#,
+            br"{1: 2}",
+            b" \t\r\n{\"title\": \"x\"}",
+            b"{}",
+        ];
+        for body in records {
+            check_answered_as_through_a_tree::<Record>(body);
+        }
+        for body in [
+            br#"{"b": "x", "a": "y"}"#.as_slice(),
+            br#"{"b": 1}"#,
+            br#"{"a": 1, "b": 2, "a": 3}"#,
+            br#"{"a": 1, "b": 2}"#,
+        ] {
+            check_answered_as_through_a_tree::<Pair>(body);
+        }
+        let pair: Pair = decode_object(br#"{"a": 1, "b": 2, "a": 3}"#).expect("a pair");
+        assert_eq!(
+            pair,
+            Pair { a: 3, b: 2 },
+            "the last value of a member sent twice"
         );
     }
 

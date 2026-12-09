@@ -57,6 +57,7 @@ mod invitation_mail;
 mod invitations;
 mod items;
 mod knowledge;
+mod large_bodies;
 mod library;
 mod limits;
 mod lists;
@@ -120,6 +121,8 @@ mod wikis;
 mod workspace;
 mod workspace_members;
 
+use std::sync::Arc;
+
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
@@ -138,6 +141,7 @@ pub(crate) use delegated::{Delegated, Read, Write};
 pub(crate) use limits::WEBSOCKET_MESSAGE_LIMIT;
 pub(crate) use session::{OptionalSession, RequiredSession, RightsSession};
 
+use large_bodies::LargeBodies;
 use limits::{
     BodyLimit, SessionBodyLimit, UNAUTHENTICATED_BODY_LIMIT, limit_request_body,
     limit_session_request_body,
@@ -317,6 +321,7 @@ pub fn router(app: &App) -> Router<App> {
     let session_limit = SessionBodyLimit {
         app: app.clone(),
         limit: BodyLimit(app.config().max_request_bytes),
+        large_bodies: Arc::new(LargeBodies::new(app.config().large_bodies)),
     };
     let routes = routes();
     let unauth_limit = from_fn_with_state(UNAUTHENTICATED_BODY_LIMIT, limit_request_body);

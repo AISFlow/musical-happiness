@@ -115,7 +115,7 @@ operation's path does not have is 405.
 
 A request without a session whose JSON body has more than 64 KiB is 413 before it is 401. \
 A body larger than its route reads is 413 with the reason `request_too_large` and the `limit` \
-in bytes.
+in bytes. A JSON body over 64 KiB is read while its account (by a session or a token) sends no more than two such at once, and the server reads no more than eight (unless configured otherwise): one more is 429 with `Retry-After` and the reason `large_bodies_busy`, and nothing was done.
 
 Any request may be answered 503 with the reason `database_busy`: the database did not take \
 one of its statements in time (another write held the file, or no connection to it was to be \
