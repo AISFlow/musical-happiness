@@ -53,6 +53,7 @@ mod filename;
 mod files;
 pub mod fsrs;
 mod geo;
+pub mod goal;
 mod graph;
 mod handle;
 mod hidden;
@@ -72,6 +73,7 @@ mod organization;
 mod overview;
 mod page;
 mod page_tree;
+pub mod paper;
 pub mod passkey;
 mod person_name;
 mod personal_data;
@@ -132,7 +134,6 @@ pub use api_token::{
     API_TOKEN_PREFIX, API_TOKEN_SHOWN_CHARS, ApiToken, ApiTokenScope, ApiTokenWorkspace,
     IssuedApiToken, MemberApiToken, NewApiToken, ParseApiTokenScopeError,
 };
-pub use archive::{ArchiveHeader, ArchiveLine};
 pub use auth::{
     AuthParamError, ChangePasswordRequest, CheckedAccount, ConfirmPasswordRequest,
     DISPLAY_NAME_MAX_LENGTH, LoginRequest, MAXIMUM_EMAIL_BYTES, MAXIMUM_PASSWORD_BYTES,
@@ -354,7 +355,6 @@ pub use org_admin::{
     OrgRoleChange, OrgWorkspace, Organization, OrganizationPatch, UnknownAuditAction,
     WorkspaceName,
 };
-pub use org_kind::{OrgKind, UnknownOrgKind};
 pub use organization::{
     OrgRole, UnknownRole, UserOrganization, UserWorkspace, WorkspaceMember, WorkspaceRole,
     WorkspaceRoleChange,
@@ -492,8 +492,9 @@ pub use webhook::{
     WebhookPayload, WebhookPayloadFormat, WebhookTest,
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
+pub use {archive::ArchiveHeader, archive::ArchiveLine, serde_util::JsonMap};
 pub use {client_config::ClientConfig, comment_version::CommentVersion, deleted_item::DeletedItem};
 pub use {digest::lower_hex, digest::sha256_hex, name::Named, name::required_name};
 pub use {hidden::is_invisible_or_control, id::is_id, id::new_id};
-pub use {linked::LinkedBlock, linked::LinkedKind, public_containers::PublicContainers};
-pub use {serde_util::JsonMap, workspace_entry::WorkspaceEntry};
+pub use {linked::LinkedBlock, linked::LinkedKind, org_kind::OrgKind, org_kind::UnknownOrgKind};
+pub use {public_containers::PublicContainers, workspace_entry::WorkspaceEntry};

@@ -268,4 +268,53 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "exportTripIcs",
     "exportTripXlsx",
     "replaceTripFromXlsx",
+    "listCardCitations",
+    "createCardCitation",
+    "deleteCardCitation",
+    "listBlockCitations",
+    "createBlockCitation",
+    "deleteBlockCitation",
+];
+
+/// The paper library and citation operations under `/w/{workspaceId}`.
+pub(super) const LIBRARY_ROUTES: &[(&str, &str, &str)] = &[
+    ("GET", "/library/items", "listLibraryItems"),
+    ("GET", "/library/items/{itemKey}", "getLibraryItemDetail"),
+    (
+        "POST",
+        "/library/visibility",
+        "batchUpdateLibraryVisibility",
+    ),
+    ("GET", "/library/search?q=secret", "searchLibraryPapers"),
+    ("GET", "/library/pages", "readLibraryPages"),
+    ("GET", "/library/files/{davNodeId}", "downloadLibraryFile"),
+    (
+        "POST",
+        "/library/ingest/identifier",
+        "ingestPaperIdentifier",
+    ),
+    ("POST", "/library/import/bibliography", "importBibliography"),
+    ("GET", "/library/backlinks", "listPaperBacklinks"),
+    ("GET", "/cards/{cardId}/citations", "listCardCitations"),
+    ("POST", "/cards/{cardId}/citations", "createCardCitation"),
+    (
+        "DELETE",
+        "/cards/{cardId}/citations/{citationId}",
+        "deleteCardCitation",
+    ),
+    (
+        "GET",
+        "/containers/{containerId}/blocks/{blockId}/citations",
+        "listBlockCitations",
+    ),
+    (
+        "POST",
+        "/containers/{containerId}/blocks/{blockId}/citations",
+        "createBlockCitation",
+    ),
+    (
+        "DELETE",
+        "/containers/{containerId}/blocks/{blockId}/citations/{citationId}",
+        "deleteBlockCitation",
+    ),
 ];

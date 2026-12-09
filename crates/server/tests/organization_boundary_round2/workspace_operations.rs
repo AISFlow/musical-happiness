@@ -10,8 +10,12 @@ mod catalogs;
 mod files;
 #[path = "workspace_operations/fsrs.rs"]
 mod fsrs;
+#[path = "workspace_operations/goals.rs"]
+mod goals;
 #[path = "workspace_operations/identity.rs"]
 mod identity;
+#[path = "workspace_operations/library.rs"]
+mod library;
 #[path = "workspace_operations/lifecycle.rs"]
 mod lifecycle;
 #[path = "workspace_operations/mail_events.rs"]
@@ -368,8 +372,10 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     keep_webhooks(&mut first).await;
     trips::exercise(&mut first).await;
     fsrs::exercise(&mut first).await;
+    goals::exercise(&mut first).await;
     lifecycle::exercise(&mut first, &server).await;
     reader::exercise(&mut first, &site.url).await;
+    library::exercise(&mut first, &server).await;
     seals::exercise(&mut first, &server).await;
     synced_blocks::exercise(&mut first).await;
     routines::exercise(&mut first).await;
@@ -388,8 +394,10 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     keep_webhooks(&mut second).await;
     trips::exercise(&mut second).await;
     fsrs::exercise(&mut second).await;
+    goals::exercise(&mut second).await;
     lifecycle::exercise(&mut second, &server).await;
     reader::exercise(&mut second, &site.url).await;
+    library::exercise(&mut second, &server).await;
     seals::exercise(&mut second, &server).await;
     synced_blocks::exercise(&mut second).await;
     routines::exercise(&mut second).await;

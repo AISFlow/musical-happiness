@@ -18,6 +18,7 @@
   import { spaceName } from '$lib/features/shell/space-names.ts';
   import TodayCards from '$lib/features/today/TodayCards.svelte';
   import TodayDiaries from '$lib/features/today/TodayDiaries.svelte';
+  import TodayGoalCheckins from '$lib/features/today/TodayGoalCheckins.svelte';
   import TodayHubWelcome from '$lib/features/today/TodayHubWelcome.svelte';
   import TodayMeetings from '$lib/features/today/TodayMeetings.svelte';
   import TodayTrips from '$lib/features/today/TodayTrips.svelte';
@@ -108,6 +109,7 @@
       (data?.reviews.length ?? 0) +
       (data?.meetings.length ?? 0) +
       (data?.trips.length ?? 0) +
+      (data?.dueGoalCheckins.length ?? 0) +
       unwrittenDiariesCount,
   );
   const learningCount = $derived(
@@ -132,7 +134,8 @@
           data.hasMoreUnits ||
           data.hasMoreReviews ||
           data.hasMoreMeetings ||
-          data.hasMoreTrips),
+          data.hasMoreTrips ||
+          data.hasMoreDueGoalCheckins),
       ),
     },
     {
@@ -201,6 +204,7 @@
       data.reviews.length === 0 &&
       data.meetings.length === 0 &&
       data.trips.length === 0 &&
+      data.dueGoalCheckins.length === 0 &&
       store.diaries.every((diary) => diary.writtenToday),
   );
   /** A space of the reader's own that is locked: what it has is not known, so nothing is new. */
@@ -353,6 +357,16 @@
           </Button>
         </div>
 
+        {#if data}
+          <TodayGoalCheckins
+            due={data.dueGoalCheckins}
+            more={data.hasMoreDueGoalCheckins}
+            {spaceOf}
+            onOpen={(goalsOf: string) => {
+              router.go({ kind: 'goals', workspaceId: goalsOf });
+            }}
+          />
+        {/if}
         {#if data && data.lockedWorkspaceCount > 0}
           <div
             class="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/60 px-3 py-2 text-sm text-muted-foreground"
