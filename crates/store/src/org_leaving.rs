@@ -247,7 +247,8 @@ async fn evict_from_organization<'c>(
     let mut left = LeftFrom::default();
     account_erasure::leave_every_workspace(scope, user_id, actor, &mut left).await?;
     let actor_id = actor.person_id().unwrap_or_default();
-    account_erasure::leave_organization(scope, held_org, user_id, actor_id).await?;
+    let zeroed = account_erasure::leave_organization(scope, held_org, user_id, actor_id).await?;
+    left.zeroed_blob_paths.extend(zeroed);
     // A workspace they were in by a joining alone is one they left too.
     left.left.extend(joined);
     left.left.sort_unstable();

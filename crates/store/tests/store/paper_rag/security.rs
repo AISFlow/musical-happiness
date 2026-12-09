@@ -570,6 +570,7 @@ async fn dav_move_into_pdf_copy_unextracted_and_expired_running_job_reaping() {
             dest_parent_id: &root.id,
             dest_name: "promoted.pdf",
             overwrite: true,
+            actor_id: &alice,
             guard: FREE,
         })
         .await

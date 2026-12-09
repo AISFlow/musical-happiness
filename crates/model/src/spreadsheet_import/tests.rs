@@ -33,10 +33,12 @@ fn values_of(card: &crate::block::Block) -> &serde_json::Map<String, Value> {
 
 fn status() -> CardPropertyDefinition {
     CardPropertyDefinition {
-        id: "status".to_owned(),
-        name: "Status".to_owned(),
-        property_type: PropertyType::Select,
         options: vec![PropertyOption::new("todo", "To do", PropertyColor::Gray)],
+        ..CardPropertyDefinition::new(
+            "status".to_owned(),
+            "Status".to_owned(),
+            PropertyType::Select,
+        )
     }
 }
 

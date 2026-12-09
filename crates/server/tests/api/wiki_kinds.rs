@@ -488,7 +488,7 @@ impl World {
     async fn prepare(&self, operation: &str, things: &Things) {
         let at = format!("{ROOT_WS}/containers/{}", things.container);
         let deleted = match operation {
-            "restoreContainer" => self.ts.client.delete(&at).await,
+            "restoreContainer" | "purgeDeletedContainer" => self.ts.client.delete(&at).await,
             "batchRestoreCards" => {
                 let batch = format!("{ROOT_WS}/boards/{}/cards/batch-delete", things.container);
                 self.ts
@@ -725,6 +725,8 @@ impl World {
             "reorderCardProperties" => json!([]),
             "createCard" => json!({"title": "another card"}),
             "createBoardView" => json!({"title": "Board view"}),
+            "createPageFromStub" => json!({"title": "Waited for"}),
+            "linkUnlinkedMention" => json!({"sourceId": things.block, "term": "nobody"}),
             "createBoardForm" => json!({"title": "Ask", "enabled": false}),
             "createBoardAutomation" => {
                 json!({"name": "Another", "trigger": {"type": "cardCreated"},
@@ -753,9 +755,7 @@ impl World {
             | "patchTripNoteComment" => {
                 json!({"body": said(), "readAt": 1})
             }
-            "putTripSettings" => {
-                json!({"homeCurrency": "KRW", "defaultTripCurrency": "USD"})
-            }
+            "putTripSettings" => json!({"homeCurrency": "KRW", "defaultTripCurrency": "USD"}),
             "createTripTraveler" => json!({"name": "Sam"}),
             "patchTripTraveler" => json!({"name": "Alex Updated"}),
             "createTripNote" => json!({"title": "Rest day", "dayDate": "2026-07-11"}),
@@ -1027,7 +1027,7 @@ async fn a_diary_is_there_to_the_operations_of_its_rows_and_to_no_other() {
             diary.container, diary.block
         );
         match operation.as_str() {
-            "restoreContainer" => {
+            "restoreContainer" | "purgeDeletedContainer" => {
                 let at = format!("/w/{own}/containers/{}", diary.container);
                 client.delete(&at).await.check_done();
             }

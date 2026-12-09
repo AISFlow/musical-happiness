@@ -68,6 +68,18 @@ describe('a name for a new property', () => {
 });
 
 describe('changing the kind of a property', () => {
+  it('leaves behind what only the old kind takes', () => {
+    const formula = { ...template('formula'), formula: 'prop("Stage")' };
+    expect(planTypeChange(formula, 'text', []).template).not.toHaveProperty('formula');
+    const rollup = {
+      ...template('rollup'),
+      rollup: { source: 'subCards' as const, aggregate: 'count' as const },
+    };
+    expect(planTypeChange(rollup, 'number', []).template).not.toHaveProperty('rollup');
+    const date = { ...template('date'), deadlineTzMode: 'aoe' as const };
+    expect(planTypeChange(date, 'text', []).template).not.toHaveProperty('deadlineTzMode');
+  });
+
   it('leaves texts alone between the kinds that hold a text', () => {
     const cards = [cardWith('a', '12'), cardWith('b', 'twelve'), cardWith('c')];
     const plan = planTypeChange(template('text'), 'number', cards);

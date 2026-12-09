@@ -48,6 +48,7 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("patchContainer", Reaches::EVERY),
     ("deleteContainer", Reaches::EVERY),
     ("restoreContainer", Reaches::EVERY),
+    ("purgeDeletedContainer", Reaches::EVERY),
     // Who is on it (boards, wikis and courses; diaries have no people).
     ("getMembers", Reaches::SHARED),
     ("addMember", Reaches::SHARED),
@@ -106,13 +107,14 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("reorderCardProperties", Reaches::BOARDS),
     ("importSpreadsheetCards", Reaches::BOARDS),
     ("createBoardView", Reaches::BOARDS),
+    ("importCanvas", Reaches::BOARDS),
     // Its intake forms.
     ("listBoardForms", Reaches::BOARDS),
     ("createBoardForm", Reaches::BOARDS),
     ("updateBoardForm", Reaches::BOARDS),
     ("deleteBoardForm", Reaches::BOARDS),
     ("rotateBoardFormToken", Reaches::BOARDS),
-    // Its automations.
+    // Its automations, what its formulas and rollups compute, and its booking pages.
     ("listBoardAutomations", Reaches::BOARDS),
     ("createBoardAutomation", Reaches::BOARDS),
     ("updateBoardAutomation", Reaches::BOARDS),
@@ -121,6 +123,9 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("disableBoardAutomation", Reaches::BOARDS),
     ("listBoardAutomationRuns", Reaches::BOARDS),
     ("dryRunBoardAutomations", Reaches::BOARDS),
+    ("getBoardComputed", Reaches::BOARDS),
+    ("previewBoardFormula", Reaches::BOARDS),
+    ("createBookingPage", Reaches::BOARDS),
     ("getCardFormConsent", Reaches::BOARDS),
     ("moveBoardView", Reaches::BOARDS),
     ("duplicateBoardView", Reaches::BOARDS),
@@ -154,6 +159,7 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("patchBoardView", Reaches::BOARDS),
     ("deleteBoardView", Reaches::BOARDS),
     ("restoreBoardView", Reaches::BOARDS),
+    ("exportCanvas", Reaches::BOARDS),
     ("getCardActivity", Reaches::BOARDS),
     ("getCardBodyVersions", Reaches::BOARDS),
     ("getCardBodyVersion", Reaches::BOARDS),
@@ -167,6 +173,10 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("getPage", Reaches::WIKIS),
     ("patchPage", Reaches::WIKIS),
     ("deletePage", Reaches::WIKIS),
+    ("getPageProperties", Reaches::WIKIS),
+    ("putPageProperties", Reaches::WIKIS),
+    ("createPageFromStub", Reaches::WIKIS),
+    ("exportObsidianVault", Reaches::WIKIS),
     ("getPageComments", Reaches::WIKIS),
     ("createPageComment", Reaches::WIKIS),
     ("patchPageComment", Reaches::WIKIS),
@@ -287,6 +297,9 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("replaceTripFromXlsx", Reaches::TRIPS),
     // What names a card, page or unit from a body.
     ("getReferencesTo", Reaches::WITH_BLOCKS),
+    // What mentions one by its name and no reference.
+    ("getUnlinkedMentions", Reaches::WITH_BLOCKS),
+    ("linkUnlinkedMention", Reaches::WITH_BLOCKS),
     // What the holder of a read token reads.
     ("getSharedContainer", Reaches::LINKED),
     ("getSharedBlocks", Reaches::BOARDS),

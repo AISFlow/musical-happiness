@@ -194,13 +194,18 @@
         "description": "The answer to a request to delete the account.",
         "properties": {
           "deleteAfter": {
-            "description": "When the account is erased at the earliest, in milliseconds since the Unix\nepoch.",
+            "description": "When the account is erased at the earliest, in milliseconds since the Unix\nepoch (the erasure timestamp when `erased` is `true`).",
             "format": "int64",
             "type": "integer"
+          },
+          "erased": {
+            "description": "`true` when immediate statutory erasure completed synchronously (omitted when scheduled).",
+            "type": "boolean"
           }
         },
         "required": [
-          "deleteAfter"
+          "deleteAfter",
+          "erased"
         ],
         "type": "object"
       },
@@ -2339,6 +2344,31 @@
         ],
         "type": "string"
       },
+      "BoardComputed": {
+        "description": "The values a board's server computes for its cards: by card, by property, each card's\nformulas and rollups that come to something (a property that comes to nothing for a\ncard is left out of it, and a card without any is left out).",
+        "properties": {
+          "cards": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/ComputedValue"
+              },
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "description": "By card identifier, by property identifier.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "cards"
+        ],
+        "type": "object"
+      },
       "BoardForm": {
         "allOf": [
           {
@@ -2891,6 +2921,294 @@
         ],
         "type": "object"
       },
+      "BookedSlot": {
+        "description": "A slot booked through a page, as its host reads it.",
+        "properties": {
+          "cardId": {
+            "description": "The card it became on the page's board; empty once that card is gone.",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "When it was booked, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "guestEmail": {
+            "description": "The address the guest gave, which the confirmation went to.",
+            "type": "string"
+          },
+          "guestName": {
+            "description": "The name the guest gave.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "note": {
+            "description": "What the guest wrote.",
+            "type": "string"
+          },
+          "pageId": {
+            "description": "The page it was booked through.",
+            "type": "string"
+          },
+          "slotEnd": {
+            "description": "When it ends, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "slotStart": {
+            "description": "When it starts, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BookingStatus",
+            "description": "Whether it still holds its time."
+          }
+        },
+        "required": [
+          "cardId",
+          "createdAt",
+          "guestEmail",
+          "guestName",
+          "id",
+          "note",
+          "pageId",
+          "slotEnd",
+          "slotStart",
+          "status"
+        ],
+        "type": "object"
+      },
+      "BookingClaim": {
+        "additionalProperties": false,
+        "description": "A slot asked for through a page's address.",
+        "properties": {
+          "email": {
+            "description": "The guest's address, which the confirmation goes to.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The guest's name.",
+            "type": "string"
+          },
+          "note": {
+            "description": "What the guest writes to the host.",
+            "type": "string"
+          },
+          "slotStart": {
+            "description": "When the slot starts, in milliseconds since the Unix epoch, as the page offers it.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slotStart",
+          "name",
+          "email"
+        ],
+        "type": "object"
+      },
+      "BookingClaimed": {
+        "description": "What a guest is told of the slot they booked.",
+        "properties": {
+          "slotEnd": {
+            "description": "When it ends, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "slotStart": {
+            "description": "When it starts, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "timeZone": {
+            "description": "The page's time zone.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slotEnd",
+          "slotStart",
+          "timeZone"
+        ],
+        "type": "object"
+      },
+      "BookingPage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BookingPageSettings",
+            "description": "What it is."
+          },
+          {
+            "properties": {
+              "boardId": {
+                "description": "The board its bookings become cards on.",
+                "type": "string"
+              },
+              "createdAt": {
+                "description": "When it was made, in milliseconds since the Unix epoch.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "hostId": {
+                "description": "The member whose office hours it books.",
+                "type": "string"
+              },
+              "id": {
+                "description": "Its identifier.",
+                "type": "string"
+              },
+              "token": {
+                "description": "The secret of its public address, `/book/{token}`: the host's alone.",
+                "type": "string"
+              },
+              "updatedAt": {
+                "description": "When it was last changed, in milliseconds since the Unix epoch.",
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "boardId",
+              "createdAt",
+              "hostId",
+              "id",
+              "token",
+              "updatedAt"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A member's booking page."
+      },
+      "BookingPagePatch": {
+        "additionalProperties": false,
+        "description": "A change of a page: what is sent is set, the rest stays.",
+        "properties": {
+          "daysAhead": {
+            "description": "New days ahead.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": {
+            "description": "A new description.",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether it offers slots.",
+            "type": "boolean"
+          },
+          "slotMinutes": {
+            "description": "A new length of a slot.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "timeZone": {
+            "description": "A new time zone.",
+            "type": "string"
+          },
+          "title": {
+            "description": "A new title.",
+            "type": "string"
+          },
+          "windows": {
+            "description": "New windows.",
+            "items": {
+              "$ref": "#/components/schemas/BookingWindow"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "BookingPageSettings": {
+        "description": "What a page is: what its host sets.",
+        "properties": {
+          "daysAhead": {
+            "description": "How many days ahead it books, today in its time zone among them.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": {
+            "description": "What its guests read under the title.",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether its address offers slots.",
+            "type": "boolean"
+          },
+          "slotMinutes": {
+            "description": "How long a slot is, in minutes.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "timeZone": {
+            "description": "The IANA time zone its windows are in (`Asia/Seoul`).",
+            "type": "string"
+          },
+          "title": {
+            "description": "The title its guests read.",
+            "type": "string"
+          },
+          "windows": {
+            "description": "The windows of the week it offers slots in.",
+            "items": {
+              "$ref": "#/components/schemas/BookingWindow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "title",
+          "timeZone",
+          "windows",
+          "slotMinutes",
+          "daysAhead",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "BookingStatus": {
+        "description": "Whether a booked slot still holds its time.",
+        "enum": [
+          "booked",
+          "cancelled"
+        ],
+        "type": "string"
+      },
+      "BookingWindow": {
+        "additionalProperties": false,
+        "description": "A window of the week a page offers slots in, in the page's time zone.",
+        "properties": {
+          "end": {
+            "description": "When it closes, `HH:MM`, after it opens on the same day.",
+            "type": "string"
+          },
+          "start": {
+            "description": "When it opens, `HH:MM`.",
+            "type": "string"
+          },
+          "weekday": {
+            "description": "The day of the week, 1 for Monday to 7 for Sunday.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "end",
+          "start",
+          "weekday"
+        ],
+        "type": "object"
+      },
       "CalendarFeedStatus": {
         "description": "Status of the signed-in user's personal `.ics` calendar subscription feed.\n\nNever contains the plaintext subscription token or subscription URL: those are shown\nonce when the link is created or rotated.",
         "properties": {
@@ -2917,6 +3235,145 @@
         },
         "required": [
           "active"
+        ],
+        "type": "object"
+      },
+      "CanvasEdge": {
+        "description": "An edge between two nodes.",
+        "properties": {
+          "fromEnd": {
+            "description": "What it shows at its start: `none` or `arrow`.",
+            "type": "string"
+          },
+          "fromNode": {
+            "description": "The node it starts at.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its identifier in the canvas.",
+            "type": "string"
+          },
+          "label": {
+            "description": "What it says.",
+            "type": "string"
+          },
+          "toEnd": {
+            "description": "What it shows at its end: `arrow` where it is left out.",
+            "type": "string"
+          },
+          "toNode": {
+            "description": "The node it ends at.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "fromNode",
+          "toNode"
+        ],
+        "type": "object"
+      },
+      "CanvasImported": {
+        "description": "What importing a canvas onto a board made.",
+        "properties": {
+          "createdCardIds": {
+            "description": "The cards made, one a node of text, in the order of the nodes.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "placed": {
+            "description": "Whether the cards were placed where their nodes are, on the canvas view.",
+            "type": "boolean"
+          },
+          "relations": {
+            "description": "The edges made relations of the cards.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skippedEdges": {
+            "description": "The edges that made none: between nodes of no card, past what a card relates to,\nor on a board without a property of relations.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skippedNodes": {
+            "description": "The nodes that are no text (a file, a link, a group), which made nothing.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "createdCardIds",
+          "placed",
+          "relations",
+          "skippedEdges",
+          "skippedNodes"
+        ],
+        "type": "object"
+      },
+      "CanvasNode": {
+        "description": "A node of a canvas: a rectangle at whole coordinates, of a kind.",
+        "properties": {
+          "color": {
+            "description": "A color: `1` to `6`, or `#rrggbb`.",
+            "type": "string"
+          },
+          "file": {
+            "description": "The path of a node of a file.",
+            "type": "string"
+          },
+          "height": {
+            "description": "How high it is.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Its identifier in the canvas.",
+            "type": "string"
+          },
+          "label": {
+            "description": "The label of a group.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The Markdown of a node of text.",
+            "type": "string"
+          },
+          "type": {
+            "description": "`text`, `file`, `link` or `group`.",
+            "type": "string"
+          },
+          "url": {
+            "description": "The address of a node of a link.",
+            "type": "string"
+          },
+          "width": {
+            "description": "How wide it is.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "x": {
+            "description": "Where its left edge is.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "y": {
+            "description": "Where its top edge is.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "x",
+          "y",
+          "width",
+          "height"
         ],
         "type": "object"
       },
@@ -3489,6 +3946,14 @@
         "additionalProperties": false,
         "description": "A property definition of a board's cards (`Container::card_properties`).",
         "properties": {
+          "deadlineTzMode": {
+            "$ref": "#/components/schemas/DeadlineTzMode",
+            "description": "Where the whole days of a `date` property end as deadlines: `local` (the reader's,\nleft out), `utc`, or `aoe` (Anywhere on Earth, UTC−12). Only on a `date` property."
+          },
+          "formula": {
+            "description": "The expression of a `formula` property (`prop(\"Budget\") - prop(\"Spent\")`), which\nthe server computes for every card; only on a `formula` property.",
+            "type": "string"
+          },
           "id": {
             "description": "The property's identifier on its board; non-empty and unique on the board.",
             "type": "string"
@@ -3503,6 +3968,10 @@
               "$ref": "#/components/schemas/PropertyOption"
             },
             "type": "array"
+          },
+          "rollup": {
+            "$ref": "#/components/schemas/RollupSettings",
+            "description": "What a `rollup` property gathers; only on a `rollup` property."
           },
           "type": {
             "$ref": "#/components/schemas/PropertyType",
@@ -4824,6 +5293,125 @@
         ],
         "type": "string"
       },
+      "ComputedDate": {
+        "description": "A computed date, as a date value of one point.",
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/DateMark",
+            "description": "The day (`YYYY-MM-DD`) or the moment (milliseconds since the Unix epoch)."
+          }
+        },
+        "required": [
+          "from"
+        ],
+        "type": "object"
+      },
+      "ComputedValue": {
+        "description": "A computed value as the client reads it: `{\"type\": \"number\", \"value\": 42}`; a date\nis a date value of its `from` alone (`{\"type\": \"date\", \"value\": {\"from\":\n\"2026-03-05\"}}`), and a value that could not be computed tells why (`{\"type\":\n\"error\", \"value\": \"divisionByZero\"}`). A card's property without one is left out.",
+        "oneOf": [
+          {
+            "description": "A finite number.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "number"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "description": "A finite number.",
+                "format": "double",
+                "type": "number"
+              }
+            },
+            "required": [
+              "value",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A non-empty text.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "text"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "description": "A non-empty text.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "True or false.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "bool"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "description": "True or false.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "value",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A day or a moment, as a date value.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "date"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "$ref": "#/components/schemas/ComputedDate",
+                "description": "A day or a moment, as a date value."
+              }
+            },
+            "required": [
+              "value",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Why there is no value.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "error"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "$ref": "#/components/schemas/FormulaFault",
+                "description": "Why there is no value."
+              }
+            },
+            "required": [
+              "value",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ConceptBridgeKey": {
         "description": "Mental-model concept bridge group highlighted in the Soft-Landing Wizard UI.",
         "enum": [
@@ -5384,6 +5972,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "deadlineTzMode": {
+            "$ref": "#/components/schemas/DeadlineTzMode",
+            "description": "The time zone its day ends in as a deadline: the reader's (`local`), UTC, or\nAnywhere on Earth (`aoe`, UTC−12)."
+          },
           "description": {
             "description": "Shared exam description, at most 5000 characters; empty if unset.",
             "type": "string"
@@ -5452,6 +6044,7 @@
           "averageScore",
           "containerId",
           "createdAt",
+          "deadlineTzMode",
           "description",
           "examDate",
           "id",
@@ -5469,6 +6062,17 @@
         "additionalProperties": false,
         "description": "Request body for patching a course exam.",
         "properties": {
+          "deadlineTzMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeadlineTzMode",
+                "description": "Replacement time zone the date ends in as a deadline."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "description": "Replacement description (at most 5000 characters).",
             "type": "string"
@@ -6468,6 +7072,28 @@
         ],
         "type": "string"
       },
+      "DateMark": {
+        "description": "A day or a moment of a `ComputedDate`.",
+        "oneOf": [
+          {
+            "description": "A day, `YYYY-MM-DD`.",
+            "type": "string"
+          },
+          {
+            "description": "A moment, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          }
+        ]
+      },
+      "DavNodeKind": {
+        "description": "Whether a `dav_nodes` row is a collection or a file resource.",
+        "enum": [
+          "collection",
+          "resource"
+        ],
+        "type": "string"
+      },
       "DavToken": {
         "description": "A WebDAV device token as listed in user settings (never carries the raw secret).",
         "properties": {
@@ -6558,9 +7184,22 @@
         ],
         "type": "string"
       },
+      "DeadlineTzMode": {
+        "description": "The time zone the whole days of a `date` property end in as deadlines.",
+        "enum": [
+          "local",
+          "utc",
+          "aoe"
+        ],
+        "type": "string"
+      },
       "DeleteAccountRequest": {
         "description": "A request to delete the account of the session.",
         "properties": {
+          "immediate": {
+            "description": "When `true`, bypasses the 30-day grace wait and Trash to perform immediate\nstatutory PIPA erasure of the account, its personal space, solo organizations,\nand unreferenced storage blobs.",
+            "type": "boolean"
+          },
           "password": {
             "description": "The account's password; left out, or empty, by an account that has none. Not\n`null`, as no member that is not optional is.",
             "type": "string"
@@ -6572,6 +7211,76 @@
         },
         "required": [
           "username"
+        ],
+        "type": "object"
+      },
+      "DeleteOrganizationRequest": {
+        "additionalProperties": false,
+        "description": "Request to immediately and permanently erase a shared organization (bypasses Trash).",
+        "properties": {
+          "name": {
+            "description": "The organization's current name, typed out to confirm permanent deletion.",
+            "type": "string"
+          },
+          "password": {
+            "description": "The administrator's password (empty for passwordless SSO accounts with a fresh sign-in).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "DeletedDavItem": {
+        "description": "A top-level soft-deleted WebDAV file or folder in Trash.",
+        "properties": {
+          "below": {
+            "description": "Number of descendants deleted together with this node (`0` for files or empty folders).",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "deletedAt": {
+            "description": "When it was deleted, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "deletedBy": {
+            "description": "Identifier of who deleted it; empty if unknown.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Node identifier in `dav_nodes`.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DavNodeKind",
+            "description": "Resource or collection."
+          },
+          "name": {
+            "description": "Node filename (UTF-8 NFC).",
+            "type": "string"
+          },
+          "parentDeleted": {
+            "description": "Whether its parent folder is currently also in Trash (restore the parent first).",
+            "type": "boolean"
+          },
+          "size": {
+            "description": "Total logical bytes held by this node and its descendants from the same deletion.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "below",
+          "deletedAt",
+          "deletedBy",
+          "id",
+          "kind",
+          "name",
+          "parentDeleted",
+          "size"
         ],
         "type": "object"
       },
@@ -7113,6 +7822,35 @@
         "required": [
           "organizationStarted",
           "workspaceId"
+        ],
+        "type": "object"
+      },
+      "EmptyTrashResult": {
+        "description": "Summary returned after emptying workspace Trash.",
+        "properties": {
+          "purgedBlocks": {
+            "description": "Permanently deleted cards, pages, units, and entries.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "purgedContainers": {
+            "description": "Permanently deleted boards, wikis, courses, diaries, and trips.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "purgedFiles": {
+            "description": "Permanently deleted WebDAV file/folder nodes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "purgedBlocks",
+          "purgedContainers",
+          "purgedFiles"
         ],
         "type": "object"
       },
@@ -7763,6 +8501,132 @@
         ],
         "type": "string"
       },
+      "FeedbackCategory": {
+        "description": "Closed category of a native in-app feedback submission.",
+        "enum": [
+          "bug",
+          "feature",
+          "usability",
+          "other"
+        ],
+        "type": "string"
+      },
+      "FeedbackEntry": {
+        "description": "One stored feedback entry visible in `/admin`.",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/FeedbackCategory",
+            "description": "Feedback category."
+          },
+          "contactEmail": {
+            "description": "Optional contact email entered by the submitter.",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "When submitted, in milliseconds since Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Entry identifier.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Detailed message.",
+            "type": "string"
+          },
+          "summary": {
+            "description": "Short summary.",
+            "type": "string"
+          },
+          "userId": {
+            "description": "Submitting user ID, if the account still exists.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "category",
+          "contactEmail",
+          "createdAt",
+          "id",
+          "message",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "FeedbackPage": {
+        "description": "Keyset-paginated page of feedback entries, newest first.",
+        "properties": {
+          "entries": {
+            "description": "Entries in descending `(createdAt, id)` order.",
+            "items": {
+              "$ref": "#/components/schemas/FeedbackEntry"
+            },
+            "type": "array"
+          },
+          "nextBefore": {
+            "description": "Cursor identifier to pass as `before` for the next page, if more entries remain.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
+      },
+      "FeedbackSubmissionRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/v1/feedback`. Collects only what the caller explicitly\ntypes; no device telemetry, URL, or user-agent fields are accepted or scraped.",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/FeedbackCategory",
+            "description": "Feedback category (`bug`, `feature`, `usability`, `other`)."
+          },
+          "contactEmail": {
+            "description": "Optional reply email address explicitly entered by the caller.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Detailed message (1-4000 characters).",
+            "type": "string"
+          },
+          "summary": {
+            "description": "Short one-line summary (1-200 characters).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "summary",
+          "message"
+        ],
+        "type": "object"
+      },
+      "FeedbackSubmitted": {
+        "description": "Confirmation returned after recording native feedback.",
+        "properties": {
+          "createdAt": {
+            "description": "When the submission was recorded, in milliseconds since Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Recorded submission identifier.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "createdAt",
+          "id"
+        ],
+        "type": "object"
+      },
       "FieldCondition": {
         "additionalProperties": false,
         "description": "When a field is shown: while an earlier field of the form, a `select` or a\n`checkbox`, has this value.",
@@ -8069,6 +8933,18 @@
         ],
         "type": "string"
       },
+      "FilterOp": {
+        "description": "How a property compares with the value of a rule.",
+        "enum": [
+          "eq",
+          "neq",
+          "contains",
+          "gte",
+          "lte",
+          "exists"
+        ],
+        "type": "string"
+      },
       "FinishPasswordReset": {
         "properties": {
           "password": {
@@ -8213,6 +9089,111 @@
           "thankYouMessage"
         ],
         "type": "object"
+      },
+      "FormulaError": {
+        "description": "Why a formula is refused: what, where (the character it starts at, counted from 0),\nand in English words.",
+        "properties": {
+          "at": {
+            "description": "The character it is at, counted from 0.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "detail": {
+            "description": "What is wrong, in English.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FormulaErrorKind",
+            "description": "What is wrong."
+          }
+        },
+        "required": [
+          "at",
+          "detail",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "FormulaErrorKind": {
+        "description": "What is wrong with a formula, as its editor shows it.",
+        "enum": [
+          "tooLong",
+          "syntax",
+          "tooDeep",
+          "tooManyNodes",
+          "unknownFunction",
+          "arity",
+          "unknownProperty",
+          "ambiguousProperty",
+          "unsupportedProperty",
+          "typeMismatch",
+          "cycle"
+        ],
+        "type": "string"
+      },
+      "FormulaFault": {
+        "description": "Why a formula has no value for a card, though it is well-formed.",
+        "enum": [
+          "divisionByZero",
+          "notFinite",
+          "textTooLong"
+        ],
+        "type": "string"
+      },
+      "FormulaPreview": {
+        "description": "What a formula comes to on a board: its type and its value on the board's oldest\ncards (`FORMULA_PREVIEW_CARDS` of them, those where it comes to something), or what\nis wrong with it.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/FormulaError",
+            "description": "What is wrong with it, and where; left out where nothing is."
+          },
+          "valueType": {
+            "$ref": "#/components/schemas/FormulaType",
+            "description": "The type the formula comes to; left out where it is refused."
+          },
+          "values": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ComputedValue"
+            },
+            "description": "Its value by card identifier, for the cards where it comes to something.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "type": "object"
+      },
+      "FormulaPreviewRequest": {
+        "additionalProperties": false,
+        "description": "A formula to preview on a board: the text, and the property it would be the formula\nof (left out for a property that is not there yet).",
+        "properties": {
+          "formula": {
+            "description": "The formula, as it is written.",
+            "type": "string"
+          },
+          "propertyId": {
+            "description": "The formula property whose formula it would be; left out for a new property.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "formula"
+        ],
+        "type": "object"
+      },
+      "FormulaType": {
+        "description": "The type of what a formula, or a property it reads, comes to.",
+        "enum": [
+          "number",
+          "text",
+          "bool",
+          "date"
+        ],
+        "type": "string"
       },
       "FsrsCard": {
         "description": "Stored per-user FSRS flashcard.",
@@ -9339,7 +10320,8 @@
         "enum": [
           "fvoci",
           "trello",
-          "notion"
+          "notion",
+          "obsidian"
         ],
         "type": "string"
       },
@@ -9969,6 +10951,53 @@
         ],
         "type": "object"
       },
+      "JoinWaitlistRequest": {
+        "additionalProperties": false,
+        "description": "Unauthenticated request to join the signup waitlist with PIPA consent.",
+        "properties": {
+          "acceptedPrivacy": {
+            "description": "Explicit PIPA notice consent required to record the email address.",
+            "type": "boolean"
+          },
+          "email": {
+            "description": "Contact email address (at most 254 bytes).",
+            "type": "string"
+          },
+          "language": {
+            "description": "Optional UI language tag (at most 32 characters).",
+            "type": "string"
+          },
+          "note": {
+            "description": "Optional affiliation or short note (at most 500 characters).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "acceptedPrivacy"
+        ],
+        "type": "object"
+      },
+      "JsonCanvas": {
+        "description": "A canvas.",
+        "properties": {
+          "edges": {
+            "description": "Its edges.",
+            "items": {
+              "$ref": "#/components/schemas/CanvasEdge"
+            },
+            "type": "array"
+          },
+          "nodes": {
+            "description": "Its nodes, the ones drawn last last.",
+            "items": {
+              "$ref": "#/components/schemas/CanvasNode"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "KeptBodyVersion": {
         "description": "The answer to an editor who asked to keep a body as a version now.",
         "properties": {
@@ -10480,6 +11509,10 @@
       "LinkedBlock": {
         "description": "A card, a page or a unit as a reference shows it: what it is called, and where it is.",
         "properties": {
+          "alias": {
+            "description": "The other name of a page a search for what a reference may name found it by\n(`searchReferences`), where its title has not every word: told of such a page\nalone.",
+            "type": "string"
+          },
           "containerId": {
             "description": "The identifier of the board, wiki or course it belongs to.",
             "type": "string"
@@ -10644,6 +11677,10 @@
           "registrationOpen": {
             "description": "Whether somebody without an invitation may register and start an organization: on a\nserver where everybody may, and on any server until its first user did. Where it\nis `false`, the link of an invitation is the way in.",
             "type": "boolean"
+          },
+          "signupValve": {
+            "$ref": "#/components/schemas/SignupValve",
+            "description": "Active signup valve mode governing self-service registration."
           }
         },
         "required": [
@@ -10652,7 +11689,8 @@
           "organization",
           "organizationRequired",
           "passkeys",
-          "registrationOpen"
+          "registrationOpen",
+          "signupValve"
         ],
         "type": "object"
       },
@@ -11719,6 +12757,10 @@
         "additionalProperties": false,
         "description": "Request body for creating a course exam.",
         "properties": {
+          "deadlineTzMode": {
+            "$ref": "#/components/schemas/DeadlineTzMode",
+            "description": "The time zone the date ends in as a deadline; the reader's if left out."
+          },
           "description": {
             "description": "Shared exam description (at most 5000 characters).",
             "type": "string"
@@ -12462,6 +13504,145 @@
         ],
         "type": "object"
       },
+      "NoteQuery": {
+        "additionalProperties": false,
+        "description": "A question over the pages of the wikis of a workspace that the asker reads.",
+        "properties": {
+          "containerIds": {
+            "description": "The wikis to look in, at most 100: those of them the asker reads. Empty, every\nwiki of the workspace the asker reads.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "description": "How many pages at most, from 1 to 200; 50 where it is left out.",
+            "format": "int32",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "propertyFilters": {
+            "description": "Rules every page found keeps, at most 8.",
+            "items": {
+              "$ref": "#/components/schemas/PropertyFilter"
+            },
+            "type": "array"
+          },
+          "sortBy": {
+            "description": "`updated_at` (the default), `created_at`, `title`, or `property:<name>`.",
+            "example": "property:status",
+            "type": "string"
+          },
+          "sortDir": {
+            "$ref": "#/components/schemas/NoteSortDir",
+            "description": "`desc` (the default) or `asc`."
+          },
+          "tagPrefix": {
+            "description": "A tag without its `#` (`research`): the pages of it and of the tags below it\n(`research/accounting`), whatever the case of the letters. Empty, every page.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "NoteQueryRow": {
+        "description": "A page a question of the notes found.",
+        "properties": {
+          "aliases": {
+            "description": "Its other names.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "containerId": {
+            "description": "The wiki it is of.",
+            "type": "string"
+          },
+          "containerTitle": {
+            "description": "The title of that wiki.",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "When it was made, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "icon": {
+            "description": "Its icon; empty for none.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The page's identifier.",
+            "type": "string"
+          },
+          "properties": {
+            "description": "Its properties, in their order.",
+            "items": {
+              "$ref": "#/components/schemas/PageProperty"
+            },
+            "type": "array"
+          },
+          "tags": {
+            "description": "Its tags.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When it was last changed, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "aliases",
+          "containerId",
+          "containerTitle",
+          "createdAt",
+          "icon",
+          "id",
+          "properties",
+          "tags",
+          "title",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "NoteSortDir": {
+        "description": "Which way the pages found are in their order.",
+        "enum": [
+          "asc",
+          "desc"
+        ],
+        "type": "string"
+      },
+      "NotesFound": {
+        "description": "What a question of the notes found.",
+        "properties": {
+          "notes": {
+            "description": "The pages, in the order asked for.",
+            "items": {
+              "$ref": "#/components/schemas/NoteQueryRow"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "Whether there were more than the limit.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "notes",
+          "truncated"
+        ],
+        "type": "object"
+      },
       "Notification": {
         "description": "One thing a person was told.",
         "properties": {
@@ -12868,6 +14049,26 @@
         },
         "type": "object"
       },
+      "OpenSlot": {
+        "description": "A slot a page offers.",
+        "properties": {
+          "end": {
+            "description": "When it ends, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "start": {
+            "description": "When it starts, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "end",
+          "start"
+        ],
+        "type": "object"
+      },
       "OperatorAuditChannel": {
         "description": "Channel through which an action recorded in `operator_audit_log` was invoked.",
         "enum": [
@@ -13157,6 +14358,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "signupValve": {
+            "$ref": "#/components/schemas/SignupValve",
+            "description": "Active instance signup valve mode."
+          },
           "suspendedUserCount": {
             "description": "Active accounts currently under processing suspension.",
             "format": "int64",
@@ -13170,6 +14375,11 @@
             "description": "Entries in `operator_audit_log` awaiting monthly inspection sign-off.",
             "format": "int64",
             "type": "integer"
+          },
+          "waitlistCount": {
+            "description": "Current number of emails recorded on the signup waitlist.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
@@ -13177,9 +14387,11 @@
           "pendingDeletionUserCount",
           "privacyVersion",
           "sharedOrganizationCount",
+          "signupValve",
           "suspendedUserCount",
           "termsVersion",
-          "uninspectedAuditCount"
+          "uninspectedAuditCount",
+          "waitlistCount"
         ],
         "type": "object"
       },
@@ -14387,6 +15599,39 @@
         },
         "type": "object"
       },
+      "PageFrontmatter": {
+        "additionalProperties": false,
+        "description": "The front matter of a page.",
+        "properties": {
+          "aliases": {
+            "description": "Other names of the page, each at most 120 characters and none twice whatever the\ncase of its letters: what a link by title (`[[…]]`) and a search for what a\nreference may name find it by, as by its title. At most 20.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "properties": {
+            "description": "The properties of the page, in their order, none of one name twice whatever the\ncase. At most 40.",
+            "items": {
+              "$ref": "#/components/schemas/PageProperty"
+            },
+            "type": "array"
+          },
+          "tags": {
+            "description": "The tags of the page without their `#`, each of levels divided by `/`\n(`research/accounting`), none twice whatever the case: a question of the notes\nasked of a tag finds those of the tags below it too. At most 30, each at most 100\ncharacters, of no space and no `#`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "aliases",
+          "properties",
+          "tags"
+        ],
+        "type": "object"
+      },
       "PageMove": {
         "additionalProperties": false,
         "description": "Where a page moves to, with every page below it: within its wiki.",
@@ -14488,6 +15733,30 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "PageProperty": {
+        "additionalProperties": false,
+        "description": "One property of a page: its name, its kind, and a value of that kind.",
+        "properties": {
+          "key": {
+            "description": "Its name, at most 60 characters, none of `aliases`, `tags`, `title`, `created`,\n`updated` and `icon`.",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/PropertyKind",
+            "description": "What kind of value it holds."
+          },
+          "value": {
+            "$ref": "#/components/schemas/PropertyScalar",
+            "description": "A text of at most 500 characters for `text`, `select` and `url` (an `http`,\n`https` or `mailto` address); a day as `2026-12-08` for `date`; a finite number\nfor `number`; `true` or `false` for `checkbox`."
+          }
+        },
+        "required": [
+          "key",
+          "type",
+          "value"
+        ],
         "type": "object"
       },
       "PageWithReactions": {
@@ -16366,7 +17635,9 @@
         "enum": [
           "housekeeping",
           "web_admin",
-          "unix_socket"
+          "unix_socket",
+          "self_service",
+          "org_admin"
         ],
         "type": "string"
       },
@@ -16425,6 +17696,9 @@
         "enum": [
           "account_erased_grace",
           "account_erased_operator",
+          "account_erased_self",
+          "organization_erased",
+          "waitlist_erased",
           "expired_signup_purged",
           "org_purged_grace",
           "org_purged_operator"
@@ -17334,6 +18608,31 @@
             "type": "/problems/geo-unavailable"
           },
           {
+            "reason": "invalid_formula",
+            "title": "Formula refused",
+            "type": "/problems/invalid-formula"
+          },
+          {
+            "reason": "invalid_rollup",
+            "title": "Rollup refused",
+            "type": "/problems/invalid-rollup"
+          },
+          {
+            "reason": "computed_cycle",
+            "title": "Computed properties read each other in a circle",
+            "type": "/problems/computed-cycle"
+          },
+          {
+            "reason": "slot_taken",
+            "title": "Slot taken",
+            "type": "/problems/slot-taken"
+          },
+          {
+            "reason": "slot_not_offered",
+            "title": "Slot not offered",
+            "type": "/problems/slot-not-offered"
+          },
+          {
             "reason": "edu_not_eligible",
             "title": "Organization not eligible for EDU",
             "type": "/problems/edu-not-eligible"
@@ -17342,6 +18641,41 @@
             "reason": "edu_limit_reached",
             "title": "EDU organization limit reached",
             "type": "/problems/edu-limit-reached"
+          },
+          {
+            "reason": "edu_or_invitation_required",
+            "title": "Academic email or invitation required",
+            "type": "/problems/edu-or-invitation-required"
+          },
+          {
+            "reason": "waitlist_only",
+            "title": "Registration paused; waitlist open",
+            "type": "/problems/waitlist-only"
+          },
+          {
+            "reason": "waitlist_closed",
+            "title": "Waitlist is not active",
+            "type": "/problems/waitlist-closed"
+          },
+          {
+            "reason": "parent_in_trash",
+            "title": "Parent folder is in the trash",
+            "type": "/problems/parent-in-trash"
+          },
+          {
+            "reason": "name_conflict",
+            "title": "Another item with that name already exists",
+            "type": "/problems/name-conflict"
+          },
+          {
+            "reason": "system_organization",
+            "title": "The instance organization cannot be deleted",
+            "type": "/problems/system-organization"
+          },
+          {
+            "reason": "personal_export_rate_limited",
+            "title": "Too many personal data exports",
+            "type": "/problems/personal-export-rate-limited"
           },
           {
             "reason": "step_up_required",
@@ -17457,6 +18791,41 @@
         ],
         "type": "string"
       },
+      "PropertyFilter": {
+        "additionalProperties": false,
+        "description": "A rule of a property: the pages whose property of the name compares so with `value`.",
+        "properties": {
+          "key": {
+            "description": "The name of the property, whatever the case of its letters.",
+            "type": "string"
+          },
+          "op": {
+            "$ref": "#/components/schemas/FilterOp",
+            "description": "How the property compares with `value`."
+          },
+          "value": {
+            "$ref": "#/components/schemas/PropertyScalar",
+            "description": "What it is compared with: a value of the property's kind; left out for `exists`."
+          }
+        },
+        "required": [
+          "key",
+          "op"
+        ],
+        "type": "object"
+      },
+      "PropertyKind": {
+        "description": "The kinds of value a property of a page holds.",
+        "enum": [
+          "text",
+          "number",
+          "date",
+          "checkbox",
+          "select",
+          "url"
+        ],
+        "type": "string"
+      },
       "PropertyOption": {
         "additionalProperties": false,
         "description": "A selectable option of a `select` or `multiSelect` `CardPropertyDefinition`.",
@@ -17481,8 +18850,26 @@
         ],
         "type": "object"
       },
+      "PropertyScalar": {
+        "description": "The value of a property, or one a question of the notes compares with.",
+        "oneOf": [
+          {
+            "description": "`true` or `false`.",
+            "type": "boolean"
+          },
+          {
+            "description": "A finite number.",
+            "format": "double",
+            "type": "number"
+          },
+          {
+            "description": "A text.",
+            "type": "string"
+          }
+        ]
+      },
       "PropertyType": {
-        "description": "The kind of values cards hold for a `CardPropertyDefinition`.",
+        "description": "The kind of values cards hold for a `super::CardPropertyDefinition`.",
         "enum": [
           "text",
           "number",
@@ -17500,7 +18887,9 @@
           "createdBy",
           "updatedTime",
           "updatedBy",
-          "relation"
+          "relation",
+          "formula",
+          "rollup"
         ],
         "type": "string"
       },
@@ -17564,6 +18953,44 @@
           "thankYouMessage",
           "title",
           "titleFieldLabel"
+        ],
+        "type": "object"
+      },
+      "PublicBookingPage": {
+        "description": "A page as whoever holds its address reads it: what to book, and when. Nothing of the\nboard, its cards, its host's other pages or anyone's diary.",
+        "properties": {
+          "description": {
+            "description": "Its description.",
+            "type": "string"
+          },
+          "slotMinutes": {
+            "description": "How long a slot is, in minutes.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "slots": {
+            "description": "The slots it offers now, earliest first.",
+            "items": {
+              "$ref": "#/components/schemas/OpenSlot"
+            },
+            "type": "array"
+          },
+          "timeZone": {
+            "description": "The time zone its windows are in.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "description",
+          "slotMinutes",
+          "slots",
+          "timeZone",
+          "title"
         ],
         "type": "object"
       },
@@ -18693,6 +20120,52 @@
         ],
         "type": "object"
       },
+      "RollupAggregate": {
+        "description": "What a rollup comes to.",
+        "enum": [
+          "count",
+          "completedPercent",
+          "sum",
+          "average",
+          "min",
+          "max",
+          "loggedHours",
+          "remainingHours",
+          "varianceHours"
+        ],
+        "type": "string"
+      },
+      "RollupSettings": {
+        "additionalProperties": false,
+        "description": "What a `rollup` property gathers.",
+        "properties": {
+          "aggregate": {
+            "$ref": "#/components/schemas/RollupAggregate",
+            "description": "What it comes to: `count`, `completedPercent`, `sum`, `average`, `min` and `max`\nof sub-cards; `loggedHours`, `remainingHours` and `varianceHours` of time entries."
+          },
+          "propertyId": {
+            "description": "The property it reads, by identifier: of the sub-cards for `sum`, `average`\n(a number), `min` and `max` (a number or a date); the card's estimate in hours for\n`remainingHours` and `varianceHours` (a number). Left out for the others.",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/RollupSource",
+            "description": "Where it gathers from."
+          }
+        },
+        "required": [
+          "aggregate",
+          "source"
+        ],
+        "type": "object"
+      },
+      "RollupSource": {
+        "description": "Where a rollup gathers from.",
+        "enum": [
+          "subCards",
+          "timeEntries"
+        ],
+        "type": "string"
+      },
       "RoutineColor": {
         "description": "The color of a routine: the key of a semantic token of the web's palette.",
         "enum": [
@@ -19588,6 +21061,36 @@
         ],
         "type": "object"
       },
+      "SignupValve": {
+        "description": "Operator-controlled gate governing self-service account registration.",
+        "enum": [
+          "open",
+          "edu_and_invite",
+          "waitlist"
+        ],
+        "type": "string"
+      },
+      "SignupValveState": {
+        "description": "Current instance signup valve configuration.",
+        "properties": {
+          "updatedAt": {
+            "description": "When the signup valve was last changed, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "valve": {
+            "$ref": "#/components/schemas/SignupValve",
+            "description": "Active signup valve mode."
+          }
+        },
+        "required": [
+          "valve"
+        ],
+        "type": "object"
+      },
       "SkipReason": {
         "description": "Recorded reason a document was skipped during extraction (no OCR).",
         "enum": [
@@ -20101,6 +21604,56 @@
         ],
         "type": "object"
       },
+      "StubPage": {
+        "additionalProperties": false,
+        "description": "A page to make for a link by title that waits for it.",
+        "properties": {
+          "parentId": {
+            "description": "The page to go below; left out or empty, the top of the wiki.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The title the link names, as the page is to be called.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "StubPageMade": {
+        "description": "The page a link by title waited for.",
+        "properties": {
+          "created": {
+            "description": "Whether it was made now.",
+            "type": "boolean"
+          },
+          "linkedSources": {
+            "description": "How many of those links became references to it.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "page": {
+            "$ref": "#/components/schemas/Page",
+            "description": "The page: made now, or the one already called so."
+          },
+          "resolvedStubs": {
+            "description": "How many pages of the wiki had a link by its title or other names that waited.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created",
+          "linkedSources",
+          "page",
+          "resolvedStubs"
+        ],
+        "type": "object"
+      },
       "Subscription": {
         "description": "A subscription to the changes of a block.",
         "properties": {
@@ -20596,6 +22149,10 @@
               "integer",
               "null"
             ]
+          },
+          "deadlineTzMode": {
+            "$ref": "#/components/schemas/DeadlineTzMode",
+            "description": "Where a whole day it is due on ends: `utc` or `aoe` (its `dueAtMillis` is then\nthat moment); the reader's (`local`) is left out."
           },
           "dueAtMillis": {
             "description": "Exact epoch milliseconds when the due property holds a timestamp; `null` for a\ncalendar date.",
@@ -23096,6 +24653,68 @@
         ],
         "type": "object"
       },
+      "UnlinkedMention": {
+        "description": "A card, a page or a unit whose text names a note by its title or another name of\nit without a reference to it.",
+        "properties": {
+          "containerId": {
+            "description": "The board, wiki or course it is of.",
+            "type": "string"
+          },
+          "containerTitle": {
+            "description": "The title of that.",
+            "type": "string"
+          },
+          "matchedTerm": {
+            "description": "The title or other name the text holds, as the note has it.",
+            "type": "string"
+          },
+          "snippet": {
+            "description": "The text around the mention, at most about 160 characters.",
+            "type": "string"
+          },
+          "sourceId": {
+            "description": "The identifier of the card, page or unit whose text names it.",
+            "type": "string"
+          },
+          "sourceKind": {
+            "$ref": "#/components/schemas/LinkedKind",
+            "description": "What that is."
+          },
+          "sourceTitle": {
+            "description": "Its title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "containerId",
+          "containerTitle",
+          "matchedTerm",
+          "snippet",
+          "sourceId",
+          "sourceKind",
+          "sourceTitle"
+        ],
+        "type": "object"
+      },
+      "UnlinkedMentionLink": {
+        "additionalProperties": false,
+        "description": "A mention to make a reference of.",
+        "properties": {
+          "sourceId": {
+            "description": "The card, page or unit whose text names the note.",
+            "type": "string"
+          },
+          "term": {
+            "description": "The title or other name of the note its text holds.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceId",
+          "term"
+        ],
+        "type": "object"
+      },
       "UnreadNotifications": {
         "description": "How many notifications a person has not read.",
         "properties": {
@@ -23107,6 +24726,25 @@
         },
         "required": [
           "count"
+        ],
+        "type": "object"
+      },
+      "UpdateSignupValveRequest": {
+        "additionalProperties": false,
+        "description": "Operator request to update the instance signup valve.",
+        "properties": {
+          "reason": {
+            "description": "Mandatory operator reason recorded in `operator_audit_log` (1-500 chars).",
+            "type": "string"
+          },
+          "valve": {
+            "$ref": "#/components/schemas/SignupValve",
+            "description": "Target signup valve mode."
+          }
+        },
+        "required": [
+          "valve",
+          "reason"
         ],
         "type": "object"
       },
@@ -23380,6 +25018,20 @@
         ],
         "type": "object"
       },
+      "VaultImport": {
+        "additionalProperties": false,
+        "description": "A vault of notes to import: uploaded via TUS v1.0.0 (`purpose=import`), a `.zip`.",
+        "properties": {
+          "uploadId": {
+            "description": "The TUS upload identifier of the vault's ZIP, once every byte has been uploaded.\nIt is removed by the import, whether the import succeeds or not.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uploadId"
+        ],
+        "type": "object"
+      },
       "VerifyOrgDomainRequest": {
         "additionalProperties": false,
         "description": "Request body to verify a claimed email domain.",
@@ -23422,6 +25074,88 @@
         },
         "required": [
           "itemKey"
+        ],
+        "type": "object"
+      },
+      "WaitlistEntry": {
+        "description": "One waitlist entry shown in `/admin`.",
+        "properties": {
+          "createdAt": {
+            "description": "When the entry was created, in milliseconds since Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "email": {
+            "description": "Submitted email address.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Entry identifier.",
+            "type": "string"
+          },
+          "language": {
+            "description": "UI language tag supplied by the requester.",
+            "type": "string"
+          },
+          "note": {
+            "description": "Optional short note supplied by the requester.",
+            "type": "string"
+          },
+          "pipaConsentedAt": {
+            "description": "When the requester consented to PIPA waitlist notice, in milliseconds since Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "createdAt",
+          "email",
+          "id",
+          "language",
+          "note",
+          "pipaConsentedAt"
+        ],
+        "type": "object"
+      },
+      "WaitlistJoined": {
+        "description": "Generic acknowledgement returned by `POST /api/v1/waitlist` without revealing\nwhether the address was already recorded.",
+        "properties": {
+          "status": {
+            "description": "Constant status word (`\"recorded\"`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "WaitlistPage": {
+        "description": "Keyset-paginated page of waitlist entries, newest first.",
+        "properties": {
+          "entries": {
+            "description": "Entries in descending `(createdAt, id)` order.",
+            "items": {
+              "$ref": "#/components/schemas/WaitlistEntry"
+            },
+            "type": "array"
+          },
+          "nextBefore": {
+            "description": "Cursor identifier to pass as `before` for the next page, if more entries remain.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "description": "Total waitlist rows currently stored.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "total"
         ],
         "type": "object"
       },
@@ -24922,6 +26656,108 @@
         ]
       }
     },
+    "/api/v1/book/{token}": {
+      "get": {
+        "description": "The page's title, description and time zone, how long a slot is, and the slots it\noffers from now on, at most 500, each as its start and end in milliseconds since the\nUnix epoch: the slots of its host's weekly windows that overlap no slot booked of\ntheir pages. Nothing else is told: not the board, its workspace or organization,\nwho hosts the page, or who booked what. No session is needed, and one that comes\nalong is not looked at. 404 unless the token opens a page that offers slots; 429 for\nan address that has had many such answers within a minute.",
+        "operationId": "getPublicBookingPage",
+        "parameters": [
+          {
+            "description": "The token of the booking page, as `createBookingPage` and `rotateBookingPageToken` answer it.",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicBookingPage"
+                }
+              }
+            },
+            "description": "The page."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "A booking page, as whoever holds its address reads it",
+        "tags": [
+          "forms"
+        ]
+      }
+    },
+    "/api/v1/book/{token}/slots": {
+      "post": {
+        "description": "Books the slot that starts at `slotStart` for `name` at `email`, with a `note` for\nthe host. The slot, a card on the page's board for it and a confirmation to the\naddress are stored in one transaction, or none of them: 400 with the reason\n`slot_not_offered` for a time the page does not offer (or no longer offers), 409\nwith the reason `slot_taken` for a slot booked first, or one overlapping it,\nwhoever asked at the same moment; an address holds at most 3 slots of a page to\ncome. The answer is the slot's start and end, and the page's time zone. No session\nis needed, and one that comes along is not looked at. 404 unless the token opens a\npage that offers slots; 429 for an address that asked for 30 slots within ten\nminutes.",
+        "operationId": "claimBookingSlot",
+        "parameters": [
+          {
+            "description": "The token of the booking page, as `createBookingPage` and `rotateBookingPageToken` answer it.",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookingClaim"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingClaimed"
+                }
+              }
+            },
+            "description": "The slot is booked."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Book a slot of a booking page",
+        "tags": [
+          "forms"
+        ]
+      }
+    },
     "/api/v1/calendar/{token}.ics": {
       "get": {
         "description": "Authenticates by the secret token in the path (without reading any session cookie) and\nreturns an RFC 5545 `VCALENDAR` containing up to 500 upcoming and recent assigned due\ncards, readable course meetings and exams, and pending personal spaced-repetition unit\nreviews from shared workspaces. Personal spaces, personal diaries, diary entries, and\nSSO-walled organizations are never included. Invalid, revoked, or rotated tokens\nuniformly answer `404 Not Found`.",
@@ -25293,6 +27129,68 @@
         "summary": "Mail a new confirmation link",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/v1/feedback": {
+      "post": {
+        "description": "Records bounded user-supplied feedback directly in fvoci with zero third-party scripts\nand zero auto-scraped PII. Rate-limited per user and per IP address.",
+        "operationId": "submitFeedback",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackSubmissionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackSubmitted"
+                }
+              }
+            },
+            "description": "Feedback recorded."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many feedback submissions.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Submit native in-app feedback",
+        "tags": [
+          "users"
         ]
       }
     },
@@ -26355,6 +28253,104 @@
         ]
       }
     },
+    "/api/v1/operator/feedback": {
+      "get": {
+        "operationId": "operatorListFeedback",
+        "parameters": [
+          {
+            "description": "Maximum register entries per page (1-200, default 50).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Exclusive cursor entry identifier from `nextBefore` of the previous page.",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackPage"
+                }
+              }
+            },
+            "description": "One page of feedback submissions."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List stored native feedback submissions",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/feedback/{feedbackId}": {
+      "delete": {
+        "operationId": "operatorDeleteFeedback",
+        "parameters": [
+          {
+            "description": "The identifier of a stored native feedback submission.",
+            "in": "path",
+            "name": "feedbackId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatorReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The feedback submission was deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Delete a stored native feedback submission",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
     "/api/v1/operator/mail-suppressions": {
       "get": {
         "description": "One page of the addresses outgoing mail is not sent to, the most recently\nsuppressed first. Each names its address by its keyed digest (`addressRef`), never\nthe address: why it is there (`hard_bounce`, `complaint`, `manual`,\n`soft_bounce_threshold`), who reported it, and when. Records\n`list_mail_suppressions` in `operator_audit_log` before answering.",
@@ -27111,6 +29107,77 @@
         ]
       }
     },
+    "/api/v1/operator/signup-valve": {
+      "get": {
+        "operationId": "operatorGetSignupValve",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupValveState"
+                }
+              }
+            },
+            "description": "Current signup valve mode."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Read the active signup valve state",
+        "tags": [
+          "operator"
+        ]
+      },
+      "put": {
+        "description": "Switches self-service registration between `open`, `edu_and_invite`, and `waitlist`.\nRequires operator step-up authentication and a mandatory audit reason.",
+        "operationId": "operatorSetSignupValve",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSignupValveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupValveState"
+                }
+              }
+            },
+            "description": "Updated signup valve mode."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Update the active signup valve mode",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
     "/api/v1/operator/stats": {
       "get": {
         "description": "Returns the last `days` (default 30, 1-90) UTC days of aggregate counts computed on the\nserver from database state (`product_daily_stats`). Every cell with fewer than 5\norganizations is suppressed (`count: null`). Diaries are never read.",
@@ -27396,6 +29463,104 @@
         ]
       }
     },
+    "/api/v1/operator/waitlist": {
+      "get": {
+        "operationId": "operatorListWaitlist",
+        "parameters": [
+          {
+            "description": "Maximum register entries per page (1-200, default 50).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Exclusive cursor entry identifier from `nextBefore` of the previous page.",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitlistPage"
+                }
+              }
+            },
+            "description": "One page of waitlist entries."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List waitlist entries",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/waitlist/{waitlistEntryId}": {
+      "delete": {
+        "operationId": "operatorEraseWaitlistEntry",
+        "parameters": [
+          {
+            "description": "The identifier of a signup waitlist entry.",
+            "in": "path",
+            "name": "waitlistEntryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatorReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The waitlist entry was permanently erased."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Permanently erase a waitlist entry under PIPA",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
     "/api/v1/org": {
       "post": {
         "description": "Makes an organization that people work in together, and its first workspace, both\nunder `name`, for the account of the session, which administers both: what\n`register` does with `organizationName`, for an account that is there. Answers the\nworkspace as `getMyWorkspaces` lists it from then on.\n\nAn account makes a few organizations and no more: the ones in use that it started\nare counted, by `register` or here, and not the ones it was invited into, nor its\nown space. One more than the limit is 400 with the reason `too_many_organizations`,\nand `limit` tells how many that is. On a server that takes one organization\n(`org_creation` is `first_user_only`; `registrationOpen` of `getLoginOptions` is\nfalse once it has its first user) nobody starts another: 403 with the reason\n`invitation_required`. The name is read as `organizationName` of `register` is:\nblank, too long or with a character it may not have is 400, and `errors` names\n`name`. Counted by where it comes from, with the registrations: too many are 429.",
@@ -27479,6 +29644,50 @@
       }
     },
     "/api/v1/org/{orgId}": {
+      "delete": {
+        "description": "Permanently deletes the organization and all of its workspaces, boards, wikis, Trash,\nand WebDAV files immediately, bypassing Trash, decrementing blob refcounts, deleting\nunreferenced storage objects, and recording a PII-free entry in `privacy_destruction_log`.\nRefused with 409 and reason `system_organization` for the server's system organization.",
+        "operationId": "deleteOrganization",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteOrganizationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The organization was permanently erased."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Immediately hard-purge a shared organization",
+        "tags": [
+          "organization"
+        ]
+      },
       "get": {
         "description": "Its name, whether its boards may be read by a public link, and its default\nworkspace.",
         "operationId": "getOrganization",
@@ -30066,7 +32275,7 @@
     },
     "/api/v1/register": {
       "post": {
-        "description": "Makes an account, with its own space (see \"The user's own space\"), and the\norganization it starts if it names one: `organizationName` names the organization\nand its first workspace, and the account administers both. Without\n`organizationName` (left out, or blank) the account starts with its own space\nalone, in no organization, and may start one later (`createOrganization`).\n\nThe first user of a server starts the server's own organization and administers\nthe server too: until there is one (`organizationRequired` of `getLoginOptions`), a\nregistration without `organizationName` is 400, and `errors` names it with the\nreason `required`. On a server that takes one organization (`org_creation` is\n`first_user_only`) only the first user registers; everybody after is\nrefused with 403 and the reason `invitation_required`, whatever else the request\nsays, and gets in by the link of an invitation (`acceptInvitation`).\n\nThe account's handle (`username`), which it is @mentioned by and may change later\n(`patchMe`), is made of the email address where the request names none: the part\nbefore the `@` without a `+tag`, in lower case, of ASCII letters, digits, `.`, `_`\nand `-` (every run of other characters is one `-`), or `user` where nothing is left;\nnumbered (`young-2` … `young-20`) or else with a random number (`young-4821`) where\nanother account or registration has it. A handle made so is never refused as taken.\nAn email address that is taken, or a handle the request chose that is, is 409 with\nthe reason `email_taken` or `username_taken`. Registering does not sign in.\n\nOn a server that asks for the email address to be confirmed (`emailVerification` of\n`getLoginOptions`), registering makes no account: it answers 202 with no body, and\nmails a link to the address, in the language of `language` (English or Korean), that\nmakes the account, and the organization if it names one, and signs in\n(`completeEmailVerification`).\nUntil then there is nothing of it but its name and address, which are taken as an\naccount's are, for seven days; a registration that is not confirmed by then is\nremoved, and its name and address are free again. The 202 sets a cookie that tells\nthe browser the registration was made from (`fvoci_signup`, `__Host-fvoci_signup`\nover HTTPS; `HttpOnly`, for the seven days): no session, it reaches nothing, and\nshows `completeEmailVerification` that the browser is the registrant's. A\nregistration from a browser that has the cookie of one that waits still replaces\nthat one: whoever mistyped an address registers again at once, and the link mailed\nfor the first confirms nothing any more. Without the\ncookie the handle and the address of a registration that waits are taken.\n\nThe email address must not be blank and must look like one, a handle the request\nchooses is read as `patchMe` reads it, the display name (`displayName`, may be left out) is checked as `patchMe` checks it,\nthe password must satisfy the Korean PIPA password creation rules (at least 8 characters\nwith 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8 bytes, no\ncontrol characters, fewer than 4 identical consecutive characters, and distinct from the\nhandle (the one the address makes, where none is chosen) and email), and the organization\nname, where there is one, is read as a display name is; otherwise the\nrequest is 400, and `errors` names every member that is refused, each with\nits `reason`: `required`, `invalid_format`, `too_short`, `too_long` or\n`invalid_characters`.",
+        "description": "Makes an account, with its own space (see \"The user's own space\"), and the\norganization it starts if it names one: `organizationName` names the organization\nand its first workspace, and the account administers both. Without\n`organizationName` (left out, or blank) the account starts with its own space\nalone, in no organization, and may start one later (`createOrganization`).\n\nThe first user of a server starts the server's own organization and administers\nthe server too: until there is one (`organizationRequired` of `getLoginOptions`), a\nregistration without `organizationName` is 400, and `errors` names it with the\nreason `required`. On a server that takes one organization (`org_creation` is\n`first_user_only`) only the first user registers; everybody after is\nrefused with 403 and the reason `invitation_required`, whatever else the request\nsays, and gets in by the link of an invitation (`acceptInvitation`). When the operator\nsignup valve is `edu_and_invite`, non-academic emails are refused with 403 and reason\n`edu_or_invitation_required`; when it is `waitlist`, self-service signups are refused\nwith 403 and reason `waitlist_only`.\n\nThe account's handle (`username`), which it is @mentioned by and may change later\n(`patchMe`), is made of the email address where the request names none: the part\nbefore the `@` without a `+tag`, in lower case, of ASCII letters, digits, `.`, `_`\nand `-` (every run of other characters is one `-`), or `user` where nothing is left;\nnumbered (`young-2` … `young-20`) or else with a random number (`young-4821`) where\nanother account or registration has it. A handle made so is never refused as taken.\nAn email address that is taken, or a handle the request chose that is, is 409 with\nthe reason `email_taken` or `username_taken`. Registering does not sign in.\n\nOn a server that asks for the email address to be confirmed (`emailVerification` of\n`getLoginOptions`), registering makes no account: it answers 202 with no body, and\nmails a link to the address, in the language of `language` (English or Korean), that\nmakes the account, and the organization if it names one, and signs in\n(`completeEmailVerification`).\nUntil then there is nothing of it but its name and address, which are taken as an\naccount's are, for seven days; a registration that is not confirmed by then is\nremoved, and its name and address are free again. The 202 sets a cookie that tells\nthe browser the registration was made from (`fvoci_signup`, `__Host-fvoci_signup`\nover HTTPS; `HttpOnly`, for the seven days): no session, it reaches nothing, and\nshows `completeEmailVerification` that the browser is the registrant's. A\nregistration from a browser that has the cookie of one that waits still replaces\nthat one: whoever mistyped an address registers again at once, and the link mailed\nfor the first confirms nothing any more. Without the\ncookie the handle and the address of a registration that waits are taken.\n\nThe email address must not be blank and must look like one, a handle the request\nchooses is read as `patchMe` reads it, the display name (`displayName`, may be left out) is checked as `patchMe` checks it,\nthe password must satisfy the Korean PIPA password creation rules (at least 8 characters\nwith 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8 bytes, no\ncontrol characters, fewer than 4 identical consecutive characters, and distinct from the\nhandle (the one the address makes, where none is chosen) and email), and the organization\nname, where there is one, is read as a display name is; otherwise the\nrequest is 400, and `errors` names every member that is refused, each with\nits `reason`: `required`, `invalid_format`, `too_short`, `too_long` or\n`invalid_characters`.",
         "operationId": "register",
         "parameters": [
           {
@@ -32288,6 +34497,76 @@
         ]
       }
     },
+    "/api/v1/users/me/personal-data/export": {
+      "get": {
+        "description": "Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in\nbounded memory (`profile/personal-data.json`, readable live boards/cards JSON, live\nwikis Markdown, personal time/study records JSON, and owner-only personal Diary\nMarkdown entries). Requires recent password confirmation (`confirmPassword`) or a\nfresh SSO sign-in for passwordless accounts, and is rate-limited per user (429 with\nreason `personal_export_rate_limited`).",
+        "operationId": "exportMyPersonalData",
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "description": "The bytes of a file, as the body of an answer.",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Streaming UTF-8 NFC ZIP archive of the caller's personal data.",
+            "headers": {
+              "Content-Disposition": {
+                "description": "`attachment; filename=\"fvoci-my-data-YYYY-MM-DD.zip\"; filename*=UTF-8''fvoci-my-data-YYYY-MM-DD.zip`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "The size of the ZIP archive in bytes.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Export slot busy or per-user personal export rate limit reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Download own portable personal data archive (PIPA Article 35)",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/api/v1/users/me/settings": {
       "get": {
         "description": "What the user has set about how things are shown to them. Every setting is\nanswered; what was never set has its default.",
@@ -33525,6 +35804,125 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/unlinked-mentions": {
+      "get": {
+        "description": "The cards, pages and units of this workspace, on a board, a wiki or a course the user\nreads, whose text has the title of the block of the path (or, for a page, another\nname of it) and whose body has no reference to it: at most 50, the one changed last\nfirst, each with the words around the mention. Of the 5000 texts changed last; the\nASCII letters of a name are found whatever their case, any other letter as it is\nwritten. A diary is never looked in. 404 unless the block is a card, a page or a\nunit the user reads, as `getReferencesTo` answers.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "operationId": "getUnlinkedMentions",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the block.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UnlinkedMention"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The mentions."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "The mentions of a note that no link names",
+        "tags": [
+          "references"
+        ],
+        "x-fvoci-api-token": "read"
+      }
+    },
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/unlinked-mentions/link": {
+      "post": {
+        "description": "The first mention of `term` (the title of the block of the path, or another name of\nit) in the text `sourceId` becomes a reference to the block: a link by title of it\nfirst, else the first text that is it, outside code and links, not part of a longer\nword. For an editor of the text; it is written once, as against its last change. 404\nunless the user reads both; 400 at `/term` for a name the block is not called by;\n409 where the text no longer mentions it.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "linkUnlinkedMention",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the block.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnlinkedMentionLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedBlock"
+                }
+              }
+            },
+            "description": "The text that now names the block."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Link a mention of a note",
+        "tags": [
+          "references"
+        ],
+        "x-fvoci-api-token": "write"
+      }
+    },
     "/api/v1/w/{workspaceId}/boards": {
       "get": {
         "description": "The boards of the workspace that the user is a member of, and the workspace's open\nboards; a guest of the workspace gets only the former, an administrator every board\nof the workspace (what is on a private board they are no member of stays 404 to\nthem). Templates are not among them. Oldest first. 404 unless the user is a member of\nthe workspace.\n\nA personal API token is taken, of either scope (`read` or `write`).",
@@ -34325,6 +36723,68 @@
         "summary": "The log of an automation of a board",
         "tags": [
           "automations"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/booking-pages": {
+      "post": {
+        "description": "Makes a page whose address (`/book/{token}`, the token the server makes) offers\nwhoever holds it, without an account, the slots of the caller's weekly windows\n(`windows`, in `timeZone`, each `slotMinutes` long, up to `daysAhead` days ahead)\nthat overlap no slot booked of the caller's pages. Each slot booked becomes a card on\nthe board, made by nobody, due at the slot where the board has a due date property.\nFor a member who may share the board, its admins, as for its forms: an enabled page\nis a public link of the board (403 for anybody else who sees it); a guest, a template\nand a user's own space have none (404). A member hosts at most 10\npages. A page that offers slots (`enabled`) is refused with 403 and the reason\n`public_links_off` while the organization has its public links off, and with 403\nand the reason `sharing_disabled` where the server is configured without them.",
+        "operationId": "createBookingPage",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookingPageSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingPage"
+                }
+              }
+            },
+            "description": "The page, with its token."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Make a booking page of office hours",
+        "tags": [
+          "forms"
         ]
       }
     },
@@ -35878,6 +38338,68 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/computed": {
+      "get": {
+        "description": "For each card of the board, the values of its `formula` and `rollup` properties as\nthe server computes them for the user, by card and by property: a property that comes\nto nothing for a card is left out of it, and a card without any is left out. Dates\ncount in the user's time zone as `getAccountToday` reads it; a rollup of time entries\ncounts the user's own finished entries alone, as time entries are their owner's. A\nvalue that cannot be computed tells why (`{\"type\": \"error\", \"value\":\n\"divisionByZero\"}`). The cards are those `getCards` gives, without templates.\n\nWhat is computed was checked when the board was stored: making or changing a board\n(`createBoard`, `patchContainer`) is 400 at the property for a formula that cannot be\nread or checked (the reason `invalid_formula`), a rollup of what it cannot gather\n(`invalid_rollup`), and formulas and rollups that read each other in a circle\n(`computed_cycle`).\n\nFor whoever may read the board, as `getCards` decides it (404 or 403 otherwise).\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "operationId": "getBoardComputed",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardComputed"
+                }
+              }
+            },
+            "description": "The computed values of the board's cards."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "What a board reads to its reader is computed from (the formulas and rollups)",
+        "tags": [
+          "cards"
+        ],
+        "x-fvoci-api-token": "read"
+      }
+    },
     "/api/v1/w/{workspaceId}/boards/{boardId}/forms": {
       "get": {
         "description": "The forms of the board, the oldest first, with their tokens, how many cards each took\n(`submissionCount`) and how many of them each option of its assignment was drawn for\n(`assignmentCounts`). For the board's admins (403 for anybody else who sees it); a\nboard of the user's own space has none, and is not there (404).",
@@ -36175,6 +38697,150 @@
         "tags": [
           "forms"
         ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/formula-preview": {
+      "post": {
+        "description": "Checks `formula` as the board would store it, as the formula of the property\n`propertyId` (a formula property of the board) or of a new one, and answers the type\nit comes to and its values on the board's 20 oldest cards (those where it comes to\nsomething), computed as `getBoardComputed` computes them; or, for a formula that would\nbe refused, what is wrong and the character it is at (`error`). Nothing is stored.\n\nFor whoever may read the board, as `getBoardComputed` decides it.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "operationId": "previewBoardFormula",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormulaPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormulaPreview"
+                }
+              }
+            },
+            "description": "What the formula comes to, or what is wrong with it."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "What a formula would come to on a board",
+        "tags": [
+          "cards"
+        ],
+        "x-fvoci-api-token": "read"
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/import-canvas": {
+      "post": {
+        "description": "The cards of a JSON Canvas 1.0 file (at most 5 MiB, 413 past it; at most 500 nodes\nand 2000 edges, 400 past them), for whoever may add cards to the board, made in one\nwrite: a node of `text` a card, its first line the title (a `#` heading's text) and\nthe rest its body in Markdown; a node of a file, a link or a group makes nothing\n(`skippedNodes`). An edge between two nodes of text is a relation of the board's first\nproperty of relations, from the card it ends at to the card it starts at, as the\ncanvas view draws the arrow (`relations`); another, or one on a board without such a\nproperty, makes none (`skippedEdges`). With `viewId`, a view of the board, the cards\nare placed on it where their nodes are (`placed`).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "importCanvas",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A canvas view of the board, where the cards are placed where their nodes are.",
+            "in": "query",
+            "name": "viewId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JsonCanvas"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CanvasImported"
+                }
+              }
+            },
+            "description": "What the canvas made."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Import a canvas onto a board",
+        "tags": [
+          "boards"
+        ],
+        "x-fvoci-api-token": "write"
       }
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/import-spreadsheet": {
@@ -36986,6 +39652,76 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/views/{viewId}/export-canvas": {
+      "get": {
+        "description": "The view as a `.canvas` file of JSON Canvas 1.0, for whoever reads the board: a node of\n`text` for each card but the board's templates (its id the card's), where the view\nplaced it or in the slot the view draws it in, 220 wide and 76 high, its text the\ncard's title as a heading and its body in Markdown, as `getCard` writes one with\n`format=markdown`; and an edge for each relation between two of them, from the card\na value names to the card that names it, labeled with the property's name. Offered as\na download named as the view is. 404 for a view of another board.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "operationId": "exportCanvas",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board view.",
+            "in": "path",
+            "name": "viewId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonCanvas"
+                }
+              }
+            },
+            "description": "The canvas.",
+            "headers": {
+              "Content-Disposition": {
+                "description": "`attachment`, named as the view is, `.canvas`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Export a canvas view as JSON Canvas",
+        "tags": [
+          "boards"
+        ],
+        "x-fvoci-api-token": "read"
+      }
+    },
     "/api/v1/w/{workspaceId}/boards/{boardId}/views/{viewId}/move": {
       "post": {
         "description": "Reorders `viewId` among the views of `boardId` using server-side fractional indexing.",
@@ -37115,6 +39851,325 @@
         "summary": "Bring a deleted view back",
         "tags": [
           "boards"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/booking-pages": {
+      "get": {
+        "description": "The booking pages the caller hosts on the boards of the workspace, the oldest first,\nwith their tokens. A guest, and a user's own space, has none (404).",
+        "operationId": "listBookingPages",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BookingPage"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The pages."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "The caller's booking pages",
+        "tags": [
+          "forms"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/booking-pages/{bookingPageId}": {
+      "delete": {
+        "description": "Deletes the page and its booked slots, at once: its address opens nothing. The\ncards its bookings became stay on the board.",
+        "operationId": "deleteBookingPage",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the booking page: a page of the caller's own, on a board of the workspace of the path. 404 for any other.",
+            "in": "path",
+            "name": "bookingPageId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The page is deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Delete a booking page",
+        "tags": [
+          "forms"
+        ]
+      },
+      "patch": {
+        "description": "Changes what the patch sends of the page's settings and keeps the rest. Turning the\npage on is refused as making one that offers slots is; turning it off never is, and\nits address then opens nothing. Slots already booked stay.",
+        "operationId": "updateBookingPage",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the booking page: a page of the caller's own, on a board of the workspace of the path. 404 for any other.",
+            "in": "path",
+            "name": "bookingPageId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookingPagePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingPage"
+                }
+              }
+            },
+            "description": "The page as it is now."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Change a booking page",
+        "tags": [
+          "forms"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/booking-pages/{bookingPageId}/rotate-token": {
+      "post": {
+        "description": "Gives the page a new token: its address before opens nothing from then on, and a\nslot asked for under it is refused as through no page (404).",
+        "operationId": "rotateBookingPageToken",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the booking page: a page of the caller's own, on a board of the workspace of the path. 404 for any other.",
+            "in": "path",
+            "name": "bookingPageId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingPage"
+                }
+              }
+            },
+            "description": "The page, with its new token."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Give a booking page a new address",
+        "tags": [
+          "forms"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/booking-pages/{bookingPageId}/slots": {
+      "get": {
+        "description": "The slots booked through the page, the latest first, at most 500: when, who and at\nwhich address, their note, the card each became, and whether it was cancelled.",
+        "operationId": "listBookedSlots",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the booking page: a page of the caller's own, on a board of the workspace of the path. 404 for any other.",
+            "in": "path",
+            "name": "bookingPageId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BookedSlot"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The booked slots."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "The slots booked through a booking page",
+        "tags": [
+          "forms"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/booking-pages/{bookingPageId}/slots/{slotId}/cancel": {
+      "post": {
+        "description": "Cancels the slot: its time is free again, and a confirmation not yet sent is not\nsent. The card it became stays. Cancelling a slot cancelled before changes nothing.",
+        "operationId": "cancelBookedSlot",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the booking page: a page of the caller's own, on a board of the workspace of the path. 404 for any other.",
+            "in": "path",
+            "name": "bookingPageId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the slot booked through the page of the path. 404 for a slot of another page.",
+            "in": "path",
+            "name": "slotId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookedSlot"
+                }
+              }
+            },
+            "description": "The slot, cancelled."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Cancel a booked slot",
+        "tags": [
+          "forms"
         ]
       }
     },
@@ -49023,6 +52078,60 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/notes/query": {
+      "post": {
+        "description": "The pages of the wikis of this workspace the user reads (of `containerIds` alone,\nwhere it names any) that keep every rule: of the tag `tagPrefix` or a tag below it,\nand each of `propertyFilters` (`eq`, `neq`, `contains`, `gte`, `lte`, `exists`; text\ncompared whatever the case of its ASCII letters, a number as a number, a date as its\ntext). In the order of `sortBy` and `sortDir`, at most `limit`, `truncated` where\nthere were more. Nothing of the question is code: it is read as data, and a diary is\nnever asked. 400 at the member refused.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "operationId": "queryNotes",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotesFound"
+                }
+              }
+            },
+            "description": "The pages found."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Ask the notes",
+        "tags": [
+          "wikis"
+        ],
+        "x-fvoci-api-token": "read"
+      }
+    },
     "/api/v1/w/{workspaceId}/onboard": {
       "post": {
         "description": "Copies the built-in welcome board for the user, as a private board of their own in\nthe workspace: what a new account starts on. It is written in the language of the\nuser's settings; where that is left to the device, or is one the board is not\nwritten in, in the one `Accept-Language` prefers; failing both, in English. Its dates\nare those of the day it is for the user: in the time zone of their settings, or, where\nthose leave it to the device, in the one `X-Fvoci-Time-Zone` says; else in UTC. Every\nrequest makes another copy.\n\nWhoever starts an organization asks for it. An account that comes into an\norganization as a member (by a link, by a registration made by a link, or by\nsigning in through the organization's provider) is given one without asking, in\nthe workspace it comes into, unless it has one: an account is given one once,\nwhatever it comes into after, and a guest none.",
@@ -50091,7 +53200,7 @@
     },
     "/api/v1/w/{workspaceId}/references/search": {
       "get": {
-        "description": "The cards, pages and units of this workspace, on a board, a wiki or a course the user\nreads, whose title has every word of `q` in it, as spaces divide it and whatever the\ncase of the letters (of every letter, not only ASCII); `%` and `_` are characters like\nany other. At most 20, the one changed last first; without `q`, the 20 changed last.\nBodies are not looked into. What is in the trash, what is on a template, a chapter of\na course, and a block whose `isTemplate` is `true` (for a card, a template of its\nboard's cards) are never found. A `q` of more than 200 characters is 400.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "The cards, pages and units of this workspace, on a board, a wiki or a course the user\nreads, whose title has every word of `q` in it, as spaces divide it and whatever the\ncase of the letters (of every letter, not only ASCII); `%` and `_` are characters like\nany other. At most 20, the one changed last first; without `q`, the 20 changed last.\nAfter them, up to 20 in all, the pages of the wikis the user reads one of whose other\nnames (`aliases` of `getPageProperties`) has every word of `q`, each told once with\nthat name as `alias`. Bodies are not looked into. What is in the trash, what is on a\ntemplate, a chapter of a course, and a block whose `isTemplate` is `true` (for a card,\na template of its board's cards) are never found. A `q` of more than 200 characters is\n400.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "searchReferences",
         "parameters": [
           {
@@ -51504,6 +54613,49 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/trash": {
+      "delete": {
+        "description": "Permanently purges all trashed containers accessible to the caller in this workspace\n(and for workspace admins or personal space owners, all trashed blocks and the trashed\nWebDAV files of the workspace and of their own personal drive in this organization),\nfreeing organization storage quota and deleting unreferenced blobs post-commit.",
+        "operationId": "emptyWorkspaceTrash",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmptyTrashResult"
+                }
+              }
+            },
+            "description": "Summary of permanently purged items."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Empty workspace Trash",
+        "tags": [
+          "boards"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/trash/containers": {
       "get": {
         "description": "One page of the workspace's boards that are in the trash and that the user was an admin\nof when they were deleted, or every one of them for an administrator of the\nworkspace, which is who `restoreContainer` lets bring them back: each\nwith its identifier, its title, when it was deleted and by whom. The last deleted\nfirst; the pages cut that order. For users of the workspace.\n\nThe wikis in the trash are in the same list, which go there and come back as boards\ndo (`deleteContainer`, `restoreContainer`): each entry says its `kind`.",
@@ -51570,6 +54722,237 @@
         "summary": "The deleted boards of a workspace",
         "tags": [
           "boards"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/trash/containers/{containerId}": {
+      "delete": {
+        "description": "Removes the container permanently from Trash, decrementing blob reference counts,\nfreeing organization storage quota, and deleting unreferenced storage objects after commit.",
+        "operationId": "purgeDeletedContainer",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board, the wiki, the diary or the course.",
+            "in": "path",
+            "name": "containerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The trashed container was permanently deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Permanently delete a trashed board, wiki, course, diary, or trip",
+        "tags": [
+          "boards"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/trash/files": {
+      "get": {
+        "description": "Top-level soft-deleted WebDAV files and folders in the workspace or personal drive.\nThe last deleted first; the pages cut that order.",
+        "operationId": "getDeletedDavNodes",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional WebDAV trash scope: `workspace` (default, workspace admins: the workspace's drive and the admin's own personal drive in this organization) or `personal` (caller's private personal WebDAV root in this organization).",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The page, counted from 0. Left out, the first one. Below 0 or above 2147483647 is 400.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many a page has, from 1 to 1000. Left out, 50. Anything else is 400: a longer list is read page after page.",
+            "in": "query",
+            "name": "perPage",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DeletedDavItem"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Top-level trashed WebDAV files and folders."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List soft-deleted WebDAV files and folders in Trash",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/trash/files/{nodeId}": {
+      "delete": {
+        "description": "Decrements blob reference counts under `FOR UPDATE`, frees organization storage quota,\nand deletes unreferenced storage objects after commit.",
+        "operationId": "purgeDeletedDavNode",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a soft-deleted WebDAV file or folder in Trash.",
+            "in": "path",
+            "name": "nodeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional WebDAV trash scope: `workspace` (default, workspace admins: the workspace's drive and the admin's own personal drive in this organization) or `personal` (caller's private personal WebDAV root in this organization).",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The trashed WebDAV file or folder was permanently deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Permanently delete a soft-deleted WebDAV file or folder from Trash",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/trash/files/{nodeId}/restore": {
+      "post": {
+        "description": "Validates that the parent folder is live (409 with reason `parent_in_trash` otherwise)\nand no live sibling shares the same canonical name (409 with reason `name_conflict`\notherwise).",
+        "operationId": "restoreDeletedDavNode",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a soft-deleted WebDAV file or folder in Trash.",
+            "in": "path",
+            "name": "nodeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional WebDAV trash scope: `workspace` (default, workspace admins: the workspace's drive and the admin's own personal drive in this organization) or `personal` (caller's private personal WebDAV root in this organization).",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The WebDAV file or folder was restored."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Restore a soft-deleted WebDAV file or folder from Trash",
+        "tags": [
+          "files"
         ]
       }
     },
@@ -54522,6 +57905,129 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/wikis/import-obsidian": {
+      "post": {
+        "description": "An Obsidian vault, as a `.zip` uploaded for an import, made a wiki of this workspace,\nas `importArchive` imports with `format` `obsidian` and under its limits and its\nanswer. A `.md` file is a page, its folder the page of the folder's name (made where\nthe vault has no note of it), and the wiki is called as the folder that holds the\nwhole vault, if one does. A note's front matter gives the page its `title`, its\n`icon`, its `aliases`, its `tags` and its properties, of the kind its value is (a\nnumber, `true` or `false`, a day `YYYY-MM-DD`, an `http`, `https` or `mailto`\naddress, else a text); what is no such value is left out, with a warning. A link by\ntitle (`[[name]]`, `[[folder/name|shown]]`) to a note of the vault, by its path, its\nname, its title or another name of it, is a reference to its page; to nothing of it,\nit stays a link by title that waits for its page. An embed of a file of the vault\n(`![[picture.png]]`) is the file, found by its path or its name. What is under a\nfolder of a dot (`.obsidian/`, `.trash/`) and a `.canvas` are left out. For a\nmember who is no guest; a session alone.",
+        "operationId": "importObsidianVault",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportSummary"
+                }
+              }
+            },
+            "description": "Summary of the wiki, pages and files created by the import."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Import a vault of notes as a wiki",
+        "tags": [
+          "wikis"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/export-obsidian.zip": {
+      "get": {
+        "description": "A ZIP of the wiki as an Obsidian vault, for those `exportContainerMarkdown` gives a\nwiki's Markdown to and under its limits; a session alone. A folder of the wiki's name\nholds a `.md` file of each page where `exportContainerMarkdown` puts it, and the files\nthe pages show in `attachments/`, named as they were uploaded. A file starts with its\nfront matter in YAML: `title`, `aliases` and `tags` as lists, `icon`, `created` and\n`updated` in UTC, and each property of `getPageProperties` by its name, a number,\n`true` or `false` and a day (`YYYY-MM-DD`) as they are and any text quoted. Then its\nbody in Markdown, but that a page the ZIP holds is linked by title as a vault links\n(`[[folder/name|title]]`), and that a link by title of its text (`[[Title]]`) stays\none. `importObsidianVault` makes the wiki again from it.",
+        "operationId": "exportObsidianVault",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is.",
+            "in": "path",
+            "name": "wikiId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "description": "The bytes of a file, as the body of an answer.",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The ZIP of the vault.",
+            "headers": {
+              "Content-Disposition": {
+                "description": "`attachment; filename=\"obsidian-YYYY-MM-DD.zip\"; filename*=UTF-8''obsidian-YYYY-MM-DD.zip`, for the day (UTC).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "The size of the ZIP in bytes.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Export a wiki as a vault of notes",
+        "tags": [
+          "wikis"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages": {
       "get": {
         "description": "Every page of the wiki without its body, for the wiki's members: each names the page\nit is below (`parentId`, empty at the top of the wiki), which is how they are a\ntree. By `order` as strings compare by code unit, then by `id`: the pages of one\nparent are in their order when they are taken out of the list as it is.\n\nA personal API token is taken, of either scope (`read` or `write`).",
@@ -54633,6 +58139,79 @@
           }
         },
         "summary": "Make a page",
+        "tags": [
+          "wikis"
+        ],
+        "x-fvoci-api-token": "write"
+      }
+    },
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/from-stub": {
+      "post": {
+        "description": "The page of the wiki called `title`, by its title or by another name, whatever the\ncase of the letters: 200 with it and `created` `false` where there is one. Else one\nis made with the title, below `parentId` (left out or empty, the top) and last\nthere, as `createPage` makes one, and 201 with it: the links by its title\n(`[[title]]`) of up to 50 pages of the wiki become references to it, as their editor\nwrites them (`linkedSources`), and those of the others, if more waited for it\n(`resolvedStubs`), name it as they are. For editors of the wiki. Two asked at once\nmake one page.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "createPageFromStub",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is.",
+            "in": "path",
+            "name": "wikiId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StubPage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StubPageMade"
+                }
+              }
+            },
+            "description": "The page already called so."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StubPageMade"
+                }
+              }
+            },
+            "description": "The page made."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Make the page a link by title waits for",
         "tags": [
           "wikis"
         ],
@@ -56173,6 +59752,138 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/properties": {
+      "get": {
+        "description": "Its other names (`aliases`), its tags (`tags`, without `#`, `/` dividing a tag from\nthe tag above it) and its properties, each with its type, as a vault of notes writes\nthem above a note. For whoever reads the wiki.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "operationId": "getPageProperties",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is.",
+            "in": "path",
+            "name": "wikiId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the page: a page of the wiki of the path. 404 for a page of another wiki.",
+            "in": "path",
+            "name": "pageId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageFrontmatter"
+                }
+              }
+            },
+            "description": "The front matter of the page."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "The front matter of a page",
+        "tags": [
+          "wikis"
+        ],
+        "x-fvoci-api-token": "read"
+      },
+      "put": {
+        "description": "The page's front matter becomes the body, whole, kept as it is cleaned: names and\ntags trimmed, `#` taken from a tag, the second of two the same whatever the case left\nout. At most 20 other names (120 characters each, without ``, ``, `|`), 30 tags\n(100 characters, without spaces, `#` or `,`) and 40 properties (a name of 60\ncharacters without `:` or `#`, not `aliases`, `tags`, `title`, `created`, `updated`\nor `icon`; a value of its type: `text` and `select` of 500 characters, a finite\n`number`, a `checkbox` `true` or `false`, a `date` `YYYY-MM-DD`, an `http`, `https`\nor `mailto` `url`); 400 at the member refused. An empty body takes it away. For\neditors of the wiki; the page is written once, and its wiki's members are told as of\nany write of it. A page that names another by one of its new names in a link by title\n(`[[name]]`) finds it from now on.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "putPageProperties",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is.",
+            "in": "path",
+            "name": "wikiId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the page: a page of the wiki of the path. 404 for a page of another wiki.",
+            "in": "path",
+            "name": "pageId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageFrontmatter"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageFrontmatter"
+                }
+              }
+            },
+            "description": "The front matter as it is kept."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Change the front matter of a page",
+        "tags": [
+          "wikis"
+        ],
+        "x-fvoci-api-token": "write"
+      }
+    },
     "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/restore": {
       "post": {
         "description": "The page comes back from the wiki's trash with every page that was deleted along\nwith it, for editors of the wiki: below the page it was below, at the place it had\n(right after the pages before it there, if a page made since has that place), or,\nthat page gone (in the trash, or gone for good), last at the top of the wiki.\nThe tree is held to the organization's limits: 400 with the reason `page_too_deep`\nor `too_many_pages` (with the `limit`) if the pages would be deeper, or the wiki\nlarger, than they let it be. A page that is not in this wiki's trash, or went there\nwith the page it was below (it comes back with that page), is 404. The comments on\nthe pages come back with them; the limits count pages. The wiki's members are told\nwith `blockChanged` of each page and comment that came back, a page before what is\nbelow it, and of each page numbered anew to leave it room.",
@@ -56395,6 +60106,71 @@
         "summary": "The deleted pages of a wiki",
         "tags": [
           "wikis"
+        ]
+      }
+    },
+    "/api/v1/waitlist": {
+      "post": {
+        "description": "Records an email address on the waitlist when the signup valve is set to `waitlist`\nor `edu_and_invite` (refused with 409 and reason `waitlist_closed` when `open`).\nRequires explicit PIPA notice consent (`acceptedPrivacy: true`), is rate-limited by\nclient address, and answers identically whether or not the address was already recorded.",
+        "operationId": "joinWaitlist",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinWaitlistRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitlistJoined"
+                }
+              }
+            },
+            "description": "Waitlist request recorded."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many submissions from this address.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Join the signup waitlist",
+        "tags": [
+          "auth"
         ]
       }
     }

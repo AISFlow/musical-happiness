@@ -25,6 +25,28 @@ export interface Paging {
   perPage: number;
 }
 
+/** Scope for listing or mutating WebDAV Trash nodes. */
+export type DavTrashScope = 'workspace' | 'personal';
+
+/** A top-level soft-deleted WebDAV file or folder in Trash. */
+export interface DeletedDavItem {
+  id: string;
+  name: string;
+  kind: 'resource' | 'collection';
+  size: number;
+  below: number;
+  deletedAt: number;
+  deletedBy: string;
+  parentDeleted: boolean;
+}
+
+/** Summary returned after emptying workspace Trash. */
+export interface EmptyTrashResult {
+  purgedContainers: number;
+  purgedBlocks: number;
+  purgedFiles: number;
+}
+
 /** What the backend lists of the trash, for whoever may bring it back. */
 export interface TrashReads {
   /**
@@ -38,4 +60,18 @@ export interface TrashReads {
    * back with that block.
    */
   deletedCards(boardId: string, paging?: Paging): Promise<DeletedItem[]>;
+  /** Permanently deletes one trashed container. */
+  purgeDeletedContainer?(workspaceId: string, containerId: string): Promise<void>;
+  /** Permanently empties accessible workspace Trash (containers, blocks, and WebDAV files). */
+  emptyWorkspaceTrash?(workspaceId: string): Promise<EmptyTrashResult>;
+  /** Lists top-level soft-deleted WebDAV files/folders in Trash. */
+  deletedDavNodes?(
+    workspaceId: string,
+    scope: DavTrashScope,
+    paging?: Paging,
+  ): Promise<DeletedDavItem[]>;
+  /** Restores a soft-deleted WebDAV file or folder from Trash. */
+  restoreDeletedDavNode?(workspaceId: string, nodeId: string, scope: DavTrashScope): Promise<void>;
+  /** Permanently deletes a soft-deleted WebDAV file or folder from Trash. */
+  purgeDeletedDavNode?(workspaceId: string, nodeId: string, scope: DavTrashScope): Promise<void>;
 }
