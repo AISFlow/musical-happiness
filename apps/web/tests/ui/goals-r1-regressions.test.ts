@@ -1,11 +1,13 @@
 /**
  * Regression tests for Wave 29H R1 fixes across GoalsStore, GoalsWorkspace,
  * GoalFormDialog, KeyResultFormDialog, GoalDetailPane, KeyResultRow, and
- * TodayGoalCheckins.
+ * TodayGoalCheckins, and for the review after it: the progress a check-in sets,
+ * dropped goals, removals that ask first, and the store's writes and queries.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import CheckinComposer from '$lib/features/goals/CheckinComposer.svelte';
 import GoalDetailPane from '$lib/features/goals/GoalDetailPane.svelte';
 import GoalFormDialog from '$lib/features/goals/GoalFormDialog.svelte';
 import GoalsWorkspace from '$lib/features/goals/GoalsWorkspace.svelte';
@@ -15,6 +17,7 @@ import TodayGoalCheckins from '$lib/features/today/TodayGoalCheckins.svelte';
 import { statusCounts } from '$lib/logic/goal-view.ts';
 import type { TodayGoalCheckin, TodayWorkspaceMeta } from '$lib/state/backend.ts';
 import type {
+  CreateGoalCheckinRequest,
   Goal,
   GoalCheckin,
   GoalDetail,
@@ -436,5 +439,125 @@ describe('Goal UI R1 regressions', () => {
     if (!beta) throw new Error('expected Beta workspace chip');
     await fireEvent.click(beta);
     expect(onOpen).toHaveBeenCalledWith('w-b');
+  });
+});
+
+describe('Goals review regressions', () => {
+  const workspaceProps = (workspace: Workspace) => ({
+    workspace,
+    workspaceId: 'w-1',
+    goalId: 'g-1',
+    goalHref: (id: string | undefined) => `/w/w-1/goals${id ? `/${id}` : ''}`,
+    containerHref: (id: string) => `/w/w-1/b/${id}`,
+    onGoal: vi.fn(),
+    onOpenContainer: vi.fn(),
+  });
+
+  it('sets the progress of a goal without key results in its check-in, and only there', async () => {
+    const onPost = vi.fn(async (_request: CreateGoalCheckinRequest) => true);
+    const { rerender } = render(CheckinComposer, {
+      props: { current: 'on_track', manualPercent: 30, saving: false, onPost },
+    });
+    const slider = screen.getByTestId('checkin-percent');
+    expect(slider).toHaveValue('30');
+    await fireEvent.input(slider, { target: { value: '70' } });
+    await fireEvent.click(screen.getByTestId('checkin-submit'));
+    await waitFor(() => {
+      expect(onPost).toHaveBeenCalledTimes(1);
+    });
+    expect(onPost.mock.calls[0]?.[0]).toMatchObject({ status: 'on_track', progressPercent: 70 });
+
+    await rerender({ current: 'on_track', manualPercent: undefined, saving: false, onPost });
+    expect(screen.queryByTestId('checkin-percent')).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('checkin-submit'));
+    await waitFor(() => {
+      expect(onPost).toHaveBeenCalledTimes(2);
+    });
+    expect(onPost.mock.calls[1]?.[0]).not.toHaveProperty('progressPercent');
+  });
+
+  it('hands the composer the progress of a goal without key results', async () => {
+    const view = { ...makeView(), progressPercent: 45 };
+    const api = makeApi({
+      list: vi.fn(async () => makeList([view])),
+      get: vi.fn(async () => ({ view, childGoalIds: [], history: [] })),
+    });
+    const { workspace } = makeWorkspace(api);
+    render(GoalsWorkspace, { props: workspaceProps(workspace) });
+    expect(await screen.findByTestId('checkin-percent')).toHaveValue('45');
+  });
+
+  it('takes no check-in on a dropped goal and asks before removing a key result or a check-in', async () => {
+    const view = { ...makeView({ status: 'dropped' }), keyResults: [makeKr()] };
+    const removeKeyResult = vi.fn(async () => undefined);
+    const removeCheckin = vi.fn(async () => undefined);
+    const api = makeApi({
+      list: vi.fn(async () => makeList([view])),
+      get: vi.fn(async () => ({ view, childGoalIds: [], history: [] })),
+      checkins: vi.fn(async () => ({
+        checkins: [makeCheckin({ authorId: 'u-alice' })],
+        nextCursor: null,
+      })),
+      removeKeyResult,
+      removeCheckin,
+    });
+    const { workspace } = makeWorkspace(api);
+    render(GoalsWorkspace, { props: workspaceProps(workspace) });
+    expect(await screen.findByTestId('checkin-dropped-notice')).toBeInTheDocument();
+    expect(screen.queryByTestId('checkin-composer')).not.toBeInTheDocument();
+
+    const confirm = async () => {
+      const dialog = await screen.findByTestId('confirm-dialog');
+      await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    };
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Delete key result “Pages written”' }),
+    );
+    expect(removeKeyResult).not.toHaveBeenCalled();
+    await confirm();
+    await waitFor(() => {
+      expect(removeKeyResult).toHaveBeenCalledWith('w-1', 'g-1', 'kr-1');
+    });
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Delete check-in' }));
+    expect(removeCheckin).not.toHaveBeenCalled();
+    await confirm();
+    await waitFor(() => {
+      expect(removeCheckin).toHaveBeenCalledWith('w-1', 'g-1', 'c-1');
+    });
+  });
+
+  it('counts a value on its way as a write, and reads with the last good query after a failed one', async () => {
+    let release = (): void => undefined;
+    const patchKeyResult = vi.fn(
+      () =>
+        new Promise<KeyResultView>((resolve) => {
+          release = () => {
+            resolve(makeKr());
+          };
+        }),
+    );
+    const list = vi.fn(async (_ws: string, query: ListGoalsQuery) => {
+      if (query.q === 'nine words') throw new Error('q has at most 8 words');
+      return makeList([makeView()]);
+    });
+    const { workspace } = makeWorkspace(makeApi({ patchKeyResult, list }));
+    const store = new GoalsStore(workspace, 'w-1');
+    await store.load({});
+
+    const sending = store.setValue('g-1', 'kr-1', 80);
+    await waitFor(() => {
+      expect(patchKeyResult).toHaveBeenCalledTimes(1);
+    });
+    expect(store.saving).toBe(true);
+    release();
+    await sending;
+    expect(store.saving).toBe(false);
+
+    await store.load({ q: 'nine words' });
+    expect(store.query).toEqual({});
+    list.mockClear();
+    await store.refresh();
+    expect(list.mock.calls.map(([, query]) => query.q)).not.toContain('nine words');
   });
 });

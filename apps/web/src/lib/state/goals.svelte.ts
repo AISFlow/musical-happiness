@@ -53,6 +53,8 @@ export class GoalsStore {
   statusPool = $state.raw<readonly GoalView[]>([]);
   status = $state<'loading' | 'ready' | 'failed'>('loading');
   query = $state.raw<ListGoalsQuery>({});
+  /** The query of the last list read that came back, which a failed read returns to. */
+  #shownQuery: ListGoalsQuery = {};
   selectedId = $state<string | undefined>(undefined);
   detail = $state.raw<GoalDetail | undefined>(undefined);
   checkins = $state.raw<GoalCheckin[]>([]);
@@ -118,6 +120,7 @@ export class GoalsStore {
           : Promise.resolve(undefined),
       ]);
       if (!read.current()) return;
+      this.#shownQuery = query;
       this.list = list;
       this.statusPool = poolList ? poolList.goals : list.goals;
       if (isFullCatalog) {
@@ -131,6 +134,8 @@ export class GoalsStore {
       this.#learnGoalUsers(catalogList ? catalogList.goals : list.goals);
     } catch (error) {
       if (!read.current()) return;
+      // Kept, a query the server refuses would be asked again by every read after a write.
+      this.query = this.#shownQuery;
       this.status = 'failed';
       this.#workspace.report('load', error);
     }
@@ -270,6 +275,8 @@ export class GoalsStore {
     // Taken before anything is awaited, so that a second call joins this one's loop.
     if (this.#sendingValues.has(keyResultId)) return;
     this.#sendingValues.add(keyResultId);
+    // A write like the others: a check-in posted meanwhile would snapshot the old value.
+    this.#writes += 1;
     try {
       const api = await this.#api();
       if (!api) {
@@ -286,6 +293,7 @@ export class GoalsStore {
       this.#pendingValues.delete(keyResultId);
       this.#workspace.report('save', error);
     } finally {
+      this.#writes -= 1;
       this.#sendingValues.delete(keyResultId);
       void this.refresh();
     }

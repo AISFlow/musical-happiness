@@ -6,7 +6,7 @@
   import PlusIcon from '@lucide/svelte/icons/plus';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { STATUS_PILLS } from '$lib/logic/goal-view.ts';
+  import { STATUS_PILLS, searchWords } from '$lib/logic/goal-view.ts';
   import type { CheckinStatus } from '$lib/state/goal-types.ts';
   import { Button } from '$lib/ui/button/index.js';
 
@@ -51,7 +51,7 @@
   function searchSoon(words: string): void {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      onSearch(words.trim());
+      onSearch(searchWords(words));
     }, 250);
   }
 </script>

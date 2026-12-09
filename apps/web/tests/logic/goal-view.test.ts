@@ -5,6 +5,7 @@ import {
   formatValue,
   historyEnds,
   keyResultFigure,
+  searchWords,
   sliderStep,
   sparkline,
   statusCounts,
@@ -101,5 +102,26 @@ describe('the goals screen without the DOM', () => {
     expect([sliderStep(0, 1), sliderStep(0, 10), sliderStep(100, 0), sliderStep(5, 5)]).toEqual([
       0.01, 0.1, 1, 1,
     ]);
+  });
+
+  it('steps a slider so that it reaches the far end of a key result', () => {
+    expect([sliderStep(0, 10.5), sliderStep(0.5, 20), sliderStep(0, 0.125)]).toEqual([
+      0.1, 0.1, 0.001,
+    ]);
+    for (const [start, target] of [
+      [0, 10.5],
+      [0.5, 20],
+      [20, 0.5],
+      [3, 1003],
+    ] as const) {
+      const steps = Math.abs(target - start) / sliderStep(start, target);
+      expect(Math.abs(steps - Math.round(steps)), `${start} to ${target}`).toBeLessThan(1e-6);
+    }
+  });
+
+  it('asks the list for the first eight words of a search, as the server takes no more', () => {
+    expect(searchWords('  one two  three ')).toBe('one two three');
+    expect(searchWords('a b c d e f g h i j')).toBe('a b c d e f g h');
+    expect(searchWords('   ')).toBe('');
   });
 });

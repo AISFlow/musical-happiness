@@ -13,7 +13,7 @@
   import BottomSheet from '$lib/components/sheet/BottomSheet.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { page } from '$lib/layout/room.svelte.ts';
-  import { alignmentOrder, statusCounts } from '$lib/logic/goal-view.ts';
+  import { alignmentOrder, statusCounts, wholePercent } from '$lib/logic/goal-view.ts';
   import type {
     CheckinStatus,
     CreateGoalCheckinRequest,
@@ -68,7 +68,15 @@
   const placed = $derived(alignmentOrder(goals));
   const counts = $derived(statusCounts(store.statusPool));
   const detail = $derived(store.detail?.view.goal.id === goalId ? store.detail : undefined);
-  const archived = $derived(detail?.view.goal.archivedAt !== null);
+  const archived = $derived(detail !== undefined && detail.view.goal.archivedAt !== null);
+  /** A check-in's light would bring a dropped goal back under way; the server refuses one. */
+  const dropped = $derived(detail?.view.goal.status === 'dropped');
+  /** The progress a check-in sets: a goal's own where no key results make it. */
+  const manualPercent = $derived(
+    detail && detail.view.keyResults.length === 0
+      ? wholePercent(detail.view.progressPercent)
+      : undefined,
+  );
   const canDeleteGoal = $derived(
     detail !== undefined &&
       (detail.view.goal.ownerUserId === workspace.me?.id ||
@@ -87,6 +95,11 @@
   let krForm = $state(false);
   let sheet = $state(false);
   let deleting = $state(false);
+  /** The key result or check-in whose removal waits for a yes. */
+  let removingKr = $state<KeyResultView>();
+  let confirmKr = $state(false);
+  let removingCheckin = $state<GoalCheckin>();
+  let confirmCheckin = $state(false);
 
   /** Runs a write, telling the form whether it went through; the shell shows why not. */
   async function saved(write: () => Promise<unknown>): Promise<boolean> {
@@ -231,8 +244,10 @@
         onAddKeyResult={() => (krForm = true)}
         onValue={(kr: KeyResultView, value: number) =>
           void store.setValue(detail.view.goal.id, kr.id, value)}
-        onRemoveKeyResult={(kr: KeyResultView) =>
-          void saved(() => store.removeKeyResult(detail.view.goal.id, kr.id))}
+        onRemoveKeyResult={(kr: KeyResultView) => {
+          removingKr = kr;
+          confirmKr = true;
+        }}
       />
     {:else}
       <p class="muted pick">{m.goals_select_prompt()}</p>
@@ -246,12 +261,14 @@
         <p class="muted" data-testid="checkin-archived-notice">
           {m.goals_archived_no_checkins()}
         </p>
+      {:else if dropped}
+        <p class="muted" data-testid="checkin-dropped-notice">{m.goals_dropped_no_checkins()}</p>
       {:else if compact}
         <Button class="touch" onclick={() => (sheet = true)} data-testid="checkin-open">
           {m.goals_checkin_open()}
         </Button>
       {:else}
-        <CheckinComposer {current} saving={store.saving} onPost={checkIn} />
+        <CheckinComposer {current} {manualPercent} saving={store.saving} onPost={checkIn} />
       {/if}
       <h3>{m.goals_timeline_title()}</h3>
       <CheckinTimeline
@@ -259,18 +276,20 @@
         hasMore={store.nextCursor !== null}
         authorName={(userId: string) => workspace.userName(userId) ?? '…'}
         {canRemove}
-        onRemove={(checkin: GoalCheckin) =>
-          void saved(() => store.removeCheckin(checkin.goalId, checkin.id))}
+        onRemove={(checkin: GoalCheckin) => {
+          removingCheckin = checkin;
+          confirmCheckin = true;
+        }}
         onMore={() => void store.more()}
       />
     </section>
   {/if}
 </div>
 
-{#if compact && detail && !archived}
+{#if compact && detail && !archived && !dropped}
   <BottomSheet bind:open={sheet} title={m.goals_checkin_title()} subtitle={detail.view.goal.title}>
     <div class="sheet">
-      <CheckinComposer {current} saving={store.saving} onPost={checkIn} />
+      <CheckinComposer {current} {manualPercent} saving={store.saving} onPost={checkIn} />
     </div>
   </BottomSheet>
 {/if}
@@ -300,6 +319,26 @@
         onGoal(undefined);
         return true;
       });
+    }}
+  />
+  <ConfirmDialog
+    bind:open={confirmKr}
+    title={m.goals_kr_delete_confirm({ title: removingKr?.title ?? '' })}
+    confirmLabel={m.goals_delete()}
+    destructive
+    onConfirm={() => {
+      const kr = removingKr;
+      if (kr) void saved(() => store.removeKeyResult(kr.goalId, kr.id));
+    }}
+  />
+  <ConfirmDialog
+    bind:open={confirmCheckin}
+    title={m.goals_checkin_delete_confirm()}
+    confirmLabel={m.goals_delete()}
+    destructive
+    onConfirm={() => {
+      const checkin = removingCheckin;
+      if (checkin) void saved(() => store.removeCheckin(checkin.goalId, checkin.id));
     }}
   />
 {/if}

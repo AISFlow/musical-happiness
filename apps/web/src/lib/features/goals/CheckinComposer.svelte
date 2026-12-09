@@ -1,8 +1,9 @@
 <!--
   The weekly check-in of a goal: its light, then three lines (what moved this
   week, what is in the way, what next week is about). The progress it keeps is
-  the goal's as the server reads it for the poster; the fields empty once it is
-  posted. On a compact page it sits in a bottom sheet (`GoalDetailPane`).
+  the goal's as the server reads it for the poster from its key results; a goal
+  without them takes the progress set here. The fields empty once it is posted.
+  On a compact page it sits in a bottom sheet (`GoalDetailPane`).
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -15,15 +16,21 @@
   interface Props {
     /** The light the goal has now, which the composer starts from. */
     current: CheckinStatus;
+    /**
+     * The progress of a goal without key results, which the check-in sets;
+     * absent where key results make it.
+     */
+    manualPercent: number | undefined;
     saving: boolean;
     /** Posts the check-in; whether it was posted. */
     onPost: (request: CreateGoalCheckinRequest) => Promise<boolean>;
   }
 
-  let { current, saving, onPost }: Props = $props();
+  let { current, manualPercent, saving, onPost }: Props = $props();
 
   const uid = $props.id();
   let status = $derived<CheckinStatus>(current);
+  let percent = $derived(manualPercent ?? 0);
   let progressNote = $state('');
   let blockersNote = $state('');
   let nextFocusNote = $state('');
@@ -32,7 +39,13 @@
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     failed = false;
-    const posted = await onPost({ status, progressNote, blockersNote, nextFocusNote });
+    const posted = await onPost({
+      status,
+      progressNote,
+      blockersNote,
+      nextFocusNote,
+      ...(manualPercent === undefined ? {} : { progressPercent: percent }),
+    });
     if (posted) {
       progressNote = '';
       blockersNote = '';
@@ -56,6 +69,25 @@
       {/each}
     </div>
   </fieldset>
+  {#if manualPercent !== undefined}
+    <div class="line">
+      <span class="percent-label">
+        <span id="{uid}-percent">{m.goals_progress_heading()}</span>
+        <output for="{uid}-percent-input">{m.goals_progress({ percent })}</output>
+      </span>
+      <input
+        id="{uid}-percent-input"
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        bind:value={percent}
+        aria-labelledby="{uid}-percent"
+        aria-valuetext={m.goals_progress({ percent })}
+        data-testid="checkin-percent"
+      />
+    </div>
+  {/if}
   <label class="line">
     <span>{m.goals_checkin_progress()}</span>
     <textarea rows="2" maxlength="2000" bind:value={progressNote} data-testid="checkin-progress"
@@ -153,6 +185,21 @@
   }
   .line {
     display: grid;
+  }
+  .percent-label {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .percent-label output {
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-foreground);
+  }
+  input[type='range'] {
+    width: 100%;
+    min-height: 2.75rem;
+    accent-color: var(--primary);
   }
   textarea {
     width: 100%;

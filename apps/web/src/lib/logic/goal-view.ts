@@ -22,6 +22,15 @@ export const CHECKIN_STATUSES: readonly CheckinStatus[] = [
 /** The statuses the pills filter by: the four lights (a dropped goal is in none). */
 export const STATUS_PILLS: readonly CheckinStatus[] = CHECKIN_STATUSES;
 
+/** The most words a search of the goals asks for: the server refuses more. */
+const SEARCH_WORDS_MAX = 8;
+
+/** The words of a search as the list asks for them: trimmed, the first eight. */
+export function searchWords(typed: string): string {
+  const words = typed.trim().split(/\s+/u);
+  return words.slice(0, SEARCH_WORDS_MAX).join(' ');
+}
+
 /** The colour family of a status, which the badge and the dots draw. */
 export type StatusTone = 'green' | 'yellow' | 'red' | 'blue' | 'gray';
 
@@ -102,13 +111,30 @@ export function wholePercent(percent: number): number {
   return Math.min(100, Math.max(0, Math.round(percent)));
 }
 
-/** The step of a key result's slider: a hundredth of its span, rounded to a nice number. */
+/** The most decimal places a slider's step goes down to. */
+const STEP_PLACES_MAX = 6;
+
+/** The decimal places `value` is written with, up to {@link STEP_PLACES_MAX}. */
+function decimalPlaces(value: number): number {
+  for (let places = 0; places < STEP_PLACES_MAX; places += 1) {
+    const scaled = value * 10 ** places;
+    if (Math.abs(scaled - Math.round(scaled)) <= 1e-9 * Math.max(1, Math.abs(scaled))) {
+      return places;
+    }
+  }
+  return STEP_PLACES_MAX;
+}
+
+/**
+ * The step of a key result's slider: a hundredth up to a span of 1, a tenth up to 10,
+ * else 1, and never coarser than the decimal places of its two ends, as a range snaps
+ * to `min + n·step` and would otherwise stop short of the far end.
+ */
 export function sliderStep(start: number, target: number): number {
   const span = Math.abs(target - start);
   if (span === 0 || !Number.isFinite(span)) return 1;
-  if (span <= 1) return 0.01;
-  if (span <= 10) return 0.1;
-  return 1;
+  const places = span <= 1 ? 2 : span <= 10 ? 1 : 0;
+  return 10 ** -Math.max(places, decimalPlaces(start), decimalPlaces(target));
 }
 
 /** The geometry of a sparkline: its line, its points, and its last point. */
