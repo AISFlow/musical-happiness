@@ -10,7 +10,8 @@ use fvoci_model::inline_comment::{
     InlineCommentStatusFilter, NewInlineCommentMessage, NewInlineCommentThread,
 };
 use fvoci_model::{Block, BlockType, Container, ContainerKind, ContainerVisibility, new_id};
-use fvoci_store::{Erasing, ErasureEnd, ErasureStart, InlineCommentPlace, Store, StoreError};
+use fvoci_store::inline_comments::InlineCommentPlace;
+use fvoci_store::{Erasing, ErasureEnd, ErasureStart, Store, StoreError};
 
 use crate::common;
 

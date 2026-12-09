@@ -617,3 +617,85 @@ async fn the_organizations_an_account_made_are_not_counted_without_an_organizati
         );
     }
 }
+
+/// The user, made an administrator of the organization, sets its AI assistant with a
+/// key of its own: one row of settings for the organization, changed by a later filling.
+pub(crate) async fn ai_settings_set(store: &Store, user_id: &str, username: &str) {
+    store
+        .execute_unchecked(&format!(
+            "UPDATE organization_members SET role = 'admin' WHERE user_id = '{user_id}'"
+        ))
+        .await
+        .expect("the user administers the organization");
+    let change = fvoci_store::OrgAiChange {
+        enabled: true,
+        model: format!("model of {username}"),
+        api_key: fvoci_store::ApiKeyChange::Set {
+            sealed: format!("sealed for {username}"),
+            hint: "…abcd".to_owned(),
+        },
+    };
+    store
+        .put_org_ai_settings(&change, user_id)
+        .await
+        .expect("the settings are stored");
+}
+
+/// An endpoint of the organization hearing of everything, and a test noted for it.
+pub(crate) async fn webhook_tested(store: &Store, user_id: &str) {
+    let id = fvoci_model::new_id();
+    let row = fvoci_store::NewEndpointRow {
+        id: &id,
+        workspace_id: None,
+        url: "https://hooks.example.com/in",
+        description: "",
+        events: &fvoci_model::WebhookEventType::ALL,
+        payload_format: fvoci_model::WebhookPayloadFormat::Fvoci,
+        secret_sealed: "sealed",
+    };
+    store
+        .create_webhook_endpoint(row, user_id)
+        .await
+        .expect("the endpoint is registered");
+    let noted = store
+        .note_webhook_test(&id, &fvoci_model::new_id(), user_id)
+        .await
+        .expect("test");
+    assert!(noted.is_some(), "the endpoint is on");
+}
+
+/// The organization's map service set with a key of its own.
+pub(crate) async fn geo_settings_set(store: &Store, user_id: &str, username: &str) {
+    let change = fvoci_store::OrgGeoChange {
+        enabled: true,
+        api_key: fvoci_store::GeoApiKeyChange::Set {
+            sealed: format!("sealed geo for {username}"),
+            hint: "…1234".to_owned(),
+        },
+    };
+    store
+        .put_org_geo_settings(&change, user_id)
+        .await
+        .expect("geo settings are stored");
+}
+
+/// A link that invites a guest to the board, made by the user.
+pub(crate) async fn a_link_for_a_guest(
+    store: &Store,
+    board: &fvoci_model::Container,
+    user_id: &str,
+) {
+    store
+        .create_invitation(&fvoci_store::NewLink {
+            workspace_id: &board.workspace_id,
+            guest_of: Some((&board.id, fvoci_model::ContainerRole::Viewer)),
+            token_hash: &format!("link of {user_id}"),
+            created_by: user_id,
+            now: 0,
+            expires_at: i64::MAX,
+            max_uses: Some(1),
+            mailed: None,
+        })
+        .await
+        .expect("a link is stored");
+}

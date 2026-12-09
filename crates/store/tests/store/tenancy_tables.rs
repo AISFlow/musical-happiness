@@ -277,13 +277,13 @@ async fn in_the_files(store: &Store, user_id: &str, board_id: &str, username: &s
         .reserve_storage(16, 1024, i64::MAX)
         .await
         .expect("reserve");
-    let id_b = new_id();
+    let (id_b, blob_id) = (new_id(), new_id());
     let d = fvoci_model::Sha256Digest::from(*id_b.as_bytes().first_chunk::<32>().expect("uuid"));
-    let blob_id = new_id();
     let p = fvoci_model::BlobKey::for_id(&blob_id);
     store.mark_writing(&p, i64::MAX).await.expect("mark");
+    let settle = Some(fvoci_store::SettleReservation::new(&res.id, 1024));
     store
-        .commit_uploaded_blob(&blob_id, d, 16, &res.id, 1024, None)
+        .commit_uploaded_blob(&blob_id, d, 16, settle, None)
         .await
         .expect("blob");
     store
@@ -469,75 +469,18 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
         .await
         .expect("board deleted");
     common::sign_in_under_way(store, username).await;
-    a_link_for_a_guest(store, &board, &user_id).await;
-    ai_settings_set(store, &user_id, username).await;
-    geo_settings_set(store, &user_id, username).await;
-    webhook_tested(store, &user_id).await;
+    crate::tenancy::a_link_for_a_guest(store, &board, &user_id).await;
+    crate::tenancy::ai_settings_set(store, &user_id, username).await;
+    crate::tenancy::geo_settings_set(store, &user_id, username).await;
+    crate::tenancy::webhook_tested(store, &user_id).await;
     crate::oidc_domains::seed_domain(store, &user_id, username).await;
     a_trip_with_all_tabs(store, &board.workspace_id, &user_id).await;
+    crate::catalogs::seed_tenancy(store, &board.workspace_id, &user_id).await;
     crate::edu_and_stats::seed_for_tenancy(store, &user_id).await;
     crate::dav::seed_for_tenancy(store, &board.workspace_id, &user_id, username).await;
     crate::wiki_seals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     crate::inline_comments::seed_tenancy(store, &board, &comment.parent_id, &user_id).await;
     (card.id, user_id)
-}
-/// The user sets its AI assistant with a key of its own.
-async fn ai_settings_set(store: &Store, user_id: &str, username: &str) {
-    store
-        .execute_unchecked(&format!(
-            "UPDATE organization_members SET role = 'admin' WHERE user_id = '{user_id}'"
-        ))
-        .await
-        .expect("the user administers the organization");
-    let change = fvoci_store::OrgAiChange {
-        enabled: true,
-        model: format!("model of {username}"),
-        api_key: fvoci_store::ApiKeyChange::Set {
-            sealed: format!("sealed for {username}"),
-            hint: "…abcd".to_owned(),
-        },
-    };
-    store
-        .put_org_ai_settings(&change, user_id)
-        .await
-        .expect("the settings are stored");
-}
-
-/// An endpoint of the organization hearing of everything, and a test noted for it.
-async fn webhook_tested(store: &Store, user_id: &str) {
-    let id = fvoci_model::new_id();
-    let row = fvoci_store::NewEndpointRow {
-        id: &id,
-        workspace_id: None,
-        url: "https://hooks.example.com/in",
-        description: "",
-        events: &fvoci_model::WebhookEventType::ALL,
-        payload_format: fvoci_model::WebhookPayloadFormat::Fvoci,
-        secret_sealed: "sealed",
-    };
-    store
-        .create_webhook_endpoint(row, user_id)
-        .await
-        .expect("the endpoint is registered");
-    let noted = store
-        .note_webhook_test(&id, &fvoci_model::new_id(), user_id)
-        .await
-        .expect("test");
-    assert!(noted.is_some(), "the endpoint is on");
-}
-
-async fn geo_settings_set(store: &Store, user_id: &str, username: &str) {
-    let change = fvoci_store::OrgGeoChange {
-        enabled: true,
-        api_key: fvoci_store::GeoApiKeyChange::Set {
-            sealed: format!("sealed geo for {username}"),
-            hint: "…1234".to_owned(),
-        },
-    };
-    store
-        .put_org_geo_settings(&change, user_id)
-        .await
-        .expect("geo settings are stored");
 }
 
 async fn a_trip_with_all_tabs(store: &Store, workspace_id: &str, user_id: &str) {
@@ -553,10 +496,21 @@ async fn a_trip_with_all_tabs(store: &Store, workspace_id: &str, user_id: &str) 
         .insert_container_with_admin(&mut trip, user_id)
         .await
         .expect("a trip is stored");
+    let seeds = fvoci_model::seed_trip_notes(
+        Some("2026-10-01"),
+        Some("2026-10-02"),
+        fvoci_model::TripSeedLanguage::English,
+    );
     store
-        .init_trip_settings(&trip.id, fvoci_store::ExternalGeoDefault::Allowed)
+        .init_trip(
+            &trip.id,
+            fvoci_store::ExternalGeoDefault::Allowed,
+            (Some("2026-10-01"), Some("2026-10-02")),
+            &seeds,
+            user_id,
+        )
         .await
-        .expect("trip settings stored");
+        .expect("trip settings and notes stored");
     let traveler = store
         .create_trip_traveler(
             &trip.id,
@@ -569,52 +523,17 @@ async fn a_trip_with_all_tabs(store: &Store, workspace_id: &str, user_id: &str) 
         .await
         .expect("traveler stored");
     store
-        .create_trip_stop(
-            &trip.id,
-            &fvoci_model::NewTripStop {
-                day_date: "2026-10-01".to_owned(),
-                title: "Station".to_owned(),
-                ..fvoci_model::NewTripStop::default()
-            },
-        )
-        .await
-        .expect("stop stored");
-    store
-        .create_trip_wishlist_item(
-            &trip.id,
-            &fvoci_model::NewTripWishlistItem {
-                title: "Backup Cafe".to_owned(),
-                ..fvoci_model::NewTripWishlistItem::default()
-            },
-        )
-        .await
-        .expect("wishlist stored");
-    store
-        .create_trip_booking(
-            &trip.id,
-            &fvoci_model::NewTripBooking {
-                provider: "Airline".to_owned(),
-                ..fvoci_model::NewTripBooking::default()
-            },
-        )
-        .await
-        .expect("booking stored");
-    seed_trip_tabs_3_and_4(store, &trip.id, &traveler.id).await;
-}
-
-async fn seed_trip_tabs_3_and_4(store: &Store, trip_id: &str, traveler_id: &str) {
-    store
         .create_trip_expense(
-            trip_id,
+            &trip.id,
             &fvoci_model::NewTripExpense {
                 expense_date: "2026-10-01".to_owned(),
                 title: "Lunch".to_owned(),
-                paid_by_traveler_id: Some(traveler_id.to_owned()),
+                paid_by_traveler_id: Some(traveler.id.clone()),
                 amount_minor: 1000,
                 currency: "USD".to_owned(),
                 split_mode: fvoci_model::TripExpenseSplitMode::EqualSelected,
                 splits: vec![fvoci_model::TripExpenseSplitInput {
-                    traveler_id: traveler_id.to_owned(),
+                    traveler_id: traveler.id.clone(),
                     share_minor: 0,
                     weight: 1,
                 }],
@@ -623,39 +542,6 @@ async fn seed_trip_tabs_3_and_4(store: &Store, trip_id: &str, traveler_id: &str)
         )
         .await
         .expect("expense stored");
-    store
-        .create_trip_task(
-            trip_id,
-            &fvoci_model::NewTripTask {
-                title: "Check passport".to_owned(),
-                assignee_traveler_id: Some(traveler_id.to_owned()),
-                ..fvoci_model::NewTripTask::default()
-            },
-        )
-        .await
-        .expect("task stored");
-    store
-        .create_trip_packing_item(
-            trip_id,
-            &fvoci_model::NewTripPackingItem {
-                title: "Adapter".to_owned(),
-                assignee_traveler_id: Some(traveler_id.to_owned()),
-                quantity: 1,
-                ..fvoci_model::NewTripPackingItem::default()
-            },
-        )
-        .await
-        .expect("packing item stored");
-    store
-        .create_trip_contact(
-            trip_id,
-            &fvoci_model::NewTripContact {
-                name: "Embassy".to_owned(),
-                ..fvoci_model::NewTripContact::default()
-            },
-        )
-        .await
-        .expect("contact stored");
 }
 
 /// The user watches the comment's card, and reacts to the comment.
@@ -721,23 +607,6 @@ async fn a_token_reaching(store: &Store, workspace_id: &str, user_id: &str) {
         .await
         .expect("a token is stored");
     assert!(matches!(issued, Issuance::Issued(_)), "{issued:?}");
-}
-
-/// A link that invites a guest to the board, made by the user.
-async fn a_link_for_a_guest(store: &Store, board: &Container, user_id: &str) {
-    store
-        .create_invitation(&fvoci_store::NewLink {
-            workspace_id: &board.workspace_id,
-            guest_of: Some((&board.id, fvoci_model::ContainerRole::Viewer)),
-            token_hash: &format!("link of {user_id}"),
-            created_by: user_id,
-            now: 0,
-            expires_at: i64::MAX,
-            max_uses: Some(1),
-            mailed: None,
-        })
-        .await
-        .expect("a link is stored");
 }
 
 /// The document of a card's body that is edited together: an update logged, a version
@@ -985,7 +854,7 @@ async fn a_team_on_board(store: &Store, board: &Container, user_id: &str) {
     )).await.expect("the team has a board role");
 }
 
-/// Course with unit, progress, meetings, exams, reviews, notes, schedule, and FSRS cards.
+/// Course with unit, progress, meetings, exams, reviews, notes, schedule, FSRS cards, routines.
 async fn a_course_with_progress(store: &Store, workspace_id: &str, user_id: &str) {
     let mut course = Container {
         id: new_id(),
@@ -1063,7 +932,7 @@ async fn a_course_with_progress(store: &Store, workspace_id: &str, user_id: &str
         )
         .await
         .expect("course schedule is stored");
-    crate::fsrs_cards::seed_tenancy(store, workspace_id, &course.id, &unit.id, user_id).await;
+    crate::routines::seed_tenancy(store, workspace_id, &course.id, &unit.id, user_id).await;
 }
 
 async fn seed_course_meetings_and_exams(

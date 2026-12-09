@@ -12,7 +12,7 @@ use fvoci_model::inline_comment::{
     InlineCommentStatusFilter, InlineCommentThread, NewInlineCommentMessage,
     NewInlineCommentThread,
 };
-use fvoci_store::InlineCommentPlace;
+use fvoci_store::inline_comments::InlineCommentPlace;
 
 use super::{App, Reached};
 use crate::auth::now_millis;

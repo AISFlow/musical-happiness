@@ -38,6 +38,22 @@ impl App {
         Ok(self.store().get_workspace_members(workspace_id).await?)
     }
 
+    /// Active, non-guest members of the workspace (`users.deleted_at IS NULL`), ordered by
+    /// oldest membership first.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error if they cannot be read.
+    pub async fn active_workspace_workers(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<WorkspaceMember>, AppError> {
+        Ok(self
+            .store()
+            .get_active_workspace_workers(workspace_id)
+            .await?)
+    }
+
     /// Makes a member of the workspace what `role` says, on behalf of `by`, and returns
     /// the member. Who becomes a guest stops being an admin of the workspace's boards,
     /// and a board that would be left without one passes to `by`.

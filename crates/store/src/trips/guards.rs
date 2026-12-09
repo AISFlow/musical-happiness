@@ -1,9 +1,8 @@
 //! What a write of a trip asks inside its transaction, under the trip's lock
 //! ([`super::lock_trip_container`]): that a list has room for one more row, that a linked
-//! user works in the trip's workspace, and which files the trip's stops, bookings and
-//! expenses attach.
+//! user works in the trip's workspace, and which files the trip's expenses attach.
 //!
-//! A stop, a booking or an expense puts down the files it attaches (`fileIds`) in
+//! An expense puts down the files it attaches (`fileIds`) in
 //! `file_refs` as a block puts down the files it shows, under its own id: a file one of
 //! them attaches is not collected as unreferenced, and one that none attaches any more is
 //! marked, to be collected after the grace period. A purge forgets the references of the
@@ -17,17 +16,15 @@ use crate::db::{Id, LockRank, RowLock, Scope};
 use crate::error::StoreError;
 use crate::file_refs;
 
-/// The table that holds `list`.
-const fn table_of(list: TripList) -> &'static str {
+/// What counts the rows of `list` of a trip, up to `WHERE container_id = `.
+const fn count_of(list: TripList) -> &'static str {
     match list {
-        TripList::Travelers => "trip_travelers",
-        TripList::Stops => "trip_stops",
-        TripList::Wishlist => "trip_wishlist",
-        TripList::Bookings => "trip_bookings",
-        TripList::Expenses => "trip_expenses",
-        TripList::Tasks => "trip_tasks",
-        TripList::Packing => "trip_packing_items",
-        TripList::Contacts => "trip_contacts",
+        TripList::Travelers => "SELECT COUNT(*) FROM trip_travelers WHERE container_id = ",
+        TripList::Expenses => "SELECT COUNT(*) FROM trip_expenses WHERE container_id = ",
+        TripList::Notes => {
+            "SELECT COUNT(*) FROM blocks WHERE type = 'page' AND parent_id IS NULL \
+             AND container_id = "
+        }
     }
 }
 
@@ -39,11 +36,7 @@ pub(super) async fn ensure_room(
     container_id: &str,
     list: TripList,
 ) -> Result<(), StoreError> {
-    let mut sql = scope.sql([
-        "SELECT COUNT(*) FROM ",
-        table_of(list),
-        " WHERE container_id = ",
-    ]);
+    let mut sql = scope.sql(count_of(list));
     sql.bind(Id(container_id))
         .push_bind(" AND org_id = ", scope.org()?);
     let count = scope.one::<i64>(sql, "trip list count").await?;
@@ -92,7 +85,7 @@ pub(super) enum Attach {
     Restored,
 }
 
-/// Puts down the files `record_id` (a stop, a booking or an expense of `container_id`)
+/// Puts down the files `record_id` (an expense of `container_id`)
 /// attaches now, in place of those it attached, and marks the files whose state that
 /// changes. An empty `file_ids` forgets what a deleted record attached.
 pub(super) async fn put_record_files(

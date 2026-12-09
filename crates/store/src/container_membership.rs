@@ -244,7 +244,7 @@ async fn manager_still(scope: &mut Scope<'_>, entry: &AuditEntry) -> Result<(), 
 /// board's workspace, which is in use, and the same membership of the board, read with
 /// the organization's row held and then the board's, so that a removal of the asker
 /// under way is waited for and seen.
-async fn standing_holds(
+pub(crate) async fn standing_holds(
     scope: &mut Scope<'_>,
     container_id: &str,
     asked: Standing<'_>,
