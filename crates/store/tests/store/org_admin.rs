@@ -186,13 +186,11 @@ async fn a_workspace_in_the_trash_goes_for_good_as_its_boards_do() {
 
     // Also of an organization no longer in use, whose trash is still emptied.
     set_org_deleted(&test, Some(5)).await;
-    let Purged {
-        records,
-        files: mut gone,
-    } = test
+    let purged = test
         .purge_workspace(&doomed, i64::MAX)
         .await
         .expect("the workspace is purged");
+    let (records, mut gone) = (purged.records, purged.files);
     set_org_deleted(&test, None).await;
     gone.sort_by(|a, b| a.path.cmp(&b.path));
     assert_eq!(gone, files, "the files of both of its boards");

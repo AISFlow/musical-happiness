@@ -7,10 +7,6 @@ pub(in crate::api::contract) const TODAY: &[(&str, Members)] = &[
     ("AccountToday", Members::All),
     ("WorkspaceToday", Members::All),
     ("TodayWorkspaceMeta", Members::All),
-    (
-        "TodayCardItem",
-        Members::AllBut(&["cardNumber", "dueAtMillis", "recurrence"]),
-    ),
     ("TodayUnitEntry", Members::All),
     ("TodayReviewEntry", Members::All),
     ("TodayMeetingItem", Members::AllBut(&["endsAt"])),

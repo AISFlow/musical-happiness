@@ -15,6 +15,10 @@ use serde_json::Value;
 use crate::db::{Id, Scope, Sql, Time};
 use crate::{Store, StoreError, blocks, comment_places, containers, page_places};
 
+pub(crate) mod front_matter;
+pub(crate) mod notes;
+pub(crate) mod title_links;
+
 /// What a write of a tree (of a wiki's pages, of a course's chapters and units) stored:
 /// the block it was about, the siblings whose orders were made anew to leave it room,
 /// and what came with it below it (of a copy, or of a page or a chapter back from the
@@ -98,44 +102,7 @@ impl Store {
             let Some(kind) = containers::lock_container_of_kind(scope, wiki_id).await? else {
                 return Err(StoreError::not_found(format_args!("board ID={wiki_id}")));
             };
-            let mut page = Block {
-                id: new_id(),
-                container_id: wiki_id.to_owned(),
-                block_type: BlockType::Page,
-                title: new.title.clone(),
-                body: body.clone(),
-                ..Block::default()
-            };
-            page.parent_id.clone_from(&new.parent_id);
-            if !new.icon.is_empty() {
-                page.fields
-                    .insert(PAGE_ICON_FIELD.to_owned(), Value::from(new.icon.clone()));
-            }
-            // What the page says of itself and where it goes below are refused before
-            // its place among its siblings is: of a request that is wrong in both, the
-            // parent is named, whose pages the place was to be among.
-            let invalid = |source| StoreError::InvalidBlock {
-                id: page.id.clone(),
-                source,
-            };
-            page.validate().map_err(invalid)?;
-            let parent_type = if page.parent_id.is_empty() {
-                None
-            } else {
-                let found =
-                    comment_places::type_on_container(scope, &page.parent_id, wiki_id).await?;
-                Some(found.ok_or_else(|| invalid(BlockError::ParentNotOnContainer))?)
-            };
-            page_places::check(&page, kind, parent_type.as_ref())?;
-            let tree = page_tree(scope, wiki_id).await?;
-            tree.check_room(&page.parent_id, 1, 1, limits)
-                .map_err(invalid)?;
-            let place = tree
-                .place(&page.parent_id, new.after.as_deref(), "")
-                .map_err(invalid)?;
-            let renumbered = write_place(scope, &mut page, place).await?;
-            blocks::insert_block(scope, &mut page, user_id).await?;
-            Ok(Written::of(page, renumbered))
+            make_page(scope, wiki_id, kind, new, body.clone(), limits, user_id).await
         })
         .await
     }
@@ -214,14 +181,65 @@ impl Store {
     }
 }
 
+/// Makes a page of the wiki, which the caller holds and found of `kind`, as `new` says,
+/// with an optional body: at the place it asks for among the pages of its parent, held
+/// to `limits`. Returns it with the siblings numbered anew for it.
+pub(crate) async fn make_page(
+    scope: &mut Scope<'_>,
+    wiki_id: &str,
+    kind: fvoci_model::ContainerKind,
+    new: &NewPage,
+    body: Option<Body>,
+    limits: PageLimits,
+    user_id: &str,
+) -> Result<Written, StoreError> {
+    let mut page = Block {
+        id: new_id(),
+        container_id: wiki_id.to_owned(),
+        block_type: BlockType::Page,
+        title: new.title.clone(),
+        body,
+        ..Block::default()
+    };
+    page.parent_id.clone_from(&new.parent_id);
+    if !new.icon.is_empty() {
+        page.fields
+            .insert(PAGE_ICON_FIELD.to_owned(), Value::from(new.icon.clone()));
+    }
+    // What the page says of itself and where it goes below are refused before its place
+    // among its siblings is: of a request that is wrong in both, the parent is named,
+    // whose pages the place was to be among.
+    let invalid = |source| StoreError::InvalidBlock {
+        id: page.id.clone(),
+        source,
+    };
+    page.validate().map_err(invalid)?;
+    let parent_type = if page.parent_id.is_empty() {
+        None
+    } else {
+        let found = comment_places::type_on_container(scope, &page.parent_id, wiki_id).await?;
+        Some(found.ok_or_else(|| invalid(BlockError::ParentNotOnContainer))?)
+    };
+    page_places::check(&page, kind, parent_type.as_ref())?;
+    let tree = page_tree(scope, wiki_id).await?;
+    tree.check_room(&page.parent_id, 1, 1, limits)
+        .map_err(invalid)?;
+    let place = tree
+        .place(&page.parent_id, new.after.as_deref(), "")
+        .map_err(invalid)?;
+    let renumbered = write_place(scope, &mut page, place).await?;
+    blocks::insert_block(scope, &mut page, user_id).await?;
+    Ok(Written::of(page, renumbered))
+}
+
 /// The pages of the wiki without their bodies, in no order.
 pub(crate) async fn page_nodes(
     scope: &mut Scope<'_>,
     wiki_id: &str,
 ) -> Result<Vec<PageNode>, StoreError> {
     let mut sql = scope.sql(
-        "SELECT id, parent_id, title, fields, created_at, updated_at FROM blocks \
-         WHERE container_id = ",
+        "SELECT id, parent_id, title, fields - 'frontmatter', created_at, updated_at \
+         FROM blocks WHERE container_id = ",
     );
     sql.bind(Id(wiki_id))
         .push_bind(" AND type = ", BlockType::Page.as_str());
@@ -248,7 +266,8 @@ pub(crate) async fn page_tree(
     scope: &mut Scope<'_>,
     wiki_id: &str,
 ) -> Result<PageTree, StoreError> {
-    let mut sql = scope.sql("SELECT id, parent_id, fields FROM blocks WHERE container_id = ");
+    let mut sql =
+        scope.sql("SELECT id, parent_id, fields - 'frontmatter' FROM blocks WHERE container_id = ");
     sql.bind(Id(wiki_id))
         .push_bind(" AND type = ", BlockType::Page.as_str());
     let mut nodes = Vec::new();

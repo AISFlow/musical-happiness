@@ -15,7 +15,7 @@ use super::super::import_form::{self, body_limit, refuse_unread};
 use super::super::{ApiResult, json_response};
 use super::{CATALOG, InWorkerWorkspace, checked_id};
 use crate::app::App;
-use crate::app::coldstart::{CatalogPlacesImported, PLACES_MAX_BYTES};
+use crate::app::import::coldstart::{CatalogPlacesImported, PLACES_MAX_BYTES};
 use crate::error::AppError;
 
 /// The text part naming the catalog the places go to.

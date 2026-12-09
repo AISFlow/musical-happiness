@@ -19,7 +19,9 @@ use super::super::import_form::{self, body_limit, refuse_unread};
 use super::super::workspace::{InLinked, InWorkspace};
 use super::super::{ApiResult, decode_object, json_response};
 use super::reading;
-use crate::app::coldstart::{BOOKMARKS_MAX_BYTES, OPML_MAX_BYTES, ReaderImported, ReaderSnapshots};
+use crate::app::import::coldstart::{
+    BOOKMARKS_MAX_BYTES, OPML_MAX_BYTES, ReaderImported, ReaderSnapshots,
+};
 use crate::app::{App, Slot};
 use crate::error::AppError;
 

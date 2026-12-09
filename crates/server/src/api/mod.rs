@@ -16,6 +16,7 @@ mod board_snapshot;
 mod board_spreadsheet;
 mod body;
 mod body_versions;
+mod booking_pages;
 mod calendar_feed;
 mod card_activity;
 mod card_comments;
@@ -43,6 +44,7 @@ mod email_change;
 mod email_verification;
 mod etag;
 mod favorites;
+mod feedback;
 mod file_leases;
 mod file_part;
 mod file_versions;
@@ -55,6 +57,7 @@ mod import_form;
 mod invitation_mail;
 mod invitations;
 mod items;
+mod knowledge;
 mod library;
 mod limits;
 mod lists;
@@ -93,6 +96,7 @@ mod search;
 mod session;
 mod shared;
 mod signup_cookie;
+mod signup_valve;
 mod subscriptions;
 mod system;
 mod teams;
@@ -122,8 +126,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTR
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
-use serde::Serialize;
-use utoipa_axum::router::OpenApiRouter;
+use {serde::Serialize, utoipa_axum::router::OpenApiRouter};
 
 pub(crate) use access::{
     BlockAction, refusal, require_admin, require_container_permission, require_container_visible,
@@ -144,10 +147,9 @@ use limits::{
 use crate::app::{App, Device};
 use crate::error::{AppError, Reason};
 
-/// The header that shows a request was sent by a script of the server's own pages, and
-/// its value. A browser does not let another site's page set it, which is one half of
-/// the API's protection against cross-site request forgery; see
-/// [`guard_against_forgery`].
+/// The header that shows a request was sent by a script of the server's own pages, and its value. A
+/// browser does not let another site's page set it, which is one half of the API's protection
+/// against cross-site request forgery; see [`guard_against_forgery`].
 const HEADER_REQUESTED_WITH: &str = "X-Requested-With";
 const HEADER_REQUESTED_WITH_XML: &str = "XMLHttpRequest";
 
@@ -224,6 +226,8 @@ fn routes() -> Routes {
         .merge(categories::routes())
         .merge(catalogs::routes())
         .merge(favorites::routes())
+        .merge(feedback::routes())
+        .merge(signup_valve::operator_routes())
         .merge(config::routes())
         .merge(files::routes())
         .merge(file_versions::routes())
@@ -249,11 +253,13 @@ fn routes() -> Routes {
         .merge(organizations::routes())
         .merge(overview::routes())
         .merge(references::routes())
+        .merge(knowledge::routes())
         .merge(graph::routes())
         .merge(search::routes())
         .merge(content_search::routes())
         .merge(public_links::routes())
         .merge(board_forms::routes())
+        .merge(booking_pages::routes())
         .merge(automations::routes())
         .merge(reactions::routes())
         .merge(subscriptions::routes())
@@ -268,7 +274,8 @@ fn routes() -> Routes {
         uploads: upload_routes(),
         shared: shared::routes()
             .merge(calendar_feed::feed_routes())
-            .merge(board_forms::public_routes()),
+            .merge(board_forms::public_routes())
+            .merge(booking_pages::public_routes()),
         mail_events: mail_events::routes(),
     }
 }
@@ -297,6 +304,7 @@ fn unauthenticated_routes() -> OpenApiRouter<App> {
         .merge(edu::unauthenticated_routes())
         .merge(invitations::unauthenticated_routes())
         .merge(oidc::unauthenticated_routes())
+        .merge(signup_valve::unauthenticated_routes())
         .merge(system::routes())
 }
 
@@ -366,29 +374,7 @@ pub fn admin_router() -> Router<App> {
         .layer(DefaultBodyLimit::disable())
 }
 
-/// Refuses requests that another site's page may have made a browser send.
-///
-/// A browser sends the session cookie along by itself, so a request that comes with it
-/// must show that the server's own pages sent it. Two things show that, and a request
-/// that changes something needs both:
-///
-/// * If it has an `Origin` header, the origin is the server's own (or one of
-///   `allowed_origins`). Browsers set the header on such requests and scripts cannot
-///   change it.
-/// * It has the header `X-Requested-With: XMLHttpRequest`, which a page of another site
-///   cannot add without the server's leave, and no leave is given. A request with a
-///   token in its `Authorization` header needs none: no browser adds that header by
-///   itself.
-///
-/// `GET`, `HEAD` and `OPTIONS` requests change nothing and are not checked: an image or
-/// a link can point at the API. A request without any session is checked like one with the cookie:
-/// a forged login would sign the browser in to somebody else's account.
-///
-/// The MCP server ([`mcp`]) needs no header: it reads no cookie, so a browser sends it
-/// nothing a page of another site could use, and a client that sends no token is told
-/// so (401) as the transport has it. Its `Origin` is checked all the same.
-/// The endpoints of the mail providers' events ([`mail_events`]) read no cookie either:
-/// their requests are verified by their own signatures.
+/// Refuses cross-site forged state-changing requests (`Origin` + `X-Requested-With`).
 pub(crate) async fn guard_against_forgery(
     State(app): State<App>,
     request: Request,

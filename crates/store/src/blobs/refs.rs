@@ -110,10 +110,6 @@ pub(crate) async fn dec_refs_in_tx(
     if refs.is_empty() {
         return Ok(Vec::new());
     }
-    if let Some(held) = scope.held_blob_refs() {
-        held.extend(refs.iter().map(|(id, org)| (id.clone(), org.clone(), -1)));
-        return Ok(Vec::new());
-    }
     let deltas: Vec<(String, Option<String>, i64)> = refs
         .iter()
         .map(|(id, org)| (id.clone(), org.clone(), -1))
@@ -137,17 +133,27 @@ pub(crate) async fn adjust_refs_in_tx(
     if deltas.is_empty() {
         return Ok(true);
     }
-    if deltas.iter().all(|(_, _, delta)| *delta <= 0)
-        && let Some(held) = scope.held_blob_refs()
-    {
-        held.extend_from_slice(deltas);
-        return Ok(true);
-    }
     let ids: Vec<&str> = deltas.iter().map(|(id, _, _)| id.as_str()).collect();
     let locked = lock_blobs_in_tx(scope, &ids).await?;
     Ok(apply_locked_deltas_in_tx(scope, &locked, deltas)
         .await?
         .is_some())
+}
+
+/// Decrements/increments blob references under `FOR UPDATE` and returns the object paths
+/// (`blobs/{blob_id}`) whose `ref_count` dropped to `0` (already doomed in `loose_objects`).
+pub(crate) async fn adjust_refs_returning_zeroed_in_tx(
+    scope: &mut Scope<'_>,
+    deltas: &[(String, Option<String>, i64)],
+) -> Result<Vec<String>, StoreError> {
+    if deltas.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<&str> = deltas.iter().map(|(id, _, _)| id.as_str()).collect();
+    let locked = lock_blobs_in_tx(scope, &ids).await?;
+    Ok(apply_locked_deltas_in_tx(scope, &locked, deltas)
+        .await?
+        .unwrap_or_default())
 }
 
 fn all_positive_locked(net: &BTreeMap<&str, i64>, locked: &[(String, String, i64, i64)]) -> bool {

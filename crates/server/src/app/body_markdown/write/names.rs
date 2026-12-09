@@ -60,6 +60,9 @@ pub(crate) struct ExportPlaces {
     /// The titles of what a reference names that the reader reads and the export does
     /// not hold.
     pub(crate) titles: HashMap<String, String>,
+    /// Whether what the export holds is linked by title, as a vault of notes links
+    /// ([`super::vault_links`]).
+    pub(crate) wiki_links: bool,
 }
 
 impl Exported {

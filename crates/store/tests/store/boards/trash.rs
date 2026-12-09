@@ -953,8 +953,9 @@ async fn purge_trash_returns_the_file_records_of_the_boards_it_removed() {
         .await
         .expect("the newer board is deleted");
 
-    let Purged { records, mut files } =
-        test.purge_trash(cutoff).await.expect("the trash is purged");
+    let Purged {
+        records, mut files, ..
+    } = test.purge_trash(cutoff).await.expect("the trash is purged");
     files.sort_by(|a, b| a.id.cmp(&b.id));
     assert_eq!(records, 3, "the old board and its two blocks");
     assert_eq!(
