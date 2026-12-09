@@ -51,6 +51,7 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n-rnr',
   'i18n-fsrs',
   'i18n-accounting',
+  'i18n-catalog',
   'i18n-reader',
 ]);
 
@@ -157,6 +158,8 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/accounting-data.ts',
   'src/lib/features/accounting-data/AccountingWorkbench.svelte',
   'src/lib/features/accounting-data/workbench.svelte.ts',
+  'src/app/CatalogPage.svelte',
+  'src/lib/api/catalogs.ts',
   'src/app/ReaderPage.svelte',
   'src/lib/api/reader.ts',
 ] as const;
@@ -219,6 +222,13 @@ export const LAZY_FEATURES: readonly {
       'src/app/AccountingNavButton.svelte',
       'src/lib/api/accounting-data.ts',
     ],
+  },
+  // The taste and place catalogs: fetched with their page (`CatalogPage`), their client
+  // with them (`ServerRequests.catalogs`), the vector map only when the map is shown.
+  {
+    directory: 'src/lib/features/catalog/',
+    opens: [],
+    elsewhere: ['src/lib/api/catalogs.ts', 'src/app/CatalogPage.svelte'],
   },
   // The reader (clips, feeds, highlights): its page is fetched when it is opened, its
   // client (`api/reader.ts`) on its first request.

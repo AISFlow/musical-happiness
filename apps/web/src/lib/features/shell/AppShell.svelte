@@ -40,7 +40,7 @@
 
   import { devReadout } from './dev.svelte.ts';
   import { DrawerHandoff } from './drawer-handoff.ts';
-  import { shellLayout } from './layout.ts';
+  import { drawerEntry, shellLayout, thenClosing } from './layout.ts';
   import { makeNew } from './new-container.ts';
   import ShellDialogs from './ShellDialogs.svelte';
   import { providePeopleOpener } from './people-opener.svelte.ts';
@@ -62,6 +62,7 @@
     onOpenTime?: (() => void) | undefined;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     graph?: { active: boolean; onOpen: () => void } | undefined;
+    catalog?: { active: boolean; onOpen: () => void } | undefined;
     secretNav?: Snippet<[() => void]> | undefined;
     reader?: { active: boolean; onOpen: () => void } | undefined;
     reviewsToday?: boolean;
@@ -102,6 +103,7 @@
     onOpenTime,
     todayHub,
     graph,
+    catalog,
     secretNav,
     reader,
     reviewsToday = false,
@@ -213,17 +215,12 @@
     sidebar.drawerOpen = false;
   }
 
-  const closeDrawerThen = (action?: () => void) =>
-    action ? () => (action(), (sidebar.drawerOpen = false), undefined) : undefined;
-  const drawerEntry = (entry?: { active: boolean; onOpen: () => void }) =>
-    entry && {
-      active: entry.active,
-      onOpen: () => void (entry.onOpen(), (sidebar.drawerOpen = false)),
-    };
-  const todayHubEntry = $derived(drawerEntry(todayHub));
-  const graphEntry = $derived(drawerEntry(graph));
   const closeDrawer = (): void => void (sidebar.drawerOpen = false);
-  const readerEntry = $derived(drawerEntry(reader));
+  const closeDrawerThen = (action?: () => void) => thenClosing(closeDrawer, action);
+  const todayHubEntry = $derived(drawerEntry(closeDrawer, todayHub));
+  const graphEntry = $derived(drawerEntry(closeDrawer, graph));
+  const catalogEntry = $derived(drawerEntry(closeDrawer, catalog));
+  const readerEntry = $derived(drawerEntry(closeDrawer, reader));
 
   const handoff = new DrawerHandoff();
   onDestroy(() => void handoff.cancel());
@@ -396,6 +393,7 @@
       onOpenTime={closeDrawerThen(onOpenTime)}
       todayHub={todayHubEntry}
       graph={graphEntry}
+      catalog={catalogEntry}
       {secretNav}
       onSecretNavOpened={closeDrawer}
       reader={readerEntry}

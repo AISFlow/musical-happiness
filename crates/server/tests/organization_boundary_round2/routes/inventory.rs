@@ -1,5 +1,9 @@
 //! Inventory of every operation under `/w/{workspaceId}`.
 
+// The paths of a catalog's entries, of one entry and of its cover.
+const CATALOG_ENTRIES: &str = "/catalogs/{catalogId}/entries";
+const CATALOG_ENTRY: &str = "/catalogs/{catalogId}/entries/{entryId}";
+const CATALOG_COVER: &str = "/catalogs/{catalogId}/entries/{entryId}/cover";
 const UNIT_NOTES: &str = "/courses/{courseId}/units/{unitId}/notes";
 const COURSE_NOTE: &str = "/courses/{courseId}/notes/{noteId}";
 const FSRS_CARD: &str = "/learning/fsrs/cards/{fsrsCardId}";
@@ -622,6 +626,23 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("POST", "/learning/fsrs/import/tsv", "importAnkiTsv"),
     ("GET", "/learning/fsrs/export/tsv", "exportAnkiTsv"),
+    ("GET", "/catalogs", "listCatalogs"),
+    ("POST", "/catalogs", "createCatalog"),
+    ("GET", "/catalogs/{catalogId}", "getCatalog"),
+    ("PATCH", "/catalogs/{catalogId}", "updateCatalog"),
+    ("DELETE", "/catalogs/{catalogId}", "deleteCatalog"),
+    ("GET", "/catalogs/{catalogId}/recap", "getCatalogRecap"),
+    ("GET", "/catalog-recap", "getWorkspaceCatalogRecap"),
+    ("POST", "/catalog-location/parse", "parseCatalogLocation"),
+    ("GET", "/catalog-entries", "listWorkspaceCatalogEntries"),
+    ("GET", CATALOG_ENTRIES, "listCatalogEntries"),
+    ("POST", CATALOG_ENTRIES, "createCatalogEntry"),
+    ("GET", CATALOG_ENTRY, "getCatalogEntry"),
+    ("PATCH", CATALOG_ENTRY, "updateCatalogEntry"),
+    ("DELETE", CATALOG_ENTRY, "deleteCatalogEntry"),
+    ("PUT", CATALOG_COVER, "putCatalogEntryCover"),
+    ("GET", CATALOG_COVER, "getCatalogEntryCover"),
+    ("DELETE", CATALOG_COVER, "deleteCatalogEntryCover"),
     ("POST", "/reader/clips", "clipReaderUrl"),
     ("GET", "/reader/feeds", "listReaderFeeds"),
     ("POST", "/reader/feeds", "createReaderFeed"),
@@ -970,14 +991,3 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/trips/{tripId}/export.geojson", "exportTripGeoJson"),
     ("GET", "/trips/{tripId}/export.ics", "exportTripIcs"),
 ];
-
-/// The operations of [`WORKSPACE_ROUTES`] that refuse a caller without a session, or a
-/// session the workspace does not take, with 401: all but the secret accounting data
-/// module's, which answer whoever they are hidden from as a path of no route (404, as
-/// `organization_boundary_round2/accounting_data.rs` and the API tests check).
-pub(in super::super) fn refusing_routes()
--> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
-    WORKSPACE_ROUTES
-        .iter()
-        .filter(|(_, suffix, _)| !suffix.starts_with("/accounting-data/"))
-}

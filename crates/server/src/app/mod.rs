@@ -30,6 +30,7 @@ mod card_filters;
 mod card_reverts;
 mod card_writes;
 mod cards;
+mod catalogs;
 mod category;
 mod category_containers;
 mod changes;
@@ -84,9 +85,12 @@ mod operator_mail;
 mod operator_plans;
 mod operator_secret_modules;
 mod org_admin;
+mod org_deletion;
 mod organizations;
 mod overview;
 mod pages;
+mod passkey_login;
+mod passkeys;
 mod password_reset;
 mod plans;
 mod presence;
@@ -145,6 +149,7 @@ mod shared_reads;
 mod signups;
 mod sso;
 mod startup;
+mod step_up;
 mod store_metrics;
 mod subscriptions;
 mod teams;
@@ -180,6 +185,7 @@ pub use body_markdown::{BodyInMarkdown, MarkdownReader, body_of_markdown};
 pub use caller::{Caller, CallerAuth};
 pub use card_filters::{CardsFilter, CardsOrder, CardsUnder};
 pub use cards::CardPreviews;
+pub use catalogs::StoredCover;
 pub use category_containers::DEFAULT_CATEGORY_CONTAINERS;
 pub use course_events::MEETING_REMINDER_WINDOW_MILLIS;
 pub use course_schedules::CourseEnrollment;
@@ -301,17 +307,14 @@ struct Inner {
     metrics: Metrics,
     /// Work that continues after a response was sent: websocket broadcasts and webhooks.
     background: TaskTracker,
-    /// Held while a user's default category is looked for and created, so that two
-    /// requests of a new user do not each create one.
+    /// Held while a user's default category is found or made: two requests make one.
     default_category: tokio::sync::Mutex<()>,
     /// Held while an upload session is opened (`uploads::create_tus_upload`) so pending
     /// session-count and byte-share checks stay serialized with row insertion.
     opening_upload: tokio::sync::Mutex<()>,
-    /// Held while the list of whom to tell is worked off (`notifications::tend`): one
-    /// run at a time.
+    /// Held while whom to tell is worked off (`notifications::tend`): one run at a time.
     telling: tokio::sync::Mutex<()>,
-    /// The turns of telling the reactions to a block (`reactions::TellingTurns`): what
-    /// is read last of a block is told last.
+    /// The turns of telling a block's reactions: what is read last is told last.
     telling_reactions: reactions::TellingTurns,
     /// Per-server & per-org large upload caps, in-flight S3 part semaphore, and active sink tracking.
     upload_concurrency: upload_limits::UploadConcurrency,
@@ -394,8 +397,7 @@ impl App {
         self.store.clock().now_millis()
     }
 
-    /// Overrides the clock used by course schedule "today" calculations in tests.
-    /// Pass `None` to restore the real system clock.
+    /// Overrides the clock of course schedules' "today" in tests; `None` restores the real one.
     ///
     /// # Panics
     ///

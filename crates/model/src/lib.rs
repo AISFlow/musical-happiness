@@ -25,6 +25,7 @@ mod card_event;
 mod card_order;
 mod card_property;
 mod card_revert;
+pub mod catalog;
 mod category;
 mod client_config;
 mod collection_source;
@@ -65,11 +66,13 @@ mod notification;
 mod oidc;
 mod oidc_domains;
 mod org_admin;
+pub mod org_deletion;
 mod org_kind;
 mod organization;
 mod overview;
 mod page;
 mod page_tree;
+pub mod passkey;
 mod person_name;
 mod personal_data;
 mod problem;
@@ -208,12 +211,10 @@ pub use category::{
     CategoryError, CategoryType, ContainerCategoryWebsocketData, DEFAULT_CATEGORY_NAME,
     SidebarVisibility,
 };
-pub use client_config::ClientConfig;
 pub use collection_source::{
     AccountOrigin, CollectionNotice, CollectionSource, DirectCollection, InvitationCollection,
     OidcCollection, SuspensionLaw, SuspensionRight,
 };
-pub use comment_version::CommentVersion;
 pub use compliance::{
     AdminPrivilegeChannel, AdminPrivilegeEntry, AdminPrivilegePage, ConsentRecord, ConsentSource,
     OPERATOR_NOTE_MAX_CHARS, OPERATOR_REASON_MAX_CHARS, OPERATOR_REGISTER_DEFAULT_LIMIT,
@@ -270,7 +271,6 @@ pub use date_value::{
     DateValueError, add_days, check_date_value, date_property_ids, day_at, days_between,
     is_calendar_date, move_dates, utc_date,
 };
-pub use deleted_item::DeletedItem;
 pub use diary::{
     DAYS_PER_LIST, DIARIES_PER_SPACE, DeletedDiaryEntry, DiaryDate, DiaryDay, DiaryEntry,
     DiaryEntryPatch, DiaryMaking, DiaryRun, ENTRIES_PER_DIARY, ENTRY_BODY_UPDATED_AT_FIELD,
@@ -323,8 +323,6 @@ pub use handle::{
     derive_handle_base, handle, handle_member, made_handle_in_password, numbered_handles,
     random_handle,
 };
-pub use hidden::is_invisible_or_control;
-pub use id::{is_id, new_id};
 pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
     Invitation, InvitationMail, InvitationPreview, InvitationToken, NewInvitation,
@@ -498,3 +496,5 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;
+pub use {client_config::ClientConfig, comment_version::CommentVersion, deleted_item::DeletedItem};
+pub use {hidden::is_invisible_or_control, id::is_id, id::new_id};

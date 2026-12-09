@@ -7,8 +7,10 @@
 
   import OperatorAdminPage from '$lib/features/operator-admin/OperatorAdminPage.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { passkeysSupported } from '$lib/logic/webauthn.ts';
   import { confirmPassword } from '$lib/state/account.ts';
   import { isSignedOut, type OperatorAdminApi } from '$lib/state/backend.ts';
+  import type { Security } from '$lib/state/security.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -19,11 +21,16 @@
   interface Props {
     workspace: Workspace;
     loadApi: () => Promise<OperatorAdminApi>;
+    /** Passkeys and the step-up (`Account.security`): a passkey steps up as the password does. */
+    security?: (() => Promise<Security>) | undefined;
     router: Router;
     onPoliciesUpdated: () => void;
   }
 
-  let { workspace, loadApi, router, onPoliciesUpdated }: Props = $props();
+  let { workspace, loadApi, security, router, onPoliciesUpdated }: Props = $props();
+
+  /** The account has a passkey, and this browser uses them: it is offered beside the password. */
+  let passkeyOffered = $state(false);
 
   let store = $state.raw<OperatorAdminStore | undefined>(undefined);
   let loadFailed = $state(false);
@@ -52,14 +59,35 @@
 
   onMount(() => {
     void mountStore();
+    if (security && passkeysSupported()) {
+      security()
+        .then((calls) => calls.stepUpState())
+        .then(
+          (state) => {
+            if (alive) passkeyOffered = state.passkey;
+          },
+          () => undefined,
+        );
+    }
     return () => {
       alive = false;
     };
   });
 
   async function confirmStepUp(password: string): Promise<void> {
+    await steppedUp(() => confirmPassword(workspace, password));
+  }
+
+  async function stepUpWithPasskey(): Promise<void> {
+    if (!security) return;
+    const calls = await security();
+    await steppedUp(() => calls.stepUpWithPasskey());
+  }
+
+  /** Steps up with `step`, and reads again what the console was refused. */
+  async function steppedUp(step: () => Promise<void>): Promise<void> {
     try {
-      await confirmPassword(workspace, password);
+      await step();
     } catch (error) {
       if (isSignedOut(error)) {
         workspace.report('load', error);
@@ -87,6 +115,7 @@
       router.go({});
     }}
     onConfirmPassword={confirmStepUp}
+    onPasskey={passkeyOffered ? stepUpWithPasskey : undefined}
   />
 {:else if loadFailed}
   <main class="grid min-h-dvh place-items-center p-4">

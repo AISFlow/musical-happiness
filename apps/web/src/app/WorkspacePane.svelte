@@ -17,6 +17,7 @@
   const studioPageChunk = new LazyChunk(() => import('./DocumentStudioPage.svelte'));
   const accountingPageChunk = new LazyChunk(() => import('./AccountingDataPage.svelte'));
   const graphPageChunk = new LazyChunk(() => import('./GraphPage.svelte'));
+  const catalogPageChunk = new LazyChunk(() => import('./CatalogPage.svelte'));
   const readerPageChunk = new LazyChunk(() => import('./ReaderPage.svelte'));
 </script>
 
@@ -33,6 +34,7 @@
   import { confirmPassword } from '$lib/state/account.ts';
   import { isOwnSpace, type WorkspaceInfo } from '$lib/state/backend.ts';
   import { newKinds } from '$lib/state/new-container.ts';
+  import { isGuest } from '$lib/state/people.ts';
   import { readerIn } from '$lib/state/reader-types.ts';
   import { followDeviceTimeZone } from '$lib/state/time-zone-sync.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -286,6 +288,17 @@
     <LazyView chunk={graphPageChunk}>
       {#snippet children(GraphPage)}
         <GraphPage {workspace} {router} {workspaceId} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
+{:else if router.route.kind === 'catalog'}
+  {#if workspace.backend.catalogs && !isGuest(workspace)}
+    {@const workspaceId = router.route.workspaceId}
+    <LazyView chunk={catalogPageChunk}>
+      {#snippet children(CatalogPage)}
+        <CatalogPage {workspace} {workspaceId} />
       {/snippet}
     </LazyView>
   {:else}

@@ -125,9 +125,12 @@ impl<'de> serde::Deserialize<'de> for JsonObjectOnly {
 pub(crate) struct BridgeDocument(Bytes);
 
 impl BridgeDocument {
-    /// `bytes` if they are one JSON object (synchronously, O(1) heap overhead).
+    /// `bytes` if they are one JSON object (synchronously, O(1) heap overhead): UTF-8
+    /// throughout, which the check of the object alone does not read in the strings it
+    /// skips, as they are passed on as `application/json`.
     fn checked_sync(bytes: Bytes) -> Result<Self, BridgeFailure> {
-        serde_json::from_slice::<JsonObjectOnly>(&bytes).map_err(|_| BridgeFailure::Malformed)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| BridgeFailure::Malformed)?;
+        serde_json::from_str::<JsonObjectOnly>(text).map_err(|_| BridgeFailure::Malformed)?;
         Ok(Self(bytes))
     }
 
@@ -402,7 +405,16 @@ mod tests {
         // Exercise the spawn_blocking path (> SMALL_ANSWER_BYTES).
         let large = format!("{{\"v\":\"{}\"}}", "x".repeat(SMALL_ANSWER_BYTES + 16));
         assert!(BridgeDocument::checked(Bytes::from(large)).await.is_ok());
-        for bytes in [&b"[1]"[..], b"\"text\"", b"{", b"", b"null", b"{}{}"] {
+        let not_utf8 = b"{\"v\":\"\xff\"}";
+        for bytes in [
+            &b"[1]"[..],
+            b"\"text\"",
+            b"{",
+            b"",
+            b"null",
+            b"{}{}",
+            not_utf8,
+        ] {
             assert_eq!(
                 BridgeDocument::checked(Bytes::copy_from_slice(bytes)).await,
                 Err(BridgeFailure::Malformed),

@@ -10,6 +10,7 @@
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Extension, FromRequestParts, RawPathParams, Request, State};
+use axum::http::HeaderMap;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
 use axum::middleware;
@@ -98,10 +99,12 @@ fn is_backend_outage(error: &AppError) -> bool {
 
 /// Pre-middleware authorization gate: checks the session without recording session use
 /// (so denied callers never get `Set-Cookie`), verifies shared-org non-guest membership
-/// and `secret_accounting_enabled`, and returns `no_route()` for every non-outage refusal.
-async fn gate_check(parts: &Parts, app: &App, workspace_id: &str) -> Result<(), AppError> {
+/// (by the organization's rule of which sessions open it) and `secret_accounting_enabled`,
+/// and returns `no_route()` for every non-outage refusal. An export asks it again before
+/// it stores anything.
+async fn gate_check(headers: &HeaderMap, app: &App, workspace_id: &str) -> Result<(), AppError> {
     let Some(credential) =
-        http_credentials::session_credential(app.authenticator().session_cookie(), &parts.headers)
+        http_credentials::session_credential(app.authenticator().session_cookie(), headers)
     else {
         return Err(no_route());
     };
@@ -146,7 +149,7 @@ async fn dispatch(
     else {
         return no_route().into_response();
     };
-    if let Err(error) = gate_check(&parts, &app, &workspace_id).await {
+    if let Err(error) = gate_check(&parts.headers, &app, &workspace_id).await {
         return error.into_response();
     }
     let Ok(response) = inner
@@ -267,6 +270,8 @@ async fn handle_preview(AccountingWorkspace(ws): AccountingWorkspace, body: Byte
 /// organization's storage), and atomically makes a card on the board, named by the file,
 /// with it attached. For the board's editors (403 otherwise; 404 for a missing or
 /// template board). The format's extension is added to `fileName` where it is missing.
+/// The session is asked again, as for any route of the module, once the extraction is in
+/// and before anything is stored: 404 as for no route if it no longer opens the module.
 /// 413 if the extraction is over 50 MiB or the file limit, 507 `storage_full`, and 400,
 /// 429, 503 and 404 as `previewAccountingExtraction`.
 #[utoipa::path(
@@ -278,7 +283,12 @@ async fn handle_preview(AccountingWorkspace(ws): AccountingWorkspace, body: Byte
     request_body = AccountingExportRequest,
     responses((status = 201, description = "The stored file.", body = AccountingExport)),
 )]
-async fn handle_export(AccountingWorkspace(ws): AccountingWorkspace, body: Bytes) -> ApiResult {
+async fn handle_export(
+    State(app): State<App>,
+    headers: HeaderMap,
+    AccountingWorkspace(ws): AccountingWorkspace,
+    body: Bytes,
+) -> ApiResult {
     let request: AccountingExportRequest = decode_object(&body)?;
     request.extraction.check().map_err(refused)?;
     let name = export_name(&request)?;
@@ -296,9 +306,22 @@ async fn handle_export(AccountingWorkspace(ws): AccountingWorkspace, body: Bytes
     if !is_a_board_here {
         return Err(AppError::not_found("board").with_field("containerId"));
     }
+    let streamed = ws.app.accounting_stream_export(&user_id, &request).await?;
+    // The session may have ended, or the organization come to refuse it (its provider
+    // made the only way in), while the extraction streamed.
+    if let Err(refused) = gate_check(&headers, &app, &ws.workspace_id).await {
+        streamed.give_up().await;
+        return Err(refused);
+    }
     let stored = ws
         .app
-        .accounting_export(&ws.workspace_id, &user_id, &request, &name)
+        .accounting_store_export(
+            &ws.workspace_id,
+            &user_id,
+            &request.container_id,
+            streamed,
+            &name,
+        )
         .await?;
     Ok(created(&AccountingExport {
         file_id: stored.file_id,

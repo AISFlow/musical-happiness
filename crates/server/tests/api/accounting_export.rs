@@ -7,9 +7,15 @@ use fvoci_model::{Container, ListedFile};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::accounting_data::{enabled_with, routes, sent, spec};
-use crate::common::{ApiResponse, Client, ROOT_WORKSPACE_ID, ROOT_WS};
+use crate::accounting_data::{enabled_with, routes, sent, spec, switch, switched_on};
+use crate::board_broadcasts::WorkspaceSocket;
+use crate::board_forms::select;
+use crate::common::{ApiResponse, Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer};
 use crate::fake_accounting::{ExportBody, FakeAccounting, RELEASE_ID, SMALL_CSV, SPEC_SHA256};
+use crate::fake_oidc::FakeProvider;
+use crate::oidc::{org_of, set_provider, with_key_and_private_addresses};
+use crate::plans::operator;
+use crate::sso::{Passwords, admin_through_provider, require_sso};
 
 /// One byte over what an export may be.
 const OVER: usize = 50 * 1024 * 1024 + 1;
@@ -231,5 +237,143 @@ async fn template_boards_are_refused_and_mid_export_revocation_leaves_no_orphan_
         "failed export must not leak org storage quota"
     );
 
+    ts.teardown().await;
+}
+
+/// The organization's storage counted for the board `board_id`'s organization, used and
+/// reserved together.
+async fn storage_of(ts: &TestServer, board_id: &str) -> i64 {
+    let org_id = ts.app.store().org_of_container(board_id).await;
+    let tenant = fvoci_store::Tenant::org(&org_id.expect("org of board")).expect("org tenant");
+    let org_store = ts.app.store().scoped(tenant);
+    org_store
+        .organization_storage_bytes()
+        .await
+        .expect("storage")
+}
+
+/// An organization that comes to take only its provider's sessions while an export
+/// streams stores nothing for a password session it no longer opens to: the export is
+/// answered as no route, as at the door, and leaves no file and no byte of storage.
+#[tokio::test]
+async fn an_export_walled_off_mid_stream_by_the_provider_stores_nothing() {
+    let fake = FakeProvider::start().await;
+    let bridge = FakeAccounting::start().await;
+    let settings = bridge.settings();
+    let ts = Setup::local_mode()
+        .trusting_oidc_provider(&fake.certificate_der)
+        .configure(with_key_and_private_addresses)
+        .configure(move |config| config.accounting_data = settings)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    set_provider(&ts, &org_id, &fake).await;
+    let sso_admin = admin_through_provider(&ts, &fake, &org_id).await;
+    let op = operator(&ts, &ts.client).await;
+    switch(&op, &org_id, &switched_on("walled mid export"))
+        .await
+        .check_ok();
+    let drive = board(&op).await;
+    let storage_before = storage_of(&ts, &drive.id).await;
+
+    let (entered, release) = bridge.pause_next_export();
+    let walling = async {
+        entered.notified().await;
+        require_sso(&sso_admin, &org_id, &fake, Passwords::Refused)
+            .await
+            .check_ok();
+        release.notify_one();
+    };
+    let (walled, ()) = tokio::join!(export(&op, &drive.id), walling);
+    assert_eq!(walled.status, StatusCode::NOT_FOUND, "{}", walled.text());
+    assert!(
+        walled.text().contains("route not found"),
+        "{}",
+        walled.text()
+    );
+    assert!(files_of(&sso_admin, &drive.id).await.is_empty(), "no file");
+    assert_eq!(storage_of(&ts, &drive.id).await, storage_before, "no byte");
+    let stored: AccountingExport = export(&sso_admin, &drive.id).await.created_json();
+    assert_eq!(files_of(&sso_admin, &drive.id).await.len(), 1, "{stored:?}");
+    ts.teardown().await;
+    fake.stop();
+}
+
+/// The board's rules run on the card an export makes, and what they did is told with it.
+#[tokio::test]
+async fn the_rules_of_the_board_run_on_the_card_an_export_makes_and_are_told() {
+    let bridge = FakeAccounting::start().await;
+    let (ts, client, _) = enabled_with(&bridge).await;
+    let drive: Container = client
+        .post(
+            &format!("{ROOT_WS}/boards"),
+            &json!({
+                "workspaceId": ROOT_WORKSPACE_ID,
+                "title": "Data drive",
+                "visibility": "private",
+                "cardProperties": [select("kind", &["bug", "idea"])],
+            }),
+        )
+        .await
+        .created_json();
+    let rule = json!({
+        "name": "Exports are ideas",
+        "trigger": {"type": "cardCreated"},
+        "actions": [{"type": "setProperty", "propertyId": "kind",
+                     "value": {"kind": "option", "optionId": "idea"}}],
+    });
+    client
+        .post(&format!("{ROOT_WS}/boards/{}/automations", drive.id), &rule)
+        .await
+        .check_created();
+    let me = client.me().await;
+    let mut socket = WorkspaceSocket::subscribe(&ts, &client, ROOT_WORKSPACE_ID, &me.id).await;
+    socket.drain().await;
+
+    let stored: AccountingExport = export(&client, &drive.id).await.created_json();
+    let told = socket.drain().await;
+    let told_as_an_idea = told.iter().any(|message| {
+        message["type"] == json!("blockChanged")
+            && message["block"]["id"] == json!(stored.card_id)
+            && message["block"]["fields"]["properties"]["kind"] == json!("idea")
+    });
+    assert!(told_as_an_idea, "{told:?}");
+    ts.teardown().await;
+}
+
+/// A status asks the service two things at once, and each counts against the caps: with
+/// three of the user's four calls held, it is refused as busy, and asked again once they
+/// are done.
+#[tokio::test]
+async fn a_status_counts_both_of_its_calls_against_the_caps() {
+    let bridge = FakeAccounting::start().await;
+    let (ts, client, _) = enabled_with(&bridge).await;
+    let drive = board(&client).await;
+    let hold = bridge.hold_exports();
+    let status = format!("{ROOT_WS}/accounting-data/status");
+    let busy = async {
+        hold.entered(3).await;
+        let busy = client.get(&status).await;
+        hold.release(3);
+        busy
+    };
+    let (first, second, third, busy) = tokio::join!(
+        export(&client, &drive.id),
+        export(&client, &drive.id),
+        export(&client, &drive.id),
+        busy,
+    );
+    assert_eq!(
+        busy.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{}",
+        busy.text()
+    );
+    for done in [first, second, third] {
+        done.check_created();
+    }
+    client.get(&status).await.check_ok();
     ts.teardown().await;
 }

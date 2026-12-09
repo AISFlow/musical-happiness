@@ -39,3 +39,19 @@ export function shellLayout(shape: SidebarShape, collapsed: boolean): ShellLayou
         : { list: 'beside', drawer: false, strip: false, menuButton: false };
   }
 }
+
+/** A sidebar entry that opens a page: whether its page is open, and how it opens. */
+export interface NavEntry {
+  active: boolean;
+  onOpen: () => void;
+}
+
+/** `entry` as the drawer offers it: opening it closes the drawer (`close`) too. */
+export function drawerEntry(close: () => void, entry?: NavEntry): NavEntry | undefined {
+  return entry && { active: entry.active, onOpen: () => void (entry.onOpen(), close()) };
+}
+
+/** `action`, then the drawer closed (`close`); nothing where there is no action. */
+export function thenClosing(close: () => void, action?: () => void): (() => void) | undefined {
+  return action ? () => void (action(), close()) : undefined;
+}
