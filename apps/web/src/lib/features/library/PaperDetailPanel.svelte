@@ -12,6 +12,7 @@
   import QuoteIcon from '@lucide/svelte/icons/quote';
   import { untrack } from 'svelte';
 
+  import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isOwnSpace, type CardSummary } from '$lib/state/backend.ts';
   import type { PaperBacklinkView } from '$lib/state/library-types.ts';
@@ -45,13 +46,8 @@
   const fileName = $derived(
     item?.fileName ?? (store.selected?.kind === 'file' ? store.selected.title : undefined),
   );
-  async function copyCitation(text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // No clipboard here (a page not served securely): nothing was copied.
-    }
-  }
+  /** The citation the browser last refused to copy: said until one is copied, for it alone. */
+  let copyRefused = $state<string | undefined>(undefined);
 
   const canShareToWorkspace = $derived(Boolean(item?.isOwner && !isOwnSpace(workspace.info)));
   const boards = $derived(workspace.containers.filter((c) => c.kind === 'board' && !c.isTemplate));
@@ -180,18 +176,28 @@
               {#if item.doi}<span>DOI: {item.doi}</span>{/if}
               {#if item.citekey}
                 {@const cite = `[@${item.citekey}]`}
-                <button
-                  type="button"
-                  class="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted"
-                  title={m.library_copy_citation()}
-                  aria-label={m.library_copy_citation_named({ citation: cite })}
-                  data-testid="library-copy-citation"
-                  onclick={() => {
-                    void copyCitation(cite);
-                  }}
-                >
-                  {cite}
-                </button>
+                <span class="flex items-center gap-1">
+                  <code class="rounded bg-muted px-1.5 py-0.5" data-testid="library-citation">
+                    {cite}
+                  </code>
+                  <CopyButton
+                    iconOnly
+                    variant="ghost"
+                    text={cite}
+                    label={m.library_copy_citation_named({ citation: cite })}
+                    testId="library-copy-citation"
+                    onCopied={() => {
+                      copyRefused = undefined;
+                    }}
+                    onFailed={() => {
+                      copyRefused = cite;
+                    }}
+                  />
+                </span>
+                <!-- In the page with the citation: a live region that appears with its words is often not read. -->
+                <span role="alert" class="text-destructive empty:hidden">
+                  {copyRefused === cite ? m.library_copy_citation_failed({ citation: cite }) : ''}
+                </span>
               {/if}
               <span data-testid="library-detail-visibility">
                 {item.visibility === 'workspace'

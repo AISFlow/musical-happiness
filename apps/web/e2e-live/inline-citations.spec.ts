@@ -137,7 +137,8 @@ test('a citation previews the paper its key names for the reader and opens it in
     await page.getByTestId('citation-preview-open').click();
     await expect(page.getByTestId('library-screen')).toBeVisible();
     await expect(page.getByTestId('library-detail-title')).toHaveText('Attention Is All You Need');
-    await expect(page.getByTestId('library-copy-citation')).toHaveText(`[@${KEY}]`);
+    await expect(page.getByTestId('library-citation')).toHaveText(`[@${KEY}]`);
+    await expect(page.getByTestId('library-copy-citation')).toBeVisible();
 
     const downloading = page.waitForEvent('download');
     await page.getByTestId('library-export-item').click();
