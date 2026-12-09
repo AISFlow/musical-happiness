@@ -17,10 +17,13 @@ pub(crate) mod ics;
 mod ics_lines;
 mod ics_rrule;
 pub(crate) mod ics_time;
+#[cfg(test)]
+mod task_tree_tests;
 pub(crate) mod tasks;
 mod tasks_csv;
 mod tasks_json;
 mod tasks_recurrence;
+mod tasks_tree;
 #[cfg(test)]
 mod tests;
 

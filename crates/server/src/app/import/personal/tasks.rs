@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::tasks_csv::parse_tasks_csv;
 use super::tasks_json::parse_tasks_json;
+use super::tasks_tree::{Moved, TaskTree};
 use super::{
     BoardDraft, DraftCard, DraftComment, PrimaryView, TaskPriority, decode_text_flexible,
     file_stem_or, normalize_title,
@@ -117,7 +118,7 @@ pub(crate) fn convert_tasks_bytes(
     }
 
     let parsed = if trimmed.starts_with('{') || trimmed.starts_with('[') {
-        parse_tasks_json(bytes, &text, format, limits, &mut summary)?
+        parse_tasks_json(&text, format, limits, &mut summary)?
     } else {
         parse_tasks_csv(&text, format, &mut summary)?
     };
@@ -205,21 +206,21 @@ fn build_draft_cards(
     body_budget: &mut BodyBudget,
     summary: &mut ImportSummary,
 ) -> Result<BuiltTaskCards, AppError> {
-    let ordered_indices = topological_task_order(tasks);
+    let tree = TaskTree::of(tasks);
     let mut key_to_temp_id: HashMap<String, String> = HashMap::with_capacity(tasks.len());
-    let mut depth_by_key: HashMap<String, usize> = HashMap::with_capacity(tasks.len());
+    let mut temp_ids = vec![String::new(); tasks.len()];
     let mut cards = Vec::with_capacity(tasks.len());
     let mut all_tags = Vec::new();
     let mut seen_tags = HashSet::new();
     let mut has_priority = false;
 
-    for idx in ordered_indices {
+    for &idx in &tree.order {
         let item = &tasks[idx];
         let temp_id = new_id();
-        let (parent_temp_id, depth) =
-            resolve_parent_temp(item, &key_to_temp_id, &depth_by_key, tasks, summary);
+        let parent_temp_id = tree.parent[idx].map(|parent| temp_ids[parent].clone());
+        warn_of_move(tree.moved[idx], &item.title, summary);
+        temp_ids[idx].clone_from(&temp_id);
         key_to_temp_id.insert(item.key.clone(), temp_id.clone());
-        depth_by_key.insert(item.key.clone(), depth);
 
         let title = normalize_title(&item.title, "Untitled task", summary);
         let body = build_task_body(
@@ -302,81 +303,18 @@ fn settle_kanban_columns(mut discovered: Vec<String>) -> (Vec<String>, String, S
     (discovered, done_col, default_open)
 }
 
-fn topological_task_order(tasks: &[RawTaskItem]) -> Vec<usize> {
-    let index_by_key: HashMap<&str, usize> = tasks
-        .iter()
-        .enumerate()
-        .map(|(i, t)| (t.key.as_str(), i))
-        .collect();
-    let mut state = vec![0_u8; tasks.len()];
-    let mut order = Vec::with_capacity(tasks.len());
-    for i in 0..tasks.len() {
-        visit_task(i, tasks, &index_by_key, &mut state, &mut order);
-    }
-    order
-}
-
-fn visit_task(
-    idx: usize,
-    tasks: &[RawTaskItem],
-    index_by_key: &HashMap<&str, usize>,
-    state: &mut [u8],
-    order: &mut Vec<usize>,
-) {
-    if state[idx] != 0 {
-        return;
-    }
-    state[idx] = 1;
-    if let Some(parent_key) = tasks[idx].parent_key.as_deref()
-        && let Some(&p_idx) = index_by_key.get(parent_key)
-        && state[p_idx] == 0
-    {
-        visit_task(p_idx, tasks, index_by_key, state, order);
-    }
-    state[idx] = 2;
-    order.push(idx);
-}
-
-fn resolve_parent_temp(
-    item: &RawTaskItem,
-    key_to_temp_id: &HashMap<String, String>,
-    depth_by_key: &HashMap<String, usize>,
-    all_tasks: &[RawTaskItem],
-    summary: &mut ImportSummary,
-) -> (Option<String>, usize) {
-    let Some(parent_key) = item.parent_key.as_deref() else {
-        return (None, 1);
-    };
-    let Some(parent_temp) = key_to_temp_id.get(parent_key) else {
-        return (None, 1);
-    };
-    let max_depth = usize::try_from(MAX_CARD_DEPTH).unwrap_or(3);
-    let parent_depth = depth_by_key.get(parent_key).copied().unwrap_or(1);
-    if parent_depth < max_depth {
-        return (Some(parent_temp.clone()), parent_depth + 1);
-    }
-    // Clamp deeper nesting to the nearest ancestor at depth `MAX_CARD_DEPTH - 1`.
-    let mut cur = parent_key;
-    for _ in 0..8 {
-        let Some(parent_item) = all_tasks.iter().find(|t| t.key == cur) else {
-            break;
-        };
-        let Some(grand) = parent_item.parent_key.as_deref() else {
-            break;
-        };
-        if depth_by_key.get(grand).copied().unwrap_or(1) < max_depth
-            && let Some(grand_temp) = key_to_temp_id.get(grand)
-        {
-            summary.push_warning(
-                ImportWarningCode::ContentTruncated,
-                &item.title,
-                format!("sub-task nesting clamped to maximum card depth ({MAX_CARD_DEPTH})"),
-            );
-            return (Some(grand_temp.clone()), max_depth);
+/// Says where a task is not where its export put it.
+fn warn_of_move(moved: Option<Moved>, title: &str, summary: &mut ImportSummary) {
+    let reason = match moved {
+        None => return,
+        Some(Moved::UnderAncestor) => {
+            format!("sub-task nesting clamped to maximum card depth ({MAX_CARD_DEPTH})")
         }
-        cur = grand;
-    }
-    (None, 1)
+        Some(Moved::OutOfCycle) => {
+            "its parents lead back to it: imported as a top-level card".to_owned()
+        }
+    };
+    summary.push_warning(ImportWarningCode::ContentTruncated, title, reason);
 }
 
 fn build_task_body(
