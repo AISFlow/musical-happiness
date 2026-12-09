@@ -54,18 +54,14 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import {
-    CARD_WORDS,
-    ENTRY_WORDS,
     FORMULA_DROPPED,
     FILE_DROPPED,
     IMAGE_DROPPED,
     KEPT_SAID,
     LATE_NOTE,
     lostNote,
-    PAGE_WORDS,
     roomNote,
-    UNIT_WORDS,
-    type BodyWords,
+    WORDS_OF,
   } from './body-notes.ts';
   import type { KeepOutcome } from './body-versions.svelte.ts';
   import { joinOnPress, keysOutside } from './body-presses.ts';
@@ -154,11 +150,7 @@
   /** How long what came of the keys is shown: long enough to read, gone before it is old news. */
   const KEPT_SHOWN = 6000;
 
-  const words = $derived(
-    { card: CARD_WORDS, page: PAGE_WORDS, entry: ENTRY_WORDS, unit: UNIT_WORDS }[
-      of
-    ] satisfies BodyWords,
-  );
+  const words = $derived(WORDS_OF[of]);
 
   const workspace = $derived(container.workspace);
   const unfurlBookmark = $derived(

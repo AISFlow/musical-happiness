@@ -128,19 +128,14 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   /** The AI assistant of the organizations the reader works in. */
   readonly assistant: ServerAssistant;
   /** The trips' calls, fetched as their own chunk the first time a trip is opened (`trips.ts`). */
-  readonly trips = (): Promise<Trips> =>
-    (this.#trips ??= import('./trips.ts').then(
+  readonly trips = lazyClient<Trips>(() =>
+    import('./trips.ts').then(
       ({ ServerTrips }) =>
         new ServerTrips(this.#http, (made) => {
           this.learnPlaces(made);
         }),
-      (error: unknown) => {
-        // Not kept: the next trip opened asks for the chunk again.
-        this.#trips = undefined;
-        throw error;
-      },
-    ));
-  #trips: Promise<Trips> | undefined;
+    ),
+  );
   /** The accounting data module's calls, fetched as their own chunk when its page opens. */
   readonly accountingData = lazyClient<AccountingData>(() =>
     import('./accounting-data.ts').then(

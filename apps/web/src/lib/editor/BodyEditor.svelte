@@ -31,10 +31,8 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
 
-  import { actionButtonEntry, slashEntries, syncedBlockEntry } from './block-menu.ts';
-  import { boardViewEntry, type BoardViewOptions } from './board-view.ts';
-  import type { BookmarkCardOptions } from './bookmark-card.ts';
-  import { noteQueryEntry } from './note-query.ts';
+  import { slashEntries } from './block-menu.ts';
+  import { bodyEmbeds } from './body-embeds.ts';
   import { BodyTidy, fromTidy } from './body-tidy.ts';
   import './column-layout.css';
   import EditorTools from './EditorTools.svelte';
@@ -59,10 +57,8 @@
   import { MovesKept } from './moves-kept.ts';
   import type { ReferenceOptions } from './reference.ts';
   import { emptyDoc, isEmptyDoc, toStoredDoc, validateDoc, type DocNode } from './schema.ts';
-  import { choiceList, suggestionList } from './suggestion-list.ts';
-  import { SlashMenu, type SlashEntry } from './slash-menu.ts';
-  import type { TransclusionOptions } from './transclusion.ts';
-  import { transclusionEntry } from './transclusion-suggest.ts';
+  import { suggestionList } from './suggestion-list.ts';
+  import { SlashMenu } from './slash-menu.ts';
   import { BodyUpload, fromUpload } from './uploads.ts';
   import { SaveKey } from './save-key.ts';
 
@@ -217,51 +213,16 @@
     },
   });
 
-  /**
-   * The board views of a body that may show them: drawn by the app, put in by
-   * the slash menu and by pasting a view's address (board-view.ts). Read when
-   * the editor is made: a body that may show them always may.
-   */
-  const viewHost = untrack(() => boardViews);
-  const boardView: BoardViewOptions = viewHost
-    ? {
-        ...viewHost,
-        allowed: true,
-        choices: choiceList({ kind: 'board-view', label: m.editor_board_view_paste_label }),
-      }
-    : { allowed: false };
-  const viewEntries = viewHost ? boardViewEntry(viewHost.choose) : undefined;
-  /** The transclusions of a body that may show them, read when the editor is made (transclusion.ts). */
-  const shownHost = untrack(() => transclusions);
-  const transclusion: TransclusionOptions = shownHost
-    ? {
-        ...shownHost,
-        allowed: true,
-        render: suggestionList({ kind: 'transclusion', label: m.editor_suggest_transclusions }),
-      }
-    : { allowed: false };
-  const bookmark: BookmarkCardOptions = {
-    unfurl: (url: string) =>
-      unfurlBookmark ? unfurlBookmark(url) : Promise.reject(new Error('unfurl unavailable')),
-    choices: choiceList({ kind: 'bookmark-paste', label: m.editor_bookmark_paste_label }),
-  };
-  const syncedHost = untrack(() => syncedBlocks);
-  const buttonHost = untrack(() => actionButtons);
-  const syncedBlock = syncedHost ? { ...syncedHost, allowed: true } : { allowed: false };
-  const actionButton = buttonHost ? { ...buttonHost, allowed: true } : { allowed: false };
-  /** What the slash menu offers to put in a body as wide as the page: a board view, a transclusion, a note query, a synced block or a button. */
-  const wideEntries = (current: Editor): SlashEntry[] => [
-    ...(viewEntries?.(current) ?? []),
-    ...(shownHost ? transclusionEntry(current) : []),
-    ...(notes ? [noteQueryEntry()] : []),
-    ...(syncedHost ? syncedBlockEntry(current, syncedHost) : []),
-    ...(buttonHost ? actionButtonEntry(current) : []),
-  ];
+  /** The blocks as wide as the page and the bookmark cards, their hosts read once (body-embeds.ts). */
+  const embeds = bodyEmbeds(
+    untrack(() => ({ boardViews, transclusions, syncedBlocks, actionButtons })),
+    { notes: () => notes, unfurl: () => unfurlBookmark },
+  );
 
   /** The slash menu: the kinds of block, tables, board views, studios where enabled, and a file where files can be added (block-menu.ts). */
   const slashMenu = SlashMenu.configure({
     entries: (current) =>
-      slashEntries(current, uploadFile !== undefined, wideEntries, academic, filing),
+      slashEntries(current, uploadFile !== undefined, embeds.wideEntries, academic, filing),
     render: suggestionList({ kind: 'slash', label: m.editor_slash_label }),
   });
 
@@ -308,9 +269,8 @@
           readPlaceholder,
           mention,
           reference,
-          boardView,
           notes: () => notes,
-          transclusion,
+          ...embeds.options,
           suggest: {
             getMode: () => reviewMode,
             getAuthorId: () => authorId,
@@ -318,9 +278,6 @@
               said = { text: m.editor_suggest_refused(), kind: 'suggest' };
             }),
           },
-          bookmark,
-          syncedBlock,
-          actionButton,
           emoji: {
             search: async (query) => {
               const found = searchEmoji(await loadEmoji(getLocale()), query);

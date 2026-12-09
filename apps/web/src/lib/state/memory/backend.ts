@@ -95,10 +95,8 @@ import { MemoryKnowledge } from './knowledge.ts';
 import type { Trips } from '../trip-types.ts';
 import type { StarterTemplates, WikiRevisions } from '../wiki-revisions-types.ts';
 import type { FsrsApi } from '../fsrs-types.ts';
-import type { PageAppearancesApi } from '../appearance-types.ts';
 import type { RoutinesApi } from '../routine-types.ts';
 import type { MigrationHubApi } from '../migration-types.ts';
-import type { SyncedBlocks } from '../synced-block-types.ts';
 
 export { LIMITS, memberOf };
 
@@ -150,13 +148,6 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     (this.#fsrs ??= import('./fsrs.ts').then(
       ({ MemoryFsrs }) => new MemoryFsrs(this.world, this.userId, () => this.gate('fsrs')),
     ));
-  #pageAppearances: Promise<PageAppearancesApi> | undefined;
-  /** Built on demand (`appearances.ts`), with page banners and `/북마크` preview cards. */
-  readonly pageAppearances = (): Promise<PageAppearancesApi> =>
-    (this.#pageAppearances ??= import('./appearances.ts').then(
-      ({ MemoryPageAppearances }) =>
-        new MemoryPageAppearances(this.world, this.userId, () => this.gate('pageAppearances')),
-    ));
   #routines: Promise<RoutinesApi> | undefined;
   /** Built on demand (`routines.ts`), with the routines page or Today's strip. */
   readonly routines = (): Promise<RoutinesApi> =>
@@ -170,13 +161,6 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     (this.#migrations ??= import('./migrations.ts').then(
       ({ MemoryMigrations }) =>
         new MemoryMigrations(this.world, this.userId, (wsId) => this.users(wsId)),
-    ));
-  #syncedBlocks: Promise<SyncedBlocks> | undefined;
-  /** Built on demand (`synced-blocks.ts`), with bi-directional synced blocks. */
-  readonly syncedBlocks = (): Promise<SyncedBlocks> =>
-    (this.#syncedBlocks ??= import('./synced-blocks.ts').then(
-      ({ MemorySyncedBlocks }) =>
-        new MemorySyncedBlocks(this.world, this.userId, () => this.gate('syncedBlocks')),
     ));
   /** Built on demand (`graph.ts`): the screen of a graph is seldom opened. */
   readonly graph: WorkspaceGraphs = {
