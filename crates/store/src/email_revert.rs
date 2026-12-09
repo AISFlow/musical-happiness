@@ -8,7 +8,9 @@ use fvoci_model::MailKind;
 use crate::db::{Id, LockRank, RowLock, Scope, Time};
 use crate::email_change::{self, EMAIL_CHANGE_LIFETIME_MILLIS};
 use crate::mail_outbox::{self, MailDraft};
-use crate::{Store, StoreError, oidc_identities, password_reset, sessions, signups, users};
+use crate::{
+    Store, StoreError, oidc_identities, passkeys, password_reset, sessions, signups, users,
+};
 
 /// A link that gives an address back stands this long from the change it was mailed
 /// for, in milliseconds: as long as a change of address waits to be confirmed.
@@ -39,6 +41,8 @@ pub struct EmailReverted {
     pub restored: Option<String>,
     /// How many SSO identities linked after this revert link was created were removed.
     pub unlinked_identities: u64,
+    /// How many passkeys registered after this revert link was created were removed.
+    pub removed_passkeys: u64,
 }
 
 impl EmailReverted {
@@ -61,12 +65,12 @@ impl Store {
     /// ended at `now` has it — in which case the account's email address is cleared so
     /// the address set after the change cannot recover it. In any case the account's
     /// sessions end, its password is locked (`users::lock_password`), any SSO identity
-    /// linked after this link was created is removed (those linked at or before stay),
-    /// and what was asked or mailed under the account as it was goes: the change of
-    /// address that waited, the reset links, and the links of this kind made after this
-    /// one. Those made before it stand. Works for an account that waits to be deleted,
-    /// as a reset link does. Returns none for a link that is unknown, used, ended or of
-    /// an account whose erasing began. The `notice` of it is queued in the same
+    /// linked and any passkey registered after this link was created are removed (those
+    /// created at or before stay), and what was asked or mailed under the account as it was
+    /// goes: the change of address that waited, the reset links, and the links of this kind
+    /// made after this one. Those made before it stand. Works for an account that waits to
+    /// be deleted, as a reset link does. Returns none for a link that is unknown, used,
+    /// ended or of an account whose erasing began. The `notice` of it is queued in the same
     /// transaction to the address the account had until then, where there was one and
     /// it is the account's no more ([`EmailReverted::is_told`]).
     ///
@@ -114,6 +118,8 @@ impl Store {
                 };
             let unlinked_identities =
                 oidc_identities::remove_linked_after(scope, &link.user_id, link.created_at).await?;
+            let removed_passkeys =
+                passkeys::remove_made_after(scope, &link.user_id, link.created_at).await?;
             password_reset::end_links_of_user(scope, &link.user_id).await?;
             users::lock_password(scope, &link.user_id, now).await?;
             let ended = sessions::delete_sessions_of_user(scope, &link.user_id).await?;
@@ -123,6 +129,7 @@ impl Store {
                 before,
                 restored,
                 unlinked_identities,
+                removed_passkeys,
             };
             if let Some(notice) = notice.filter(|_| reverted.is_told()) {
                 let mail = notice.to(
@@ -227,7 +234,10 @@ pub(crate) async fn insert(
 ) -> Result<(), StoreError> {
     let after_reverts = after_latest(scope, user_id, now).await?;
     let latest_identity = oidc_identities::latest_created_at(scope, user_id).await?;
-    let made = after_reverts.max(latest_identity.unwrap_or(i64::MIN));
+    let latest_passkey = passkeys::latest_created_at(scope, user_id).await?;
+    let made = after_reverts
+        .max(latest_identity.unwrap_or(i64::MIN))
+        .max(latest_passkey.unwrap_or(i64::MIN));
     let mut sql = scope.sql(
         "INSERT INTO email_reverts (token_hash, user_id, email, created_at, expires_at) VALUES (",
     );

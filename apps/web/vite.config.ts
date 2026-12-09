@@ -253,6 +253,13 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
+              // The reader's strings (articles, feeds, highlights), loaded with its page.
+              name: 'i18n-reader',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]reader_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
               // Remaining shared board, card, view-header, and property strings.
               name: 'i18n-board',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]/,
