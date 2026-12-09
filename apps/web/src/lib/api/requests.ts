@@ -25,6 +25,7 @@ import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
 import type { MigrationHubApi } from '../state/migration-types.ts';
+import type { ReaderApi } from '../state/reader-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
 import type { Trips } from '../state/trip-types.ts';
@@ -211,6 +212,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #migrations: Promise<MigrationHubApi> | undefined;
+  /** The reader of a shared workspace, fetched as its own chunk on first use (`reader.ts`). */
+  readonly reader = (): Promise<ReaderApi> =>
+    (this.#reader ??= import('./reader.ts').then(
+      ({ ServerReader }) => new ServerReader(this.#http),
+      (error: unknown) => {
+        this.#reader = undefined;
+        throw error;
+      },
+    ));
+  #reader: Promise<ReaderApi> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**

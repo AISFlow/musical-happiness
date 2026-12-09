@@ -46,6 +46,7 @@
     type PersonalPrivacy,
     type WorkspaceInfo,
   } from '$lib/state/backend.ts';
+  import { readerIn } from '$lib/state/reader-types.ts';
   import { startOrganization } from '$lib/state/workspace-entry.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import type { Organizations } from '$lib/state/organization.ts';
@@ -228,6 +229,10 @@
     const workspaceId = workspace.info?.id;
     if (workspaceId) router.go({ kind: 'graph', workspaceId });
   };
+  const openReader = (): void => {
+    const workspaceId = workspace.info?.id;
+    if (workspaceId) router.go({ kind: 'reader', workspaceId });
+  };
   const openOperatorAdmin = (): void => {
     router.go({ operatorAdmin: true });
   };
@@ -321,6 +326,9 @@
   }}
   graph={workspace.backend.graph
     ? { active: router.route.kind === 'graph', onOpen: openGraph }
+    : undefined}
+  reader={readerIn(workspace.backend, workspace.info)
+    ? { active: router.route.kind === 'reader', onOpen: openReader }
     : undefined}
   containerHref={(container: ContainerPlace) => router.href(placeRoute(container))}
   favoritePlaces={workspace.backend.favorites
