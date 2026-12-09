@@ -108,10 +108,6 @@ pub(crate) struct Scope<'c> {
     /// one is written ([`crate::webhook_outbox::hold_changes`]); `None` while they are
     /// noted as they come.
     held_changes: Option<Vec<crate::webhook_outbox::HeldChange>>,
-    /// The references to file objects let go of, held while an organization goes
-    /// workspace by workspace ([`Scope::hold_blob_refs`]), to be let go of in one pass of
-    /// the objects' rows after the last; `None` while they are let go of as they come.
-    held_blob_refs: Option<Vec<(String, Option<String>, i64)>>,
     /// The locks taken in this scope, for debug lock-order assertions.
     #[cfg(debug_assertions)]
     locks: Vec<locks::TakenLock>,
@@ -169,27 +165,9 @@ impl<'c> Scope<'c> {
             rules_of_values: Vec::new(),
             renumbered: std::collections::BTreeSet::new(),
             held_changes: None,
-            held_blob_refs: None,
             #[cfg(debug_assertions)]
             locks: Vec::new(),
         }
-    }
-
-    /// Holds the references to file objects let go of from now on
-    /// ([`crate::blobs::dec_refs_in_tx`]): the rows of the objects are taken last in the
-    /// order of locks, after every workspace and board a removal still goes through.
-    pub(crate) fn hold_blob_refs(&mut self) {
-        self.held_blob_refs.get_or_insert_with(Vec::new);
-    }
-
-    /// The references held so far, to hold more; `None` while none are held.
-    pub(crate) fn held_blob_refs(&mut self) -> Option<&mut Vec<(String, Option<String>, i64)>> {
-        self.held_blob_refs.as_mut()
-    }
-
-    /// The references held so far, taken: none are held from now on.
-    pub(crate) fn take_held_blob_refs(&mut self) -> Vec<(String, Option<String>, i64)> {
-        self.held_blob_refs.take().unwrap_or_default()
     }
 
     pub(crate) fn is_wall_open(&self) -> bool {

@@ -378,10 +378,34 @@ reasons! {
     GeoRateLimited => "geo_rate_limited", "Too many geo proxy requests";
     /// Google Maps Platform did not answer or returned an invalid response.
     GeoUnavailable => "geo_unavailable", "Geo proxy unavailable";
+    /// A formula of a board's card properties is refused.
+    InvalidFormula => "invalid_formula", "Formula refused";
+    /// A rollup of a board's card properties gathers what it cannot.
+    InvalidRollup => "invalid_rollup", "Rollup refused";
+    /// Formulas and rollups of a board would read each other in a circle.
+    ComputedCycle => "computed_cycle", "Computed properties read each other in a circle";
+    /// The slot of a booking page was booked first by someone else.
+    SlotTaken => "slot_taken", "Slot taken";
+    /// The booking page offers no slot at the time asked for.
+    SlotNotOffered => "slot_not_offered", "Slot not offered";
     /// Only free shared organizations can self-verify for the EDU plan.
     EduNotEligible => "edu_not_eligible", "Organization not eligible for EDU";
     /// The verified account or academic email address has reached the active EDU organization cap.
     EduLimitReached => "edu_limit_reached", "EDU organization limit reached";
+    /// Registration currently requires a verified academic email domain or an invitation.
+    EduOrInvitationRequired => "edu_or_invitation_required", "Academic email or invitation required";
+    /// Self-service registration is paused; prospective users may join the waitlist or use an invitation.
+    WaitlistOnly => "waitlist_only", "Registration paused; waitlist open";
+    /// Waitlist capture is inactive while self-service signup is open.
+    WaitlistClosed => "waitlist_closed", "Waitlist is not active";
+    /// A trashed WebDAV item cannot be restored while its parent folder is still in Trash.
+    ParentInTrash => "parent_in_trash", "Parent folder is in the trash";
+    /// A live item with the same name already exists in the destination folder.
+    NameConflict => "name_conflict", "Another item with that name already exists";
+    /// The server's built-in system organization cannot be deleted.
+    SystemOrganization => "system_organization", "The instance organization cannot be deleted";
+    /// The user has requested too many self-service portable data exports recently.
+    PersonalExportRateLimited => "personal_export_rate_limited", "Too many personal data exports";
     /// The session has not shown its password or a passkey recently enough for what it
     /// asks.
     StepUpRequired => "step_up_required", "Step-up required";

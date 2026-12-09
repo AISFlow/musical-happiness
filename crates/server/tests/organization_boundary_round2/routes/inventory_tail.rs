@@ -4,6 +4,12 @@
 const CATALOG_ENTRIES: &str = "/catalogs/{catalogId}/entries";
 const CATALOG_ENTRY: &str = "/catalogs/{catalogId}/entries/{entryId}";
 const CATALOG_COVER: &str = "/catalogs/{catalogId}/entries/{entryId}/cover";
+// The paths of a board's booking pages, of one page, of its token and of its slots.
+const BOARD_BOOKING_PAGES: &str = "/boards/{boardId}/booking-pages";
+const BOOKING_PAGE: &str = "/booking-pages/{bookingPageId}";
+const BOOKING_PAGE_TOKEN: &str = "/booking-pages/{bookingPageId}/rotate-token";
+const BOOKED_SLOTS: &str = "/booking-pages/{bookingPageId}/slots";
+const BOOKED_SLOT_CANCEL: &str = "/booking-pages/{bookingPageId}/slots/{slotId}/cancel";
 const UNIT_NOTES: &str = "/courses/{courseId}/units/{unitId}/notes";
 const COURSE_NOTE: &str = "/courses/{courseId}/notes/{noteId}";
 const FSRS_CARD: &str = "/learning/fsrs/cards/{fsrsCardId}";
@@ -338,6 +344,12 @@ pub(in super::super) const WORKSPACE_ROUTES_TAIL: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/boards/{boardId}/views", "getBoardViews"),
     ("GET", "/boards/{boardId}/snapshot", "getBoardSnapshot"),
+    ("GET", "/boards/{boardId}/computed", "getBoardComputed"),
+    (
+        "POST",
+        "/boards/{boardId}/formula-preview",
+        "previewBoardFormula",
+    ),
     ("GET", "/boards/{boardId}/forms", "listBoardForms"),
     ("POST", "/boards/{boardId}/forms", "createBoardForm"),
     (
@@ -360,6 +372,13 @@ pub(in super::super) const WORKSPACE_ROUTES_TAIL: &[(&str, &str, &str)] = &[
         "/boards/{boardId}/cards/{cardId}/form-consent",
         "getCardFormConsent",
     ),
+    ("GET", "/booking-pages", "listBookingPages"),
+    ("POST", BOARD_BOOKING_PAGES, "createBookingPage"),
+    ("PATCH", BOOKING_PAGE, "updateBookingPage"),
+    ("DELETE", BOOKING_PAGE, "deleteBookingPage"),
+    ("POST", BOOKING_PAGE_TOKEN, "rotateBookingPageToken"),
+    ("GET", BOOKED_SLOTS, "listBookedSlots"),
+    ("POST", BOOKED_SLOT_CANCEL, "cancelBookedSlot"),
     (
         "GET",
         "/boards/{boardId}/automations",

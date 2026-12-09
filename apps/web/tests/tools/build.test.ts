@@ -1193,8 +1193,11 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     // Neither the router nor the sidebar may statically mention the secret route slug or button label.
     for (const relFile of [
       'src/app/route-path.ts',
+      'src/app/course-route.ts',
+      'src/app/token-route.ts',
       'src/app/workspace-route.ts',
       'src/lib/features/shell/Sidebar.svelte',
+      'src/lib/features/shell/SidebarPages.svelte',
       'src/lib/features/shell/AppShell.svelte',
     ]) {
       const source = readFileSync(path.join(WEB_ROOT, relFile), 'utf8');

@@ -7,7 +7,7 @@
 import type { CopyTexts } from './code-copy.ts';
 
 /** The code blocks of a body as `renderBody` draws them, diagrams aside. */
-export const CODE_BLOCK_SELECTOR = 'pre > code:not(.language-mermaid)';
+export const CODE_BLOCK_SELECTOR = 'pre > code:not(.language-mermaid):not(.language-notes-query)';
 
 /**
  * Draws the code blocks under `root` once fetched, with `texts` for their

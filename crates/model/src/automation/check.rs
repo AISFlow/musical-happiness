@@ -23,13 +23,15 @@ const TEXT_TYPES: [PropertyType; 6] = [
     PropertyType::Checkbox,
 ];
 
-/// The kinds of property whose value the server keeps by itself: a rule reads and sets
-/// none of them.
-const AUTOMATIC_TYPES: [PropertyType; 4] = [
+/// The kinds of property whose value the server keeps or computes by itself: a rule
+/// reads and sets none of them.
+const AUTOMATIC_TYPES: [PropertyType; 6] = [
     PropertyType::CreatedTime,
     PropertyType::CreatedBy,
     PropertyType::UpdatedTime,
     PropertyType::UpdatedBy,
+    PropertyType::Formula,
+    PropertyType::Rollup,
 ];
 
 /// A check of one rule against one board.

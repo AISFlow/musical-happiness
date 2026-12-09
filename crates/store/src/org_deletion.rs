@@ -6,7 +6,7 @@
 //! administrator's erasure is (`account_erasure`): nobody enters it, and it is in no
 //! list. What tells them apart is `purge_after`, which only an asking sets.
 //!
-//! The removal is the one of an erasure (`account_erasure::remove_organization`), in
+//! The removal is the one of an erasure (`org_erasure::remove_organization`), in
 //! one transaction with what is written of it: every file object of the organization is
 //! doomed (`loose_objects`) and removed from the storage after the commit, and the
 //! privacy destruction register keeps a record that names the organization by a digest
@@ -22,7 +22,7 @@ use fvoci_model::{
 };
 use serde_json::json;
 
-use crate::account_erasure::{RemovedOrganization, remove_organization};
+use crate::account_erasure::RemovedOrganization;
 use crate::audit::{self, AuditEntry};
 use crate::db::{Id, LockRank, Row, RowLock, Scope, Time};
 use crate::error::StoreError;
@@ -30,6 +30,7 @@ use crate::operator_compliance::{
     NewOperatorAudit, NewPrivacyDestruction, record_operator_audit_in_tx,
     record_privacy_destruction_in_tx, subject_ref_hash,
 };
+use crate::org_erasure::remove_organization;
 use crate::{Store, loose_objects, org_admin};
 use fvoci_model::BlobKey;
 

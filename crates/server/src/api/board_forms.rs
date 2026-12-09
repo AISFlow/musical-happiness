@@ -224,13 +224,13 @@ async fn handle_rotate_board_form_token(
 /// Extraction fails with 429 for an address that has had too many answers that opened
 /// nothing of late.
 #[derive(Debug)]
-struct FormAddress {
+pub(super) struct FormAddress {
     /// The application, before the wall of any organization.
-    app: App,
+    pub(super) app: App,
     /// The token of the path.
-    token: String,
+    pub(super) token: String,
     /// The client's address.
-    address: Option<IpAddr>,
+    pub(super) address: Option<IpAddr>,
 }
 
 /// The path parameter that holds a form's token.

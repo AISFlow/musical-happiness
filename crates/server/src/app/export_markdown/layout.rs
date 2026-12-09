@@ -42,11 +42,17 @@ pub(super) fn layout<'a>(
     kind: ContainerKind,
     root: &[String],
     blocks: &'a [Block],
+    files_folder: &str,
 ) -> Vec<Placed<'a>> {
     match kind {
         ContainerKind::Board => cards(root, blocks),
-        ContainerKind::Wiki => tree(root, blocks, &[BlockType::Page]),
-        ContainerKind::Course => tree(root, blocks, &[BlockType::Chapter, BlockType::Unit]),
+        ContainerKind::Wiki => tree(root, blocks, &[BlockType::Page], files_folder),
+        ContainerKind::Course => tree(
+            root,
+            blocks,
+            &[BlockType::Chapter, BlockType::Unit],
+            files_folder,
+        ),
         ContainerKind::Diary => entries(root, blocks),
         ContainerKind::Trip => Vec::new(),
     }
@@ -105,7 +111,12 @@ fn entries<'a>(root: &[String], blocks: &'a [Block]) -> Vec<Placed<'a>> {
 /// it: a file in the folder of its parent, and a folder of the same name beside it for
 /// those below it; a chapter has its folder alone. A block whose parent is not of the
 /// tree, or that no walk from the top reaches (a loop of parents), is put at the top.
-fn tree<'a>(root: &[String], blocks: &'a [Block], types: &[BlockType]) -> Vec<Placed<'a>> {
+fn tree<'a>(
+    root: &[String],
+    blocks: &'a [Block],
+    types: &[BlockType],
+    files_folder: &str,
+) -> Vec<Placed<'a>> {
     let nodes: Vec<&Block> = blocks
         .iter()
         .filter(|block| types.contains(&block.block_type))
@@ -128,9 +139,9 @@ fn tree<'a>(root: &[String], blocks: &'a [Block], types: &[BlockType]) -> Vec<Pl
         });
     }
     let mut placed = Vec::new();
-    // The top holds the export's `files/` too: a page or a chapter there is not called so.
+    // The top holds the export's `files_folder/` too: a page or a chapter there is not called so.
     let mut folders: HashMap<Vec<String>, Folder> =
-        HashMap::from([(root.to_vec(), Folder::reserving(&[FILES_FOLDER]))]);
+        HashMap::from([(root.to_vec(), Folder::reserving(&[files_folder]))]);
     let mut reached = HashSet::new();
     let top = below.get("").map_or_default(Vec::clone);
     let mut walk: Vec<(&Block, Vec<String>)> = top
@@ -219,7 +230,7 @@ mod tests {
     use fvoci_model::{Block, BlockType, ContainerKind};
     use serde_json::json;
 
-    use super::layout;
+    use super::{FILES_FOLDER, layout};
 
     fn block(id: &str, block_type: BlockType, parent_id: &str, title: &str, order: &str) -> Block {
         Block {
@@ -236,7 +247,7 @@ mod tests {
     }
 
     fn paths(kind: ContainerKind, blocks: &[Block]) -> Vec<String> {
-        layout(kind, &["Root".to_owned()], blocks)
+        layout(kind, &["Root".to_owned()], blocks, FILES_FOLDER)
             .iter()
             .map(|placed| placed.path().join("/"))
             .collect()
@@ -296,6 +307,30 @@ mod tests {
         assert_eq!(
             paths(ContainerKind::Course, &course),
             ["Root/files (2)/One.md"]
+        );
+        let vault_blocks = [
+            block("a", BlockType::Page, "", "Attachments", "a"),
+            block("b", BlockType::Page, "a", "spec", "a"),
+            block("c", BlockType::Page, "", "Files", "b"),
+            block("d", BlockType::Page, "c", "notes", "a"),
+        ];
+        let vault_paths: Vec<String> = layout(
+            ContainerKind::Wiki,
+            &["Root".to_owned()],
+            &vault_blocks,
+            "attachments",
+        )
+        .iter()
+        .map(|placed| placed.path().join("/"))
+        .collect();
+        assert_eq!(
+            vault_paths,
+            [
+                "Root/Attachments (2).md",
+                "Root/Attachments (2)/spec.md",
+                "Root/Files.md",
+                "Root/Files/notes.md",
+            ]
         );
     }
 

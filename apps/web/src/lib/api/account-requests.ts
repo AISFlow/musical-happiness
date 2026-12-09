@@ -7,10 +7,17 @@ import type { Registered } from '../state/account-types.ts';
 import type {
   AcceptedInvitation,
   AccountDeletion,
+  DavTrashScope,
+  DeletedDavItem,
+  EmptyTrashResult,
+  FeedbackSubmissionRequest,
+  FeedbackSubmitted,
   InvitationPreview,
+  JoinWaitlistRequest,
   LinkedIdentity,
   LoginOptions,
   NewAccount,
+  Paging,
   PersonalDataPackage,
   ReconsentRequest,
   Registration,
@@ -160,6 +167,7 @@ export class AccountRequests {
       mailEnabled: options.mailEnabled,
       emailVerification: options.emailVerification,
       organizationRequired: options.organizationRequired,
+      signupValve: options.signupValve,
       passkeys: options.passkeys,
     };
   }
@@ -206,10 +214,12 @@ export class AccountRequests {
     return this.#http.request<Schemas['AccountDeletion']>('/api/v1/users/me/deletion');
   }
 
-  async requestDeletion(username: string, password: string): Promise<number> {
-    const request: Schemas['DeleteAccountRequest'] = password
-      ? { username, password }
-      : { username };
+  async requestDeletion(username: string, password: string, immediate = false): Promise<number> {
+    const request: Schemas['DeleteAccountRequest'] = {
+      username,
+      ...(password ? { password } : {}),
+      ...(immediate ? { immediate: true } : {}),
+    };
     const asked = await this.#http.request<Schemas['AccountDeletionAsked']>(
       '/api/v1/users/me/deletion',
       {},
@@ -249,6 +259,23 @@ export class AccountRequests {
   /** Exports the caller's PIPA Article 35 personal data package. */
   personalData(): Promise<PersonalDataPackage> {
     return this.#http.request<Schemas['PersonalDataPackage']>('/api/v1/users/me/personal-data');
+  }
+
+  /** Streams the caller's PIPA Article 35 portable ZIP archive. */
+  async exportPersonalArchive(): Promise<Blob> {
+    const response = await this.#http.respond('/api/v1/users/me/personal-data/export');
+    return response.blob();
+  }
+
+  /** Records an email address on the PIPA-consented signup waitlist. */
+  async joinWaitlist(request: JoinWaitlistRequest): Promise<void> {
+    const json: Schemas['JoinWaitlistRequest'] = {
+      email: request.email,
+      note: request.note ?? '',
+      language: request.language ?? '',
+      acceptedPrivacy: request.acceptedPrivacy,
+    };
+    await this.#http.request('/api/v1/waitlist', {}, { method: 'POST', json });
   }
 
   /** Records explicit re-consent to active policies and returns the updated `Me`. */
@@ -325,5 +352,71 @@ export class AccountRequests {
 
   async organizations(): Promise<UserOrganization[]> {
     return this.#http.request<Schemas['UserOrganization'][]>('/api/v1/users/me/organizations');
+  }
+
+  async purgeDeletedContainer(workspaceId: string, containerId: string): Promise<void> {
+    await this.#http.request(
+      '/api/v1/w/{workspaceId}/trash/containers/{containerId}',
+      { workspaceId, containerId },
+      { method: 'DELETE' },
+    );
+  }
+
+  emptyWorkspaceTrash(workspaceId: string): Promise<EmptyTrashResult> {
+    return this.#http.request<Schemas['EmptyTrashResult']>(
+      '/api/v1/w/{workspaceId}/trash',
+      { workspaceId },
+      { method: 'DELETE' },
+    );
+  }
+
+  deletedDavNodes(
+    workspaceId: string,
+    scope: DavTrashScope,
+    paging?: Paging,
+  ): Promise<DeletedDavItem[]> {
+    return this.#http.request<Schemas['DeletedDavItem'][]>(
+      '/api/v1/w/{workspaceId}/trash/files',
+      { workspaceId },
+      { query: { scope, ...paging } },
+    );
+  }
+
+  async restoreDeletedDavNode(
+    workspaceId: string,
+    nodeId: string,
+    scope: DavTrashScope,
+  ): Promise<void> {
+    await this.#http.request(
+      '/api/v1/w/{workspaceId}/trash/files/{nodeId}/restore',
+      { workspaceId, nodeId },
+      { method: 'POST', query: { scope } },
+    );
+  }
+
+  async purgeDeletedDavNode(
+    workspaceId: string,
+    nodeId: string,
+    scope: DavTrashScope,
+  ): Promise<void> {
+    await this.#http.request(
+      '/api/v1/w/{workspaceId}/trash/files/{nodeId}',
+      { workspaceId, nodeId },
+      { method: 'DELETE', query: { scope } },
+    );
+  }
+
+  submitFeedback(request: FeedbackSubmissionRequest): Promise<FeedbackSubmitted> {
+    const json: Schemas['FeedbackSubmissionRequest'] = {
+      category: request.category,
+      summary: request.summary,
+      message: request.message,
+      contactEmail: request.contactEmail ?? '',
+    };
+    return this.#http.request<Schemas['FeedbackSubmitted']>(
+      '/api/v1/feedback',
+      {},
+      { method: 'POST', json },
+    );
   }
 }

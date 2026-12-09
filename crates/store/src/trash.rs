@@ -1,23 +1,10 @@
-//! The trash: deleting boards and blocks, and bringing them back.
-//!
-//! The tables of boards and blocks hold what exists. Deleting moves a row out of them
-//! into `deleted_containers` or `deleted_blocks`, whole, as JSON; restoring moves it back.
-//! So no query of what exists has to leave out what is deleted, and the foreign keys of
-//! what exists hold without exceptions.
-//!
-//! Blocks that go with one deletion share a `deletion_id` and come back together: a
-//! card with what is on it, a board with all its blocks. A block takes the subscriptions
-//! to it (`watchers.rs`) and the reactions to it (`reactions.rs`) into the trash and
-//! brings them back. A board takes its
-//! memberships, its file records and the places users filed it under into the trash and
-//! brings them back; its sharing ends with the deletion.
-//!
-//! What has been in the trash for longer than the retention period is removed for good
-//! by [`Store::purge_trash`], and what people were told of it with it (`told.rs`).
+//! Trash lifecycle for containers and blocks (`deleted_containers`, `deleted_blocks`),
+//! including restore, manual permanent purge, and retention sweep (`Store::purge_trash_due`).
 
 mod block_moves;
 mod container_moves;
 mod holds;
+mod manual;
 mod memberships;
 mod purge;
 mod reactions;
@@ -30,11 +17,14 @@ pub(crate) use block_moves::{
 };
 pub(crate) use container_moves::{delete_container, undelete_container};
 pub(crate) use holds::{hold_blocks_of_containers, hold_trees_of};
+pub use manual::EmptyWorkspaceTrash;
 pub(crate) use memberships::{
     TrashedRoles, change_member_of_deleted_containers, hold_deleted_containers,
 };
 pub use purge::Purged;
-pub(crate) use purge::{Trashed, remove_containers};
+pub(crate) use purge::{
+    Trashed, release_deleted_container_rows, remove_containers, remove_what_they_left,
+};
 pub(crate) use reactions::{KeptReactions, forget_reactions_of_organization};
 pub(crate) use watchers::{
     forget_watcher_of_container, forget_watcher_of_organization, forget_watcher_of_workspace,
