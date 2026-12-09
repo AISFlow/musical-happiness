@@ -17,7 +17,6 @@ use fvoci_model::{Block, Body, Container, ContainerKind, clear_values_of_another
 use super::row::{TEMPLATE_COLUMNS, build_card_block, template_from_row};
 use crate::Store;
 use crate::blocks::{self, Written};
-use crate::board_automations::settle_written;
 use crate::body_versions::BodyWrite;
 use crate::card_room;
 use crate::card_values;
@@ -410,15 +409,9 @@ impl DueCard<'_> {
                 .await?;
         card_room::refresh_renumbered(scope, std::slice::from_mut(&mut card)).await?;
         card_values::check_named_cards(scope, &named).await?;
-        let synced = relation_sync::sync_cards_after_write(
-            scope,
-            &[(None, card.clone())],
-            locked,
-            &author_id,
-        )
-        .await?;
-        let mut extra_changed = settle_written(scope, std::slice::from_mut(&mut card)).await?;
-        extra_changed.extend(synced);
+        let written = std::slice::from_mut(&mut card);
+        let mut extra_changed =
+            relation_sync::settle_and_sync(scope, written, None, locked, &author_id).await?;
         extra_changed.extend(card_room::take_renumbered(scope, [card.id.as_str()]).await?);
 
         Ok(Some(SweptCard {

@@ -21,7 +21,6 @@ use row::{TEMPLATE_COLUMNS, build_card_block, recurrence_columns, template_from_
 
 use crate::Store;
 use crate::blocks::{self, Written};
-use crate::board_automations::settle_written;
 use crate::body_versions::BodyWrite;
 use crate::card_room;
 use crate::card_values;
@@ -358,11 +357,9 @@ async fn instantiate_attempt(
     let named = blocks::insert_block_at(scope, &mut card, user_id, Some(now_millis), how).await?;
     card_room::refresh_renumbered(scope, std::slice::from_mut(&mut card)).await?;
     card_values::check_named_cards(scope, &named).await?;
-    let synced =
-        relation_sync::sync_cards_after_write(scope, &[(None, card.clone())], &locked, user_id)
-            .await?;
-    let mut extra_changed = settle_written(scope, std::slice::from_mut(&mut card)).await?;
-    extra_changed.extend(synced);
+    let written = std::slice::from_mut(&mut card);
+    let mut extra_changed =
+        relation_sync::settle_and_sync(scope, written, None, &locked, user_id).await?;
     extra_changed.extend(card_room::take_renumbered(scope, [card.id.as_str()]).await?);
     Ok(SyncAttempt::Done((card, extra_changed)))
 }

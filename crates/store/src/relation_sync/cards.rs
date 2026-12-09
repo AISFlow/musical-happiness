@@ -12,6 +12,7 @@ use serde_json::Value;
 use super::SyncAttempt;
 use crate::block_derived::{self, Before};
 use crate::blocks;
+use crate::board_automations::settle_written;
 use crate::containers;
 use crate::db::{Id, OptId, Param, Scope, Time};
 use crate::error::StoreError;
@@ -95,6 +96,41 @@ pub(crate) async fn lock_board_with_paired(
     }
 }
 
+/// Settles what a write left the rules of its boards ([`settle_written`], which reads
+/// `written` again in place), then mirrors the two-way links of the cards of `written`,
+/// from what `before` holds of them to what the write and the rules left, with the next
+/// cards their completions made. A rule sets no relation, but one that completes a card
+/// that repeats makes its next card with the card's links: a card the rules changed
+/// outside `written` (one commented on) is mirrored as new, which leaves a link mirrored
+/// before as it is. Returns what the rules changed or made outside `written`, then the
+/// cards the links wrote.
+///
+/// # Errors
+///
+/// As [`settle_written`] and [`sync_cards_after_write`].
+pub(crate) async fn settle_and_sync(
+    scope: &mut Scope<'_>,
+    written: &mut [Block],
+    before: impl IntoIterator<Item = Block>,
+    locked: &BTreeSet<String>,
+    user_id: &str,
+) -> Result<Vec<Block>, StoreError> {
+    let mut changed = settle_written(scope, written).await?;
+    let mut before: HashMap<String, Block> = before
+        .into_iter()
+        .map(|card| (card.id.clone(), card))
+        .collect();
+    let pairs = written
+        .iter()
+        .chain(&changed)
+        .filter(|block| block.block_type == BlockType::Card)
+        .map(|after| (before.remove(&after.id), after.clone()))
+        .collect();
+    let pairs = with_next_cards(scope, pairs).await?;
+    changed.extend(sync_cards_after_write(scope, &pairs, locked, user_id).await?);
+    Ok(changed)
+}
+
 /// `written` with the next card each written card made as it was completed (one that
 /// names another next card, `recurredTo`, than it did before), as a card that is new: a
 /// next card is made with the completed card's values, whose two-way links it then has
@@ -103,7 +139,7 @@ pub(crate) async fn lock_board_with_paired(
 /// # Errors
 ///
 /// Returns the store's error if a next card cannot be read.
-pub(crate) async fn with_next_cards(
+async fn with_next_cards(
     scope: &mut Scope<'_>,
     mut written: Vec<(Option<Block>, Block)>,
 ) -> Result<Vec<(Option<Block>, Block)>, StoreError> {

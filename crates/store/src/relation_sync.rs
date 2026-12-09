@@ -8,8 +8,8 @@ mod cards;
 
 use cards::backfill_pairing;
 pub(crate) use cards::{
-    lock_board_with_paired, lock_with_paired_boards, read_paired_boards, sync_cards_after_write,
-    with_next_cards,
+    lock_board_with_paired, lock_with_paired_boards, read_paired_boards, settle_and_sync,
+    sync_cards_after_write,
 };
 
 /// How often a write that spans paired boards tries to hold them all: each try that
