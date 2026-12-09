@@ -1,7 +1,10 @@
 //! API integration tests for SSRF-safe `/북마크` unfurl (`POST /w/{workspaceId}/bookmarks/unfurl`):
 //! - Private IP, loopback, link-local, metadata, hex/octal IP, and non-http(s) refusal (`400`).
-//! - Redirect hop validation (`<= 3` hops allowed; redirect to private/metadata IP refused with
-//!   `400` before following; `> 3` hops and `> 1 MiB` / non-HTML refused with `422`).
+//! - Redirect hops (`<= 3` allowed; a redirect that carries credentials refused with `400`
+//!   before it is followed; `> 3` hops and `> 1 MiB` / non-HTML refused with `422`). A
+//!   redirect to a private address and a name resolving to one are refused by the same
+//!   checks as the first hop: the unit tests of `app::bookmarks` hold those, as the fake
+//!   site here is itself on a private address.
 //! - PIPA Zero-IP-Leak: third-party `og:image` / `favicon` URLs are omitted and cross-origin
 //!   `<link rel="canonical">` domain spoofing is ignored.
 //! - 0% `Diary` and `OrgKind::Personal` external egress (`403 bookmark_egress_disabled`).

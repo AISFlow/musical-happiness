@@ -68,7 +68,13 @@ struct FetchedHtml {
 impl BookmarkClient {
     /// Builds a guarded bookmark unfurl client for `addresses`.
     pub(crate) fn new(addresses: Addresses) -> Result<Self, reqwest::Error> {
-        let resolver = CheckedResolver::new(addresses);
+        Self::resolving_with(CheckedResolver::new(addresses), addresses)
+    }
+
+    fn resolving_with(
+        resolver: CheckedResolver,
+        addresses: Addresses,
+    ) -> Result<Self, reqwest::Error> {
         let http = guarded_client_with(resolver)
             .connect_timeout(CONNECT_TIMEOUT)
             .referer(false)
@@ -134,10 +140,7 @@ impl BookmarkClient {
                         "bookmark exceeded maximum of 3 redirects",
                     ));
                 }
-                let joined = url
-                    .join(loc)
-                    .map_err(|_| UnfurlFailure::Refused("redirect Location is not a valid URL"))?;
-                url = validate_bookmark_url(joined, self.addresses)?;
+                url = next_hop(&url, loc, self.addresses)?;
                 continue;
             }
             if !(200..=299).contains(&status) {
@@ -175,6 +178,15 @@ fn parse_and_validate_url(raw: &str, addresses: Addresses) -> Result<Url, Unfurl
     let parsed = Url::parse(trimmed)
         .map_err(|_| UnfurlFailure::Refused("bookmark URL must be a valid http or https URL"))?;
     validate_bookmark_url(parsed, addresses)
+}
+
+/// The URL a redirect's `Location` names from `url`, checked as the first one was before
+/// it is followed.
+fn next_hop(url: &Url, location: &str, addresses: Addresses) -> Result<Url, UnfurlFailure> {
+    let joined = url
+        .join(location)
+        .map_err(|_| UnfurlFailure::Refused("redirect Location is not a valid URL"))?;
+    validate_bookmark_url(joined, addresses)
 }
 
 fn validate_bookmark_url(mut url: Url, addresses: Addresses) -> Result<Url, UnfurlFailure> {
@@ -440,6 +452,48 @@ mod tests {
                     Err(UnfurlFailure::Refused(_))
                 ),
                 "expected refusal for {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_redirect_to_a_private_address_is_refused_before_it_is_followed() {
+        let from = Url::parse("https://example.com/start").expect("a URL");
+        for location in [
+            "http://127.0.0.1/",
+            "//10.0.0.1/internal",
+            "http://169.254.169.254/latest/meta-data/",
+            "https://[::ffff:127.0.0.1]/",
+            "http://0x7f.1/",
+            "http://user:pass@example.com/",
+        ] {
+            assert!(
+                matches!(
+                    next_hop(&from, location, Addresses::PublicOnly),
+                    Err(UnfurlFailure::Refused(_))
+                ),
+                "a redirect to {location} must be refused"
+            );
+        }
+        let next = next_hop(&from, "/elsewhere#part", Addresses::PublicOnly).expect("public");
+        assert_eq!(next.as_str(), "https://example.com/elsewhere");
+    }
+
+    #[tokio::test]
+    async fn a_name_that_resolves_to_a_private_address_is_not_fetched() {
+        // Every hop's name goes through the checked resolver: one whose answer holds a
+        // non-public address is refused before any connection, the first hop or a later.
+        for answer in ["10.0.0.5", "127.0.0.1", "169.254.169.254", "::1"] {
+            let address: std::net::IpAddr = answer.parse().expect("an address");
+            let resolver =
+                CheckedResolver::answering(Addresses::PublicOnly, move |_| vec![address]);
+            let client =
+                BookmarkClient::resolving_with(resolver, Addresses::PublicOnly).expect("client");
+            let url = Url::parse("http://intranet.example.com/").expect("a URL");
+            let fetched = client.fetch_html(url).await;
+            assert!(
+                matches!(fetched, Err(UnfurlFailure::Refused(_))),
+                "a name resolving to {answer} must be refused"
             );
         }
     }
