@@ -1026,6 +1026,14 @@
         ],
         "type": "object"
       },
+      "AppearanceTargetKind": {
+        "description": "What an appearance row decorates (`container` or `block`).",
+        "enum": [
+          "container",
+          "block"
+        ],
+        "type": "string"
+      },
       "AssignmentStrategy": {
         "description": "How a `RandomAssignment` draws.",
         "enum": [
@@ -5703,6 +5711,42 @@
           "image/webp",
           "image/gif",
           "image/avif"
+        ],
+        "type": "string"
+      },
+      "CoverKind": {
+        "description": "Which kind of cover banner an appearance displays.",
+        "enum": [
+          "none",
+          "gradient",
+          "blob"
+        ],
+        "type": "string"
+      },
+      "CoverMime": {
+        "description": "Closed set of raster image MIME types accepted for cover uploads (SVG excluded).",
+        "enum": [
+          "image/png",
+          "image/jpeg",
+          "image/webp",
+          "image/gif",
+          "image/avif"
+        ],
+        "type": "string"
+      },
+      "CoverPreset": {
+        "description": "Closed whitelist of 10 semantic gradient cover tokens mapped to theme CSS variables.",
+        "enum": [
+          "slate",
+          "sand",
+          "sunset",
+          "amber",
+          "sage",
+          "forest",
+          "ocean",
+          "indigo",
+          "plum",
+          "rose"
         ],
         "type": "string"
       },
@@ -13313,6 +13357,80 @@
         ],
         "type": "object"
       },
+      "PageAppearance": {
+        "description": "Appearance state of a container or block (`icon` + `cover`).",
+        "properties": {
+          "coverKind": {
+            "$ref": "#/components/schemas/CoverKind",
+            "description": "Active cover banner mode (`none`, `gradient`, or `blob`)."
+          },
+          "coverMime": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CoverMime",
+                "description": "Verified raster MIME type when `cover_kind == CoverKind::Blob`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "coverPosition": {
+            "description": "Vertical focal point percentage (`0..=100`, default `50`).",
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "coverPreset": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CoverPreset",
+                "description": "Gradient preset when `cover_kind == CoverKind::Gradient`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "icon": {
+            "description": "Optional emoji or short icon token (`1..=32` chars).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "targetId": {
+            "description": "Target identifier.",
+            "type": "string"
+          },
+          "targetKind": {
+            "$ref": "#/components/schemas/AppearanceTargetKind",
+            "description": "Target kind (`container` or `block`)."
+          },
+          "updatedAt": {
+            "description": "Last update timestamp in milliseconds since the Unix epoch (`0` when unset).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workspaceId": {
+            "description": "Workspace identifier owning the target.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "coverKind",
+          "coverMime",
+          "coverPosition",
+          "coverPreset",
+          "icon",
+          "targetId",
+          "targetKind",
+          "updatedAt",
+          "workspaceId"
+        ],
+        "type": "object"
+      },
       "PageCommentPatch": {
         "additionalProperties": false,
         "description": "What a comment on a page is changed to: its text, written over the comment as it was\nread.",
@@ -15048,6 +15166,21 @@
             "type": "/problems/reader-fetch-failed"
           },
           {
+            "reason": "bookmark_url_refused",
+            "title": "Bookmark address refused",
+            "type": "/problems/bookmark-url-refused"
+          },
+          {
+            "reason": "bookmark_fetch_failed",
+            "title": "Bookmark preview could not be read",
+            "type": "/problems/bookmark-fetch-failed"
+          },
+          {
+            "reason": "bookmark_egress_disabled",
+            "title": "External bookmark unfurl disabled",
+            "type": "/problems/bookmark-egress-disabled"
+          },
+          {
             "reason": "webhook_redeliveries_pending",
             "title": "Too many webhook deliveries asked again",
             "type": "/problems/webhook-redeliveries-pending"
@@ -15988,6 +16121,52 @@
         "required": [
           "enabled"
         ],
+        "type": "object"
+      },
+      "PutAppearanceRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `PUT /w/{workspaceId}/appearances/{targetKind}/{targetId}`.",
+        "properties": {
+          "coverKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CoverKind",
+                "description": "Optional cover mode update (`none`, `gradient`, or `blob` when retaining existing blob)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "coverPosition": {
+            "description": "Optional vertical focal position (`0..=100`).",
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "coverPreset": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CoverPreset",
+                "description": "Optional gradient preset (`null` clears; setting a preset implies `gradient` unless `coverKind` overrides)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "icon": {
+            "description": "Optional icon update: omitted keeps current icon, `null` or `\"\"` clears it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "PutRoutineLog": {
@@ -20802,6 +20981,60 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "UnfurlBookmarkRequest": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /w/{workspaceId}/bookmarks/unfurl`.",
+        "properties": {
+          "containerId": {
+            "description": "Optional container identifier where the bookmark is being inserted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Target `http://` or `https://` URL to unfurl.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "UnfurledBookmark": {
+        "description": "Sanitized web preview card metadata returned by `POST /w/{workspaceId}/bookmarks/unfurl`.\n\nContains only plain text and the validated URL/domain — never third-party image URLs.",
+        "properties": {
+          "description": {
+            "description": "Sanitized plain-text description (`\"\"` when absent).",
+            "type": "string"
+          },
+          "domain": {
+            "description": "Lowercase host/domain badge.",
+            "type": "string"
+          },
+          "siteName": {
+            "description": "Sanitized plain-text site name (`\"\"` when absent).",
+            "type": "string"
+          },
+          "title": {
+            "description": "Sanitized plain-text title (falls back to `domain` when the page has no title).",
+            "type": "string"
+          },
+          "url": {
+            "description": "Resolved `http://` or `https://` URL (credentials stripped, capped at 2,048 chars).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "description",
+          "domain",
+          "siteName",
+          "title",
+          "url"
+        ],
         "type": "object"
       },
       "Unit": {
@@ -31565,6 +31798,458 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/appearances/{targetKind}/{targetId}": {
+      "delete": {
+        "operationId": "deleteAppearance",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kind of appearance target: `container` or `block`. 400 for anything else.",
+            "in": "path",
+            "name": "targetKind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the container or block whose icon or cover banner is read or changed.",
+            "in": "path",
+            "name": "targetId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Appearance cleared."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Caller lacks edit permission on the owning container."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Target does not exist or caller cannot view it."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Clear all custom appearance settings (and release any cover image blob) on a container or block.",
+        "tags": [
+          "workspaces"
+        ]
+      },
+      "get": {
+        "operationId": "getAppearance",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kind of appearance target: `container` or `block`. 400 for anything else.",
+            "in": "path",
+            "name": "targetKind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the container or block whose icon or cover banner is read or changed.",
+            "in": "path",
+            "name": "targetId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageAppearance"
+                }
+              }
+            },
+            "description": "Current appearance state (defaults when unset)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Target does not exist or caller cannot view it."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Read appearance (`icon`, gradient preset, or cover metadata) of a container or block.",
+        "tags": [
+          "workspaces"
+        ]
+      },
+      "put": {
+        "operationId": "putAppearance",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kind of appearance target: `container` or `block`. 400 for anything else.",
+            "in": "path",
+            "name": "targetKind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the container or block whose icon or cover banner is read or changed.",
+            "in": "path",
+            "name": "targetId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutAppearanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageAppearance"
+                }
+              }
+            },
+            "description": "Updated appearance state."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid appearance fields."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Caller lacks edit permission on the owning container."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Target does not exist or caller cannot view it."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Update appearance (`icon`, `coverKind`, `coverPreset`, `coverPosition`) of a container or block.",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/appearances/{targetKind}/{targetId}/cover": {
+      "get": {
+        "operationId": "getAppearanceCover",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kind of appearance target: `container` or `block`. 400 for anything else.",
+            "in": "path",
+            "name": "targetKind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the container or block whose icon or cover banner is read or changed.",
+            "in": "path",
+            "name": "targetId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` of the snapshot the client keeps, as an answer of this operation told it to the same user: where the snapshot reads the same now, it is answered 304 with no body, and the client shows the one it keeps. A list of tags is compared with each, and `W/` before one is not looked at.",
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "description": "The bytes of a file, as the body of an answer.",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Cover image stream."
+          },
+          "304": {
+            "description": "Cover image matches `If-None-Match`."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Target or blob cover does not exist, or caller cannot view it."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Stream the uploaded cover image of a container or block (`nosniff`, sandboxed CSP, strong `ETag`).",
+        "tags": [
+          "workspaces"
+        ]
+      },
+      "put": {
+        "operationId": "uploadAppearanceCover",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kind of appearance target: `container` or `block`. 400 for anything else.",
+            "in": "path",
+            "name": "targetKind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the container or block whose icon or cover banner is read or changed.",
+            "in": "path",
+            "name": "targetId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "description": "A form with one file.",
+                "properties": {
+                  "file": {
+                    "description": "The file. An upload needs the part to have a file name; an archive to import\ndoes not.",
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageAppearance"
+                }
+              }
+            },
+            "description": "Cover uploaded and attached."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing file part or unsupported/non-raster image format."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Caller lacks edit permission on the owning container."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Target does not exist or caller cannot view it."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Cover image exceeds 5 MiB."
+          },
+          "507": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Organization storage quota is full."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Upload a raster cover image (`<= 5 MiB`, PNG/JPEG/WebP/GIF/AVIF) via `StreamingBlobSink`.",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/archive/export": {
       "get": {
         "description": "An archive of the boards and wikis of the workspace that the user is a member of\nwith a role, and of its open ones for who works in the workspace (also those they\nhave not joined), offered as a download with its length, in the format of\n`exportContainerArchive`, and under its limits. 404 unless the user is a member of the\nworkspace; a guest's archive has the boards and wikis they were invited to. The\nworkspace's trips are not in it, as a trip has no archive.",
@@ -35348,6 +36033,109 @@
         "summary": "Bring a deleted view back",
         "tags": [
           "boards"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/bookmarks/unfurl": {
+      "post": {
+        "description": "Validates `http://` or `https://` and every redirect hop (`<= 3` hops) against private,\nloopback, link-local, and metadata IPs via `egress::check_target` + `CheckedResolver`,\nenforces a `5s` deadline and `<= 1 MiB` HTML read with zero forwarded credentials, omits\nall third-party image URLs (PIPA zero-IP-leak), and refuses `diary` containers and\npersonal spaces (`403 bookmark_egress_disabled`).",
+        "operationId": "unfurlBookmark",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnfurlBookmarkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnfurledBookmark"
+                }
+              }
+            },
+            "description": "Sanitized web preview card metadata."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid or non-public URL (`bookmark_url_refused`)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Refused in diaries/personal spaces (`bookmark_egress_disabled`) or read-only containers."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Workspace or specified `containerId` not found."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Target timed out, redirected > 3 times, exceeded 1 MiB, or was not HTML (`bookmark_fetch_failed`)."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Per-user outbound unfurl rate limit reached."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Unfurl a web address into sanitized plain-text preview card metadata.",
+        "tags": [
+          "workspaces"
         ]
       }
     },
