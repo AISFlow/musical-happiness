@@ -5,6 +5,7 @@
 import { BackendError, refusedMember, type OperatorRegisterQuery } from '../backend.ts';
 
 import { copy } from './shapes.ts';
+import type { World } from './world.ts';
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
@@ -159,4 +160,41 @@ export function paginateByCursor<T extends { id: string; createdAt: number }>(
   query: OperatorRegisterQuery,
 ): { entries: T[]; nextBefore?: string } {
   return pageByCursor(items, query, (entry) => entry.createdAt);
+}
+
+/** Seeds realistic initial compliance register rows on a memory `World` once if empty. */
+export function ensureSeedComplianceLogs(world: World, adminId: string): void {
+  if (world.adminPrivilegeLog.length === 0) {
+    world.adminPrivilegeLog.push({
+      id: world.newId(),
+      actorUserId: null,
+      actorChannel: 'bootstrap',
+      targetUserId: adminId,
+      granted: true,
+      reason: 'initial instance bootstrap administrator',
+      clientIp: '127.0.0.1',
+      createdAt: world.users.get(adminId)?.createdAt ?? world.now(),
+    });
+  }
+  if (world.operatorAuditLog.length === 0) {
+    world.operatorAuditLog.push({
+      id: world.newId(),
+      actorUserId: adminId,
+      actorChannel: 'web_admin',
+      clientIp: '127.0.0.1',
+      userAgent: 'fvoci-memory',
+      action: 'update_policies',
+      subjectUserId: null,
+      targetOrgId: null,
+      reason: 'initial baseline policy verification',
+      outcome: 'succeeded',
+      detail: {
+        termsVersion: world.policies.termsVersion,
+        privacyVersion: world.policies.privacyVersion,
+      },
+      createdAt: world.now(),
+      inspectedAt: null,
+      inspectedBy: null,
+    });
+  }
 }

@@ -689,6 +689,9 @@ const ORDERS: &[(&str, &str)] = &[
         "ordered by name in any letter case, by code point",
     ),
     ("getTemplates", "Each of the two oldest first"),
+    ("getTripNoteBodyVersions", "the newest first"),
+    ("getTripNoteCommentVersions", "the first one first"),
+    ("getTripNoteComments", "oldest first"),
     ("getUnitBodyVersions", "the newest first"),
     ("getUnitCommentVersions", "the first one first"),
     ("getUnitComments", "oldest first"),
@@ -731,35 +734,11 @@ const ORDERS: &[(&str, &str)] = &[
     ("listOrgVerifiedDomains", "Listed oldest first"),
     ("listPageRevisionSeals", "newest revision first"),
     (
-        "listTripBookings",
-        "ordered by `startAt` ascending, then `sortOrder`, then `id`",
-    ),
-    (
-        "listTripContacts",
-        "ordered by `needsInput` descending, then `sortOrder`, then `id`",
-    ),
-    (
         "listTripExpenses",
         "ordered by `expenseDate` ascending, then `createdAt`, then `id`",
     ),
     (
-        "listTripPackingItems",
-        "ordered by `scope` ascending, then `sortOrder`, then `id`",
-    ),
-    (
-        "listTripStops",
-        "ordered by `dayDate` ascending, then `sortOrder`, then `id`",
-    ),
-    (
-        "listTripTasks",
-        "ordered by `done` ascending, then `sortOrder`, then `id`",
-    ),
-    (
         "listTripTravelers",
-        "ordered by `sortOrder` ascending, then by `id`",
-    ),
-    (
-        "listTripWishlist",
         "ordered by `sortOrder` ascending, then by `id`",
     ),
     (

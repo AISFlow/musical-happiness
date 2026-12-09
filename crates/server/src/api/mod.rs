@@ -2,6 +2,7 @@
 
 mod access;
 mod account_deletion;
+mod accounting_data;
 mod admin;
 mod ai;
 mod api_tokens;
@@ -57,12 +58,14 @@ mod lists;
 mod mail_events;
 mod mcp;
 mod members;
+mod migrations;
 mod notifications;
 mod oidc;
 mod oidc_held;
 mod onboarding;
 mod operator;
 mod operator_mail;
+mod operator_secret_modules;
 mod org;
 mod org_admin;
 mod org_ai;
@@ -95,8 +98,10 @@ mod templates;
 mod time_entries;
 mod today;
 mod trash;
+mod trip_expenses;
 mod trip_geo;
-mod trip_tabs;
+mod trip_notes;
+mod trip_xlsx;
 mod trips;
 mod unit_comments;
 mod unit_progress;
@@ -112,7 +117,7 @@ mod workspace_members;
 
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
-use axum::middleware::{self, Next};
+use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use serde::Serialize;
@@ -153,11 +158,12 @@ pub const PREFIX: &str = "/api/v1";
 /// `maxItems` of `UserIds` says the same).
 pub const MAX_USER_IDS: usize = 200;
 
-/// The routes under [`PREFIX`], with what the contract says of them, apart by the limit
-/// on the bodies of their requests.
+/// The routes under [`PREFIX`] and their contract, apart by the limit on their bodies.
 struct Routes {
     /// The routes that take JSON from a session.
     json: OpenApiRouter<App>,
+    /// The secret accounting data routes, gated before any matched-route middleware runs.
+    accounting: OpenApiRouter<App>,
     /// The routes anyone can send a body to: they come before there is a session.
     unauthenticated: OpenApiRouter<App>,
     /// The routes that take files.
@@ -174,11 +180,13 @@ fn routes() -> Routes {
         .merge(account_deletion::routes())
         .merge(operator::routes())
         .merge(operator_mail::routes())
+        .merge(operator_secret_modules::routes())
         .merge(plans::routes())
         .merge(api_tokens::routes())
         .merge(dav_tokens::routes())
         .merge(calendar_feed::routes())
         .merge(archive::routes())
+        .merge(migrations::routes())
         .merge(auth::routes())
         .merge(containers::routes())
         .merge(wikis::routes())
@@ -233,8 +241,6 @@ fn routes() -> Routes {
         .merge(org_webhooks::routes())
         .merge(ai::routes())
         .merge(trips::routes())
-        .merge(trip_tabs::routes())
-        .merge(trip_geo::routes())
         .merge(organizations::routes())
         .merge(overview::routes())
         .merge(references::routes())
@@ -251,19 +257,11 @@ fn routes() -> Routes {
         .merge(time_entries::routes())
         .merge(users::routes())
         .merge(workspace::routes());
-    let uploads = OpenApiRouter::new()
-        .merge(files::upload_routes())
-        .merge(uploads::routes())
-        .merge(wikis::upload_routes())
-        .merge(board_spreadsheet::upload_routes())
-        .merge(trips::upload_routes())
-        .merge(catalogs::upload_routes());
-    // What asks whether the server is there needs no session either.
-    let unauthenticated = unauthenticated_routes();
     Routes {
         json,
-        unauthenticated,
-        uploads,
+        accounting: accounting_data::routes(),
+        unauthenticated: unauthenticated_routes(),
+        uploads: upload_routes(),
         shared: shared::routes()
             .merge(calendar_feed::feed_routes())
             .merge(board_forms::public_routes())
@@ -272,6 +270,19 @@ fn routes() -> Routes {
     }
 }
 
+/// The routes that take files ([`Routes::uploads`]).
+fn upload_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .merge(files::upload_routes())
+        .merge(uploads::routes())
+        .merge(migrations::upload_routes())
+        .merge(wikis::upload_routes())
+        .merge(board_spreadsheet::upload_routes())
+        .merge(trip_xlsx::upload_routes())
+        .merge(catalogs::upload_routes())
+}
+
+/// The routes before a session: what asks whether the server is there needs none either.
 fn unauthenticated_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .merge(auth::unauthenticated_routes())
@@ -296,25 +307,18 @@ pub fn router(app: &App) -> Router<App> {
         limit: BodyLimit(app.config().max_request_bytes),
     };
     let routes = routes();
-    let json = Router::from(routes.json).layer(middleware::from_fn_with_state(
-        session_limit,
+    let unauth_limit = from_fn_with_state(UNAUTHENTICATED_BODY_LIMIT, limit_request_body);
+    let json = Router::from(routes.json).layer(from_fn_with_state(
+        session_limit.clone(),
         limit_session_request_body,
     ));
-    let unauthenticated = Router::from(routes.unauthenticated).layer(
-        middleware::from_fn_with_state(UNAUTHENTICATED_BODY_LIMIT, limit_request_body),
-    );
-    // Not behind the limits above. A file upload is limited to one part
-    // (`upload_part_bytes`) as it is read, and a part of an upload to its size. An
-    // archive comes as an upload in parts; its import is a JSON request.
+    let unauthenticated = Router::from(routes.unauthenticated).layer(unauth_limit.clone());
+    // Not behind the limits above: uploads and archives bound parts as they are read.
     let uploads = Router::from(routes.uploads);
-    // A shared board is read as anybody with its link reads it: a session that comes
-    // along is not looked at, not even to be renewed.
-    let shared = Router::from(routes.shared).layer(middleware::from_fn_with_state(
-        UNAUTHENTICATED_BODY_LIMIT,
-        limit_request_body,
-    ));
-    // The providers' events are posted by servers, with no session.
-    let mail_events = Router::from(routes.mail_events).layer(middleware::from_fn_with_state(
+    // Shared boards are read with their read token alone; any session is ignored.
+    let shared = Router::from(routes.shared).layer(unauth_limit);
+    // Mail provider webhooks are signed, with no session.
+    let mail_events = Router::from(routes.mail_events).layer(from_fn_with_state(
         mail_events::BODY_LIMIT,
         limit_request_body,
     ));
@@ -323,22 +327,22 @@ pub fn router(app: &App) -> Router<App> {
         .merge(json)
         .merge(unauthenticated)
         .merge(uploads)
-        .route_layer(middleware::from_fn_with_state(
+        .route_layer(from_fn_with_state(
             app.clone(),
             session::renew_session_cookie,
         ))
         .merge(shared)
         .merge(mail_events)
-        // The limits above are the ones that count, and they answer in the API's own
-        // shape; the framework's limit of 2 MB on what an extractor reads would cut in
-        // below them with an answer of its own.
+        // Enforce the limits above rather than Axum's default 2 MiB body cap.
         .layer(DefaultBodyLimit::disable())
-        .route_layer(middleware::from_fn_with_state(
-            app.clone(),
-            guard_against_forgery,
+        .route_layer(from_fn_with_state(app.clone(), guard_against_forgery))
+        .route_layer(from_fn(session::mark_safe_reads))
+        .route_layer(from_fn_with_state(app.clone(), run_to_completion))
+        .merge(accounting_data::gated_router(
+            app,
+            routes.accounting,
+            session_limit,
         ))
-        .route_layer(middleware::from_fn(mark_not_cacheable))
-        .route_layer(middleware::from_fn(session::mark_safe_reads))
 }
 
 /// The administration routes, with their full paths (`/api/v1/admin/...`).
@@ -349,7 +353,7 @@ pub fn admin_router() -> Router<App> {
     // The one body this socket takes is a password; it gets the small limit, and the
     // refusal in the API's own format.
     admin::routes()
-        .layer(middleware::from_fn_with_state(
+        .layer(from_fn_with_state(
             UNAUTHENTICATED_BODY_LIMIT,
             limit_request_body,
         ))
@@ -419,19 +423,13 @@ fn is_safe(method: &Method) -> bool {
     matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
-/// The refusal of a request, or of a websocket handshake, that a page of another origin
-/// sent.
+/// Refusal of a request or websocket handshake sent by a foreign origin.
 pub(crate) fn foreign_origin() -> AppError {
     AppError::forbidden("requests from this origin are not accepted")
         .with_reason(Reason::ForeignOrigin)
 }
 
-/// Runs the rest of the request as a task of its own, so that it finishes even if the
-/// client disconnects.
-///
-/// The framework drops a handler when its connection closes. Spawning the handler ensures
-/// multi-step operations (such as storing a board and filing it under a category, or
-/// storing blocks and broadcasting to listeners) run to completion.
+/// Runs the rest of the request in a tracked task so multi-step mutations finish even on disconnect.
 pub(crate) async fn run_to_completion(
     State(app): State<App>,
     request: Request,
@@ -446,7 +444,7 @@ pub(crate) async fn run_to_completion(
 }
 
 /// API responses depend on who asks and change at any time, so no cache may keep them.
-async fn mark_not_cacheable(request: Request, next: Next) -> Response {
+pub(crate) async fn mark_not_cacheable(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     response
         .headers_mut()
@@ -460,8 +458,7 @@ pub(crate) fn json_response(value: &impl Serialize) -> Response {
     Json(value).into_response()
 }
 
-/// What an operation that made something new answers with: status 201 and what it
-/// made, as JSON.
+/// Status 201 and the created JSON value.
 pub(crate) fn created(value: &impl Serialize) -> Response {
     (StatusCode::CREATED, Json(value)).into_response()
 }
@@ -478,14 +475,10 @@ pub(crate) fn accept_language(headers: &HeaderMap) -> Option<&str> {
         .and_then(|value| value.to_str().ok())
 }
 
-/// The header in which a page tells the IANA time zone of its device
-/// (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
+/// Header carrying the device's IANA time zone.
 pub(crate) const TIME_ZONE_HEADER: &str = "X-Fvoci-Time-Zone";
 
-/// What the request says of the device it comes from: its `Accept-Language`, and its
-/// time zone ([`TIME_ZONE_HEADER`]). A time zone that is no zone of the database, or a
-/// header that is no text, is left out, and the request goes on: the device's word is
-/// a hint, never a reason to refuse.
+/// Device language and time zone hint from request headers (never a reason to refuse).
 pub(crate) fn device(headers: &HeaderMap) -> Device {
     Device::speaking(accept_language(headers)).in_time_zone(time_zone(headers))
 }

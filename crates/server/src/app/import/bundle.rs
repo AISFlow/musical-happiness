@@ -17,7 +17,8 @@ use std::time::Instant;
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::archive::{
-    Archive, SharedFile, check_declared_eocd_entries, count_central_headers, zip_error,
+    Archive, SharedFile, check_declared_eocd_entries, count_central_headers, open_import_file,
+    zip_error,
 };
 use super::bundle_path::{
     PathCheck, has_drive_prefix, is_control_or_bidi, join_bundle_prefix, validate_bundle_path,
@@ -411,8 +412,7 @@ fn scan_nested_zip(
 
 /// Opens a ZIP archive after pre-counting central directory headers to stop entry-count bombs.
 fn open_zip_bounded(path: &Path, max_entries: u64) -> Result<OpenedArchive, AppError> {
-    let file = std::fs::File::open(path)
-        .map_err(|error| AppError::internal(format_args!("cannot open import archive: {error}")))?;
+    let file = open_import_file(path, "cannot open import archive")?;
     let file_len = file
         .metadata()
         .map_err(|error| AppError::internal(format_args!("cannot read import archive: {error}")))?
@@ -600,9 +600,7 @@ fn check_compression_ratios(
 pub(crate) async fn read_bounded_file(path: &Path, limit: u64) -> Result<Vec<u8>, AppError> {
     let path = path.to_owned();
     tokio::task::spawn_blocking(move || {
-        let mut file = std::fs::File::open(&path).map_err(|error| {
-            AppError::internal(format_args!("cannot open import file: {error}"))
-        })?;
+        let mut file = open_import_file(&path, "cannot open import file")?;
         let mut out = Vec::new();
         let mut buf = vec![0_u8; STREAM_CHUNK_BYTES];
         let mut total: u64 = 0;

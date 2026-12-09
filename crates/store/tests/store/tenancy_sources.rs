@@ -125,7 +125,7 @@ fn source(lines: &[&str]) -> String {
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 27] = [
+    const ALLOWED: [&str; 28] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
@@ -143,6 +143,8 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         "store/src/directory/every_organization.rs",
         "store/src/directory/public_sites.rs",
         "store/src/directory/sign_in.rs",
+        // The operator's switch of secret modules: the flag's trigger wants the system.
+        "store/src/entitlements/secret_modules.rs",
         "store/src/edu.rs",
         "store/src/operator_compliance.rs",
         "store/src/operator_records.rs",

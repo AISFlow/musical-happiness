@@ -1,112 +1,89 @@
-//! Composite snapshot and import summary responses for a Trip container.
+//! What a trip is read as whole: by its members, by a public link, and after an import.
 
 use serde::{Deserialize, Serialize};
 
-use super::records::{
-    TripBooking, TripContact, TripExpense, TripPackingItem, TripSettings, TripStop, TripTask,
-    TripTraveler, TripWishlistItem,
-};
+use super::notes::TripNote;
+use super::records::{TripExpense, TripSettings, TripTraveler};
 use crate::Container;
 use crate::geo::TripGeoStatus;
-use crate::trip_geo::TripDaySummary;
+use crate::trip_places::{TripDaySummary, TripNotePlace};
 use crate::trip_settlement::TripSettlementSummary;
 
-/// Full 4-tab state of a Trip container returned by `GET /api/v1/w/{workspaceId}/trips/{tripId}`.
+/// A trip as its members read it (`GET /api/v1/w/{workspaceId}/trips/{tripId}`): read in
+/// one statement, so every part is of the same moment.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TripSnapshot {
-    /// Underlying `Container` metadata (`kind == "trip"`).
+    /// The trip's container (`kind == "trip"`).
     pub container: Container,
-    /// Trip settings (dates, currencies, rates, principles, privacy toggles).
+    /// The trip's dates, currencies, rates, budget and privacy toggles.
     pub settings: TripSettings,
     /// Travelers ordered by `(sortOrder, id)`.
     pub travelers: Vec<TripTraveler>,
-    /// Computed per-day rollups (driving time, stay time, distance, fuel flag, TZ shift, Maps URL).
-    pub days: Vec<TripDaySummary>,
-    /// Stops ordered by `(dayDate, sortOrder, id)` with computed conflict and stay fields.
-    pub stops: Vec<TripStop>,
-    /// Plan B / candidate places ordered by `(sortOrder, id)`.
-    pub wishlist: Vec<TripWishlistItem>,
-    /// Bookings ordered by `(startAt, sortOrder, id)`.
-    pub bookings: Vec<TripBooking>,
+    /// The notes, in their order, with their bodies as last stored.
+    pub notes: Vec<TripNote>,
+    /// The places the notes name, note by note in reading order.
+    pub extracted_places: Vec<TripNotePlace>,
+    /// Each day's note: its places, legs, distance and time, estimated offline.
+    pub day_summaries: Vec<TripDaySummary>,
     /// Expenses ordered by `(expenseDate, createdAt, id)`.
     pub expenses: Vec<TripExpense>,
-    /// Computed multi-currency totals, per-traveler balances, and minimal settlement transfers.
+    /// Totals per currency, category and day, the budget, each traveler's balance and the
+    /// fewest transfers that settle them.
     pub settlement: TripSettlementSummary,
-    /// Pre-departure tasks ordered by `(done, sortOrder, id)`.
-    pub tasks: Vec<TripTask>,
-    /// Packing checklist items ordered by `(scope, sortOrder, id)`.
-    pub packing_items: Vec<TripPackingItem>,
-    /// Emergency contacts ordered by `(needsInput DESC, sortOrder, id)`.
-    pub contacts: Vec<TripContact>,
-    /// Effective external geo proxy status for this trip.
+    /// Whether this trip may ask the server's map proxy, and with which key.
     pub geo_status: TripGeoStatus,
 }
 
-/// Sanitized read-only 4-tab view returned over a public link (`GET /api/v1/shared/{containerId}/trip`).
-///
-/// Never triggers external Google Maps API calls, strips all fvoci user IDs, and honors
-/// `shareHideExpenses` and `shareHideSensitiveNotes`.
+/// A trip as a public link shows it (`GET /api/v1/shared/{containerId}/trip`): no user's
+/// identifier, no external map request, and what the trip's settings hide
+/// (`shareHideExpenses`, `shareHideSensitiveNotes`) left out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedTripSnapshot {
-    /// Sanitized container metadata (`createdBy`, `modifiedBy`, `workspaceId` cleared).
+    /// The container, without its workspace and who made and changed it.
     pub container: Container,
-    /// Trip settings with dates, currencies, principles, and active share redaction flags.
+    /// The trip's settings.
     pub settings: TripSettings,
-    /// Travelers with `userId` always omitted.
+    /// Travelers, never with their `userId`.
     pub travelers: Vec<TripTraveler>,
-    /// Computed per-day rollups and multi-stop Google Maps links using stored coordinates only.
-    pub days: Vec<TripDaySummary>,
-    /// Stops with stored coordinates and polylines; private notes redacted when configured.
-    pub stops: Vec<TripStop>,
-    /// Plan B wishlist; private notes redacted when configured.
-    pub wishlist: Vec<TripWishlistItem>,
-    /// Bookings; confirmation numbers and policies redacted when configured.
-    pub bookings: Vec<TripBooking>,
-    /// Expenses; empty when `settings.shareHideExpenses` is `true`.
+    /// The notes the link shows, without who wrote them. With `shareHideSensitiveNotes`,
+    /// the overview is left out and the files and images of every note are taken out.
+    pub notes: Vec<TripNote>,
+    /// The places of the notes shown.
+    pub extracted_places: Vec<TripNotePlace>,
+    /// Each day's note shown: its places, legs, distance and time.
+    pub day_summaries: Vec<TripDaySummary>,
+    /// Expenses; empty with `shareHideExpenses`, and without their notes and receipts
+    /// with `shareHideSensitiveNotes`.
     pub expenses: Vec<TripExpense>,
-    /// Settlement summary; `None` when `settings.shareHideExpenses` is `true`.
+    /// The settlement; left out with `shareHideExpenses`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settlement: Option<TripSettlementSummary>,
-    /// Pre-departure tasks; notes redacted when `shareHideSensitiveNotes` is `true`.
-    pub tasks: Vec<TripTask>,
-    /// Packing checklist items; notes redacted when `shareHideSensitiveNotes` is `true`.
-    pub packing_items: Vec<TripPackingItem>,
-    /// Contacts; phone/email/address/notes redacted when `shareHideSensitiveNotes` is `true`.
-    pub contacts: Vec<TripContact>,
 }
 
-/// Counts of rows imported into each tab from an `.xlsx` workbook.
+/// What an `.xlsx` workbook brought into a trip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TripImportCounts {
-    /// Travelers created.
+    /// Travelers written.
     pub travelers: usize,
-    /// Itinerary stops created.
-    pub stops: usize,
-    /// Wishlist items created.
-    pub wishlist: usize,
-    /// Bookings created.
-    pub bookings: usize,
-    /// Expenses created.
+    /// Notes written: the overview, the days and the Plan B the rows name.
+    pub notes: usize,
+    /// Lines written into the notes.
+    pub lines: usize,
+    /// Expenses written.
     pub expenses: usize,
-    /// Tasks created.
-    pub tasks: usize,
-    /// Packing items created.
-    pub packing_items: usize,
-    /// Contacts created.
-    pub contacts: usize,
 }
 
-/// Response of `POST /api/v1/w/{workspaceId}/trips/import-xlsx`.
+/// What `importTripXlsx` and `replaceTripFromXlsx` answer with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TripImportResult {
-    /// Newly created `ContainerKind::Trip` container.
+    /// The trip the workbook was written into.
     pub container: Container,
-    /// Counts of imported records per section.
+    /// What was written.
     pub counts: TripImportCounts,
-    /// Non-fatal warnings (e.g. skipped rows or unrecognized sheets).
+    /// Rows that were left out and why, as `sheet row: reason`.
     pub warnings: Vec<String>,
 }

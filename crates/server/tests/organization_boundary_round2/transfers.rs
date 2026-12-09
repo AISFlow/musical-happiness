@@ -13,12 +13,12 @@ use super::common::ROOT_WS;
 use super::common::{Client, ROOT_WORKSPACE_ID};
 use super::media::Scene;
 
-pub(super) async fn import_bytes(client: &Client, workspace: &str, bytes: Vec<u8>) {
+async fn stage_import_bytes(client: &Client, workspace: &str, bytes: Vec<u8>) -> String {
     let b64 = base64::engine::general_purpose::STANDARD;
     let meta = format!(
         "purpose {},filename {}",
         b64.encode("import"),
-        b64.encode("transfer.zip")
+        b64.encode("transfer.fvoci")
     );
     let opened = Client::send(
         client
@@ -38,7 +38,7 @@ pub(super) async fn import_bytes(client: &Client, workspace: &str, bytes: Vec<u8
     let digest = b64.encode(Sha256::digest(&bytes));
     Client::send(
         client
-            .request(Method::PATCH, &format!("{ROOT_WS}/uploads/{upload}"))
+            .request(Method::PATCH, &format!("/w/{workspace}/uploads/{upload}"))
             .header("Tus-Resumable", "1.0.0")
             .header("Content-Type", "application/offset+octet-stream")
             .header("Upload-Offset", "0")
@@ -47,6 +47,11 @@ pub(super) async fn import_bytes(client: &Client, workspace: &str, bytes: Vec<u8
     )
     .await
     .check_no_content();
+    upload
+}
+
+pub(super) async fn import_bytes(client: &Client, workspace: &str, bytes: Vec<u8>) {
+    let upload = stage_import_bytes(client, workspace, bytes).await;
     client
         .post(
             &format!("/w/{workspace}/archive/import"),
@@ -127,6 +132,10 @@ async fn export_with_b_only_member(scene: &Scene) -> (Vec<u8>, User) {
     let mut outsider = User {
         id: new_id(),
         username: "B-only-member".to_owned(),
+        name: fvoci_model::PersonName {
+            custom_name: "Org B Secret Name".to_owned(),
+            ..fvoci_model::PersonName::default()
+        },
         email: "b-only@example.com".to_owned(),
         ..User::default()
     };
@@ -366,4 +375,117 @@ async fn one_user_can_file_a_shared_builtin_template_independently_in_two_orgs()
         b_filed.is_ok(),
         "A's category row prevented B's independent filing of the shared system template: {b_filed:?}"
     );
+}
+
+#[tokio::test]
+async fn migration_inspect_and_commit_refuse_cross_org_uploads_and_cross_org_author_maps() {
+    let scene = Scene::new(None).await;
+    let (bytes, outsider) = export_with_b_only_member(&scene).await;
+    let upload_a = stage_import_bytes(&scene.ts.client, ROOT_WORKSPACE_ID, bytes).await;
+
+    // Non-member / other-org client2 gets uniform 404 on both inspect and commit.
+    scene
+        .ts
+        .client2
+        .post(
+            &format!("{ROOT_WS}/migrations/inspect"),
+            &json!({"uploadId": upload_a}),
+        )
+        .await
+        .check_not_found();
+    scene
+        .ts
+        .client2
+        .post(
+            &format!("{ROOT_WS}/migrations/commit"),
+            &json!({"uploadId": upload_a}),
+        )
+        .await
+        .check_not_found();
+
+    // Mapping an external author to a B-only user ID in org A is refused identically to an
+    // unknown UUID (400, leaving the TUS upload open and revealing zero cross-org existence).
+    let cross_org_map = scene
+        .ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/migrations/commit"),
+            &json!({
+                "uploadId": upload_a,
+                "authorMap": { &outsider.id: &outsider.id },
+            }),
+        )
+        .await;
+    let random_map = scene
+        .ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/migrations/commit"),
+            &json!({
+                "uploadId": upload_a,
+                "authorMap": { &outsider.id: new_id() },
+            }),
+        )
+        .await;
+    assert_eq!(cross_org_map.status.as_u16(), 400);
+    assert_eq!(random_map.status.as_u16(), 400);
+    assert_eq!(
+        cross_org_map.value()["detail"],
+        random_map.value()["detail"],
+        "cross-org user ID in authorMap must not be distinguishable from an absent UUID"
+    );
+
+    // Valid inspect in org A must NEVER leak Org B outsider's displayName or @username,
+    // and availableMembers must contain strictly Org A active non-guest members.
+    let inspected = scene
+        .ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/migrations/inspect"),
+            &json!({"uploadId": upload_a}),
+        )
+        .await
+        .value();
+    assert_eq!(inspected["detectedFormat"], "fvoci");
+    let authors = inspected["detectedAuthors"]
+        .as_array()
+        .expect("detectedAuthors");
+    let leaked = authors
+        .iter()
+        .find(|a| a["externalKey"] == outsider.id)
+        .expect("outsider key in archive members");
+    assert_ne!(leaked["displayName"], outsider.display_name);
+    assert_ne!(leaked["displayName"], format!("@{}", outsider.username));
+    assert_eq!(
+        leaked["displayName"],
+        format!("구성원 ({})", fvoci_model::first_chars(&outsider.id, 8))
+    );
+    assert!(
+        !outsider.display_name.is_empty() && !outsider.username.is_empty(),
+        "test fixture outsider must have non-empty display_name and username"
+    );
+    let body_text = inspected.to_string();
+    assert!(
+        !body_text.contains(&outsider.display_name) && !body_text.contains(&outsider.username),
+        "inspect response must disclose zero foreign-org user identity: {body_text}"
+    );
+    assert!(leaked["suggestedMemberId"].is_null());
+    let available = inspected["availableMembers"]
+        .as_array()
+        .expect("availableMembers");
+    assert!(
+        !available.iter().any(|m| m["id"] == outsider.id),
+        "Org B outsider must never appear in Org A availableMembers"
+    );
+
+    scene
+        .ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/migrations/commit"),
+            &json!({"uploadId": upload_a}),
+        )
+        .await
+        .check_ok();
+    scene.ts.teardown().await;
 }
