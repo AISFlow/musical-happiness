@@ -1199,6 +1199,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       'src/lib/features/shell/Sidebar.svelte',
       'src/lib/features/shell/SidebarPages.svelte',
       'src/lib/features/shell/AppShell.svelte',
+      'src/lib/editor/citation-intent.ts',
     ]) {
       const source = readFileSync(path.join(WEB_ROOT, relFile), 'utf8');
       expect(source, relFile).not.toContain('accounting-data');
