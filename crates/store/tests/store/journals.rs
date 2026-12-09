@@ -255,7 +255,7 @@ async fn journal_tag_patch_and_trash_restore_roundtrip() {
     let (live, tags) = timeline_and_tags(&test, &journal.id).await;
     assert_eq!(
         live,
-        [e2.id.clone()],
+        std::slice::from_ref(&e2.id),
         "the deleted entry leaves the timeline"
     );
     assert!(!tags.contains(&"pcr".to_owned()), "and its tags: {tags:?}");
