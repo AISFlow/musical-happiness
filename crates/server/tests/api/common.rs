@@ -471,7 +471,7 @@ impl Setup {
                 .scoped(fvoci_store::Tenant::org(&org_id).expect("the fixture organization")),
             None => server.app().clone(),
         };
-        app.sweep_papers_by_hand();
+        app.sweep_by_hand();
         let metrics_address = server.metrics_address();
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", self.listen_port))
             .await
@@ -835,7 +835,7 @@ impl TestServer {
             .await
             .expect("the server starts again");
         let app = server.app().scoped(self.app.store().tenant());
-        app.sweep_papers_by_hand();
+        app.sweep_by_hand();
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .expect("a local port is free");
