@@ -5,6 +5,8 @@
   and responsive master-detail layout down to 390px viewports.
 -->
 <script lang="ts">
+  import type { Snippet } from 'svelte';
+
   import BookOpenIcon from '@lucide/svelte/icons/book-open';
   import FileUpIcon from '@lucide/svelte/icons/file-up';
   import GlobeIcon from '@lucide/svelte/icons/globe';
@@ -33,9 +35,11 @@
     workspaceId: string;
     loadApi: () => Promise<LibraryApi>;
     onOpenBacklink: (backlink: PaperBacklinkView) => void;
+    /** Beside the import button: the Migration Hub's link for an EndNote library. */
+    quickImport?: Snippet | undefined;
   }
 
-  let { workspace, workspaceId, loadApi, onOpenBacklink }: Props = $props();
+  let { workspace, workspaceId, loadApi, onOpenBacklink, quickImport }: Props = $props();
 
   const store = $derived.by(() => new LibraryStore(workspaceId, loadApi));
   let searchInput = $state('');
@@ -108,19 +112,22 @@
         <BookOpenIcon class="size-5 text-foreground" aria-hidden="true" />
         <h1 class="text-lg font-semibold text-foreground">{m.library_title()}</h1>
       </div>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        class="roomy:min-h-touch"
-        data-testid="library-open-import"
-        onclick={() => {
-          importOpen = true;
-        }}
-      >
-        <FileUpIcon class="size-4" />
-        <span>{m.library_import_button()}</span>
-      </Button>
+      <div class="flex flex-wrap items-center gap-2">
+        {@render quickImport?.()}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          class="roomy:min-h-touch"
+          data-testid="library-open-import"
+          onclick={() => {
+            importOpen = true;
+          }}
+        >
+          <FileUpIcon class="size-4" />
+          <span>{m.library_import_button()}</span>
+        </Button>
+      </div>
     </div>
 
     <div class="flex flex-col gap-2 sm:flex-row">

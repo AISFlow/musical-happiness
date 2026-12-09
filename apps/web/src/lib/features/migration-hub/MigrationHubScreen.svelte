@@ -25,6 +25,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import { bridgeGuideOf, pillForBridgeKey } from './concept-bridge.ts';
+  import { academicFormatOf, takeMigrationFocus } from './migration-focus.ts';
   import MigrationPreviewStep from './MigrationPreviewStep.svelte';
   import SoftLandingBridge from './SoftLandingBridge.svelte';
   import SoftLandingLaunchpad from './SoftLandingLaunchpad.svelte';
@@ -47,7 +48,9 @@
   const room = new Room();
   nameWindow(() => [m.migrate_page_title()]);
 
-  let selectedPill = $state<BridgeSourcePillKey>('notion');
+  // A quick-import link (a course's, the library's, the flashcards') names a format.
+  const linkedFocus = takeMigrationFocus();
+  let selectedPill = $state<BridgeSourcePillKey>(linkedFocus ? 'academic_lms' : 'notion');
   let dragActive = $state(false);
   let inspectingName = $state<string | undefined>(undefined);
   let uploadProgress = $state<{ sent: number; total: number } | undefined>(undefined);
@@ -55,6 +58,7 @@
   let prepared = $state.raw<PreparedMigrationUpload | undefined>(undefined);
   let authorMap = $state.raw<Record<string, string>>({});
   let skipDuplicates = $state(false);
+  let keepScheduling = $state(true);
   let committing = $state(false);
   let committed = $state.raw<CommitMigrationResponse | undefined>(undefined);
   let errorMessage = $state<string | undefined>(undefined);
@@ -72,6 +76,7 @@
     prepared?.inspection.availableMembers ?? [],
   );
   const activeGuide = $derived(bridgeGuideOf(selectedPill));
+  const focus = $derived(academicFormatOf(prepared?.inspection.detectedFormat) ?? linkedFocus);
   const layoutMode = $derived<'stacked' | 'two-pane' | 'wide'>(
     !room.measured || room.width < 820 ? 'stacked' : room.width >= 1340 ? 'wide' : 'two-pane',
   );
@@ -246,6 +251,7 @@
         format: current.inspection.detectedFormat,
         authorMap: filteredMap,
         skipDuplicates,
+        keepScheduling,
       });
       if (!isCurrentRun(token, targetWorkspace)) return;
       prepared = undefined;
@@ -449,12 +455,16 @@
             {members}
             {authorMap}
             {skipDuplicates}
+            {keepScheduling}
             {committing}
             onAuthorChange={(externalKey: string, memberId: string) => {
               authorMap = { ...authorMap, [externalKey]: memberId };
             }}
             onSkipDuplicatesChange={(next: boolean) => {
               skipDuplicates = next;
+            }}
+            onKeepSchedulingChange={(next: boolean) => {
+              keepScheduling = next;
             }}
             onChangeFile={resetToUpload}
             onCommit={() => void commitPrepared()}
@@ -473,6 +483,7 @@
 
       <SoftLandingBridge
         selected={selectedPill}
+        {focus}
         onSelect={(next: BridgeSourcePillKey) => {
           selectedPill = next;
         }}
