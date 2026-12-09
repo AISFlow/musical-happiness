@@ -10,6 +10,8 @@
  *   `executeActionButton`): sequential `insert_blocks` + `create_card` + `open_target`,
  *   double-submit lock, `ProblemDetails` error alert, and configuration editing.
  */
+import type { Editor } from '@tiptap/core';
+import { Selection } from '@tiptap/pm/state';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -43,6 +45,19 @@ const embedding = (id: string): DocNode => ({
   type: 'doc',
   content: [{ type: 'syncedBlock', attrs: { id } }],
 });
+
+/** Types `value` at the end of the editor of the synced block on the page. */
+async function typeInSyncedBlock(value: string): Promise<void> {
+  const editor = await vi.waitFor(() => {
+    const root = screen
+      .getByTestId('synced-block-body')
+      .querySelector<HTMLElement & { editor?: Editor }>('.ProseMirror');
+    if (!root?.editor) throw new Error('no editor yet');
+    return root.editor;
+  }, 10_000);
+  const end = Selection.atEnd(editor.state.doc);
+  editor.view.dispatch(editor.state.tr.setSelection(end).insertText(value, end.from));
+}
 
 /** Gives a block of the memory world `body`, as a save of it would. */
 function writeBody(world: World, blockId: string, body: DocNode): void {
@@ -290,6 +305,94 @@ describe('Synced Blocks saves, cache and bodies', () => {
     const latest = await api.get(wsId, id);
     expect(latest.bodyJson).toEqual(docWithText('from B'));
     release();
+  });
+
+  it('starts a block shown again with no conflict of the editor that went away', async () => {
+    const { wsId, id, api, store } = await shownBlock();
+    const release = store.acquire(id);
+    await vi.waitFor(() => {
+      expect(store.entry(id).view?.version).toBe(1);
+    });
+    await api.update(wsId, id, { expectedVersion: 1, bodyJson: docWithText('from B') });
+    await store.save(id, docWithText('from A'), 'editor', { version: 1 });
+    expect(store.entry(id).conflict).toBe(true);
+    release();
+    const again = store.acquire(id);
+    await vi.waitFor(() => {
+      expect(store.entry(id).conflict).toBe(false);
+      expect(store.entry(id).view?.version).toBe(2);
+    });
+    again();
+  });
+
+  async function shownInView(): Promise<{
+    world: World;
+    store: Awaited<ReturnType<typeof shownBlock>>['store'];
+    wsId: string;
+    id: string;
+    api: Awaited<ReturnType<typeof shownBlock>>['api'];
+  }> {
+    const { workspace, world, wsId, id, api, store } = await shownBlock();
+    render(SyncedBlockView, {
+      props: {
+        workspace,
+        router: fakeRouter().router,
+        syncedBlockId: id,
+        hostBlockId: world.newId(),
+        detachContext: { editable: true },
+      },
+    });
+    return { world, store, wsId, id, api };
+  }
+
+  it('reads which blocks embed it again when its list is opened', async () => {
+    const { world, id } = await shownInView();
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('synced-block-usages-toggle').textContent).toContain('0');
+    });
+    // The page that embeds it is saved after the synced block was made, as `/동기화 블록` does.
+    const card = [...world.blocks.values()].find((block) => block.type === 'card');
+    if (!card) throw new Error('missing seeded card');
+    writeBody(world, card.id, embedding(id));
+    await fireEvent.click(screen.getByTestId('synced-block-usages-toggle'));
+    await vi.waitFor(() => {
+      expect(screen.getAllByTestId('synced-block-usage-item')).toHaveLength(1);
+    });
+    expect(screen.getByTestId('synced-block-usages-toggle').textContent).toContain('1 place');
+  });
+
+  it('keeps what is typed when another place saves meanwhile, and shows the conflict', async () => {
+    const { wsId, id, api } = await shownInView();
+    await typeInSyncedBlock(' typed here');
+    // Another place saves within the editor's debounce.
+    await api.update(wsId, id, { expectedVersion: 1, bodyJson: docWithText('from B') });
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('synced-block-conflict')).toBeDefined();
+    });
+    expect(screen.getByTestId('synced-block-body').textContent).toContain('v1 typed here');
+    expect((await api.get(wsId, id)).bodyJson).toEqual(docWithText('from B'));
+
+    await fireEvent.click(screen.getByTestId('synced-block-reload'));
+    await vi.waitFor(() => {
+      expect(screen.queryByTestId('synced-block-conflict')).toBeNull();
+      expect(screen.getByTestId('synced-block-body').textContent).toContain('from B');
+    });
+  });
+
+  it('keeps what is typed when its save failed and another place saves', async () => {
+    const { store, wsId, id, api } = await shownInView();
+    const failed = vi
+      .spyOn(api, 'update')
+      .mockRejectedValueOnce(new BackendError(503, { detail: 'busy' }));
+    await typeInSyncedBlock(' typed here');
+    await vi.waitFor(() => {
+      expect(failed).toHaveBeenCalledTimes(1);
+    });
+    await api.update(wsId, id, { expectedVersion: 1, bodyJson: docWithText('from B') });
+    await vi.waitFor(() => {
+      expect(store.entry(id).view?.version).toBe(2);
+    });
+    expect(screen.getByTestId('synced-block-body').textContent).toContain('v1 typed here');
   });
 
   it('reads a cached block again when it is shown again after nobody showed it', async () => {

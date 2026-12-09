@@ -24,6 +24,8 @@
     savedNotice: boolean;
     copyNotice: '' | 'copied' | 'failed';
     onOpenUsage: (usage: SyncedBlockUsage) => void;
+    /** The list of usages is opened: what it shows may be read again. */
+    onShowUsages?: (() => void) | undefined;
     onCopyLink: () => void;
     onDetach: () => void;
   }
@@ -36,6 +38,7 @@
     savedNotice,
     copyNotice,
     onOpenUsage,
+    onShowUsages,
     onCopyLink,
     onDetach,
   }: Props = $props();
@@ -88,6 +91,7 @@
       data-testid="synced-block-usages-toggle"
       onclick={() => {
         locationsOpen = !locationsOpen;
+        if (locationsOpen) onShowUsages?.();
       }}
     >
       <RefreshCwIcon class="icon-sm" aria-hidden="true" />

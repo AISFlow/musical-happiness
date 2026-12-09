@@ -72,7 +72,8 @@ export class SyncedBlocksStore {
    * Registers an active mount of `syncedBlockId`, starting live listening and
    * loading it, or reading it again where what is cached may be stale: it was
    * shown by nobody since, it could not be seen (access may have been given
-   * since), or it failed.
+   * since), or it failed. The first mount has typed nothing yet, so it starts
+   * with no conflict.
    */
   acquire(syncedBlockId: string): () => void {
     this.#syncWorkspace();
@@ -82,7 +83,7 @@ export class SyncedBlocksStore {
     const existing = this.#entries.get(syncedBlockId);
     if (existing?.status !== 'ready' || this.#stale.has(syncedBlockId)) {
       this.#stale.delete(syncedBlockId);
-      void this.load(syncedBlockId, { force: true });
+      void this.load(syncedBlockId, { force: true, clearConflict: next === 1 });
     }
     let released = false;
     return () => {
@@ -212,7 +213,10 @@ export class SyncedBlocksStore {
     title?: string,
   ): Promise<SyncedBlockView | undefined> {
     const before = this.#saves.get(syncedBlockId) ?? Promise.resolve();
-    const sent = before.then(() => this.#send(syncedBlockId, bodyJson, editorToken, base, title));
+    const send = (): Promise<SyncedBlockView | undefined> =>
+      this.#send(syncedBlockId, bodyJson, editorToken, base, title);
+    // Sent once the one before is over, however that one ended.
+    const sent = before.then(send, send);
     this.#saves.set(syncedBlockId, sent);
     void sent.finally(() => {
       if (this.#saves.get(syncedBlockId) === sent) this.#saves.delete(syncedBlockId);

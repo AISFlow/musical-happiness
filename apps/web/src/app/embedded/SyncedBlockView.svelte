@@ -156,6 +156,11 @@
     return saveState.queuedAfterSave && saveState.dirty;
   }
 
+  /** Whether the editor has content of its own to save; Reload (`reload`) drops it. */
+  function holdsTyped(): boolean {
+    return saveState.pendingDoc !== undefined;
+  }
+
   async function flushSave(): Promise<void> {
     clearTimeout(debounceTimer);
     if (!saveState.dirty || saveState.pendingDoc === undefined) return;
@@ -167,6 +172,9 @@
     saveState.dirty = false;
     saveState.queuedAfterSave = false;
     const updated = await store.save(syncedBlockId, docToSave, editorToken, editorBase);
+    // Not saved (a conflict, a failure): the editor still holds what the server has not, and a
+    // write from elsewhere must not replace it.
+    if (!updated && holdsTyped()) saveState.dirty = true;
     if (updated) {
       clearTimeout(savedTimer);
       savedNotice = true;
@@ -257,6 +265,10 @@
       {savedNotice}
       {copyNotice}
       onOpenUsage={openUsage}
+      onShowUsages={() => {
+        // Which blocks embed it follows their bodies, which no event here tells of.
+        void store.load(syncedBlockId);
+      }}
       onCopyLink={() => {
         void copyLink();
       }}
