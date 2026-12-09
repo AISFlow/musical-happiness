@@ -22,6 +22,7 @@ use super::super::markdown::{
 };
 use super::super::markdown_nodes::BodyBudget;
 use super::super::staged::{StagedArchive, StagedContainer};
+use super::super::staged_authors::StagedAuthors;
 use super::super::summary::{BundleLimits, ImportSummary, ImportWarningCode, truncate_chars};
 use super::markdown_text::escaped;
 use super::resolve::{Assets, NoteResolver, Shelf, Titles};
@@ -159,6 +160,7 @@ impl Layout<'_> {
                 files: staged.files,
             }],
             summary,
+            authors: StagedAuthors::default(),
         })
     }
 

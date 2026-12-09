@@ -1,9 +1,11 @@
 //! Lifecycle cleanup of `unit_reviews` and `unit_notes` on permanent purge,
-//! workspace removal, org-admin unjoining, and organization departure.
+//! workspace removal, org-admin unjoining, and organization departure; with them a
+//! member's FSRS cards and days of routines go when they leave.
 
 use crate::course_cleanup::{self, PersonalCourseTable, UnitCourseTable};
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
+use crate::workspaces::routines;
 
 /// Both personal learning tables cleaned up on purge and membership removal.
 const TABLES: [PersonalCourseTable; 2] = [
@@ -39,7 +41,7 @@ pub(crate) async fn forget_user_in_workspace(
         .push_bind(" AND org_id = ", org)
         .push_bind(" AND workspace_id = ", Id(workspace_id));
     scope.execute(sql).await?;
-    Ok(())
+    routines::forget_routine_logs(scope, user_id, Some(workspace_id)).await
 }
 
 /// Deletes `unit_reviews` and `unit_notes` rows of `user_id` in `workspace_id` for
@@ -71,5 +73,5 @@ pub(crate) async fn forget_user_in_organization(
         .bind(Id(user_id))
         .push_bind(" AND org_id = ", org);
     scope.execute(sql).await?;
-    Ok(())
+    routines::forget_routine_logs(scope, user_id, None).await
 }

@@ -1,13 +1,10 @@
-//! Importing boards and wikis from the native `.fvoci` archive format of version 1
-//! (`super::export`) and external exports (Trello JSON, Notion Markdown & CSV ZIP, and
-//! the notes of Evernote, Google Keep, Bear, Apple Notes, Logseq and Roam: [`notes`]).
+//! Importing boards and wikis from native `.fvoci` v1 archives (`super::export`) and
+//! external exports (Trello JSON, Notion Markdown & CSV ZIP, and the notes of
+//! Evernote, Google Keep, Bear, Apple Notes, Logseq and Roam: [`notes`]).
 //!
-//! Native `fvoci` imports stream each `container.jsonl` in two passes (`native_stream`):
-//! Pass 1 scans and validates line by line without holding block bodies in RAM, files
-//! are staged under `loose_objects` marks, and Pass 2 streams rewritten blocks in bounded
-//! batches across all boards into one single database transaction (`native_atomic`).
-//! External formats convert into a [`staged::StagedArchive`] and commit atomically across
-//! containers, blocks, and local files.
+//! Native `fvoci` imports stream each `container.jsonl` in two passes (`native_stream`)
+//! and commit across all boards in one database transaction (`native_atomic`). External
+//! formats convert into a [`staged::StagedArchive`] and commit atomically.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -17,18 +14,18 @@ use fvoci_model::{
     ArchiveHeader, CardPropertyDefinition, CleanFilename, ContainerKind, ContainerMember,
     ContainersAndBlocks, PageLimits, WorkspaceRole,
 };
-use serde_json::Value;
-use unicode_normalization::UnicodeNormalization as _;
 
 use super::App;
 use super::export::ARCHIVE_VERSION;
-use super::files::stored_extension;
 use crate::error::{AppError, ErrorKind};
 use crate::permissions;
 use archive::{
     Archive, check_entry, entry_limit, entry_name, entry_path, open_archive, read_entry,
     too_many_entries,
 };
+use native_stream::recheck::filter_duplicate_board;
+#[cfg(test)]
+use native_stream::recheck::{file_names_of, missing_files_of};
 use native_stream::{build_write_plan, recheck_planned_fields, scan_native_board};
 use zip_name::EntryPaths;
 
@@ -36,13 +33,11 @@ use zip_name::EntryPaths;
 /// what keeps a small archive from unfolding into a disk's worth.
 const MAX_UNPACKED_BYTES: u64 = 1024 * 1024 * 1024;
 
-/// The most entries an archive has.
-const MAX_ENTRIES: u64 = 10_000;
-
-/// The largest `container.jsonl` that is read. Streamed line by
-/// line across two passes (`native_stream`) so peak RAM stays bounded by a single batch
-/// instead of scaling with the full file's JSON AST.
+/// Largest `container.jsonl` entry read, streamed line by line across two passes.
 const MAX_JSONL_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The most entries an archive has.
+pub(crate) const MAX_ENTRIES: u64 = 10_000;
 
 /// The largest `version.json` that is read: it is one small object.
 const MAX_VERSION_BYTES: u64 = 64 * 1024;
@@ -59,34 +54,43 @@ pub(crate) struct ImportOptions {
     pub(crate) modified_by: String,
     /// How large the tree of a wiki of the archive may be: the organization's limits.
     pub(crate) page_limits: PageLimits,
+    /// Optional validated external-author -> workspace-member UUID overrides.
+    pub(crate) author_map: Arc<HashMap<String, String>>,
+    /// Existing `(kind, normalized_title)` pairs skipped when `skipDuplicates` is enabled.
+    pub(crate) skip_existing: Arc<HashSet<(ContainerKind, String)>>,
 }
 
 impl App {
     /// Runs the native fvoci v1 archive import and wraps its outcome in [`ImportSummary`].
-    pub(super) async fn import_native_summary(
+    pub(crate) async fn import_native_summary(
         &self,
         path: &Path,
         options: &ImportOptions,
     ) -> Result<ImportSummary, AppError> {
-        let (imported, summary_counts, container_ids) =
+        let (imported, summary_counts, container_ids, skipped_titles) =
             self.import_archive_detailed(path, options).await?;
-        Ok(ImportSummary {
+        let mut summary = ImportSummary {
             format: ImportFormat::Fvoci,
             imported: summary_counts,
             members_left_out: imported.members_left_out,
             container_ids,
             ..ImportSummary::default()
-        })
+        };
+        for title in skipped_titles {
+            summary.push_skipped(
+                ImportWarningCode::UnsupportedEntrySkipped,
+                &title,
+                "skipped duplicate container with matching title in this workspace",
+            );
+        }
+        Ok(summary)
     }
 
-    /// Imports the native fvoci v1 archive in the file at `path`, of zero or more boards
-    /// with their blocks and files, using two-pass streaming reads with pre-commit file
-    /// staging and a single atomic transaction across all boards.
     async fn import_archive_detailed(
         &self,
         path: &Path,
         options: &ImportOptions,
-    ) -> Result<(Imported, ImportCounts, Vec<String>), AppError> {
+    ) -> Result<(Imported, ImportCounts, Vec<String>, Vec<String>), AppError> {
         let zip = open_archive(path).await?;
         if zip.is_empty() {
             return Err(AppError::bad_request("zip: not a valid zip file"));
@@ -95,10 +99,8 @@ impl App {
             return Err(too_many_entries());
         }
         let largest_file = self.file_limits().await?.largest_file;
-
         verify_native_header(&zip).await?;
 
-        // Two names of one path once composed are refused, naming both ([`EntryPaths`]).
         let mut paths = EntryPaths::default();
         let mut container_entries = Vec::new();
         for index in 0..zip.len() {
@@ -112,18 +114,20 @@ impl App {
                 )));
             }
         }
-
         check_native_unpacked_budget(&zip, largest_file).await?;
 
-        // Pass 1: stream every `container.jsonl` line by line for validation & cross-board refs.
         let mut scanned_boards = Vec::with_capacity(container_entries.len());
         let mut elsewhere: HashSet<String> = HashSet::new();
+        let mut skipped_titles: Vec<String> = Vec::new();
         let mut diaries: u32 = 0;
         for (index, dir) in container_entries {
-            let scanned = scan_native_board(&zip, index, dir, options).await?;
+            let mut scanned = scan_native_board(&zip, index, dir, options).await?;
             for (c_idx, container) in scanned.containers.iter().enumerate() {
                 self.require_makes(container)
                     .map_err(|error| error.under(&format!("/containers/{c_idx}")))?;
+            }
+            if !filter_duplicate_board(&mut scanned, &options.skip_existing, &mut skipped_titles) {
+                continue;
             }
             diaries = diaries.saturating_add(scanned.diaries);
             elsewhere.extend(scanned.external_refs.iter().cloned());
@@ -134,8 +138,6 @@ impl App {
                 .check_room_for_diaries(&options.workspace_id, diaries)
                 .await?;
         }
-
-        // Build compact write plans and complete cross-board copy map before Pass 2 writes.
         let mut plans = Vec::with_capacity(scanned_boards.len());
         let mut all_copies: HashMap<String, String> = HashMap::new();
         for scanned in scanned_boards {
@@ -148,15 +150,21 @@ impl App {
         for plan in &plans {
             recheck_planned_fields(&zip, plan, &options.modified_by).await?;
         }
-        let all_copies = Arc::new(all_copies);
-
-        self.commit_streamed_native_archive(&zip, plans, all_copies, options, largest_file)
-            .await
+        let (imported, counts, container_ids) = self
+            .commit_streamed_native_archive(
+                &zip,
+                plans,
+                Arc::new(all_copies),
+                options,
+                largest_file,
+            )
+            .await?;
+        Ok((imported, counts, container_ids, skipped_titles))
     }
 }
 
 /// Reads and verifies `version.json` at the root of a native archive.
-async fn verify_native_header(zip: &Archive) -> Result<(), AppError> {
+pub(crate) async fn verify_native_header(zip: &Archive) -> Result<(), AppError> {
     let version = (0..zip.len())
         .map(|index| entry_name(zip, index).map(|name| (index, name)))
         .collect::<Result<Vec<_>, _>>()?
@@ -207,12 +215,12 @@ type FileNames = HashMap<String, CleanFilename>;
 
 /// What the board lines of a directory of an archive say of its files.
 #[derive(Debug, Default)]
-struct ArchiveFiles {
+pub(crate) struct ArchiveFiles {
     /// The name of each file, by the name of its entry ([`file_names_of`]).
-    names: FileNames,
+    pub(crate) names: FileNames,
     /// The entries the export did not find (`missingFiles`, [`missing_files_of`]): none
     /// is stored, and what shows them shows no file.
-    missing: HashSet<String>,
+    pub(crate) missing: HashSet<String>,
 }
 
 /// The name a file of the archive is stored with: the one the board line of its
@@ -264,52 +272,14 @@ pub(super) fn drop_orphans(containers_and_blocks: &mut ContainersAndBlocks) -> u
     before - blocks.len()
 }
 
-/// The names a board line gives the files of its directory (`fileNames`, keyed in NFC to
-/// match [`entry_name`]), parsed via [`CleanFilename::parse`] with matching extension.
-fn file_names_of(board: &Value) -> FileNames {
-    let Some(names) = board.get("fileNames").and_then(Value::as_object) else {
-        return FileNames::new();
-    };
-    let mut kept = FileNames::new();
-    for (entry, name) in names {
-        let Some(name) = name.as_str() else {
-            continue;
-        };
-        let nfc_entry: String = entry.nfc().collect();
-        match CleanFilename::parse(name) {
-            Ok(name) if stored_extension(name.as_str()) == stored_extension(&nfc_entry) => {
-                kept.insert(nfc_entry, name);
-            }
-            Ok(_) => {}
-            // The entry's stored name stays out of the log: it is what the file is asked for by.
-            Err(unfit) => {
-                tracing::debug!(%unfit, "a name of fileNames is no file's; its entry's is kept");
-            }
-        }
-    }
-    kept
-}
-
-/// The stored names a board line says the export did not find (`missingFiles`, in NFC).
-fn missing_files_of(board: &Value) -> HashSet<String> {
-    board
-        .get("missingFiles")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(|name| name.nfc().collect())
-        .collect()
-}
-
 /// Reads every entry of a native archive once before anything is stored so any broken
 /// or oversized entry, or cumulative unpacked total past [`MAX_UNPACKED_BYTES`], refuses
 /// the archive with nothing stored yet.
-async fn check_native_unpacked_budget(zip: &Archive, largest_file: u64) -> Result<(), AppError> {
+pub(crate) async fn check_native_unpacked_budget(zip: &Archive, max: u64) -> Result<(), AppError> {
     let mut unpacked: u64 = 0;
     for index in 0..zip.len() {
         let (dir, filename) = entry_name(zip, index)?;
-        let limit = entry_limit(&dir, &filename, largest_file);
+        let limit = entry_limit(&dir, &filename, max);
         unpacked = unpacked.saturating_add(check_entry(zip, index, limit).await?);
         if unpacked > MAX_UNPACKED_BYTES {
             return Err(AppError::too_large(
@@ -372,34 +342,35 @@ fn clear_values_of_another_kind(containers_and_blocks: &mut ContainersAndBlocks)
     }
 }
 
-mod archive;
-mod bundle;
+pub(crate) mod archive;
+pub(crate) mod bundle;
 mod bundle_path;
 mod bundle_stream;
-mod document;
+pub(crate) mod document;
 mod entry;
 #[cfg(test)]
 mod external_tests;
 mod files;
-pub(super) mod markdown;
+pub(crate) mod markdown;
 mod markdown_nodes;
 mod native_atomic;
-mod native_stream;
+pub(crate) mod native_stream;
 mod native_stream_write;
 pub(super) mod notes;
-mod notion;
-mod notion_csv;
-mod places;
+pub(crate) mod notion;
+pub(crate) mod notion_csv;
+pub(crate) mod places;
 mod pointing;
-mod spreadsheet;
-mod staged;
+pub(crate) mod spreadsheet;
+pub(crate) mod staged;
+pub(crate) mod staged_authors;
 mod staged_blobs;
-mod summary;
+pub(crate) mod summary;
 #[cfg(test)]
 mod tests;
-mod trello;
-mod trello_wire;
-mod zip_name;
+pub(crate) mod trello;
+pub(crate) mod trello_wire;
+pub(crate) mod zip_name;
 
 pub use notes::NoteImport;
 pub use spreadsheet::{

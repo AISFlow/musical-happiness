@@ -149,6 +149,7 @@ impl App {
             workspace_id: workspace_id.to_owned(),
             modified_by: modified_by.to_owned(),
             page_limits: self.limits().pages,
+            ..ImportOptions::default()
         };
         Ok((options, limits))
     }

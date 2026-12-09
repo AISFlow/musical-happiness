@@ -19,6 +19,7 @@ use fvoci_model::{
 
 use super::bundle::{BundleEntry, SafeBundle};
 use super::notes::Base64Span;
+use super::staged_authors::StagedAuthors;
 use super::staged_blobs::StagedBlobs;
 use super::summary::{BundleLimits, ImportCounts, ImportSummary};
 use super::zip_name::spelled;
@@ -92,6 +93,7 @@ pub(crate) struct StagedContainer {
 pub(crate) struct StagedArchive {
     pub(crate) containers: Vec<StagedContainer>,
     pub(crate) summary: ImportSummary,
+    pub(crate) authors: StagedAuthors,
 }
 
 /// File prepared for streaming into [`StreamingBlobSink`](crate::app::blob_sink::StreamingBlobSink).
@@ -108,7 +110,7 @@ impl App {
     ///
     /// Returns 404 if the workspace is outside this handle's reach, does not exist, or
     /// `user_id` is not a non-guest member of it.
-    pub(super) async fn require_import_workspace(
+    pub(crate) async fn require_import_workspace(
         &self,
         workspace_id: &str,
         user_id: &str,
@@ -150,7 +152,7 @@ impl App {
     /// Returns 404 if the workspace or permissions check fails, 400 or 413 if any staged
     /// container, block, or file fails validation or exceeds limits, or 500 on storage or
     /// database failure.
-    pub(super) async fn commit_staged_archive(
+    pub(crate) async fn commit_staged_archive(
         &self,
         mut staged: StagedArchive,
         origin: FileOrigin<'_>,
@@ -192,7 +194,9 @@ impl App {
         } else {
             self.store()
                 .create_containers(
-                    NewContainers::whole(&mut combined).recording_committed_blobs(&records),
+                    NewContainers::whole(&mut combined)
+                        .recording_committed_blobs(&records)
+                        .preserving_block_creators(),
                     &options.modified_by,
                 )
                 .await
@@ -237,6 +241,8 @@ async fn prepare_staged_off_thread(
         workspace_id: options.workspace_id.clone(),
         modified_by: options.modified_by.clone(),
         page_limits: options.page_limits,
+        author_map: std::sync::Arc::clone(&options.author_map),
+        skip_existing: std::sync::Arc::clone(&options.skip_existing),
     };
     tokio::task::spawn_blocking(move || {
         prepare_staged_for_commit(staged, &blocking_opts, &limits, &org_id)
@@ -260,6 +266,7 @@ fn prepare_staged_for_commit(
     let StagedArchive {
         containers: staged_containers,
         summary,
+        authors: _,
     } = staged;
     let (combined, staged_files_by_index) =
         validate_and_merge_staged(staged_containers, options, limits)?;
@@ -340,7 +347,9 @@ fn stamp_container_and_blocks(
 
     for block in blocks {
         block.container_id.clone_from(&container.id);
-        block.created_by.clone_from(&options.modified_by);
+        if block.created_by.is_empty() {
+            block.created_by.clone_from(&options.modified_by);
+        }
         block.modified_by.clone_from(&options.modified_by);
         // A block made where it came from keeps when it was last changed there.
         if block.created_at <= 0 {
