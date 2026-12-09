@@ -430,11 +430,9 @@ impl Server {
         if let Some(admin_socket) = admin_socket {
             admin_socket.stop().await;
         }
-        clean_up.cancel().await;
-        purge.cancel().await;
-        uploads.cancel().await;
-        restock.cancel().await;
-        indexing.cancel().await;
+        for upkeep in [clean_up, purge, uploads, restock, indexing] {
+            upkeep.cancel().await;
+        }
         for upkeep in [telling, posting, Some(papers)].into_iter().flatten() {
             upkeep.cancel().await;
         }
