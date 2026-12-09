@@ -12,6 +12,7 @@ use fvoci_model::{
 use fvoci_store::ICS_UID_FIELD;
 use serde_json::{Value, json};
 
+use super::done_rule::DoneRule;
 use super::{BoardDraft, DraftCard, DraftComment, PrimaryView, TaskPriority};
 use crate::app::import::staged::{StagedArchive, StagedContainer};
 use crate::app::import::staged_authors::StagedAuthors;
@@ -39,6 +40,7 @@ pub(super) struct PropertyBinding {
     pub(super) tags_prop_id: Option<String>,
     pub(super) tag_opts_lower: HashMap<String, String>,
     pub(super) recurrence_supported: bool,
+    pub(super) done_rule: Option<DoneRule>,
 }
 
 /// Converts `draft` into a single-board [`StagedArchive`] ready for `commit_staged_archive`.
@@ -170,6 +172,9 @@ fn build_new_board_schema(draft: &BoardDraft) -> NewBoardSchema {
         tags_prop_id,
         tag_opts_lower,
         recurrence_supported: true,
+        done_rule: done_opt_id
+            .as_ref()
+            .map(|option| DoneRule::select(&status_prop_id, option)),
     };
     NewBoardSchema {
         props,
@@ -335,7 +340,19 @@ pub(super) fn materialize_blocks(
     let orders = spread_view_orders(cards.len());
     let mut blocks = Vec::with_capacity(cards.len() + comments.len());
     for (card, order) in cards.iter().zip(orders) {
-        let values = build_card_values(card, binding);
+        let mut values = build_card_values(card, binding);
+        if let Some(rule) = &binding.done_rule {
+            if card.done {
+                rule.mark(&mut values);
+            } else if rule.unmark(&mut values) {
+                summary.push_warning(
+                    ImportWarningCode::MarkdownDegraded,
+                    &card.title,
+                    "open in its export, but its column or tags are what marks a card done \
+                     on this board: imported without them",
+                );
+            }
+        }
         let mut fields = JsonMap::new();
         fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(values));
         fields.insert(CONTENT_ORDER_FIELD.to_owned(), Value::Array(Vec::new()));

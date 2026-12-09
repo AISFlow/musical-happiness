@@ -13,6 +13,7 @@ use super::board_plan::{
     BlockOrderMode, OPTION_COLORS, PropertyBinding, make_priority_property, make_status_property,
     make_tags_property, materialize_blocks,
 };
+use super::done_rule::DoneRule;
 use super::{BoardDraft, TaskPriority};
 use crate::app::import::summary::{ImportSummary, ImportWarning, ImportWarningCode};
 use crate::error::AppError;
@@ -80,6 +81,7 @@ pub(super) fn plan_for_existing_board(
         updated_due.as_deref(),
         updated_done.as_ref(),
     );
+    let done_rule = DoneRule::of(updated_done.as_ref(), &updated_props);
     let binding = PropertyBinding {
         status_prop_id,
         status_opts_lower: status_opts,
@@ -90,6 +92,7 @@ pub(super) fn plan_for_existing_board(
         tags_prop_id,
         tag_opts_lower,
         recurrence_supported,
+        done_rule,
     };
 
     let mut plan_summary = ImportSummary::new(draft.format);

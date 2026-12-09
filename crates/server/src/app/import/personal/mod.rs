@@ -11,6 +11,9 @@ pub(crate) mod dayone;
 mod dayone_days;
 mod dayone_journal;
 mod dayone_photos;
+mod done_rule;
+#[cfg(test)]
+mod done_rule_tests;
 #[cfg(test)]
 mod fidelity_tests;
 pub(crate) mod ics;
@@ -111,6 +114,8 @@ pub(crate) struct DraftCard {
     pub(crate) parent_temp_id: Option<String>,
     pub(crate) title: String,
     pub(crate) column: Option<String>,
+    /// Done in its source: the board's done rule is given the value it reads as done.
+    pub(crate) done: bool,
     pub(crate) priority: Option<TaskPriority>,
     pub(crate) date_value: Option<JsonMap>,
     pub(crate) location: Option<String>,

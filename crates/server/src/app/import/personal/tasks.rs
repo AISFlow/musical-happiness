@@ -240,21 +240,14 @@ fn build_draft_cards(
         let assigned_col = if item.is_done {
             done_column.to_owned()
         } else {
-            item.column
-                .as_deref()
-                .and_then(|c| {
-                    columns
-                        .iter()
-                        .find(|col| col.eq_ignore_ascii_case(c))
-                        .cloned()
-                })
-                .unwrap_or_else(|| default_open.to_owned())
+            open_column(item, columns, done_column, default_open, summary)
         };
         cards.push(DraftCard {
             temp_id,
             parent_temp_id,
             title,
             column: Some(assigned_col),
+            done: item.is_done,
             priority: item.priority,
             date_value: item.date_value.clone(),
             location: None,
@@ -301,6 +294,36 @@ fn settle_kanban_columns(mut discovered: Vec<String>) -> (Vec<String>, String, S
         DEFAULT_DONE_COL.to_owned()
     };
     (discovered, done_col, default_open)
+}
+
+/// The column of an open task: its own, unless that is the column that marks cards done
+/// (a list named "Done" holding open tasks), which would make it done on the board.
+fn open_column(
+    item: &RawTaskItem,
+    columns: &[String],
+    done_column: &str,
+    default_open: &str,
+    summary: &mut ImportSummary,
+) -> String {
+    let own = item
+        .column
+        .as_deref()
+        .and_then(|name| columns.iter().find(|col| col.eq_ignore_ascii_case(name)));
+    match own {
+        Some(col) if col.eq_ignore_ascii_case(done_column) => {
+            summary.push_warning(
+                ImportWarningCode::MarkdownDegraded,
+                &item.title,
+                format!(
+                    "open in \"{col}\", the column that marks cards done on the board: \
+                     imported in \"{default_open}\""
+                ),
+            );
+            default_open.to_owned()
+        }
+        Some(col) => col.clone(),
+        None => default_open.to_owned(),
+    }
 }
 
 /// Says where a task is not where its export put it.

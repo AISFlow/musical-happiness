@@ -225,6 +225,7 @@ fn build_event_card(
         parent_temp_id: None,
         title,
         column: Some(COL_SCHEDULED.to_owned()),
+        done: false,
         priority: None,
         date_value,
         location,
