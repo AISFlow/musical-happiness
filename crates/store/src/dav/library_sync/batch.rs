@@ -123,6 +123,10 @@ impl Store {
 
 /// Locks every existing live DAV root accessible to `owner_id` in this org under
 /// [`LockRank::DavTree`] and bulk-resolves `<attachment_key>.zip` files in `zotero/`.
+///
+/// Only live nodes count: a WebDAV `DELETE` leaves its file in the Trash, where a copy
+/// Zotero uploaded again may sit beside it under the same name, and an item linked to the
+/// trashed copy would read no file while the live one is there.
 async fn lock_and_resolve_dav_attachments_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,
@@ -166,10 +170,10 @@ async fn lock_and_resolve_dav_attachments_in_tx(
     let mut sql = scope.sql(
         "SELECT r.root_kind, r.workspace_id, f.name, f.id \
          FROM dav_nodes AS r \
-         JOIN dav_nodes AS z \
-           ON z.parent_id = r.id AND z.kind = 'collection' AND z.name = 'zotero' \
-         JOIN dav_nodes AS f \
-           ON f.parent_id = z.id AND f.kind = 'resource' AND NOT f.is_metadata_hidden \
+         JOIN dav_nodes AS z ON z.parent_id = r.id AND z.deleted_at IS NULL \
+           AND z.kind = 'collection' AND z.name = 'zotero' \
+         JOIN dav_nodes AS f ON f.parent_id = z.id AND f.deleted_at IS NULL \
+           AND f.kind = 'resource' AND NOT f.is_metadata_hidden \
          WHERE r.id = ANY(",
     );
     sql.bind(Ids(&root_ids)).push(") AND f.name IN (");

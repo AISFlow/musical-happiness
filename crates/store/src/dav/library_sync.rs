@@ -310,6 +310,7 @@ impl Store {
     }
 
     /// Lists a bounded page of synced bibliographic items owned by `owner_id` in `library_id`.
+    /// A file in the Trash reads as none until it is restored; its link is kept for that.
     ///
     /// # Errors
     ///
@@ -325,7 +326,7 @@ impl Store {
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
                 "SELECT li.library_id, li.item_key, COALESCE(ls.item_version, 0), \
-                 ls.attachment_key, li.dav_node_id, li.visibility, li.workspace_id, li.title, \
+                 ls.attachment_key, dn.id, li.visibility, li.workspace_id, li.title, \
                  li.authors, li.year::bigint, li.doi, li.venue, li.citekey, \
                  COALESCE(ls.collections, '[]'::jsonb), COALESCE(ls.tags, '[]'::jsonb), \
                  li.updated_at \
@@ -333,6 +334,8 @@ impl Store {
                  LEFT JOIN library_item_sync AS ls \
                    ON ls.org_id = li.org_id AND ls.owner_id = li.owner_id \
                   AND ls.library_id = li.library_id AND ls.item_key = li.item_key \
+                 LEFT JOIN dav_nodes AS dn ON dn.org_id = li.org_id AND dn.id = li.dav_node_id \
+                  AND dn.deleted_at IS NULL \
                  WHERE li.owner_id = ",
             );
             sql.bind(Id(owner_id))

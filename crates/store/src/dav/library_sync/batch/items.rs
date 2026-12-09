@@ -7,10 +7,14 @@ use super::{DavAttachmentMap, SortedBatch};
 use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 
-/// Existing visibility and DAV link of a locked `library_items` row.
-struct LockedItemRow {
-    visibility: LibraryVisibility,
-    dav_node_id: Option<String>,
+/// What an update of an item does with its link to its WebDAV file.
+enum FileLink<'a> {
+    /// Leaves the link as it is: the same attachment, with no live file found for it now.
+    /// A file in the Trash stays linked for its restore (reads show it as none), and the
+    /// column is not written, as `library_items_check_dav_node` refuses a trashed node.
+    Keep,
+    /// Links this live file, or none.
+    Set(Option<&'a str>),
 }
 
 /// Existing sync version and attachment key from `library_item_sync`.
@@ -85,7 +89,8 @@ async fn upsert_one_item_in_tx(
             upsert_item_sync_row_in_tx(scope, owner_id, lib_str, item, now).await?;
             return Ok((true, personal_node.is_some()));
         }
-        let Some(existing) = lock_item_row_in_tx(scope, owner_id, lib_str, &item.item_key).await?
+        let Some(visibility) =
+            lock_item_row_in_tx(scope, owner_id, lib_str, &item.item_key).await?
         else {
             continue;
         };
@@ -100,28 +105,19 @@ async fn upsert_one_item_in_tx(
         let resolved = item
             .attachment_key
             .as_ref()
-            .and_then(|att| dav_map.get(&(existing.visibility.clone(), att.as_str().to_owned())))
-            .cloned();
-        let linked = resolved.is_some();
+            .and_then(|att| dav_map.get(&(visibility, att.as_str().to_owned())))
+            .map(String::as_str);
         let existing_att = stored_sync.and_then(|sync| sync.attachment_key);
-        let next_dav_node = if resolved.is_some() {
-            resolved
-        } else if item.attachment_key.is_some() && item.attachment_key == existing_att {
-            existing.dav_node_id
-        } else {
-            None
+        let link = match resolved {
+            Some(node) => FileLink::Set(Some(node)),
+            None if item.attachment_key.is_some() && item.attachment_key == existing_att => {
+                FileLink::Keep
+            }
+            None => FileLink::Set(None),
         };
-        update_item_fields_in_tx(
-            scope,
-            owner_id,
-            lib_str,
-            item,
-            next_dav_node.as_deref(),
-            now,
-        )
-        .await?;
+        update_item_fields_in_tx(scope, owner_id, lib_str, item, &link, now).await?;
         upsert_item_sync_row_in_tx(scope, owner_id, lib_str, item, now).await?;
-        return Ok((true, linked));
+        return Ok((true, resolved.is_some()));
     }
     Err(StoreError::NoRows)
 }
@@ -160,14 +156,14 @@ async fn try_insert_new_item_in_tx(
     Ok(inserted.is_some())
 }
 
+/// Locks an item's row and reads who sees it, if it is there.
 async fn lock_item_row_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,
     lib_str: &str,
     item_key: &ZoteroItemKey,
-) -> Result<Option<LockedItemRow>, StoreError> {
-    let mut sql = scope
-        .sql("SELECT visibility, workspace_id, dav_node_id FROM library_items WHERE owner_id = ");
+) -> Result<Option<LibraryVisibility>, StoreError> {
+    let mut sql = scope.sql("SELECT visibility, workspace_id FROM library_items WHERE owner_id = ");
     sql.bind(Id(owner_id))
         .push_bind(" AND library_id = ", lib_str)
         .push_bind(" AND item_key = ", item_key.as_str())
@@ -186,10 +182,7 @@ async fn lock_item_row_in_tx(
             });
         }
     };
-    Ok(Some(LockedItemRow {
-        visibility,
-        dav_node_id: row.opt_id(2)?,
-    }))
+    Ok(Some(visibility))
 }
 
 async fn read_item_sync_row_in_tx(
@@ -229,7 +222,7 @@ async fn update_item_fields_in_tx(
     owner_id: &str,
     lib_str: &str,
     item: &SyncLibraryItemInput,
-    dav_node_id: Option<&str>,
+    link: &FileLink<'_>,
     now: i64,
 ) -> Result<(), StoreError> {
     let authors_param = Param::opt_jsonb(item.authors.as_ref())?;
@@ -239,9 +232,11 @@ async fn update_item_fields_in_tx(
         .push_bind(", year = ", Param::OptInt(item.year.map(i64::from)))
         .push_bind(", doi = ", Param::OptText(item.doi.clone()))
         .push_bind(", venue = ", Param::OptText(item.venue.clone()))
-        .push_bind(", citekey = ", Param::OptText(item.citekey.clone()))
-        .push_bind(", dav_node_id = ", OptId(dav_node_id.unwrap_or_default()))
-        .push_bind(", updated_at = ", Time(now))
+        .push_bind(", citekey = ", Param::OptText(item.citekey.clone()));
+    if let FileLink::Set(node) = link {
+        sql.push_bind(", dav_node_id = ", OptId(node.unwrap_or_default()));
+    }
+    sql.push_bind(", updated_at = ", Time(now))
         .push_bind(" WHERE owner_id = ", Id(owner_id))
         .push_bind(" AND library_id = ", lib_str)
         .push_bind(" AND item_key = ", item.item_key.as_str());
