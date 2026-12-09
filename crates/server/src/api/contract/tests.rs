@@ -1,8 +1,9 @@
 use serde_json::{Value, json};
 
+use super::finish::path_parameters;
 use super::{
-    Members, document, finish_inline_schemas, finish_operations, open_free_objects,
-    path_parameters, rename_paths, require_members, sorted, strip_defaults,
+    Members, document, finish_inline_schemas, finish_operations, open_free_objects, rename_paths,
+    require_members, sorted, strip_defaults,
 };
 
 #[test]

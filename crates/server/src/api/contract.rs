@@ -30,8 +30,7 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::app::App;
 use crate::problems::Basis;
 
-#[cfg(test)]
-use finish::{finish_operations, path_parameters, plain_descriptions, sorted};
+use finish::{finish_operations, plain_descriptions, sorted};
 use schemas::{Members, listed_schemas};
 use tags::TAGS;
 pub(crate) use tags::tag;
