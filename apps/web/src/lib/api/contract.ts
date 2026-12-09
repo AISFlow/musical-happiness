@@ -4537,6 +4537,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/card-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List database card templates of a board
+         * @description Returns every card template defined on `boardId`, default template first then oldest
+         *     first. Available to board viewers and above. Non-board containers (wikis, diaries,
+         *     courses, trips) and board templates answer 404.
+         */
+        get: operations["listBoardCardTemplates"];
+        put?: never;
+        /**
+         * Create a database card template on a board
+         * @description Creates a reusable card template with pre-filled `titlePattern` (`{{date}}`, `{{week}}`),
+         *     `defaultProperties`, Markdown body (`<= 64 KiB`), optional default flag, and optional
+         *     recurring schedule (`daily`, `weekly`, `monthly` with IANA time zone). At most 30
+         *     templates per board. For board editors and admins (`ManageProperties`).
+         */
+        post: operations["createBoardCardTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/card-templates/{templateId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one database card template of a board
+         * @description Reads a single card template by identifier on `boardId`. Available to board viewers
+         *     and above; returns 404 if the template belongs to another board or does not exist.
+         */
+        get: operations["getBoardCardTemplate"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a database card template from a board
+         * @description Permanently removes `templateId` from `boardId`. Existing cards previously created
+         *     from the template are unaffected. For board editors and admins (`ManageProperties`).
+         */
+        delete: operations["deleteBoardCardTemplate"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a database card template on a board
+         * @description Applies a partial patch to `templateId` on `boardId`. Setting `isDefault: true` clears
+         *     any previous default template on the board atomically. Setting `recurrence: null`
+         *     disables recurring auto-creation. For board editors and admins (`ManageProperties`).
+         */
+        patch: operations["updateBoardCardTemplate"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/card-templates/{templateId}/instantiate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Instantiate a new card from a database card template
+         * @description Atomically creates a new card on `boardId` from `templateId`, substituting
+         *     `{{date}}` / `{{week}}` in `titlePattern`, merging `defaultProperties` with any
+         *     request overrides, parsing `bodyMarkdown`, allocating the board's next card number
+         *     (`cardKey`), syncing two-way relations, and running board automations. For board
+         *     editors and admins (`ManageCards`).
+         */
+        post: operations["instantiateBoardCardTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/boards/{boardId}/cards": {
         parameters: {
             query?: never;
@@ -11363,6 +11448,66 @@ export interface components {
          * @enum {string}
          */
         BlockType: "card" | "view" | "comment" | "attachment" | "page" | "entry" | "unit" | "chapter";
+        /** @description A reusable database card template belonging to a board. */
+        BoardCardTemplate: {
+            /** @description Board identifier. */
+            boardId: string;
+            /** @description Default Markdown body parsed when instantiating cards (`<= 64 KiB`). */
+            bodyMarkdown: string;
+            /**
+             * Format: int64
+             * @description Creation time in Unix milliseconds.
+             */
+            createdAt: number;
+            /** @description Identifier of the user who created the template; empty if erased. */
+            createdBy: string;
+            /** @description Default property values copied to instantiated cards. */
+            defaultProperties: {
+                [key: string]: unknown;
+            };
+            /** @description Optional icon string (`<= 32` chars). */
+            icon: string;
+            /** @description Template identifier. */
+            id: string;
+            /** @description Whether this template is the board's default card template. */
+            isDefault: boolean;
+            /** @description Template display name (`1..=120` chars). */
+            name: string;
+            /**
+             * Format: int64
+             * @description Next scheduled UTC timestamp in Unix milliseconds, present while recurring.
+             */
+            nextRunAt?: number;
+            /** @description Optional recurring schedule for automatic card creation. */
+            recurrence?: components["schemas"]["TemplateRecurrence"];
+            /** @description Card title pattern (`<= 200` chars), supporting `{{date}}` and `{{week}}`. */
+            titlePattern: string;
+            /**
+             * Format: int64
+             * @description Last update time in Unix milliseconds.
+             */
+            updatedAt: number;
+            /** @description Workspace identifier. */
+            workspaceId: string;
+        };
+        /** @description Partial update payload for a board card template. */
+        BoardCardTemplatePatch: {
+            /** @description Replacement Markdown body (`<= 64 KiB`). */
+            bodyMarkdown?: string | null;
+            /** @description Replacement default property map. */
+            defaultProperties?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Updated icon string (`<= 32` chars). */
+            icon?: string | null;
+            /** @description Toggle whether this template is the board's default. */
+            isDefault?: boolean | null;
+            /** @description Updated template name (`1..=120` chars). */
+            name?: string | null;
+            recurrence?: components["schemas"]["TemplateRecurrence"] | null;
+            /** @description Updated title pattern (`<= 200` chars). */
+            titlePattern?: string | null;
+        };
         /** @description A form as the admins of its board read it. */
         BoardForm: {
             /** @description Whether the form is not sent without agreeing to `consentText`. */
@@ -11689,6 +11834,8 @@ export interface components {
              *     An empty paragraph is not written.
              */
             bodyMarkdown?: string;
+            /** @description Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`. */
+            cardKey?: string;
             /**
              * @description With `bodyMarkdown`: the blocks it does not hold as they are, in the order of
              *     the body.
@@ -11735,14 +11882,7 @@ export interface components {
             modifiedBy: string;
             /**
              * Format: int32
-             * @description The card's number on its board, as `#12` names it: from 1, one more for each card
-             *     made on the board, never given again, also once the card is gone. A card keeps it
-             *     while it is one; a copy and an import are new cards with new numbers, and a card
-             *     that comes back from the trash has its own. `null` for a template of the board's
-             *     cards (`isTemplate`): a card made a template hides its number while keeping it
-             *     stored, and regains its old number without consuming a new one if made a card
-             *     again; a template created without a number takes the next number when made a card.
-             *     The server gives it: what a request sends here is ignored, whatever it is.
+             * @description The card's number on its board (`#12`), assigned sequentially by the server.
              */
             number: number | null;
             /**
@@ -12016,26 +12156,12 @@ export interface components {
         };
         /** @description What a gallery shows of a card's body. */
         CardPreview: {
-            /**
-             * @description The file the body's first image shows (`getFile` gives it, and `getSharedFile` to
-             *     the holder of the board's link); empty if the body has no image.
-             */
+            /** @description The file the body's first image shows; empty if the body has no image. */
             imageFileId: string;
-            /**
-             * @description The beginning of the body's text: its plain text as it is searched (a line per
-             *     paragraph, heading, code block and formula block, separated by `\n`; a formula
-             *     gives its source, an image and a mention nothing), at most 200 UTF-16 code units,
-             *     cut between characters as they are seen (a flag or a letter with its accent stays
-             *     whole), without white space at its end. Nothing says it was cut. Empty for a card
-             *     without text.
-             */
+            /** @description The beginning of the body's plain text, at most 200 UTF-16 code units. */
             text: string;
         };
-        /**
-         * @description What a gallery shows of the body of one card of a board
-         *     (`getBoardCardPreviews`, `getSharedCardPreviews`): only of a card whose body has an
-         *     image or text.
-         */
+        /** @description What a gallery shows of the body of one card of a board. */
         CardPreviewEntry: {
             /** @description The card's identifier. */
             id: string;
@@ -12052,6 +12178,10 @@ export interface components {
             name: string;
             /** @description Selectable options when `type` is `select` or `multiSelect`. Left out, empty. */
             options: components["schemas"]["PropertyOption"][];
+            /** @description Target board identifier for a cross-board or two-way `relation` property. */
+            pairedBoardId?: string;
+            /** @description Reciprocal `relation` property identifier on `pairedBoardId` when two-way sync is active. */
+            pairedPropertyId?: string;
             /** @description The kind of values cards hold for this property. Left out in a request, `text`. */
             type: components["schemas"]["PropertyType"];
         };
@@ -12382,6 +12512,8 @@ export interface components {
          *     the cards apart and choose one to read.
          */
         CompactCard: {
+            /** @description Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`. */
+            cardKey?: string;
             /** @description Whether the card has a body. */
             hasBody: boolean;
             /** @description The card's identifier. */
@@ -12497,6 +12629,8 @@ export interface components {
         ConsentSource: "signup" | "invite_accept" | "reconsent";
         /** @description A board: a set of blocks and the property definitions of its cards. */
         Container: {
+            /** @description Optional project unique ID prefix (e.g. `LAB`, `DEV`) formatted as `PREFIX-42`. */
+            cardIdPrefix?: string;
             /** @description The property definitions of the board's cards, in display order. */
             cardProperties: components["schemas"]["CardPropertyDefinition"][];
             /**
@@ -12607,6 +12741,8 @@ export interface components {
         };
         /** @description A partial update of a `Container`. Absent members leave the board unchanged. */
         ContainerPatch: {
+            /** @description Optional change to `cardIdPrefix`: omitted keeps it, `null` or `""` clears it. */
+            cardIdPrefix?: string | null;
             /** @description Identifiers of card property definitions to remove. */
             deletedCardProperties?: string[];
             /** @description Keys of board properties to remove. */
@@ -12619,6 +12755,13 @@ export interface components {
             /** @description The new icon. */
             icon?: string | null;
             minimumRole?: components["schemas"]["MinimumRole"] | null;
+            /**
+             * @description Optional display names for newly created reciprocal two-way relation properties on
+             *     target boards, keyed by the source property `id`.
+             */
+            pairedPropertyNames?: {
+                [key: string]: string;
+            };
             /** @description Whether the description is shown. */
             showDescription?: boolean | null;
             /** @description The new title. */
@@ -14296,6 +14439,19 @@ export interface components {
              */
             target: components["schemas"]["ColumnTarget"];
         };
+        /** @description Optional overrides when instantiating a card from a board card template. */
+        InstantiateCardTemplateRequest: {
+            /** @description Optional parent card identifier on the same board. */
+            parentId?: string | null;
+            /** @description Optional extra property overrides merged onto `defaultProperties`. */
+            properties?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Optional IANA time zone for `{{date}}` / `{{week}}` expansion. */
+            timeZone?: string | null;
+            /** @description Optional explicit card title overriding the template's `titlePattern`. */
+            title?: string | null;
+        };
         /**
          * @description One thing of a request that was refused, and where in the request it is: exactly
          *     one of `pointer`, `parameter` and `header` says.
@@ -14562,6 +14718,8 @@ export interface components {
         };
         /** @description A card, a page or a unit as a reference shows it: what it is called, and where it is. */
         LinkedBlock: {
+            /** @description Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`. */
+            cardKey?: string;
             /** @description The identifier of the board, wiki or course it belongs to. */
             containerId: string;
             /** @description Whether that is a board, a wiki or a course. */
@@ -15043,6 +15201,8 @@ export interface components {
         };
         /** @description A board to make. */
         NewBoard: {
+            /** @description Optional project unique card ID prefix (`^[A-Z][A-Z0-9]{1,7}$`, e.g. `LAB`, `DEV`). */
+            cardIdPrefix?: string | null;
             /**
              * @description The property definitions of the board's cards, in display order. Each needs a
              *     non-empty `id` that no other has.
@@ -15084,6 +15244,24 @@ export interface components {
             title?: string;
             /** @description Whether the board is open or private. */
             visibility: components["schemas"]["ContainerVisibility"];
+        };
+        /** @description Request payload for creating a board card template. */
+        NewBoardCardTemplate: {
+            /** @description Default Markdown body (`<= 64 KiB`). */
+            bodyMarkdown?: string;
+            /** @description Default property values keyed by board property ID. */
+            defaultProperties?: {
+                [key: string]: unknown;
+            };
+            /** @description Optional icon string (`<= 32` chars). */
+            icon?: string;
+            /** @description Whether this template becomes the board's default template. */
+            isDefault?: boolean;
+            /** @description Template display name (`1..=120` chars). */
+            name: string;
+            recurrence?: components["schemas"]["TemplateRecurrence"] | null;
+            /** @description Optional title pattern (`<= 200` chars), supporting `{{date}}` and `{{week}}`. */
+            titlePattern?: string;
         };
         /** @description An intake form to make: its title, and what else it is to be other than empty. */
         NewBoardForm: {
@@ -18618,6 +18796,26 @@ export interface components {
              */
             name: string;
         };
+        /** @description Schedule controlling automatic recurring card creation from a template. */
+        TemplateRecurrence: {
+            /**
+             * Format: int32
+             * @description Day selector: absent for `daily`, ISO weekday `1..=7` (Mon..Sun) for `weekly`,
+             *     or day of month `1..=31` for `monthly`.
+             */
+            day?: number;
+            /** @description Cadence: `daily`, `weekly`, or `monthly`. */
+            kind: components["schemas"]["TemplateRecurrenceKind"];
+            /** @description Local wall-clock time in 24-hour `HH:MM` format (`00:00`..`23:59`). */
+            time: string;
+            /** @description Validated IANA time zone name (for example `Asia/Seoul`, `UTC`, `America/New_York`). */
+            tz: string;
+        };
+        /**
+         * @description Cadence of a recurring board card template.
+         * @enum {string}
+         */
+        TemplateRecurrenceKind: "daily" | "weekly" | "monthly";
         /**
          * @description The colors of the interface.
          * @enum {string}
@@ -27741,6 +27939,228 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CardPreviewEntry"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBoardCardTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The board's card templates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardCardTemplate"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createBoardCardTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewBoardCardTemplate"];
+            };
+        };
+        responses: {
+            /** @description The created card template. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardCardTemplate"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getBoardCardTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the board card template. 404 for one of another board. */
+                templateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The card template. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardCardTemplate"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteBoardCardTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the board card template. 404 for one of another board. */
+                templateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The card template is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateBoardCardTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the board card template. 404 for one of another board. */
+                templateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BoardCardTemplatePatch"];
+            };
+        };
+        responses: {
+            /** @description The updated card template. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardCardTemplate"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    instantiateBoardCardTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the board card template. 404 for one of another board. */
+                templateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstantiateCardTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description The newly created card. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
