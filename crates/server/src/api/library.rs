@@ -17,9 +17,9 @@ use fvoci_model::CleanFilename;
 use fvoci_model::paper::{
     BatchVisibilityRequest, BatchVisibilityResponse, BibliographyFormat,
     ImportBibliographyResponse, IngestIdentifierRequest, IngestIdentifierResponse,
-    LibraryItemDetailView, LibraryItemListResponse, MAX_BIBLIOGRAPHY_BYTES,
-    PAPER_SEARCH_DEFAULT_LIMIT, PAPER_SEARCH_MAX_LIMIT, PAPER_SEARCH_MAX_QUERY_CHARS, PageRange,
-    PaperBacklinksResponse, PaperPagesResponse, PaperSearchResponse, PaperVisibilityKind,
+    LibraryItemDetailView, LibraryItemListResponse, PAPER_SEARCH_DEFAULT_LIMIT,
+    PAPER_SEARCH_MAX_LIMIT, PAPER_SEARCH_MAX_QUERY_CHARS, PageRange, PaperBacklinksResponse,
+    PaperPagesResponse, PaperSearchResponse, PaperVisibilityKind,
 };
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
@@ -387,10 +387,11 @@ async fn handle_ingest_paper_identifier(InLinked(ws): InLinked, body: Bytes) -> 
     Ok(super::created(&res))
 }
 
-/// Import a batch `.bib` (BibTeX) or `.ris` bibliography
+/// Import a batch `.bib` (BibTeX), `.ris` or EndNote (`.enw`, XML) bibliography
 ///
-/// Parses up to 2 MiB and 1,000 entries locally in pure Rust with zero outbound network
-/// calls, deduplicating per owner by DOI or citekey.
+/// Parses up to 2 MiB (16 MiB of EndNote XML, without a document type) and 1,000 entries
+/// locally in pure Rust with zero outbound network calls, deduplicating per owner by DOI
+/// or citekey.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/library/import/bibliography",
@@ -411,9 +412,12 @@ async fn handle_import_bibliography(
         "" => None,
         "bibtex" | "bib" => Some(BibliographyFormat::BibTex),
         "ris" => Some(BibliographyFormat::Ris),
+        "enw" => Some(BibliographyFormat::Enw),
+        "endnote" | "xml" => Some(BibliographyFormat::EndNoteXml),
         _ => {
             return Err(
-                AppError::bad_request("format must be bibtex or ris").with_parameter("format")
+                AppError::bad_request("format must be bibtex, ris, enw or endnote")
+                    .with_parameter("format"),
             );
         }
     };
@@ -427,7 +431,8 @@ async fn handle_import_bibliography(
             );
         }
     };
-    let limit = u64::try_from(MAX_BIBLIOGRAPHY_BYTES).unwrap_or(2 * 1024 * 1024);
+    let most = format.unwrap_or(BibliographyFormat::EndNoteXml).max_bytes();
+    let limit = u64::try_from(most).unwrap_or(u64::MAX);
     let bytes = read_bounded_body(&headers, body, limit).await?;
     let res = ws
         .app

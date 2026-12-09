@@ -1,0 +1,201 @@
+//! A cartridge as Canvas exports one, converted: the outline two deep, the pages written
+//! without their scripts, the files staged once, a quiz's answers in a toggle, and what
+//! is not imported counted.
+
+use std::io::{Cursor, Write as _};
+use std::path::{Path, PathBuf};
+
+use fvoci_model::{BlockType, ContainerKind, new_id};
+use zip::write::SimpleFileOptions;
+
+use super::convert_cartridge;
+use crate::app::import::bundle::SafeBundle;
+use crate::app::import::summary::{BundleLimits, ImportWarningCode};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("fvoci-cartridge-{}", new_id()));
+        std::fs::create_dir_all(&path).expect("create temp dir");
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
+    let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in entries {
+        writer.start_file(*name, stored).expect("start entry");
+        writer.write_all(bytes).expect("write entry");
+    }
+    std::fs::write(path, writer.finish().expect("finish").into_inner()).expect("write zip");
+}
+
+const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest identifier="m" xmlns="http://www.imsglobal.org/xsd/imsccv1p1/imscp_v1p1" xmlns:lomimscc="http://ltsc.ieee.org/xsd/imsccv1p1/LOM/manifest">
+  <metadata><lomimscc:lom><lomimscc:general><lomimscc:title><lomimscc:string>데이터베이스 개론</lomimscc:string></lomimscc:title></lomimscc:general></lomimscc:lom></metadata>
+  <organizations><organization identifier="o" structure="rooted-hierarchy"><item identifier="LearningModules">
+    <item identifier="m1"><title>1주차</title>
+      <item identifier="i1" identifierref="r1"><title>강의 노트</title></item>
+      <item identifier="h1"><title>읽을거리</title>
+        <item identifier="i2" identifierref="r2"><title>퀴즈 1</title></item>
+      </item>
+      <item identifier="i5" identifierref="r5"><title>외부 도구</title></item>
+    </item>
+    <item identifier="m2" identifierref="r3"><title>참고 링크</title></item>
+  </item></organization></organizations>
+  <resources>
+    <resource identifier="r1" type="webcontent" href="wiki_content/notes.html"><file href="wiki_content/notes.html"/><dependency identifierref="r4"/></resource>
+    <resource identifier="r2" type="imsqti_xmlv1p2/imscc_xmlv1p1/assessment"><file href="r2/assessment_qti.xml"/></resource>
+    <resource identifier="r3" type="imswl_xmlv1p1"><file href="r3.xml"/></resource>
+    <resource identifier="r4" type="webcontent" href="web_resources/ER Diagram.png"><file href="web_resources/ER Diagram.png"/><file href="web_resources/schema.sql"/><dependency identifierref="r1"/></resource>
+    <resource identifier="r5" type="imsbasiclti_xmlv1p0"><file href="r5.xml"/></resource>
+    <resource identifier="r6" type="webcontent" href="web_resources/syllabus.pdf"><file href="web_resources/syllabus.pdf"/></resource>
+    <resource identifier="r7" type="webcontent" href="web_resources/huge.bin"><file href="web_resources/huge.bin"/></resource>
+  </resources>
+</manifest>"#;
+
+const NOTES: &str = r#"<html><head><title>x</title><script>alert('x')</script></head><body><h2>관계 모델</h2><p>A <b>relation</b> is a set of tuples.</p><p><img src="$IMS-CC-FILEBASE$/ER%20Diagram.png" alt="ER"></p><p><a href="https://www.postgresql.org/">PostgreSQL</a> <a href="javascript:alert(1)">bad</a></p></body></html>"#;
+
+const QUIZ: &str = r#"<questestinterop><assessment ident="a" title="퀴즈 1"><section ident="s"><item ident="q1"><presentation><material><mattext texttype="text/plain">2NF?</mattext></material><response_lid ident="r"><render_choice><response_label ident="c1"><material><mattext>yes</mattext></material></response_label><response_label ident="c2"><material><mattext>no</mattext></material></response_label></render_choice></response_lid></presentation><resprocessing><respcondition><conditionvar><varequal respident="r">c1</varequal></conditionvar><setvar action="Set">100</setvar></respcondition></resprocessing></item></section></assessment></questestinterop>"#;
+
+const LINK: &str = r#"<webLink><title>PostgreSQL docs</title><url href="https://www.postgresql.org/docs/"/></webLink>"#;
+
+async fn converted(max_file_bytes: u64) -> crate::app::import::staged::StagedArchive {
+    let dir = TempDir::new();
+    let path = dir.0.join("course.imscc");
+    let huge = vec![b'x'; 4096];
+    write_zip(
+        &path,
+        &[
+            ("imsmanifest.xml", MANIFEST.as_bytes()),
+            ("wiki_content/notes.html", NOTES.as_bytes()),
+            ("web_resources/ER Diagram.png", b"\x89PNG\r\n\x1a\nfake"),
+            ("web_resources/schema.sql", b"CREATE TABLE t (id int);"),
+            ("web_resources/syllabus.pdf", b"%PDF-1.4 fake"),
+            ("web_resources/huge.bin", &huge),
+            ("r2/assessment_qti.xml", QUIZ.as_bytes()),
+            ("r3.xml", LINK.as_bytes()),
+            ("r5.xml", b"<cartridge_basiclti_link/>"),
+        ],
+    );
+    let bundle = SafeBundle::open(&path, &dir.0, BundleLimits::default())
+        .await
+        .expect("a valid bundle");
+    let limits = BundleLimits {
+        max_file_bytes,
+        ..BundleLimits::default()
+    };
+    convert_cartridge(&bundle, &limits, "course.imscc")
+        .await
+        .expect("a cartridge")
+}
+
+fn body_text(block: &fvoci_model::Block) -> String {
+    block.body.as_ref().map_or_else(String::new, |body| {
+        serde_json::to_string(body).expect("a body serializes")
+    })
+}
+
+#[tokio::test]
+async fn modules_become_chapters_and_items_units_two_deep_in_order() {
+    let staged = converted(1024).await;
+    let course = &staged.containers[0];
+    assert_eq!(course.container.kind, ContainerKind::Course);
+    assert_eq!(course.container.title, "데이터베이스 개론");
+    let outline: Vec<(BlockType, &str, bool)> = course
+        .blocks
+        .iter()
+        .map(|b| (b.block_type, b.title.as_str(), b.parent_id.is_empty()))
+        .collect();
+    assert_eq!(
+        outline,
+        [
+            (BlockType::Chapter, "1주차", true),
+            (BlockType::Unit, "강의 노트", false),
+            (BlockType::Unit, "퀴즈 1", false),
+            (BlockType::Unit, "참고 링크", true),
+            (BlockType::Unit, "강의 자료", true),
+        ],
+        "a quiz nested three deep comes up into its module's chapter"
+    );
+    let chapter = &course.blocks[0].id;
+    assert!(
+        course.blocks[1..3]
+            .iter()
+            .all(|unit| &unit.parent_id == chapter)
+    );
+}
+
+#[tokio::test]
+async fn a_page_is_written_without_its_script_and_its_files_are_staged_once() {
+    let staged = converted(1024).await;
+    let course = &staged.containers[0];
+    let notes = body_text(&course.blocks[1]);
+    assert!(notes.contains("관계 모델") && notes.contains("relation"));
+    assert!(!notes.contains("alert"), "a script is not written: {notes}");
+    assert!(notes.contains("https://www.postgresql.org/"));
+    assert!(!notes.contains("javascript:"));
+    assert!(
+        notes.contains("\"image\""),
+        "the page's image is an image: {notes}"
+    );
+    assert!(
+        notes.contains("\"file\""),
+        "a dependency's file is attached: {notes}"
+    );
+    let names: Vec<&str> = course
+        .files
+        .iter()
+        .map(|f| f.original_name.as_str())
+        .collect();
+    assert_eq!(names.iter().filter(|n| **n == "ER Diagram.png").count(), 1);
+    assert!(names.contains(&"schema.sql"), "{names:?}");
+    assert!(
+        names.contains(&"syllabus.pdf"),
+        "the course's own files are listed: {names:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_quiz_keeps_its_answers_in_a_toggle_and_a_link_its_address() {
+    let staged = converted(1024).await;
+    let course = &staged.containers[0];
+    let quiz = body_text(&course.blocks[2]);
+    assert!(
+        quiz.contains("\"details\""),
+        "the answers are hidden: {quiz}"
+    );
+    assert!(quiz.contains("정답 보기") && quiz.contains("A. yes"));
+    let link = body_text(&course.blocks[3]);
+    assert!(link.contains("https://www.postgresql.org/docs/"));
+}
+
+#[tokio::test]
+async fn a_tool_and_a_file_past_the_largest_are_left_out_and_counted() {
+    let staged = converted(1024).await;
+    let skipped = &staged.summary.skipped;
+    assert!(
+        skipped
+            .iter()
+            .any(|w| w.code == ImportWarningCode::UnsupportedEntrySkipped && w.item == "외부 도구"),
+        "{skipped:?}"
+    );
+    assert!(
+        skipped.iter().any(|w| w.item == "web_resources/huge.bin"),
+        "{skipped:?}"
+    );
+    let names: Vec<&str> = staged.containers[0]
+        .files
+        .iter()
+        .map(|f| f.original_name.as_str())
+        .collect();
+    assert!(!names.contains(&"huge.bin"));
+}

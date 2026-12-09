@@ -169,6 +169,7 @@ mod metrics_listener;
 mod metrics_outcomes;
 mod metrics_work;
 mod migrations;
+mod migrations_academic;
 mod notification_triage;
 mod notifications;
 mod notifications_isolation;

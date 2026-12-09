@@ -9,9 +9,17 @@ import type { ImportCounts, ImportWarning } from './import-types.ts';
 
 /** Source format identifiers registered in the server's extensible `MIGRATION_REGISTRY`. */
 export type MigrationFormat =
-  'fvoci' | 'notion' | 'obsidian' | 'trello' | 'document' | 'spreadsheet';
+  | 'fvoci'
+  | 'notion'
+  | 'obsidian'
+  | 'trello'
+  | 'document'
+  | 'spreadsheet'
+  | 'anki'
+  | 'bibliography'
+  | 'common_cartridge';
 
-/** Concept & terminology bridge keys returned by the server (`fvoci` + 6 external source guides). */
+/** Concept & terminology bridge keys returned by the server (`fvoci` + 7 external source guides). */
 export type ConceptBridgeKey =
   | 'fvoci'
   | 'notion'
@@ -19,14 +27,15 @@ export type ConceptBridgeKey =
   | 'trello_jira_linear'
   | 'confluence_office'
   | 'evernote_keep_day_one'
-  | 'spreadsheet_csv';
+  | 'spreadsheet_csv'
+  | 'academic_lms';
 
-/** The 6 external source pills shown in `SoftLandingBridge.svelte`. */
+/** The 7 external source pills shown in `SoftLandingBridge.svelte`. */
 export type BridgeSourcePillKey = Exclude<ConceptBridgeKey, 'fvoci'>;
 
 /** Destination fvoci module badges returned by dry-run inspection. */
 export type MigrationTargetModule =
-  'board' | 'wiki' | 'diary' | 'journal' | 'reader' | 'catalog' | 'course';
+  'board' | 'wiki' | 'diary' | 'journal' | 'reader' | 'library' | 'flashcards' | 'course';
 
 /** External author discovered during read-only dry-run inspection. */
 export interface DetectedMigrationAuthor {
@@ -70,6 +79,8 @@ export interface CommitMigrationInput {
   readonly format?: MigrationFormat;
   readonly authorMap?: Readonly<Record<string, string>>;
   readonly skipDuplicates?: boolean;
+  /** For an Anki deck: keep where Anki's reviews left each card (default `true`). */
+  readonly keepScheduling?: boolean;
 }
 
 /** Newly created container returned for 1-click navigation on the Soft-Landing Launchpad. */

@@ -78,6 +78,24 @@ function bridgeOf(format: MigrationFormat): {
         conceptBridgeKey: 'spreadsheet_csv',
         targetModules: ['board'],
       };
+    case 'anki':
+      return {
+        sourceProduct: 'Anki',
+        conceptBridgeKey: 'academic_lms',
+        targetModules: ['flashcards'],
+      };
+    case 'bibliography':
+      return {
+        sourceProduct: 'EndNote',
+        conceptBridgeKey: 'academic_lms',
+        targetModules: ['library'],
+      };
+    case 'common_cartridge':
+      return {
+        sourceProduct: 'Canvas / Moodle',
+        conceptBridgeKey: 'academic_lms',
+        targetModules: ['course'],
+      };
     default:
       return {
         sourceProduct: 'fvoci Archive',
@@ -96,6 +114,9 @@ function detectMemoryFormat(fileName: string, text: string): MigrationFormat {
   if (lower.endsWith('.xlsx') || lower.endsWith('.csv') || lower.endsWith('.tsv')) {
     return 'spreadsheet';
   }
+  if (lower.endsWith('.apkg')) return 'anki';
+  if (lower.endsWith('.imscc')) return 'common_cartridge';
+  if (/\.(xml|enw|bib|ris)$/.test(lower)) return 'bibliography';
   if (lower.endsWith('.json') || text.trimStart().startsWith('{')) return 'trello';
   if (lower.endsWith('.zip')) {
     return lower.includes('obsidian') || lower.includes('vault') ? 'obsidian' : 'notion';

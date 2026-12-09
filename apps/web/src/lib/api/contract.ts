@@ -9049,9 +9049,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Import a batch `.bib` (BibTeX) or `.ris` bibliography
-         * @description Parses up to 2 MiB and 1,000 entries locally in pure Rust with zero outbound network
-         *     calls, deduplicating per owner by DOI or citekey.
+         * Import a batch `.bib` (BibTeX), `.ris` or EndNote (`.enw`, XML) bibliography
+         * @description Parses up to 2 MiB (16 MiB of EndNote XML, without a document type) and 1,000 entries
+         *     locally in pure Rust with zero outbound network calls, deduplicating per owner by DOI
+         *     or citekey.
          */
         post: operations["importBibliography"];
         delete?: never;
@@ -13747,6 +13748,12 @@ export interface components {
             /** @description Explicit format to commit as; when omitted, auto-detected via the format sniffer. */
             format?: components["schemas"]["MigrationFormat"];
             /**
+             * @description For an Anki deck: whether each card keeps where Anki's reviews left it (its
+             *     interval, reviews, lapses and ease become its FSRS stability, difficulty and due
+             *     date), or starts new. Kept unless `false`.
+             */
+            keepScheduling?: boolean;
+            /**
              * @description When `true`, skips creating containers whose `(kind, title)` already exist in the
              *     workspace instead of creating a duplicate copy.
              */
@@ -13857,7 +13864,7 @@ export interface components {
          * @description Mental-model concept bridge group highlighted in the Soft-Landing Wizard UI.
          * @enum {string}
          */
-        ConceptBridgeKey: "fvoci" | "notion" | "obsidian" | "trello_jira_linear" | "confluence_office" | "evernote_keep_day_one" | "spreadsheet_csv";
+        ConceptBridgeKey: "fvoci" | "notion" | "obsidian" | "trello_jira_linear" | "confluence_office" | "evernote_keep_day_one" | "spreadsheet_csv" | "academic_lms";
         ConfirmEmailChange: {
             /** @description The secret from the confirmation link's fragment. */
             token: string;
@@ -15951,8 +15958,12 @@ export interface components {
             courses: number;
             /** @description Number of files stored. */
             files: number;
+            /** @description Number of the importer's own FSRS flashcards made (an Anki deck). */
+            flashcards: number;
             /** @description Number of wiki pages created (`BlockType::Page`). */
             pages: number;
+            /** @description Number of the importer's library items added or brought up to date (a bibliography). */
+            references: number;
             /** @description Number of course units created (`BlockType::Unit`). */
             units: number;
             /** @description Number of wikis created (`ContainerKind::Wiki`). */
@@ -16876,7 +16887,7 @@ export interface components {
          * @description Registered migration formats supported by the soft-landing migration hub.
          * @enum {string}
          */
-        MigrationFormat: "fvoci" | "notion" | "obsidian" | "trello" | "document" | "spreadsheet";
+        MigrationFormat: "fvoci" | "notion" | "obsidian" | "trello" | "document" | "spreadsheet" | "anki" | "bibliography" | "common_cartridge";
         /**
          * @description Result summary returned inside `CommitMigrationResponse` with the accurate
          *     `MigrationFormat` that was committed.
@@ -16901,7 +16912,7 @@ export interface components {
          * @description Destination fvoci module family created or populated by a migration format.
          * @enum {string}
          */
-        MigrationTargetModule: "board" | "wiki" | "diary" | "journal" | "reader" | "catalog" | "course";
+        MigrationTargetModule: "board" | "wiki" | "diary" | "journal" | "reader" | "library" | "flashcards" | "course";
         /** @description Active non-guest member of the target workspace eligible as an `authorMap` target. */
         MigrationWorkspaceMember: {
             /** @description Member display name (empty when unset). */
@@ -38113,7 +38124,7 @@ export interface operations {
     importBibliography: {
         parameters: {
             query?: {
-                /** @description Bibliography format: `bibtex` or `ris` (auto-detected if omitted). */
+                /** @description Bibliography format: `bibtex`, `ris`, `enw` or `endnote` (EndNote XML); auto-detected if omitted. */
                 format?: string;
                 /** @description Initial visibility: `owner` (private by default) or `workspace`. */
                 visibility?: string;

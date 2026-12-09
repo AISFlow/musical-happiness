@@ -13,11 +13,11 @@ use fvoci_model::{
     TABLE_MAX_ROWS, WorkspaceMember,
 };
 
+use super::academic;
 use super::authors::match_authors_to_workspace;
 use super::inspect_native::inspect_native_fvoci;
-use super::registry::{
-    InspectMigrationResponse, MigrationFormat, MigrationTargetModule, MigrationWorkspaceMember,
-};
+use super::registry::{MigrationFormat, MigrationTargetModule};
+use super::wire::{InspectMigrationResponse, MigrationWorkspaceMember};
 use crate::app::App;
 use crate::app::import::archive::{
     Archive, entry_name, open_archive, open_import_file, too_many_entries,
@@ -146,10 +146,15 @@ async fn dispatch_inspection(
             ZipKind::ExternalBundle(nesting) => {
                 inspect_zip_bundle(app, path, limits, nesting).await
             }
+            ZipKind::Anki => academic::inspect_anki(app, path, limits).await,
+            ZipKind::CommonCartridge => academic::inspect_cartridge(app, path, limits).await,
         };
     }
     if matches!(ext, Some("xlsx" | "csv" | "tsv")) {
         return inspect_spreadsheet(app, path, file_name).await;
+    }
+    if let Some(format) = academic::sniff_bibliography_file(path, ext).await? {
+        return academic::inspect_bibliography(path, format).await;
     }
     if ext == Some("json") || starts_with_json_object(magic) {
         return inspect_trello(path, limits).await;
@@ -158,7 +163,7 @@ async fn dispatch_inspection(
         return Err(AppError::bad_request("zip: not a valid zip file"));
     }
     Err(AppError::bad_request(
-        "unsupported migration format; expected .fvoci, Notion/Obsidian .zip, Trello .json, .hwp/.hwpx/.docx, or .xlsx/.csv",
+        "unsupported migration format; expected .fvoci, Notion/Obsidian .zip, Trello .json, .hwp/.hwpx/.docx, .xlsx/.csv, Anki .apkg, EndNote .xml/.enw, .bib/.ris, or .imscc",
     ))
 }
 
@@ -173,9 +178,16 @@ pub(super) enum ZipKind {
     OfficeDocument,
     Xlsx,
     NativeFvoci,
+    /// An Anki deck package: `collection.anki2`, `.anki21` or `.anki21b` at the root.
+    Anki,
+    /// An IMS Common Cartridge: `imsmanifest.xml` at the root.
+    CommonCartridge,
     ExternalBundle(BundleNesting),
 }
 
+/// What a ZIP is, by the names of its entries, every entry looked at first: a native
+/// archive, then an Anki deck, a Common Cartridge, an office document, a workbook, and
+/// otherwise a bundle of Markdown, whatever order the entries come in.
 pub(super) fn classify_zip(zip: &Archive) -> Result<ZipKind, AppError> {
     if zip.is_empty() {
         return Err(AppError::bad_request("zip: archive has no entries"));
@@ -183,25 +195,37 @@ pub(super) fn classify_zip(zip: &Archive) -> Result<ZipKind, AppError> {
     if u64::try_from(zip.len()).map_or(true, |entries| entries > MAX_ENTRIES) {
         return Err(too_many_entries());
     }
+    let mut seen = [false; 5];
     let mut nesting = BundleNesting::Flat;
     for index in 0..zip.len() {
         let (dir, filename) = entry_name(zip, index)?;
-        if dir == "." && filename == "version.json" {
-            return Ok(ZipKind::NativeFvoci);
-        }
-        if (dir == "word" && filename == "document.xml")
-            || (dir == "Contents" && (filename == "section0.xml" || filename == "header.xml"))
-        {
-            return Ok(ZipKind::OfficeDocument);
-        }
-        if dir == "xl" && filename == "workbook.xml" {
-            return Ok(ZipKind::Xlsx);
-        }
+        let root = dir == ".";
+        seen[0] |= root && filename == "version.json";
+        seen[1] |= root
+            && matches!(
+                filename.as_str(),
+                "collection.anki2" | "collection.anki21" | "collection.anki21b"
+            );
+        seen[2] |= root && filename == "imsmanifest.xml";
+        seen[3] |= (dir == "word" && filename == "document.xml")
+            || (dir == "Contents" && (filename == "section0.xml" || filename == "header.xml"));
+        seen[4] |= dir == "xl" && filename == "workbook.xml";
         if lowercase_extension(&filename).as_deref() == Some("zip") {
             nesting = BundleNesting::HasNestedZip;
         }
     }
-    Ok(ZipKind::ExternalBundle(nesting))
+    let kinds = [
+        ZipKind::NativeFvoci,
+        ZipKind::Anki,
+        ZipKind::CommonCartridge,
+        ZipKind::OfficeDocument,
+        ZipKind::Xlsx,
+    ];
+    Ok(seen
+        .iter()
+        .zip(kinds)
+        .find_map(|(&seen, kind)| seen.then_some(kind))
+        .unwrap_or(ZipKind::ExternalBundle(nesting)))
 }
 
 async fn inspect_zip_bundle(

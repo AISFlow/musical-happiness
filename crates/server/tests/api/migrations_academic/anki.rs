@@ -1,0 +1,221 @@
+//! An Anki deck through the hub: the importer's own FSRS cards with their schedules, the
+//! media in a private course and a card's medium its source; a second import skipping
+//! what is held; and, refused before anything is stored, a plan without FSRS, a view in a
+//! table's place and Anki 2.1.50's own format.
+
+use fvoci_model::fsrs::{FsrsCardList, FsrsSourceJump};
+use fvoci_model::new_id;
+use serde_json::json;
+
+use super::{commit, count_rows, inspect, upload, zip_of};
+use crate::common::{Setup, TEST_WS};
+use crate::plans::{check_plan_limit, on as entitlements_on};
+
+const NOW_SECS: i64 = 1_765_000_000;
+const CREATED: i64 = 1_700_000_000;
+
+const SCHEMA: &str = "
+CREATE TABLE col (id integer primary key, crt integer not null, mod integer not null, scm integer not null, ver integer not null, dty integer not null, usn integer not null, ls integer not null, conf text not null, models text not null, decks text not null, dconf text not null, tags text not null);
+CREATE TABLE notes (id integer primary key, guid text not null, mid integer not null, mod integer not null, usn integer not null, tags text not null, flds text not null, sfld integer not null, csum integer not null, flags integer not null, data text not null);
+CREATE TABLE cards (id integer primary key, nid integer not null, did integer not null, ord integer not null, mod integer not null, usn integer not null, type integer not null, queue integer not null, due integer not null, ivl integer not null, factor integer not null, reps integer not null, lapses integer not null, left integer not null, odue integer not null, odid integer not null, flags integer not null, data text not null);
+CREATE TABLE revlog (id integer primary key, cid integer not null, usn integer not null, ease integer not null, ivl integer not null, lastIvl integer not null, factor integer not null, time integer not null, type integer not null);
+";
+const MODELS: &str = r#"{"1":{"type":0,"flds":[{"name":"Front","ord":0},{"name":"Back","ord":1}],"tmpls":[{"qfmt":"{{Front}}","afmt":"{{FrontSide}}<hr id=answer>{{Back}}","ord":0}]},"2":{"type":1,"flds":[{"name":"Text","ord":0},{"name":"Back Extra","ord":1}],"tmpls":[{"qfmt":"{{cloze:Text}}","afmt":"{{cloze:Text}}<br>{{Back Extra}}","ord":0}]}}"#;
+const DECKS: &str = r#"{"1":{"name":"Default"},"10":{"name":"한국어 어휘"}}"#;
+
+/// A collection written as `schema` (Anki's own unless a test gives another): a basic
+/// note reviewed far into the future with an image, and a cloze note of two new cards.
+fn collection(schema: &str) -> Vec<u8> {
+    let dir = std::env::temp_dir().join(format!("fvoci-apkg-{}", new_id()));
+    std::fs::create_dir_all(&dir).expect("a temp dir");
+    let path = dir.join("collection.anki2");
+    let conn = rusqlite::Connection::open(&path).expect("a collection to write");
+    conn.execute_batch(schema).expect("the schema");
+    if schema == SCHEMA {
+        conn.execute(
+            "INSERT INTO col VALUES (1, ?1, 0, 0, 11, 0, 0, 0, '{}', ?2, ?3, '{}', '{}')",
+            rusqlite::params![CREATED, MODELS, DECKS],
+        )
+        .expect("col");
+        let due_day = (NOW_SECS - CREATED) / 86_400 + 3_000;
+        conn.execute_batch(&format!(
+            "INSERT INTO notes VALUES (100, 'g1', 1, 0, 0, 'vocab', '고양이<img src=\"cat.jpg\">' || char(31) || 'cat', 0, 0, 0, '');
+             INSERT INTO notes VALUES (200, 'g2', 2, 0, 0, '', '{{{{c1::서울}}}}은 {{{{c2::한국}}}}의 수도' || char(31) || '', 0, 0, 0, '');
+             INSERT INTO cards VALUES (1000, 100, 10, 0, 0, 0, 2, 2, {due_day}, 120, 2300, 12, 1, 0, 0, 0, 0, '');
+             INSERT INTO cards VALUES (2000, 200, 10, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, '');
+             INSERT INTO cards VALUES (2001, 200, 10, 1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, '');"
+        ))
+        .expect("rows");
+    }
+    drop(conn);
+    let bytes = std::fs::read(&path).expect("bytes");
+    let _ = std::fs::remove_dir_all(&dir);
+    bytes
+}
+
+pub(crate) fn sample_apkg() -> Vec<u8> {
+    let db = collection(SCHEMA);
+    zip_of(&[
+        ("collection.anki2", &db),
+        ("media", br#"{"0": "cat.jpg"}"#),
+        ("0", b"\xFF\xD8\xFFjpeg"),
+    ])
+}
+
+async fn my_cards(client: &crate::common::Client) -> FsrsCardList {
+    client
+        .get(&format!("{TEST_WS}/learning/fsrs/cards?limit=500"))
+        .await
+        .json()
+}
+
+#[tokio::test]
+async fn a_deck_becomes_my_cards_with_their_schedules_and_its_media_a_private_course() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let upload_id = upload(&ts.client, "vocab.apkg", &sample_apkg()).await;
+    let inspected = inspect(&ts.client, &upload_id).await.value();
+    assert_eq!(inspected["sourceProduct"], "Anki");
+    assert_eq!(inspected["targetModules"], json!(["flashcards", "course"]));
+    assert_eq!(
+        (&inspected["estimatedItems"], &inspected["attachmentCount"]),
+        (&json!(3), &json!(1))
+    );
+
+    let committed = commit(&ts.client, &json!({ "uploadId": upload_id }))
+        .await
+        .value();
+    let imported = &committed["summary"]["imported"];
+    assert_eq!(
+        (
+            &imported["flashcards"],
+            &imported["courses"],
+            &imported["files"]
+        ),
+        (&json!(3), &json!(1), &json!(1)),
+        "{committed}"
+    );
+    let course = committed["createdContainers"][0]["id"]
+        .as_str()
+        .expect("the media course")
+        .to_owned();
+
+    let cards = my_cards(&ts.client).await;
+    assert_eq!(cards.total_count, 3);
+    let reviewed = cards
+        .cards
+        .iter()
+        .find(|c| c.card.front.starts_with("고양이"))
+        .expect("the basic card");
+    assert_eq!(reviewed.card.reps, 12);
+    assert!(
+        (reviewed.card.stability - 120.0).abs() < 1e-9,
+        "the interval is its stability"
+    );
+    assert!(
+        reviewed.card.due_at > NOW_SECS * 1_000,
+        "due when Anki had it due"
+    );
+    assert_eq!(
+        reviewed.card.deck_container_id.as_deref(),
+        Some(course.as_str())
+    );
+    let jump: FsrsSourceJump = ts
+        .client
+        .get(&format!(
+            "{TEST_WS}/learning/fsrs/cards/{}/source",
+            reviewed.card.id
+        ))
+        .await
+        .json();
+    assert!(jump.available, "the card's medium is its source: {jump:?}");
+    assert_eq!(jump.target_title.as_deref(), Some("cat.jpg"));
+    let cloze: Vec<_> = cards
+        .cards
+        .iter()
+        .filter(|c| c.card.front.contains("{{c1::서울}}"))
+        .collect();
+    assert_eq!(cloze.len(), 2);
+    assert!(
+        cloze.iter().all(|c| c.card.reps == 0),
+        "new cards start new"
+    );
+
+    // The same deck again, skipping duplicates, adds nothing.
+    let again = upload(&ts.client, "vocab.apkg", &sample_apkg()).await;
+    let committed = commit(
+        &ts.client,
+        &json!({ "uploadId": again, "skipDuplicates": true, "keepScheduling": false }),
+    )
+    .await
+    .value();
+    assert_eq!(
+        committed["summary"]["imported"]["flashcards"], 0,
+        "{committed}"
+    );
+    assert_eq!(my_cards(&ts.client).await.total_count, 3);
+
+    // Another member's cards are theirs alone.
+    let peer = ts.add_user("peer").await;
+    assert_eq!(my_cards(&peer).await.total_count, 0);
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_plan_without_fsrs_refuses_the_deck_before_anything_is_stored() {
+    let ts = Setup::native()
+        .configure(entitlements_on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let containers = count_rows(&ts, "containers").await;
+    let upload_id = upload(&ts.client, "vocab.apkg", &sample_apkg()).await;
+    let refused = commit(&ts.client, &json!({ "uploadId": upload_id })).await;
+    check_plan_limit(&refused, "can_use_fsrs");
+    assert_eq!(
+        count_rows(&ts, "containers").await,
+        containers,
+        "no media course is left"
+    );
+    assert_eq!(count_rows(&ts, "fsrs_cards").await, 0);
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_view_in_a_tables_place_and_anki_2_1_50s_format_are_refused() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let hostile = collection(
+        "CREATE TABLE col (crt integer, models text, decks text);
+         CREATE TABLE cards (id integer, nid integer, did integer, ord integer, type integer, queue integer, due integer, ivl integer, factor integer, reps integer, lapses integer);
+         CREATE VIEW notes AS WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM r) SELECT x AS id, 1 AS mid, '' AS tags, '' AS flds FROM r;",
+    );
+    let upload_id = upload(
+        &ts.client,
+        "view.apkg",
+        &zip_of(&[("collection.anki2", &hostile)]),
+    )
+    .await;
+    let refused = inspect(&ts.client, &upload_id).await;
+    refused.check_bad_request();
+    assert!(
+        refused.error_message().contains("notes is not a table"),
+        "{}",
+        refused.error_message()
+    );
+
+    let modern = zip_of(&[
+        ("collection.anki2", b"stub"),
+        ("collection.anki21b", b"zstd"),
+        ("meta", b"\x08\x03"),
+    ]);
+    let upload_id = upload(&ts.client, "modern.apkg", &modern).await;
+    let refused = inspect(&ts.client, &upload_id).await;
+    refused.check_bad_request();
+    assert!(
+        refused
+            .error_message()
+            .contains("Support older Anki versions")
+    );
+    assert_eq!(count_rows(&ts, "fsrs_cards").await, 0);
+    ts.teardown().await;
+}

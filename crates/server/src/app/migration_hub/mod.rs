@@ -5,6 +5,7 @@
 //! registry ([`MIGRATION_REGISTRY`]), read-only dry-run format sniffing & author discovery,
 //! and atomic author-mapped commit.
 
+mod academic;
 mod authors;
 mod commit;
 mod commit_files;
@@ -12,6 +13,7 @@ mod inspect;
 mod inspect_native;
 mod left_out;
 mod registry;
+mod wire;
 
 use std::path::{Path, PathBuf};
 
@@ -23,11 +25,14 @@ use crate::auth::secret::new_secret;
 use crate::error::{AppError, Reason};
 
 pub use registry::{
-    CommitMigrationRequest, CommitMigrationResponse, ConceptBridgeKey, CreatedMigrationContainer,
-    DetectedMigrationAuthor, InspectMigrationRequest, InspectMigrationResponse,
-    MAX_INSPECT_MULTIPART_BYTES, MIGRATION_REGISTRY, MigrationFormat, MigrationFormatDescriptor,
-    MigrationSummary, MigrationTargetModule, MigrationWorkspaceMember, ParseMigrationFormatError,
+    ConceptBridgeKey, MAX_INSPECT_MULTIPART_BYTES, MIGRATION_REGISTRY, MigrationFormat,
+    MigrationFormatDescriptor, MigrationTargetModule, ParseMigrationFormatError,
     container_route_path,
+};
+pub use wire::{
+    CommitMigrationRequest, CommitMigrationResponse, CreatedMigrationContainer,
+    DetectedMigrationAuthor, InspectMigrationRequest, InspectMigrationResponse, MigrationSummary,
+    MigrationWorkspaceMember,
 };
 
 /// Self-deleting temporary scratch directory holding a streamed multipart inspect payload.
@@ -229,6 +234,7 @@ impl App {
             requested_format: req.format,
             author_map,
             skip_duplicates: req.skip_duplicates,
+            keep_scheduling: req.keep_scheduling,
             workspace_id: workspace_id.to_owned(),
             user_id: user_id.to_owned(),
             role,

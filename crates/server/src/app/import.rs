@@ -433,11 +433,15 @@ fn clear_values_of_another_kind(containers_and_blocks: &mut ContainersAndBlocks)
     }
 }
 
+pub(crate) mod anki;
 pub(crate) mod archive;
+pub(crate) mod bibliography;
 pub(crate) mod bundle;
 mod bundle_path;
 mod bundle_stream;
+pub(crate) mod cartridge;
 pub(crate) mod document;
+mod endnote_xml;
 #[cfg(test)]
 mod external_tests;
 mod files;
@@ -459,6 +463,7 @@ pub(crate) mod summary;
 mod tests;
 pub(crate) mod trello;
 pub(crate) mod trello_wire;
+mod xml_walk;
 pub(crate) mod zip_name;
 
 pub use spreadsheet::{

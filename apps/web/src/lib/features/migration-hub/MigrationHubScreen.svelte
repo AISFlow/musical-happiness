@@ -42,7 +42,7 @@
   let { workspace, workspaceId, containerHref, onOpenContainer, packFolder }: Props = $props();
 
   const ACCEPT_FILES =
-    '.fvoci,.zip,.json,.hwp,.hwpx,.docx,.xlsx,.csv,.tsv,application/zip,application/json,text/csv';
+    '.fvoci,.zip,.json,.hwp,.hwpx,.docx,.xlsx,.csv,.tsv,.apkg,.imscc,.xml,.enw,.bib,.ris,application/zip,application/json,text/csv';
 
   const room = new Room();
   nameWindow(() => [m.migrate_page_title()]);

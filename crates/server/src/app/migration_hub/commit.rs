@@ -12,6 +12,7 @@ use std::sync::Arc;
 use fvoci_model::{CleanFilename, ContainerKind, ContainerKinds, Upload, WorkspaceRole};
 use unicode_normalization::UnicodeNormalization as _;
 
+use super::academic;
 use super::authors::apply_staged_authors;
 use super::commit_files::{commit_document, commit_spreadsheet};
 use super::inspect::{
@@ -19,10 +20,8 @@ use super::inspect::{
     starts_with_json_object,
 };
 use super::left_out::unlink_left_out;
-use super::registry::{
-    CommitMigrationResponse, CreatedMigrationContainer, MigrationFormat, MigrationSummary,
-    container_route_path,
-};
+use super::registry::{MigrationFormat, container_route_path};
+use super::wire::{CommitMigrationResponse, CreatedMigrationContainer, MigrationSummary};
 use crate::app::import::ImportOptions;
 use crate::app::import::archive::open_archive;
 use crate::app::import::bundle::{SafeBundle, read_bounded_file};
@@ -39,6 +38,7 @@ pub(super) struct CommitJob {
     pub(super) requested_format: Option<MigrationFormat>,
     pub(super) author_map: HashMap<String, String>,
     pub(super) skip_duplicates: bool,
+    pub(super) keep_scheduling: bool,
     pub(super) workspace_id: String,
     pub(super) user_id: String,
     pub(super) role: WorkspaceRole,
@@ -94,6 +94,11 @@ async fn run_commit_pipeline(
                 .ok_or_else(|| AppError::internal("migration commit slot missing"))?;
             commit_spreadsheet(app, &job, slot, &existing).await?
         }
+        MigrationFormat::Bibliography => academic::commit_bibliography(app, &job).await?,
+        MigrationFormat::Anki => academic::commit_anki(app, &job, &existing).await?,
+        MigrationFormat::CommonCartridge => {
+            academic::commit_cartridge(app, &job, &existing).await?
+        }
     };
 
     let created_containers =
@@ -142,6 +147,14 @@ async fn sniff_commit_format(
                 format: MigrationFormat::Spreadsheet,
                 bundle: None,
             }),
+            ZipKind::Anki => Ok(SniffedCommit {
+                format: MigrationFormat::Anki,
+                bundle: None,
+            }),
+            ZipKind::CommonCartridge => Ok(SniffedCommit {
+                format: MigrationFormat::CommonCartridge,
+                bundle: None,
+            }),
             ZipKind::ExternalBundle(nesting) => {
                 let largest = app.file_limits().await?.largest_file;
                 let bundle = SafeBundle::open(
@@ -161,6 +174,15 @@ async fn sniff_commit_format(
     if matches!(ext.as_deref(), Some("xlsx" | "csv" | "tsv")) {
         return Ok(SniffedCommit {
             format: MigrationFormat::Spreadsheet,
+            bundle: None,
+        });
+    }
+    if academic::sniff_bibliography_file(path, ext.as_deref())
+        .await?
+        .is_some()
+    {
+        return Ok(SniffedCommit {
+            format: MigrationFormat::Bibliography,
             bundle: None,
         });
     }
@@ -315,7 +337,7 @@ fn rename_default_obsidian_wiki(containers: &mut [StagedContainer], upload_name:
     }
 }
 
-fn filter_duplicate_staged(
+pub(super) fn filter_duplicate_staged(
     containers: &mut Vec<StagedContainer>,
     summary: &mut ImportSummary,
     existing: &HashSet<(ContainerKind, String)>,

@@ -113,8 +113,7 @@ pub(crate) const LAYERS: &[Layer] = &[
         name: "logic",
         owns: &[
             "fvoci_server::app",
-            // The client of the AI assistant's provider, as `search` and `webhook` are
-            // of theirs.
+            // The client of the AI provider, as `search` and `webhook` are of theirs.
             "fvoci_server::ai",
             "fvoci_server::auth",
             "fvoci_server::collab",
@@ -135,6 +134,7 @@ pub(crate) const LAYERS: &[Layer] = &[
             "lettre",
             "mail_builder",
             "pulldown_cmark",
+            "rusqlite", // Read-only SQLite: the collection of an Anki deck the hub imports.
         ],
         may_use: &[
             "metrics", "collab", "worker", "store", "model", "webdav", "analyzer", "pdf_text",
