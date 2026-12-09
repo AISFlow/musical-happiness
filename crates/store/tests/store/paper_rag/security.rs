@@ -258,9 +258,9 @@ async fn assert_helpers_fail_closed_and_isolated(
     let mut conn = sqlx::PgConnection::connect(db_url).await.expect("connect");
     let mut tx = conn.begin().await.expect("begin");
     for sql in [
-        "SELECT count(*) FROM paper_search_pages_fts($1::uuid, $2::uuid, 'all', to_tsquery('simple', '오직에이조직고유문서'), '오직에이조직고유문서', 10)",
+        "SELECT count(*) FROM paper_search_pages_fts($1::uuid, $2::uuid, 'all', to_tsquery('simple', '오직에이조직고유문서'), to_tsquery('simple', '오직에이조직고유문서'), '오직에이조직고유문서', 10)",
         "SELECT count(*) FROM paper_search_pages_trgm($1::uuid, $2::uuid, 'all', '%오직에이%', '오직에이', 10)",
-        "SELECT count(*) FROM paper_search_items_fts($1::uuid, $2::uuid, 'all', to_tsquery('simple', '오직에이조직고유제목'), '오직에이조직고유제목', 10)",
+        "SELECT count(*) FROM paper_search_items_fts($1::uuid, $2::uuid, 'all', to_tsquery('simple', '오직에이조직고유제목'), to_tsquery('simple', '오직에이조직고유제목'), '오직에이조직고유제목', 10)",
         "SELECT count(*) FROM paper_search_items_trgm($1::uuid, $2::uuid, 'all', '%오직에이%', '오직에이', 10)",
     ] {
         let cnt: i64 = sqlx::query_scalar(sql)
@@ -720,38 +720,35 @@ async fn batch_import_bibliography_is_atomic_non_destructive_and_uses_parsed_ite
 }
 
 const BENCH_INNER_FTS_SQL: &str = "EXPLAIN (ANALYZE, BUFFERS) \
-     WITH matched AS MATERIALIZED ( \
-         SELECT p.org_id, p.dav_node_id, p.page_number, \
-                (1.0 + ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', p.search_vector, $2::tsquery, 32)::double precision) AS fts_score \
+     WITH candidates AS MATERIALIZED ( \
+         SELECT p.org_id, p.dav_node_id, p.page_number \
          FROM library_pages AS p \
-         WHERE p.org_id = $1::uuid AND p.search_vector @@ $2::tsquery \
-     ), \
-     candidates AS ( \
-         SELECT p.org_id, p.dav_node_id, p.page_number, p.fts_score \
-         FROM matched AS p \
          JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id \
-         WHERE NOT n.is_metadata_hidden AND n.kind = 'resource' \
+         WHERE p.org_id = $1::uuid AND p.search_vector @@ $2::tsquery \
+           AND NOT n.is_metadata_hidden AND n.kind = 'resource' \
            AND ((n.root_kind = 'personal' AND n.owner_id = $4::uuid) \
                 OR (n.root_kind = 'workspace' AND n.workspace_id = $5::uuid)) \
-         ORDER BY p.fts_score DESC, p.page_number ASC LIMIT 80 \
+         LIMIT 400 \
+     ), \
+     ranked AS ( \
+         SELECT c.*, ts_rank('{0.1, 0.2, 0.4, 1.0}', p.search_vector, $2::tsquery, 32)::double precision AS fts_rank \
+         FROM candidates AS c \
+         JOIN library_pages AS p ON p.org_id = c.org_id AND p.dav_node_id = c.dav_node_id AND p.page_number = c.page_number \
+         ORDER BY fts_rank DESC, c.page_number ASC LIMIT 80 \
      ) \
-     SELECT c.dav_node_id, c.page_number, \
-            (c.fts_score + 0.05 * word_similarity($3, left(p.content_text, 4096))::double precision) AS score \
-     FROM candidates AS c \
-     JOIN library_pages AS p ON p.org_id = c.org_id AND p.dav_node_id = c.dav_node_id AND p.page_number = c.page_number \
-     ORDER BY score DESC, c.page_number ASC LIMIT 20";
+     SELECT r.dav_node_id, r.page_number, \
+            (1.0 + r.fts_rank + 0.05 * word_similarity($3, left(p.content_text, 4096))::double precision) AS score \
+     FROM ranked AS r \
+     JOIN library_pages AS p ON p.org_id = r.org_id AND p.dav_node_id = r.dav_node_id AND p.page_number = r.page_number \
+     ORDER BY score DESC, r.page_number ASC LIMIT 20";
 
 const BENCH_INNER_TRGM_SQL: &str = "EXPLAIN (ANALYZE, BUFFERS) \
-     WITH matched AS MATERIALIZED ( \
+     WITH candidates AS MATERIALIZED ( \
          SELECT p.org_id, p.dav_node_id, p.page_number \
          FROM library_pages AS p \
-         WHERE p.org_id = $1::uuid AND p.content_text ILIKE $3 \
-     ), \
-     candidates AS ( \
-         SELECT p.org_id, p.dav_node_id, p.page_number \
-         FROM matched AS p \
          JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id \
-         WHERE NOT n.is_metadata_hidden AND n.kind = 'resource' \
+         WHERE p.org_id = $1::uuid AND p.content_text ILIKE $3 \
+           AND NOT n.is_metadata_hidden AND n.kind = 'resource' \
            AND ((n.root_kind = 'personal' AND n.owner_id = $4::uuid) \
                 OR (n.root_kind = 'workspace' AND n.workspace_id = $5::uuid)) \
          LIMIT 80 \
@@ -821,7 +818,7 @@ pub(super) async fn explain_via_app_role(
     ] {
         let plan: Vec<String> = sqlx::query_scalar(
             "EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM \
-             paper_search_pages_fts($1::uuid, $2::uuid, 'all', $3::tsquery, $4, 20)",
+             paper_search_pages_fts($1::uuid, $2::uuid, 'all', $3::tsquery, $3::tsquery, $4, 20)",
         )
         .bind(alice)
         .bind(workspace_id)

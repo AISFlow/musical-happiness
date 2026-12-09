@@ -98,7 +98,7 @@ use std::sync::LazyLock;
 
 use lexeme::Lexeme;
 pub use lexeme::{Analysis, Lexemes};
-pub use query::Query;
+pub use query::{Query, RANK_LEXEMES};
 use text::Run;
 use token::Token;
 
@@ -156,14 +156,23 @@ pub fn analyze(text: &str) -> Analysis {
 /// it has no letter or decimal digit of a script other than Hangul, and of its Korean
 /// the dictionary keeps no morpheme (`ㅋㅋㅋ`, `그리고`). Marks, symbols, emoji and
 /// spaces are never searched for. Particles and endings on a word go, but one typed
-/// alone may be read as a word (`을를이가` asks for `을` and `이가`).
+/// alone may be read as a word (`을를이가` asks for `을` and `이가`). What was typed is
+/// cut before it is made uniform, so that a paste of any length costs as much as one
+/// of a few thousand characters.
 ///
 /// # Panics
 ///
 /// Never: see [`load`].
 pub fn analyze_query(text: &str) -> Option<Query> {
-    let text = text::normalize(text);
+    // Cut first, then made uniform: what is past the bound costs nothing.
+    let (typed, typed_cut) = query::typed_within_bound(text);
+    let text = text::normalize(typed);
     let (within, cut) = query::within_bound(&text);
+    let cut = if typed_cut == query::Typed::Cut {
+        typed_cut
+    } else {
+        cut
+    };
     Query::new(tokens(within, None), cut)
 }
 

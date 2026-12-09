@@ -310,11 +310,14 @@ impl App {
         Ok((scoped, access.workspace_role, access.kind))
     }
 
-    /// Searches papers and indexed pages visible to `reader`.
+    /// Searches papers and indexed pages visible to `reader`, as one search of their
+    /// allowance and within the search's time.
     ///
     /// # Errors
     ///
-    /// Returns store errors on failure.
+    /// Returns a 429 for a reader who searches too often, a 503 with the reason
+    /// `search_unavailable` for a search the database did not answer in time, and store
+    /// errors on failure.
     pub async fn search_library_papers(
         &self,
         reader: PaperReader<'_>,
@@ -330,6 +333,10 @@ impl App {
                 query_cut: false,
             });
         }
+        let by = self
+            .search()
+            .admit(reader.user_id)
+            .map_err(AppError::rate_limited)?;
         let res = self
             .store()
             .search_papers(&PaperSearchInput {
@@ -338,8 +345,10 @@ impl App {
                 query: trimmed,
                 scope,
                 limit,
+                by,
             })
-            .await?;
+            .await?
+            .ok_or_else(crate::search::unavailable)?;
         Ok(PaperSearchResponse {
             hits: res.hits,
             query_cut: res.query_cut,

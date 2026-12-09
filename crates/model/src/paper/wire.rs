@@ -167,7 +167,7 @@ pub struct PaperSearchHit {
     pub snippet: String,
     /// Character highlight spans inside `snippet`.
     pub highlights: Vec<SnippetHighlight>,
-    /// Fused ranking score (`ts_rank_cd` primary + `pg_trgm` fallback/tie-breaker).
+    /// Fused ranking score (`ts_rank` primary + `pg_trgm` fallback/tie-breaker).
     pub score: f64,
     /// Whether the caller may open/download the file.
     pub can_open_file: bool,

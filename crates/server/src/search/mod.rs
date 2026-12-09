@@ -38,6 +38,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+pub(crate) use find::unavailable;
 pub use find::{Asked, AskedError, MAX_LIMIT, MAX_TEXT_CHARS};
 pub use upkeep::{reindex, tend};
 pub(crate) use upkeep::{settle_at_start, start_upkeep, stop_upkeep};
@@ -171,6 +172,14 @@ impl Search {
             timeout: settings.timeout,
             database_searches: Arc::new(tokio::sync::Semaphore::new(DATABASE_SEARCHES_AT_ONCE)),
         })
+    }
+
+    /// Takes one search of `user_id`'s allowance ([`Limiter`]), and says when that
+    /// search is to be answered by: for a search of the papers, which the database
+    /// answers under that deadline. The wait before the next is the refusal.
+    pub(crate) fn admit(&self, user_id: &str) -> Result<std::time::Instant, Duration> {
+        self.limiter.take(user_id, Instant::now())?;
+        Ok(std::time::Instant::now() + self.timeout)
     }
 
     /// Whether the configuration names a search server, whatever became of it.

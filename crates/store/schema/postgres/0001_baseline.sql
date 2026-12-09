@@ -32,6 +32,11 @@ SELECT set_config('fvoci.system', 'on', true);
 SELECT set_config('search_path', format('%I, pg_temp', current_schema()), true);
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE EXTENSION IF NOT EXISTS btree_gin;
+-- pgvector, which the images of every major carry (`pgvector/pgvector`): a stock
+-- `postgres` image has no `vector`, and the schema is refused there at once rather than
+-- run without it. It is no trusted extension: an owner of the tables that is no
+-- superuser needs it made first by the database's administrator.
+CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE FUNCTION audit_log_is_kept() RETURNS trigger
     LANGUAGE plpgsql
@@ -4413,11 +4418,20 @@ CREATE POLICY org_wall ON library_item_search USING (
 -- visibility and limits inside the function so PG17-19 executes a composite GIN
 -- `Bitmap Index Scan` scoped strictly to the active organization without materializing
 -- unbounded `content_text`.
+--
+-- Every helper is bounded before it ranks (#220, R2-F8): the rows that match and that
+-- the caller may see are taken off the index up to a fixed number (400 for the analyzed
+-- vectors, four times the limit for trigrams), and only those are ranked. `ts_rank`
+-- weighs them against `p_rank_tsquery`, at most 32 lexemes of the query any of which
+-- may match (`fvoci_analyzer::Query::rank_tsquery`), never `ts_rank_cd` and never the
+-- whole query: at the analyzer's 1,024-character bound against a text written to match,
+-- `ts_rank` of the whole query took 0.65 s a row and `ts_rank_cd` 70 s.
 CREATE FUNCTION paper_search_pages_fts(
     p_caller_id uuid,
     p_workspace_id uuid,
     p_scope text,
     p_tsquery tsquery,
+    p_rank_tsquery tsquery,
     p_trgm_query text,
     p_limit integer
 ) RETURNS TABLE (
@@ -4445,21 +4459,12 @@ DECLARE
     v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
     v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
 BEGIN
-    IF v_org IS NULL OR p_tsquery IS NULL OR p_scope NOT IN ('all', 'mine', 'shared') THEN
+    IF v_org IS NULL OR p_tsquery IS NULL OR p_rank_tsquery IS NULL
+       OR p_scope NOT IN ('all', 'mine', 'shared') THEN
         RETURN;
     END IF;
     RETURN QUERY
-    WITH matched AS MATERIALIZED (
-        SELECT
-            p.org_id,
-            p.dav_node_id,
-            p.page_number,
-            ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', p.search_vector, p_tsquery, 32)::double precision AS fts_rank
-        FROM library_pages AS p
-        WHERE p.org_id = v_org
-          AND p.search_vector @@ p_tsquery
-    ),
-    candidates AS (
+    WITH candidates AS MATERIALIZED (
         SELECT
             p.org_id,
             p.dav_node_id,
@@ -4475,12 +4480,13 @@ BEGIN
             li.year::bigint AS year,
             li.doi,
             li.venue,
-            li.citekey,
-            p.fts_rank
-        FROM matched AS p
+            li.citekey
+        FROM library_pages AS p
         JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id
         LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
-        WHERE NOT n.is_metadata_hidden
+        WHERE p.org_id = v_org
+          AND p.search_vector @@ p_tsquery
+          AND NOT n.is_metadata_hidden
           AND n.kind = 'resource'
           AND (
               (n.root_kind = 'personal' AND n.owner_id = p_caller_id)
@@ -4526,31 +4532,40 @@ BEGIN
                   OR (li.item_key IS NULL AND n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
               ))
           )
-        ORDER BY fts_rank DESC, p.page_number ASC
+        LIMIT 400
+    ),
+    ranked AS (
+        SELECT
+            c.*,
+            ts_rank('{0.1, 0.2, 0.4, 1.0}', p.search_vector, p_rank_tsquery, 32)::double precision AS fts_rank
+        FROM candidates AS c
+        JOIN library_pages AS p
+          ON p.org_id = c.org_id AND p.dav_node_id = c.dav_node_id AND p.page_number = c.page_number
+        ORDER BY fts_rank DESC, c.page_number ASC
         LIMIT v_lim * 4
     )
     SELECT
-        c.owner_id,
-        c.library_id,
-        c.item_key,
-        c.dav_node_id,
-        c.visibility,
-        c.title,
-        c.authors,
-        c.year,
-        c.doi,
-        c.venue,
-        c.citekey,
-        c.page_number::bigint,
+        r.owner_id,
+        r.library_id,
+        r.item_key,
+        r.dav_node_id,
+        r.visibility,
+        r.title,
+        r.authors,
+        r.year,
+        r.doi,
+        r.venue,
+        r.citekey,
+        r.page_number::bigint,
         p.content_text,
-        (1.0 + c.fts_rank + 0.05 * word_similarity(p_trgm_query, left(p.content_text, 4096))::double precision) AS score
-    FROM candidates AS c
+        (1.0 + r.fts_rank + 0.05 * word_similarity(p_trgm_query, left(p.content_text, 4096))::double precision) AS score
+    FROM ranked AS r
     JOIN library_pages AS p
-      ON p.org_id = c.org_id AND p.dav_node_id = c.dav_node_id AND p.page_number = c.page_number
-    ORDER BY score DESC, c.page_number ASC
+      ON p.org_id = r.org_id AND p.dav_node_id = r.dav_node_id AND p.page_number = r.page_number
+    ORDER BY score DESC, r.page_number ASC
     LIMIT v_lim;
 END $$;
-REVOKE ALL ON FUNCTION paper_search_pages_fts(uuid, uuid, text, tsquery, text, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION paper_search_pages_fts(uuid, uuid, text, tsquery, tsquery, text, integer) FROM PUBLIC;
 
 CREATE FUNCTION paper_search_pages_trgm(
     p_caller_id uuid,
@@ -4588,13 +4603,7 @@ BEGIN
         RETURN;
     END IF;
     RETURN QUERY
-    WITH matched AS MATERIALIZED (
-        SELECT p.org_id, p.dav_node_id, p.page_number
-        FROM library_pages AS p
-        WHERE p.org_id = v_org
-          AND p.content_text ILIKE p_like_pattern
-    ),
-    candidates AS (
+    WITH candidates AS MATERIALIZED (
         SELECT
             p.org_id,
             p.dav_node_id,
@@ -4611,10 +4620,12 @@ BEGIN
             li.doi,
             li.venue,
             li.citekey
-        FROM matched AS p
+        FROM library_pages AS p
         JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id
         LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
-        WHERE NOT n.is_metadata_hidden
+        WHERE p.org_id = v_org
+          AND p.content_text ILIKE p_like_pattern
+          AND NOT n.is_metadata_hidden
           AND n.kind = 'resource'
           AND (
               (n.root_kind = 'personal' AND n.owner_id = p_caller_id)
@@ -4690,6 +4701,7 @@ CREATE FUNCTION paper_search_items_fts(
     p_workspace_id uuid,
     p_scope text,
     p_tsquery tsquery,
+    p_rank_tsquery tsquery,
     p_trgm_query text,
     p_limit integer
 ) RETURNS TABLE (
@@ -4717,22 +4729,12 @@ DECLARE
     v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
     v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
 BEGIN
-    IF v_org IS NULL OR p_tsquery IS NULL OR p_scope NOT IN ('all', 'mine', 'shared') THEN
+    IF v_org IS NULL OR p_tsquery IS NULL OR p_rank_tsquery IS NULL
+       OR p_scope NOT IN ('all', 'mine', 'shared') THEN
         RETURN;
     END IF;
     RETURN QUERY
-    WITH matched AS MATERIALIZED (
-        SELECT
-            s.org_id,
-            s.owner_id,
-            s.library_id,
-            s.item_key,
-            ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', s.search_vector, p_tsquery, 32)::double precision AS fts_rank
-        FROM library_item_search AS s
-        WHERE s.org_id = v_org
-          AND s.search_vector @@ p_tsquery
-    ),
-    candidates AS (
+    WITH candidates AS MATERIALIZED (
         SELECT
             s.org_id,
             li.owner_id,
@@ -4746,13 +4748,14 @@ BEGIN
             li.doi,
             li.venue,
             li.citekey,
-            li.updated_at,
-            s.fts_rank
-        FROM matched AS s
+            li.updated_at
+        FROM library_item_search AS s
         JOIN library_items AS li
           ON li.org_id = s.org_id AND li.owner_id = s.owner_id
          AND li.library_id = s.library_id AND li.item_key = s.item_key
-        WHERE (
+        WHERE s.org_id = v_org
+          AND s.search_vector @@ p_tsquery
+          AND (
               (p_scope = 'all' AND (
                   (li.owner_id = p_caller_id AND (li.visibility = 'owner' OR li.workspace_id = p_workspace_id))
                   OR (li.visibility = 'workspace' AND li.workspace_id = p_workspace_id)
@@ -4764,32 +4767,42 @@ BEGIN
                   AND li.visibility = 'workspace'
                   AND li.workspace_id = p_workspace_id)
           )
-        ORDER BY fts_rank DESC, li.updated_at DESC
+        LIMIT 400
+    ),
+    ranked AS (
+        SELECT
+            c.*,
+            ts_rank('{0.1, 0.2, 0.4, 1.0}', s.search_vector, p_rank_tsquery, 32)::double precision AS fts_rank
+        FROM candidates AS c
+        JOIN library_item_search AS s
+          ON s.org_id = c.org_id AND s.owner_id = c.owner_id
+         AND s.library_id = c.library_id AND s.item_key = c.item_key
+        ORDER BY fts_rank DESC, c.updated_at DESC
         LIMIT v_lim * 4
     )
     SELECT
-        c.owner_id,
-        c.library_id,
-        c.item_key,
-        c.dav_node_id,
-        c.visibility,
-        c.title,
-        c.authors,
-        c.year,
-        c.doi,
-        c.venue,
-        c.citekey,
+        r.owner_id,
+        r.library_id,
+        r.item_key,
+        r.dav_node_id,
+        r.visibility,
+        r.title,
+        r.authors,
+        r.year,
+        r.doi,
+        r.venue,
+        r.citekey,
         NULL::bigint,
         s.search_text,
-        (1.0 + 1.15 * c.fts_rank + 0.05 * word_similarity(p_trgm_query, s.search_text)::double precision) AS score
-    FROM candidates AS c
+        (1.0 + 1.15 * r.fts_rank + 0.05 * word_similarity(p_trgm_query, s.search_text)::double precision) AS score
+    FROM ranked AS r
     JOIN library_item_search AS s
-      ON s.org_id = c.org_id AND s.owner_id = c.owner_id
-     AND s.library_id = c.library_id AND s.item_key = c.item_key
-    ORDER BY score DESC, c.updated_at DESC
+      ON s.org_id = r.org_id AND s.owner_id = r.owner_id
+     AND s.library_id = r.library_id AND s.item_key = r.item_key
+    ORDER BY score DESC, r.updated_at DESC
     LIMIT v_lim;
 END $$;
-REVOKE ALL ON FUNCTION paper_search_items_fts(uuid, uuid, text, tsquery, text, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION paper_search_items_fts(uuid, uuid, text, tsquery, tsquery, text, integer) FROM PUBLIC;
 
 CREATE FUNCTION paper_search_items_trgm(
     p_caller_id uuid,
@@ -4827,13 +4840,7 @@ BEGIN
         RETURN;
     END IF;
     RETURN QUERY
-    WITH matched AS MATERIALIZED (
-        SELECT s.org_id, s.owner_id, s.library_id, s.item_key
-        FROM library_item_search AS s
-        WHERE s.org_id = v_org
-          AND s.search_text ILIKE p_like_pattern
-    ),
-    candidates AS (
+    WITH candidates AS MATERIALIZED (
         SELECT
             s.org_id,
             li.owner_id,
@@ -4848,11 +4855,13 @@ BEGIN
             li.venue,
             li.citekey,
             li.updated_at
-        FROM matched AS s
+        FROM library_item_search AS s
         JOIN library_items AS li
           ON li.org_id = s.org_id AND li.owner_id = s.owner_id
          AND li.library_id = s.library_id AND li.item_key = s.item_key
-        WHERE (
+        WHERE s.org_id = v_org
+          AND s.search_text ILIKE p_like_pattern
+          AND (
               (p_scope = 'all' AND (
                   (li.owner_id = p_caller_id AND (li.visibility = 'owner' OR li.workspace_id = p_workspace_id))
                   OR (li.visibility = 'workspace' AND li.workspace_id = p_workspace_id)
@@ -4910,7 +4919,7 @@ BEGIN
         WHERE r.rolname = 'fvoci' AND r.rolname <> current_user
     LOOP
         EXECUTE format(
-            'GRANT EXECUTE ON FUNCTION %I.paper_search_pages_fts(uuid, uuid, text, tsquery, text, integer) TO %s',
+            'GRANT EXECUTE ON FUNCTION %I.paper_search_pages_fts(uuid, uuid, text, tsquery, tsquery, text, integer) TO %s',
             current_schema(), grantee
         );
         EXECUTE format(
@@ -4918,7 +4927,7 @@ BEGIN
             current_schema(), grantee
         );
         EXECUTE format(
-            'GRANT EXECUTE ON FUNCTION %I.paper_search_items_fts(uuid, uuid, text, tsquery, text, integer) TO %s',
+            'GRANT EXECUTE ON FUNCTION %I.paper_search_items_fts(uuid, uuid, text, tsquery, tsquery, text, integer) TO %s',
             current_schema(), grantee
         );
         EXECUTE format(

@@ -14888,7 +14888,7 @@
             ]
           },
           "score": {
-            "description": "Fused ranking score (`ts_rank_cd` primary + `pg_trgm` fallback/tie-breaker).",
+            "description": "Fused ranking score (`ts_rank` primary + `pg_trgm` fallback/tie-breaker).",
             "format": "double",
             "type": "number"
           },
@@ -48589,7 +48589,7 @@
     },
     "/api/v1/w/{workspaceId}/library/search": {
       "get": {
-        "description": "Searches Korean and multilingual page-level text and bibliographic metadata using\nPostgreSQL 18 `ts_rank_cd` with `pg_trgm` fallback, returning page numbers and\noriginal NFC snippets mapped by character offsets.",
+        "description": "Searches Korean and multilingual page-level text and bibliographic metadata using\nPostgreSQL 18 full-text search (at most 400 matches ranked by `ts_rank` against at\nmost 32 lexemes of the query) with `pg_trgm` fallback, returning page numbers and\noriginal NFC snippets mapped by character offsets. A search is one of the caller's\nallowance of searches (429, `Retry-After`, once it is spent) and is answered within\nthree seconds or not at all (503 with the reason `search_unavailable`).",
         "operationId": "searchLibraryPapers",
         "parameters": [
           {

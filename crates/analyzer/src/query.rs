@@ -41,14 +41,36 @@ pub(crate) enum Typed {
 /// PostgreSQL reads and evaluates in milliseconds; the analysis takes as little.
 const MAX_QUERY_CHARS: usize = 1_024;
 
+/// The most lexemes [`Query::rank_tsquery`] weighs: the words of a long sentence, which
+/// is as many as ranking can tell apart, and few enough that weighing a row takes
+/// microseconds however long the query.
+pub const RANK_LEXEMES: usize = 32;
+
+/// The most characters of what was typed, as it was typed, that are made uniform
+/// before [`MAX_QUERY_CHARS`] is counted: four times as many, since making text uniform
+/// composes at most three characters into one (a decomposed Hangul syllable, a letter
+/// with two marks). A paste of a megabyte is cut here first and costs no more than this.
+const MAX_TYPED_CHARS: usize = 4 * MAX_QUERY_CHARS;
+
+/// `text` as it was typed, within [`MAX_TYPED_CHARS`] and cut as [`within_bound`] cuts:
+/// what is made uniform of a query.
+pub(crate) fn typed_within_bound(text: &str) -> (&str, Typed) {
+    cut_at(text, MAX_TYPED_CHARS)
+}
+
 /// `text` within [`MAX_QUERY_CHARS`], and whether that is all of it: if not, the
 /// words within the bound (those before the last space in it, unless a space follows
 /// it), or, without a space, the characters up to the bound. What follows the bound
 /// may be spaces only, which is all of it. A search box still searches the first part
 /// of what is pasted into it.
 pub(crate) fn within_bound(text: &str) -> (&str, Typed) {
-    crate::count_steps(text.len().min(MAX_QUERY_CHARS));
-    let Some((end, _)) = text.char_indices().nth(MAX_QUERY_CHARS) else {
+    cut_at(text, MAX_QUERY_CHARS)
+}
+
+/// `text` within `bound` characters, cut as [`within_bound`] says.
+fn cut_at(text: &str, bound: usize) -> (&str, Typed) {
+    crate::count_steps(text.len().min(bound));
+    let Some((end, _)) = text.char_indices().nth(bound) else {
         return (text, Typed::Whole);
     };
     let (head, rest) = text.split_at(end);
@@ -83,6 +105,35 @@ impl Query {
     /// that only its words before that are asked for: a search can say so.
     pub fn is_cut(&self) -> bool {
         self.typed == Typed::Cut
+    }
+
+    /// The lexemes the query asks for, each once, in the order typed: of every term its
+    /// parts, then its joined form.
+    pub fn lexemes(&self) -> impl Iterator<Item = &str> {
+        let mut seen: HashSet<&str> = HashSet::new();
+        self.terms
+            .iter()
+            .flat_map(|term| term.parts.iter().chain(term.joined.iter().flatten()))
+            .map(Lexeme::as_str)
+            .filter(move |lexeme| seen.insert(lexeme))
+    }
+
+    /// The query a search ranks what it found with, as the text of a `tsquery`: the
+    /// first [`RANK_LEXEMES`] of [`Query::lexemes`], any of them (`|`). PostgreSQL's
+    /// `ts_rank` of a query of only `|` weighs each lexeme once against the vector, so its
+    /// time grows with the lexemes asked for and their positions, never with their pairs
+    /// as for `&` or `ts_rank_cd`'s extents: at the 1,024 characters of a query written to
+    /// match a text, `ts_rank_cd` takes 70 seconds a row (#220, R2-F8). Matching stays
+    /// with [`Query::tsquery`]: this weighs only what matched.
+    pub fn rank_tsquery(&self) -> String {
+        let mut text = String::new();
+        for (index, lexeme) in self.lexemes().take(RANK_LEXEMES).enumerate() {
+            if index > 0 {
+                text.push_str(" | ");
+            }
+            write!(text, "'{lexeme}'").expect("writing to a String does not fail");
+        }
+        text
     }
 
     /// The query as the text of a `tsquery`, to bind as `$1::tsquery` against a
@@ -194,6 +245,31 @@ mod tests {
     }
 
     #[test]
+    fn a_query_ranks_with_its_first_lexemes_any_of_them() {
+        let query = Query::new(
+            vec![
+                token(&["보고", "서"], Some("보고서")),
+                token(&["작성"], None),
+                token(&["보고"], None),
+            ],
+            Typed::Whole,
+        )
+        .expect("terms");
+        assert_eq!(query.rank_tsquery(), "'보고' | '서' | '보고서' | '작성'");
+        let many: Vec<Token> = (0..100)
+            .map(|index| token(&[&format!("w{index}")], None))
+            .collect();
+        let query = Query::new(many, Typed::Whole).expect("terms");
+        assert_eq!(query.lexemes().count(), 100, "every lexeme is matched");
+        let rank = query.rank_tsquery();
+        assert_eq!(rank.matches(" | ").count() + 1, RANK_LEXEMES, "{rank}");
+        assert!(
+            rank.starts_with("'w0' | 'w1'") && !rank.contains("w32"),
+            "{rank}"
+        );
+    }
+
+    #[test]
     fn a_term_is_asked_for_once_and_nothing_is_no_query() {
         let query = Query::new(
             vec![token(&["작성"], None), token(&["작성"], None)],
@@ -204,6 +280,19 @@ mod tests {
             Some("'작성'")
         );
         assert_eq!(Query::new(Vec::new(), Typed::Whole), None);
+    }
+
+    #[test]
+    fn what_was_typed_is_cut_before_it_is_made_uniform() {
+        let pasted = format!("{} 끝", "가".repeat(MAX_TYPED_CHARS));
+        let (head, typed) = typed_within_bound(&pasted);
+        assert_eq!(
+            (head.chars().count(), typed),
+            (MAX_TYPED_CHARS, Typed::Cut),
+            "a paste past the bound is cut at it"
+        );
+        let short = "보고서 작성";
+        assert_eq!(typed_within_bound(short), (short, Typed::Whole));
     }
 
     #[test]

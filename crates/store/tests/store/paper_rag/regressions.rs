@@ -206,3 +206,74 @@ async fn a_file_cited_alone_keeps_its_name_to_who_may_open_it() {
     }
     test.teardown().await;
 }
+
+/// The worst search of the papers at the analyzer's bound (#220, R2-F8): a query of
+/// 1,024 characters of distinct short words, against pages written to match every one
+/// of them many times over. Ranking the whole query took 0.65 s a page with `ts_rank`
+/// and 70 s with `ts_rank_cd`; the helpers rank a bounded set of what matched by at most
+/// 32 of its lexemes, so twenty such pages are answered well within the time each
+/// search is given.
+#[tokio::test]
+async fn a_query_at_the_bound_against_pages_written_to_match_it_is_answered_in_time() {
+    use std::time::{Duration, Instant};
+
+    use fvoci_model::paper::PaperScope;
+    use fvoci_store::paper::{PaperSearchInput, prepare_pages_for_storage};
+
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_bound").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    let root = test
+        .ensure_personal_root(&alice)
+        .await
+        .expect("a personal root");
+    // Words of two letters, each its own lexeme: as many distinct ones as fit.
+    let letters = b"abcdefghijklmnopqrstuvwxyz";
+    let words: Vec<String> = letters
+        .iter()
+        .flat_map(|a| {
+            letters
+                .iter()
+                .map(move |b| format!("{}{}", char::from(*a), char::from(*b)))
+        })
+        .take(1_024 / 3)
+        .collect();
+    let query = words.join(" ");
+    assert!(query.chars().count() <= 1_024, "within the bound");
+    let page = std::iter::repeat_n(query.as_str(), 20)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let pages: Vec<(u32, String)> = (1..=20).map(|number| (number, page.clone())).collect();
+    let file = upload_dav_file(&test, &root.id, "bound.pdf", &alice, 93).await;
+    assert!(
+        test.replace_library_pages(&file.id, &file.etag, &prepare_pages_for_storage(&pages))
+            .await
+            .expect("the pages"),
+        "the pages are stored"
+    );
+    let given = Duration::from_secs(5);
+    for limit in [1, 10, 50] {
+        let started = Instant::now();
+        let found = test
+            .search_papers(&PaperSearchInput {
+                caller_id: &alice,
+                workspace_id: &test.workspace_id,
+                query: &query,
+                scope: PaperScope::All,
+                limit,
+                by: started + given,
+            })
+            .await
+            .expect("the search")
+            .expect("answered by its deadline");
+        let took = started.elapsed();
+        assert!(took < given, "{limit}: {took:?}");
+        assert_eq!(
+            found.hits.len(),
+            limit.min(20),
+            "{limit}: every page matches"
+        );
+        assert!(!found.query_cut, "the query is within the bound");
+    }
+    test.teardown().await;
+}

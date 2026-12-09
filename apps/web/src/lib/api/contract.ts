@@ -9156,8 +9156,11 @@ export interface paths {
         /**
          * Search visible library papers and indexed pages
          * @description Searches Korean and multilingual page-level text and bibliographic metadata using
-         *     PostgreSQL 18 `ts_rank_cd` with `pg_trgm` fallback, returning page numbers and
-         *     original NFC snippets mapped by character offsets.
+         *     PostgreSQL 18 full-text search (at most 400 matches ranked by `ts_rank` against at
+         *     most 32 lexemes of the query) with `pg_trgm` fallback, returning page numbers and
+         *     original NFC snippets mapped by character offsets. A search is one of the caller's
+         *     allowance of searches (429, `Retry-After`, once it is spent) and is answered within
+         *     three seconds or not at all (503 with the reason `search_unavailable`).
          */
         get: operations["searchLibraryPapers"];
         put?: never;
@@ -18803,7 +18806,7 @@ export interface components {
             pageNumber?: number | null;
             /**
              * Format: double
-             * @description Fused ranking score (`ts_rank_cd` primary + `pg_trgm` fallback/tie-breaker).
+             * @description Fused ranking score (`ts_rank` primary + `pg_trgm` fallback/tie-breaker).
              */
             score: number;
             /** @description Excerpt cut from the original NFC text (never split morphemes). */

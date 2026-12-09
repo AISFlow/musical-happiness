@@ -88,6 +88,11 @@ async fn pg_trgm_show_trgm_produces_hangul_trigrams() {
     test.teardown().await;
 }
 
+/// A deadline no search of these tests comes near.
+pub(super) fn in_time() -> std::time::Instant {
+    std::time::Instant::now() + std::time::Duration::from_secs(60)
+}
+
 pub(super) async fn search_hits(
     store: &Store,
     caller_id: &str,
@@ -101,9 +106,11 @@ pub(super) async fn search_hits(
             query,
             scope: PaperScope::All,
             limit: 10,
+            by: in_time(),
         })
         .await
         .expect("search papers")
+        .expect("answered in time")
         .hits
 }
 
@@ -605,9 +612,11 @@ async fn korean_negation_compounds_and_nfc_snippets_work_end_to_end() {
             query: "비공개",
             scope: PaperScope::All,
             limit: 10,
+            by: in_time(),
         })
         .await
-        .expect("neg search");
+        .expect("neg search")
+        .expect("answered in time");
     assert_eq!(neg.hits.len(), 1);
     assert_eq!(neg.hits[0].dav_node_id.as_deref(), Some(n_priv.id.as_str()));
     assert!(neg.hits[0].snippet.contains("비공개 협력사는"));
@@ -620,9 +629,11 @@ async fn korean_negation_compounds_and_nfc_snippets_work_end_to_end() {
             query: "협력사",
             scope: PaperScope::All,
             limit: 10,
+            by: in_time(),
         })
         .await
-        .expect("particle search");
+        .expect("particle search")
+        .expect("answered in time");
     assert_eq!(particle.hits.len(), 1);
     assert_eq!(
         particle.hits[0].dav_node_id.as_deref(),
