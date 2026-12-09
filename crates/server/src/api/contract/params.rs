@@ -136,6 +136,9 @@ parameter!(TimeEntryId: Path "entryId", String, True, "The identifier of the tim
 parameter!(SubscribedUserId: Path "userId", String, True, "The identifier of the user: the user of the session.");
 parameter!(UploadId: Path "uploadId", String, True, "The identifier of the TUS upload session. Only the user who created it may access it.");
 parameter!(OrgId: Path "orgId", String, True, "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.");
+parameter!(DeletedOrgId: Path "orgId", String, True, "The identifier of an organization asked to be deleted. 404 unless the user of the session administers it and it waits to be deleted.");
+parameter!(PurgedOrgId: Path "orgId", String, True, "The identifier of a shared organization asked to be deleted that waits. 404 for any other.");
+parameter!(PasskeyId: Path "passkeyId", String, True, "The identifier of a passkey of the session's account (`id` of `getMyPasskeys`). 404 for one of another account.");
 parameter!(MemberOrgId: Path "orgId", String, True, "The identifier of an organization that people work in together. 404 unless the user of the session is a member of it (a guest of its workspaces is none); and 404 for the user's own space, which nobody is a member of.");
 parameter!(OrgWorkspaceId: Path "workspaceId", String, True, "The identifier of a workspace of the organization. 404 for one of no other organization.");
 parameter!(OrgDomainId: Path "domainId", String, True, "The identifier of a claimed or verified SSO email domain of the organization. 404 for one of any other organization.");

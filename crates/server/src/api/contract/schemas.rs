@@ -2,14 +2,13 @@
 
 mod inline_comments;
 mod learning;
+mod passkeys;
 mod words;
+use {inline_comments::INLINE_COMMENTS, learning::LEARNING, passkeys::PASSKEYS, words::WORDS};
+
 /// Every schema table combined for [`super::document`].
 pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
-    SCHEMAS
-        .iter()
-        .chain(words::WORDS)
-        .chain(learning::LEARNING)
-        .chain(inline_comments::INLINE_COMMENTS)
+    [SCHEMAS, WORDS, LEARNING, PASSKEYS, INLINE_COMMENTS].into_iter().flatten()
 }
 
 /// Which members of a schema are always there.
@@ -26,7 +25,9 @@ pub(super) enum Members {
 }
 
 /// Every schema of the document, with the members that are always there.
-/// A schema that is not listed here fails [`super::document`].
+///
+/// The types the server answers with decode leniently, so their derived schemas call every
+/// member optional; an answer has every one. A schema listed nowhere fails [`super::document`].
 pub(super) const SCHEMAS: &[(&str, Members)] = &[
     // What the server answers with.
     (

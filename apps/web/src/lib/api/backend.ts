@@ -149,6 +149,12 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
     this.#live.restart();
   }
 
+  async signInWithPasskey(): Promise<void> {
+    await (await this.security()).signInWithPasskey();
+    this.forgetCachedUser();
+    this.#live.restart();
+  }
+
   async signOut(): Promise<void> {
     this.forgetCachedUser();
     await this.#http.request('/api/v1/logout', {}, { method: 'POST' });

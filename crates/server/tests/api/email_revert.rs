@@ -5,6 +5,7 @@
 
 use std::time::{Duration, Instant};
 
+use fvoci_server::auth::webauthn::soft::SoftAuthenticator;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -16,6 +17,7 @@ use crate::fake_oidc::{CLIENT_ID, CLIENT_SECRET, FakeProvider, Person};
 use crate::fake_smtp::{FakeSmtp, Received};
 use crate::oidc::{Browser, Outcome, org_of, set_provider, with_key_and_private_addresses};
 use crate::oidc_link::{Ended, Linker};
+use crate::passkeys::{ORIGIN, RP, make_passkey, sign_in, with_password_step_up};
 use crate::websocket::{Event, PATIENCE, Socket};
 
 const ASK: &str = "/users/me/email-change";
@@ -619,6 +621,41 @@ async fn an_identity_linked_after_the_change_is_removed_on_revert_and_an_earlier
     th.teardown().await;
     smtp.stop().await;
     fake.stop();
+}
+
+/// A passkey registered by an intruder after changing the account's email address is
+/// removed when the owner uses the revert link, and subsequent `POST /login/passkey`
+/// returns `400 passkey_refused`.
+#[tokio::test]
+async fn a_passkey_registered_after_the_change_is_removed_on_revert() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = mailing(&smtp).await;
+
+    // Intruder changes email, steps up with the password, and registers their passkey.
+    let back = moved(&th, &smtp, &th.client, NEW).await;
+    let intruder = with_password_step_up(&th, &th.client).await;
+    let mut attacker_key = SoftAuthenticator::new(RP, ORIGIN);
+    make_passkey(&intruder, &mut attacker_key, "Intruder Key").await;
+    let signed_in = sign_in(&th, &mut attacker_key).await;
+    signed_in.check_no_content();
+    let passkey_session =
+        th.client_with_token(&signed_in.session_cookie().expect("passkey session cookie"));
+    passkey_session.get("/users/me").await.check_ok();
+
+    // Owner clicks the revert link: the intruder's session ends and their passkey is gone.
+    assert_eq!(restored(&revert(&th, &back).await), OLD);
+    passkey_session.get("/users/me").await.check_unauthorized();
+    let refused = sign_in(&th, &mut attacker_key).await;
+    refused.check_bad_request();
+    assert_eq!(
+        refused.error_reason(),
+        "passkey_refused",
+        "{}",
+        refused.text()
+    );
+
+    th.teardown().await;
+    smtp.stop().await;
 }
 
 /// When the old address is already held by another account, reverting returns `200 {}`

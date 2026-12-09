@@ -50,6 +50,7 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n-file-versions',
   'i18n-rnr',
   'i18n-fsrs',
+  'i18n-reader',
 ]);
 
 /** Source module suffixes forbidden inside any pre-authentication entry's static import closure. */
@@ -146,6 +147,8 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/state/memory/fsrs.ts',
   'src/lib/api/inline-comments.ts',
   'src/lib/state/memory/inline-comments.ts',
+  'src/app/ReaderPage.svelte',
+  'src/lib/api/reader.ts',
 ] as const;
 
 /**
@@ -197,4 +200,7 @@ export const LAZY_FEATURES: readonly {
   { directory: 'src/lib/features/fsrs/', opens: [] },
   // Strictly lazy inline comment threads & Suggest Edits review UI.
   { directory: 'src/lib/features/card/inline-review/', opens: [] },
+  // The reader (clips, feeds, highlights): its page is fetched when it is opened, its
+  // client (`api/reader.ts`) on its first request.
+  { directory: 'src/lib/features/reader/', opens: [], elsewhere: ['src/lib/api/reader.ts'] },
 ];
