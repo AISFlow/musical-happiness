@@ -264,6 +264,59 @@ async fn a_reader_of_the_board_sees_it_live_and_another_the_value_last_synced() 
 }
 
 #[tokio::test]
+async fn a_card_template_is_no_card_of_the_board_it_counts() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice").await;
+    let workspace_id = common::workspace_of(&test, &[&alice]).await;
+    let boards = common::create_test_boards(&test, &workspace_id, &alice, 1).await;
+    let board = &boards[0];
+    cards(&test, &board.id, &alice, 4, 0).await;
+    let mut template = Block {
+        id: new_id(),
+        container_id: board.id.clone(),
+        block_type: BlockType::Card,
+        title: "Template".to_owned(),
+        ..Block::default()
+    };
+    template.mark_template();
+    test.insert_block(&mut template, &alice)
+        .await
+        .expect("a card template");
+    let reads = reader_of(&alice, &[board]);
+    let goal = test
+        .create_goal(&workspace_id, &alice, &new_goal("Ship"))
+        .await
+        .expect("goal");
+    for source in [
+        KeyResultSource::BoardCardsDone,
+        KeyResultSource::BoardCardsPercent,
+    ] {
+        test.create_key_result(
+            &workspace_id,
+            &goal.id,
+            &kr(source, Some(&board.id), 100.0),
+            &reads,
+        )
+        .await
+        .expect("a board key result");
+    }
+    let listed = test
+        .list_goals(&workspace_id, &GoalFilter::default(), &reads, FEB_1)
+        .await
+        .expect("listed");
+    let krs = &listed.goals[0].key_results;
+    assert_eq!(
+        (
+            only(krs, KeyResultSource::BoardCardsDone).current_value,
+            only(krs, KeyResultSource::BoardCardsPercent).current_value,
+        ),
+        (4.0, 100.0),
+        "four cards done of four, the template left out"
+    );
+    test.teardown().await;
+}
+
+#[tokio::test]
 async fn hours_count_for_the_owner_alone_within_the_goal_and_where_they_read() {
     let test = common::setup().await;
     let alice = common::user(&test, "alice").await;

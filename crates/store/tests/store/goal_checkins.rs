@@ -377,6 +377,68 @@ async fn a_removed_workspace_takes_its_goals_and_an_archived_goal_takes_no_check
 }
 
 #[tokio::test]
+async fn a_dropped_goal_takes_no_check_in_until_it_is_taken_up_again() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice").await;
+    let workspace_id = common::workspace_of(&test, &[&alice]).await;
+    let reader = reader_of(&alice, &[]);
+    let by = GoalActor {
+        user_id: &alice,
+        manages: false,
+    };
+    let goal = test
+        .create_goal(&workspace_id, &alice, &new_goal("Dropped"))
+        .await
+        .expect("goal");
+    let status = |status| {
+        fvoci_model::goal::PatchGoal {
+            status: Some(status),
+            ..Default::default()
+        }
+        .check_request()
+        .expect("a change")
+    };
+    test.update_goal(&workspace_id, &goal.id, by, &status(GoalStatus::Dropped))
+        .await
+        .expect("dropped");
+    let refused = test
+        .post_goal_checkin(
+            &workspace_id,
+            &goal.id,
+            &checkin(CheckinStatus::OnTrack),
+            &reader,
+        )
+        .await
+        .expect_err("a check-in would bring the dropped goal back");
+    assert!(
+        matches!(refused, fvoci_store::StoreError::Refused(_)),
+        "{refused:?}"
+    );
+    let detail = test
+        .get_goal(&workspace_id, &goal.id, &reader, goal.created_at)
+        .await
+        .expect("detail");
+    assert_eq!(
+        (detail.view.goal.status, detail.history.len()),
+        (GoalStatus::Dropped, 0)
+    );
+    test.update_goal(&workspace_id, &goal.id, by, &status(GoalStatus::OnTrack))
+        .await
+        .expect("taken up again");
+    let posted = test
+        .post_goal_checkin(
+            &workspace_id,
+            &goal.id,
+            &checkin(CheckinStatus::AtRisk),
+            &reader,
+        )
+        .await
+        .expect("posted");
+    assert_eq!(posted.goal.goal.status, GoalStatus::AtRisk);
+    test.teardown().await;
+}
+
+#[tokio::test]
 async fn due_goal_checkins_sorts_never_checked_in_first_before_truncating() {
     let test = common::setup().await;
     let alice = common::user(&test, "alice").await;
