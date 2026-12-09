@@ -432,6 +432,14 @@ async fn concurrent_stale_versions_never_corrupt_and_failed_batch_rolls_back_ato
     assert_failed_batch_rolls_back(&ts.base_url, &tok.token).await;
 }
 
+/// The cursor of `users/1`, as the plugin reads it before a sync.
+async fn cursor_of_users_1(base_url: &str, token: &str) -> LibrarySyncCursor {
+    let path = "/library/sync/cursor?libraryId=users/1";
+    let (st, body) = sync_req(base_url, Method::GET, path, token, None).await;
+    assert_eq!(st, StatusCode::OK, "read the cursor");
+    serde_json::from_slice(&body).expect("a cursor")
+}
+
 async fn assert_failed_batch_rolls_back(base_url: &str, token: &str) {
     let seed_keep = json!({
         "libraryId": "users/1",
@@ -446,6 +454,7 @@ async fn assert_failed_batch_rolls_back(base_url: &str, token: &str) {
     )
     .await;
     assert_eq!(st, StatusCode::OK, "seed KEEP2345");
+    let cursor_before = cursor_of_users_1(base_url, token).await;
 
     let failing_batch = json!({
         "libraryId": "users/1",
@@ -469,6 +478,12 @@ async fn assert_failed_batch_rolls_back(base_url: &str, token: &str) {
     )
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "orphan annotation batch fails");
+    // Its cursor of 999 would have the plugin skip every version up to it for good.
+    let cursor_after = cursor_of_users_1(base_url, token).await;
+    assert_eq!(
+        cursor_after.cursor_version, cursor_before.cursor_version,
+        "the cursor rolled back"
+    );
 
     let (st, body) = sync_req(
         base_url,
@@ -591,6 +606,19 @@ async fn assert_stale_dav_node_clearing(base_url: &str, token: &str) {
     )
     .await;
     assert_eq!(st, StatusCode::OK, "relink ATTK6789");
+    let (_, body) = sync_req(
+        base_url,
+        Method::GET,
+        "/library/sync/items?libraryId=users/1",
+        token,
+        None,
+    )
+    .await;
+    let page: SyncedLibraryItemsPage = serde_json::from_slice(&body).expect("page");
+    assert!(
+        page.items[0].dav_node_id.is_some(),
+        "relinked to ATTK6789.zip"
+    );
     let removed = json!({
         "libraryId": "users/1",
         "items": [{"itemKey": "STKY2345", "itemVersion": 503, "title": "V4"}]
@@ -677,12 +705,25 @@ async fn library_items_and_annotations_paginate_with_limit_and_after_cursor() {
         json!({"itemKey": "PAGE0000", "annotationKey": "ANN00004", "annotationType": "highlight", "position": {"pageIndex": 1}, "itemVersion": 1}),
         json!({"itemKey": "PAGE0001", "annotationKey": "ANN00005", "annotationType": "highlight", "sortIndex": "00000|00001", "position": {"pageIndex": 0}, "itemVersion": 2}),
     ];
+    // Two batches a few milliseconds apart: the pages cross from the newer `updatedAt`
+    // to the older, so the cursor's `updated_at <` branch is walked as well.
+    let (older, newer) = items.split_at(3);
     let (st, _) = sync_req(
         &ts.base_url,
         Method::POST,
         "/library/sync",
         &tok.token,
-        Some(&json!({"libraryId": "users/1", "cursorVersion": 5, "items": items, "annotations": annotations})),
+        Some(&json!({"libraryId": "users/1", "items": older, "annotations": annotations})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let (st, _) = sync_req(
+        &ts.base_url,
+        Method::POST,
+        "/library/sync",
+        &tok.token,
+        Some(&json!({"libraryId": "users/1", "cursorVersion": 5, "items": newer})),
     )
     .await;
     assert_eq!(st, StatusCode::OK);
@@ -708,9 +749,9 @@ async fn library_items_and_annotations_paginate_with_limit_and_after_cursor() {
         }
     }
     assert_eq!(
-        seen_items.len(),
-        5,
-        "all 5 items traversed without skips or duplicates"
+        seen_items,
+        ["PAGE0003", "PAGE0004", "PAGE0000", "PAGE0001", "PAGE0002"],
+        "newest first, then by key, each once"
     );
 
     let mut seen_anns = Vec::new();
