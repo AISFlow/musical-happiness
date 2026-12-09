@@ -62,6 +62,7 @@ mod geo;
 mod goals;
 mod housekeeping;
 mod import;
+mod inline_comments;
 mod invitations;
 mod knowledge;
 mod language;

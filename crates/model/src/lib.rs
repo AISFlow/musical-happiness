@@ -59,6 +59,7 @@ mod graph;
 mod handle;
 mod hidden;
 mod id;
+pub mod inline_comment;
 mod invitation;
 pub mod knowledge;
 mod linked;
@@ -130,6 +131,7 @@ pub use ai::{
 };
 pub use allowlist::{
     NodeRule, body_node_types, check_node_attributes, check_text_node, is_allowed_href, is_file_id,
+    is_suggested_insertion, is_suggestion_meta,
 };
 pub use api_token::{
     API_TOKEN_DEFAULT_DAYS, API_TOKEN_MAX_DAYS, API_TOKEN_MAX_LIVE, API_TOKEN_NAME_MAX_CHARS,

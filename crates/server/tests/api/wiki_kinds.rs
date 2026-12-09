@@ -8,7 +8,9 @@
 //! reach every kind. [`REACHED`] says which is which; the test asks every operation of the
 //! contract that names a container or something of one, and one without a row fails it.
 
+mod inline_threads;
 mod reached;
+mod trips;
 
 use std::collections::BTreeSet;
 
@@ -22,27 +24,7 @@ use crate::common::{
 };
 
 use reached::{REACHED, Reaches, names_a_container};
-
-/// What a trip holds: a traveler, an expense, and a day's note with a body and a
-/// comment of its own.
-#[derive(Debug, Clone)]
-struct TripIds {
-    traveler: String,
-    expense: String,
-    note: String,
-    comment: String,
-}
-
-impl TripIds {
-    fn unknown() -> Self {
-        Self {
-            traveler: UNKNOWN_ID.to_owned(),
-            expense: UNKNOWN_ID.to_owned(),
-            note: UNKNOWN_ID.to_owned(),
-            comment: UNKNOWN_ID.to_owned(),
-        }
-    }
-}
+use trips::TripIds;
 
 /// A board or a wiki of the first user with one of everything a path names; or nothing
 /// at all, under identifiers of nothing.
@@ -306,48 +288,6 @@ impl World {
         text(&made.value(), "id")
     }
 
-    async fn trip_fixtures(&self, trip: &str) -> TripIds {
-        let client = &self.ts.client;
-        let base = format!("{ROOT_WS}/trips/{trip}");
-        let post = async |suffix: &str, body: Value| -> Value {
-            let res = client.post(&format!("{base}/{suffix}"), &body).await;
-            res.check_done();
-            res.value()
-        };
-        let traveler = post("travelers", json!({"name": "Alex"})).await;
-        let expense = post(
-            "expenses",
-            json!({
-                "expenseDate": "2026-07-10",
-                "title": "Lunch",
-                "amountMinor": 2500,
-                "currency": "USD"
-            }),
-        )
-        .await;
-        let note = post("notes", json!({"title": "Canyon", "dayDate": "2026-07-10"})).await;
-        let note_id = text(&note, "id");
-        // A body written to the note is a version of it, as a page's is.
-        client
-            .patch(
-                &format!("{base}/notes/{note_id}"),
-                &json!({"readAt": note["updatedAt"], "body": said()}),
-            )
-            .await
-            .check_ok();
-        let comment = post(
-            &format!("notes/{note_id}/comments"),
-            json!({"body": said()}),
-        )
-        .await;
-        TripIds {
-            traveler: text(&traveler, "id"),
-            expense: text(&expense, "id"),
-            note: note_id,
-            comment: text(&comment, "id"),
-        }
-    }
-
     async fn wiki_page_with_a_comment(&self, wiki: &str) -> (String, String) {
         let client = &self.ts.client;
         let pages = format!("{ROOT_WS}/wikis/{wiki}/pages");
@@ -486,6 +426,7 @@ impl World {
     /// Brings `things` to where the operation does something: what it brings back is
     /// in the trash first.
     async fn prepare(&self, operation: &str, things: &Things) {
+        self.start_a_thread(operation, things).await;
         let at = format!("{ROOT_WS}/containers/{}", things.container);
         let deleted = match operation {
             "restoreContainer" | "purgeDeletedContainer" => self.ts.client.delete(&at).await,
@@ -640,6 +581,7 @@ impl World {
         } else {
             path
         };
+        let path = self.with_a_thread(path, things).await;
         assert!(
             !path.contains('{'),
             "{operation}: a parameter of {path} is not filled in"
@@ -774,7 +716,7 @@ impl World {
                 "destination": {"lat": 36.2, "lng": -112.2},
                 "transitMode": "drive"
             }),
-            _ => json!({}),
+            _ => inline_threads::body(operation).unwrap_or_else(|| json!({})),
         }
     }
 }

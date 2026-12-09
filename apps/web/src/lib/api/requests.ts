@@ -26,6 +26,7 @@ import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
 import type { CatalogsApi } from '../state/catalog-types.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
+import type { InlineCommentsApi } from '../state/inline-comments-types.ts';
 import type { RoutinesApi } from '../state/routine-types.ts';
 import type { MigrationHubApi } from '../state/migration-types.ts';
 import type { LibraryApi } from '../state/library-types.ts';
@@ -186,18 +187,20 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     ),
   );
   /** 1-click atomic starter templates (`EDU`/`IRB`/`TEAM`), fetched on demand (`starter-templates.ts`). */
-  readonly starterTemplates = (): Promise<StarterTemplates> =>
-    (this.#starterTemplates ??= import('./starter-templates.ts').then(
+  readonly starterTemplates = lazyClient<StarterTemplates>(() =>
+    import('./starter-templates.ts').then(
       ({ ServerStarterTemplates }) =>
         new ServerStarterTemplates(this.#http, (made) => {
           this.learnPlaces(made);
         }),
-      (error: unknown) => {
-        this.#starterTemplates = undefined;
-        throw error;
-      },
-    ));
-  #starterTemplates: Promise<StarterTemplates> | undefined;
+    ),
+  );
+  /** Inline comment threads, fetched as their own chunk on first use (`inline-comments.ts`). */
+  readonly inlineComments = lazyClient<InlineCommentsApi>(() =>
+    import('./inline-comments.ts').then(
+      ({ ServerInlineComments }) => new ServerInlineComments(this.#http),
+    ),
+  );
   /** Personal FSRS flashcards, fetched as their own chunk on first use (`fsrs.ts`). */
   readonly fsrs = lazyClient<FsrsApi>(() =>
     import('./fsrs.ts').then(({ ServerFsrs }) => new ServerFsrs(this.#http)),

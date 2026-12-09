@@ -68,6 +68,7 @@ mod file_versions;
 mod files;
 pub mod goals;
 mod handles;
+pub mod inline_comments;
 mod invitations;
 mod invited_signups;
 mod joinings;
@@ -549,8 +550,7 @@ impl Store {
     }
 
     /// A handle to the same database that reaches the rows of every organization
-    /// ([`Tenant::System`]). The files that may ask for one are listed in this crate's
-    /// tests.
+    /// ([`Tenant::System`]); the files that may ask for one are listed in this crate's tests.
     #[must_use]
     pub fn system(&self) -> Self {
         self.scoped(Tenant::System)

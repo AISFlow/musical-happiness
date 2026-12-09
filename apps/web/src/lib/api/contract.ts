@@ -4723,6 +4723,145 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/inline-threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List inline comment threads on a block
+         * @description Lists anchored inline text-range comment threads on a live Wiki page, Board card, or
+         *     Course unit, ordered oldest first with their messages. Filter by `status` (`open`,
+         *     `resolved`, or `all`, default `all`). Requires read permission on the block's
+         *     container; diaries and unreadable blocks answer 404.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["listInlineCommentThreads"];
+        put?: never;
+        /**
+         * Create an inline comment thread on a block
+         * @description Atomically creates an anchored inline comment thread (`<= 300` per block), its initial
+         *     message (`1..=4,000` characters), and `@mention` notifications for shared non-diary
+         *     containers. The threads of a block hold at most 2,000 messages and 500,000 characters
+         *     together. Commenters without full edit rights may create threads, and give its
+         *     `anchor`: the server marks the text with the thread in the body's shared document
+         *     (`anchored` says whether it did; not where the text changed meanwhile or is all other
+         *     threads'). Diaries and unreadable blocks answer 404.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        post: operations["createInlineCommentThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/inline-threads/{threadId}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reply to an inline comment thread
+         * @description Appends a message (`<= 100` per thread; the threads of a block hold at most 2,000
+         *     messages and 500,000 characters together) to an existing inline comment thread and
+         *     enqueues `@mention` notifications on shared non-diary containers.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        post: operations["createInlineCommentMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/inline-threads/{threadId}/messages/{messageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an inline comment message
+         * @description Removes an inline comment message. Permitted for its author (with comment permission)
+         *     or a container admin (403 otherwise). Deleting the last message in a thread removes
+         *     the empty thread as well.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        delete: operations["deleteInlineCommentMessage"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit an inline comment message
+         * @description Replaces the text of an inline comment message and sets `editedAt`. Only the message
+         *     author (with comment permission) may edit it (403 otherwise). Only users the edit
+         *     names anew are notified; the block's 500,000-character budget counts the new text.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        patch: operations["patchInlineCommentMessage"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/inline-threads/{threadId}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen an inline comment thread
+         * @description Reopens a resolved inline comment thread (idempotent). Permitted for the thread author
+         *     (with comment permission) or a container editor/admin (403 otherwise).
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        post: operations["reopenInlineCommentThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/inline-threads/{threadId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve an inline comment thread
+         * @description Marks an inline comment thread as `resolved` (idempotent). Permitted for the thread
+         *     author (with comment permission) or a container editor/admin (403 otherwise).
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        post: operations["resolveInlineCommentThread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/blocks/{blockId}/unlinked-mentions": {
         parameters: {
             query?: never;
@@ -17604,6 +17743,93 @@ export interface components {
          */
         IngestStatus: "none" | "pending" | "running" | "done" | "skipped" | "dead_letter";
         /**
+         * @description Where a new thread's text is, for who may comment on a body but not write in it: the
+         *     start and end of the chosen text as relative positions of the Y library
+         *     (`Y.encodeRelativePosition`, version 1), in base64. The server marks the text between
+         *     them with the thread, as an editor's editor does.
+         */
+        InlineCommentAnchor: {
+            /** @description Where the chosen text ends. */
+            end: string;
+            /** @description Where the chosen text starts. */
+            start: string;
+        };
+        /** @description One message inside an inline comment thread. */
+        InlineCommentMessage: {
+            /** @description Identifier of the message's author, or `None` after account erasure. */
+            authorId?: string | null;
+            /** @description Message text (`1..=4,000` characters). */
+            body: string;
+            /**
+             * Format: int64
+             * @description When the message was created, in Unix milliseconds.
+             */
+            createdAt: number;
+            /**
+             * Format: int64
+             * @description When the message was last edited, in Unix milliseconds, if ever edited.
+             */
+            editedAt?: number | null;
+            /** @description Unique identifier of the message. */
+            id: string;
+            /** @description Identifier of the owning thread. */
+            threadId: string;
+        };
+        /** @description Request payload to edit an existing inline comment message. */
+        InlineCommentMessagePatch: {
+            /** @description Replacement message text (`1..=4,000` characters). */
+            body: string;
+            /** @description Optional explicit user IDs mentioned in the edited message (up to 50). */
+            mentions?: string[];
+        };
+        /**
+         * @description Resolution state of an inline comment thread.
+         * @enum {string}
+         */
+        InlineCommentStatus: "open" | "resolved";
+        /** @description One anchored inline comment thread on a block, with its ordered messages. */
+        InlineCommentThread: {
+            /** @description Fallback excerpt captured when the thread was created (`<= 500` characters). */
+            anchorQuote: string;
+            /**
+             * @description Answering `createInlineCommentThread` with an `anchor`: whether the server marked
+             *     the text with the thread (not where the text changed meanwhile, or is all other
+             *     threads'). Absent otherwise.
+             */
+            anchored?: boolean | null;
+            /** @description Block (page, card, or unit) this thread is anchored to. */
+            blockId: string;
+            /** @description Container (wiki, board, or course) holding the block. */
+            containerId: string;
+            /**
+             * Format: int64
+             * @description When the thread was created, in Unix milliseconds.
+             */
+            createdAt: number;
+            /** @description Author of the thread, or `None` after account erasure. */
+            createdBy?: string | null;
+            /** @description Unique identifier of the thread (matched by the editor's `inlineComment` mark). */
+            id: string;
+            /** @description Messages in the thread, oldest first. */
+            messages: components["schemas"]["InlineCommentMessage"][];
+            /**
+             * Format: int64
+             * @description When the thread was resolved, in Unix milliseconds, if resolved.
+             */
+            resolvedAt?: number | null;
+            /** @description Who resolved the thread, or `None` when open or after account erasure. */
+            resolvedBy?: string | null;
+            /** @description Whether the thread is open or resolved. */
+            status: components["schemas"]["InlineCommentStatus"];
+            /**
+             * Format: int64
+             * @description When the thread or its messages last changed, in Unix milliseconds.
+             */
+            updatedAt: number;
+            /** @description Workspace holding the block. */
+            workspaceId: string;
+        };
+        /**
          * @description JSON request body for `POST /w/{workspaceId}/migrations/inspect` when inspecting an
          *     already-uploaded TUS `purpose=import` archive session.
          */
@@ -18876,6 +19102,23 @@ export interface components {
              *     `uploadFile` or `tusCreate`/`tusPatch` answered it.
              */
             fileId: string;
+        };
+        /** @description Request payload to post a reply in an inline comment thread. */
+        NewInlineCommentMessage: {
+            /** @description Message text (`1..=4,000` characters). */
+            body: string;
+            /** @description Optional explicit user IDs mentioned in this reply (up to 50). */
+            mentions?: string[];
+        };
+        /** @description Request payload to create an inline comment thread with its initial message. */
+        NewInlineCommentThread: {
+            anchor?: components["schemas"]["InlineCommentAnchor"] | null;
+            /** @description Fallback excerpt of the selected prose (`<= 500` characters). */
+            anchorQuote?: string;
+            /** @description Initial message text (`1..=4,000` characters). */
+            body: string;
+            /** @description Optional explicit user IDs mentioned in this message (up to 50). */
+            mentions?: string[];
         };
         /** @description A request to make a link. */
         NewInvitation: {
@@ -31896,6 +32139,271 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditRecord"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listInlineCommentThreads: {
+        parameters: {
+            query?: {
+                /** @description Filter inline comment threads by status: `open`, `resolved`, or `all` (also when left out). Anything else is 400. */
+                status?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404. */
+                blockId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Inline comment threads on the block, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InlineCommentThread"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createInlineCommentThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404. */
+                blockId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewInlineCommentThread"];
+            };
+        };
+        responses: {
+            /** @description The created inline comment thread with its initial message. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InlineCommentThread"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createInlineCommentMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404. */
+                blockId: string;
+                /** @description The identifier of an inline comment thread anchored to the block of the path. */
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewInlineCommentMessage"];
+            };
+        };
+        responses: {
+            /** @description The created inline comment message. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InlineCommentMessage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteInlineCommentMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404. */
+                blockId: string;
+                /** @description The identifier of an inline comment thread anchored to the block of the path. */
+                threadId: string;
+                /** @description The identifier of a message inside the inline comment thread of the path. */
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The inline comment message is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchInlineCommentMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404. */
+                blockId: string;
+                /** @description The identifier of an inline comment thread anchored to the block of the path. */
+                threadId: string;
+                /** @description The identifier of a message inside the inline comment thread of the path. */
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InlineCommentMessagePatch"];
+            };
+        };
+        responses: {
+            /** @description The updated inline comment message. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InlineCommentMessage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reopenInlineCommentThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404. */
+                blockId: string;
+                /** @description The identifier of an inline comment thread anchored to the block of the path. */
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reopened inline comment thread. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InlineCommentThread"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resolveInlineCommentThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404. */
+                blockId: string;
+                /** @description The identifier of an inline comment thread anchored to the block of the path. */
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The resolved inline comment thread. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InlineCommentThread"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

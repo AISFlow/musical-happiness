@@ -7,6 +7,7 @@ import type { FileDetails } from '../../editor/files.ts';
 import type { AccountPatch } from '../../logic/person-names.ts';
 import type { BoardView, Container, ContainerMember, ContainerPatch } from '../../logic/wire.ts';
 import type { Assistant } from '../assistant.ts';
+import type { InlineCommentsApi } from '../inline-comments-types.ts';
 import type { WorkspaceGraphs } from '../graph-types.ts';
 import type { PublicSite } from '../public-site.ts';
 import type {
@@ -126,6 +127,12 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly starterTemplates = (): Promise<StarterTemplates> =>
     (this.#starterTemplates ??= import('./wiki-revisions.ts').then(
       ({ MemoryStarterTemplates }) => new MemoryStarterTemplates(this.world, this.userId),
+    ));
+  #inlineComments: Promise<InlineCommentsApi> | undefined;
+  /** Built on demand (`inline-comments.ts`), with the inline review rail. */
+  readonly inlineComments = (): Promise<InlineCommentsApi> =>
+    (this.#inlineComments ??= import('./inline-comments.ts').then(
+      ({ MemoryInlineComments }) => new MemoryInlineComments(this.world, this.userId),
     ));
   #fsrs: Promise<FsrsApi> | undefined;
   /** Built on demand (`fsrs.ts`), with the personal FSRS flashcards UI. */

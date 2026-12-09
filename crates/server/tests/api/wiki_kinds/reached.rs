@@ -90,6 +90,15 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     // diary's entries are their owner's, and a trip holds no blocks.
     ("addReaction", Reaches::WITH_BLOCKS),
     ("removeReaction", Reaches::WITH_BLOCKS),
+    // Who may comment talks over a range of the text of a card, a page or a unit; a
+    // diary's entries are their owner's, and a trip holds no blocks.
+    ("listInlineCommentThreads", Reaches::WITH_BLOCKS),
+    ("createInlineCommentThread", Reaches::WITH_BLOCKS),
+    ("createInlineCommentMessage", Reaches::WITH_BLOCKS),
+    ("patchInlineCommentMessage", Reaches::WITH_BLOCKS),
+    ("deleteInlineCommentMessage", Reaches::WITH_BLOCKS),
+    ("resolveInlineCommentThread", Reaches::WITH_BLOCKS),
+    ("reopenInlineCommentThread", Reaches::WITH_BLOCKS),
     // The papers a card cites, by the card alone, and those a board's card or a wiki's
     // page cites, by its container; a course, a trip or a diary cites none.
     ("listCardCitations", Reaches::BOARDS),

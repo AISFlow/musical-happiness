@@ -6,6 +6,8 @@
 mod catalog;
 #[path = "member_operations/goals.rs"]
 mod goals;
+#[path = "member_operations/inline_comments.rs"]
+mod inline_comments;
 #[path = "member_operations/library.rs"]
 mod library;
 #[path = "member_operations/lists.rs"]
@@ -84,6 +86,8 @@ struct Named {
     notification: String,
     /// A running time entry the member started on the card.
     time_entry: String,
+    /// The member's inline thread on the card and its first message.
+    inline_thread: [String; 2],
     /// The founder's goal, its key result counting the board's cards, and its check-in.
     goal: [String; 3],
     reader: reader::ReaderFixtures,
@@ -165,6 +169,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "tusTerminate"
         | "deleteCategory"
         | "deleteTimeEntry"
+        | "deleteInlineCommentMessage"
         | "deleteCalendarFeed"
         | "deleteCardCitation"
         | "deleteBlockCitation"
@@ -216,6 +221,7 @@ impl Named {
             &self.note
         };
         let mut out = goals::fill(template.trim_start_matches("/api/v1"), &self.goal);
+        out = inline_comments::fill(&out, &self.inline_thread);
         out = routines::routine_path(&out, &self.routine);
         for (pat, val) in [
             ("{workspaceId}", self.workspace.as_str()),
@@ -317,7 +323,7 @@ impl Named {
                 "quote": "sweep citation"
             }),
             "ingestPaperIdentifier" => json!({ "identifier": "not-a-valid-doi" }),
-            _ => self.reader.body(operation),
+            _ => inline_comments::body(operation).unwrap_or_else(|| self.reader.body(operation)),
         }
     }
 
@@ -463,6 +469,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let card_id = text(&card, "id");
     let (upload, time_entry) =
         member_card_activity(&member, &at, &workspace, &board, &card_id, &member_id).await;
+    let inline_thread = inline_comments::member_thread(&member, &at, &card_id).await;
     let team = team_on_board(&founder, &at, &board, &member_id).await;
     let library = library::seed(
         server,
@@ -512,6 +519,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         team,
         notification,
         time_entry,
+        inline_thread,
         reader,
         library,
     }

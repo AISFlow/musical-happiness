@@ -465,7 +465,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
         .await
         .expect("board deleted");
     common::sign_in_under_way(store, username).await;
-    a_link_for_a_guest(store, &board, &user_id).await;
+    crate::tenancy::a_link_for_a_guest(store, &board, &user_id).await;
     crate::tenancy::ai_settings_set(store, &user_id, username).await;
     crate::tenancy::geo_settings_set(store, &user_id, username).await;
     crate::tenancy::webhook_tested(store, &user_id).await;
@@ -476,6 +476,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     crate::dav::seed_for_tenancy(store, &board.workspace_id, &user_id, username).await;
     crate::wiki_seals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     crate::notes::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
+    crate::inline_comments::seed_tenancy(store, &board, &comment.parent_id, &user_id).await;
     (card.id, user_id)
 }
 
@@ -603,23 +604,6 @@ async fn a_token_reaching(store: &Store, workspace_id: &str, user_id: &str) {
         .await
         .expect("a token is stored");
     assert!(matches!(issued, Issuance::Issued(_)), "{issued:?}");
-}
-
-/// A link that invites a guest to the board, made by the user.
-async fn a_link_for_a_guest(store: &Store, board: &Container, user_id: &str) {
-    store
-        .create_invitation(&fvoci_store::NewLink {
-            workspace_id: &board.workspace_id,
-            guest_of: Some((&board.id, fvoci_model::ContainerRole::Viewer)),
-            token_hash: &format!("link of {user_id}"),
-            created_by: user_id,
-            now: 0,
-            expires_at: i64::MAX,
-            max_uses: Some(1),
-            mailed: None,
-        })
-        .await
-        .expect("a link is stored");
 }
 
 /// The document of a card's body that is edited together: an update logged, a version

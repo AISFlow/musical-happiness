@@ -172,6 +172,8 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/fsrs.ts',
   'src/lib/state/fsrs.svelte.ts',
   'src/lib/state/memory/fsrs.ts',
+  'src/lib/api/inline-comments.ts',
+  'src/lib/state/memory/inline-comments.ts',
   'src/lib/api/routines.ts',
   'src/lib/state/memory/routines.ts',
   'src/app/MigrationHubPage.svelte',
@@ -240,6 +242,8 @@ export const LAZY_FEATURES: readonly {
   // into pre-auth boot, WorkspaceShellHost, Kanban, BoardPage, WikiPage, or FileViewer.
   { directory: 'node_modules/katex/', opens: [] },
   { directory: 'src/lib/features/fsrs/', opens: [] },
+  // Strictly lazy inline comment threads & Suggest Edits review UI.
+  { directory: 'src/lib/features/card/inline-review/', opens: [] },
   // Routines and their grass: their page, and Today's strip, which the hub fetches when shown.
   { directory: 'src/lib/features/routines/', opens: [] },
   { directory: 'src/lib/features/migration-hub/', opens: [] },

@@ -738,6 +738,7 @@ const ORDERS: &[(&str, &str)] = &[
         "listCourseMeetings",
         "ordered by `startsAt` ascending, then by `id`",
     ),
+    ("listInlineCommentThreads", "oldest first"),
     (
         "listMyCourseReviews",
         "Ordered by `scheduledDate` ascending",

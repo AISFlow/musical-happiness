@@ -678,3 +678,24 @@ pub(crate) async fn geo_settings_set(store: &Store, user_id: &str, username: &st
         .await
         .expect("geo settings are stored");
 }
+
+/// A link that invites a guest to the board, made by the user.
+pub(crate) async fn a_link_for_a_guest(
+    store: &Store,
+    board: &fvoci_model::Container,
+    user_id: &str,
+) {
+    store
+        .create_invitation(&fvoci_store::NewLink {
+            workspace_id: &board.workspace_id,
+            guest_of: Some((&board.id, fvoci_model::ContainerRole::Viewer)),
+            token_hash: &format!("link of {user_id}"),
+            created_by: user_id,
+            now: 0,
+            expires_at: i64::MAX,
+            max_uses: Some(1),
+            mailed: None,
+        })
+        .await
+        .expect("a link is stored");
+}

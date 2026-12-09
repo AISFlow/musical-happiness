@@ -12,7 +12,7 @@
 //! or the target of a link that holds one is named, as its own letters cannot be kept
 //! there. A board view, which Markdown has none of, is a link to its view, and named.
 
-use fvoci_model::{ComplexBlock, ComplexBlockReason};
+use fvoci_model::{ComplexBlock, ComplexBlockReason, is_suggested_insertion};
 use serde_json::Value;
 
 use super::{FILE_SCHEME, USER_SCHEME, VIEW_SCHEME};
@@ -69,8 +69,7 @@ enum Within {
     Heading,
     /// A cell: a `|` in code ends it too.
     Cell,
-    /// The summary of a toggle, in a block of HTML: [`MARKUP`] is written as character
-    /// references.
+    /// A toggle's summary, in a block of HTML: [`MARKUP`] is written as character references.
     Summary,
 }
 
@@ -759,8 +758,8 @@ struct Piece {
 
 /// The pieces of a run of inline nodes: the spaces at the edge of a bold, italic or
 /// struck text are a piece of their own, without those marks, as Markdown closes no
-/// such mark after a space nor opens one before. A line break at the end is dropped:
-/// Markdown writes none there.
+/// such mark after a space nor opens one before. A suggested insertion is not written
+/// until accepted, nor a line break at the end: Markdown writes none there.
 fn pieces_of(nodes: &[Value]) -> Vec<Piece> {
     let mut end = nodes.len();
     while end > 0 && kind(&nodes[end - 1]) == "hardBreak" {
@@ -777,6 +776,7 @@ fn pieces_of(nodes: &[Value]) -> Vec<Piece> {
         let coded = all_marks.iter().any(|mark| kind(mark) == "code");
         let words = node.get("text").and_then(Value::as_str).unwrap_or_default();
         let what = match kind(node) {
+            "text" if is_suggested_insertion(node) => continue,
             "text" if coded => What::Code(words.to_owned()),
             "text" => What::Text(words.to_owned()),
             "hardBreak" => What::Break,

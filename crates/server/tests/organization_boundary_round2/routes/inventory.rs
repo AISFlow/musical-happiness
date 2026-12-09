@@ -1,5 +1,7 @@
 //! Inventory of every operation under `/w/{workspaceId}`.
 
+#[path = "inventory_blocks.rs"]
+mod inventory_blocks;
 #[path = "inventory_tail.rs"]
 mod inventory_tail;
 
@@ -8,6 +10,7 @@ pub(in super::super) fn workspace_routes()
     WORKSPACE_ROUTES_HEAD
         .iter()
         .chain(inventory_tail::WORKSPACE_ROUTES_TAIL.iter())
+        .chain(inventory_blocks::BLOCK_ROUTES.iter())
         .chain(super::reach::LIBRARY_ROUTES.iter())
 }
 
@@ -133,16 +136,6 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
         "POST",
         "/containers/{containerId}/duplicate",
         "duplicateContainer",
-    ),
-    (
-        "PUT",
-        "/containers/{containerId}/blocks/{blockId}/reactions/{emoji}",
-        "addReaction",
-    ),
-    (
-        "DELETE",
-        "/containers/{containerId}/blocks/{blockId}/reactions/{emoji}",
-        "removeReaction",
     ),
     ("POST", "/containers/{containerId}/files", "uploadFile"),
     ("GET", "/containers/{containerId}/files/{fileId}", "getFile"),

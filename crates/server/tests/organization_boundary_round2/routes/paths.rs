@@ -41,6 +41,8 @@ impl Items<'_> {
             .replace("{logDate}", "2026-07-10")
             .replace("{attachmentId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{blockId}", &pick(&self.card.id, UNKNOWN_ID))
+            .replace("{threadId}", UNKNOWN_ID)
+            .replace("{messageId}", UNKNOWN_ID)
             .replace("{targetId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{wikiId}", &pick(&self.page.container_id, UNKNOWN_ID))
             .replace("{pageId}", &pick(&self.page.id, UNKNOWN_ID))

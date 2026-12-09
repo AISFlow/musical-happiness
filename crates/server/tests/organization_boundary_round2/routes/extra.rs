@@ -295,11 +295,14 @@ async fn the_paths_from_before_the_workspace_are_not_there() {
     // card/block citation operations (all `/library/**` routes answer 404 to guests), 116
     // with the mentions of a note not linked (getUnlinkedMentions, linkUnlinkedMention)
     // and a canvas view as JSON Canvas (exportCanvas, importCanvas), 118 with a board's
-    // computed values (getBoardComputed, previewBoardFormula), and 121 with the site of a
+    // computed values (getBoardComputed, previewBoardFormula), 121 with the site of a
     // board or a wiki (getPublicSiteSettings, setPublicSiteSettings,
-    // deletePublicSiteSettings).
+    // deletePublicSiteSettings), and 128 with inline comment threads under
+    // `/blocks/{blockId}/inline-threads` (listInlineCommentThreads,
+    // createInlineCommentThread, createInlineCommentMessage, patchInlineCommentMessage,
+    // deleteInlineCommentMessage, resolveInlineCommentThread, reopenInlineCommentThread).
     assert_eq!(
-        count, 121,
+        count, 128,
         "the operations that moved or came after under the workspace, and the two that went"
     );
     assert!(violations.is_empty(), "{}", violations.join("\n"));

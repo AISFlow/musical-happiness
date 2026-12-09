@@ -16,6 +16,8 @@ mod fsrs;
 mod goals;
 #[path = "workspace_operations/identity.rs"]
 mod identity;
+#[path = "workspace_operations/inline_comments.rs"]
+mod inline_comments;
 #[path = "workspace_operations/knowledge.rs"]
 mod knowledge;
 #[path = "workspace_operations/library.rs"]
@@ -461,6 +463,7 @@ async fn exercise_all(case: &mut Case, server: &TestServer, fakes: &Fakes<'_>) {
     reader::exercise(case, fakes.site).await;
     library::exercise(case, server).await;
     seals::exercise(case, server).await;
+    inline_comments::exercise(case).await;
     routines::exercise(case).await;
     accounting::exercise(case, server).await;
     catalogs::exercise(case).await;

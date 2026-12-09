@@ -129,6 +129,8 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "goal_checkins",
     "goal_key_results",
     "goals",
+    "inline_comment_messages",
+    "inline_comment_threads",
     "invitations",
     "library_ingest_jobs",
     "library_item_search",

@@ -10598,6 +10598,185 @@
         ],
         "type": "string"
       },
+      "InlineCommentAnchor": {
+        "additionalProperties": false,
+        "description": "Where a new thread's text is, for who may comment on a body but not write in it: the\nstart and end of the chosen text as relative positions of the Y library\n(`Y.encodeRelativePosition`, version 1), in base64. The server marks the text between\nthem with the thread, as an editor's editor does.",
+        "properties": {
+          "end": {
+            "description": "Where the chosen text ends.",
+            "type": "string"
+          },
+          "start": {
+            "description": "Where the chosen text starts.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "end",
+          "start"
+        ],
+        "type": "object"
+      },
+      "InlineCommentMessage": {
+        "description": "One message inside an inline comment thread.",
+        "properties": {
+          "authorId": {
+            "description": "Identifier of the message's author, or `None` after account erasure.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "body": {
+            "description": "Message text (`1..=4,000` characters).",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "When the message was created, in Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "editedAt": {
+            "description": "When the message was last edited, in Unix milliseconds, if ever edited.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Unique identifier of the message.",
+            "type": "string"
+          },
+          "threadId": {
+            "description": "Identifier of the owning thread.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "body",
+          "createdAt",
+          "id",
+          "threadId"
+        ],
+        "type": "object"
+      },
+      "InlineCommentMessagePatch": {
+        "additionalProperties": false,
+        "description": "Request payload to edit an existing inline comment message.",
+        "properties": {
+          "body": {
+            "description": "Replacement message text (`1..=4,000` characters).",
+            "type": "string"
+          },
+          "mentions": {
+            "description": "Optional explicit user IDs mentioned in the edited message (up to 50).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "type": "object"
+      },
+      "InlineCommentStatus": {
+        "description": "Resolution state of an inline comment thread.",
+        "enum": [
+          "open",
+          "resolved"
+        ],
+        "type": "string"
+      },
+      "InlineCommentThread": {
+        "description": "One anchored inline comment thread on a block, with its ordered messages.",
+        "properties": {
+          "anchorQuote": {
+            "description": "Fallback excerpt captured when the thread was created (`<= 500` characters).",
+            "type": "string"
+          },
+          "anchored": {
+            "description": "Answering `createInlineCommentThread` with an `anchor`: whether the server marked\nthe text with the thread (not where the text changed meanwhile, or is all other\nthreads'). Absent otherwise.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "blockId": {
+            "description": "Block (page, card, or unit) this thread is anchored to.",
+            "type": "string"
+          },
+          "containerId": {
+            "description": "Container (wiki, board, or course) holding the block.",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "When the thread was created, in Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdBy": {
+            "description": "Author of the thread, or `None` after account erasure.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Unique identifier of the thread (matched by the editor's `inlineComment` mark).",
+            "type": "string"
+          },
+          "messages": {
+            "description": "Messages in the thread, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/InlineCommentMessage"
+            },
+            "type": "array"
+          },
+          "resolvedAt": {
+            "description": "When the thread was resolved, in Unix milliseconds, if resolved.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "resolvedBy": {
+            "description": "Who resolved the thread, or `None` when open or after account erasure.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/InlineCommentStatus",
+            "description": "Whether the thread is open or resolved."
+          },
+          "updatedAt": {
+            "description": "When the thread or its messages last changed, in Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workspaceId": {
+            "description": "Workspace holding the block.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "anchorQuote",
+          "blockId",
+          "containerId",
+          "createdAt",
+          "id",
+          "messages",
+          "status",
+          "updatedAt",
+          "workspaceId"
+        ],
+        "type": "object"
+      },
       "InspectMigrationRequest": {
         "additionalProperties": false,
         "description": "JSON request body for `POST /w/{workspaceId}/migrations/inspect` when inspecting an\nalready-uploaded TUS `purpose=import` archive session.",
@@ -12991,6 +13170,63 @@
         "required": [
           "baseVersion",
           "fileId"
+        ],
+        "type": "object"
+      },
+      "NewInlineCommentMessage": {
+        "additionalProperties": false,
+        "description": "Request payload to post a reply in an inline comment thread.",
+        "properties": {
+          "body": {
+            "description": "Message text (`1..=4,000` characters).",
+            "type": "string"
+          },
+          "mentions": {
+            "description": "Optional explicit user IDs mentioned in this reply (up to 50).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "type": "object"
+      },
+      "NewInlineCommentThread": {
+        "additionalProperties": false,
+        "description": "Request payload to create an inline comment thread with its initial message.",
+        "properties": {
+          "anchor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InlineCommentAnchor",
+                "description": "Where the text is, for a writer who may not write in the body."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "anchorQuote": {
+            "description": "Fallback excerpt of the selected prose (`<= 500` characters).",
+            "type": "string"
+          },
+          "body": {
+            "description": "Initial message text (`1..=4,000` characters).",
+            "type": "string"
+          },
+          "mentions": {
+            "description": "Optional explicit user IDs mentioned in this message (up to 50).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "body"
         ],
         "type": "object"
       },
@@ -36338,6 +36574,471 @@
         "tags": [
           "workspaces"
         ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/inline-threads": {
+      "get": {
+        "description": "Lists anchored inline text-range comment threads on a live Wiki page, Board card, or\nCourse unit, ordered oldest first with their messages. Filter by `status` (`open`,\n`resolved`, or `all`, default `all`). Requires read permission on the block's\ncontainer; diaries and unreadable blocks answer 404.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "operationId": "listInlineCommentThreads",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter inline comment threads by status: `open`, `resolved`, or `all` (also when left out). Anything else is 400.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InlineCommentThread"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Inline comment threads on the block, oldest first."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List inline comment threads on a block",
+        "tags": [
+          "boards"
+        ],
+        "x-fvoci-api-token": "read"
+      },
+      "post": {
+        "description": "Atomically creates an anchored inline comment thread (`<= 300` per block), its initial\nmessage (`1..=4,000` characters), and `@mention` notifications for shared non-diary\ncontainers. The threads of a block hold at most 2,000 messages and 500,000 characters\ntogether. Commenters without full edit rights may create threads, and give its\n`anchor`: the server marks the text with the thread in the body's shared document\n(`anchored` says whether it did; not where the text changed meanwhile or is all other\nthreads'). Diaries and unreadable blocks answer 404.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "createInlineCommentThread",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewInlineCommentThread"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InlineCommentThread"
+                }
+              }
+            },
+            "description": "The created inline comment thread with its initial message."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Create an inline comment thread on a block",
+        "tags": [
+          "boards"
+        ],
+        "x-fvoci-api-token": "write"
+      }
+    },
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/inline-threads/{threadId}/messages": {
+      "post": {
+        "description": "Appends a message (`<= 100` per thread; the threads of a block hold at most 2,000\nmessages and 500,000 characters together) to an existing inline comment thread and\nenqueues `@mention` notifications on shared non-diary containers.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "createInlineCommentMessage",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an inline comment thread anchored to the block of the path.",
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewInlineCommentMessage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InlineCommentMessage"
+                }
+              }
+            },
+            "description": "The created inline comment message."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Reply to an inline comment thread",
+        "tags": [
+          "boards"
+        ],
+        "x-fvoci-api-token": "write"
+      }
+    },
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/inline-threads/{threadId}/messages/{messageId}": {
+      "delete": {
+        "description": "Removes an inline comment message. Permitted for its author (with comment permission)\nor a container admin (403 otherwise). Deleting the last message in a thread removes\nthe empty thread as well.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "deleteInlineCommentMessage",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an inline comment thread anchored to the block of the path.",
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a message inside the inline comment thread of the path.",
+            "in": "path",
+            "name": "messageId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The inline comment message is deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Delete an inline comment message",
+        "tags": [
+          "boards"
+        ],
+        "x-fvoci-api-token": "write"
+      },
+      "patch": {
+        "description": "Replaces the text of an inline comment message and sets `editedAt`. Only the message\nauthor (with comment permission) may edit it (403 otherwise). Only users the edit\nnames anew are notified; the block's 500,000-character budget counts the new text.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "patchInlineCommentMessage",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an inline comment thread anchored to the block of the path.",
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a message inside the inline comment thread of the path.",
+            "in": "path",
+            "name": "messageId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InlineCommentMessagePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InlineCommentMessage"
+                }
+              }
+            },
+            "description": "The updated inline comment message."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Edit an inline comment message",
+        "tags": [
+          "boards"
+        ],
+        "x-fvoci-api-token": "write"
+      }
+    },
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/inline-threads/{threadId}/reopen": {
+      "post": {
+        "description": "Reopens a resolved inline comment thread (idempotent). Permitted for the thread author\n(with comment permission) or a container editor/admin (403 otherwise).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "reopenInlineCommentThread",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an inline comment thread anchored to the block of the path.",
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InlineCommentThread"
+                }
+              }
+            },
+            "description": "The reopened inline comment thread."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Reopen an inline comment thread",
+        "tags": [
+          "boards"
+        ],
+        "x-fvoci-api-token": "write"
+      }
+    },
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/inline-threads/{threadId}/resolve": {
+      "post": {
+        "description": "Marks an inline comment thread as `resolved` (idempotent). Permitted for the thread\nauthor (with comment permission) or a container editor/admin (403 otherwise).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "resolveInlineCommentThread",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an inline comment thread anchored to the block of the path.",
+            "in": "path",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InlineCommentThread"
+                }
+              }
+            },
+            "description": "The resolved inline comment thread."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Resolve an inline comment thread",
+        "tags": [
+          "boards"
+        ],
+        "x-fvoci-api-token": "write"
       }
     },
     "/api/v1/w/{workspaceId}/blocks/{blockId}/unlinked-mentions": {

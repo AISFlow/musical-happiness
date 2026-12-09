@@ -79,6 +79,7 @@ mod goal_sources;
 mod goals;
 mod handles;
 mod image_files;
+mod inline_comments;
 mod instance_role_scope;
 mod invitations;
 mod last_comments;

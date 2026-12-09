@@ -4618,6 +4618,85 @@ CREATE POLICY org_wall ON wiki_revision_seal_signoffs USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
+-- Anchored inline text-range comment threads on live Wiki pages, Board cards, and Course
+-- units (`inline_comment_threads`) and their ordered messages (`inline_comment_messages`).
+-- Threads stay bounded (<= 300 per block, <= 100 messages per thread). Like body versions
+-- they name their block and container without a key: a thread waits in the trash with its
+-- block or container and comes back with it, and goes when the block is gone for good
+-- (`block_derived::forget_gone_blocks`, `forget_block`) or with its workspace. Erased
+-- accounts leave NULL actor IDs.
+CREATE TABLE inline_comment_threads (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    container_id uuid NOT NULL,
+    block_id uuid NOT NULL,
+    anchor_quote text NOT NULL,
+    status text NOT NULL DEFAULT 'open',
+    created_by uuid,
+    resolved_by uuid,
+    resolved_at timestamptz,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT inline_comment_threads_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT inline_comment_threads_anchor_quote_check
+        CHECK (char_length(anchor_quote) <= 500),
+    CONSTRAINT inline_comment_threads_status_check
+        CHECK (status IN ('open', 'resolved')),
+    CONSTRAINT inline_comment_threads_resolved_state_check
+        CHECK ((status = 'open' AND resolved_at IS NULL AND resolved_by IS NULL)
+            OR (status = 'resolved' AND resolved_at IS NOT NULL)),
+    CONSTRAINT inline_comment_threads_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT inline_comment_threads_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT inline_comment_threads_resolved_by_fkey
+        FOREIGN KEY (resolved_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX inline_comment_threads_block_status_idx
+    ON inline_comment_threads (org_id, block_id, status, created_at ASC, id ASC);
+CREATE INDEX inline_comment_threads_workspace_idx
+    ON inline_comment_threads (org_id, workspace_id);
+CREATE INDEX inline_comment_threads_created_by_idx
+    ON inline_comment_threads (created_by)
+    WHERE created_by IS NOT NULL;
+CREATE INDEX inline_comment_threads_resolved_by_idx
+    ON inline_comment_threads (resolved_by)
+    WHERE resolved_by IS NOT NULL;
+ALTER TABLE inline_comment_threads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE inline_comment_threads FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON inline_comment_threads USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE inline_comment_messages (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    thread_id uuid NOT NULL,
+    author_id uuid,
+    body text NOT NULL,
+    edited_at timestamptz,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT inline_comment_messages_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT inline_comment_messages_body_check
+        CHECK (char_length(body) BETWEEN 1 AND 4000),
+    CONSTRAINT inline_comment_messages_thread_org_fkey
+        FOREIGN KEY (org_id, thread_id) REFERENCES inline_comment_threads (org_id, id)
+        ON DELETE CASCADE,
+    CONSTRAINT inline_comment_messages_author_id_fkey
+        FOREIGN KEY (author_id) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX inline_comment_messages_thread_idx
+    ON inline_comment_messages (org_id, thread_id, created_at ASC, id ASC);
+CREATE INDEX inline_comment_messages_author_id_idx
+    ON inline_comment_messages (author_id)
+    WHERE author_id IS NOT NULL;
+ALTER TABLE inline_comment_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE inline_comment_messages FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON inline_comment_messages USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
 -- Daily routines of a workspace: a habit checked off (`check`) or a quantity logged
 -- (`metric`) toward `target_value` on `target_days_per_week` days of each ISO week. In a
 -- shared workspace every member sees them and logs their own days; in a user's own space
