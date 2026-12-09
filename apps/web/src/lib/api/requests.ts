@@ -176,19 +176,15 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     import('./dav-tokens.ts').then(({ ServerDavTokens }) => new ServerDavTokens(this.#http)),
   );
   /** Wiki revision line diffing & ELN sealing, fetched on demand (`wiki-revisions.ts`). */
-  readonly wikiRevisions = (): Promise<WikiRevisions> =>
-    (this.#wikiRevisions ??= import('./wiki-revisions.ts').then(
+  readonly wikiRevisions = lazyClient<WikiRevisions>(() =>
+    import('./wiki-revisions.ts').then(
       ({ ServerWikiRevisions }) =>
         new ServerWikiRevisions(
           (path, params, options) => this.inWorkspace(path, params, options),
           (path, params, signal) => this.inWorkspaceBytes(path, params, signal),
         ),
-      (error: unknown) => {
-        this.#wikiRevisions = undefined;
-        throw error;
-      },
-    ));
-  #wikiRevisions: Promise<WikiRevisions> | undefined;
+    ),
+  );
   /** 1-click atomic starter templates (`EDU`/`IRB`/`TEAM`), fetched on demand (`starter-templates.ts`). */
   readonly starterTemplates = (): Promise<StarterTemplates> =>
     (this.#starterTemplates ??= import('./starter-templates.ts').then(
