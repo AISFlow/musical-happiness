@@ -9937,7 +9937,7 @@
       "text": "Col 1\nNote\nCol 3"
     },
     {
-      "name": "one column alone",
+      "name": "one column alone, as two who each take a column off a row of three leave it",
       "body": {
         "type": "doc",
         "content": [
@@ -9952,25 +9952,31 @@
           }
         ]
       },
-      "expect": "reject",
-      "reason": "invalidNode"
+      "expect": "accept",
+      "text": "Only"
     },
     {
-      "name": "four columns",
+      "name": "four columns, as two who each add a third to a row of two leave them",
       "body": {
         "type": "doc",
         "content": [
           {
             "type": "columnList",
             "content": [
-              { "type": "columnItem", "content": [{ "type": "paragraph" }] },
-              { "type": "columnItem", "content": [{ "type": "paragraph" }] },
-              { "type": "columnItem", "content": [{ "type": "paragraph" }] },
-              { "type": "columnItem", "content": [{ "type": "paragraph" }] }
+              { "type": "columnItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "1" }] }] },
+              { "type": "columnItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "2" }] }] },
+              { "type": "columnItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "3" }] }] },
+              { "type": "columnItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "4" }] }] }
             ]
           }
         ]
       },
+      "expect": "accept",
+      "text": "1\n2\n3\n4"
+    },
+    {
+      "name": "a row of columns with no column",
+      "body": { "type": "doc", "content": [{ "type": "columnList" }] },
       "expect": "reject",
       "reason": "invalidNode"
     },

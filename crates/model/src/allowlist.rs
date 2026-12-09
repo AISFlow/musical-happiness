@@ -129,7 +129,7 @@ struct NodeSpec {
     children: &'static [&'static str],
     /// The fewest children the node has.
     min_children: usize,
-    /// Optional upper bound on direct children (`Some(3)` for `columnList`).
+    /// The most children the node has, if it has a most (a toggle's two parts).
     max_children: Option<usize>,
 }
 
@@ -211,7 +211,8 @@ fn node_spec(name: &str) -> Option<NodeSpec> {
             DETAILS_PARTS.len(),
             DETAILS_PARTS.len(),
         ),
-        "columnList" => bounded_node(&[], &COLUMN_PARTS, 2, 3),
+        // One column or more: two people who each add a column at once leave four.
+        "columnList" => node(&[], &COLUMN_PARTS, 1),
         "columnItem" => node(&[], &COLUMN_BLOCKS, 1),
         "callout" => node(CALLOUT, &BLOCKS, 1),
         "table" => node(&[], &["tableRow"], 1),

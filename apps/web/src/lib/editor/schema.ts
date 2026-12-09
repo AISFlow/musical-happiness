@@ -175,7 +175,9 @@ export const NODE_SPECS: Record<string, NodeSpec> = {
   },
   detailsSummary: { attrs: {}, children: INLINE, minChildren: 0 },
   detailsContent: { attrs: {}, children: DOCUMENT_BLOCKS, minChildren: 1 },
-  columnList: { attrs: {}, children: ['columnItem'], minChildren: 2, maxChildren: 3 },
+  // One column or more: the editor makes two or three, but two people who each add a
+  // column at once leave four, and the rule keeps every one rather than delete the row.
+  columnList: { attrs: {}, children: ['columnItem'], minChildren: 1 },
   columnItem: { attrs: {}, children: COLUMN_BLOCKS, minChildren: 1 },
   callout: { attrs: { tone: required(isOneOf(CALLOUT_TONES)) }, children: BLOCKS, minChildren: 1 },
   boardView: { attrs: { viewId: required(isBlockId) }, children: [], minChildren: 0 },

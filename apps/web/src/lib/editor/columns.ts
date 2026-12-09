@@ -29,14 +29,30 @@ declare module '@tiptap/core' {
     columnList: {
       /** Wraps the current paragraph (or inserts after the active block) into 2 or 3 columns. */
       setColumns: (count: 2 | 3) => ReturnType;
-      /** Appends a 3rd column when inside a 2-column layout. */
-      addColumn: () => ReturnType;
-      /** Removes the active column when inside a 3-column layout, preserving any non-empty blocks. */
-      removeColumn: () => ReturnType;
-      /** Unwraps a `columnList` back into sequential blocks in document order. */
-      unwrapColumns: () => ReturnType;
+      /** Appends a column to a row of fewer than three (the row of the caret, or `at`'s). */
+      addColumn: (at?: ColumnTarget) => ReturnType;
+      /**
+       * Removes a column of a row of three or more (the caret's, or `at`'s), its blocks
+       * kept in the column beside it.
+       */
+      removeColumn: (at?: ColumnTarget) => ReturnType;
+      /** Unwraps a row (the caret's, or `at`'s) back into its blocks in reading order. */
+      unwrapColumns: (at?: ColumnTarget) => ReturnType;
     };
   }
+}
+
+/** The most columns the editor makes; a row may hold more, left by edits made together. */
+const MOST_MADE = 3;
+
+/**
+ * The row a command acts on, given by the row's own controls rather than read from the
+ * caret, which may be in another row: its position, and a column of it (the last when
+ * left out).
+ */
+export interface ColumnTarget {
+  listPos: number;
+  itemIndex?: number | undefined;
 }
 
 interface ColumnContext {
@@ -60,6 +76,20 @@ function columnContext($pos: ResolvedPos): ColumnContext | undefined {
     }
   }
   return undefined;
+}
+
+/** The row and column `at` names, or, without it, those of the caret. */
+function contextOf(state: EditorState, at: ColumnTarget | undefined): ColumnContext | undefined {
+  if (!at) return columnContext(state.selection.$from);
+  const listNode = state.doc.nodeAt(at.listPos);
+  if (listNode?.type.name !== COLUMN_LIST || listNode.childCount === 0) return undefined;
+  const last = listNode.childCount - 1;
+  return {
+    listDepth: state.doc.resolve(at.listPos).depth + 1,
+    listPos: at.listPos,
+    listNode,
+    itemIndex: Math.min(Math.max(at.itemIndex ?? last, 0), last),
+  };
 }
 
 function isEmptyParagraphOnly(item: ProseMirrorNode): boolean {
@@ -112,17 +142,22 @@ function applySetColumns(count: 2 | 3, state: EditorState, tr: Transaction | und
   }
   const listNode = listType.create(null, items);
   tr.replaceWith(target.from, target.to, listNode);
-  const caret = target.from + 2 + firstPara.content.size;
+  // Into the row, the first column and its paragraph, then past what it held.
+  const caret = target.from + 3 + firstPara.content.size;
   tr.setSelection(TextSelection.near(tr.doc.resolve(caret))).scrollIntoView();
   return true;
 }
 
-function applyAddColumn(state: EditorState, tr: Transaction | undefined): boolean {
-  const ctx = columnContext(state.selection.$from);
+function applyAddColumn(
+  state: EditorState,
+  tr: Transaction | undefined,
+  at?: ColumnTarget,
+): boolean {
+  const ctx = contextOf(state, at);
   const { schema } = state;
   const itemType = schema.nodes[COLUMN_ITEM];
   const paraType = schema.nodes.paragraph;
-  if (ctx?.listNode.childCount !== 2 || !itemType || !paraType) return false;
+  if (!ctx || ctx.listNode.childCount >= MOST_MADE || !itemType || !paraType) return false;
   if (!tr) return true;
 
   const insertAt = ctx.listPos + ctx.listNode.nodeSize - 1;
@@ -132,12 +167,16 @@ function applyAddColumn(state: EditorState, tr: Transaction | undefined): boolea
   return true;
 }
 
-function applyRemoveColumn(state: EditorState, tr: Transaction | undefined): boolean {
-  const ctx = columnContext(state.selection.$from);
+function applyRemoveColumn(
+  state: EditorState,
+  tr: Transaction | undefined,
+  at?: ColumnTarget,
+): boolean {
+  const ctx = contextOf(state, at);
   const { schema } = state;
   const listType = schema.nodes[COLUMN_LIST];
   const itemType = schema.nodes[COLUMN_ITEM];
-  if (ctx?.listNode.childCount !== 3 || !listType || !itemType) return false;
+  if (!ctx || ctx.listNode.childCount < MOST_MADE || !listType || !itemType) return false;
   if (!tr) return true;
 
   const removed = ctx.listNode.child(ctx.itemIndex);
@@ -152,7 +191,11 @@ function applyRemoveColumn(state: EditorState, tr: Transaction | undefined): boo
     const host = nextItems[mergeTarget];
     if (host) {
       const existing = nonEmptyBlocksOf(host);
-      nextItems[mergeTarget] = itemType.create(null, [...existing, ...carried]);
+      // The reading order stays: into the column on the left after its blocks, or,
+      // for the first column, into the one on its right before them.
+      const merged =
+        ctx.itemIndex > 0 ? [...existing, ...carried] : [...carried, ...existing];
+      nextItems[mergeTarget] = itemType.create(null, merged);
     }
   }
   const rebuilt = listType.create(null, nextItems);
@@ -161,8 +204,12 @@ function applyRemoveColumn(state: EditorState, tr: Transaction | undefined): boo
   return true;
 }
 
-function applyUnwrapColumns(state: EditorState, tr: Transaction | undefined): boolean {
-  const ctx = columnContext(state.selection.$from);
+function applyUnwrapColumns(
+  state: EditorState,
+  tr: Transaction | undefined,
+  at?: ColumnTarget,
+): boolean {
+  const ctx = contextOf(state, at);
   const paraType = state.schema.nodes.paragraph;
   if (!ctx || !paraType) return false;
   if (!tr) return true;
@@ -209,19 +256,6 @@ function makeControlButton(page: Document, label: string, testId: string): HTMLB
   return btn;
 }
 
-function focusInsideList(editor: Editor, getPos: () => number | undefined, colIndex = 0): void {
-  const pos = getPos();
-  if (pos === undefined) return;
-  const node = editor.state.doc.nodeAt(pos);
-  if (node?.type.name !== COLUMN_LIST) return;
-  let offset = pos + 1;
-  for (let i = 0; i < Math.min(colIndex, node.childCount - 1); i += 1) {
-    offset += node.child(i).nodeSize;
-  }
-  const tr = editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(offset + 1)));
-  editor.view.dispatch(tr);
-}
-
 export const ColumnItem = Node.create({
   name: COLUMN_ITEM,
   content: '(block | callout | boardView)+',
@@ -244,7 +278,9 @@ export const ColumnItem = Node.create({
 export const ColumnList = Node.create({
   name: COLUMN_LIST,
   group: DOCUMENT_ONLY,
-  content: `${COLUMN_ITEM}{2,3}`,
+  // One column or more (`schema.ts`): a row two people each added a column to at once
+  // keeps all four, and is not deleted for having more than the editor makes.
+  content: `${COLUMN_ITEM}+`,
   defining: true,
 
   parseHTML() {
@@ -270,17 +306,17 @@ export const ColumnList = Node.create({
         ({ state, tr, dispatch }) =>
           applySetColumns(count, state, dispatch ? tr : undefined),
       addColumn:
-        () =>
+        (at) =>
         ({ state, tr, dispatch }) =>
-          applyAddColumn(state, dispatch ? tr : undefined),
+          applyAddColumn(state, dispatch ? tr : undefined, at),
       removeColumn:
-        () =>
+        (at) =>
         ({ state, tr, dispatch }) =>
-          applyRemoveColumn(state, dispatch ? tr : undefined),
+          applyRemoveColumn(state, dispatch ? tr : undefined, at),
       unwrapColumns:
-        () =>
+        (at) =>
         ({ state, tr, dispatch }) =>
-          applyUnwrapColumns(state, dispatch ? tr : undefined),
+          applyUnwrapColumns(state, dispatch ? tr : undefined, at),
     };
   },
 
@@ -300,7 +336,7 @@ export const ColumnList = Node.create({
       const controls = page.createElement('div');
       controls.className = 'doc-column-controls';
       controls.contentEditable = 'false';
-      controls.setAttribute('role', 'toolbar');
+      controls.setAttribute('role', 'group');
       controls.setAttribute('aria-label', m.editor_columns_toolbar());
 
       const addBtn = makeControlButton(page, m.editor_columns_add(), 'column-add');
@@ -318,22 +354,25 @@ export const ColumnList = Node.create({
         e.preventDefault();
       });
 
+      // The buttons act on this row, whichever row the caret is in: on the caret's
+      // column when it is in this row, else on the last.
+      const here = (): ColumnTarget | undefined => {
+        const listPos = getPos();
+        if (listPos === undefined || !editor.isEditable) return undefined;
+        const ctx = columnContext(editor.state.selection.$from);
+        return { listPos, itemIndex: ctx?.listPos === listPos ? ctx.itemIndex : undefined };
+      };
       addBtn.addEventListener('click', () => {
-        if (!editor.isEditable) return;
-        focusInsideList(editor, getPos, current.childCount - 1);
-        editor.chain().focus().addColumn().run();
+        const at = here();
+        if (at) editor.chain().focus().addColumn(at).run();
       });
       removeBtn.addEventListener('click', () => {
-        if (!editor.isEditable) return;
-        if (!columnContext(editor.state.selection.$from)) {
-          focusInsideList(editor, getPos, current.childCount - 1);
-        }
-        editor.chain().focus().removeColumn().run();
+        const at = here();
+        if (at) editor.chain().focus().removeColumn(at).run();
       });
       unwrapBtn.addEventListener('click', () => {
-        if (!editor.isEditable) return;
-        focusInsideList(editor, getPos, 0);
-        editor.chain().focus().unwrapColumns().run();
+        const at = here();
+        if (at) editor.chain().focus().unwrapColumns(at).run();
       });
 
       const contentDOM = page.createElement('div');
@@ -343,8 +382,8 @@ export const ColumnList = Node.create({
       const sync = (): void => {
         dom.setAttribute('data-columns', String(current.childCount));
         controls.hidden = !editor.isEditable;
-        addBtn.hidden = current.childCount !== 2;
-        removeBtn.hidden = current.childCount !== 3;
+        addBtn.hidden = current.childCount >= MOST_MADE;
+        removeBtn.hidden = current.childCount < MOST_MADE;
       };
       syncControlsMap.set(dom, sync);
       sync();
@@ -358,6 +397,9 @@ export const ColumnList = Node.create({
           sync();
           return true;
         },
+        // The controls are the view's own: what changes there is no edit of the row.
+        ignoreMutation: (mutation) =>
+          mutation.type !== 'selection' && !contentDOM.contains(mutation.target),
         destroy() {
           syncControlsMap.delete(dom);
         },
