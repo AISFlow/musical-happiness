@@ -24,45 +24,55 @@ function markerText(token: Token): string | undefined {
   return undefined;
 }
 
-/** Whether `token` opens a `:::columns` block. */
-export function opensColumns(token: Token): boolean {
-  return markerText(token) === ':::columns';
+/**
+ * The `:::` that closes each `:::columns` of `tokens`, by the opener's index,
+ * matched in one pass. An opener that nothing closes is not among them: it is
+ * a line of text, and costs no reading on to the end of the text.
+ */
+export function columnClosers(tokens: readonly Token[]): Map<number, number> {
+  const closers = new Map<number, number>();
+  const open: number[] = [];
+  tokens.forEach((token, index) => {
+    const marker = markerText(token);
+    if (marker === ':::columns') open.push(index);
+    else if (marker === ':::') {
+      const opener = open.pop();
+      if (opener !== undefined) closers.set(opener, index);
+    }
+  });
+  return closers;
 }
 
 /**
- * Slices `tokens` starting at `:::columns` (`start`) into column token lists
- * separated by `:::column` up to the matching `:::`. Without one (`closed`
- * false) there is no row: a text that only names the marker keeps it as a line
- * of its own, and what follows is read as it stands.
+ * The columns of the row that opens at `tokens[start]` and that `tokens[end]`
+ * closes, parted by its own `:::column`s; a row within one keeps its markers.
  */
-export function columnsRun(
-  tokens: readonly Token[],
-  start: number,
-): { endIndex: number; columns: Token[][]; closed: boolean } {
+export function columnSlices(tokens: readonly Token[], start: number, end: number): Token[][] {
   const columns: Token[][] = [[]];
   let depth = 0;
-  let index = start + 1;
-  for (; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (!token) continue;
+  for (const token of tokens.slice(start + 1, end)) {
     if (token.type === 'space') continue;
     const marker = markerText(token);
-    if (marker === ':::columns') {
-      depth += 1;
-      columns.at(-1)?.push(token);
-      continue;
-    }
-    if (marker === ':::') {
-      if (depth === 0) return { endIndex: index, columns, closed: true };
-      depth -= 1;
-      columns.at(-1)?.push(token);
-      continue;
-    }
     if (marker === ':::column' && depth === 0) {
       columns.push([]);
       continue;
     }
+    if (marker === ':::columns') depth += 1;
+    else if (marker === ':::') depth -= 1;
     columns.at(-1)?.push(token);
   }
-  return { endIndex: Math.max(start, tokens.length - 1), columns, closed: false };
+  return columns;
+}
+
+/**
+ * What the row between `tokens[start]` and `tokens[end]` holds, read as blocks
+ * one after another: no marker of it or of any row within it, so that a nest of
+ * rows, however deep, is read in one pass. Every marker between the two is one
+ * of a row within (`columnClosers` matched them), never a line of text.
+ */
+export function blocksOfRow(tokens: readonly Token[], start: number, end: number): Token[] {
+  return tokens.slice(start + 1, end).filter((token) => {
+    const marker = markerText(token);
+    return marker !== ':::columns' && marker !== ':::column' && marker !== ':::';
+  });
 }

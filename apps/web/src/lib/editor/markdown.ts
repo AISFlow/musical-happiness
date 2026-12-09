@@ -13,7 +13,7 @@
 import { marked, type Token, type Tokens } from 'marked';
 
 import { parseMathTokens } from '../logic/math-tokens.ts';
-import { columnsRun, opensColumns } from './markdown-columns.ts';
+import { blocksOfRow, columnClosers, columnSlices } from './markdown-columns.ts';
 import { alertOf, detailsParts, detailsRun, opensDetails } from './markdown-details.ts';
 import {
   NOTE_KINDS,
@@ -352,13 +352,17 @@ class Converter {
     return [{ type: 'callout', attrs: { tone: alert.tone }, content: blocks }];
   }
 
-  #columns(tokens: readonly Token[], start: number, nodes: DocNode[]): number {
-    const { endIndex, columns, closed } = columnsRun(tokens, start);
-    if (!closed) return -1;
+  /**
+   * The row of columns from `tokens[start]` to its `:::` (`end`). One that cannot be a
+   * row (in a quote, in a column, of one column or of four) is its blocks, any rows
+   * within it read the same in the same pass: a nest of rows is no deeper a call than one.
+   */
+  #columns(tokens: readonly Token[], start: number, end: number, nodes: DocNode[]): void {
+    const columns = columnSlices(tokens, start, end);
     if (this.#inside > 0 || this.#inColumn || columns.length < 2 || columns.length > 3) {
       this.note('columns');
-      for (const slice of columns) nodes.push(...this.blocks(slice));
-      return endIndex;
+      nodes.push(...this.blocks(blocksOfRow(tokens, start, end)));
+      return;
     }
     const prev = this.#inColumn;
     this.#inColumn = true;
@@ -374,11 +378,12 @@ class Converter {
     } finally {
       this.#inColumn = prev;
     }
-    return endIndex;
   }
 
   blocks(tokens: readonly Token[]): DocNode[] {
     const nodes: DocNode[] = [];
+    // A `:::columns` that no `:::` closes is not among these, and is a line of text, read below.
+    const closers = columnClosers(tokens);
     for (let index = 0; index < tokens.length; index += 1) {
       const token = tokens[index];
       if (!token) continue;
@@ -386,9 +391,9 @@ class Converter {
         index = this.#details(tokens, index, nodes);
         continue;
       }
-      // A `:::columns` that no `:::` closes is a line of text, read below.
-      const end = opensColumns(token) ? this.#columns(tokens, index, nodes) : -1;
-      if (end >= 0) {
+      const end = closers.get(index);
+      if (end !== undefined) {
+        this.#columns(tokens, index, end, nodes);
         index = end;
         continue;
       }

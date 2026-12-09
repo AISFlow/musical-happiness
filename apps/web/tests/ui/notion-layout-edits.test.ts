@@ -6,6 +6,7 @@
  */
 import { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
+import { marked } from 'marked';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { sanitizeBookmarkAttrs, type BookmarkCardAttrs } from '$lib/editor/bookmark-card-draw.ts';
@@ -157,6 +158,40 @@ describe('a row of columns in Markdown', () => {
       'paragraph',
     ]);
     expect(read.content[1]?.content?.[0]?.text).toBe(':::columns');
+  });
+
+  it('nested as deep as a paste makes it is read as its blocks, with no call as deep', () => {
+    const depth = 20_000;
+    const read = markdownToBlocks(
+      `:::columns\n\nleft\n\n:::column\n\n${':::columns\n\n'.repeat(depth)}inner\n\n${':::\n\n'.repeat(depth)}:::`,
+    );
+    expect(read.content).toHaveLength(1);
+    const [left, right] = read.content[0]?.content ?? [];
+    expect(left?.content?.map((node) => node.content?.[0]?.text)).toEqual(['left']);
+    expect(right?.content?.map((node) => node.content?.[0]?.text)).toEqual(['inner']);
+  });
+
+  it('whose openers nothing closes is read in one pass over the text', () => {
+    const openers = 2_000;
+    const reads = { count: 0 };
+    const lexer = marked.lexer.bind(marked);
+    const spy = vi.spyOn(marked, 'lexer').mockImplementation((text, options) => {
+      const tokens = lexer(text, options);
+      return new Proxy(tokens, {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) reads.count += 1;
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      });
+    });
+    try {
+      const read = markdownToBlocks(':::columns\n\n'.repeat(openers));
+      expect(read.content).toHaveLength(openers);
+    } finally {
+      spy.mockRestore();
+    }
+    // Each opener is looked at a few times, not once for every one after it.
+    expect(reads.count).toBeLessThan(openers * 8);
   });
 });
 
