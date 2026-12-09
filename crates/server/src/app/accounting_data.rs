@@ -70,11 +70,11 @@ impl App {
         let health = bridge.read("/v1/health", SHORT_DEADLINE, SMALL_ANSWER_BYTES);
         let release = bridge.read("/v1/releases/current", SHORT_DEADLINE, SMALL_ANSWER_BYTES);
         let (health, release) = tokio::join!(health, release);
-        let health = health.map_err(bridge_error)?.into_bytes();
+        let health = health.map_err(status_error)?.into_bytes();
         let release = match release {
             Ok(release) => Some(release.into_bytes()),
             Err(BridgeFailure::Refused(404, Some(code))) if code == NO_RELEASE => None,
-            Err(failure) => return Err(bridge_error(failure)),
+            Err(failure) => return Err(status_error(failure)),
         };
         let mut status =
             Vec::with_capacity(health.len() + release.as_ref().map_or(0, Bytes::len) + 48);
@@ -171,6 +171,15 @@ impl App {
             .ok_or_else(|| AppError::internal("accounting handle names no organization"))?;
         bridge.try_acquire(&org_id, user_id)
     }
+}
+
+/// The error of a failed read of the status: the service refusing a read that asks
+/// nothing of the asker is the service failing (503), never a refused extraction.
+fn status_error(failure: BridgeFailure) -> AppError {
+    bridge_error(match failure {
+        BridgeFailure::Refused(status, _) => BridgeFailure::Status(status),
+        other => other,
+    })
 }
 
 /// The error the asker gets of a failed call: nothing of the service's answer, its
