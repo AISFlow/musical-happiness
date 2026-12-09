@@ -10,8 +10,12 @@ mod catalogs;
 mod files;
 #[path = "workspace_operations/fsrs.rs"]
 mod fsrs;
+#[path = "workspace_operations/goals.rs"]
+mod goals;
 #[path = "workspace_operations/identity.rs"]
 mod identity;
+#[path = "workspace_operations/library.rs"]
+mod library;
 #[path = "workspace_operations/lifecycle.rs"]
 mod lifecycle;
 #[path = "workspace_operations/mail_events.rs"]
@@ -443,8 +447,10 @@ async fn exercise_all(case: &mut Case, server: &TestServer, fakes: &Fakes<'_>) {
     keep_webhooks(case).await;
     trips::exercise(case).await;
     fsrs::exercise(case).await;
+    goals::exercise(case).await;
     lifecycle::exercise(case, server).await;
     reader::exercise(case, fakes.site).await;
+    library::exercise(case, server).await;
     seals::exercise(case, server).await;
     routines::exercise(case).await;
     accounting::exercise(case, server).await;

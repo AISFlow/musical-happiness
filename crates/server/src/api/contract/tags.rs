@@ -12,6 +12,7 @@ pub(crate) mod tag {
     pub(crate) const DIARIES: &str = "diaries";
     pub(crate) const COURSES: &str = "courses";
     pub(crate) const TRIPS: &str = "trips";
+    pub(crate) const GOALS: &str = "goals";
     pub(crate) const READER: &str = "reader";
     pub(crate) const MEMBERS: &str = "members";
     pub(crate) const PUBLIC_LINKS: &str = "public-links";
@@ -21,6 +22,7 @@ pub(crate) mod tag {
     pub(crate) const REFERENCES: &str = "references";
     pub(crate) const SIDEBAR: &str = "sidebar";
     pub(crate) const FILES: &str = "files";
+    pub(crate) const LIBRARY: &str = "library";
     pub(crate) const ARCHIVES: &str = "archives";
     pub(crate) const SUBSCRIPTIONS: &str = "subscriptions";
     pub(crate) const NOTIFICATIONS: &str = "notifications";
@@ -35,7 +37,7 @@ pub(crate) mod tag {
 }
 
 /// The tags in the order the document lists them, each with what it is about.
-pub(super) const TAGS: [(&str, &str); 29] = [
+pub(super) const TAGS: [(&str, &str); 31] = [
     (
         tag::SYSTEM,
         "Whether the server is there, and what a client must know before it signs in.",
@@ -94,6 +96,12 @@ pub(super) const TAGS: [(&str, &str); 29] = [
          `.xlsx` workbook import.",
     ),
     (
+        tag::GOALS,
+        "The objectives of a workspace (OKR): key results counted by hand or read live \
+         from a board's cards or the owner's time, only where the caller reads the source, \
+         aligned two levels deep, and weekly traffic-light check-ins.",
+    ),
+    (
         tag::READER,
         "The reader of a workspace: the pages its members clip, kept as Markdown to read \
          offline, the RSS and Atom feeds they subscribe to, and the passages they mark, \
@@ -130,6 +138,12 @@ pub(super) const TAGS: [(&str, &str); 29] = [
         "A user's categories and the boards filed under them.",
     ),
     (tag::FILES, "The files of a board."),
+    (
+        tag::LIBRARY,
+        "Private-by-default paper library, page-level Korean/multilingual search, DOI/arXiv \
+         ingestion, bibliography import, and card/wiki citations with permission-filtered Lab \
+         Citation Backlinks.",
+    ),
     (tag::ARCHIVES, "Exporting boards and importing them."),
     (tag::SUBSCRIPTIONS, "Subscriptions to blocks."),
     (
