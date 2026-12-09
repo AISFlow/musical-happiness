@@ -88,3 +88,39 @@ fn arxiv_titles_and_names_keep_their_references() {
     );
     assert_eq!(parsed.year, Some(2026));
 }
+
+/// Crossref gives an unknown date as `[[null]]`: the work is read, without a year.
+#[test]
+fn a_crossref_work_of_an_unknown_date_is_read_without_a_year() {
+    let payload = serde_json::json!({"message": {
+        "DOI": "10.1000/undated",
+        "title": ["An undated work"],
+        "issued": {"date-parts": [[null]]}
+    }});
+    let parsed = parse_crossref_json(
+        payload.to_string().as_bytes(),
+        "10.1000/undated",
+        &PaperRemoteConfig::default(),
+    )
+    .expect("the work is read");
+    assert_eq!(parsed.title.as_deref(), Some("An undated work"));
+    assert_eq!(parsed.year, None);
+}
+
+/// arXiv answers an identifier it does not have with an entry titled `Error`: no paper.
+#[test]
+fn the_arxiv_answer_for_an_unknown_identifier_is_no_paper() {
+    let atom = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+  <id>http://arxiv.org/api/errors#incorrect_id_format_for_9999.99999</id>
+  <title>Error</title>
+  <summary>incorrect id format for 9999.99999</summary>
+</entry></feed>"#;
+    let refused = parse_arxiv_atom(atom.as_bytes(), "9999.99999", &PaperRemoteConfig::default())
+        .expect_err("no paper");
+    assert_eq!(
+        refused.kind(),
+        crate::error::ErrorKind::NotFound,
+        "{refused:?}"
+    );
+}

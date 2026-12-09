@@ -309,7 +309,7 @@ async fn ingest_job_queue_claims_retries_skips_dead_letters_and_reindexes() {
     let j2 = claimed.iter().find(|j| j.dav_node_id == n2.id).unwrap();
     // Skip j1 as encrypted.
     assert!(
-        test.skip_library_ingest_job(&j1.id, &j1.node_etag, SkipReason::Encrypted)
+        test.skip_library_ingest_job(j1, SkipReason::Encrypted)
             .await
             .expect("skip")
     );
@@ -320,8 +320,7 @@ async fn ingest_job_queue_claims_retries_skips_dead_letters_and_reindexes() {
     // Retry j2 transiently, then permanently dead-letter it.
     assert!(
         test.fail_library_ingest_job(
-            &j2.id,
-            &j2.node_etag,
+            j2,
             fvoci_store::paper::IngestFailure::RetryAt(now + 100),
             "transient",
         )
@@ -336,8 +335,7 @@ async fn ingest_job_queue_claims_retries_skips_dead_letters_and_reindexes() {
     assert_eq!(re[0].attempts, 2);
     assert!(
         test.fail_library_ingest_job(
-            &j2.id,
-            &j2.node_etag,
+            &re[0],
             fvoci_store::paper::IngestFailure::DeadLetter(now + 300),
             "zip bomb",
         )
