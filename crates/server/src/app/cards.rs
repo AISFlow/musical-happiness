@@ -39,7 +39,10 @@ impl App {
     ///
     /// The card gets a new identifier, `board_id` as its board, `user_id` as its
     /// creator and modifier and the current time as creation and modification time,
-    /// whatever `card` says about them.
+    /// whatever `card` says about them. Its `cardKey` is of `card_id_prefix`, the
+    /// board's as the caller read it: nothing is read once the card is stored, so that
+    /// a card that was made is never answered with an error a client would make it
+    /// again for.
     ///
     /// # Errors
     ///
@@ -50,6 +53,7 @@ impl App {
         &self,
         card: Card,
         board_id: &str,
+        card_id_prefix: Option<&str>,
         user_id: &str,
         notification: ChangeNotification,
     ) -> Result<Card, AppError> {
@@ -70,8 +74,7 @@ impl App {
             .await
             .map_err(|error| error.context("cannot create card"))?;
         let [block] = blocks;
-        let prefix = self.store().board_card_id_prefix(board_id).await?;
-        Ok(Card::from_block(&block, now)?.with_card_id_prefix(prefix.as_deref()))
+        Ok(Card::from_block(&block, now)?.with_card_id_prefix(card_id_prefix))
     }
 
     /// Returns one page of the cards of a board ([`ListPage`]), in no particular order.
@@ -243,10 +246,13 @@ impl App {
             .collect()
     }
 
-    /// The card with when its last comment was posted and its board's `cardKey`.
+    /// The card with when its last comment was posted and its board's `cardKey`, both
+    /// in one read of the store.
     async fn with_last_comment_at(&self, card: Card) -> Result<Card, AppError> {
-        let last_comment_at = self.store().get_last_comment_at(&card.id).await?;
-        let prefix = self.store().board_card_id_prefix(&card.board_id).await?;
+        let (last_comment_at, prefix) = self
+            .store()
+            .last_comment_at_and_card_id_prefix(&card.id)
+            .await?;
         Ok(Card {
             last_comment_at,
             ..card

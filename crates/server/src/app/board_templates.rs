@@ -1,10 +1,11 @@
 //! Database card templates (`board_card_templates`) application operations.
 
-use fvoci_model::Card;
 use fvoci_model::board_template::{
     BoardCardTemplate, BoardCardTemplatePatch, InstantiateCardTemplateRequest, NewBoardCardTemplate,
 };
+use fvoci_model::{Body, Card, Container};
 
+use super::cards::card_from_stored_block;
 use super::changes::Changes;
 use super::{App, Reached, body_of_markdown};
 use crate::auth::now_millis;
@@ -60,7 +61,8 @@ impl App {
     /// # Errors
     ///
     /// Returns 403 without `ManageProperties`, 404 if the board is absent or a template,
-    /// 400 on validation or board cap failure, or the store's error.
+    /// 400 on validation or board cap failure and for a body that is no Markdown or names
+    /// a file that is not of the board, or the store's error.
     pub async fn create_board_card_template(
         &self,
         on: &Reached,
@@ -75,6 +77,8 @@ impl App {
         }
         self.check_card_relation_permissions(on.user_id(), board, &input.default_properties, &[])
             .await?;
+        self.check_template_body(board, &input.body_markdown)
+            .await?;
         let created = self
             .store()
             .create_board_card_template(&board.id, input, on.user_id(), now_millis())
@@ -87,7 +91,8 @@ impl App {
     /// # Errors
     ///
     /// Returns 403 without `ManageProperties`, 404 if the board or template does not exist,
-    /// 400 on validation failure, or the store's error.
+    /// 400 on validation failure and for a body as
+    /// [`App::create_board_card_template`] refuses one, or the store's error.
     pub async fn update_board_card_template(
         &self,
         on: &Reached,
@@ -104,6 +109,9 @@ impl App {
         if let Some(props) = &patch.default_properties {
             self.check_card_relation_permissions(on.user_id(), board, props, &[])
                 .await?;
+        }
+        if let Some(markdown) = &patch.body_markdown {
+            self.check_template_body(board, markdown).await?;
         }
         self.store()
             .update_board_card_template(&board.id, template_id, patch, now_millis())
@@ -170,11 +178,7 @@ impl App {
         }
         self.check_card_relation_permissions(on.user_id(), board, &merged_props, &[])
             .await?;
-        let body = if template.body_markdown.trim().is_empty() {
-            None
-        } else {
-            body_of_markdown(None, &template.body_markdown)?.into_body()
-        };
+        let body = template_body(&template.body_markdown)?;
         self.check_body_files(&board.id, body.as_ref()).await?;
 
         let now = now_millis();
@@ -196,6 +200,29 @@ impl App {
                 .changed([card_block.clone()])
                 .changed(extra_changed),
         );
-        self.card_of_block(&card_block).await
+        // The card is new, with no comment yet, and the board was read: nothing is read
+        // after the write committed, which a request that fails would make again.
+        Ok(card_from_stored_block(&card_block, now)?
+            .with_card_id_prefix(board.card_id_prefix.as_deref()))
     }
+
+    /// Refuses a template body that a card made of it would be refused for: Markdown that
+    /// is none, or that names a file that is not of `board`.
+    async fn check_template_body(&self, board: &Container, markdown: &str) -> Result<(), AppError> {
+        let body = template_body(markdown)?;
+        self.check_body_files(&board.id, body.as_ref()).await
+    }
+}
+
+/// The body of a card made of a template whose body is `markdown`: none for one that is
+/// blank.
+///
+/// # Errors
+///
+/// Returns 400 for Markdown that does not parse.
+pub(super) fn template_body(markdown: &str) -> Result<Option<Body>, AppError> {
+    if markdown.trim().is_empty() {
+        return Ok(None);
+    }
+    Ok(body_of_markdown(None, markdown)?.into_body())
 }

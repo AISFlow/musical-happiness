@@ -8,6 +8,10 @@ mod cards;
 
 pub(crate) use cards::{lock_with_paired_boards, read_paired_boards, sync_cards_after_write};
 
+/// How often a write that spans paired boards tries to hold them all: each try that
+/// finds a board paired while it waited tries again with that board's lock too.
+pub(crate) const MAX_LOCK_ATTEMPTS: usize = 3;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use fvoci_model::{
@@ -20,14 +24,13 @@ use crate::containers;
 use crate::db::Scope;
 use crate::error::StoreError;
 
-/// Maximum retries if a concurrent pairing adds a board below our highest held lock.
-const MAX_LOCK_RETRIES: usize = 3;
-
 /// Internal outcome of a lock-ordered transaction attempt.
 pub(crate) enum SyncAttempt<T> {
     /// Transaction completed with `T`.
     Done(T),
     /// A concurrent pairing introduced additional board IDs that must be locked in order.
+    /// An attempt answers this before it writes anything, so that what its transaction
+    /// commits is nothing.
     RetryWith(BTreeSet<String>),
 }
 
@@ -39,9 +42,11 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NotFound`] if the board or a paired target board does not exist,
-    /// [`StoreError::Refused`] if a pairing target is invalid or already paired elsewhere,
-    /// or [`StoreError::InvalidContainer`] if container validation fails.
+    /// Returns [`StoreError::NotFound`] if the board does not exist,
+    /// [`StoreError::Refused`] if a pairing target is missing, invalid or already paired
+    /// elsewhere, [`StoreError::InvalidContainer`] if container validation fails, or
+    /// [`StoreError::PairingsChanged`] if boards were paired with it while it waited for
+    /// them on every attempt.
     pub async fn patch_container_syncing_relations(
         &self,
         container_id: &str,
@@ -50,7 +55,7 @@ impl Store {
     ) -> Result<(Container, Vec<Container>), StoreError> {
         patch.validate().map_err(ContainerError::from)?;
         let mut extra_boards: BTreeSet<String> = BTreeSet::new();
-        for _ in 0..MAX_LOCK_RETRIES {
+        for _ in 0..MAX_LOCK_ATTEMPTS {
             let extra = extra_boards.clone();
             let attempt = self
                 .transaction(async |scope| {
@@ -62,9 +67,7 @@ impl Store {
                 SyncAttempt::RetryWith(more) => extra_boards.extend(more),
             }
         }
-        Err(StoreError::Database(sqlx::Error::Protocol(
-            "relation pairing lock set changed concurrently; please retry".to_owned(),
-        )))
+        Err(StoreError::PairingsChanged)
     }
 }
 
@@ -127,7 +130,7 @@ async fn reconcile_relation_pairings(
 ) -> Result<Vec<Container>, StoreError> {
     let mut touched_boards: BTreeMap<String, Container> = BTreeMap::new();
     disconnect_removed_pairings(scope, before, after, &mut touched_boards).await?;
-    sync_active_pairings(scope, after, paired_names, &mut touched_boards).await?;
+    sync_active_pairings(scope, before, after, paired_names, &mut touched_boards).await?;
 
     let mut saved = Vec::with_capacity(touched_boards.len());
     for (_, mut board) in touched_boards {
@@ -197,8 +200,13 @@ fn clear_reciprocal_link(
     }
 }
 
+/// Writes the reciprocal half of each pairing of `after` that the patch pairs anew, or
+/// whose reciprocal property it names. A pairing that stays as it was is left as it is:
+/// its other half is not made again where it is gone (its board in the trash, or its
+/// property deleted), and the board it names is not asked for.
 async fn sync_active_pairings(
     scope: &mut Scope<'_>,
+    before: &Container,
     after: &mut Container,
     paired_names: &BTreeMap<String, String>,
     touched_boards: &mut BTreeMap<String, Container>,
@@ -211,13 +219,26 @@ async fn sync_active_pairings(
         let Some(target_board_id) = prop.paired_board_id.as_deref() else {
             continue;
         };
+        let custom_name = custom_reciprocal_name(prop, paired_names);
+        let kept = before.card_properties.iter().any(|old| {
+            old.id == prop.id
+                && old.property_type == PropertyType::Relation
+                && old.paired_board_id == prop.paired_board_id
+                && old.paired_property_id == prop.paired_property_id
+        });
+        if kept && custom_name.is_none() {
+            continue;
+        }
         if after.kind != ContainerKind::Board || after.is_template {
             return Err(refusal(
                 "updatedCardProperties",
                 "two-way or cross-board relations require a non-template board",
             ));
         }
-        let desired_name = reciprocal_property_name(after, prop, paired_names);
+        let name = custom_name.map_or_else(
+            || ReciprocalName::Default(default_reciprocal_name(after, prop)),
+            |name| ReciprocalName::Asked(name.to_owned()),
+        );
         if target_board_id == after.id {
             if let Some(target_prop_id) = prop.paired_property_id.as_deref() {
                 if target_prop_id == prop.id {
@@ -229,7 +250,7 @@ async fn sync_active_pairings(
                 ensure_reciprocal_property(
                     &mut after.card_properties,
                     target_prop_id,
-                    &desired_name,
+                    &name,
                     &after.id,
                     &prop.id,
                 )?;
@@ -257,7 +278,7 @@ async fn sync_active_pairings(
             ensure_reciprocal_property(
                 &mut target_board.card_properties,
                 target_prop_id,
-                &desired_name,
+                &name,
                 &after.id,
                 &prop.id,
             )?;
@@ -266,18 +287,32 @@ async fn sync_active_pairings(
     Ok(())
 }
 
-fn reciprocal_property_name(
-    source_board: &Container,
+/// The name a reciprocal property is given: one asked for by name renames the property
+/// where it is there already, and the default only names a new one.
+enum ReciprocalName {
+    /// Named in `pairedPropertyNames`.
+    Asked(String),
+    /// The source board's title, else the source property's name.
+    Default(String),
+}
+
+/// The name `paired_names` gives the reciprocal property of `source_prop`, if it gives one.
+fn custom_reciprocal_name<'a>(
     source_prop: &CardPropertyDefinition,
-    paired_names: &BTreeMap<String, String>,
-) -> String {
-    if let Some(custom) = paired_names
+    paired_names: &'a BTreeMap<String, String>,
+) -> Option<&'a str> {
+    paired_names
         .get(&source_prop.id)
         .map(|s| s.trim())
         .filter(|s| !s.is_empty() && !s.contains('\0'))
-    {
-        return custom.to_owned();
-    }
+}
+
+/// The name of a new reciprocal property that `pairedPropertyNames` does not name: the
+/// source board's title, else the source property's name.
+fn default_reciprocal_name(
+    source_board: &Container,
+    source_prop: &CardPropertyDefinition,
+) -> String {
     let title = source_board.title.trim();
     if !title.is_empty() {
         return title.to_owned();
@@ -292,7 +327,7 @@ fn reciprocal_property_name(
 fn ensure_reciprocal_property(
     target_props: &mut Vec<CardPropertyDefinition>,
     target_prop_id: &str,
-    desired_name: &str,
+    name: &ReciprocalName,
     source_board_id: &str,
     source_prop_id: &str,
 ) -> Result<(), StoreError> {
@@ -319,10 +354,15 @@ fn ensure_reciprocal_property(
         }
         existing.paired_board_id = Some(source_board_id.to_owned());
         existing.paired_property_id = Some(source_prop_id.to_owned());
+        if let ReciprocalName::Asked(asked) = name {
+            existing.name.clone_from(asked);
+        }
     } else {
         target_props.push(CardPropertyDefinition {
             id: target_prop_id.to_owned(),
-            name: desired_name.to_owned(),
+            name: match name {
+                ReciprocalName::Asked(name) | ReciprocalName::Default(name) => name.clone(),
+            },
             property_type: PropertyType::Relation,
             options: Vec::new(),
             paired_board_id: Some(source_board_id.to_owned()),

@@ -2,6 +2,8 @@
 //! atomic project unique card IDs (`PREFIX-123`), and deadlock-free two-way board relations.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
+use std::future::{self, Ready};
 
 use fvoci_model::board_template::{
     BoardCardTemplatePatch, CARD_TEMPLATES_PER_BOARD, InstantiateCardTemplateRequest,
@@ -12,7 +14,7 @@ use fvoci_model::{
     ContainerKind, ContainerPatch, ContainerVisibility, JsonMap, PropertyColor, PropertyOption,
     PropertyType, RelationLink, new_id, relation_link_card,
 };
-use fvoci_store::{Store, StoreError, TEMPLATE_SWEEP_LIMIT};
+use fvoci_store::{DueCardTemplate, DueRun, Store, StoreError, TEMPLATE_SWEEP_LIMIT};
 use serde_json::{Value, json};
 
 use crate::common;
@@ -48,6 +50,12 @@ pub(crate) async fn seed_for_tenancy(
         .delete_container(&gone[0].id, user_id)
         .await
         .expect("board deleted");
+}
+
+/// What the sweep is told of each due run here: it makes its card, with the template's
+/// body as one paragraph.
+fn run_as_written(due: &DueCardTemplate) -> Ready<Result<DueRun, Infallible>> {
+    future::ready(Ok(DueRun::Make(simple_body(&due.template.body_markdown))))
 }
 
 fn simple_body(markdown: &str) -> Option<Body> {
@@ -341,14 +349,14 @@ async fn recurring_sweep_deterministic_clock_no_double_fire_and_bounded_limit() 
     let housekeeping = test.system();
     // 1 ms before scheduled run: nothing fires.
     let before = housekeeping
-        .sweep_due_card_templates(monday_9am_kst - 1, TEMPLATE_SWEEP_LIMIT, simple_body)
+        .sweep_due_card_templates(monday_9am_kst - 1, TEMPLATE_SWEEP_LIMIT, run_as_written)
         .await
         .expect("before sweep");
     assert_eq!(before.len(), 0);
 
     // Exactly at Monday 09:00 KST: fires once and advances next_run_at atomically.
     let first_fire = housekeeping
-        .sweep_due_card_templates(monday_9am_kst, TEMPLATE_SWEEP_LIMIT, simple_body)
+        .sweep_due_card_templates(monday_9am_kst, TEMPLATE_SWEEP_LIMIT, run_as_written)
         .await
         .expect("first fire");
     assert_eq!(first_fire.len(), 1);
@@ -368,12 +376,16 @@ async fn recurring_sweep_deterministic_clock_no_double_fire_and_bounded_limit() 
 
     // Immediate retry at exact same timestamp or 10 seconds later must NOT double-fire.
     let retry_same = housekeeping
-        .sweep_due_card_templates(monday_9am_kst, TEMPLATE_SWEEP_LIMIT, simple_body)
+        .sweep_due_card_templates(monday_9am_kst, TEMPLATE_SWEEP_LIMIT, run_as_written)
         .await
         .expect("retry same");
     assert_eq!(retry_same.len(), 0);
     let retry_later = housekeeping
-        .sweep_due_card_templates(monday_9am_kst + 10_000, TEMPLATE_SWEEP_LIMIT, simple_body)
+        .sweep_due_card_templates(
+            monday_9am_kst + 10_000,
+            TEMPLATE_SWEEP_LIMIT,
+            run_as_written,
+        )
         .await
         .expect("retry later");
     assert_eq!(retry_later.len(), 0);
@@ -426,17 +438,17 @@ async fn assert_bounded_sweep_limit(
     }
     let next_day_due = base_ms + 2 * 24 * 60 * 60 * 1000;
     let tick1 = housekeeping
-        .sweep_due_card_templates(next_day_due, TEMPLATE_SWEEP_LIMIT, simple_body)
+        .sweep_due_card_templates(next_day_due, TEMPLATE_SWEEP_LIMIT, run_as_written)
         .await
         .expect("tick1");
     assert_eq!(tick1.len(), TEMPLATE_SWEEP_LIMIT, "first tick capped at 50");
     let tick2 = housekeeping
-        .sweep_due_card_templates(next_day_due, TEMPLATE_SWEEP_LIMIT, simple_body)
+        .sweep_due_card_templates(next_day_due, TEMPLATE_SWEEP_LIMIT, run_as_written)
         .await
         .expect("tick2");
     assert_eq!(tick2.len(), 5, "second tick drains remaining 5");
     let tick3 = housekeeping
-        .sweep_due_card_templates(next_day_due, TEMPLATE_SWEEP_LIMIT, simple_body)
+        .sweep_due_card_templates(next_day_due, TEMPLATE_SWEEP_LIMIT, run_as_written)
         .await
         .expect("tick3");
     assert_eq!(tick3.len(), 0, "third tick finds nothing due");

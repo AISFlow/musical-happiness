@@ -149,6 +149,16 @@ fn a_pool_that_gives_no_connection_is_a_busy_database() {
     }
 }
 
+/// A write whose boards were paired anew while it waited for them, on every attempt,
+/// wrote nothing: it is in the way of nothing the client did wrong, and may be sent again.
+#[test]
+fn a_write_whose_boards_were_paired_while_it_waited_is_a_conflict() {
+    let (status, body) = reported(StoreError::PairingsChanged);
+    assert_eq!(status, 409);
+    assert_eq!(body.problem_type, "/problems/conflict");
+    assert!(body.detail.contains("paired anew"), "{}", body.detail);
+}
+
 #[test]
 fn a_user_the_store_does_not_find_is_not_found_without_the_name() {
     let (status, body) = reported(StoreError::UserNotFound("u1".to_owned()));

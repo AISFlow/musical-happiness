@@ -46,11 +46,17 @@ pub(crate) async fn read_paired_boards(
 
 /// Locks `initial_boards`, `extra_boards`, and every board paired with `initial_boards`
 /// in strictly ascending identifier order, returning the complete locked board set.
+///
+/// The pairings are read before the locks are taken, so once they are held they are
+/// read again: a pairing written while this waited for a board (which a pairing writes
+/// under that board's lock) names a board that is not held, and that board is answered
+/// ([`SyncAttempt::RetryWith`]) for an attempt that holds it too, before the caller has
+/// written anything that a commit of the attempt would keep.
 pub(crate) async fn lock_with_paired_boards(
     scope: &mut Scope<'_>,
     initial_boards: &[&str],
     extra_boards: &BTreeSet<String>,
-) -> Result<BTreeSet<String>, StoreError> {
+) -> Result<SyncAttempt<BTreeSet<String>>, StoreError> {
     let mut all = read_paired_boards(scope, initial_boards).await?;
     for id in initial_boards {
         if is_id(id) {
@@ -59,19 +65,32 @@ pub(crate) async fn lock_with_paired_boards(
     }
     all.extend(extra_boards.iter().cloned());
     containers::lock_containers(scope, all.iter().map(String::as_str)).await?;
-    Ok(all)
+    let missing: BTreeSet<String> = read_paired_boards(scope, initial_boards)
+        .await?
+        .into_iter()
+        .filter(|board| !all.contains(board))
+        .collect();
+    if missing.is_empty() {
+        Ok(SyncAttempt::Done(all))
+    } else {
+        Ok(SyncAttempt::RetryWith(missing))
+    }
 }
 
 /// Synchronizes reciprocal two-way relation links for every card in `written` (`(before, after)`).
 ///
-/// Returns `SyncAttempt::RetryWith` if a concurrent pairing introduced a target board
-/// outside `locked_boards` that cannot be locked in ascending order.
+/// # Errors
+///
+/// Returns [`StoreError::PairingsChanged`] if a card's board is paired with a board
+/// outside `locked_boards` (which [`lock_with_paired_boards`] answers before any write
+/// for the boards it was given), so that the caller's transaction keeps nothing of the
+/// write; and what a reciprocal write refuses.
 pub(crate) async fn sync_cards_after_write(
     scope: &mut Scope<'_>,
     written: &[(Option<Block>, Block)],
     locked_boards: &BTreeSet<String>,
     user_id: &str,
-) -> Result<SyncAttempt<Vec<Block>>, StoreError> {
+) -> Result<Vec<Block>, StoreError> {
     let mut board_cache: HashMap<String, Container> = HashMap::new();
     let mut updated_targets: BTreeMap<String, Block> = BTreeMap::new();
 
@@ -96,7 +115,7 @@ pub(crate) async fn sync_cards_after_write(
                 continue;
             }
             if !locked_boards.contains(&target_board_id) {
-                return Ok(SyncAttempt::RetryWith(BTreeSet::from([target_board_id])));
+                return Err(StoreError::PairingsChanged);
             }
             if !reciprocal_pair_is_valid(
                 scope,
@@ -125,7 +144,7 @@ pub(crate) async fn sync_cards_after_write(
         }
     }
 
-    Ok(SyncAttempt::Done(updated_targets.into_values().collect()))
+    Ok(updated_targets.into_values().collect())
 }
 
 fn paired_relation_specs(board: &Container) -> Vec<(String, String, String)> {

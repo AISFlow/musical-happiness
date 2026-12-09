@@ -58,7 +58,7 @@ const LISTED_BLOCK_COLUMNS: &str = "id, parent_id, created_by, modified_by, type
 /// [`LISTED_LAST_COMMENT_AT`], and alone by [`Store::get_last_comment_at`] (and of many
 /// blocks by [`Store::get_last_comment_at_map`]). `blocks_parent_type_created_at_idx`
 /// answers it.
-const LAST_COMMENT_AT_COLUMN: &str = "(SELECT MAX(c.created_at) FROM blocks c \
+pub(crate) const LAST_COMMENT_AT_COLUMN: &str = "(SELECT MAX(c.created_at) FROM blocks c \
                                       WHERE c.parent_id = blocks.id AND c.type = 'comment')";
 
 /// The column of [`LISTED_BLOCK_COLUMNS`] that says whether there is a body.

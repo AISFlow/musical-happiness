@@ -70,6 +70,10 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "testWebhook",
     // A token the member never made.
     "revokeApiToken",
+    // A card template of the board that was never made.
+    "getBoardCardTemplate",
+    "updateBoardCardTemplate",
+    "instantiateBoardCardTemplate",
     // An organization the member administers that waits to be deleted, and a passkey of
     // the member's to step up with: there is neither.
     "cancelOrgDeletion",

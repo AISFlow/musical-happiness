@@ -175,7 +175,9 @@ pub use board_forms::{FormCard, FormTaken};
 pub use board_ops::{ExportedCardFile, MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
 pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend};
-pub use board_templates::{MaterializedTemplateCard, TEMPLATE_SWEEP_LIMIT};
+pub use board_templates::{
+    DueCardTemplate, DueRun, MaterializedTemplateCard, TEMPLATE_SWEEP_LIMIT,
+};
 pub use body_digest::body_digest;
 pub use body_docs::{DocAsRead, LoggedUpdate, Projection, StoredDoc};
 pub use body_versions::{
