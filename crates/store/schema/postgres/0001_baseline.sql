@@ -4714,6 +4714,12 @@ CREATE POLICY org_wall ON library_item_search USING (
 -- may match (`fvoci_analyzer::Query::rank_tsquery`), never `ts_rank_cd` and never the
 -- whole query: at the analyzer's 1,024-character bound against a text written to match,
 -- `ts_rank` of the whole query took 0.65 s a row and `ts_rank_cd` 70 s.
+--
+-- The pages' helpers look each matching page's node up from the page (`LATERAL`,
+-- `OFFSET 0`): the pages come off their index first and stop at the bound, whatever
+-- the planner thinks of the nodes a caller may see. It took them for few and started
+-- from them, and a query that matched none of their pages read every one (10,000
+-- papers of 20 pages: 87 ms by words, 200 ms by letters).
 CREATE FUNCTION paper_search_pages_fts(
     p_caller_id uuid,
     p_workspace_id uuid,
@@ -4770,7 +4776,11 @@ BEGIN
             li.venue,
             li.citekey
         FROM library_pages AS p
-        JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id
+        JOIN LATERAL (
+            SELECT * FROM dav_nodes AS d
+            WHERE d.org_id = p.org_id AND d.id = p.dav_node_id
+            OFFSET 0
+        ) AS n ON true
         LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
         WHERE p.org_id = v_org
           AND p.search_vector @@ p_tsquery
@@ -4912,7 +4922,11 @@ BEGIN
             li.venue,
             li.citekey
         FROM library_pages AS p
-        JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id
+        JOIN LATERAL (
+            SELECT * FROM dav_nodes AS d
+            WHERE d.org_id = p.org_id AND d.id = p.dav_node_id
+            OFFSET 0
+        ) AS n ON true
         LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
         WHERE p.org_id = v_org
           AND p.content_text ILIKE p_like_pattern

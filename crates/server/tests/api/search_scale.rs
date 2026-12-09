@@ -289,26 +289,39 @@ async fn explain(th: &crate::common::TestServer, org: &str, boards: &str) {
         .store()
         .for_org(org)
         .expect("the organization's scope");
+    let me = th.client.me().await.id;
+    let role = scoped
+        .texts_unchecked("SELECT current_user::text")
+        .await
+        .expect("the server's role")
+        .remove(0);
     for (what, asked) in ASKED {
-        let query = fvoci_analyzer::analyze_query(asked);
+        let Some(query) = fvoci_analyzer::analyze_query(asked) else {
+            continue;
+        };
+        let words = query.tsquery().replace('\'', "''");
+        let rank = query.rank_tsquery().replace('\'', "''");
+        let text = asked.replace('\'', "''");
         let types = "ARRAY['card', 'page', 'entry', 'unit']::text[]";
         let containers = format!("ARRAY[{boards}]::uuid[]");
-        let call = match &query {
-            Some(query) => format!(
-                "workspace_search_fts('{TEST_WORKSPACE_ID}', {containers}, {types}, true, \
-                 '{}'::tsquery, '{}'::tsquery, 40)",
-                query.tsquery().replace('\'', "''"),
-                query.rank_tsquery().replace('\'', "''")
+        let ws = TEST_WORKSPACE_ID;
+        // The pages of the papers as the search asks them: three times its limit of
+        // 20 up to their own 50, twice that taken to rank.
+        let helpers = [
+            format!(
+                "workspace_search_fts('{ws}', {containers}, {types}, true, '{words}'::tsquery, \
+                 '{rank}'::tsquery, 40)"
             ),
-            None => continue,
-        };
-        let letters = format!(
-            "workspace_search_trgm('{TEST_WORKSPACE_ID}', {containers}, {types}, true, '{}', 40)",
-            asked.replace('\'', "''")
-        );
-        for helper in [call, letters] {
-            // The plan inside the helper, as its owner runs it whoever calls it: to the
-            // log of PostgreSQL (`auto_explain`, nested statements), read from there.
+            format!("workspace_search_trgm('{ws}', {containers}, {types}, true, '{text}', 40)"),
+            format!(
+                "paper_search_pages_fts('{me}', '{ws}', 'all', '{words}'::tsquery, \
+                 '{rank}'::tsquery, '{text}', 100)"
+            ),
+            format!("paper_search_pages_trgm('{me}', '{ws}', 'all', '%{text}%', '{text}', 100)"),
+        ];
+        for helper in helpers {
+            // The plan inside the helper, called by the server's role: to the log of
+            // PostgreSQL (`auto_explain`, nested statements), read from there.
             th.execute_as_owner(&format!(
                 "DO $$ BEGIN EXECUTE 'LOAD ''auto_explain'''; \
                  PERFORM set_config('auto_explain.log_min_duration', '0', true); \
@@ -316,7 +329,7 @@ async fn explain(th: &crate::common::TestServer, org: &str, boards: &str) {
                  PERFORM set_config('auto_explain.log_analyze', 'on', true); \
                  PERFORM set_config('auto_explain.log_buffers', 'on', true); \
                  PERFORM set_config('fvoci.org', '{org}', true); \
-                 PERFORM * FROM {helper}; END $$"
+                 SET LOCAL ROLE {role}; PERFORM * FROM {helper}; END $$"
             ))
             .await;
             let plan = scoped
