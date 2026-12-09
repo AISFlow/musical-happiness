@@ -388,6 +388,19 @@ reasons! {
     SystemOrganization => "system_organization", "The instance organization cannot be deleted";
     /// The user has requested too many self-service portable data exports recently.
     PersonalExportRateLimited => "personal_export_rate_limited", "Too many personal data exports";
+    /// The session has not shown its password or a passkey recently enough for what it
+    /// asks.
+    StepUpRequired => "step_up_required", "Step-up required";
+    /// The organization takes a passkey, and no password, to step up its administration.
+    PasskeyStepUpRequired => "passkey_step_up_required", "Passkey step-up required";
+    /// The answer of a passkey's ceremony does not hold.
+    PasskeyRefused => "passkey_refused", "Passkey refused";
+    /// The server is at an address browsers make no passkeys for.
+    PasskeysUnavailable => "passkeys_unavailable", "Passkeys unavailable";
+    /// The account has as many passkeys as one may.
+    TooManyPasskeys => "too_many_passkeys", "Too many passkeys";
+    /// The organization is not one its administrators delete themselves.
+    OrgDeletionRefused => "org_deletion_refused", "Organization deletion refused";
 }
 
 impl Reason {

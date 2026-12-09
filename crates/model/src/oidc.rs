@@ -326,6 +326,9 @@ pub struct LoginOptions {
     /// Active signup valve mode governing self-service registration.
     #[serde(default)]
     pub signup_valve: crate::signup_valve::SignupValve,
+    /// Whether accounts sign in with passkeys here: on a server whose `server_url` is
+    /// `https`, or `http` on `localhost`, which browsers make passkeys for.
+    pub passkeys: bool,
 }
 
 #[cfg(test)]

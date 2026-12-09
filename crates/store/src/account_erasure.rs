@@ -623,10 +623,10 @@ async fn is_own_space_of(scope: &mut Scope<'_>, user_id: &str) -> Result<bool, S
     scope.exists(sql).await
 }
 
-/// Whether the scope's organization is out of use.
+/// Whether the scope's organization is out of use to go with an account (no `purge_after`).
 async fn is_out_of_use(scope: &mut Scope<'_>) -> Result<bool, StoreError> {
     let mut sql = scope.sql("SELECT 1 FROM organizations WHERE deleted_at IS NOT NULL AND id = ");
-    sql.bind(scope.org()?);
+    sql.bind(scope.org()?).push(" AND purge_after IS NULL");
     scope.exists(sql).await
 }
 
