@@ -15,6 +15,7 @@
 -->
 <script lang="ts">
   import BookHeartIcon from '@lucide/svelte/icons/book-heart';
+  import type { Snippet } from 'svelte';
   import LockIcon from '@lucide/svelte/icons/lock';
   import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
   import PlusIcon from '@lucide/svelte/icons/plus';
@@ -65,6 +66,9 @@
     routines?: { active: boolean; onOpen: () => void } | undefined;
     /** The taste and place catalogs of the workspace, the own space's too. */
     catalog?: { active: boolean; onOpen: () => void } | undefined;
+    /** Optional lazy navigation entry for operator-enabled workspace modules. */
+    secretNav?: Snippet<[() => void]> | undefined;
+    onSecretNavOpened?: (() => void) | undefined;
     /** The reader of the workspace; none of an own space, none for a guest. */
     reader?: { active: boolean; onOpen: () => void } | undefined;
     containerHref: (container: ContainerPlace) => string;
@@ -98,6 +102,8 @@
     graph,
     routines,
     catalog,
+    secretNav,
+    onSecretNavOpened,
     reader,
     containerHref,
     favoritePlaces,
@@ -344,6 +350,11 @@
       onclick={catalog.onOpen}
       icon={BookHeartIcon}
     />
+  </div>
+{/if}
+{#if secretNav && !ownSpace && workspace.me?.id}
+  <div class="shrink-0 px-2 pb-1">
+    {@render secretNav(() => onSecretNavOpened?.())}
   </div>
 {/if}
 {#if reader && readerShown}

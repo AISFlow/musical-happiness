@@ -277,13 +277,13 @@ async fn in_the_files(store: &Store, user_id: &str, board_id: &str, username: &s
         .reserve_storage(16, 1024, i64::MAX)
         .await
         .expect("reserve");
-    let id_b = new_id();
+    let (id_b, blob_id) = (new_id(), new_id());
     let d = fvoci_model::Sha256Digest::from(*id_b.as_bytes().first_chunk::<32>().expect("uuid"));
-    let blob_id = new_id();
     let p = fvoci_model::BlobKey::for_id(&blob_id);
     store.mark_writing(&p, i64::MAX).await.expect("mark");
+    let settle = Some(fvoci_store::SettleReservation::new(&res.id, 1024));
     store
-        .commit_uploaded_blob(&blob_id, d, 16, &res.id, 1024, None)
+        .commit_uploaded_blob(&blob_id, d, 16, settle, None)
         .await
         .expect("blob");
     store

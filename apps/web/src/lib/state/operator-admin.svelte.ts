@@ -25,6 +25,8 @@ export type OperatorAdminStatus = 'loading' | 'stepUp' | 'ready' | 'forbidden' |
 export interface OperatorAdminShell {
   report(action: 'load', error: unknown): void;
   onPoliciesUpdated?(): void;
+  /** An organization's secret module was switched: the workspaces are listed again. */
+  onSecretModulesSwitched?(): void;
 }
 
 interface RecentSubjectMutation {
@@ -97,6 +99,7 @@ export class OperatorAdminStore {
     const hooks = {
       intercept: (error: unknown) => this.#intercept(error),
       changed: () => this.refreshOverview(),
+      secretSwitched: () => this.#shell?.onSecretModulesSwitched?.(),
     };
     this.mail = new OperatorMailStore(api, hooks);
     this.plans = new OperatorPlansStore(api, hooks);

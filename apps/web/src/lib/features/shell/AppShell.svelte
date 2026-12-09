@@ -64,6 +64,7 @@
     graph?: { active: boolean; onOpen: () => void } | undefined;
     routines?: { active: boolean; onOpen: () => void } | undefined;
     catalog?: { active: boolean; onOpen: () => void } | undefined;
+    secretNav?: Snippet<[() => void]> | undefined;
     reader?: { active: boolean; onOpen: () => void } | undefined;
     reviewsToday?: boolean;
     learningToday?: boolean;
@@ -106,6 +107,7 @@
     graph,
     routines,
     catalog,
+    secretNav,
     reader,
     reviewsToday = false,
     learningToday = false,
@@ -395,6 +397,8 @@
       graph={graphEntry}
       routines={routinesEntry}
       catalog={catalogEntry}
+      {secretNav}
+      onSecretNavOpened={() => void (sidebar.drawerOpen = false)}
       reader={readerEntry}
       {containerHref}
       favoritePlaces={favoritePlaces && {

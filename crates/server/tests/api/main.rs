@@ -6,6 +6,8 @@
     reason = "integration tests use cross-organization helpers to set up and inspect fixtures"
 )]
 
+mod accounting_data;
+mod accounting_export;
 mod automations;
 mod automations_due;
 mod automations_told;
@@ -108,6 +110,7 @@ mod email_verification_provider;
 mod email_verification_registrant;
 mod email_verification_unseen;
 mod export;
+mod fake_accounting;
 mod fake_anthropic;
 mod fake_geo;
 mod fake_meilisearch;

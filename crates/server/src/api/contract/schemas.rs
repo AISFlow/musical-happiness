@@ -1,7 +1,9 @@
 //! The schema member-presence table for the OpenAPI contract document.
 
+mod accounting;
 mod catalog;
 mod learning;
+mod operator;
 mod passkeys;
 mod tables;
 mod words;
@@ -397,45 +399,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("ProductDailyStat", Members::All),
     ("OperatorProductStats", Members::All),
     ("EntitlementGrantRequest", Members::Only(&["reason"])),
-    (
-        "OperatorUserSearchRequest",
-        Members::Only(&["query", "reason"]),
-    ),
-    ("OperatorUserOrganization", Members::All),
-    (
-        "OperatorUserSummary",
-        Members::AllBut(&[
-            "emailVerifiedAt",
-            "deletedAt",
-            "deleteAfter",
-            "processingSuspendedAt",
-            "processingSuspendedReason",
-            "termsVersion",
-            "privacyVersion",
-        ]),
-    ),
-    ("OperatorUserSearchResponse", Members::All),
-    (
-        "OperatorSuspensionRequest",
-        Members::Only(&["suspended", "reason"]),
-    ),
-    (
-        "OperatorSuspensionResult",
-        Members::AllBut(&["processingSuspendedAt", "processingSuspendedReason"]),
-    ),
-    (
-        "OperatorAuditEntry",
-        Members::AllBut(&[
-            "actorUserId",
-            "subjectUserId",
-            "targetOrgId",
-            "inspectedAt",
-            "inspectedBy",
-        ]),
-    ),
-    ("OperatorAuditPage", Members::AllBut(&["nextBefore"])),
-    ("OperatorAuditInspectRequest", Members::Only(&["upToId"])),
-    ("OperatorAuditInspectResult", Members::All),
     ("MailSuppression", Members::All),
     ("MailSuppressionPage", Members::AllBut(&["nextBefore"])),
     ("MailSuppressionLookup", Members::AllBut(&["suppression"])),
@@ -452,7 +415,10 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("UserSettings", Members::AsWritten),
     ("UnreadNotifications", Members::All),
     ("UserOrganization", Members::All),
-    ("UserWorkspace", Members::All),
+    (
+        "UserWorkspace",
+        Members::AllBut(&["secretAccountingEnabled"]),
+    ),
     ("WorkspaceMember", Members::All),
     ("Page", Members::All),
     ("PageWithReactions", Members::AllBut(&["reactions"])),

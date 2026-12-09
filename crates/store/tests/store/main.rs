@@ -120,6 +120,7 @@ mod revision_sources;
 mod revisions;
 mod routines;
 mod search_outbox;
+mod secret_modules;
 mod session_origin;
 mod sessions;
 mod setup;

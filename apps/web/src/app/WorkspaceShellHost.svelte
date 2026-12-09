@@ -14,6 +14,7 @@
   const orgDeletionBannerChunk = new LazyChunk(
     () => import('$lib/features/organization/OrgDeletionBanner.svelte'),
   );
+  const secretNavChunk = new LazyChunk(() => import('./AccountingNavButton.svelte'));
 
   /** The address of the page asked for a part of the settings, and they were opened: once a page. */
   let settingsPartTaken = false;
@@ -263,6 +264,10 @@
     const workspaceId = workspace.info?.id;
     if (workspaceId) router.go({ kind: 'catalog', workspaceId });
   };
+  const openSecretModule = (slug: string): void => {
+    const workspaceId = workspace.info?.id;
+    if (workspaceId) router.go({ kind: 'workspaceModule', workspaceId, slug });
+  };
   const openReader = (): void => {
     const workspaceId = workspace.info?.id;
     if (workspaceId) router.go({ kind: 'reader', workspaceId });
@@ -354,6 +359,20 @@
   {/if}
 {/snippet}
 
+{#snippet secretModuleNav(afterOpen: () => void)}
+  <LazyView chunk={secretNavChunk} quiet>
+    {#snippet children(SecretNavButton)}
+      <SecretNavButton
+        active={router.route.kind === 'workspaceModule'}
+        onOpen={(slug: string) => {
+          openSecretModule(slug);
+          afterOpen();
+        }}
+      />
+    {/snippet}
+  </LazyView>
+{/snippet}
+
 <AppShell
   {workspace}
   {initialSearch}
@@ -387,6 +406,9 @@
     : undefined}
   catalog={workspace.backend.catalogs
     ? { active: router.route.kind === 'catalog', onOpen: openCatalog }
+    : undefined}
+  secretNav={workspace.secretAccountingEnabled && workspace.backend.accountingData
+    ? secretModuleNav
     : undefined}
   reader={readerIn(workspace.backend, workspace.info)
     ? { active: router.route.kind === 'reader', onOpen: openReader }

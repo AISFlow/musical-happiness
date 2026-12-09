@@ -8,6 +8,7 @@ mod accept_language;
 mod access;
 mod account_deletion;
 mod account_erasure;
+mod accounting_data;
 mod ai;
 mod api_tokens;
 mod assembly;
@@ -83,6 +84,7 @@ mod onboarding;
 mod operator_compliance;
 mod operator_mail;
 mod operator_plans;
+mod operator_secret_modules;
 mod org_admin;
 mod org_deletion;
 mod organizations;
@@ -318,17 +320,14 @@ struct Inner {
     metrics: Metrics,
     /// Work that continues after a response was sent: websocket broadcasts and webhooks.
     background: TaskTracker,
-    /// Held while a user's default category is looked for and created, so that two
-    /// requests of a new user do not each create one.
+    /// Held while a user's default category is found or made: two requests make one.
     default_category: tokio::sync::Mutex<()>,
     /// Held while an upload session is opened (`uploads::create_tus_upload`) so pending
     /// session-count and byte-share checks stay serialized with row insertion.
     opening_upload: tokio::sync::Mutex<()>,
-    /// Held while the list of whom to tell is worked off (`notifications::tend`): one
-    /// run at a time.
+    /// Held while whom to tell is worked off (`notifications::tend`): one run at a time.
     telling: tokio::sync::Mutex<()>,
-    /// The turns of telling the reactions to a block (`reactions::TellingTurns`): what
-    /// is read last of a block is told last.
+    /// The turns of telling a block's reactions: what is read last is told last.
     telling_reactions: reactions::TellingTurns,
     /// Per-server & per-org large upload caps, in-flight S3 part semaphore, and active sink tracking.
     upload_concurrency: upload_limits::UploadConcurrency,
@@ -362,6 +361,8 @@ struct Inner {
     assistant: crate::ai::Assistant,
     /// The server-side Google Maps Platform proxy and operator-key hourly limits.
     geo: crate::geo::GeoProxy,
+    /// The client of the operator's accounting data service, if one is configured.
+    accounting: Option<accounting_data::AccountingBridge>,
     /// The client of the reader: the pages and feeds the workspaces' members name.
     reader: reader::ReaderClient,
     /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
@@ -409,8 +410,7 @@ impl App {
         self.store.clock().now_millis()
     }
 
-    /// Overrides the clock used by course schedule "today" calculations in tests.
-    /// Pass `None` to restore the real system clock.
+    /// Overrides the clock of course schedules' "today" in tests; `None` restores the real one.
     ///
     /// # Panics
     ///

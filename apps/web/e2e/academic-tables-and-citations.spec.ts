@@ -8,14 +8,17 @@
  * in, the studio working on, and one refused in the middle of a long line
  * whose rest it would send too; and on a phone (390 × 844) every field at
  * least 16 px, nothing wider than the screen, while on a desktop
- * (1280 × 800) the table shows whole.
+ * (1280 × 800) the table shows whole. The studio belongs to the secret accounting
+ * data module, which the operator turns on in `/admin` first: while it is off, no
+ * body's slash menu offers it.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { boardPath } from './address.ts';
+import { slashLacks, turnOnAccountingModule } from './secret-modules.support.ts';
 import { openApp } from './shell.support.ts';
 import { slash } from './tables.support.ts';
-import { nameThePage, newWiki, pageBody } from './wiki.support.ts';
+import { goInside, nameThePage, newWiki, pageBody } from './wiki.support.ts';
 
 test.describe.configure({ mode: 'parallel', timeout: 90_000 });
 
@@ -35,9 +38,10 @@ const BIB = [
 /** The address of the DOI in `BIB`, an underscore in it. */
 const DOI = 'https://doi.org/10.1007/978-3-319-12345-6_3';
 
-/** A new wiki's first page, named, its body ready to be written. */
-async function newPage(page: Page): Promise<Locator> {
-  await openApp(page);
+/** A new wiki's first page, named, its body ready to be written; the module on unless `off`. */
+async function newPage(page: Page, off = false): Promise<Locator> {
+  await openApp(page, '/?org=1');
+  if (!off) await turnOnAccountingModule(page);
   await newWiki(page, 'Thesis');
   await page.getByTestId('wiki-first-page').click();
   await nameThePage(page, 'Chapter 4');
@@ -156,6 +160,19 @@ for (const [name, size] of [
   });
 }
 
+test('while the module is off, no body offers the studios, nor the workspace its page', async ({
+  page,
+}) => {
+  const body = await newPage(page, true);
+  await body.click();
+  await slashLacks(page, 'academic', 'Academic table or citation');
+  await slashLacks(page, '감사', /^Compare filings/);
+  await expect(page.getByTestId('open-accounting-data')).toHaveCount(0);
+  const workspaceId = new URL(page.url()).pathname.split('/')[2] ?? '';
+  await goInside(page, `/w/${workspaceId}/accounting-data`);
+  await expect(page.getByTestId('not-found')).toBeVisible();
+});
+
 test('BibTeX pasted is cited in APA and KCI, and its reference list goes in', async ({ page }) => {
   await page.setViewportSize(PHONE);
   const body = await newPage(page);
@@ -197,7 +214,7 @@ test('BibTeX pasted is cited in APA and KCI, and its reference list goes in', as
 
 test("a CSV file becomes a card body's descriptive table with its codebook", async ({ page }) => {
   await page.setViewportSize(DESKTOP);
-  await page.goto('/');
+  await page.goto('/?org=1');
   await expect(page.getByTestId('board-page')).toBeVisible();
   const place = await page.evaluate(async () => {
     const { backend } = window.fvociDev;
@@ -210,7 +227,8 @@ test("a CSV file becomes a card body's descriptive table with its codebook", asy
     if (!card) throw new Error('no card');
     return { boardId: board.id, viewId: view?.id ?? '', cardId: card.id };
   });
-  await page.goto(boardPath(place.boardId, place.viewId, place.cardId));
+  await turnOnAccountingModule(page);
+  await goInside(page, boardPath(place.boardId, place.viewId, place.cardId));
   await expect(page.getByTestId('card-body')).toHaveAttribute('data-editor', 'ready');
   const body = page.getByTestId('card-body').locator('[contenteditable]').first();
   await openStudio(page, body);

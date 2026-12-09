@@ -15,6 +15,27 @@ pub(in super::super) fn workspace_routes()
 // identifier of nothing; `{partNumber}` with 1, `{emoji}` with 👍.
 pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
     ("GET", "", "getWorkspace"),
+    ("GET", "/accounting-data/status", "getAccountingDataStatus"),
+    (
+        "GET",
+        "/accounting-data/dictionary",
+        "getAccountingDictionary",
+    ),
+    (
+        "POST",
+        "/accounting-data/preview",
+        "previewAccountingExtraction",
+    ),
+    (
+        "POST",
+        "/accounting-data/export-to-drive",
+        "exportAccountingExtraction",
+    ),
+    (
+        "POST",
+        "/accounting-data/lineage",
+        "resolveAccountingLineage",
+    ),
     (
         "GET",
         "/containers/{containerId}/teams",

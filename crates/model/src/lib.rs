@@ -3,6 +3,7 @@
 #[macro_use]
 mod words;
 mod account_deletion;
+pub mod accounting_data;
 mod ai;
 mod allowlist;
 mod api_token;
@@ -322,8 +323,6 @@ pub use handle::{
     derive_handle_base, handle, handle_member, made_handle_in_password, numbered_handles,
     random_handle,
 };
-pub use hidden::is_invisible_or_control;
-pub use id::{is_id, new_id};
 pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
     Invitation, InvitationMail, InvitationPreview, InvitationToken, NewInvitation,
@@ -497,3 +496,4 @@ pub use webhook::{
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;
 pub use {client_config::ClientConfig, comment_version::CommentVersion, deleted_item::DeletedItem};
+pub use {hidden::is_invisible_or_control, id::is_id, id::new_id};

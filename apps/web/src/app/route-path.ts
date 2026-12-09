@@ -81,6 +81,7 @@ export type Route =
   | { readonly kind: 'migrate'; readonly workspaceId: string }
   /** The taste and place catalogs of the workspace. */
   | { readonly kind: 'catalog'; readonly workspaceId: string }
+  | { readonly kind: 'workspaceModule'; readonly workspaceId: string; readonly slug: string }
   /** The reader of a shared workspace, with an item open (`?item=`). */
   | { readonly kind: 'reader'; readonly workspaceId: string; readonly readerItemId?: string };
 
@@ -124,6 +125,7 @@ export interface RouteFields {
   /** With `fileId`, the container of a file open in the document studio. */
   readonly containerId?: string | undefined;
   readonly fileId?: string | undefined;
+  readonly slug?: string | undefined;
   /** With `kind: 'reader'`, the item open in the reader. */
   readonly readerItemId?: string | undefined;
 }
@@ -160,6 +162,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'routines':
     case 'migrate':
     case 'catalog':
+    case 'workspaceModule':
     case 'reader':
       return route.workspaceId;
     default:
@@ -337,6 +340,9 @@ export function settled(target: RouteTarget): Route {
   ) {
     return { kind: route.kind, workspaceId };
   }
+  if (route.kind === 'workspaceModule' && route.slug) {
+    return { kind: 'workspaceModule', workspaceId, slug: route.slug };
+  }
   if (route.kind === 'reader') {
     const readerItemId = route.readerItemId || undefined;
     return { kind: 'reader', workspaceId, ...(readerItemId ? { readerItemId } : {}) };
@@ -435,6 +441,11 @@ export function routePath(target: RouteTarget, basePath: string): string {
     case 'routines':
     case 'migrate':
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/${next.kind}`, basePath);
+    case 'workspaceModule':
+      return buildUrl(
+        `/w/${encodeURIComponent(next.workspaceId)}/${encodeURIComponent(next.slug)}`,
+        basePath,
+      );
     case 'reader': {
       const item = next.readerItemId ? `?item=${encodeURIComponent(next.readerItemId)}` : '';
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/reader`, basePath) + item;
