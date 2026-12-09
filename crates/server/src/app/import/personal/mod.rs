@@ -44,7 +44,8 @@ use fvoci_store::PersonalBoardAppend;
 
 use super::ImportOptions;
 use super::summary::{
-    BundleLimits, ImportCounts, ImportFormat, ImportSummary, ImportWarningCode, truncate_chars,
+    BundleLimits, ImportCounts, ImportFormat, ImportSummary, ImportWarning, ImportWarningCode,
+    truncate_chars,
 };
 use crate::app::{App, CREATE_ENTRY_DENIED, Changes};
 use crate::error::AppError;
@@ -229,34 +230,17 @@ impl App {
                 }
             }
         }
-        let appended = appended.ok_or_else(|| {
+        let mut appended = appended.ok_or_else(|| {
             AppError::conflict("the board changed concurrently; please retry the import")
         })?;
 
-        for warn in plan_warnings {
-            draft
-                .summary
-                .push_warning(warn.code, warn.item, warn.reason);
-        }
-        // Set only where a repeating card was stored, not where each was a duplicate.
-        if appended.board.due_date_property_id != board.due_date_property_id
-            || appended.board.done_when != board.done_when
-        {
-            draft.summary.push_warning(
-                ImportWarningCode::MarkdownDegraded,
-                &board.title,
-                "the board had no due date or done rule, which repeating cards need: the \
-                 import set them, and they hold for every card of the board",
-            );
-        }
-        for (uid, title) in appended.skipped_duplicates {
-            let item = if title.is_empty() { uid.clone() } else { title };
-            draft.summary.push_skipped(
-                ImportWarningCode::DuplicateSkipped,
-                item,
-                format!("duplicate iCalendar UID skipped: {uid}"),
-            );
-        }
+        say_what_was_appended(
+            &mut draft.summary,
+            &board,
+            &appended.board,
+            plan_warnings,
+            std::mem::take(&mut appended.skipped_duplicates),
+        );
 
         let created_cards = appended
             .blocks
@@ -432,4 +416,37 @@ pub(super) fn normalize_title(raw: &str, fallback: &str, summary: &mut ImportSum
         return truncate_chars(trimmed, BLOCK_TITLE_MAX_CHARS);
     }
     trimmed.to_owned()
+}
+
+/// Says what an append did beside its cards: what its plan gave up, the board's rules if
+/// it set them (only where a repeating card was stored, not where each was a duplicate),
+/// and the events the board already had.
+fn say_what_was_appended(
+    summary: &mut ImportSummary,
+    before: &Container,
+    after: &Container,
+    plan_warnings: Vec<ImportWarning>,
+    skipped: Vec<(String, String)>,
+) {
+    for warn in plan_warnings {
+        summary.push_warning(warn.code, warn.item, warn.reason);
+    }
+    if after.due_date_property_id != before.due_date_property_id
+        || after.done_when != before.done_when
+    {
+        summary.push_warning(
+            ImportWarningCode::MarkdownDegraded,
+            &before.title,
+            "the board had no due date or done rule, which repeating cards need: the import \
+             set them, and they hold for every card of the board",
+        );
+    }
+    for (uid, title) in skipped {
+        let item = if title.is_empty() { uid.clone() } else { title };
+        summary.push_skipped(
+            ImportWarningCode::DuplicateSkipped,
+            item,
+            format!("duplicate iCalendar UID skipped: {uid}"),
+        );
+    }
 }
