@@ -73,7 +73,12 @@
   }: Props = $props();
 </script>
 
-<svelte:window onmouseupcapture={focus.released} />
+<svelte:window
+  onmouseupcapture={() => {
+    focus.released();
+    arrowEdit.released();
+  }}
+/>
 
 <div
   data-testid="gantt-scroller"
@@ -165,6 +170,7 @@
         onfocuskey={arrowEdit.setFocused}
         onselect={arrowEdit.select}
         onfocused={arrowEdit.focusedButton}
+        onpressed={arrowEdit.buttonPressed}
       />
     </div>
   </div>
