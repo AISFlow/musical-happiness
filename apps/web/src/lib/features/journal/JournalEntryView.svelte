@@ -15,6 +15,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isComposing } from '$lib/keys.ts';
   import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
+  import { browserTimeZone } from '$lib/regional.ts';
   import { displayDateTime } from '$lib/logic/format.ts';
   import type { JournalEntryStore } from '$lib/state/journal-entry.svelte.ts';
   import {
@@ -181,7 +182,7 @@
             <time datetime={new Date(detail.recordedAt).toISOString()}>
               {displayDateTime(detail.recordedAt, {
                 locale,
-                timeZone: timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+                timeZone: timeZone || browserTimeZone(),
                 hourCycle: hourCycle ?? 'h23',
               })}
             </time>

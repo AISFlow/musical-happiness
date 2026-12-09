@@ -2873,7 +2873,7 @@
   "operator_subtitle": "개인정보보호법 법정 운영 관리 콘솔",
   "operator_back": "작업 공간으로 돌아가기",
   "operator_scope_notice_label": "운영 콘솔 열람 범위 안내",
-  "operator_scope_notice": "이 콘솔은 운영 메타데이터만 다루며, 워크스페이스·개인 공간·다이어리 본문에는 접근하지 않습니다.",
+  "operator_scope_notice": "이 콘솔은 법정 운영 메타데이터만 다루며, 고객 보드·위키·학습·개인 공간·일기 본문은 기술적으로 열람할 수 없습니다.",
   "operator_loading": "서비스 운영 관리 화면을 불러오는 중…",
   "operator_working": "처리하는 중…",
   "operator_retry": "다시 시도",

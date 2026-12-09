@@ -5,6 +5,7 @@
 import { CalendarDateTime, fromAbsolute, toZoned } from '@internationalized/date';
 
 import { dateOfInstant, parseCalendarDate, type CalendarDate } from '$lib/logic/dates.ts';
+import { browserTimeZone } from '$lib/regional.ts';
 import {
   JOURNAL_MAX_TAGS,
   JOURNAL_TAG_MAX_CHARS,
@@ -23,7 +24,7 @@ export function groupEntriesByDay(
   entries: readonly JournalEntrySummary[],
   timeZone: string | undefined,
 ): JournalDayGroup[] {
-  const tz = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const tz = timeZone || browserTimeZone();
   const groups: { date: CalendarDate; entries: JournalEntrySummary[] }[] = [];
   for (const entry of entries) {
     const day = dateOfInstant(entry.recordedAt, tz);
@@ -51,7 +52,7 @@ export function formatEntryTime(
 
 /** Formats epoch ms into a `<input type="datetime-local">` value (`YYYY-MM-DDTHH:MM`) in `timeZone`. */
 export function toDateTimeLocal(ms: number, timeZone?: string): string {
-  const tz = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const tz = timeZone || browserTimeZone();
   const zoned = fromAbsolute(ms, tz);
   const pad = (n: number, width = 2): string => String(n).padStart(width, '0');
   return `${pad(zoned.year, 4)}-${pad(zoned.month)}-${pad(zoned.day)}T${pad(zoned.hour)}:${pad(zoned.minute)}`;
@@ -77,7 +78,7 @@ export function fromDateTimeLocal(value: string, timeZone?: string): number | un
   ) {
     return undefined;
   }
-  const tz = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const tz = timeZone || browserTimeZone();
   try {
     const dt = new CalendarDateTime(year, month, day, hour, minute, second);
     const ms = toZoned(dt, tz).toDate().getTime();

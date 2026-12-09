@@ -6,6 +6,7 @@
 import type { DocNode } from '../editor/schema.ts';
 import { calendarDate, startOfDay } from '../logic/dates.ts';
 import type { Container, ContainerVisibility } from '../logic/wire.ts';
+import { browserTimeZone } from '../regional.ts';
 
 import type { ContainerRole } from './backend-model.ts';
 import type { BodyVersions } from './body-versions.ts';
@@ -165,7 +166,7 @@ export function monthBounds(
   const year = Number(match[1]);
   const monthNum = Number(match[2]);
   if (monthNum < 1 || monthNum > 12) return undefined;
-  const tz = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const tz = timeZone || browserTimeZone();
   const from = startOfDay(calendarDate(year, monthNum, 1), tz);
   const to =
     year === 9999 && monthNum === 12

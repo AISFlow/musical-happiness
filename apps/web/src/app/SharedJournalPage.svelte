@@ -10,6 +10,7 @@
   import { isBlockId } from '$lib/editor/schema.ts';
   import JournalTimeline from '$lib/features/journal/JournalTimeline.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { browserTimeZone } from '$lib/regional.ts';
   import { pane } from '$lib/layout/room.svelte.ts';
   import { displayDateTime } from '$lib/logic/format.ts';
   import { isBackendError, type Backend } from '$lib/state/backend.ts';
@@ -294,7 +295,7 @@
           >
             {displayDateTime(detail.recordedAt, {
               locale,
-              timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+              timeZone: browserTimeZone(),
               hourCycle: 'h23',
             })}
           </time>
