@@ -330,7 +330,7 @@
               boardViews={embeddedBoards(workspace).host}
               transclusions={embeddedTransclusions(workspace).hostFor(page.pageId)}
               keep={() => keepVersion(pageVersions(page))}
-              {...studios.slash}
+              {...studios.slashFor(workspace.secretAccountingEnabled)}
               onEditor={(editor: TiptapEditor) => {
                 pageEditor = { pageId: page.pageId, editor };
                 studios.adopt(page.pageId, editor);
@@ -489,4 +489,4 @@
   />
 {/if}
 
-<BodyStudiosHost {studios} />
+<BodyStudiosHost {studios} secret={workspace.secretAccountingEnabled} />

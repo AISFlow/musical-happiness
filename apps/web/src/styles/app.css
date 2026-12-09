@@ -20,6 +20,8 @@
 @source not '../../messages';
 /* The viewer's frame is a page of its own, drawn by its own style sheet (frame.css). */
 @source not '../viewer-frame';
+/* The `ordinal` of a place a trip note names is its number on the map, not the utility. */
+@source not inline('ordinal');
 
 @custom-variant dark (&:is(.dark *));
 

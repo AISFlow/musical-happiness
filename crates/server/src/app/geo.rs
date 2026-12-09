@@ -398,7 +398,7 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 400 on invalid `day` or when no geocoded stops exist, 403 (`external_geo_disabled`)
+    /// Returns 400 on invalid `day` or when the notes name no place, 403 (`external_geo_disabled`)
     /// or access denial, 404 if trip missing, 429 (`geo_rate_limited`), or
     /// 503 (`geo_not_configured`, `geo_key_unreadable`, `geo_unavailable`).
     pub async fn trip_static_map(
@@ -419,28 +419,32 @@ impl App {
         let on = self.reach(user_id, container_id).await?;
         on.require(ContainerPermission::View, TRIP_GEO_READ_DENIED)?;
         let settings = self.store().get_trip_settings(container_id).await?;
-        let key = self.require_active_geo_key(user_id, &settings).await?;
-        let stops = self.store().list_trip_stops(container_id).await?;
-        let mut markers = Vec::new();
-        let mut polylines = Vec::new();
-        for stop in stops {
-            if day_date.is_some_and(|day| stop.day_date != day) {
-                continue;
-            }
-            if let (Some(lat), Some(lng)) = (stop.lat, stop.lng) {
-                markers.push(GeoPoint { lat, lng });
-            }
-            if let Some(poly) = stop.route_polyline
-                && !poly.is_empty()
-            {
-                polylines.push(poly);
-            }
+        if !settings.allow_external_geo {
+            return Err(external_geo_disabled());
         }
-        if markers.is_empty() && polylines.is_empty() {
+        // The places the notes' editors typed, as an export has them.
+        self.write_container_bodies(container_id).await?;
+        let read = self.store().read_trip(container_id).await?;
+        if !read.settings.allow_external_geo {
+            return Err(external_geo_disabled());
+        }
+        let (_, plan) = super::trip_exports::places_off_thread(read.notes).await?;
+        let markers: Vec<GeoPoint> = plan
+            .places
+            .into_iter()
+            .filter(|place| day_date.is_none_or(|day| place.day_date.as_deref() == Some(day)))
+            .map(|place| GeoPoint {
+                lat: place.place.lat,
+                lng: place.place.lng,
+            })
+            .collect();
+        if markers.is_empty() {
             return Err(AppError::bad_request(
-                "no geocoded stops or polylines are available to render a map",
+                "the trip's notes name no place to render a map of",
             ));
         }
+        let key = self.require_active_geo_key(user_id, &read.settings).await?;
+        let polylines = Vec::new();
         let spec = StaticMapSpec {
             width,
             height,

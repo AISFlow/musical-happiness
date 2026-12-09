@@ -25,6 +25,30 @@ export function currencyExponent(code: string): number {
   return 2;
 }
 
+/** An amount in minor units, written in its currency for `locale`. */
+export function formatMoney(minor: number, currency: string, locale: string): string {
+  const exponent = currencyExponent(currency);
+  const amount = minor / 10 ** exponent;
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency: currency.toUpperCase(),
+      maximumFractionDigits: exponent,
+      minimumFractionDigits: exponent,
+    }).format(amount);
+  } catch {
+    return `${amount.toFixed(exponent)} ${currency}`;
+  }
+}
+
+/** Minor units from what a person typed (`12.5`, `12,000`), for `currency`; undefined for nonsense. */
+export function parseMoney(text: string, currency: string): number | undefined {
+  const cleaned = text.replace(/[\s,]/g, '');
+  const exponent = currencyExponent(currency);
+  if (!new RegExp(`^\\d+(\\.\\d{0,${String(exponent)}})?$`).test(cleaned)) return undefined;
+  return Math.round(Number(cleaned) * 10 ** exponent);
+}
+
 /**
  * `amountMinor` of `currency` in minor units of `home`, at `rates` (one unit of
  * the currency is `rate` units of home); `undefined` without a usable rate.

@@ -1,0 +1,302 @@
+<!--
+  The head of a trip: its title and sums, its offline files (the workbook, GPX,
+  GeoJSON and a calendar, the workbook's template) and, for an editor, a
+  workbook written over the trip and the trip's settings; the tabs that choose
+  the pane on a phone; and what went wrong, or what a workbook gave.
+-->
+<script lang="ts">
+  import DownloadIcon from '@lucide/svelte/icons/download';
+  import SettingsIcon from '@lucide/svelte/icons/settings';
+  import type { Snippet } from 'svelte';
+
+  import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
+  import type { MenuAction } from '$lib/components/menu/actions.ts';
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
+  import { saveBlob } from '$lib/save.ts';
+  import type { TripExportFormat } from '$lib/state/trip-types.ts';
+  import type { TripStore } from '$lib/state/trip.svelte.ts';
+  import { Button } from '$lib/ui/button/index.js';
+
+  import type { TripShown, TripTabName } from './trip-format.ts';
+  import TripSettingsDrawer from './TripSettingsDrawer.svelte';
+
+  interface Props {
+    trip: TripShown;
+    edit?: TripStore | undefined;
+    own: boolean;
+    /** The way of all the days, in kilometers. */
+    totalKm: number;
+    tab: TripTabName;
+    onTab: (tab: TripTabName) => void;
+    tools?: Snippet | undefined;
+    notice?: Snippet | undefined;
+    onReplace?: ((file: File) => void) | undefined;
+  }
+
+  let { trip, edit, own, totalKm, tab, onTab, tools, notice, onReplace }: Props = $props();
+
+  let settingsOpen = $state(false);
+  let settingsKey = $state(0);
+  let settingsButton = $state<HTMLElement | null>(null);
+  let menuOpen = $state(false);
+  let workbook = $state<HTMLInputElement | null>(null);
+
+  const uid = $props.id();
+  const TABS: readonly { id: TripTabName; label: () => string }[] = [
+    { id: 'notes', label: m.trip_tab_notes },
+    { id: 'map', label: m.trip_tab_map },
+    { id: 'money', label: m.trip_tab_money },
+  ];
+
+  async function save(format: TripExportFormat | 'template'): Promise<void> {
+    if (!edit) return;
+    try {
+      const api = await edit.api();
+      const file =
+        format === 'template'
+          ? await api.templateXlsx(edit.workspaceId)
+          : await api.exportFile(edit.workspaceId, edit.tripId, format);
+      saveBlob(file.bytes, file.name);
+    } catch (error) {
+      edit.problem = error;
+    }
+  }
+
+  const actions = $derived<MenuAction[]>([
+    ...(['xlsx', 'gpx', 'geojson', 'ics'] as const).map((format) => ({
+      id: format,
+      label: m.trip_export_as({ format: `.${format}` }),
+      run: () => void save(format),
+    })),
+    { id: 'template', label: m.trip_template_xlsx(), run: () => void save('template') },
+    ...(onReplace
+      ? [
+          {
+            id: 'replace',
+            label: m.trip_replace_xlsx(),
+            separated: true,
+            run: () => {
+              workbook?.click();
+            },
+          },
+        ]
+      : []),
+  ]);
+
+  /** Arrow keys move between the tabs, as a tab list does. */
+  function onTabKey(event: KeyboardEvent): void {
+    const at = TABS.findIndex((one) => one.id === tab);
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    const next = TABS[(at + step + TABS.length) % TABS.length];
+    if (!next) return;
+    onTab(next.id);
+    document.getElementById(`${uid}-tab-${next.id}`)?.focus();
+  }
+</script>
+
+<header class="trip-head" inert={paneCovered() || undefined}>
+  <div class="trip-bar">
+    <h1 class="trip-title" data-testid="trip-title">
+      {#if trip.container.icon}<span aria-hidden="true">{trip.container.icon}</span>{/if}
+      {trip.container.title || m.trip_untitled()}
+    </h1>
+    <span class="trip-sums" data-testid="trip-summary">
+      {#if trip.settings.startDate}
+        {trip.settings.startDate}{trip.settings.endDate ? ` – ${trip.settings.endDate}` : ''}
+      {:else}
+        {m.trip_no_dates()}
+      {/if}
+      · {m.trip_total_km({
+        km: totalKm < 10 ? Math.round(totalKm * 10) / 10 : Math.round(totalKm),
+      })}
+    </span>
+    <span class="trip-tools">
+      {#if edit}
+        <ActionMenu bind:open={menuOpen} title={m.trip_offline_files()} {actions} align="end">
+          {#snippet trigger(props: Record<string, unknown>)}
+            <Button
+              {...props}
+              variant="ghost"
+              size="sm"
+              class="roomy:min-h-touch"
+              data-testid="trip-export"
+            >
+              <DownloadIcon />
+              {m.trip_offline_files()}
+            </Button>
+          {/snippet}
+        </ActionMenu>
+      {/if}
+      {@render tools?.()}
+      {#if edit?.canEdit}
+        <IconButton
+          bind:ref={settingsButton}
+          label={m.trip_settings()}
+          data-testid="trip-settings"
+          onclick={() => {
+            settingsKey += 1;
+            settingsOpen = true;
+          }}
+        >
+          <SettingsIcon />
+        </IconButton>
+      {/if}
+    </span>
+  </div>
+  {#if onReplace}
+    <input
+      bind:this={workbook}
+      type="file"
+      accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      class="trip-file"
+      data-testid="trip-replace-xlsx"
+      tabindex="-1"
+      aria-hidden="true"
+      onchange={(event) => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (file) onReplace(file);
+      }}
+    />
+  {/if}
+  {#if edit?.problem}
+    <p class="trip-problem" role="alert" data-testid="trip-problem">
+      {m.trip_change_refused()}
+      <button type="button" class="trip-problem-close" onclick={() => (edit.problem = undefined)}>
+        {m.ui_close()}
+      </button>
+    </p>
+  {/if}
+  {#if notice}
+    <div class="trip-notice" role="status" data-testid="trip-notice">{@render notice()}</div>
+  {/if}
+  <div
+    class="trip-tabs"
+    role="tablist"
+    tabindex="-1"
+    aria-label={m.trip_tabs()}
+    onkeydown={onTabKey}
+  >
+    {#each TABS as one (one.id)}
+      <button
+        type="button"
+        role="tab"
+        id={`${uid}-tab-${one.id}`}
+        aria-selected={tab === one.id}
+        tabindex={tab === one.id ? 0 : -1}
+        data-testid={`trip-tab-${one.id}`}
+        class="trip-tab"
+        onclick={() => {
+          onTab(one.id);
+        }}
+      >
+        {one.label()}
+      </button>
+    {/each}
+  </div>
+</header>
+
+{#if edit && settingsOpen}
+  {#key settingsKey}
+    <TripSettingsDrawer
+      bind:open={settingsOpen}
+      {trip}
+      {edit}
+      {own}
+      returnFocus={() => settingsButton}
+    />
+  {/key}
+{/if}
+
+<style>
+  .trip-head {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem 0;
+    border-bottom: 1px solid var(--border);
+    background: var(--background);
+  }
+  .trip-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    align-items: center;
+  }
+  .trip-title {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    min-width: 0;
+    font-size: var(--text-xl);
+    font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+  .trip-sums {
+    color: var(--muted-foreground);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+  }
+  .trip-tools {
+    display: flex;
+    gap: 0.25rem;
+    align-items: center;
+    margin-inline-start: auto;
+  }
+  .trip-file {
+    display: none;
+  }
+  .trip-tabs {
+    display: flex;
+    gap: 0.25rem;
+  }
+  .trip-tab {
+    min-height: 2.75rem;
+    padding: 0 0.75rem;
+    color: var(--muted-foreground);
+    border-bottom: 2px solid transparent;
+    font-size: var(--text-sm);
+    white-space: nowrap;
+  }
+  .trip-tab[aria-selected='true'] {
+    color: var(--foreground);
+    border-bottom-color: var(--primary);
+    font-weight: 600;
+  }
+  .trip-problem,
+  .trip-notice {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.5rem;
+    align-items: center;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-md);
+    font-size: var(--text-sm);
+  }
+  .trip-problem {
+    background: color-mix(in oklab, var(--destructive) 12%, transparent);
+    color: var(--destructive);
+  }
+  .trip-notice {
+    background: var(--muted);
+  }
+  .trip-problem-close {
+    margin-inline-start: auto;
+    min-height: 2.75rem;
+    padding: 0 0.5rem;
+    text-decoration: underline;
+  }
+  .trip-tab:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  @media (min-width: 1024px) {
+    .trip-tabs {
+      display: none;
+    }
+  }
+</style>

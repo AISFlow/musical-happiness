@@ -36,11 +36,11 @@ export interface OnPage {
   readonly userId: string;
   readonly wikiId: string;
   readonly pageId: string;
-  readonly containerKind?: 'wiki' | 'course';
+  readonly containerKind?: 'wiki' | 'course' | 'trip';
   readonly blockType?: 'page' | 'unit';
 }
 
-const containerKindOf = (on: OnPage): 'wiki' | 'course' => on.containerKind ?? 'wiki';
+const containerKindOf = (on: OnPage): 'wiki' | 'course' | 'trip' => on.containerKind ?? 'wiki';
 const blockTypeOf = (on: OnPage): 'page' | 'unit' => on.blockType ?? 'page';
 
 /**

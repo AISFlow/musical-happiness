@@ -28,7 +28,7 @@ use super::disposition::{Disposition, content_disposition};
 use super::query::{QueryParams, int_param, non_empty_opt};
 use super::workspace::InTrip;
 use super::{ApiResult, decode_object, json_response};
-use crate::app::App;
+use crate::app::{App, TripExport};
 use crate::error::AppError;
 
 const DEFAULT_MAP_WIDTH: i64 = 640;
@@ -207,11 +207,14 @@ async fn handle_export_trip_gpx(
     InTrip(ws): InTrip,
     Path((_, trip_id)): Path<(String, String)>,
 ) -> ApiResult {
-    let (filename, xml) = ws.app.export_trip_gpx(&trip_id, &ws.caller.user_id).await?;
+    let (filename, xml) = ws
+        .app
+        .export_trip(&trip_id, &ws.caller.user_id, TripExport::Gpx)
+        .await?;
     attachment_response("application/gpx+xml; charset=utf-8", &filename, xml)
 }
 
-/// Export trip stops, bookings, and route lines as `GeoJSON` (offline)
+/// Export the places of a trip's notes and each day's route as `GeoJSON` (offline)
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/trips/{tripId}/export.geojson",
@@ -226,12 +229,12 @@ async fn handle_export_trip_geojson(
 ) -> ApiResult {
     let (filename, body) = ws
         .app
-        .export_trip_geojson(&trip_id, &ws.caller.user_id)
+        .export_trip(&trip_id, &ws.caller.user_id, TripExport::GeoJson)
         .await?;
     attachment_response("application/geo+json; charset=utf-8", &filename, body)
 }
 
-/// Export trip itinerary stops and bookings as RFC 5545 iCalendar `.ics` (offline)
+/// Export a trip's days and the timed places of them as RFC 5545 iCalendar `.ics` (offline)
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/trips/{tripId}/export.ics",
@@ -244,7 +247,10 @@ async fn handle_export_trip_ics(
     InTrip(ws): InTrip,
     Path((_, trip_id)): Path<(String, String)>,
 ) -> ApiResult {
-    let (filename, ics) = ws.app.export_trip_ics(&trip_id, &ws.caller.user_id).await?;
+    let (filename, ics) = ws
+        .app
+        .export_trip(&trip_id, &ws.caller.user_id, TripExport::Ics)
+        .await?;
     attachment_response("text/calendar; charset=utf-8", &filename, ics)
 }
 
@@ -254,7 +260,11 @@ async fn handle_export_trip_ics(
 ///
 /// Returns an internal error for a name that is none of a file, which an export of a trip
 /// never makes.
-fn attachment_response(content_type: &'static str, filename: &str, body: String) -> ApiResult {
+pub(super) fn attachment_response(
+    content_type: &'static str,
+    filename: &str,
+    body: impl Into<axum::body::Body>,
+) -> ApiResult {
     let name = CleanFilename::parse(filename).map_err(|unfit| {
         AppError::internal(format_args!("the export's name {filename:?} {unfit}"))
     })?;
@@ -264,5 +274,5 @@ fn attachment_response(content_type: &'static str, filename: &str, body: String)
         (disposition, saved_as),
         (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
     ];
-    Ok((StatusCode::OK, headers, body).into_response())
+    Ok((StatusCode::OK, headers, body.into()).into_response())
 }

@@ -68,6 +68,7 @@ impl Configuration {
         self.search.server()?;
         self.ai.service()?;
         self.geo.service()?;
+        self.accounting_data.service()?;
         let map_tiles = self.map_tiles.check(
             &self.file_storage,
             &self.file_storage_path,

@@ -6,7 +6,7 @@
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { formatMoney, shortDate } from '$lib/logic/trip-timeline.ts';
+  import { formatMoney } from '$lib/logic/trip-settle.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import type { TripExpense, TripTraveler } from '$lib/state/trip-types.ts';
 
@@ -14,7 +14,7 @@
   import SettlementPanel from './SettlementPanel.svelte';
   import TravelerDrawer from './TravelerDrawer.svelte';
   import type { TripFiles } from './trip-files.ts';
-  import { categoryName, type TripShown } from './trip-format.ts';
+  import { categoryName, shortDate, type TripShown } from './trip-format.ts';
   import Vouchers from './Vouchers.svelte';
 
   interface Props {
@@ -58,7 +58,9 @@
     traveler.activeFrom || traveler.activeUntil
       ? `${traveler.activeFrom ? shortDate(traveler.activeFrom) : '…'}~${traveler.activeUntil ? shortDate(traveler.activeUntil) : '…'}`
       : m.trip_whole_trip();
-  const firstDay = $derived(trip.settings.startDate ?? trip.days[0]?.dayDate ?? '');
+  const firstDay = $derived(
+    trip.settings.startDate ?? trip.notes.find((note) => note.dayDate)?.dayDate ?? '',
+  );
 
   function openExpense(expense: TripExpense | undefined, from: HTMLElement): void {
     opener = from;

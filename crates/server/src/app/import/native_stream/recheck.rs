@@ -1,12 +1,17 @@
 //! Pass 1.5 post-rewrite block field validation for streamed native `.fvoci` archives.
 
-use fvoci_model::{CleanFilename, UnmatchedRelation, rewrite_block_ids};
+use std::collections::HashSet;
 
+use fvoci_model::{CleanFilename, ContainerKind, UnmatchedRelation, rewrite_block_ids};
+use unicode_normalization::UnicodeNormalization as _;
+
+use super::super::FileNames;
+use super::super::staged_authors::normalize_dup_title;
 use super::{
     AppError, Archive, ArchiveFiles, BlockType, BoardWritePlan, BufReader, CardPropertyDefinition,
     HashMap, MAX_JSONL_BYTES, MAX_LINE_BYTES, RawArchiveLine, RawValue, RelationProperties,
-    STREAM_READER_BUF_BYTES, StoreError, StreamPlan, Value, clear_block_values_of_another_kind,
-    decode_archive_block, entry_name, read_bounded_line,
+    STREAM_READER_BUF_BYTES, ScannedBoard, StoreError, StreamPlan, Value,
+    clear_block_values_of_another_kind, decode_archive_block, entry_name, read_bounded_line,
 };
 use crate::app::files::stored_extension;
 use crate::auth::secret::SECRET_LENGTH;
@@ -172,4 +177,126 @@ fn recheck_planned_fields_blocking(
         })?;
     }
     Ok(())
+}
+
+/// Removes containers from `scanned` whose `(kind, normalized title)` already exist in
+/// `existing`, recording skipped container titles into `skipped_titles`. Returns `true`
+/// when at least one container remains to be imported.
+pub(in crate::app::import) fn filter_duplicate_board(
+    scanned: &mut ScannedBoard,
+    existing: &HashSet<(ContainerKind, String)>,
+    skipped_titles: &mut Vec<String>,
+) -> bool {
+    if existing.is_empty() {
+        return true;
+    }
+    let mut remap: Vec<Option<usize>> = Vec::with_capacity(scanned.containers.len());
+    let mut kept_containers = Vec::with_capacity(scanned.containers.len());
+    let mut skipped_any = false;
+    for container in std::mem::take(&mut scanned.containers) {
+        let key = (container.kind, normalize_dup_title(&container.title));
+        if existing.contains(&key) {
+            skipped_titles.push(container.title);
+            remap.push(None);
+            skipped_any = true;
+        } else {
+            remap.push(Some(kept_containers.len()));
+            kept_containers.push(container);
+        }
+    }
+    scanned.containers = kept_containers;
+    if !skipped_any {
+        return true;
+    }
+    if scanned.containers.is_empty() {
+        return false;
+    }
+    for (meta, kept) in scanned.blocks.iter_mut().zip(&mut scanned.keep) {
+        if let Some(new_idx) = meta
+            .container_idx
+            .and_then(|old| remap.get(old).copied().flatten())
+        {
+            meta.container_idx = Some(new_idx);
+        } else {
+            meta.container_idx = None;
+            *kept = false;
+        }
+    }
+    scanned.schedules = std::mem::take(&mut scanned.schedules)
+        .into_iter()
+        .filter_map(|(old_idx, schedule)| {
+            remap
+                .get(old_idx)
+                .copied()
+                .flatten()
+                .map(|new_idx| (new_idx, schedule))
+        })
+        .collect();
+    scanned.diaries = u32::try_from(
+        scanned
+            .containers
+            .iter()
+            .filter(|c| c.kind == ContainerKind::Diary)
+            .count(),
+    )
+    .unwrap_or(u32::MAX);
+    true
+}
+
+/// The names a board line gives the files of its directory (`fileNames`, keyed in NFC to
+/// match [`entry_name`]), parsed via [`CleanFilename::parse`] with matching extension.
+pub(in crate::app::import) fn file_names_of(board: &Value) -> FileNames {
+    let Some(names) = board.get("fileNames").and_then(Value::as_object) else {
+        return FileNames::new();
+    };
+    let mut kept = FileNames::new();
+    for (entry, name) in names {
+        let Some(name) = name.as_str() else {
+            continue;
+        };
+        let nfc_entry: String = entry.nfc().collect();
+        match CleanFilename::parse(name) {
+            Ok(name) if stored_extension(name.as_str()) == stored_extension(&nfc_entry) => {
+                kept.insert(nfc_entry, name);
+            }
+            Ok(_) => {}
+            Err(unfit) => {
+                tracing::debug!(%unfit, "a name of fileNames is no file's; its entry's is kept");
+            }
+        }
+    }
+    kept
+}
+
+/// The stored names a board line says the export did not find (`missingFiles`, in NFC).
+pub(in crate::app::import) fn missing_files_of(board: &Value) -> HashSet<String> {
+    board
+        .get("missingFiles")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|name| name.nfc().collect())
+        .collect()
+}
+
+/// Optional archive-only metadata carried alongside a `container` JSONL line.
+#[derive(Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct ArchiveContainerExtras {
+    file_names: Option<Value>,
+    missing_files: Option<Value>,
+}
+
+/// Extracts optional `fileNames` and `missingFiles` metadata from a raw `container` JSONL line.
+pub(super) fn collect_archive_file_extras(files: &mut ArchiveFiles, raw_data: &str) {
+    let extras: ArchiveContainerExtras = serde_json::from_str(raw_data).unwrap_or_default();
+    if let Some(names) = extras.file_names {
+        let wrapper = serde_json::json!({ "fileNames": names });
+        files.names.extend(file_names_of(&wrapper));
+    }
+    if let Some(missing) = extras.missing_files {
+        let wrapper = serde_json::json!({ "missingFiles": missing });
+        files.missing.extend(missing_files_of(&wrapper));
+    }
 }
