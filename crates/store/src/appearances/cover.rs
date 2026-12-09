@@ -22,7 +22,7 @@ use crate::blobs;
 use crate::db::Scope;
 use crate::error::StoreError;
 use crate::loose_objects::{self, LooseState};
-use crate::storage_quota::{self, SettleReservation};
+use crate::storage_quota::SettleReservation;
 
 /// A streamed cover image to commit as the cover of a page or a board.
 #[derive(Debug, Clone, Copy)]
@@ -108,8 +108,9 @@ impl Store {
 
 /// Points the target's cover at the blob of `cover.sha256` (the organization's, else
 /// `new_blob_id` recorded with one reference) in place of the cover it had, and settles
-/// the bytes: the replaced blob's go before the new ones are counted, so an image
-/// uploaded again near the storage cap fits as it did. Returns the new appearance, the
+/// the reservation with the replaced blob's bytes freed in the same step
+/// (`storage_reservations` before `org_storage`, as every settle takes them), so an
+/// image uploaded again near the storage cap fits as it did. Returns the new appearance, the
 /// paths of blobs left with no reference, and the blob the cover now names; `None`, with
 /// nothing changed, when the organization has no blob of the content and no
 /// `new_blob_id` is given.
@@ -174,13 +175,8 @@ async fn swap_in_cover_in_tx(
     let doomed_paths = blobs::apply_locked_deltas_in_tx(scope, &locked, &deltas)
         .await?
         .ok_or_else(|| StoreError::not_found("blob"))?;
-    if let Some((_, old_size)) = old
-        && old_size > 0
-    {
-        storage_quota::adjust_used_bytes_in_tx(scope, None, -old_size).await?;
-    }
-    let SettleReservation { id, cap } = cover.reservation;
-    storage_quota::settle_in_tx(scope, id, cover.size, cap).await?;
+    let freed = old.map_or(0, |(_, old_size)| old_size);
+    blobs::settle_written_blob_in_tx(scope, Some(cover.reservation), cover.size, freed).await?;
     Ok(Some((
         AppearanceMutation {
             appearance,
