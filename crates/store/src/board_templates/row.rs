@@ -1,7 +1,8 @@
 //! Row decoding and card-block construction helpers for `board_card_templates`.
 
 use fvoci_model::board_template::{
-    BoardCardTemplate, TemplateRecurrence, TemplateRecurrenceKind, card_icon_for_template,
+    BoardCardTemplate, TemplateRecurrence, TemplateRecurrenceKind, TemplateSkip,
+    card_icon_for_template,
 };
 use fvoci_model::{
     Block, BlockType, Body, CARD_ICON_FIELD, CARD_VALUES_FIELD, Container, JsonMap, new_id,
@@ -15,7 +16,7 @@ use crate::error::StoreError;
 pub(super) const TEMPLATE_COLUMNS: &str = "id, workspace_id, board_id, name, icon, \
      title_pattern, default_properties, body_markdown, is_default, recurrence_kind, \
      recurrence_day, recurrence_time, recurrence_tz, next_run_at, created_by, \
-     created_at, updated_at";
+     created_at, updated_at, skipped_at, skip_reason";
 
 pub(super) fn build_card_block(
     board: &Container,
@@ -84,6 +85,8 @@ pub(super) fn template_from_row(row: &Row) -> Result<BoardCardTemplate, StoreErr
         created_by: row.opt_id(14)?.unwrap_or_default(),
         created_at: row.time(15)?,
         updated_at: row.time(16)?,
+        skipped: (row.opt_time(17)?.zip(row.opt_text(18)?))
+            .map(|(at, reason)| TemplateSkip { at, reason }),
     })
 }
 

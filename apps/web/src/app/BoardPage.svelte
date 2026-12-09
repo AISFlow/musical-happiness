@@ -96,6 +96,18 @@
     board?.board && (board.board.title || m['Sidebar.untitled-board']()),
   ]);
 
+  // The values of the board's formulas and rollups, read while it has any.
+  const computes = $derived(
+    board?.board?.cardProperties.some(({ type }) => type === 'formula' || type === 'rollup') ??
+      false,
+  );
+  $effect(() => {
+    if (!board || !computes) return undefined;
+    const computed = board.computed;
+    // Holding them reads them: what that reading consults is no reason to hold them again.
+    return untrack(() => computed.retain());
+  });
+
   // The card the reader is on, before the visit starts: the visit is told once, with it.
   $effect(() => {
     if (board) boardPresence(board).setCard(routeCardId);
@@ -285,6 +297,8 @@
 {:else if view}
   {@const shownBoard = board}
   {@const shownView = view}
+  {@const instantiateTemplate = (templateId: string) =>
+    void instantiateBoardCardTemplate(shownBoard, templateId, openCard)}
   <div
     bind:this={page}
     class="relative flex h-full min-h-0 flex-col outline-none"
@@ -340,11 +354,7 @@
             automationsOpen = true;
           }
         : undefined}
-      onInstantiateTemplate={cardTemplatesOffered
-        ? (templateId: string) => {
-            void instantiateBoardCardTemplate(shownBoard, templateId, openCard);
-          }
-        : undefined}
+      onInstantiateTemplate={cardTemplatesOffered ? instantiateTemplate : undefined}
       onOpenCardTemplates={cardTemplatesOffered
         ? () => {
             cardTemplatesChunk.ensure();
@@ -470,9 +480,7 @@
         onChanged={() => {
           templatesVersion += 1;
         }}
-        onInstantiate={(templateId: string) => {
-          void instantiateBoardCardTemplate(shownBoard, templateId, openCard);
-        }}
+        onInstantiate={instantiateTemplate}
       />
     {/snippet}
   </LazyDialog>

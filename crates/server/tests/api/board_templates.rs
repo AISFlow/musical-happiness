@@ -607,6 +607,125 @@ async fn project_unique_card_ids_in_cards_snapshot_references_and_search() {
     ts.teardown().await;
 }
 
+/// A card ID prefix names one board of a workspace: a board made with one another board
+/// has, or changed to it, is refused (409), and so is a board brought back from the trash
+/// after another took its prefix, which keeps it.
+#[tokio::test]
+async fn a_card_id_prefix_names_one_board_of_a_workspace() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let make = |title: &str, prefix: &str| json!({"title": title, "visibility": "private", "cardIdPrefix": prefix});
+    let boards = format!("{TEST_WS}/boards");
+    let first: Container = ts
+        .client
+        .post(&boards, &make("First", "OPS"))
+        .await
+        .created_json();
+    let taken = ts.client.post(&boards, &make("Second", "OPS")).await;
+    taken.check_status(StatusCode::CONFLICT);
+    let second: Container = ts
+        .client
+        .post(&boards, &make("Second", "DEV"))
+        .await
+        .created_json();
+    let to_ops = json!({"cardIdPrefix": "OPS"});
+    let second_path = format!("{TEST_WS}/containers/{}", second.id);
+    let renamed = ts.client.patch(&second_path, &to_ops).await;
+    renamed.check_status(StatusCode::CONFLICT);
+
+    ts.client
+        .delete(&format!("{TEST_WS}/containers/{}", first.id))
+        .await
+        .check_no_content();
+    ts.client.patch(&second_path, &to_ops).await.check_ok();
+    let restore = format!("{TEST_WS}/containers/{}/restore", first.id);
+    let back = ts.client.post(&restore, &json!({})).await;
+    back.check_status(StatusCode::CONFLICT);
+    let kept: Container = ts.client.get(&second_path).await.ok_json();
+    assert_eq!(kept.card_id_prefix.as_deref(), Some("OPS"));
+    ts.teardown().await;
+}
+
+/// The card templates of a board go to the trash with it and come back with it: as they
+/// were, and a recurring one due next after the board is back, where its card is made.
+#[tokio::test]
+async fn a_boards_card_templates_come_back_from_the_trash_with_it() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let board: Container = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({"title": "Ops", "visibility": "private"}),
+        )
+        .await
+        .created_json();
+    let base = format!("{TEST_WS}/boards/{}/card-templates", board.id);
+    let daily: Value = ts
+        .client
+        .post(
+            &base,
+            &json!({
+                "name": "Daily",
+                "titlePattern": "Daily {{date}}",
+                "isDefault": true,
+                "recurrence": {"kind": "daily", "time": "09:00", "tz": "Asia/Seoul"},
+            }),
+        )
+        .await
+        .created_json();
+    let plain: Value = ts
+        .client
+        .post(
+            &base,
+            &json!({"name": "Plain", "bodyMarkdown": "- [ ] one"}),
+        )
+        .await
+        .created_json();
+    let board_path = format!("{TEST_WS}/containers/{}", board.id);
+
+    ts.client.delete(&board_path).await.check_no_content();
+    ts.client
+        .post(&format!("{board_path}/restore"), &json!({}))
+        .await
+        .check_ok();
+
+    let listed: Vec<Value> = ts.client.get(&base).await.ok_json();
+    assert_eq!(listed.len(), 2, "both templates are back: {listed:?}");
+    for kept in [&daily, &plain] {
+        let back = listed
+            .iter()
+            .find(|template| template["id"] == kept["id"])
+            .expect("the template is back under its identifier");
+        for member in [
+            "name",
+            "titlePattern",
+            "bodyMarkdown",
+            "isDefault",
+            "recurrence",
+        ] {
+            assert_eq!(back[member], kept[member], "{member} is as it was");
+        }
+    }
+    let back = listed
+        .iter()
+        .find(|template| template["id"] == daily["id"])
+        .expect("the daily template");
+    let due_at = back["nextRunAt"].as_i64().expect("due again");
+    let first = daily["nextRunAt"].as_i64().expect("first due");
+    assert!(
+        (first..=first + DAY_MILLIS).contains(&due_at),
+        "next due after the board is back ({due_at}), not before {first}"
+    );
+    assert_eq!(
+        ts.app
+            .sweep_due_card_templates(due_at)
+            .await
+            .expect("the sweep runs"),
+        1,
+        "the board back, its template makes its card"
+    );
+    ts.teardown().await;
+}
+
 async fn assert_card_key_queries_and_rename(
     ts: &crate::common::TestServer,
     board_id: &str,

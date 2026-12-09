@@ -18,6 +18,7 @@ import {
   type PropertyTemplate,
   type PropertyType,
   type PropertyValue,
+  type RollupSettings,
 } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 
@@ -153,6 +154,45 @@ function takeBoard(board: BoardStore, updated: Container): void {
   if (board.boardId === updated.id && (!shown || updated.updatedAt >= shown.updatedAt)) {
     board.board = updated;
   }
+}
+
+function sameRollup(
+  first: RollupSettings | undefined,
+  second: RollupSettings | undefined,
+): boolean {
+  return (
+    first?.source === second?.source &&
+    first?.aggregate === second?.aggregate &&
+    (first?.propertyId ?? undefined) === (second?.propertyId ?? undefined)
+  );
+}
+
+/**
+ * Changes what a property computes, or where the whole days of a date property end
+ * as deadlines: its `formula`, its `rollup`, its `deadlineTzMode`. A setting the
+ * server refuses (a formula that reads in a circle) leaves the board as it was and
+ * returns `false`.
+ */
+export async function setPropertySettings(
+  board: BoardStore,
+  propertyId: string,
+  settings: Pick<PropertyTemplate, 'formula' | 'rollup' | 'deadlineTzMode'>,
+): Promise<boolean> {
+  await board.changeBoard(
+    withTemplate(propertyId, (template) => ({ ...template, ...settings })),
+    'changePropertySettings',
+  );
+  const stored = templateOf(board, propertyId);
+  if (!stored) return false;
+  if ('formula' in settings && (stored.formula ?? '') !== (settings.formula ?? '')) return false;
+  if ('rollup' in settings && !sameRollup(stored.rollup, settings.rollup)) return false;
+  if (
+    'deadlineTzMode' in settings &&
+    (stored.deadlineTzMode ?? 'local') !== (settings.deadlineTzMode ?? 'local')
+  ) {
+    return false;
+  }
+  return true;
 }
 
 /**

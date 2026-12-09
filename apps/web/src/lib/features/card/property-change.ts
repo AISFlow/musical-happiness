@@ -60,6 +60,8 @@ const SHAPES: Record<PropertyType, Shape> = {
   checkbox: 'checkbox',
   relation: 'cards',
   file: 'none',
+  formula: 'none',
+  rollup: 'none',
   createdTime: 'none',
   createdBy: 'none',
   updatedTime: 'none',
@@ -200,7 +202,9 @@ export function planTypeChange(
       }
     }
   }
-  return { template: { ...template, type, options }, values, kept, lost };
+  // What one kind alone takes (a formula, a rollup, the zone a date's day ends in) goes with it.
+  const { formula: _formula, rollup: _rollup, deadlineTzMode: _mode, ...common } = template;
+  return { template: { ...common, type, options }, values, kept, lost };
 }
 
 // ------------------------------------------------------------------ views

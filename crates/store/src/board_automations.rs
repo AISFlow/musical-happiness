@@ -30,6 +30,7 @@ mod apply;
 mod decide;
 mod dry_run;
 pub(crate) mod due;
+mod due_key;
 mod engine;
 mod owner;
 pub(crate) mod rows;

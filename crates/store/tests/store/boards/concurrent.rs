@@ -382,15 +382,16 @@ async fn a_board_comes_back_from_the_trash_with_every_member_it_had() {
         properties: object(json!({ "color": "blue" })),
         card_properties: vec![
             fvoci_model::CardPropertyDefinition {
-                id: "status".to_owned(),
-                name: "Status".to_owned(),
-                property_type: fvoci_model::PropertyType::Select,
                 options: vec![fvoci_model::PropertyOption::new(
                     "open",
                     "Open",
                     fvoci_model::PropertyColor::Green,
                 )],
-                ..fvoci_model::CardPropertyDefinition::default()
+                ..fvoci_model::CardPropertyDefinition::new(
+                    "status",
+                    "Status",
+                    fvoci_model::PropertyType::Select,
+                )
             },
             fvoci_model::CardPropertyDefinition::new("due", "Due", fvoci_model::PropertyType::Date),
         ],
@@ -647,6 +648,60 @@ async fn a_card_written_while_its_board_is_paired_is_linked_back() {
         std::slice::from_ref(&card_a),
         "B links back to A: the write synced the pairing it waited for"
     );
+    test.teardown().await;
+}
+
+/// A patch of a board's properties, checked against the pairings the server read of the
+/// board before it was paired, writes nothing: the relation it would delete stays, and
+/// so does the other board's half of the pair, which would be left paired with nothing.
+#[tokio::test]
+async fn a_patch_checked_against_pairings_read_before_a_pairing_is_refused() {
+    use fvoci_model::{CardPropertyDefinition, ContainerPatch, PropertyType};
+
+    let test = common::setup().await;
+    let user_id = common::user(&test, "user").await;
+    let workspace_id = common::workspace(&test).await;
+    let (prop_ab, prop_ba) = (new_id(), new_id());
+    let mut boards = Vec::new();
+    for prop in [&prop_ab, &prop_ba] {
+        let mut board = new_board(&new_id(), &workspace_id, ContainerVisibility::Open);
+        board.card_properties = vec![CardPropertyDefinition::new(
+            prop,
+            "Linked",
+            PropertyType::Relation,
+        )];
+        test.insert_container(&mut board, &user_id)
+            .await
+            .expect("the board is inserted");
+        boards.push(board);
+    }
+    let read = boards[0].clone();
+    let mut paired = read.card_properties[0].clone();
+    paired.paired_board_id = Some(boards[1].id.clone());
+    paired.paired_property_id = Some(prop_ba.clone());
+    let pairing = ContainerPatch {
+        updated_card_properties: vec![paired],
+        ..ContainerPatch::default()
+    };
+    test.patch_container_syncing_relations(&read.id, &pairing, &user_id, None)
+        .await
+        .expect("the boards are paired");
+
+    let deleting = ContainerPatch {
+        deleted_card_properties: vec![prop_ab.clone()],
+        ..ContainerPatch::default()
+    };
+    let refused = test
+        .patch_container_syncing_relations(&read.id, &deleting, &user_id, Some(&read))
+        .await;
+    assert!(
+        matches!(refused, Err(StoreError::PairingsChanged)),
+        "{refused:?}"
+    );
+    let other = test.get_container(&boards[1].id).await.expect("board B");
+    assert_eq!(other.card_properties[0].paired_property_id, Some(prop_ab));
+    let kept = test.get_container(&read.id).await.expect("board A");
+    assert_eq!(kept.card_properties.len(), 1, "the relation stays");
     test.teardown().await;
 }
 

@@ -4,10 +4,12 @@
 //! those cards is told of them.
 //!
 //! A card's two-way relation values are synced on the boards they are paired with in the
-//! same transaction: a link added or removed on one side is added or removed on the other
-//! ([`crate::relation_sync`]). The write holds every board it spans first, in the order
-//! of their identifiers; one that finds a board paired while it waited tries again, having
-//! written nothing, with that board held too.
+//! same transaction, once the rules of its board have run on the write: a link added or
+//! removed on one side is added or removed on the other, the links of a next card made
+//! by a completion, the rules' as well, included ([`crate::relation_sync`]). The write
+//! holds every board it spans first, in the order of their identifiers; one that finds a
+//! board paired while it waited tries again, having written nothing, with that board
+//! held too.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -19,7 +21,6 @@ use super::{
     patch_block_naming,
 };
 use crate::Store;
-use crate::board_automations::settle_written;
 use crate::body_versions::ByAgent;
 use crate::relation_sync::{self, MAX_LOCK_ATTEMPTS, SyncAttempt};
 use crate::webhook_outbox;
@@ -56,15 +57,10 @@ impl Store {
                         };
                     let before = find_block(scope, &candidate.id).await?;
                     insert_block(scope, &mut candidate, user_id).await?;
-                    let written =
-                        relation_sync::with_next_cards(scope, vec![(before, candidate.clone())])
-                            .await?;
-                    let synced =
-                        relation_sync::sync_cards_after_write(scope, &written, &locked, user_id)
-                            .await?;
+                    let written = std::slice::from_mut(&mut candidate);
                     let mut changed =
-                        settle_written(scope, std::slice::from_mut(&mut candidate)).await?;
-                    changed.extend(synced);
+                        relation_sync::settle_and_sync(scope, written, before, &locked, user_id)
+                            .await?;
                     changed
                         .extend(card_room::take_renumbered(scope, [candidate.id.as_str()]).await?);
                     Ok(SyncAttempt::Done((candidate, changed)))
@@ -132,17 +128,15 @@ impl Store {
                         telling,
                     )
                     .await?;
-                    let pairs: Vec<(Option<Block>, Block)> = candidates
-                        .iter()
-                        .filter(|b| b.block_type == BlockType::Card)
-                        .map(|after| (before_by_id.remove(&after.id), after.clone()))
-                        .collect();
-                    let pairs = relation_sync::with_next_cards(scope, pairs).await?;
-                    let synced =
-                        relation_sync::sync_cards_after_write(scope, &pairs, &locked, user_id)
-                            .await?;
-                    let mut changed = settle_written(scope, &mut candidates).await?;
-                    changed.extend(synced);
+                    let before = before_by_id.into_values();
+                    let mut changed = relation_sync::settle_and_sync(
+                        scope,
+                        &mut candidates,
+                        before,
+                        &locked,
+                        user_id,
+                    )
+                    .await?;
                     let written = candidates.iter().map(|block| block.id.as_str());
                     changed.extend(card_room::take_renumbered(scope, written).await?);
                     Ok(SyncAttempt::Done((candidates, changed)))
@@ -199,15 +193,10 @@ impl Store {
                     let telling = Telling::of(scope);
                     let mut block =
                         patch_block(scope, block_id, patch, user_id, body_write, telling).await?;
-                    let written =
-                        relation_sync::with_next_cards(scope, vec![(before, block.clone())])
-                            .await?;
-                    let synced =
-                        relation_sync::sync_cards_after_write(scope, &written, &locked, user_id)
-                            .await?;
+                    let written = std::slice::from_mut(&mut block);
                     let mut changed =
-                        settle_written(scope, std::slice::from_mut(&mut block)).await?;
-                    changed.extend(synced);
+                        relation_sync::settle_and_sync(scope, written, before, &locked, user_id)
+                            .await?;
                     changed.extend(card_room::take_renumbered(scope, [block.id.as_str()]).await?);
                     Ok(SyncAttempt::Done((block, changed)))
                 })
@@ -250,13 +239,13 @@ impl Store {
                         };
                     let holding = webhook_outbox::hold_changes(scope);
                     let mut named = Vec::new();
-                    let mut pairs = Vec::new();
+                    let (mut before, mut written) = (Vec::new(), Vec::new());
                     for (index, block_id) in batch.block_ids.iter().enumerate() {
                         let patch = batch
                             .block_patches
                             .get(index)
                             .ok_or(ContainersAndBlocksError::BlockIdsAndPatchesMismatch)?;
-                        let before = find_block(scope, block_id).await?;
+                        let existing = find_block(scope, block_id).await?;
                         let telling = Telling::of(scope);
                         let (after, cards_named) = patch_block_naming(
                             scope,
@@ -267,21 +256,21 @@ impl Store {
                             telling,
                         )
                         .await?;
-                        pairs.push((before, after));
+                        before.extend(existing);
+                        written.push(after);
                         named.extend(cards_named);
                     }
                     webhook_outbox::note_held_changes(scope, holding).await?;
                     card_values::check_named_cards(scope, &named).await?;
-                    let pairs = relation_sync::with_next_cards(scope, pairs).await?;
-                    let synced =
-                        relation_sync::sync_cards_after_write(scope, &pairs, &locked, user_id)
-                            .await?;
-                    let mut changed: Vec<Block> = settle_written(scope, &mut [])
-                        .await?
-                        .into_iter()
-                        .filter(|block| !batch.block_ids.contains(&block.id))
-                        .collect();
-                    changed.extend(synced);
+                    // The cards of the batch, as the rules leave them, are not answered.
+                    let mut changed = relation_sync::settle_and_sync(
+                        scope,
+                        &mut written,
+                        before,
+                        &locked,
+                        user_id,
+                    )
+                    .await?;
                     let written = batch.block_ids.iter().map(String::as_str);
                     changed.extend(card_room::take_renumbered(scope, written).await?);
                     Ok(SyncAttempt::Done(changed))

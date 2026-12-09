@@ -140,6 +140,12 @@ export class MemoryPrivacy implements PersonalPrivacy {
     return copy(buildPersonalDataPackage(this.#world, this.#userId));
   }
 
+  async exportPersonalArchive(): Promise<Blob> {
+    await this.#gate();
+    const pkg = buildPersonalDataPackage(this.#world, this.#userId);
+    return new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/zip' });
+  }
+
   async reconsent(request: ReconsentRequest): Promise<User> {
     await this.#gate();
     const user = this.#world.users.get(this.#userId);

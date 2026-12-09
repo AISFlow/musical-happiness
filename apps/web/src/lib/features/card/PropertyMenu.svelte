@@ -15,17 +15,28 @@
     every card and the view's panel show (`BoardStore.moveProperty`). At an
     end the button that cannot move it gives the focus to the other one.
   - Deleting always asks.
+  - A formula, a rollup and a date have settings of their own on a page of
+    their own (`ComputedSettings`, loaded the first time it is opened): what
+    the property computes, or the zone its due days end in.
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const settingsChunk = new LazyChunk(() => import('./ComputedSettings.svelte'));
+</script>
+
 <script lang="ts">
   import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
   import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
   import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
   import CheckIcon from '@lucide/svelte/icons/check';
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+  import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
   import { untrack } from 'svelte';
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
+  import LazySurface from '$lib/components/lazy-dialog/LazySurface.svelte';
   import { isComposing } from '$lib/keys.ts';
   import PickerSurface from '$lib/components/picker-surface/PickerSurface.svelte';
   import type { Presentation } from '$lib/components/picker-surface/presentation.ts';
@@ -58,6 +69,7 @@
     if (startOpen) open = true;
   });
   let listingTypes = $state(false);
+  let editingSettings = $state(false);
   let nameDraft = $state(untrack(() => template.name));
   let confirmingDelete = $state(false);
   let confirmingType = $state(false);
@@ -66,6 +78,16 @@
   let typeQuestion = $state('');
 
   const Icon = $derived(propertyTypeIcon(template.type));
+  /** The settings of the kind, where it has any. */
+  const settingsLabel = $derived(
+    template.type === 'formula'
+      ? m.property_settings_formula()
+      : template.type === 'rollup'
+        ? m.property_settings_rollup()
+        : template.type === 'date'
+          ? m.property_settings_deadline()
+          : undefined,
+  );
   const order = $derived(board.board?.cardProperties.map((each) => each.id) ?? []);
   const place = $derived(order.indexOf(template.id));
 
@@ -143,6 +165,7 @@
     if (next) return;
     rename();
     listingTypes = false;
+    editingSettings = false;
   }}
 >
   {#snippet trigger({ props }: { props: Record<string, unknown> })}
@@ -197,6 +220,35 @@
         {/each}
       </ul>
     </div>
+  {:else if editingSettings}
+    <div class="flex flex-col gap-1 p-1">
+      <div class="flex items-center gap-1">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          class="group-data-[presentation=sheet]/surface:size-touch"
+          aria-label={m.ui_back()}
+          onclick={() => {
+            editingSettings = false;
+          }}
+        >
+          <ArrowLeftIcon aria-hidden="true" />
+        </Button>
+        <p class="min-w-0 flex-1 truncate font-medium">{settingsLabel}</p>
+      </div>
+      <LazySurface chunk={settingsChunk}>
+        {#snippet children(Settings)}
+          <Settings
+            {board}
+            {template}
+            onDone={() => {
+              editingSettings = false;
+              open = false;
+            }}
+          />
+        {/snippet}
+      </LazySurface>
+    </div>
   {:else}
     <div class="flex flex-col gap-1 p-1" data-testid="property-menu">
       <Input
@@ -241,6 +293,24 @@
             open = false;
           }}
         />
+      {/if}
+      {#if settingsLabel}
+        <button
+          type="button"
+          data-action="settings"
+          class={ROW}
+          onpointerenter={() => {
+            settingsChunk.prefetch();
+          }}
+          onclick={() => {
+            settingsChunk.ensure();
+            editingSettings = true;
+          }}
+        >
+          <SlidersHorizontalIcon class="size-4 shrink-0 text-muted-foreground" />
+          <span class="min-w-0 flex-1 truncate">{settingsLabel}</span>
+          <ChevronRightIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </button>
       {/if}
       <button
         type="button"

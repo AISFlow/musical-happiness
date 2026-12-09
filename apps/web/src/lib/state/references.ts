@@ -32,6 +32,8 @@ export interface LinkedBlock {
   containerTitle?: string;
   /** How a view shows its cards; told of a view alone. */
   viewType?: ViewType;
+  /** The other name of a page a search found it by, where its title has not every word. */
+  alias?: string;
 }
 
 /** How many references are resolved in one request (the server's limit). */

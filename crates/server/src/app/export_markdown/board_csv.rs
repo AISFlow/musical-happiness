@@ -3,7 +3,10 @@
 //! properties under the property's name, as the board shows it: an option by its label,
 //! a person by the name the reader sees, a file by its name, a related card by its
 //! title, a day as `YYYY-MM-DD` and a moment in UTC (`2026-11-28T09:30:00Z`); a span is
-//! `from/to`, and several values are joined by `; `.
+//! `from/to`, and several values are joined by `; `. A formula or a rollup is the value
+//! the server computes for the reader (`getBoardComputed`): a number in its shortest
+//! form to ten decimals, a day or a moment as a date is, and nothing where it comes to
+//! nothing or cannot be computed.
 //!
 //! The file is as the web writes the CSV of a view (`logic/csv.ts`): RFC 4180, after a
 //! byte order mark, without which a spreadsheet reads Korean as another code page; and a
@@ -13,6 +16,7 @@
 
 use std::collections::HashMap;
 
+use fvoci_model::formula::{ComputedDate, ComputedValue, DateMark, format_number};
 use fvoci_model::{
     CSV_UTF8_BOM, Card, CardPropertyDefinition, PropertyType, guarded_csv_text, is_id,
     relation_link_card,
@@ -32,6 +36,24 @@ pub(super) struct CellNames {
     pub(super) files: HashMap<String, String>,
     /// Cards, by their titles.
     pub(super) cards: HashMap<String, String>,
+    /// The computed values, by card and by property, as their cells say them.
+    pub(super) computed: HashMap<String, HashMap<String, String>>,
+}
+
+/// What the cell of a computed value says.
+pub(super) fn computed_cell(value: &ComputedValue) -> String {
+    match value {
+        ComputedValue::Number(number) => format_number(*number),
+        ComputedValue::Text(text) => text.clone(),
+        ComputedValue::Bool(flag) => flag.to_string(),
+        ComputedValue::Date(ComputedDate {
+            from: DateMark::Day(day),
+        }) => day.clone(),
+        ComputedValue::Date(ComputedDate {
+            from: DateMark::Time(millis),
+        }) => utc(*millis),
+        ComputedValue::Error(_) => String::new(),
+    }
 }
 
 /// The table of `cards` under the board's `properties`.
@@ -103,6 +125,12 @@ fn cell(card: &Card, property: &CardPropertyDefinition, names: &CellNames) -> St
         PropertyType::CreatedTime => utc(card.created_at),
         PropertyType::UpdatedTime => utc(card.updated_at),
         PropertyType::Date => date(value),
+        PropertyType::Formula | PropertyType::Rollup => names
+            .computed
+            .get(&card.id)
+            .and_then(|values| values.get(&property.id))
+            .cloned()
+            .unwrap_or_default(),
         // Stored as the text `"true"` (`validate_card_property_kinds`); a boolean of
         // before that rule reads the same.
         PropertyType::Checkbox => {

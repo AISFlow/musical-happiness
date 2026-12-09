@@ -13,6 +13,7 @@ pub mod nodes;
 pub mod props;
 pub mod put;
 pub mod tokens;
+pub mod trash;
 pub(crate) mod tree;
 
 use fvoci_model::OrgKind;
@@ -31,6 +32,7 @@ pub use nodes::{DavPathLookup, DeleteDavOutcome};
 pub use props::DavPropOp;
 pub use put::{CommitDavShortHit, CommitDavUploaded, PutDavOutcome, PutEmptyDav};
 pub use tokens::{DavTokenIssuance, NewDavTokenRow};
+pub use trash::{DavRestoreOutcome, DavTrashTarget};
 
 pub(crate) const DAV_NODE_COLUMNS: &str = "id, org_id, root_kind, owner_id, workspace_id, \
     parent_id, name, kind, blob_id, size, etag, content_type, display_name, is_metadata_hidden, \
