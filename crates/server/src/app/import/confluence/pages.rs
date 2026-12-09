@@ -4,7 +4,7 @@
 //! and its comments, each named after the one who wrote it.
 
 use std::collections::HashSet;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fvoci_model::Body;
 use serde_json::Value;
@@ -41,6 +41,29 @@ pub(crate) struct ReadPage {
     pub(crate) parent: Option<String>,
     pub(crate) body: Option<Body>,
     pub(crate) notes: Vec<Note>,
+    /// What of the page was left out, and why: its content, or a comment of it.
+    pub(crate) left_out: Vec<String>,
+}
+
+impl ReadPage {
+    /// A page whose content is left out for `error`: kept, empty, under its title, so
+    /// that the pages under it and the links to it stay.
+    pub(crate) fn without_content(error: &AppError) -> Self {
+        Self {
+            left_out: vec![format!("its content is left out: {error}")],
+            ..Self::default()
+        }
+    }
+}
+
+/// Whether `error`, met reading one page or comment before `deadline`, leaves out that
+/// one instead of refusing the space: one past its bounds or unreadable is, but not the
+/// deadline or a fault of the server.
+pub(crate) fn leaves_out(error: &AppError, deadline: Instant) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::BadRequest | ErrorKind::PayloadTooLarge
+    ) && Instant::now() < deadline
 }
 
 /// Reads the page `text`, written as `written`, within `time`.
@@ -259,7 +282,11 @@ fn list_unlinked(links: &mut PageLinks<'_>, markdown: String) -> String {
 
 /// `markdown` with a list of the attachments an HTML export's page lists (outside its
 /// content) and its content does not link.
-fn list_other_attachments(page: &Page, links: &mut PageLinks<'_>, markdown: String) -> String {
+pub(super) fn list_other_attachments(
+    page: &Page,
+    links: &mut PageLinks<'_>,
+    markdown: String,
+) -> String {
     let mut paths: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     for anchor in page.elements("a") {

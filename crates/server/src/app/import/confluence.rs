@@ -9,7 +9,9 @@
 //! page is written as Markdown of what it shows ([`emit`], [`macros`]) and read back
 //! into a body, so nothing of it is kept but what a body may hold: info, note, warning
 //! and tip panels are callouts, code macros code blocks, expands toggles, links to
-//! pages references, and images and links of attachments files of the wiki.
+//! pages references, and images and links of attachments files of the wiki. A page or
+//! comment past the bounds of one, or unreadable, is left out (a page kept, empty, under
+//! its title) and the summary tells so; the rest of the space is imported.
 
 mod assets;
 mod emit;
@@ -45,7 +47,7 @@ use super::summary::{
 use crate::app::App;
 use crate::error::{AppError, Reason};
 use assets::{PageIndex, PageLinks, Staged};
-use pages::{ReadPage, Written, read_comment, read_page};
+use pages::{ReadPage, Written, leaves_out, read_comment, read_page};
 use plan::{Node, place_pages};
 use sources::{Body, SourceAttachment, SourcePage, Space};
 
@@ -104,7 +106,14 @@ pub(crate) async fn convert_confluence_bundle(
     let mut read = Vec::with_capacity(space.pages.len());
     for at in 0..space.pages.len() {
         check_parse_deadline(deadline, limits.parse_timeout)?;
-        let text = page_text(bundle, &space.pages[at], limits, deadline).await?;
+        let text = match page_text(bundle, &space.pages[at], limits, deadline).await {
+            Ok(text) => text,
+            Err(error) if leaves_out(&error, deadline) => {
+                read.push((ReadPage::without_content(&error), Vec::new()));
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         let (page, comments, back) = read_off_thread(
             Arc::clone(&space),
             Arc::clone(&index),
@@ -292,19 +301,26 @@ async fn read_off_thread(
             markdown: written == Written::Markdown,
         };
         let time = deadline.saturating_duration_since(Instant::now());
-        let mut read = read_page(
-            &text,
-            written,
-            &page.key,
-            space.title.as_deref(),
-            &mut links,
-            max_depth,
-            time,
-        )?;
+        let title = space.title.as_deref();
+        let mut read = match read_page(
+            &text, written, &page.key, title, &mut links, max_depth, time,
+        ) {
+            Ok(read) => read,
+            Err(error) if leaves_out(&error, deadline) => ReadPage::without_content(&error),
+            Err(error) => return Err(error),
+        };
         let mut comments = Vec::new();
         for comment in space.comments.get(&page.key).map_or(&[][..], Vec::as_slice) {
             let time = deadline.saturating_duration_since(Instant::now());
-            let (body, notes) = read_comment(comment, &mut links, max_depth, time)?;
+            let (body, notes) = match read_comment(comment, &mut links, max_depth, time) {
+                Ok(read) => read,
+                Err(error) if leaves_out(&error, deadline) => {
+                    read.left_out
+                        .push(format!("a comment is left out: {error}"));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             read.notes.extend(notes);
             comments.push(ReadComment {
                 body,
@@ -356,6 +372,9 @@ fn build_wiki(
         let title = &titles[place.index];
         for note in page.notes {
             summary.push_warning(note.code, title, note.reason);
+        }
+        for why in page.left_out {
+            summary.push_skipped(ImportWarningCode::UnsupportedEntrySkipped, title, why);
         }
         if title.chars().count() > BLOCK_TITLE_MAX_CHARS {
             summary.push_warning(
