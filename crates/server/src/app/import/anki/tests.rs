@@ -5,7 +5,7 @@
 use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 
-use fvoci_model::fsrs::{FsrsCardKind, FsrsState};
+use fvoci_model::fsrs::{FSRS_CARD_TEXT_MAX_CHARS, FsrsCardKind, FsrsState};
 use fvoci_model::new_id;
 use zip::write::SimpleFileOptions;
 
@@ -237,10 +237,12 @@ async fn a_deck_past_the_cards_is_refused_before_its_rows_are_read() {
 }
 
 #[tokio::test]
-async fn a_note_not_utf8_and_a_medium_past_the_largest_file_are_counted_not_fatal() {
+async fn a_note_not_utf8_or_holding_nul_and_a_medium_past_the_largest_file_are_counted() {
     let dir = TempDir::new();
     let extra = "INSERT INTO notes VALUES (300, 'g3', 1, 0, 0, '', CAST(x'ff1f41' AS TEXT), 0, 0, 0, '');
-                 INSERT INTO cards VALUES (3000, 300, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, '');";
+                 INSERT INTO cards VALUES (3000, 300, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, '');
+                 INSERT INTO notes VALUES (400, 'g4', 1, 0, 0, '', 'a' || char(0) || 'b' || char(31) || 'c', 0, 0, 0, '');
+                 INSERT INTO cards VALUES (4000, 400, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, '');";
     let db = collection(&dir.0, extra);
     let big = vec![0_u8; 4096];
     let deck = convert(
@@ -263,5 +265,42 @@ async fn a_note_not_utf8_and_a_medium_past_the_largest_file_are_counted_not_fata
     assert!(deck.drafts.iter().all(|d| d.medium.is_none()));
     let skipped = &deck.summary.skipped;
     assert!(skipped.iter().any(|w| w.item == "card 3000"), "{skipped:?}");
+    assert!(
+        skipped.iter().any(|w| w.item == "card 4000"),
+        "U+0000: {skipped:?}"
+    );
     assert!(skipped.iter().any(|w| w.item == "cat.jpg"), "{skipped:?}");
+}
+
+#[tokio::test]
+async fn many_cards_of_one_large_note_read_the_note_once() {
+    let dir = TempDir::new();
+    // A 4 MB field that does not compress (the archive's ratio guard passes it), and
+    // nearly every card the deck may have on its note.
+    let extra = "UPDATE notes SET flds = '<b>' || hex(randomblob(2000000)) || '</b>' \
+                 || char(31) || 'back' WHERE id = 100;
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4990) \
+                 INSERT INTO cards SELECT 20000 + i, 100, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, \
+                 0, 0, '' FROM n;";
+    let db = collection(&dir.0, extra);
+    let drafted = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        convert(
+            &dir,
+            &[("collection.anki2", &db)],
+            Scheduling::Keep,
+            1 << 20,
+        ),
+    )
+    .await
+    .expect("drafted in time, not once per card")
+    .expect("a deck");
+    assert_eq!(drafted.drafts.len(), 4993);
+    assert!(
+        drafted
+            .drafts
+            .iter()
+            .all(|d| d.card.front.chars().count() <= FSRS_CARD_TEXT_MAX_CHARS)
+    );
+    assert_eq!(leftover_copies(&dir), 0);
 }
