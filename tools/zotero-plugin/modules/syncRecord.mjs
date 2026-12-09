@@ -36,7 +36,7 @@ function cleanEntries(raw, withParent) {
 // behind the same server, so every recorded stamp is cleared: everything is sent once more,
 // and the deletions still owed go out with it.
 export async function loadSyncRecord(env, { serverUrl, libraryId, epoch }) {
-  let doc = null;
+  let doc;
   try {
     doc = JSON.parse(await env.Zotero.File.getContentsAsync(syncRecordPath(env)));
   } catch {
