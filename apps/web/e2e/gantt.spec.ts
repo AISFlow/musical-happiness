@@ -271,6 +271,78 @@ test('the title of a row opens its card, and gives the focus back without scroll
   await expect(bar(page, 'Keep your documents in a wiki')).toBeFocused();
 });
 
+test('a bar that begins under the titles opens its card where it is pressed, and the keys bring it out', async ({
+  page,
+}, info) => {
+  await openGantt(page, info);
+  const target = bar(page, 'Filter, sort and group');
+  const corner = gantt(page).locator('[data-gantt-corner]');
+  const left = (): Promise<number> => scroller(page).evaluate((element) => element.scrollLeft);
+  /** How far the bar begins left of the edge of the titles; less than none where it is clear. */
+  const under = async (): Promise<number> => {
+    const [box, titles] = await Promise.all([target.boundingBox(), corner.boundingBox()]);
+    if (!box || !titles) throw new Error('nothing to measure');
+    return titles.x + titles.width - box.x;
+  };
+  /** Scrolls the days so that the first 40 pixels of the bar lie under the titles. */
+  const tuck = async (): Promise<void> => {
+    const by = 40 - (await under());
+    await scroller(page).evaluate((element, px) => {
+      element.scrollLeft += px;
+    }, by);
+    await expect.poll(under).toBeCloseTo(40, 0);
+  };
+
+  // A press on the first point of the bar in sight, next to the titles (on
+  // a phone; a wider page has the handle that resizes them there): the focus
+  // it gives the bar does not scroll the bar out from under the finger.
+  await tuck();
+  const before = await left();
+  const titles = await corner.boundingBox();
+  const box = await target.boundingBox();
+  if (!titles || !box) throw new Error('nothing to measure');
+  const x = await target.evaluate((element, edge) => {
+    const { top, height } = element.getBoundingClientRect();
+    const y = top + height / 2;
+    for (let at = Math.ceil(edge) + 1; at < edge + 40; at += 1) {
+      if (element.contains(document.elementFromPoint(at, y))) return at;
+    }
+    throw new Error('the bar is not in sight beside the titles');
+  }, titles.x + titles.width);
+  const pressed = scroller(page).evaluate(
+    (element) =>
+      new Promise<number>((resolve) => {
+        element.addEventListener(
+          'click',
+          () => {
+            resolve(element.scrollLeft);
+          },
+          { once: true },
+        );
+      }),
+  );
+  const position = { x: x - box.x, y: box.height / 2 };
+  if (info.project.use.hasTouch) await target.tap({ position });
+  else await target.click({ position });
+  expect(await pressed).toBe(before);
+  await expect(dialog(page)).toBeVisible();
+  await expect(dialog(page).locator('[data-card-title]')).toHaveValue('Filter, sort and group');
+
+  // The card gives the focus back to the bar, which comes out from under the titles.
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(target).toBeFocused();
+  await expect.poll(under).toBeLessThan(0);
+
+  // So does a bar the arrow keys walk to.
+  await tuck();
+  await page.keyboard.press('ArrowDown');
+  await expect(target).not.toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(target).toBeFocused();
+  await expect.poll(under).toBeLessThan(0);
+});
+
 test('the focus stays in the chart when the card that has it leaves', async ({ page }, info) => {
   await openGantt(page, info);
   // The bar of the second row has the focus when its card is deleted: the

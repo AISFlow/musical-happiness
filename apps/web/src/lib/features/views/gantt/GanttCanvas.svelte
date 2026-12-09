@@ -73,6 +73,8 @@
   }: Props = $props();
 </script>
 
+<svelte:window onmouseupcapture={focus.released} />
+
 <div
   data-testid="gantt-scroller"
   tabindex="-1"
@@ -131,6 +133,7 @@
                   onopentitle={focus.openFromTitle}
                   onkeys={focus.barKeys}
                   onfocused={focus.barFocused}
+                  onpressed={focus.barPressed}
                   {ontoggle}
                   draggable={writable}
                   menu={board.canEdit ? rowMenu : undefined}
