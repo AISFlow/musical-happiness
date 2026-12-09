@@ -26,6 +26,7 @@ import type {
   GoalView,
   KeyResultView,
   ListGoalsQuery,
+  PatchGoalRequest,
 } from '$lib/state/goal-types.ts';
 import { GoalsStore } from '$lib/state/goals.svelte.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -525,6 +526,28 @@ describe('Goals review regressions', () => {
     await waitFor(() => {
       expect(removeCheckin).toHaveBeenCalledWith('w-1', 'g-1', 'c-1');
     });
+  });
+
+  it('takes a dropped goal up again from its notice, and then takes its check-in', async () => {
+    let status: Goal['status'] = 'dropped';
+    const view = (): GoalView => makeView({ status });
+    const patch = vi.fn(async (_ws: string, _id: string, request: PatchGoalRequest) => {
+      status = request.status ?? status;
+      return view();
+    });
+    const api = makeApi({
+      list: vi.fn(async () => makeList([view()])),
+      get: vi.fn(async () => ({ view: view(), childGoalIds: [], history: [] })),
+      patch,
+    });
+    const { workspace } = makeWorkspace(api);
+    render(GoalsWorkspace, { props: workspaceProps(workspace) });
+    await fireEvent.click(await screen.findByTestId('goal-take-up'));
+    await waitFor(() => {
+      expect(patch).toHaveBeenCalledWith('w-1', 'g-1', { status: 'on_track' });
+    });
+    expect(await screen.findByTestId('checkin-composer')).toBeInTheDocument();
+    expect(screen.queryByTestId('checkin-dropped-notice')).not.toBeInTheDocument();
   });
 
   it('counts a value on its way as a write, and reads with the last good query after a failed one', async () => {

@@ -260,7 +260,20 @@
           {m.goals_archived_no_checkins()}
         </p>
       {:else if dropped}
-        <p class="muted" data-testid="checkin-dropped-notice">{m.goals_dropped_no_checkins()}</p>
+        <div class="failed-load" data-testid="checkin-dropped-notice">
+          <p class="muted">{m.goals_dropped_no_checkins()}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            class="roomy:min-h-touch"
+            disabled={store.saving}
+            data-testid="goal-take-up"
+            onclick={() =>
+              void saved(() => store.patch(detail.view.goal.id, { status: 'on_track' }))}
+          >
+            {m.goals_take_up()}
+          </Button>
+        </div>
       {:else if compact}
         <Button class="touch" onclick={() => (sheet = true)} data-testid="checkin-open">
           {m.goals_checkin_open()}
@@ -342,6 +355,7 @@
 {/if}
 
 <style>
+  /* A load that failed, or a dropped goal: a line, and what to do about it under it. */
   .failed-load {
     display: grid;
     justify-items: start;
