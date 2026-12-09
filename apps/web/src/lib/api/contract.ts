@@ -19585,6 +19585,8 @@ export interface components {
         };
         /** @description One thing a search found: the user reads it now. */
         SearchHit: {
+            /** @description Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`. */
+            cardKey?: string;
             /** @description The identifier of the board, wiki, diary or course the match is in. */
             containerId: string;
             /** @description What its container is: a board, a wiki, a diary or a course. */

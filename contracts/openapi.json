@@ -17892,6 +17892,10 @@
       "SearchHit": {
         "description": "One thing a search found: the user reads it now.",
         "properties": {
+          "cardKey": {
+            "description": "Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`.",
+            "type": "string"
+          },
           "containerId": {
             "description": "The identifier of the board, wiki, diary or course the match is in.",
             "type": "string"

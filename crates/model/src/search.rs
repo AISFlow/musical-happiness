@@ -121,6 +121,10 @@ pub struct SearchHit {
     #[schema(minimum = 1)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<u32>,
+    /// Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub card_key: Option<String>,
     /// A piece of its body around what matched, in stretches that follow one
     /// another; empty where the body has changed since it was indexed, or has nothing
     /// to show.
