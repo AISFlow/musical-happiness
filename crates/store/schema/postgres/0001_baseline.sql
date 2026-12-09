@@ -752,7 +752,7 @@ CREATE UNIQUE INDEX containers_workspace_scope_key ON containers (id, workspace_
 CREATE INDEX containers_modified_by_idx ON containers (modified_by)
     WHERE modified_by IS NOT NULL;
 CREATE UNIQUE INDEX containers_workspace_card_id_prefix_idx
-    ON containers (workspace_id, card_id_prefix)
+    ON containers (org_id, workspace_id, card_id_prefix)
     WHERE card_id_prefix IS NOT NULL;
 CREATE TRIGGER diaries_of_a_space
     BEFORE INSERT OR UPDATE OF org_id, workspace_id, kind ON containers
