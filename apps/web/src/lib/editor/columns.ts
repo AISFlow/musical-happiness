@@ -193,8 +193,7 @@ function applyRemoveColumn(
       const existing = nonEmptyBlocksOf(host);
       // The reading order stays: into the column on the left after its blocks, or,
       // for the first column, into the one on its right before them.
-      const merged =
-        ctx.itemIndex > 0 ? [...existing, ...carried] : [...carried, ...existing];
+      const merged = ctx.itemIndex > 0 ? [...existing, ...carried] : [...carried, ...existing];
       nextItems[mergeTarget] = itemType.create(null, merged);
     }
   }
