@@ -21533,7 +21533,8 @@ export interface components {
             added: number;
             /**
              * Format: int32
-             * @description Those of an address the workspace had already, left as they are.
+             * @description Those of an address the workspace had already, or the file named before, left as
+             *     they are.
              */
             existing: number;
             /**
@@ -21659,8 +21660,8 @@ export interface components {
         /** @description An item whose snapshot was not made, and why. */
         ReaderSnapshotMissed: {
             /**
-             * @description Why: `gone` (no such item), `busy` (past the fetches a user may ask for), or
-             *     what a feed's refresh says (`not_public`, `not_https`, `timeout`, `http_<status>`,
+             * @description Why: `gone` (no such item), `busy` (past the fetches a user may ask for, not
+             *     tried), `failed` (the server failed to read it), or what a feed's refresh says (`not_public`, `not_https`, `timeout`, `http_<status>`,
              *     `too_large`, `not_html`, …).
              */
             code: string;

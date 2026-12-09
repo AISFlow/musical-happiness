@@ -19560,7 +19560,7 @@
             "type": "integer"
           },
           "existing": {
-            "description": "Those of an address the workspace had already, left as they are.",
+            "description": "Those of an address the workspace had already, or the file named before, left as\nthey are.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -19840,7 +19840,7 @@
         "description": "An item whose snapshot was not made, and why.",
         "properties": {
           "code": {
-            "description": "Why: `gone` (no such item), `busy` (past the fetches a user may ask for), or\nwhat a feed's refresh says (`not_public`, `not_https`, `timeout`, `http_<status>`,\n`too_large`, `not_html`, …).",
+            "description": "Why: `gone` (no such item), `busy` (past the fetches a user may ask for, not\ntried), `failed` (the server failed to read it), or what a feed's refresh says (`not_public`, `not_https`, `timeout`, `http_<status>`,\n`too_large`, `not_html`, …).",
             "type": "string"
           },
           "itemId": {
