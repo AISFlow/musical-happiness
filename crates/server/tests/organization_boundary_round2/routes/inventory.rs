@@ -568,4 +568,12 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
         "/courses/{courseId}/units/{unitId}/restore",
         "restoreUnit",
     ),
+    ("POST", "/synced-blocks", "createSyncedBlock"),
+    ("GET", "/synced-blocks/{syncedBlockId}", "getSyncedBlock"),
+    ("PUT", "/synced-blocks/{syncedBlockId}", "updateSyncedBlock"),
+    (
+        "DELETE",
+        "/synced-blocks/{syncedBlockId}",
+        "deleteSyncedBlock",
+    ),
 ];

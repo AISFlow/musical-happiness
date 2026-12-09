@@ -140,6 +140,9 @@ describe('what the read-only view is made of', () => {
       files: [
         // Where the device keeps whether a code block's lines are numbered (code-lines.ts).
         'src/lib/device-storage.ts',
+        // Declarative `/button` schema & read-only placeholder.
+        'src/lib/editor/action-button-read.ts',
+        'src/lib/editor/action-button-schema.ts',
         // A callout's icon, and the name of its kind that the icon is read as.
         'src/lib/editor/block-icons.ts',
         // The place of a board view, drawn into by the app.
@@ -158,6 +161,8 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/schema-rules.ts',
         'src/lib/editor/schema.ts',
         'src/lib/editor/stored-form.ts',
+        // The place of a synced block, drawn into by the app.
+        'src/lib/editor/synced-block-read.ts',
         'src/lib/editor/table-grid.ts',
         // The place of a transclusion, drawn into by the app.
         'src/lib/editor/transclusion-read.ts',
@@ -173,6 +178,8 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/BodyView.svelte',
         // An image opened larger (image-zoom.ts finds what is pressed), and its close button's icon.
         'src/lib/editor/ImageLightbox.svelte',
+        'src/lib/editor/action-button-read.ts',
+        'src/lib/editor/action-button-schema.ts',
         'src/lib/editor/block-icons.ts',
         'src/lib/editor/board-view-read.ts',
         'src/lib/editor/board-view.css',
@@ -214,6 +221,7 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/schema-rules.ts',
         'src/lib/editor/schema.ts',
         'src/lib/editor/stored-form.ts',
+        'src/lib/editor/synced-block-read.ts',
         'src/lib/editor/table-grid.ts',
         // What a finger's press on a file's name does in a body being written; nothing it imports.
         'src/lib/editor/touch-press.ts',

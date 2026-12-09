@@ -312,3 +312,4 @@ parameter!(LibraryToPage: Query "toPage", u32, False, "Inclusive 1-based ending 
 parameter!(LibraryFormatParam: Query "format", String, False, "Bibliography format: `bibtex` or `ris` (auto-detected if omitted).");
 parameter!(LibraryVisibilityParam: Query "visibility", String, False, "Initial visibility: `owner` (private by default) or `workspace`.");
 parameter!(CitationId: Path "citationId", String, True, "Paper citation UUID.");
+parameter!(SyncedBlockId: Path "syncedBlockId", String, True, "The identifier of a workspace bi-directional synced block.");

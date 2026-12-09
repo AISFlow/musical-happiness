@@ -145,6 +145,7 @@ fn binding_vectors_exercise_every_allowlisted_node_and_mark() {
     assert_eq!(
         nodes,
         [
+            "actionButton",
             "blockMath",
             "blockquote",
             "boardView",
@@ -169,6 +170,7 @@ fn binding_vectors_exercise_every_allowlisted_node_and_mark() {
             "orderedList",
             "paragraph",
             "reference",
+            "syncedBlock",
             "table",
             "tableCell",
             "tableHeader",

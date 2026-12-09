@@ -31,7 +31,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
 
-  import { slashEntries } from './block-menu.ts';
+  import { actionButtonEntry, slashEntries, syncedBlockEntry } from './block-menu.ts';
   import { boardViewEntry, type BoardViewOptions } from './board-view.ts';
   import type { BookmarkCardOptions } from './bookmark-card.ts';
   import { noteQueryEntry } from './note-query.ts';
@@ -76,6 +76,8 @@
     boardViews,
     notes,
     transclusions,
+    syncedBlocks,
+    actionButtons,
     onChange,
     onFocus,
     onBlur,
@@ -243,11 +245,17 @@
       unfurlBookmark ? unfurlBookmark(url) : Promise.reject(new Error('unfurl unavailable')),
     choices: choiceList({ kind: 'bookmark-paste', label: m.editor_bookmark_paste_label }),
   };
-  /** What the slash menu offers to put in a body as wide as the page: a board view, a transclusion, or a note query. */
+  const syncedHost = untrack(() => syncedBlocks);
+  const buttonHost = untrack(() => actionButtons);
+  const syncedBlock = syncedHost ? { ...syncedHost, allowed: true } : { allowed: false };
+  const actionButton = buttonHost ? { ...buttonHost, allowed: true } : { allowed: false };
+  /** What the slash menu offers to put in a body as wide as the page: a board view, a transclusion, a note query, a synced block or a button. */
   const wideEntries = (current: Editor): SlashEntry[] => [
     ...(viewEntries?.(current) ?? []),
     ...(shownHost ? transclusionEntry(current) : []),
     ...(notes ? [noteQueryEntry()] : []),
+    ...(syncedHost ? syncedBlockEntry(current, syncedHost) : []),
+    ...(buttonHost ? actionButtonEntry(current) : []),
   ];
 
   /** The slash menu: the kinds of block, tables, board views, studios where enabled, and a file where files can be added (block-menu.ts). */
@@ -311,6 +319,8 @@
             }),
           },
           bookmark,
+          syncedBlock,
+          actionButton,
           emoji: {
             search: async (query) => {
               const found = searchEmoji(await loadEmoji(getLocale()), query);

@@ -98,6 +98,7 @@ import type { FsrsApi } from '../fsrs-types.ts';
 import type { PageAppearancesApi } from '../appearance-types.ts';
 import type { RoutinesApi } from '../routine-types.ts';
 import type { MigrationHubApi } from '../migration-types.ts';
+import type { SyncedBlocks } from '../synced-block-types.ts';
 
 export { LIMITS, memberOf };
 
@@ -169,6 +170,13 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     (this.#migrations ??= import('./migrations.ts').then(
       ({ MemoryMigrations }) =>
         new MemoryMigrations(this.world, this.userId, (wsId) => this.users(wsId)),
+    ));
+  #syncedBlocks: Promise<SyncedBlocks> | undefined;
+  /** Built on demand (`synced-blocks.ts`), with bi-directional synced blocks. */
+  readonly syncedBlocks = (): Promise<SyncedBlocks> =>
+    (this.#syncedBlocks ??= import('./synced-blocks.ts').then(
+      ({ MemorySyncedBlocks }) =>
+        new MemorySyncedBlocks(this.world, this.userId, () => this.gate('syncedBlocks')),
     ));
   /** Built on demand (`graph.ts`): the screen of a graph is seldom opened. */
   readonly graph: WorkspaceGraphs = {

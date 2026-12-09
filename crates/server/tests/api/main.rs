@@ -295,6 +295,7 @@ mod sso_sessions;
 mod sso_websocket;
 mod streaming_uploads;
 mod subscriptions;
+mod synced_blocks;
 mod system;
 mod table_owner;
 mod tables;

@@ -36,6 +36,7 @@ import {
   type Trigger,
 } from '@tiptap/suggestion';
 
+import { ActionButton, type ActionButtonOptions } from './action-button.ts';
 import { BoardView, type BoardViewOptions } from './board-view.ts';
 import { BookmarkCard, type BookmarkCardOptions } from './bookmark-card.ts';
 import { Callout } from './callout.ts';
@@ -59,6 +60,7 @@ import {
   SuggestionInsert,
   type SuggestEditsOptions,
 } from './suggestion-marks.ts';
+import { SyncedBlock, type SyncedBlockOptions } from './synced-block.ts';
 import { BodyDocument, BodyTable, BodyTableCell, BodyTableHeader, BodyTableRow } from './table.ts';
 import { BodyTaskItem } from './task-item.ts';
 import { Transclusion, type TransclusionOptions } from './transclusion.ts';
@@ -346,6 +348,10 @@ export interface BodyExtensionOptions {
   suggest?: SuggestEditsOptions;
   /** Optional SSRF-safe `/북마크` unfurl callback and URL-paste choice renderer. */
   bookmark?: BookmarkCardOptions;
+  /** Without it synced blocks cannot be inserted and draw as unavailable placeholders. */
+  syncedBlock?: SyncedBlockOptions;
+  /** Without it action buttons cannot be inserted and draw as static disabled buttons. */
+  actionButton?: ActionButtonOptions;
 }
 
 /** Every extension of the body editor. The nodes and marks are exactly those of schema.ts. */
@@ -384,6 +390,8 @@ export function bodyExtensions(options: BodyExtensionOptions = {}): AnyExtension
     BookmarkCard.configure(options.bookmark ?? {}),
     BoardView.configure(options.boardView ?? {}),
     Transclusion.configure(options.transclusion ?? { allowed: false }),
+    SyncedBlock.configure(options.syncedBlock ?? { allowed: false }),
+    ActionButton.configure(options.actionButton ?? { allowed: false }),
     // Marks
     Bold,
     Italic,

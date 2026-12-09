@@ -1,8 +1,9 @@
-//! Attribute rules and string predicates for [`super`] (`BODY_VERSION = 9`).
+//! Attribute rules and string predicates for [`super`] (`BODY_VERSION = 10`).
 
 use serde_json::{Map, Value};
 
 use super::suggestion::is_suggestion_meta;
+use crate::action_button::is_valid_action_button_actions;
 use crate::id::is_id;
 
 /// The longest link or bookmark URL, in UTF-16 code units.
@@ -38,6 +39,8 @@ pub(super) enum Rule {
     SuggestionMeta,
     /// One of these strings.
     OneOf(&'static [&'static str]),
+    /// A JSON array of 1..=5 declarative `/button` actions.
+    ActionButtonActions,
 }
 
 /// An attribute of a node or a mark.
@@ -181,6 +184,7 @@ impl Rule {
             Self::Id => value.as_str().is_some_and(is_id),
             Self::SuggestionMeta => value.as_str().is_some_and(is_suggestion_meta),
             Self::OneOf(allowed) => value.as_str().is_some_and(|text| allowed.contains(&text)),
+            Self::ActionButtonActions => value.as_str().is_some_and(is_valid_action_button_actions),
         }
     }
 }

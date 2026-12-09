@@ -51,4 +51,8 @@ pub enum ComplexBlockReason {
     /// A bookmark card: written as a link to its address, named by its title, without
     /// its description and its site's name.
     BookmarkCard,
+    /// A bi-directional synced block embedded in the body.
+    SyncedBlock,
+    /// A 1-click inline action button embedded in the body.
+    ActionButton,
 }

@@ -249,6 +249,7 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "getSharedJournalEntry",
     "getSharedJournalTags",
     "getAppearance",
+    "getSyncedBlock",
 ];
 
 /// Fills the placeholders of `path` that name no fixture with values of their own.

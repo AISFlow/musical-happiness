@@ -286,7 +286,12 @@ fn refused_toggles_and_callouts(a: Value) -> Vec<(&'static str, Left)> {
             "a bookmark card with a javascript url",
             left(1, 0, a.clone()),
         ),
-        ("a bookmark card without its url", left(1, 0, a)),
+        ("a bookmark card without its url", left(1, 0, a.clone())),
+        ("a synced block of what is no identifier", left(1, 0, a)),
+        (
+            "an action button with unsafe url action",
+            left(1, 0, Value::Null),
+        ),
         (
             "in a toggle, one adds a column while the other adds a row",
             left(

@@ -1,10 +1,17 @@
-/** What a document body may contain (`BODY_VERSION = 9`, mirrored in `crates/model/src/allowlist.rs`). */
+/** What a document body may contain (`BODY_VERSION = 10`, mirrored in `crates/model/src/allowlist.rs`). */
+import {
+  ACTION_BUTTON_ACTIONS_JSON_MAX,
+  ACTION_BUTTON_ICONS,
+  ACTION_BUTTON_LABEL_MAX,
+  isActionButtonActions,
+} from './action-button-schema.ts';
 import {
   BOOKMARK_DESCRIPTION_MAX,
   BOOKMARK_DOMAIN_MAX,
   BOOKMARK_SITE_NAME_MAX,
   BOOKMARK_TITLE_MAX,
   CALLOUT_TONES,
+  holdsNul,
   isAllowedHref,
   isBoolean,
   isIntegerBetween,
@@ -18,9 +25,13 @@ import {
   isSuggestionMeta,
   isTransclusionHeading,
   isWebUrl,
+  MAX_ACTION_BUTTONS,
+  MAX_SYNCED_BLOCKS,
   MAX_TRANSCLUSIONS,
   WIDE_BLOCKS,
   type AttributeRule,
+  type DocMark,
+  type DocNode,
 } from './schema-rules.ts';
 import { gridProblem, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, type GridProblem } from './table-grid.ts';
 
@@ -31,26 +42,32 @@ export {
   BOOKMARK_TITLE_MAX,
   CALLOUT_TONES,
   DEFAULT_TONE,
+  emptyDoc,
   isAllowedHref,
   isBlockId,
   isCalloutTone,
+  isEmptyDoc,
   isFileId,
   isLanguage,
   isSuggestionMeta,
   isUserId,
   isWebUrl,
+  MAX_ACTION_BUTTONS,
+  MAX_SYNCED_BLOCKS,
   MAX_TRANSCLUSIONS,
   type CalloutTone,
+  type DocMark,
+  type DocNode,
 } from './schema-rules.ts';
 export { storedSize, toStoredDoc } from './stored-form.ts';
 
 /**
  * Schema version of stored bodies: 6 added toggle & callout, 7 `boardView`,
- * 8 `transclusion`, 9 multi-column layout (`columnList`, `columnItem`) & `bookmarkCard`.
- * The marks of review (`inlineComment`, `suggestionInsert`, `suggestionDelete`) came
- * within version 8: a body written before has none.
+ * 8 `transclusion`, 9 multi-column layout (`columnList`, `columnItem`) & `bookmarkCard`,
+ * 10 `syncedBlock` & `actionButton`. The marks of review (`inlineComment`,
+ * `suggestionInsert`, `suggestionDelete`) came within version 8: a body written before has none.
  */
-export const BODY_VERSION = 9;
+export const BODY_VERSION = 10;
 
 /** The largest body, as the bytes of its JSON in UTF-8 (`storedSize`). */
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -67,19 +84,6 @@ export const MAX_BOARD_VIEWS = 10;
  * the body, so its source is kept short enough to be drawn quickly.
  */
 export const MAX_LATEX = 4000;
-
-export interface DocMark {
-  type: string;
-  attrs?: Record<string, unknown>;
-}
-
-export interface DocNode {
-  type: string;
-  attrs?: Record<string, unknown>;
-  content?: DocNode[];
-  marks?: DocMark[];
-  text?: string;
-}
 
 interface AttributeSpec {
   rule: AttributeRule;
@@ -203,6 +207,16 @@ export const NODE_SPECS: Record<string, NodeSpec> = {
     children: [],
     minChildren: 0,
   },
+  syncedBlock: { attrs: { id: required(isBlockId) }, children: [], minChildren: 0 },
+  actionButton: {
+    attrs: {
+      label: required(isNonEmptyText(ACTION_BUTTON_LABEL_MAX)),
+      icon: optional(isOneOf(ACTION_BUTTON_ICONS)),
+      actionsJson: required(isActionButtonActions),
+    },
+    children: [],
+    minChildren: 0,
+  },
   text: { attrs: {}, children: [], minChildren: 0 },
 };
 
@@ -262,26 +276,18 @@ function checkAttributes(
 }
 
 /**
- * Whether any text or member name of a value holds U+0000, which the
- * server's store cannot keep (PostgreSQL's `jsonb`) and so refuses.
- */
-function holdsNul(value: unknown): boolean {
-  if (typeof value === 'string') return value.includes('\u0000');
-  if (Array.isArray(value)) return value.some(holdsNul);
-  if (typeof value === 'object' && value !== null) {
-    return Object.entries(value).some(
-      ([name, inner]) => name.includes('\u0000') || holdsNul(inner),
-    );
-  }
-  return false;
-}
-
-/** Read-only attribute overrides for public shared views (emptied IDs). */
+/** Read-only attribute overrides for public shared views (emptied IDs and actions). */
 const SHOWN_ATTRS: Record<string, Record<string, AttributeSpec>> = {
   mention: { userId: required(isText(100)) },
   reference: { id: required(isText(100)) },
   boardView: { viewId: required(isText(100)) },
   transclusion: { id: required(isText(100)), heading: optional(isTransclusionHeading) },
+  syncedBlock: { id: required(isText(100)) },
+  actionButton: {
+    label: required(isNonEmptyText(ACTION_BUTTON_LABEL_MAX)),
+    icon: optional(isOneOf(ACTION_BUTTON_ICONS)),
+    actionsJson: required(isText(ACTION_BUTTON_ACTIONS_JSON_MAX)),
+  },
 };
 /** So too a suggestion's mark, its author the empty name of an unknown user. */
 const SHOWN_MARK_ATTRS: Record<string, Record<string, AttributeSpec>> = {
@@ -369,8 +375,7 @@ function contentProblems(
 export function validateDoc(doc: unknown, options: ValidateOptions = {}): string[] {
   const problems: string[] = [];
   let count = 0;
-  let boardViews = 0;
-  let transclusions = 0;
+  const embeds = { boardView: 0, transclusion: 0, syncedBlock: 0, actionButton: 0 };
 
   function visit(
     node: unknown,
@@ -406,8 +411,7 @@ export function validateDoc(doc: unknown, options: ValidateOptions = {}): string
     const before = problems.length;
     if (allowed && !allowed.includes(type))
       problems.push(`${at}: not allowed inside ${where || 'the root'}`);
-    if (type === 'boardView') boardViews += 1;
-    else if (type === 'transclusion') transclusions += 1;
+    if (type in embeds) embeds[type as keyof typeof embeds] += 1;
     for (const key of Object.keys(rest)) problems.push(`${at}: unknown member "${key}"`);
     const shownAttrs = options.shown ? SHOWN_ATTRS[type] : undefined;
     checkAttributes(at, attrs, shownAttrs ?? spec.attrs, problems);
@@ -446,29 +450,18 @@ export function validateDoc(doc: unknown, options: ValidateOptions = {}): string
 
   visit(doc, '', 1, ['doc']);
   // Counted over the whole document once all else of it is allowed, as the server counts.
-  if (problems.length === 0 && boardViews > MAX_BOARD_VIEWS)
-    problems.push(`more than ${MAX_BOARD_VIEWS} board views`);
-  if (problems.length === 0 && transclusions > MAX_TRANSCLUSIONS)
-    problems.push(`more than ${MAX_TRANSCLUSIONS} transclusions`);
-  if (problems.length === 0 && !options.shown && holdsNul(doc))
-    problems.push('a text or a name holds U+0000');
+  if (problems.length === 0) {
+    if (embeds.boardView > MAX_BOARD_VIEWS)
+      problems.push(`more than ${MAX_BOARD_VIEWS} board views`);
+    if (embeds.transclusion > MAX_TRANSCLUSIONS)
+      problems.push(`more than ${MAX_TRANSCLUSIONS} transclusions`);
+    if (embeds.syncedBlock > MAX_SYNCED_BLOCKS)
+      problems.push(`more than ${MAX_SYNCED_BLOCKS} synced blocks`);
+    if (embeds.actionButton > MAX_ACTION_BUTTONS)
+      problems.push(`more than ${MAX_ACTION_BUTTONS} action buttons`);
+    if (!options.shown && holdsNul(doc)) problems.push('a text or a name holds U+0000');
+  }
   return problems;
-}
-
-/** The document an empty body stands for. */
-export function emptyDoc(): DocNode {
-  return { type: 'doc', content: [{ type: 'paragraph' }] };
-}
-
-/** Whether a document is the one an empty body is stored as: one paragraph with nothing in it. */
-export function isEmptyDoc(doc: DocNode): boolean {
-  const content: unknown = doc.content;
-  if (!Array.isArray(content) || content.length !== 1) return false;
-  const only: unknown = content[0];
-  if (typeof only !== 'object' || only === null) return false;
-  if ((only as DocNode).type !== 'paragraph') return false;
-  const inner: unknown = (only as DocNode).content;
-  return inner === undefined || (Array.isArray(inner) && inner.length === 0);
 }
 
 /** The language a code block has to name for it to be drawn as a diagram. */

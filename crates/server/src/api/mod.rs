@@ -102,6 +102,7 @@ mod shared;
 mod signup_cookie;
 mod signup_valve;
 mod subscriptions;
+mod synced_blocks;
 mod system;
 mod teams;
 mod templates;
@@ -268,6 +269,7 @@ fn routes() -> Routes {
         .merge(automations::routes())
         .merge(reactions::routes())
         .merge(subscriptions::routes())
+        .merge(synced_blocks::routes())
         .merge(templates::routes())
         .merge(time_entries::routes())
         .merge(users::routes())

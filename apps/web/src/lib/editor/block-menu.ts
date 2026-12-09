@@ -15,13 +15,17 @@ import type { Editor } from '@tiptap/core';
 
 import { m } from '$lib/i18n/paraglide/messages.js';
 
+import { actionButtonCount } from './action-button.ts';
+import { boardViewPlace } from './board-view-place.ts';
 import { runEditorTidy } from './body-tidy.ts';
 import { bookmarkEntry } from './bookmark-card.ts';
 import { CALLOUT } from './callout.ts';
 import { columnEntries } from './columns.ts';
 import { canOpenBlockFormula, openBlockFormula } from './math-nodes.ts';
-import { DEFAULT_TONE } from './schema-rules.ts';
+import { DEFAULT_TONE, MAX_ACTION_BUTTONS, MAX_SYNCED_BLOCKS } from './schema-rules.ts';
 import type { SlashEntry } from './slash-menu.ts';
+import { syncedBlockCount } from './synced-block.ts';
+import type { SyncedBlockHost } from './synced-block-read.ts';
 import { tableEntries } from './table-menu.ts';
 
 type Level = 1 | 2 | 3;
@@ -212,6 +216,62 @@ function filingEntry(open: (editor: Editor) => void): SlashEntry {
       return true;
     },
   };
+}
+
+/** The slash entry that creates a bi-directional synced block where the body allows one. */
+export function syncedBlockEntry(editor: Editor, host: SyncedBlockHost): SlashEntry[] {
+  if (
+    !editor.isEditable ||
+    !host.createSyncedBlock ||
+    !boardViewPlace(editor.state.selection) ||
+    syncedBlockCount(editor.state.doc) >= MAX_SYNCED_BLOCKS
+  ) {
+    return [];
+  }
+  return [
+    {
+      value: 'synced-block',
+      label: m.editor_slash_synced_block(),
+      words: ['synced', 'synced-block', 'sync', '동기화', '동기화 블록', '공유 블록'],
+      run: (chosen) => {
+        void host.createSyncedBlock?.().then((id) => {
+          if (id && !chosen.isDestroyed) chosen.chain().focus().setSyncedBlock(id).run();
+        });
+        return true;
+      },
+    },
+  ];
+}
+
+/** The slash entry that inserts a 1-click declarative `/button` (`/버튼`) action block. */
+export function actionButtonEntry(editor: Editor): SlashEntry[] {
+  if (
+    !editor.isEditable ||
+    !boardViewPlace(editor.state.selection) ||
+    actionButtonCount(editor.state.doc) >= MAX_ACTION_BUTTONS
+  ) {
+    return [];
+  }
+  const defaultActionsJson = JSON.stringify([
+    { type: 'insert_blocks', placement: 'below', markdown: '## {{today}}\n\n- [ ] ' },
+  ]);
+  return [
+    {
+      value: 'action-button',
+      label: m.editor_slash_action_button(),
+      words: ['button', 'action', 'action-button', '버튼', '액션', '자동화 버튼'],
+      run: (chosen) =>
+        chosen
+          .chain()
+          .focus()
+          .setActionButton({
+            label: m.editor_action_button_default_label(),
+            icon: 'plus',
+            actionsJson: defaultActionsJson,
+          })
+          .run(),
+    },
+  ];
 }
 
 /**

@@ -61,7 +61,7 @@ function attr(of: DocNode | DocMark, name: string): string {
 }
 
 /** `text` with what Markdown would read as more than text escaped. */
-function escaped(text: string): string {
+export function escaped(text: string): string {
   return text.replace(/[\\`*_[\]<>#~|$]/g, (character) => `\\${character}`);
 }
 

@@ -4,12 +4,13 @@
 
 use std::collections::HashSet;
 
+use fvoci_model::action_button::is_valid_action_button_actions;
 use fvoci_model::bookmark::is_bookmark_url;
 use fvoci_model::{BODY_MAX_DEPTH, TableGrid, is_id};
 use serde_json::{Map, Value};
 use yrs::{ID, Number};
 
-use crate::block_cache::{BlockCache, BlockEntry, BlockSummary};
+use crate::block_cache::{BlockCache, BlockEntry, BlockSummary, EmbedCounts};
 use crate::schema::{self, AtFallback, Attribute, Fallback};
 
 mod marks;
@@ -85,8 +86,7 @@ fn canonical_block_entry(node: &Value) -> Option<BlockEntry> {
         json_bytes: u32::try_from(bytes).ok()?,
         is_empty_paragraph,
         has_empty_row_text: false,
-        board_views: u32::try_from(files.board_views).ok()?,
-        transclusions: u32::try_from(files.transclusions).ok()?,
+        embeds: files.embeds,
     };
     Some(BlockEntry {
         summary,
@@ -94,15 +94,12 @@ fn canonical_block_entry(node: &Value) -> Option<BlockEntry> {
     })
 }
 
-/// Collects deduplicated document-order `fileId`s for one top-level block with zero
-/// allocation when a block contains no `image` or `file` nodes, and counts its board
-/// views and transclusions.
+/// Collects deduplicated document-order `fileId`s and wide embed counts.
 #[derive(Default)]
 struct FileCollector<'a> {
     ids: Vec<String>,
     seen: HashSet<&'a str>,
-    board_views: usize,
-    transclusions: usize,
+    embeds: EmbedCounts,
 }
 
 impl<'a> FileCollector<'a> {
@@ -135,11 +132,7 @@ fn count_element<'a>(
     }
     let spec = node_spec(kind)?;
     let schema_attrs = schema::node_attributes(kind)?;
-    match kind {
-        "boardView" => files.board_views += 1,
-        "transclusion" => files.transclusions += 1,
-        _ => {}
-    }
+    files.embeds.bump_kind(kind);
     let given_attrs = match check_attrs_match(members.get("attrs"), spec.attrs) {
         AttrsCheck::Invalid => return None,
         AttrsCheck::Absent => None,
@@ -442,6 +435,7 @@ fn attr_rule_allows(rule: AttrRule, value: &Value) -> bool {
         AttrRule::Id => value.as_str().is_some_and(is_id),
         AttrRule::WebUrl => value.as_str().is_some_and(is_bookmark_url),
         AttrRule::OneOf(allowed) => value.as_str().is_some_and(|text| allowed.contains(&text)),
+        AttrRule::ActionButtonActions => value.as_str().is_some_and(is_valid_action_button_actions),
     }
 }
 

@@ -421,6 +421,12 @@ reasons! {
     TooManyPasskeys => "too_many_passkeys", "Too many passkeys";
     /// The organization is not one its administrators delete themselves.
     OrgDeletionRefused => "org_deletion_refused", "Organization deletion refused";
+    /// The version a write expected is no longer the stored one: another write came first.
+    VersionConflict => "version_conflict", "Version conflict";
+    /// Workspace reached the maximum allowed number of synced blocks or usages.
+    SyncedBlockLimit => "synced_block_limit", "Synced block limit reached";
+    /// Synced block body attempted to embed another synced block recursively.
+    NestedSyncedBlock => "nested_synced_block", "Nested synced block refused";
 }
 
 impl Reason {

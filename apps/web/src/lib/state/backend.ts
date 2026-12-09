@@ -72,6 +72,7 @@ import type { PublicSite } from './public-site.ts';
 import type { ReactionsOfBackend, WithReactions } from './reaction-types.ts';
 import type { OfBodies } from './references.ts';
 import type { SpreadsheetImportsOfBackend } from './spreadsheet-import-types.ts';
+import type { SyncedBlocksOfBackend } from './synced-block-types.ts';
 import type { TimeOfBackend } from './time-types.ts';
 import type { AssistantOfBackend } from './assistant.ts';
 import type { TrashReads } from './trash-reads.ts';
@@ -118,6 +119,7 @@ export {
 export type * from './import-types.ts';
 export type * from './migration-types.ts';
 export type * from './spreadsheet-import-types.ts';
+export type * from './synced-block-types.ts';
 export * from './problems.ts';
 
 /**
@@ -176,6 +178,7 @@ export interface Backend
     InlineCommentsOfBackend,
     MigrationsOfBackend,
     PageAppearancesOfBackend,
+    SyncedBlocksOfBackend,
     ServerAuthorityOfBackend {
   // The reader and the people around them.
   me(): Promise<User>;

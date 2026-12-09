@@ -1,6 +1,6 @@
 //! What is kept beside a block and follows from it: the files it shows, the blocks its
-//! body names, the day of a diary it is the entry of, and that the search server is to
-//! be told of it. Every write of a block,
+//! body names, the synced blocks it embeds, the day of a diary it is the entry of, and
+//! that the search server is to be told of it. Every write of a block,
 //! and every way a block or a board goes and comes back, passes through here in its own
 //! transaction, so that nothing that follows from a block is left as it was when the
 //! block changes.
@@ -68,6 +68,7 @@ pub(crate) async fn refresh(
     journals::refresh(scope, block, Refreshing(())).await?;
     file_refs::refresh(scope, block, new_files, Refreshing(())).await?;
     body_links::refresh(scope, block, Refreshing(())).await?;
+    crate::synced_blocks::refresh_usages(scope, block, Refreshing(())).await?;
     pages::front_matter::refresh(scope, block, before, Refreshing(())).await?;
     pages::title_links::refresh(scope, block, before, Refreshing(())).await?;
     refresh_card_derived(scope, block).await?;
@@ -172,6 +173,7 @@ pub(crate) async fn forget_block(
     }
     crate::inline_comments::forget_block(scope, block_id).await?;
 
+    crate::synced_blocks::forget_usages_of(scope, block_id).await?;
     let mut links = scope.sql("DELETE FROM body_links WHERE source_id = ");
     links
         .bind(Id(block_id))
@@ -238,6 +240,7 @@ pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), Stor
     body_versions::forget_gone_blocks(scope).await?;
     crate::inline_comments::forget_gone_blocks(scope).await?;
     body_links::forget_gone_blocks(scope).await?;
+    crate::synced_blocks::forget_gone_blocks(scope).await?;
     unit_progress::forget_gone_blocks(scope).await?;
     unit_reviews::forget_gone_blocks(scope).await?;
     crate::favorites::forget_gone_targets(scope).await?;
@@ -265,6 +268,13 @@ pub(crate) async fn refresh_new_cards(
     for card in cards {
         if !card.shown_files().is_empty() {
             file_refs::refresh(scope, card, new_files, Refreshing(())).await?;
+        }
+        if card
+            .body
+            .as_ref()
+            .is_some_and(fvoci_model::Body::has_synced_blocks)
+        {
+            crate::synced_blocks::refresh_usages(scope, card, Refreshing(())).await?;
         }
         if !card_derived(board, &card.fields).assigned.is_empty() {
             let org = match &org_id {

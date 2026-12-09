@@ -36,7 +36,9 @@ import {
   type MathNodeName,
 } from './drawing.ts';
 import { fileUrl, type FileSource } from './files.ts';
+import { drawActionButtonPlace } from './action-button-read.ts';
 import { drawBoardViewPlace } from './board-view-read.ts';
+import { drawSyncedBlockPlace } from './synced-block-read.ts';
 import { drawTransclusionPlace } from './transclusion-read.ts';
 import { drawBlock } from './render-blocks.ts';
 import { drawnMarks } from './render-marks.ts';
@@ -362,6 +364,10 @@ class BodyDrawing {
         return drawBoardViewPlace(this.#page, node.attrs?.viewId);
       case 'transclusion':
         return drawTransclusionPlace(this.#page, node.attrs?.id, node.attrs?.heading);
+      case 'syncedBlock':
+        return drawSyncedBlockPlace(this.#page, node.attrs?.id);
+      case 'actionButton':
+        return drawActionButtonPlace(this.#page, node.attrs);
       case 'details':
       case 'callout':
       case 'columnList':

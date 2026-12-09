@@ -1,6 +1,7 @@
 //! The allowlist of a body as the prefill checks it: which node stands where, with which
 //! attributes, as [`fvoci_model::Body::parse`] has them.
 
+use fvoci_model::action_button::{ACTION_BUTTON_ICONS, ACTION_BUTTON_LABEL_MAX};
 use fvoci_model::{TABLE_MAX_COLUMNS, TABLE_MAX_ROWS};
 
 use super::LATEX_MAX;
@@ -38,6 +39,8 @@ pub(super) const DOCUMENT_BLOCKS: &[&str] = &[
     "boardView",
     "transclusion",
     "columnList",
+    "syncedBlock",
+    "actionButton",
 ];
 pub(super) const COLUMN_BLOCKS: &[&str] = &[
     "paragraph",
@@ -70,6 +73,7 @@ pub(super) enum AttrRule {
     Id,
     WebUrl,
     OneOf(&'static [&'static str]),
+    ActionButtonActions,
 }
 
 #[derive(Clone, Copy)]
@@ -125,6 +129,12 @@ const BOOKMARK_CARD_ATTRS: &[AttrSpec] = &[
     req("title", AttrRule::NonEmptyText(240)),
     opt("description", AttrRule::Text(400)),
     opt("siteName", AttrRule::Text(120)),
+];
+const SYNCED_BLOCK_ATTRS: &[AttrSpec] = &[req("id", AttrRule::Id)];
+const ACTION_BUTTON_ATTRS: &[AttrSpec] = &[
+    req("label", AttrRule::NonEmptyText(ACTION_BUTTON_LABEL_MAX)),
+    opt("icon", AttrRule::OneOf(ACTION_BUTTON_ICONS)),
+    req("actionsJson", AttrRule::ActionButtonActions),
 ];
 const MATH_ATTRS: &[AttrSpec] = &[req("latex", AttrRule::NonEmptyText(LATEX_MAX))];
 const CALLOUT_ATTRS: &[AttrSpec] = &[req(
@@ -198,6 +208,8 @@ pub(super) fn node_spec(kind: &str) -> Option<NodeSpec> {
         "boardView" => node_spec_def(BOARD_VIEW_ATTRS, LEAF, 0),
         "transclusion" => node_spec_def(TRANSCLUSION_ATTRS, LEAF, 0),
         "bookmarkCard" => node_spec_def(BOOKMARK_CARD_ATTRS, LEAF, 0),
+        "syncedBlock" => node_spec_def(SYNCED_BLOCK_ATTRS, LEAF, 0),
+        "actionButton" => node_spec_def(ACTION_BUTTON_ATTRS, LEAF, 0),
         _ => return None,
     })
 }

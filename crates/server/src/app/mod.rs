@@ -1,5 +1,4 @@
-//! The application layer: what the server does, independent of HTTP.
-//! [`App`] holds shared state across area modules.
+//! The application layer, what the server does apart from HTTP: [`App`] holds its state.
 
 mod about;
 mod accept_language;
@@ -176,6 +175,7 @@ mod startup;
 mod step_up;
 mod store_metrics;
 mod subscriptions;
+mod synced_blocks;
 mod teams;
 mod template_stock;
 mod templates;

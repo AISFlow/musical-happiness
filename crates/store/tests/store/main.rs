@@ -142,6 +142,7 @@ mod signup_lock_order;
 mod signups;
 mod storage_quota_and_blobs;
 mod subscriptions;
+mod synced_blocks;
 mod table_owner;
 mod tenancy;
 mod tenancy_sources;

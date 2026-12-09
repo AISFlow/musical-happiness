@@ -9,9 +9,11 @@ import { on } from 'svelte/events';
 import type { Awareness } from 'y-protocols/awareness';
 import type { Doc } from 'yjs';
 
+import type { ActionButtonHost } from './action-button-read.ts';
 import type { BoardViewHost } from './board-view-read.ts';
 import type { UnfurlBookmarkFn } from './bookmark-card.ts';
 import type { NoteQueryHost } from './note-query.ts';
+import type { SyncedBlockHost } from './synced-block-read.ts';
 import type { TransclusionHost } from './transclusion-read.ts';
 import type { SuggestionEntry } from './extensions.ts';
 import type { ReferenceDrawing } from './reference-chip.ts';
@@ -132,6 +134,10 @@ export interface BodyEditorProps {
    * seen: a comment's, a diary entry's.
    */
   transclusions?: TransclusionHost | undefined;
+  /** Bi-directional synced blocks host (`synced-block.ts`); omitted in diaries, comments, and nested synced editors. */
+  syncedBlocks?: SyncedBlockHost | undefined;
+  /** Declarative `/button` action blocks host (`action-button.ts`); omitted in diaries and comments. */
+  actionButtons?: ActionButtonHost | undefined;
   /**
    * Uploads a file for the body (pasted, dropped or chosen through the slash
    * menu; a picture becomes an image, any other file a file block) and gives
