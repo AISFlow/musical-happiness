@@ -11,6 +11,7 @@ use fvoci_model::{
 use fvoci_store::{GrantedWorkspace, Issuance, TokenToIssue};
 
 use super::auth::WrongPassword;
+use super::step_up::{StepUpRule, require_step_up};
 use super::{App, sso};
 use crate::auth::api_token::{DAY_MILLIS, make_token};
 use crate::auth::now_millis;
@@ -270,6 +271,10 @@ impl App {
             return Ok(());
         }
         let Some(password) = password.filter(|password| !password.is_empty()) else {
+            // A step-up of a moment ago (the password, or a passkey) gives it as well.
+            if require_step_up(session, now_millis(), StepUpRule::Any).is_ok() {
+                return Ok(());
+            }
             return Err(refused(
                 "password",
                 RefusalReason::Required,

@@ -8,6 +8,8 @@
 //! reach every kind. [`REACHED`] says which is which; the test asks every operation of the
 //! contract that names a container or something of one, and one without a row fails it.
 
+mod reached;
+
 use std::collections::BTreeSet;
 
 use fvoci_model::{ContainerKind, ContainerKinds};
@@ -19,334 +21,7 @@ use crate::common::{
     ApiResponse, Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer, UNKNOWN_ID,
 };
 
-/// The set of container kinds an operation reaches by what it names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Reaches(ContainerKinds);
-
-impl Reaches {
-    const BOARDS: Self = Self(ContainerKinds::BOARDS);
-    const WIKIS: Self = Self(ContainerKinds::WIKIS);
-    const DIARIES: Self = Self(ContainerKinds::DIARIES);
-    const COURSES: Self = Self(ContainerKinds::COURSES);
-    const TRIPS: Self = Self(ContainerKinds::TRIPS);
-    /// Boards, wikis and courses: containers that hold blocks (cards, pages, units).
-    const WITH_BLOCKS: Self = Self(
-        ContainerKinds::BOARDS
-            .union(ContainerKinds::WIKIS)
-            .union(ContainerKinds::COURSES),
-    );
-    /// Boards, wikis, courses and trips alike; a diary named there is not there.
-    const SHARED: Self = Self(ContainerKinds::SHARED);
-    /// Boards, wikis and courses alike; a diary named there is not there.
-    const LINKED: Self = Self(ContainerKinds::LINKED);
-    /// Boards, wikis and courses alike; a diary named there is not there.
-    const COPIED: Self = Self(ContainerKinds::COPIED);
-    /// Boards, wikis, diaries and courses alike.
-    const EVERY: Self = Self(ContainerKinds::EVERY);
-
-    /// Whether `kind` is reached by an operation with this set.
-    fn holds(self, kind: ContainerKind) -> bool {
-        self.0.holds(kind)
-    }
-}
-
-/// Every operation whose path names a board, a wiki, a diary, a course, or something that
-/// is of one (a block, a file, an upload), and the set of kinds it reaches. What names one
-/// in its body or its query is asked in
-/// [`what_names_a_wiki_in_a_body_or_a_query_is_refused_as_what_names_nothing`].
-const REACHED: &[(&str, Reaches)] = &[
-    // The container itself, in the trash too.
-    ("getContainer", Reaches::EVERY),
-    ("getMyContainerPermissions", Reaches::EVERY),
-    ("patchContainer", Reaches::EVERY),
-    ("deleteContainer", Reaches::EVERY),
-    ("restoreContainer", Reaches::EVERY),
-    // Who is on it (boards, wikis and courses; diaries have no people).
-    ("getMembers", Reaches::SHARED),
-    ("addMember", Reaches::SHARED),
-    ("updateMember", Reaches::SHARED),
-    ("removeMember", Reaches::SHARED),
-    ("joinContainer", Reaches::SHARED),
-    ("leaveContainer", Reaches::SHARED),
-    ("getContainerTeams", Reaches::SHARED),
-    ("setContainerTeam", Reaches::SHARED),
-    ("removeContainerTeam", Reaches::SHARED),
-    // Its sharing: a board's link reads its cards, a wiki's its pages.
-    ("getPublicLink", Reaches::LINKED),
-    ("setPublicLink", Reaches::LINKED),
-    // Its files.
-    ("uploadFile", Reaches::EVERY),
-    ("getFile", Reaches::EVERY),
-    ("getFileRecord", Reaches::EVERY),
-    ("listContainerFiles", Reaches::EVERY),
-    ("getFileVersions", Reaches::EVERY),
-    ("getFileVersion", Reaches::EVERY),
-    ("getFileVersionDiff", Reaches::EVERY),
-    ("addFileVersion", Reaches::EVERY),
-    ("restoreFileVersion", Reaches::EVERY),
-    ("getFileLease", Reaches::EVERY),
-    ("holdFileLease", Reaches::EVERY),
-    ("releaseFileLease", Reaches::EVERY),
-    ("tusHead", Reaches::EVERY),
-    ("tusPatch", Reaches::EVERY),
-    ("tusTerminate", Reaches::EVERY),
-    // Whoever writes a card or a page watches it, and may stop.
-    ("deleteSubscription", Reaches::WITH_BLOCKS),
-    // Who may comment answers a card, a page, a unit or a comment with an emoji; a
-    // diary's entries are their owner's, and a trip holds no blocks.
-    ("addReaction", Reaches::WITH_BLOCKS),
-    ("removeReaction", Reaches::WITH_BLOCKS),
-    // Its place in the sidebar.
-    ("setContainerCategory", Reaches::EVERY),
-    ("putCategoryContainer", Reaches::EVERY),
-    ("hideContainer", Reaches::EVERY),
-    ("unhideContainer", Reaches::EVERY),
-    // A copy of it whole, and its archive, and its Markdown.
-    ("duplicateContainer", Reaches::COPIED),
-    // A trip is duplicated in its workspace, never copied to another: its plan is not blocks.
-    ("copyContainerToWorkspace", Reaches::WITH_BLOCKS),
-    ("exportContainerArchive", Reaches::EVERY),
-    ("exportContainerMarkdown", Reaches::EVERY),
-    // What a board holds.
-    ("reorderCardProperties", Reaches::BOARDS),
-    ("importSpreadsheetCards", Reaches::BOARDS),
-    ("createBoardView", Reaches::BOARDS),
-    // Its intake forms, automations, computed values and booking pages.
-    ("listBoardForms", Reaches::BOARDS),
-    ("createBoardForm", Reaches::BOARDS),
-    ("updateBoardForm", Reaches::BOARDS),
-    ("deleteBoardForm", Reaches::BOARDS),
-    ("rotateBoardFormToken", Reaches::BOARDS),
-    ("listBoardAutomations", Reaches::BOARDS),
-    ("createBoardAutomation", Reaches::BOARDS),
-    ("updateBoardAutomation", Reaches::BOARDS),
-    ("deleteBoardAutomation", Reaches::BOARDS),
-    ("enableBoardAutomation", Reaches::BOARDS),
-    ("disableBoardAutomation", Reaches::BOARDS),
-    ("listBoardAutomationRuns", Reaches::BOARDS),
-    ("dryRunBoardAutomations", Reaches::BOARDS),
-    ("getBoardComputed", Reaches::BOARDS),
-    ("previewBoardFormula", Reaches::BOARDS),
-    ("createBookingPage", Reaches::BOARDS),
-    ("getCardFormConsent", Reaches::BOARDS),
-    ("moveBoardView", Reaches::BOARDS),
-    ("duplicateBoardView", Reaches::BOARDS),
-    ("moveViewCards", Reaches::BOARDS),
-    ("createCard", Reaches::BOARDS),
-    ("duplicateCard", Reaches::BOARDS),
-    ("batchDeleteCards", Reaches::BOARDS),
-    ("batchRestoreCards", Reaches::BOARDS),
-    ("getCards", Reaches::BOARDS),
-    ("getCardByNumber", Reaches::BOARDS),
-    ("getCard", Reaches::BOARDS),
-    ("patchCard", Reaches::BOARDS),
-    ("appendCardMarkdown", Reaches::BOARDS),
-    ("listCardFiles", Reaches::BOARDS),
-    ("getCardComments", Reaches::BOARDS),
-    ("createCardComment", Reaches::BOARDS),
-    ("patchCardComment", Reaches::BOARDS),
-    ("deleteCardComment", Reaches::BOARDS),
-    ("restoreCardComment", Reaches::BOARDS),
-    ("getCardCommentVersions", Reaches::BOARDS),
-    ("createCardAttachment", Reaches::BOARDS),
-    ("getCardAttachments", Reaches::BOARDS),
-    ("deleteCardAttachment", Reaches::BOARDS),
-    ("restoreCardAttachment", Reaches::BOARDS),
-    ("batchPatchCards", Reaches::BOARDS),
-    ("revertCards", Reaches::BOARDS),
-    ("getBoardCardPreviews", Reaches::BOARDS),
-    ("getBoardViews", Reaches::BOARDS),
-    ("getBoardSnapshot", Reaches::BOARDS),
-    ("getBoardView", Reaches::BOARDS),
-    ("patchBoardView", Reaches::BOARDS),
-    ("deleteBoardView", Reaches::BOARDS),
-    ("restoreBoardView", Reaches::BOARDS),
-    ("getCardActivity", Reaches::BOARDS),
-    ("getCardBodyVersions", Reaches::BOARDS),
-    ("getCardBodyVersion", Reaches::BOARDS),
-    ("restoreCardBodyVersion", Reaches::BOARDS),
-    ("keepCardBodyVersion", Reaches::BOARDS),
-    ("getDeletedCards", Reaches::BOARDS),
-    // What a wiki holds.
-    ("getPageTree", Reaches::WIKIS),
-    ("createPage", Reaches::WIKIS),
-    ("importPage", Reaches::WIKIS),
-    ("getPage", Reaches::WIKIS),
-    ("patchPage", Reaches::WIKIS),
-    ("deletePage", Reaches::WIKIS),
-    ("getPageComments", Reaches::WIKIS),
-    ("createPageComment", Reaches::WIKIS),
-    ("patchPageComment", Reaches::WIKIS),
-    ("deletePageComment", Reaches::WIKIS),
-    ("getPageCommentVersions", Reaches::WIKIS),
-    ("restorePageComment", Reaches::WIKIS),
-    ("getPageBodyVersions", Reaches::WIKIS),
-    ("getPageBodyVersion", Reaches::WIKIS),
-    ("restorePageBodyVersion", Reaches::WIKIS),
-    ("keepPageBodyVersion", Reaches::WIKIS),
-    ("getPageBodyVersionDiff", Reaches::WIKIS),
-    ("sealPageBodyVersion", Reaches::WIKIS),
-    ("listPageRevisionSeals", Reaches::WIKIS),
-    ("verifyPageRevisionSeal", Reaches::WIKIS),
-    ("downloadPageRevisionSealReceipt", Reaches::WIKIS),
-    ("counterSignPageRevisionSeal", Reaches::WIKIS),
-    ("movePage", Reaches::WIKIS),
-    ("duplicatePage", Reaches::WIKIS),
-    ("getDeletedPages", Reaches::WIKIS),
-    ("restorePage", Reaches::WIKIS),
-    // What a diary holds.
-    ("getDiaryDays", Reaches::DIARIES),
-    ("getDiaryRuns", Reaches::DIARIES),
-    ("getDiaryEntriesOn", Reaches::DIARIES),
-    ("createDiaryEntry", Reaches::DIARIES),
-    ("getDiaryEntry", Reaches::DIARIES),
-    ("patchDiaryEntry", Reaches::DIARIES),
-    ("deleteDiaryEntry", Reaches::DIARIES),
-    ("getDeletedDiaryEntries", Reaches::DIARIES),
-    ("restoreDiaryEntry", Reaches::DIARIES),
-    ("getDiaryEntryBodyVersions", Reaches::DIARIES),
-    ("getDiaryEntryBodyVersion", Reaches::DIARIES),
-    ("restoreDiaryEntryBodyVersion", Reaches::DIARIES),
-    ("keepDiaryEntryBodyVersion", Reaches::DIARIES),
-    // What a course holds.
-    ("getUnitTree", Reaches::COURSES),
-    ("createUnit", Reaches::COURSES),
-    ("getUnit", Reaches::COURSES),
-    ("patchUnit", Reaches::COURSES),
-    ("deleteUnit", Reaches::COURSES),
-    ("getUnitComments", Reaches::COURSES),
-    ("createUnitComment", Reaches::COURSES),
-    ("patchUnitComment", Reaches::COURSES),
-    ("deleteUnitComment", Reaches::COURSES),
-    ("getUnitCommentVersions", Reaches::COURSES),
-    ("restoreUnitComment", Reaches::COURSES),
-    ("getUnitBodyVersions", Reaches::COURSES),
-    ("getUnitBodyVersion", Reaches::COURSES),
-    ("restoreUnitBodyVersion", Reaches::COURSES),
-    ("keepUnitBodyVersion", Reaches::COURSES),
-    ("moveUnit", Reaches::COURSES),
-    ("getDeletedUnits", Reaches::COURSES),
-    ("restoreUnit", Reaches::COURSES),
-    ("getMyCourseProgress", Reaches::COURSES),
-    ("putUnitProgress", Reaches::COURSES),
-    ("getCourseProgressSummary", Reaches::COURSES),
-    ("listCourseMeetings", Reaches::COURSES),
-    ("createCourseMeeting", Reaches::COURSES),
-    ("patchCourseMeeting", Reaches::COURSES),
-    ("deleteCourseMeeting", Reaches::COURSES),
-    ("putMeetingAttendance", Reaches::COURSES),
-    ("listCourseExams", Reaches::COURSES),
-    ("createCourseExam", Reaches::COURSES),
-    ("patchCourseExam", Reaches::COURSES),
-    ("deleteCourseExam", Reaches::COURSES),
-    ("putMyExamScore", Reaches::COURSES),
-    ("deleteMyExamScore", Reaches::COURSES),
-    ("publishCourseExamResults", Reaches::COURSES),
-    ("unpublishCourseExamResults", Reaches::COURSES),
-    ("listMyCourseReviews", Reaches::COURSES),
-    ("scheduleUnitReview", Reaches::COURSES),
-    ("completeUnitReview", Reaches::COURSES),
-    ("deleteUnitReview", Reaches::COURSES),
-    ("listMyUnitNotes", Reaches::COURSES),
-    ("createUnitNote", Reaches::COURSES),
-    ("patchUnitNote", Reaches::COURSES),
-    ("deleteUnitNote", Reaches::COURSES),
-    ("getCourseSchedule", Reaches::COURSES),
-    ("putCourseSchedule", Reaches::COURSES),
-    ("deleteCourseSchedule", Reaches::COURSES),
-    ("redistributeCourseSchedule", Reaches::COURSES),
-    ("redistributeMyCourseSchedule", Reaches::COURSES),
-    ("putUnitSchedule", Reaches::COURSES),
-    // What a trip holds.
-    ("getTrip", Reaches::TRIPS),
-    ("putTripSettings", Reaches::TRIPS),
-    ("listTripTravelers", Reaches::TRIPS),
-    ("createTripTraveler", Reaches::TRIPS),
-    ("patchTripTraveler", Reaches::TRIPS),
-    ("deleteTripTraveler", Reaches::TRIPS),
-    ("listTripStops", Reaches::TRIPS),
-    ("createTripStop", Reaches::TRIPS),
-    ("patchTripStop", Reaches::TRIPS),
-    ("deleteTripStop", Reaches::TRIPS),
-    ("shiftTripDay", Reaches::TRIPS),
-    ("demoteTripStop", Reaches::TRIPS),
-    ("listTripWishlist", Reaches::TRIPS),
-    ("createTripWishlistItem", Reaches::TRIPS),
-    ("patchTripWishlistItem", Reaches::TRIPS),
-    ("deleteTripWishlistItem", Reaches::TRIPS),
-    ("promoteTripWishlistItem", Reaches::TRIPS),
-    ("listTripBookings", Reaches::TRIPS),
-    ("createTripBooking", Reaches::TRIPS),
-    ("patchTripBooking", Reaches::TRIPS),
-    ("deleteTripBooking", Reaches::TRIPS),
-    ("listTripExpenses", Reaches::TRIPS),
-    ("createTripExpense", Reaches::TRIPS),
-    ("patchTripExpense", Reaches::TRIPS),
-    ("deleteTripExpense", Reaches::TRIPS),
-    ("getTripSettlement", Reaches::TRIPS),
-    ("listTripTasks", Reaches::TRIPS),
-    ("createTripTask", Reaches::TRIPS),
-    ("patchTripTask", Reaches::TRIPS),
-    ("deleteTripTask", Reaches::TRIPS),
-    ("listTripPackingItems", Reaches::TRIPS),
-    ("createTripPackingItem", Reaches::TRIPS),
-    ("patchTripPackingItem", Reaches::TRIPS),
-    ("deleteTripPackingItem", Reaches::TRIPS),
-    ("listTripContacts", Reaches::TRIPS),
-    ("createTripContact", Reaches::TRIPS),
-    ("patchTripContact", Reaches::TRIPS),
-    ("deleteTripContact", Reaches::TRIPS),
-    ("parseTripLocation", Reaches::TRIPS),
-    ("searchTripPlaces", Reaches::TRIPS),
-    ("computeTripRoute", Reaches::TRIPS),
-    ("getTripStaticMap", Reaches::TRIPS),
-    ("exportTripGpx", Reaches::TRIPS),
-    ("exportTripGeoJson", Reaches::TRIPS),
-    ("exportTripIcs", Reaches::TRIPS),
-    // What names a card, page or unit from a body.
-    ("getReferencesTo", Reaches::WITH_BLOCKS),
-    // What the holder of a read token reads.
-    ("getSharedContainer", Reaches::LINKED),
-    ("getSharedBlocks", Reaches::BOARDS),
-    ("getSharedCards", Reaches::BOARDS),
-    ("getSharedCardPreviews", Reaches::BOARDS),
-    ("getSharedFile", Reaches::LINKED),
-    ("getSharedFileRecord", Reaches::LINKED),
-    ("getSharedPageTree", Reaches::WIKIS),
-    ("getSharedPage", Reaches::WIKIS),
-    ("getSharedUnitTree", Reaches::COURSES),
-    ("getSharedUnit", Reaches::COURSES),
-    ("getSharedTrip", Reaches::TRIPS),
-];
-
-/// The parameters of a path that name a container or something that is of one.
-const NAMING: [&str; 25] = [
-    "{diaryId}",
-    "{entryId}",
-    "{courseId}",
-    "{unitId}",
-    "{meetingId}",
-    "{examId}",
-    "{reviewId}",
-    "{noteId}",
-    "{tripId}",
-    "{travelerId}",
-    "{stopId}",
-    "{itemId}",
-    "{bookingId}",
-    "{expenseId}",
-    "{taskId}",
-    "{contactId}",
-    "{containerId}",
-    "{boardId}",
-    "{wikiId}",
-    "{cardId}",
-    "{blockId}",
-    "{pageId}",
-    "{commentId}",
-    "{uploadId}",
-    "{fileId}",
-];
+use reached::{NAMING, REACHED, Reaches};
 
 #[derive(Debug, Clone)]
 struct TripIds {
@@ -386,7 +61,8 @@ struct Things {
     block: String,
     /// A view of the board (otherwise an unknown identifier).
     view: String,
-    /// An intake form of the board, which takes no cards (otherwise an unknown identifier).
+    /// An intake form of the board, which takes no cards (otherwise an unknown
+    /// identifier).
     form: String,
     /// A rule of the board's automations (otherwise an unknown identifier).
     automation: String,
@@ -1079,7 +755,9 @@ impl World {
             "patchCardComment" | "patchPageComment" | "patchUnitComment" => {
                 json!({"body": said(), "readAt": 1})
             }
-            "putTripSettings" => json!({"homeCurrency": "KRW", "defaultTripCurrency": "USD"}),
+            "putTripSettings" => {
+                json!({"homeCurrency": "KRW", "defaultTripCurrency": "USD"})
+            }
             "createTripTraveler" => json!({"name": "Sam"}),
             "patchTripTraveler" => json!({"name": "Alex Updated"}),
             "createTripStop" => json!({"dayDate": "2026-07-10", "title": "Viewpoint"}),
@@ -1938,8 +1616,9 @@ async fn the_audit_names_a_wiki_as_it_names_a_board() {
     world.ts.teardown().await;
 }
 
-/// Nothing changes the kind of a board or a wiki: a patch that names a kind, its own too, is
-/// refused at `/kind` and changes nothing; a member a patch does not know is left out, as it was.
+/// Nothing changes the kind of a board or a wiki: a patch that names a kind, its own
+/// too, is refused at `/kind` and changes nothing; a member a patch does not know is
+/// left out, as it was.
 #[tokio::test]
 async fn a_patch_that_names_a_kind_is_refused() {
     let world = World::start().await;

@@ -619,10 +619,10 @@ async fn is_own_space_of(scope: &mut Scope<'_>, user_id: &str) -> Result<bool, S
     scope.exists(sql).await
 }
 
-/// Whether the scope's organization is out of use.
+/// Whether the scope's organization is out of use to go with an account (no `purge_after`).
 async fn is_out_of_use(scope: &mut Scope<'_>) -> Result<bool, StoreError> {
     let mut sql = scope.sql("SELECT 1 FROM organizations WHERE deleted_at IS NOT NULL AND id = ");
-    sql.bind(scope.org()?);
+    sql.bind(scope.org()?).push(" AND purge_after IS NULL");
     scope.exists(sql).await
 }
 
@@ -886,7 +886,7 @@ const UNLIKE_ANY: &str = " AND NOT EXISTS (SELECT 1 FROM invitations AS made_lik
 /// links, its provider settings and its audit log: the schema lets a record go once
 /// its organization is not there). What the search server and the file storage are
 /// still to be told (`search_outbox`, `loose_objects`) stays until they were.
-async fn remove_organization<'c>(
+pub(crate) async fn remove_organization<'c>(
     scope: &mut Scope<'c>,
     held_org: OrganizationHeld<'c>,
 ) -> Result<RemovedOrganization, StoreError> {
@@ -902,6 +902,7 @@ async fn remove_organization<'c>(
         .push_lock(scope.row_lock(LockRank::Organization, &org_id, RowLock::Update));
     let workspaces: Vec<String> = scope.all(sql).await?;
     let mut removed = Purged::default();
+    scope.hold_blob_refs();
     for workspace_id in &workspaces {
         scope.record_lock(LockRank::Workspace, workspace_id, RowLock::Update);
         let of_workspace = org_admin::remove_workspace(scope, held_org, workspace_id).await?;
@@ -912,12 +913,11 @@ async fn remove_organization<'c>(
     sql.bind(scope.org()?);
     scope.execute(sql).await?;
     crate::api_tokens::revoke_of_organization_providers(scope).await?;
-    let mut sql = scope.sql("SELECT id FROM sessions WHERE login_org_id = ");
-    sql.bind(scope.org()?);
-    let sessions: Vec<String> = scope.all(sql).await?;
     let mut sql = scope.sql("DELETE FROM sessions WHERE login_org_id = ");
-    sql.bind(scope.org()?);
-    scope.execute(sql).await?;
+    sql.bind(scope.org()?).push(" RETURNING id");
+    let sessions: Vec<String> = scope.all(sql).await?;
+    let held = scope.take_held_blob_refs();
+    crate::blobs::adjust_refs_in_tx(scope, &held).await?;
     // The objects of the personal drives' blobs, which go with the rows below.
     crate::dav::tree::doom_blobs_of_organization_in_tx(scope).await?;
     let mut sql = scope.sql("DELETE FROM organizations WHERE id = ");

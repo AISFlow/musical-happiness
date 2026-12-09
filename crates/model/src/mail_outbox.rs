@@ -18,6 +18,8 @@ pub enum MailKind {
     /// The notice that a link gave an account its address before back, to the address
     /// it had until then.
     EmailReverted,
+    /// The security notice that a new passkey was registered on an account.
+    PasskeyAdded,
     /// An invitation into a workspace, a board or a wiki.
     Invitation,
     /// A reminder of a card due tomorrow or today, to its assignee.
@@ -91,6 +93,7 @@ words!(
     EmailChange => "email_change",
     EmailChanged => "email_changed",
     EmailReverted => "email_reverted",
+    PasskeyAdded => "passkey_added",
     Invitation => "invitation",
     DueReminder => "due_reminder",
     PrivacyNotice => "privacy_notice",
@@ -109,6 +112,7 @@ impl MailKind {
             | Self::EmailChange
             | Self::EmailChanged
             | Self::EmailReverted
+            | Self::PasskeyAdded
             | Self::EduVerification => MailLane::Recovery,
             Self::Invitation | Self::DueReminder | Self::FormQuota | Self::BookingConfirmation => {
                 MailLane::Invitations
@@ -127,6 +131,7 @@ impl MailKind {
             | Self::EmailChange
             | Self::EmailChanged
             | Self::EmailReverted
+            | Self::PasskeyAdded
             | Self::PrivacyNotice
             | Self::FormQuota
             | Self::EduVerification => MailClass::StatutoryOrSecurity,
