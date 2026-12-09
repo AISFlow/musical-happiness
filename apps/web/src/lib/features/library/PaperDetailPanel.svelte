@@ -15,7 +15,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isOwnSpace, type CardSummary } from '$lib/state/backend.ts';
   import type { PaperBacklinkView } from '$lib/state/library-types.ts';
-  import type { LibraryStore } from '$lib/state/library.svelte.ts';
+  import { PAGE_WINDOW, type LibraryStore } from '$lib/state/library.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
@@ -358,7 +358,7 @@
                 size="sm"
                 disabled={store.pageFrom <= 1}
                 onclick={() => {
-                  void store.loadPages(Math.max(1, store.pageFrom - 5));
+                  void store.loadPages(Math.max(1, store.pageFrom - PAGE_WINDOW));
                 }}
               >
                 {m.library_pages_prev()}
@@ -367,9 +367,9 @@
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={store.pageFrom + 5 > store.pages.totalPages}
+                disabled={store.nextPageFrom > store.pages.totalPages}
                 onclick={() => {
-                  void store.loadPages(store.pageFrom + 5);
+                  void store.loadPages(store.nextPageFrom);
                 }}
               >
                 {m.library_pages_next()}

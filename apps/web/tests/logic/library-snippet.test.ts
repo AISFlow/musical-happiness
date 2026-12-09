@@ -11,7 +11,7 @@ import type {
   PaperPagesResponse,
   PaperSearchHit,
 } from '../../src/lib/state/library-types.ts';
-import { LibraryStore } from '../../src/lib/state/library.svelte.ts';
+import { LibraryStore, nextPageFrom } from '../../src/lib/state/library.svelte.ts';
 
 describe('sliceHighlightedSnippet', () => {
   it('slices multibyte Korean NFC snippets by Unicode code-point offsets without HTML', () => {
@@ -190,5 +190,55 @@ describe('LibraryStore concurrency and lifecycle guards (P1-3, P2-9)', () => {
     const ok = await store.setVisibility(stubDetail('CCC23456', 3).item, 'workspace');
     expect(ok).toBe(false);
     expect(store.busy).toBe(false);
+  });
+});
+
+describe('the page reader past a window the server cut at 32 KiB', () => {
+  const page = (pageNumber: number): { pageNumber: number; text: string } => ({
+    pageNumber,
+    text: '한국어 본문',
+  });
+
+  it('starts the next window at the page the cut stopped in, or after a lone cut page', () => {
+    const whole = { pages: [1, 2, 3, 4, 5].map(page), truncated: false };
+    expect(nextPageFrom(1, whole)).toBe(6);
+    expect(nextPageFrom(1, { pages: [1, 2, 3].map(page), truncated: true })).toBe(3);
+    expect(nextPageFrom(7, { pages: [page(7)], truncated: true })).toBe(8);
+    expect(nextPageFrom(7, { pages: [], truncated: true })).toBe(12);
+  });
+
+  it('asks for the pages from the one the cut stopped in, where a whole window on skipped them', async () => {
+    const readPages = vi.fn(
+      async (_ws: string, query: { fromPage: number }): Promise<PaperPagesResponse> => ({
+        davNodeId: 'dav-DDD23456',
+        totalPages: 12,
+        truncated: query.fromPage === 1,
+        pages: (query.fromPage === 1 ? [1, 2, 3] : [3, 4, 5, 6, 7]).map(page),
+        backlinks: [],
+      }),
+    );
+    const api = {
+      getItemDetail: vi.fn(async () => stubDetail('DDD23456', 12)),
+      readPages,
+    } as unknown as LibraryApi;
+    const store = new LibraryStore('ws-1', async () => api);
+    await store.openSelection({
+      kind: 'item',
+      ownerId: 'u1',
+      libraryId: 'users/1',
+      itemKey: 'DDD23456',
+      davNodeId: 'dav-DDD23456',
+    });
+    await vi.waitFor(() => {
+      expect(store.pagesStatus).toBe('ready');
+    });
+    expect(store.nextPageFrom).toBe(3);
+    await store.loadPages(store.nextPageFrom);
+    expect(readPages).toHaveBeenLastCalledWith(
+      'ws-1',
+      expect.objectContaining({ fromPage: 3, toPage: 7 }),
+      expect.anything(),
+    );
+    expect(store.nextPageFrom).toBe(8);
   });
 });

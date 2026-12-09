@@ -31,6 +31,25 @@ export type SelectedPaperRef =
     }
   | { readonly kind: 'file'; readonly davNodeId: string; readonly title: string };
 
+/** Indexed pages read at a time (`GET /library/pages`). */
+export const PAGE_WINDOW = 5;
+
+/**
+ * Where the window of pages after the one from `from` starts. The server cuts a window at
+ * its 32 KiB budget (`truncated`), often within its last page, as Korean text fills it
+ * fast: the next window starts at that page, which then has the budget to itself, or
+ * after it when it was the only page shown. A whole window on would skip the pages past
+ * the cut for good.
+ */
+export function nextPageFrom(
+  from: number,
+  read: Pick<PaperPagesResponse, 'pages' | 'truncated'>,
+): number {
+  const last = read.pages.at(-1)?.pageNumber;
+  if (!read.truncated || last === undefined) return from + PAGE_WINDOW;
+  return last > from ? last : last + 1;
+}
+
 export class LibraryStore {
   readonly workspaceId: string;
   readonly #loadApi: () => Promise<LibraryApi>;
@@ -54,6 +73,10 @@ export class LibraryStore {
 
   pages = $state.raw<PaperPagesResponse | undefined>(undefined);
   pageFrom = $state(1);
+  /** Where the next window of pages starts ({@link nextPageFrom}). */
+  get nextPageFrom(): number {
+    return this.pages ? nextPageFrom(this.pageFrom, this.pages) : this.pageFrom + PAGE_WINDOW;
+  }
   pagesStatus = $state<'idle' | 'loading' | 'ready' | 'failed'>('idle');
   pagesError = $state('');
 
@@ -243,9 +266,9 @@ export class LibraryStore {
               libraryId: sel.libraryId,
               itemKey: sel.itemKey,
               fromPage: start,
-              toPage: start + 4,
+              toPage: start + PAGE_WINDOW - 1,
             }
-          : { davNodeId: sel.davNodeId, fromPage: start, toPage: start + 4 };
+          : { davNodeId: sel.davNodeId, fromPage: start, toPage: start + PAGE_WINDOW - 1 };
       const res = await api.readPages(this.workspaceId, query, stop.signal);
       if (this.#disposed || seq !== this.#pagesSeq) return;
       this.pages = res;
