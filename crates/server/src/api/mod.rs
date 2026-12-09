@@ -51,10 +51,12 @@ mod file_versions;
 mod files;
 mod fsrs;
 pub(crate) mod geo_tiles;
+mod goals;
 mod graph;
 mod invitation_mail;
 mod invitations;
 mod items;
+mod library;
 mod limits;
 mod lists;
 mod mail_events;
@@ -204,7 +206,9 @@ fn routes() -> Routes {
         .merge(unit_progress::routes())
         .merge(unit_reviews::routes())
         .merge(fsrs::routes())
+        .merge(goals::routes())
         .merge(reader::routes())
+        .merge(library::routes())
         .merge(unit_versions::routes())
         .merge(board_ops::routes())
         .merge(views::routes())
@@ -280,6 +284,7 @@ fn upload_routes() -> OpenApiRouter<App> {
         .merge(wikis::upload_routes())
         .merge(board_spreadsheet::upload_routes())
         .merge(trip_xlsx::upload_routes())
+        .merge(library::upload_routes())
         .merge(catalogs::upload_routes())
         .merge(appearances::upload_routes())
 }
@@ -348,20 +353,8 @@ pub fn router(app: &App) -> Router<App> {
         ))
 }
 
-/// The administration routes, with their full paths (`/api/v1/admin/...`).
-///
-/// They are to be served on the local Unix socket only, and refuse every request that
-/// arrives another way. Whatever else is asked on that socket gets a 404.
-pub fn admin_router() -> Router<App> {
-    // The one body this socket takes is a password; it gets the small limit, and the
-    // refusal in the API's own format.
-    admin::routes()
-        .layer(from_fn_with_state(
-            UNAUTHENTICATED_BODY_LIMIT,
-            limit_request_body,
-        ))
-        .layer(DefaultBodyLimit::disable())
-}
+/// The administration routes, served on the local Unix socket only ([`admin::router`]).
+pub use admin::router as admin_router;
 
 /// Refuses requests that another site's page may have made a browser send.
 ///

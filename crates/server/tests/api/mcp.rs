@@ -20,7 +20,7 @@ use crate::workspaces::another_organization;
 const MCP: &str = "/mcp";
 
 /// The tools that write.
-const WRITES: [&str; 9] = [
+const WRITES: [&str; 10] = [
     "save_card",
     "save_cards",
     "save_page_or_unit",
@@ -30,6 +30,7 @@ const WRITES: [&str; 9] = [
     "record_unit_review",
     "set_automation_enabled",
     "create_review_card",
+    "paper_ingest_identifier",
 ];
 
 /// Sends one JSON-RPC message to the server as `client`.
@@ -274,7 +275,7 @@ async fn a_token_that_reads_is_told_of_no_tool_that_writes_and_is_refused_one_it
     let writer = agent_of(&ts, &ts.client, "write", &[TEST_WORKSPACE_ID]).await;
 
     let read = tool_names(&reader).await;
-    assert_eq!(read.len(), 17, "{read:?}");
+    assert_eq!(read.len(), 19, "{read:?}");
     assert!(
         WRITES
             .iter()
@@ -282,7 +283,7 @@ async fn a_token_that_reads_is_told_of_no_tool_that_writes_and_is_refused_one_it
         "{read:?}"
     );
     let written = tool_names(&writer).await;
-    assert_eq!(written.len(), 26, "{written:?}");
+    assert_eq!(written.len(), 29, "{written:?}");
     assert!(
         WRITES
             .iter()
