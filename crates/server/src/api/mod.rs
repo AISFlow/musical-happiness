@@ -115,8 +115,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTR
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
-use serde::Serialize;
-use utoipa_axum::router::OpenApiRouter;
+use {serde::Serialize, utoipa_axum::router::OpenApiRouter};
 
 pub(crate) use access::{
     BlockAction, refusal, require_admin, require_container_permission, require_container_visible,
@@ -259,11 +258,10 @@ fn routes() -> Routes {
         .merge(board_spreadsheet::upload_routes())
         .merge(trips::upload_routes())
         .merge(catalogs::upload_routes());
-    // What asks whether the server is there needs no session either.
-    let unauthenticated = unauthenticated_routes();
     Routes {
         json,
-        unauthenticated,
+        // What asks whether the server is there needs no session either.
+        unauthenticated: unauthenticated_routes(),
         uploads,
         shared: shared::routes()
             .merge(calendar_feed::feed_routes())

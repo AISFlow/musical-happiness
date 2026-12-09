@@ -323,7 +323,6 @@ pub use handle::{
     derive_handle_base, handle, handle_member, made_handle_in_password, numbered_handles,
     random_handle,
 };
-pub use hidden::is_invisible_or_control;
 pub use id::{is_id, new_id};
 pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
@@ -395,7 +394,6 @@ pub use relation::{
     relation_links_to_value, relation_property_ids, tidy_copied_relations,
 };
 pub use search::{SearchHit, SearchKind, SnippetPart, UnknownSearchKind};
-pub use serde_util::JsonMap;
 pub use settings::{
     CLIENT_STATE_MAX_ENTRIES, CLIENT_STATE_MAX_NAME_LENGTH, CLIENT_STATE_MAX_VALUE_BYTES, CardOpen,
     ClientStateError, Density, HourCycle, Language, ParseSettingError, SettingName, SettingsError,
@@ -499,3 +497,4 @@ pub use webhook::{
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;
 pub use {client_config::ClientConfig, comment_version::CommentVersion, deleted_item::DeletedItem};
+pub use {hidden::is_invisible_or_control, serde_util::JsonMap};

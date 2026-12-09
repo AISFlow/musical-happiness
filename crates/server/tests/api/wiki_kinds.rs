@@ -757,9 +757,7 @@ impl World {
             "patchCardComment" | "patchPageComment" | "patchUnitComment" => {
                 json!({"body": said(), "readAt": 1})
             }
-            "putTripSettings" => {
-                json!({"homeCurrency": "KRW", "defaultTripCurrency": "USD"})
-            }
+            "putTripSettings" => json!({"homeCurrency": "KRW", "defaultTripCurrency": "USD"}),
             "createTripTraveler" => json!({"name": "Sam"}),
             "patchTripTraveler" => json!({"name": "Alex Updated"}),
             "createTripStop" => json!({"dayDate": "2026-07-10", "title": "Viewpoint"}),
