@@ -192,6 +192,7 @@ mod page_rooms;
 mod page_trash;
 mod page_versions;
 mod pages;
+mod paper_rag;
 mod passkeys;
 mod password_reset;
 mod paths;

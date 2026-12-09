@@ -163,3 +163,27 @@ async fn a_role_that_does_not_own_the_tables_cannot_turn_the_wall_off() {
     }
     database.remove().await;
 }
+
+/// The search functions run as their owner. One that is neither a superuser nor
+/// `BYPASSRLS`, as the master user of a managed database is, is held by the policies,
+/// under which the functions' indexes go unused: the store tells it, and the server warns.
+#[tokio::test]
+async fn the_owner_of_the_search_functions_is_told_when_the_policies_hold_it() {
+    for (owner, held) in [(TableOwner::Superuser, false), (TableOwner::Role, true)] {
+        let database = owned_apart(owner).await;
+        let owner_store = Store::connect(database.owner_database_connection())
+            .await
+            .expect("the owner brings the schema up to date");
+        owner_store.close().await;
+        let store = Store::connect(database.database_connection())
+            .await
+            .expect("the server's role opens the schema");
+        let told = store
+            .paper_search_owner_under_the_wall()
+            .await
+            .expect("the owner is read");
+        assert_eq!(told.is_some(), held, "{owner:?}: told {told:?}");
+        store.close().await;
+        database.remove().await;
+    }
+}
