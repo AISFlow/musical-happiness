@@ -19,30 +19,27 @@ import { mount, unmount } from 'svelte';
 
 import { m } from '$lib/i18n/paraglide/messages.js';
 
-import BookmarkCardView from './BookmarkCardView.svelte';
-import { LINK_ATTRIBUTES } from './drawing.ts';
-import type { DocNode } from './schema.ts';
 import {
-  BOOKMARK_DESCRIPTION_MAX,
-  BOOKMARK_DOMAIN_MAX,
-  BOOKMARK_SITE_NAME_MAX,
-  BOOKMARK_TITLE_MAX,
-  isWebUrl,
-} from './schema-rules.ts';
+  BOOKMARK_CARD,
+  fallbackBookmarkOf,
+  fillBookmarkCardDom,
+  resolveBookmark,
+  sanitizeBookmarkAttrs,
+  type BookmarkCardAttrs,
+  type UnfurlBookmarkFn,
+} from './bookmark-card-draw.ts';
+import BookmarkCardView from './BookmarkCardView.svelte';
+import { isWebUrl } from './schema-rules.ts';
 import type { SlashEntry } from './slash-menu.ts';
 import type { ChoiceList } from './suggestion-list.ts';
 
-export const BOOKMARK_CARD = 'bookmarkCard';
-
-export interface BookmarkCardAttrs {
-  url: string;
-  domain: string;
-  title: string;
-  description?: string | null | undefined;
-  siteName?: string | null | undefined;
-}
-
-export type UnfurlBookmarkFn = (url: string) => Promise<BookmarkCardAttrs>;
+export {
+  BOOKMARK_CARD,
+  fallbackBookmarkOf,
+  resolveBookmark,
+  type BookmarkCardAttrs,
+  type UnfurlBookmarkFn,
+} from './bookmark-card-draw.ts';
 
 export interface BookmarkCardOptions {
   unfurl?: UnfurlBookmarkFn | undefined;
@@ -56,116 +53,6 @@ declare module '@tiptap/core' {
       setBookmarkCard: (attrs: BookmarkCardAttrs) => ReturnType;
     };
   }
-}
-
-function clampText(raw: unknown, max: number): string {
-  if (typeof raw !== 'string') return '';
-  const collapsed = raw.replace(/\s+/g, ' ').trim();
-  return collapsed.length <= max ? collapsed : `${collapsed.slice(0, Math.max(0, max - 1))}…`;
-}
-
-export function sanitizeBookmarkAttrs(input: BookmarkCardAttrs): BookmarkCardAttrs | undefined {
-  if (!isWebUrl(input.url)) return undefined;
-  const domain = clampText(input.domain, BOOKMARK_DOMAIN_MAX).toLowerCase();
-  if (domain === '') return undefined;
-  const title = clampText(input.title, BOOKMARK_TITLE_MAX) || domain;
-  const description = clampText(input.description, BOOKMARK_DESCRIPTION_MAX);
-  const siteName = clampText(input.siteName, BOOKMARK_SITE_NAME_MAX);
-  return {
-    url: input.url,
-    domain,
-    title,
-    description: description !== '' ? description : null,
-    siteName: siteName !== '' ? siteName : null,
-  };
-}
-
-/** Builds a clean domain-only fallback card when unfurl is unavailable or refused. */
-export function fallbackBookmarkOf(rawUrl: string): BookmarkCardAttrs | undefined {
-  const trimmed = rawUrl.trim();
-  if (trimmed === '' || /\s/.test(trimmed)) return undefined;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
-    if (parsed.username !== '' || parsed.password !== '') return undefined;
-    const href = parsed.href;
-    const domain = parsed.hostname.toLowerCase().slice(0, BOOKMARK_DOMAIN_MAX);
-    if (!isWebUrl(href) || domain === '') return undefined;
-    return { url: href, domain, title: domain, description: null, siteName: null };
-  } catch {
-    return undefined;
-  }
-}
-
-/** Resolves `rawUrl` via `unfurl`, falling back to a domain card on any failure. */
-export async function resolveBookmark(
-  rawUrl: string,
-  unfurl?: UnfurlBookmarkFn,
-): Promise<BookmarkCardAttrs | undefined> {
-  const fallback = fallbackBookmarkOf(rawUrl);
-  if (!fallback) return undefined;
-  if (!unfurl) return fallback;
-  try {
-    const metadata = await unfurl(fallback.url);
-    return sanitizeBookmarkAttrs(metadata) ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-/** Shared DOM builder for `render-blocks.ts` (`BodyView`) and `BookmarkCard` (`BodyEditor`). */
-export function drawBookmarkCard(page: Document, node: DocNode): HTMLElement | undefined {
-  const url = typeof node.attrs?.url === 'string' ? node.attrs.url : '';
-  const domain = typeof node.attrs?.domain === 'string' ? node.attrs.domain : '';
-  const title = typeof node.attrs?.title === 'string' ? node.attrs.title : '';
-  if (!isWebUrl(url) || domain === '' || title === '') return undefined;
-  const description = typeof node.attrs?.description === 'string' ? node.attrs.description : '';
-  const siteName = typeof node.attrs?.siteName === 'string' ? node.attrs.siteName : '';
-
-  const root = page.createElement('div');
-  root.className = 'doc-bookmark-card';
-  root.setAttribute('data-bookmark-card', '');
-  fillBookmarkCardDom(page, root, { url, domain, title, description, siteName });
-  return root;
-}
-
-function fillBookmarkCardDom(
-  page: Document,
-  root: HTMLElement,
-  attrs: Required<Record<'url' | 'domain' | 'title' | 'description' | 'siteName', string>>,
-): void {
-  const link = page.createElement('a');
-  link.className = 'doc-bookmark-card-link';
-  for (const [k, v] of Object.entries(LINK_ATTRIBUTES)) link.setAttribute(k, v);
-  link.setAttribute('href', attrs.url);
-
-  const titleEl = page.createElement('span');
-  titleEl.className = 'doc-bookmark-card-title';
-  titleEl.textContent = attrs.title;
-  link.append(titleEl);
-
-  if (attrs.description !== '') {
-    const descEl = page.createElement('span');
-    descEl.className = 'doc-bookmark-card-description';
-    descEl.textContent = attrs.description;
-    link.append(descEl);
-  }
-
-  const metaEl = page.createElement('span');
-  metaEl.className = 'doc-bookmark-card-meta';
-  const domainEl = page.createElement('span');
-  domainEl.className = 'doc-bookmark-card-domain';
-  domainEl.textContent = attrs.domain;
-  metaEl.append(domainEl);
-
-  if (attrs.siteName !== '' && attrs.siteName.toLowerCase() !== attrs.domain.toLowerCase()) {
-    const siteEl = page.createElement('span');
-    siteEl.className = 'doc-bookmark-card-site';
-    siteEl.textContent = attrs.siteName;
-    metaEl.append(siteEl);
-  }
-  link.append(metaEl);
-  root.replaceChildren(link);
 }
 
 const STARTS_WITH_PARA = new Set(['listItem', 'taskItem']);
@@ -196,22 +83,46 @@ export function bookmarkInsertPlace(
   return afterMatch.matchType(cardType) ? { from: $from.after(), to: $from.after() } : undefined;
 }
 
-interface PastedUrl {
+/**
+ * A place held across the edits made while an unfurl is awaited, mapped through each
+ * of them: an address pasted (`from`..`to`, whose text is `url`), or the caret where
+ * the `/북마크` prompt was opened (`from` = `to`, no `url`). It is let go of when what
+ * waited for it is done.
+ */
+interface HeldPlace {
   key: number;
   from: number;
   to: number;
-  url: string;
+  url?: string | undefined;
 }
 
-type PasteMeta = { add: PastedUrl } | { done: number };
-const pasteKey = new PluginKey<PastedUrl | undefined>('bookmarkPaste');
+type HeldMeta = { add: HeldPlace } | { done: number };
+const heldKey = new PluginKey<HeldPlace[]>('bookmarkPlaces');
+let places = 0;
+
+function holdPlace(view: EditorView, from: number, to: number, url?: string): HeldPlace {
+  places += 1;
+  const place: HeldPlace = { key: places, from, to, url };
+  view.dispatch(view.state.tr.setMeta(heldKey, { add: place } satisfies HeldMeta));
+  return place;
+}
+
+function letGo(view: EditorView, key: number): void {
+  if (view.isDestroyed || !heldKey.getState(view.state)?.some((each) => each.key === key)) return;
+  view.dispatch(view.state.tr.setMeta(heldKey, { done: key } satisfies HeldMeta));
+}
+
+/** Where the place `key` is now, if it is still held. */
+function heldAt(state: EditorState, key: number): HeldPlace | undefined {
+  return heldKey.getState(state)?.find((each) => each.key === key);
+}
 
 function inCode(state: EditorState): boolean {
   const { $from } = state.selection;
   return Boolean($from.parent.type.spec.code) || $from.marks().some((mk) => mk.type.spec.code);
 }
 
-function standing(state: EditorState, pasted: PastedUrl): boolean {
+function standing(state: EditorState, pasted: HeldPlace): boolean {
   return (
     pasted.from < pasted.to &&
     pasted.to <= state.doc.content.size &&
@@ -221,52 +132,72 @@ function standing(state: EditorState, pasted: PastedUrl): boolean {
   );
 }
 
+/**
+ * Replaces the pasted address with its card once it is unfurled, where the address is
+ * then: the range is held, and mapped through every edit made meanwhile, by the
+ * writer or by others, until the card is in.
+ */
 async function convertPastedUrl(
   editor: Editor,
   view: EditorView,
-  pasted: PastedUrl,
+  pasted: HeldPlace,
   unfurl?: UnfurlBookmarkFn,
 ): Promise<void> {
-  const attrs = await resolveBookmark(pasted.url, unfurl);
-  if (!attrs || view.isDestroyed || !editor.isEditable) return;
-  const current = pasteKey.getState(view.state) ?? pasted;
-  const stillThere =
-    current.from < current.to &&
-    current.to <= view.state.doc.content.size &&
-    view.state.doc.textBetween(current.from, current.to) === pasted.url;
-  if (!stillThere) return;
-  editor
-    .chain()
-    .focus()
-    .deleteRange({ from: current.from, to: current.to })
-    .setBookmarkCard(attrs)
-    .run();
+  try {
+    const attrs = await resolveBookmark(pasted.url ?? '', unfurl);
+    if (!attrs || view.isDestroyed || !editor.isEditable) return;
+    const current = heldAt(view.state, pasted.key);
+    const stillThere =
+      current !== undefined &&
+      current.from < current.to &&
+      current.to <= view.state.doc.content.size &&
+      view.state.doc.textBetween(current.from, current.to) === pasted.url;
+    if (!stillThere) return;
+    editor
+      .chain()
+      .focus()
+      .deleteRange({ from: current.from, to: current.to })
+      .setBookmarkCard(attrs)
+      .run();
+  } finally {
+    letGo(view, pasted.key);
+  }
+}
+
+/** An address alone on the clipboard, `http(s)://` and nothing else, or `undefined`. */
+function pastedAddress(event: ClipboardEvent): string | undefined {
+  const raw = event.clipboardData?.getData('text/plain').trim() ?? '';
+  return /^https?:\/\/\S+$/i.test(raw) && fallbackBookmarkOf(raw) ? raw : undefined;
 }
 
 function createBookmarkPastePlugin(editor: Editor, options: BookmarkCardOptions): Plugin {
-  let seq = 0;
-  let openOffer: { pasted: PastedUrl; list: ChoiceList } | undefined;
+  let openOffer: { pasted: HeldPlace; list: ChoiceList } | undefined;
 
-  const closeOffer = (view?: EditorView): void => {
+  const closeOffer = (view?: EditorView, keep = false): void => {
     if (!openOffer) return;
     const { pasted, list } = openOffer;
     openOffer = undefined;
     list.close();
-    if (view && !view.isDestroyed && pasteKey.getState(view.state)?.key === pasted.key) {
-      view.dispatch(view.state.tr.setMeta(pasteKey, { done: pasted.key } satisfies PasteMeta));
-    }
+    if (view && !keep) letGo(view, pasted.key);
   };
 
-  return new Plugin<PastedUrl | undefined>({
-    key: pasteKey,
+  return new Plugin<HeldPlace[]>({
+    key: heldKey,
     state: {
-      init: () => undefined,
+      init: () => [],
       apply(tr, held) {
-        const meta = tr.getMeta(pasteKey) as PasteMeta | undefined;
-        if (meta && 'add' in meta) return meta.add;
-        if (!held || (meta && 'done' in meta && meta.done === held.key)) return undefined;
-        if (!tr.docChanged) return held;
-        return { ...held, from: tr.mapping.map(held.from, 1), to: tr.mapping.map(held.to, -1) };
+        const meta = tr.getMeta(heldKey) as HeldMeta | undefined;
+        let next = held;
+        if (tr.docChanged) {
+          next = next.map((each) =>
+            each.from === each.to
+              ? { ...each, from: tr.mapping.map(each.from), to: tr.mapping.map(each.to) }
+              : { ...each, from: tr.mapping.map(each.from, 1), to: tr.mapping.map(each.to, -1) },
+          );
+        }
+        if (meta && 'add' in meta) next = [...next, meta.add];
+        if (meta && 'done' in meta) next = next.filter((each) => each.key !== meta.done);
+        return next;
       },
     },
     view: () => ({
@@ -278,20 +209,16 @@ function createBookmarkPastePlugin(editor: Editor, options: BookmarkCardOptions)
       },
     }),
     props: {
+      // An address of a card the reader may see is a reference (`reference.ts`), whose
+      // paste handler runs first: this extension's priority is below it.
       handlePaste(view, event) {
         if (!options.choices || !view.state.selection.empty || inCode(view.state)) return false;
-        const raw = event.clipboardData?.getData('text/plain').trim() ?? '';
-        const fallback = fallbackBookmarkOf(raw);
-        if (!fallback || (raw !== fallback.url.replace(/\/$/, '') && raw !== fallback.url)) {
-          if (!fallback || !/^https?:\/\/\S+$/i.test(raw)) return false;
-        }
-        if (!bookmarkInsertPlace(view.state.selection)) return false;
+        const raw = pastedAddress(event);
+        if (raw === undefined || !bookmarkInsertPlace(view.state.selection)) return false;
         closeOffer(view);
         const from = view.state.selection.from;
         view.pasteText(raw);
-        seq += 1;
-        const pasted: PastedUrl = { key: seq, from, to: view.state.selection.from, url: raw };
-        view.dispatch(view.state.tr.setMeta(pasteKey, { add: pasted } satisfies PasteMeta));
+        const pasted = holdPlace(view, from, view.state.selection.from, raw);
         const list = options.choices();
         openOffer = { pasted, list };
         const at = view.coordsAtPos(pasted.to);
@@ -303,7 +230,7 @@ function createBookmarkPastePlugin(editor: Editor, options: BookmarkCardOptions)
           ],
           (chosen) => {
             const takeCard = chosen.value === 'card';
-            closeOffer(view);
+            closeOffer(view, takeCard);
             if (takeCard) void convertPastedUrl(editor, view, pasted, options.unfurl);
           },
           new DOMRect(at.left, at.top, 0, at.bottom - at.top),
@@ -326,10 +253,20 @@ function createBookmarkPastePlugin(editor: Editor, options: BookmarkCardOptions)
   });
 }
 
+/**
+ * Puts the card at the place the prompt was opened from, as it is now, or, if that is
+ * no longer in a line of text, wherever the caret is.
+ */
+function insertAtHeld(editor: Editor, held: HeldPlace, attrs: BookmarkCardAttrs): void {
+  const { doc } = editor.state;
+  const inText = held.from <= doc.content.size && doc.resolve(held.from).parent.isTextblock;
+  const chain = editor.chain().focus();
+  (inText ? chain.setTextSelection(held.from) : chain).setBookmarkCard(attrs).run();
+}
+
 interface PromptStorage {
   openPrompt: () => boolean;
   closePrompt: () => void;
-  unfurl: UnfurlBookmarkFn | undefined;
 }
 
 export const BookmarkCard = Node.create<BookmarkCardOptions, PromptStorage>({
@@ -337,6 +274,8 @@ export const BookmarkCard = Node.create<BookmarkCardOptions, PromptStorage>({
   group: 'block',
   atom: true,
   selectable: true,
+  // Below `Reference`, whose paste handler must see an address before this one does.
+  priority: 90,
 
   addOptions() {
     return { unfurl: undefined, choices: undefined };
@@ -344,18 +283,23 @@ export const BookmarkCard = Node.create<BookmarkCardOptions, PromptStorage>({
 
   addStorage() {
     return {
-      unfurl: undefined,
       openPrompt: () => false,
       closePrompt: () => undefined,
     };
   },
 
   onCreate() {
-    this.storage.unfurl = this.options.unfurl;
     let hostEl: HTMLDivElement | undefined;
     let mounted: Record<string, unknown> | undefined;
+    // Each prompt is its own: one closed or replaced while its unfurl is awaited
+    // inserts nothing and closes no other.
+    let prompts = 0;
+    let held: HeldPlace | undefined;
 
     const close = (): void => {
+      prompts += 1;
+      if (held) letGo(this.editor.view, held.key);
+      held = undefined;
       if (mounted) {
         void unmount(mounted);
         mounted = undefined;
@@ -367,19 +311,24 @@ export const BookmarkCard = Node.create<BookmarkCardOptions, PromptStorage>({
     this.storage.closePrompt = close;
     this.storage.openPrompt = () => {
       close();
-      const parent = this.editor.view.dom.parentElement;
+      const { view } = this.editor;
+      const parent = view.dom.parentElement;
       if (!parent || !this.editor.isEditable) return false;
+      const mine = prompts;
+      const caret = view.state.selection.from;
+      const place = holdPlace(view, caret, caret);
+      held = place;
       hostEl = document.createElement('div');
-      parent.insertBefore(hostEl, this.editor.view.dom.nextSibling);
+      parent.insertBefore(hostEl, view.dom.nextSibling);
       mounted = mount(BookmarkCardView, {
         target: hostEl,
         props: {
           onSubmit: async (targetUrl: string) => {
             const attrs = await resolveBookmark(targetUrl, this.options.unfurl);
+            if (mine !== prompts || this.editor.isDestroyed) return;
+            const at = heldAt(this.editor.state, place.key) ?? place;
             close();
-            if (attrs && !this.editor.isDestroyed) {
-              this.editor.chain().focus().setBookmarkCard(attrs).run();
-            }
+            if (attrs) insertAtHeld(this.editor, at, attrs);
           },
           onCancel: () => {
             close();

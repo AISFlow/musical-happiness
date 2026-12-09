@@ -1,30 +1,23 @@
 <!--
-  `/북마크` web preview card & inline URL prompt (`bookmark-card.ts`).
-  Zero third-party image/favicon hotlinks (PIPA zero-IP-leak invariant).
+  The `/북마크` prompt for a web address (`bookmark-card.ts`). The card itself is drawn
+  as text by `bookmark-card-draw.ts`, in the editor and in the read-only view alike.
+
+  An address may be typed without its scheme (`naver.com`): the field is plain text,
+  checked here, so the browser's own check of a URL field does not refuse it.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
 
   import { isWebUrl } from './schema-rules.ts';
 
-  export interface BookmarkCardData {
-    url: string;
-    domain: string;
-    title: string;
-    description?: string | undefined;
-    siteName?: string | undefined;
-  }
-
   interface Props {
-    /** Existing card to display, or omitted when prompting for a URL (`/북마크`). */
-    card?: BookmarkCardData | undefined;
-    /** Resolves and inserts the entered URL when in prompt mode. */
-    onSubmit?: ((rawUrl: string) => Promise<void>) | undefined;
-    /** Cancels prompt mode and returns focus to the editor. */
-    onCancel?: (() => void) | undefined;
+    /** Resolves and inserts the address entered. */
+    onSubmit: (rawUrl: string) => Promise<void>;
+    /** Closes the prompt and gives the editor its focus back. */
+    onCancel: () => void;
   }
 
-  let { card, onSubmit, onCancel }: Props = $props();
+  let { onSubmit, onCancel }: Props = $props();
 
   let draft = $state('');
   let loading = $state(false);
@@ -44,12 +37,11 @@
   }
 
   const normalized = $derived(normalizeInputUrl(draft));
-  const safeCardUrl = $derived(card && isWebUrl(card.url) ? card.url : undefined);
 
   async function handleSubmit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     const target = normalized;
-    if (!target || loading || !onSubmit) return;
+    if (!target || loading) return;
     loading = true;
     try {
       await onSubmit(target);
@@ -62,68 +54,48 @@
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      onCancel?.();
+      onCancel();
     }
   }
 </script>
 
-{#if card && safeCardUrl}
-  <div class="doc-bookmark-card" data-bookmark-card="">
-    <a
-      class="doc-bookmark-card-link"
-      href={safeCardUrl}
-      rel="noopener noreferrer"
-      target="_blank"
-      aria-label={m.editor_bookmark_open({ title: card.title })}
-    >
-      <span class="doc-bookmark-card-title">{card.title}</span>
-      {#if card.description}
-        <span class="doc-bookmark-card-description">{card.description}</span>
-      {/if}
-      <span class="doc-bookmark-card-meta">
-        <span class="doc-bookmark-card-domain">{card.domain}</span>
-        {#if card.siteName && card.siteName.toLowerCase() !== card.domain.toLowerCase()}
-          <span class="doc-bookmark-card-site">{card.siteName}</span>
-        {/if}
-      </span>
-    </a>
-  </div>
-{:else if onSubmit}
-  <form
-    class="doc-bookmark-prompt"
-    data-testid="bookmark-url-prompt"
-    onsubmit={(event) => void handleSubmit(event)}
+<form
+  class="doc-bookmark-prompt"
+  data-testid="bookmark-url-prompt"
+  novalidate
+  onsubmit={(event) => void handleSubmit(event)}
+>
+  <input
+    bind:value={draft}
+    type="text"
+    inputmode="url"
+    class="doc-bookmark-input"
+    data-testid="bookmark-url-input"
+    aria-label={m.editor_bookmark_url_label()}
+    placeholder={m.editor_bookmark_url_placeholder()}
+    disabled={loading}
+    autocomplete="off"
+    spellcheck="false"
+    onkeydown={handleKeyDown}
+    {@attach (el: HTMLInputElement) => {
+      el.focus();
+    }}
+  />
+  <button
+    type="submit"
+    class="doc-column-btn"
+    data-testid="bookmark-url-submit"
+    disabled={!normalized || loading}
   >
-    <input
-      bind:value={draft}
-      type="url"
-      class="doc-bookmark-input"
-      data-testid="bookmark-url-input"
-      aria-label={m.editor_bookmark_url_label()}
-      placeholder={m.editor_bookmark_url_placeholder()}
-      disabled={loading}
-      autocomplete="off"
-      onkeydown={handleKeyDown}
-      {@attach (el: HTMLInputElement) => {
-        el.focus();
-      }}
-    />
-    <button
-      type="submit"
-      class="doc-column-btn"
-      data-testid="bookmark-url-submit"
-      disabled={!normalized || loading}
-    >
-      {loading ? m.editor_bookmark_loading() : m.editor_bookmark_insert()}
-    </button>
-    <button
-      type="button"
-      class="doc-column-btn"
-      data-testid="bookmark-url-cancel"
-      disabled={loading}
-      onclick={() => onCancel?.()}
-    >
-      {m.editor_bookmark_cancel()}
-    </button>
-  </form>
-{/if}
+    {loading ? m.editor_bookmark_loading() : m.editor_bookmark_insert()}
+  </button>
+  <button
+    type="button"
+    class="doc-column-btn"
+    data-testid="bookmark-url-cancel"
+    disabled={loading}
+    onclick={() => onCancel()}
+  >
+    {m.editor_bookmark_cancel()}
+  </button>
+</form>

@@ -12,7 +12,7 @@
  * own (the chevron's button, the tones to choose from).
  */
 import { toneIcon } from './block-icons.ts';
-import { drawBookmarkCard } from './bookmark-card.ts';
+import { drawBookmarkCard } from './bookmark-card-draw.ts';
 import { toneName, toneOf } from './callout-tones.ts';
 import type { DocNode } from './schema.ts';
 
