@@ -4099,6 +4099,8 @@ export interface paths {
          *     organization's storage), and atomically makes a card on the board, named by the file,
          *     with it attached. For the board's editors (403 otherwise; 404 for a missing or
          *     template board). The format's extension is added to `fileName` where it is missing.
+         *     The session is asked again, as for any route of the module, once the extraction is in
+         *     and before anything is stored: 404 as for no route if it no longer opens the module.
          *     413 if the extraction is over 50 MiB or the file limit, 507 `storage_full`, and 400,
          *     429, 503 and 404 as `previewAccountingExtraction`.
          */

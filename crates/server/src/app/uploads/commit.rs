@@ -5,7 +5,7 @@ use fvoci_model::{
     BLOB_PART_BYTES, BlobRef, CleanFilename, FileRecord, Sha256Digest, UploadPartEtag,
     UploadPurpose, new_id,
 };
-use fvoci_store::{CommitBlobFile, CompleteTusUpload, TusPatchAdvance};
+use fvoci_store::{CommitBlobFile, CompleteTusUpload, SettleReservation, TusPatchAdvance};
 use sha2::{Digest as _, Sha256};
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt as _;
@@ -206,6 +206,7 @@ impl TusStreamState<'_> {
             .as_deref()
             .ok_or_else(|| AppError::internal("file upload missing reservation_id"))?;
         let cap = self.app.file_limits().await?.max_storage_bytes;
+        let res = SettleReservation::new(res_id, cap);
         let now = now_millis();
 
         let mut record = FileRecord {
@@ -238,13 +239,13 @@ impl TusStreamState<'_> {
         };
 
         let _blob: BlobRef = if self.upload.size <= part_i64 {
-            self.finalize_short_blob(blob_id, digest, res_id, cap, attach)
+            self.finalize_short_blob(blob_id, digest, res, attach)
                 .await?
         } else if self.app.files().multipart().is_some() {
-            self.finalize_s3_multipart_blob(blob_id, digest, res_id, cap, attach)
+            self.finalize_s3_multipart_blob(blob_id, digest, res, attach)
                 .await?
         } else {
-            self.finalize_local_long_blob(blob_id, digest, res_id, cap, attach)
+            self.finalize_local_long_blob(blob_id, digest, res, attach)
                 .await?
         };
         if let Some(old_lease) = self.upload.tail_lease.as_deref() {
@@ -293,14 +294,13 @@ impl TusStreamState<'_> {
         &mut self,
         blob_id: &str,
         digest: Sha256Digest,
-        res_id: &str,
-        cap: i64,
+        res: SettleReservation<'_>,
         attach: CommitBlobFile<'_>,
     ) -> Result<BlobRef, AppError> {
         if let Some(existing) = self
             .app
             .store()
-            .commit_short_blob_hit(digest, self.upload.size, res_id, cap, Some(attach))
+            .commit_short_blob_hit(digest, self.upload.size, Some(res), Some(attach))
             .await?
         {
             self.buffer.clear();
@@ -321,7 +321,7 @@ impl TusStreamState<'_> {
         let outcome = match self
             .app
             .store()
-            .commit_uploaded_blob(blob_id, digest, self.upload.size, res_id, cap, Some(attach))
+            .commit_uploaded_blob(blob_id, digest, self.upload.size, Some(res), Some(attach))
             .await
         {
             Ok(outcome) => outcome,
@@ -339,8 +339,7 @@ impl TusStreamState<'_> {
         &mut self,
         blob_id: &str,
         digest: Sha256Digest,
-        res_id: &str,
-        cap: i64,
+        res: SettleReservation<'_>,
         attach: CommitBlobFile<'_>,
     ) -> Result<BlobRef, AppError> {
         self.app
@@ -401,7 +400,7 @@ impl TusStreamState<'_> {
         let outcome = match self
             .app
             .store()
-            .commit_uploaded_blob(blob_id, digest, self.upload.size, res_id, cap, Some(attach))
+            .commit_uploaded_blob(blob_id, digest, self.upload.size, Some(res), Some(attach))
             .await
         {
             Ok(outcome) => outcome,
@@ -419,8 +418,7 @@ impl TusStreamState<'_> {
         &mut self,
         blob_id: &str,
         digest: Sha256Digest,
-        res_id: &str,
-        cap: i64,
+        res: SettleReservation<'_>,
         attach: CommitBlobFile<'_>,
     ) -> Result<BlobRef, AppError> {
         self.app
@@ -440,7 +438,7 @@ impl TusStreamState<'_> {
         if let Some(existing) = self
             .app
             .store()
-            .commit_short_blob_hit(digest, self.upload.size, res_id, cap, Some(attach))
+            .commit_short_blob_hit(digest, self.upload.size, Some(res), Some(attach))
             .await?
         {
             return Ok(existing);
@@ -462,7 +460,7 @@ impl TusStreamState<'_> {
         let outcome = match self
             .app
             .store()
-            .commit_uploaded_blob(blob_id, digest, self.upload.size, res_id, cap, Some(attach))
+            .commit_uploaded_blob(blob_id, digest, self.upload.size, Some(res), Some(attach))
             .await
         {
             Ok(outcome) => outcome,

@@ -9,13 +9,25 @@ use fvoci_model::{
 use serde_json::Value;
 
 use super::lock_live_board;
-use crate::Store;
-use crate::blocks;
-use crate::containers;
+use crate::blobs::SettleReservation;
+use crate::board_automations::settle_written;
 use crate::db::{FromRow, Id, LockRank, RowLock, Scope};
 use crate::error::StoreError;
 use crate::files::{self, FILE_COLUMNS};
 use crate::loose_objects::{self, BlobAccounting};
+use crate::{Store, blocks, containers, storage_quota};
+
+/// What [`Store::commit_exported_card_file`] wrote on the board: the card and its
+/// attachment as the board's rules left them, and what else the rules changed or made.
+#[derive(Debug, Clone)]
+pub struct ExportedCardFile {
+    /// The new card.
+    pub card: Block,
+    /// The attachment of the file on the card.
+    pub attachment: Block,
+    /// The other blocks the board's rules changed or made on the card's creation.
+    pub automated: Vec<Block>,
+}
 
 impl Store {
     /// Creates a verified `BlockType::Attachment` on live card `card_id` of `board_id`
@@ -72,22 +84,27 @@ impl Store {
 
     /// Atomically commits a staged export file, a new ordinary card named by the file, and
     /// its attachment block on live non-template board `board_id` of `workspace_id`, all
-    /// inside one transaction. Any failure (board deleted/template, 10,000-card cap, or DB
-    /// error) rolls back the entire write so no file row is left behind.
+    /// inside one transaction, with the board's rules run on the card and `reservation`,
+    /// which has held the file's bytes since its blob was committed without settling it,
+    /// settled into the organization's used bytes. Any failure (board deleted/template,
+    /// 10,000-card cap, or DB error) rolls back the entire write so no file row is left
+    /// behind and the reservation still holds.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if `board_id` is gone, not a `Board`, a template,
-    /// or not in `workspace_id`; [`StoreError::InvalidBlock`] if the board is at the card
-    /// limit; [`StoreError::InvalidInput`] / [`StoreError::InvalidPath`] if `file` is
-    /// inconsistent; or [`StoreError::Database`].
+    /// or not in `workspace_id`, or if `reservation` is no longer held;
+    /// [`StoreError::InvalidBlock`] if the board is at the card limit;
+    /// [`StoreError::InvalidInput`] / [`StoreError::InvalidPath`] if `file` is
+    /// inconsistent; [`StoreError::StorageFull`]; or [`StoreError::Database`].
     pub async fn commit_exported_card_file(
         &self,
         workspace_id: &str,
         board_id: &str,
         file: &FileRecord,
         user_id: &str,
-    ) -> Result<(Block, Block), StoreError> {
+        reservation: SettleReservation<'_>,
+    ) -> Result<ExportedCardFile, StoreError> {
         if file.container_id != board_id {
             return Err(StoreError::InvalidInput("export file container mismatch"));
         }
@@ -137,6 +154,8 @@ impl Store {
                 ..Block::default()
             };
             blocks::insert_block(scope, &mut attachment, user_id).await?;
+            // The blob's reference was counted when it was committed; its bytes were held
+            // by the reservation until now, when the file that counts them is written.
             loose_objects::commit_written_files(
                 scope,
                 std::slice::from_ref(file),
@@ -144,7 +163,15 @@ impl Store {
                 BlobAccounting::AlreadyCommitted,
             )
             .await?;
-            Ok((card, attachment))
+            storage_quota::settle_in_tx(scope, reservation.id, file.size, reservation.cap).await?;
+            let mut written = [card, attachment];
+            let automated = settle_written(scope, &mut written).await?;
+            let [card, attachment] = written;
+            Ok(ExportedCardFile {
+                card,
+                attachment,
+                automated,
+            })
         })
         .await
     }

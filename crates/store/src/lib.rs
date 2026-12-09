@@ -170,7 +170,7 @@ pub use blocks::{
 };
 pub use board_automations::{AutomationGate, AutomationStanding, DueFired};
 pub use board_forms::{FormCard, FormTaken};
-pub use board_ops::{MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
+pub use board_ops::{ExportedCardFile, MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
 pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend};
 pub use body_digest::body_digest;

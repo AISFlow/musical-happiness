@@ -8,7 +8,7 @@ use fvoci_model::dav::{DavNode, DavNodeKind, DavWriteGuard, is_finder_metadata_c
 use fvoci_model::{BlobKey, BlobRef, Sha256Digest, new_id};
 
 use crate::Store;
-use crate::blobs::{self, CommitBlobFile, CompleteTusUpload};
+use crate::blobs::{self, CommitBlobFile, CompleteTusUpload, SettleReservation};
 use crate::dav::DAV_NODE_COLUMNS;
 use crate::dav::nodes::{find_child_in_tx, lock_dav_nodes_in_tx};
 use crate::dav::{guard, tree};
@@ -352,8 +352,7 @@ impl Store {
     /// Returns [`StoreError::NoOrganization`], [`StoreError::NotFound`], or [`StoreError::Database`].
     pub async fn commit_empty_blob(
         &self,
-        reservation_id: &str,
-        cap: i64,
+        settle: Option<SettleReservation<'_>>,
         attach: Option<CommitBlobFile<'_>>,
     ) -> Result<BlobRef, StoreError> {
         self.transaction(async |scope| {
@@ -377,7 +376,7 @@ impl Store {
                         .await?;
                 }
             }
-            storage_quota::settle_in_tx(scope, reservation_id, 0, cap).await?;
+            blobs::settle_written_blob_in_tx(scope, settle, 0).await?;
             Ok(blob)
         })
         .await

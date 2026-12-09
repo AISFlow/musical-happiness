@@ -2,39 +2,104 @@
 
 use bytes::Bytes;
 use fvoci_model::{BlobRef, Sha256Digest};
-use fvoci_store::{BlobCommitOutcome, CommitBlobFile};
+use fvoci_store::{BlobCommitOutcome, CommitBlobFile, SettleReservation};
 use sha2::Digest as _;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt as _;
 
-use super::{SinkOutcome, StreamingBlobSink};
+use super::{SinkOutcome, StagedBlobOutcome, StreamingBlobSink};
 use crate::app::App;
+use crate::app::files::extract_captured_upload;
 use crate::app::loose_objects::{WRITING_GRACE_MILLIS, Written};
 use crate::app::upload_limits::remove_local_file;
 use crate::auth::now_millis;
 use crate::error::AppError;
+use crate::file_text::CapturedUpload;
 use crate::metrics::UploadAbortReason;
 
+/// What the commit of a sink's blob does with the sink's storage reservation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reservation {
+    /// Settled in the commit: the blob's bytes count as used from then on.
+    Settle,
+    /// Left holding the blob's bytes after the commit, for the caller to settle with the
+    /// blob's `files` row or to release with the blob ([`StreamingBlobSink::finish_held`]).
+    Hold,
+}
+
+/// A blob committed by [`StreamingBlobSink::finish_held`], whose reservation still holds
+/// its bytes: the caller's, with the blob's reference, to settle or give up.
+pub(in crate::app) struct HeldBlob {
+    /// The committed blob and the text extracted from it.
+    pub(in crate::app) outcome: StagedBlobOutcome,
+    /// The reservation that holds the blob's bytes.
+    pub(in crate::app) reservation_id: String,
+    /// The organization's storage cap the reservation was taken under, to settle it within.
+    pub(in crate::app) cap: i64,
+}
+
 impl StreamingBlobSink {
+    /// Finalizes the upload as [`Self::finish_staged`] does, but leaves the sink's storage
+    /// reservation holding the bytes rather than counting them as used: for a caller that
+    /// writes the blob's `files` row in a later transaction and settles the reservation
+    /// in it (`Store::commit_exported_card_file`), so that the organization's counters,
+    /// even recomputed from its rows in between, never lose the bytes. The blob's
+    /// reference and the reservation are the caller's from here (`Store::release_held_blob`
+    /// gives both up).
+    ///
+    /// # Errors
+    ///
+    /// Returns `507 storage_full` or storage/database errors; aborts cleanly on error.
+    pub(in crate::app) async fn finish_held(mut self) -> Result<HeldBlob, AppError> {
+        let reservation_id = self
+            .reservation_id
+            .clone()
+            .ok_or_else(|| AppError::internal("blob sink already finalized"))?;
+        let captured = match self.capture.take() {
+            Some(spill) => spill.into_captured().await,
+            None => CapturedUpload::NotCandidate,
+        };
+        let extraction = extract_captured_upload(captured).await;
+        match self.finish_inner(None, Reservation::Hold).await {
+            Ok(outcome) => {
+                self.finished = true;
+                let blob = outcome.blob;
+                let outcome = StagedBlobOutcome { blob, extraction };
+                Ok(HeldBlob {
+                    outcome,
+                    reservation_id,
+                    cap: self.limits.max_storage_bytes,
+                })
+            }
+            Err(error) => {
+                let reason = abort_reason_for(&error);
+                self.abort_internal(reason).await;
+                Err(error)
+            }
+        }
+    }
+
     pub(super) async fn finish_inner(
         &mut self,
         attach: Option<CommitBlobFile<'_>>,
+        reservation: Reservation,
     ) -> Result<SinkOutcome, AppError> {
         let res_id = self
             .reservation_id
             .clone()
             .ok_or_else(|| AppError::internal("blob sink already finalized"))?;
+        let settle = (reservation == Reservation::Settle)
+            .then(|| SettleReservation::new(&res_id, self.limits.max_storage_bytes));
         let digest = Sha256Digest::from(<[u8; 32]>::from(self.hasher.clone().finalize()));
         let size = i64::try_from(self.total_written)
             .map_err(|_| AppError::internal("upload size overflow"))?;
         let blob = if self.multipart_id.is_none() && self.local_temp.is_none() {
-            self.finish_short(digest, size, &res_id, attach).await?
+            self.finish_short(digest, size, settle, attach).await?
         } else if let Some(mp_id) = self.multipart_id.clone() {
-            self.finish_s3_multipart(mp_id, digest, size, &res_id, attach)
+            self.finish_s3_multipart(mp_id, digest, size, settle, attach)
                 .await?
         } else {
-            self.finish_local_long(digest, size, &res_id, attach)
-                .await?
+            self.finish_local_long(digest, size, settle, attach).await?
         };
         Ok(SinkOutcome { blob })
     }
@@ -43,16 +108,11 @@ impl StreamingBlobSink {
         &mut self,
         digest: Sha256Digest,
         size: i64,
-        res_id: &str,
+        settle: Option<SettleReservation<'_>>,
         attach: Option<CommitBlobFile<'_>>,
     ) -> Result<BlobRef, AppError> {
-        let cap = self.limits.max_storage_bytes;
         if size == 0 {
-            let blob = self
-                .app
-                .store()
-                .commit_empty_blob(res_id, cap, attach)
-                .await?;
+            let blob = self.app.store().commit_empty_blob(settle, attach).await?;
             self.reservation_id = None;
             self.buffer.clear();
             return Ok(blob);
@@ -60,7 +120,7 @@ impl StreamingBlobSink {
         if let Some(existing) = self
             .app
             .store()
-            .commit_short_blob_hit(digest, size, res_id, cap, attach)
+            .commit_short_blob_hit(digest, size, settle, attach)
             .await?
         {
             self.reservation_id = None;
@@ -82,7 +142,7 @@ impl StreamingBlobSink {
         let outcome = match self
             .app
             .store()
-            .commit_uploaded_blob(&self.blob_id, digest, size, res_id, cap, attach)
+            .commit_uploaded_blob(&self.blob_id, digest, size, settle, attach)
             .await
         {
             Ok(outcome) => outcome,
@@ -102,7 +162,7 @@ impl StreamingBlobSink {
         multipart_id: String,
         digest: Sha256Digest,
         size: i64,
-        res_id: &str,
+        settle: Option<SettleReservation<'_>>,
         attach: Option<CommitBlobFile<'_>>,
     ) -> Result<BlobRef, AppError> {
         let s3 = self
@@ -143,14 +203,7 @@ impl StreamingBlobSink {
         let outcome = match self
             .app
             .store()
-            .commit_uploaded_blob(
-                &self.blob_id,
-                digest,
-                size,
-                res_id,
-                self.limits.max_storage_bytes,
-                attach,
-            )
+            .commit_uploaded_blob(&self.blob_id, digest, size, settle, attach)
             .await
         {
             Ok(outcome) => outcome,
@@ -169,10 +222,9 @@ impl StreamingBlobSink {
         &mut self,
         digest: Sha256Digest,
         size: i64,
-        res_id: &str,
+        settle: Option<SettleReservation<'_>>,
         attach: Option<CommitBlobFile<'_>>,
     ) -> Result<BlobRef, AppError> {
-        let cap = self.limits.max_storage_bytes;
         let mut temp = self
             .local_temp
             .take()
@@ -192,7 +244,7 @@ impl StreamingBlobSink {
         if let Some(existing) = self
             .app
             .store()
-            .commit_short_blob_hit(digest, size, res_id, cap, attach)
+            .commit_short_blob_hit(digest, size, settle, attach)
             .await?
         {
             self.reservation_id = None;
@@ -219,7 +271,7 @@ impl StreamingBlobSink {
         let outcome = match self
             .app
             .store()
-            .commit_uploaded_blob(&self.blob_id, digest, size, res_id, cap, attach)
+            .commit_uploaded_blob(&self.blob_id, digest, size, settle, attach)
             .await
         {
             Ok(outcome) => outcome,

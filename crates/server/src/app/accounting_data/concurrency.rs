@@ -104,6 +104,11 @@ impl Drop for KeyedPermit {
         if Arc::strong_count(&sem) == 2 {
             map.remove(&self.key);
         }
+        // Given back under the lock: a holder released at once with this one counts it
+        // until then, so one of the two always finds itself the last and reclaims the
+        // entry.
+        drop(sem);
+        drop(map);
     }
 }
 
@@ -173,5 +178,32 @@ mod tests {
         assert!(limiter.per_org.lock().expect("unpoisoned").is_empty());
         assert!(limiter.per_user.lock().expect("unpoisoned").is_empty());
         assert!(limiter.try_acquire("org-a", "user-1").is_ok());
+    }
+
+    #[test]
+    fn the_last_two_holders_released_at_once_leave_no_entry() {
+        let limiter = BridgeConcurrency::with_caps(4, 4, 4);
+        for round in 0..2_000 {
+            let slots = [
+                limiter.try_acquire("org-a", "user-1").expect("slot 1"),
+                limiter.try_acquire("org-a", "user-1").expect("slot 2"),
+            ];
+            let start = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                for slot in slots {
+                    let start = &start;
+                    scope.spawn(move || {
+                        start.wait();
+                        drop(slot);
+                    });
+                }
+            });
+            let left = limiter.per_user.lock().expect("unpoisoned").len();
+            assert_eq!(left, 0, "round {round}");
+            assert!(
+                limiter.per_org.lock().expect("unpoisoned").is_empty(),
+                "round {round}"
+            );
+        }
     }
 }

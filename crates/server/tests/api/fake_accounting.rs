@@ -47,6 +47,41 @@ pub(crate) enum ExportBody {
     Refused,
 }
 
+/// What the fake service serves of its current release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Release {
+    /// One built.
+    Built,
+    /// None built: a 404 `no_release`.
+    NoneBuilt,
+    /// A release built, but no route of it: a 404 `not_found`, as of a service deployed
+    /// wrong.
+    NoRoute,
+}
+
+/// Exports held before their bodies: each one taken adds a permit to `entered` and
+/// waits for one of `release`.
+pub(crate) struct ExportHold {
+    entered: tokio::sync::Semaphore,
+    release: tokio::sync::Semaphore,
+}
+
+impl ExportHold {
+    /// Waits until `count` exports are held.
+    pub(crate) async fn entered(&self, count: u32) {
+        self.entered
+            .acquire_many(count)
+            .await
+            .expect("the hold stays open")
+            .forget();
+    }
+
+    /// Lets `count` held exports go on.
+    pub(crate) fn release(&self, count: usize) {
+        self.release.add_permits(count);
+    }
+}
+
 /// One request the fake service took.
 #[derive(Debug, Clone)]
 pub(crate) struct Recorded {
@@ -60,8 +95,9 @@ struct State {
     recorded: Mutex<Vec<Recorded>>,
     failure: Mutex<Option<(u16, &'static str)>>,
     export: Mutex<ExportBody>,
-    released: Mutex<bool>,
+    released: Mutex<Release>,
     export_gate: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    export_hold: Mutex<Option<Arc<ExportHold>>>,
 }
 
 /// The fake accounting data service.
@@ -81,8 +117,9 @@ impl FakeAccounting {
             recorded: Mutex::new(Vec::new()),
             failure: Mutex::new(None),
             export: Mutex::new(ExportBody::Small),
-            released: Mutex::new(true),
+            released: Mutex::new(Release::Built),
             export_gate: Mutex::new(None),
+            export_hold: Mutex::new(None),
         });
         let router = Router::new()
             .fallback(handle)
@@ -126,7 +163,23 @@ impl FakeAccounting {
     /// Serves no release from now on: health says `no_release`, the current release is
     /// a 404 `no_release`.
     pub(crate) fn without_release(&self) {
-        *self.state.released.lock().expect("unpoisoned") = false;
+        *self.state.released.lock().expect("unpoisoned") = Release::NoneBuilt;
+    }
+
+    /// Serves a release but no route of it from now on: health names the release, the
+    /// current release is a 404 `not_found`.
+    pub(crate) fn without_release_route(&self) {
+        *self.state.released.lock().expect("unpoisoned") = Release::NoRoute;
+    }
+
+    /// Holds every export from now on before its body, until the hold lets it go.
+    pub(crate) fn hold_exports(&self) -> Arc<ExportHold> {
+        let hold = Arc::new(ExportHold {
+            entered: tokio::sync::Semaphore::new(0),
+            release: tokio::sync::Semaphore::new(0),
+        });
+        *self.state.export_hold.lock().expect("unpoisoned") = Some(Arc::clone(&hold));
+        hold
     }
 
     /// Pauses the next `/v1/extract/export` request before returning its body: notifies
@@ -201,11 +254,14 @@ async fn handle(
     let released = *state.released.lock().expect("unpoisoned");
     let export = *state.export.lock().expect("unpoisoned");
     match (method.as_str(), uri.path()) {
-        ("GET", "/v1/health") => json_answer(&health(released.then_some(RELEASE_ID))),
-        ("GET", "/v1/releases/current") if released => json_answer(&release()),
-        ("GET", "/v1/releases/current") => {
-            error(StatusCode::NOT_FOUND, "no_release", "no release is built")
-        }
+        ("GET", "/v1/health") => json_answer(&health(
+            (released != Release::NoneBuilt).then_some(RELEASE_ID),
+        )),
+        ("GET", "/v1/releases/current") => match released {
+            Release::Built => json_answer(&release()),
+            Release::NoneBuilt => error(StatusCode::NOT_FOUND, "no_release", "no release is built"),
+            Release::NoRoute => error(StatusCode::NOT_FOUND, "not_found", "no such path"),
+        },
         ("GET", "/v1/dictionary") => json_answer(&dictionary()),
         ("POST", "/v1/extract/preview") => preview(&asked),
         ("POST", "/v1/lineage/resolve") => lineage(&asked),
@@ -214,6 +270,15 @@ async fn handle(
             if let Some((entered, release)) = gate {
                 entered.notify_one();
                 release.notified().await;
+            }
+            let hold = state.export_hold.lock().expect("unpoisoned").clone();
+            if let Some(hold) = hold {
+                hold.entered.add_permits(1);
+                hold.release
+                    .acquire()
+                    .await
+                    .expect("the hold stays open")
+                    .forget();
             }
             match refusal(&asked) {
                 Some(refused) => refused,
@@ -339,6 +404,11 @@ fn preview(asked: &Value) -> Response {
             "limit is 1-500",
         );
     }
+    let rows = [
+        json!({ "entity": "E-001", "period": "2021", "v_alpha": 10, "obs_id": "o-1" }),
+        json!({ "entity": "E-002", "period": "2021", "v_alpha": "9007199254740993", "obs_id": "o-2" }),
+    ];
+    let shown = usize::try_from(limit).expect("at most 500").min(rows.len());
     json_answer(&json!({
         "releaseId": RELEASE_ID,
         "licenseClass": "public_demo",
@@ -361,11 +431,8 @@ fn preview(asked: &Value) -> Response {
             { "name": "obs_id", "role": "provenance" },
         ],
         "provenanceColumns": ["obs_id"],
-        "totalMatchedRows": 2,
-        "rows": [
-            { "entity": "E-001", "period": "2021", "v_alpha": 10, "obs_id": "o-1" },
-            { "entity": "E-002", "period": "2021", "v_alpha": "9007199254740993", "obs_id": "o-2" },
-        ],
+        "totalMatchedRows": rows.len(),
+        "rows": rows[..shown],
     }))
 }
 

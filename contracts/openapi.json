@@ -31533,7 +31533,7 @@
     },
     "/api/v1/w/{workspaceId}/accounting-data/export-to-drive": {
       "post": {
-        "description": "Streams the whole extraction from the service, as CSV or Parquet, into a new file of\nthe non-template board `containerId` (constant memory, counted against the\norganization's storage), and atomically makes a card on the board, named by the file,\nwith it attached. For the board's editors (403 otherwise; 404 for a missing or\ntemplate board). The format's extension is added to `fileName` where it is missing.\n413 if the extraction is over 50 MiB or the file limit, 507 `storage_full`, and 400,\n429, 503 and 404 as `previewAccountingExtraction`.",
+        "description": "Streams the whole extraction from the service, as CSV or Parquet, into a new file of\nthe non-template board `containerId` (constant memory, counted against the\norganization's storage), and atomically makes a card on the board, named by the file,\nwith it attached. For the board's editors (403 otherwise; 404 for a missing or\ntemplate board). The format's extension is added to `fileName` where it is missing.\nThe session is asked again, as for any route of the module, once the extraction is in\nand before anything is stored: 404 as for no route if it no longer opens the module.\n413 if the extraction is over 50 MiB or the file limit, 507 `storage_full`, and 400,\n429, 503 and 404 as `previewAccountingExtraction`.",
         "operationId": "exportAccountingExtraction",
         "parameters": [
           {

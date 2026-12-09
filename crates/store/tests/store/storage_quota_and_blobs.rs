@@ -80,8 +80,7 @@ async fn commit_test_file_blob(
             &blob_id,
             digest,
             size,
-            &res.id,
-            cap,
+            Some(fvoci_store::SettleReservation::new(&res.id, cap)),
             Some(fvoci_store::CommitBlobFile {
                 file: &file,
                 complete_upload: None,
@@ -209,9 +208,15 @@ async fn concurrent_identical_blob_commits_and_ref_count_zero_deletion() {
                 file: &file,
                 complete_upload: None,
             };
-            s.commit_uploaded_blob(&blob_id, digest, size, &res.id, cap, Some(attach))
-                .await
-                .unwrap()
+            s.commit_uploaded_blob(
+                &blob_id,
+                digest,
+                size,
+                Some(fvoci_store::SettleReservation::new(&res.id, cap)),
+                Some(attach),
+            )
+            .await
+            .unwrap()
         }));
     }
 
@@ -395,8 +400,7 @@ async fn commit_uploaded_blob_with_missing_container_rolls_back_atomically() {
             &blob_id,
             Sha256Digest::from([0xCD; 32]),
             size,
-            &res.id,
-            cap,
+            Some(fvoci_store::SettleReservation::new(&res.id, cap)),
             Some(fvoci_store::CommitBlobFile {
                 file: &missing_file,
                 complete_upload: None,
@@ -446,8 +450,7 @@ async fn commit_uploaded_blob_fails_when_writing_mark_was_doomed() {
             &blob_id,
             Sha256Digest::from([0xEF; 32]),
             size,
-            &res.id,
-            cap,
+            Some(fvoci_store::SettleReservation::new(&res.id, cap)),
             None,
         )
         .await
@@ -530,8 +533,7 @@ async fn concurrent_file_versions_sharing_blob_do_not_deadlock() {
             &shared_blob,
             Sha256Digest::from([0x42; 32]),
             size,
-            &res.id,
-            cap,
+            Some(fvoci_store::SettleReservation::new(&res.id, cap)),
             Some(fvoci_store::CommitBlobFile {
                 file: &base_file,
                 complete_upload: None,
@@ -642,7 +644,7 @@ async fn restore_file_version_settles_reservation_and_pruned_bytes_atomically() 
     );
 
     let res = store.reserve_storage(500, cap, expires).await.unwrap();
-    let settle = Some(fvoci_store::SettleReservation { id: &res.id, cap });
+    let settle = Some(fvoci_store::SettleReservation::new(&res.id, cap));
     let copy = fvoci_store::RestoredCopy {
         from: 1,
         path: &v1_path,
@@ -683,4 +685,59 @@ async fn restore_file_version_settles_reservation_and_pruned_bytes_atomically() 
     let drift = store.system().recompute_all_org_storage().await.unwrap();
     assert_eq!(drift.orgs_fixed, 0, "expected 0 drift: {drift:?}");
     test.teardown().await;
+}
+
+/// A blob committed with its reservation held counts as reserved, never as used without
+/// a file: a recount of the counters from the rows before its file is written finds no
+/// drift, nor one after the transaction that writes the file settles the reservation.
+/// Giving the blob up releases the reservation and the reference once, however often it
+/// is asked, and not at all once the file settled it.
+#[tokio::test]
+async fn a_held_blob_counts_as_reserved_until_its_file_settles_it() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let user_id = common::user(store, "held-user").await;
+    let ws = common::workspace(store).await;
+    let board = &common::create_test_boards(store, &ws, &user_id, 1).await[0];
+    let (cap, size) = (100_000_i64, 2_048_i64);
+    let hold = async |seed: u8| {
+        let expires = now_millis() + 60_000;
+        let res = store.reserve_storage(size, cap, expires).await.unwrap();
+        let blob_id = new_id();
+        let path = BlobKey::for_id(&blob_id);
+        store.mark_writing(&path, expires).await.unwrap();
+        let digest = Sha256Digest::from([seed; 32]);
+        let committed = store.commit_uploaded_blob(&blob_id, digest, size, None, None);
+        (res.id, committed.await.unwrap().blob_ref().clone())
+    };
+    let counted = async || {
+        let drift = store.recompute_all_org_storage().await.unwrap();
+        assert_eq!(drift.orgs_fixed, 0, "the counters were right: {drift:?}");
+        let counters = store.org_storage_counters().await.unwrap();
+        (counters.used_bytes, counters.reserved_bytes)
+    };
+
+    let (reservation, blob) = hold(0x51).await;
+    assert_eq!(counted().await, (0, size), "held, not used");
+    let mut file = staged_file_record(&board.id, "export.csv", size, blob.path(), &user_id);
+    file.blob_id = Some(blob.blob_id.clone());
+    let settle = fvoci_store::SettleReservation::new(&reservation, cap);
+    let exported = store
+        .commit_exported_card_file(&ws, &board.id, &file, &user_id, settle)
+        .await
+        .unwrap();
+    assert_eq!(exported.attachment.parent_id, exported.card.id);
+    assert_eq!(counted().await, (size, 0), "used with its file");
+    let after_settled = store.release_held_blob(&blob.blob_id, &reservation).await;
+    assert!(after_settled.unwrap().is_empty(), "settled already");
+    assert_eq!(store.blob_ref_count(&blob.blob_id).await.unwrap(), Some(1));
+
+    let (reservation, blob) = hold(0x52).await;
+    assert_eq!(counted().await, (size, size));
+    let doomed = store.release_held_blob(&blob.blob_id, &reservation).await;
+    assert_eq!(doomed.unwrap(), vec![blob.path()], "its last reference");
+    let again = store.release_held_blob(&blob.blob_id, &reservation).await;
+    assert!(again.unwrap().is_empty(), "released once");
+    assert_eq!(store.blob_ref_count(&blob.blob_id).await.unwrap(), None);
+    assert_eq!(counted().await, (size, 0));
 }

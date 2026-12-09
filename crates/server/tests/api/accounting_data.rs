@@ -59,7 +59,8 @@ pub(crate) fn routes() -> [(&'static str, &'static str, Value); 5] {
 
 /// The response without the two members naming this request.
 fn answer(response: &ApiResponse) -> (StatusCode, Value) {
-    let mut body: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
+    let mut body: Value = serde_json::from_slice(&response.body)
+        .unwrap_or_else(|error| panic!("a JSON answer ({error}): {}", response.text()));
     if let Some(object) = body.as_object_mut() {
         object.remove("instance");
         object.remove("requestId");
@@ -102,7 +103,7 @@ async fn check_no_route(client: &Client, workspace: &str, case: &str) {
 }
 
 /// The operator's switch of the module to on, for `reason`.
-fn switched_on(reason: &str) -> Value {
+pub(crate) fn switched_on(reason: &str) -> Value {
     json!({ "secretAccountingEnabled": true, "reason": reason })
 }
 
@@ -307,6 +308,17 @@ async fn the_bridge_is_sent_the_extraction_and_nothing_of_who_asks() {
         json!({ "spec": spec(), "limit": 10, "allowLicensed": false }),
         "the extraction, and nothing else"
     );
+    let one = json!({ "extraction": { "spec": spec() }, "limit": 1 });
+    let previewed: Value = ask(&client, ROOT_WORKSPACE_ID, &("POST", "preview", one))
+        .await
+        .ok_json();
+    assert_eq!(sent(&bridge, "/v1/extract/preview")["limit"], 1);
+    assert_eq!(
+        previewed["rows"].as_array().map(Vec::len),
+        Some(1),
+        "{previewed}"
+    );
+    assert_eq!(previewed["totalMatchedRows"], 2, "{previewed}");
     let traced: Value = ask(&client, ROOT_WORKSPACE_ID, &lineage).await.ok_json();
     assert_eq!(traced["snippet"], "<synthetic>10</synthetic>");
     assert_eq!(
@@ -432,7 +444,8 @@ async fn check_refusals(bridge: &FakeAccounting, client: &Client) {
     assert!(bridge.requests().len() > before, "the service was asked");
 }
 
-/// The service with no release built is there, and says so.
+/// The service with no release built is there, and says so; one that names a release
+/// but has no route of it (a 404 that is no `no_release`) has failed.
 #[tokio::test]
 async fn a_service_without_a_release_is_told_as_one() {
     let bridge = FakeAccounting::start().await;
@@ -445,6 +458,16 @@ async fn a_service_without_a_release_is_told_as_one() {
     assert_eq!(status["configured"], true, "{status}");
     assert_eq!(status["health"]["status"], "no_release", "{status}");
     assert!(status.get("release").is_none(), "{status}");
+    bridge.without_release_route();
+    let failed = client
+        .get(&format!("{ROOT_WS}/accounting-data/status"))
+        .await;
+    assert_eq!(
+        failed.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        failed.text()
+    );
     ts.teardown().await;
 }
 

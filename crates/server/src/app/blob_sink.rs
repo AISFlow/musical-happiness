@@ -26,8 +26,9 @@ use sha2::{Digest as _, Sha256};
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt as _;
 
+pub(super) use self::finalize::HeldBlob;
 pub(crate) use self::finalize::finish_blob_outcome;
-use self::finalize::{abort_reason_for, cleanup_aborted_sink};
+use self::finalize::{Reservation, abort_reason_for, cleanup_aborted_sink};
 use super::App;
 use super::files::{
     StoredTextExtraction, apply_text_extraction, extract_captured_upload, stored_extension,
@@ -247,7 +248,7 @@ impl StreamingBlobSink {
     ///
     /// Returns `507 storage_full` or storage/database errors; aborts cleanly on error.
     pub async fn finish(mut self) -> Result<SinkOutcome, AppError> {
-        let result = self.finish_inner(None).await;
+        let result = self.finish_inner(None, Reservation::Settle).await;
         if let Err(error) = result {
             let reason = abort_reason_for(&error);
             self.abort_internal(reason).await;
@@ -269,7 +270,7 @@ impl StreamingBlobSink {
             None => CapturedUpload::NotCandidate,
         };
         let extraction = extract_captured_upload(captured).await;
-        let result = self.finish_inner(None).await;
+        let result = self.finish_inner(None, Reservation::Settle).await;
         match result {
             Ok(outcome) => {
                 self.finished = true;
@@ -329,7 +330,7 @@ impl StreamingBlobSink {
             file: &record,
             complete_upload: None,
         };
-        let result = self.finish_inner(Some(attach)).await;
+        let result = self.finish_inner(Some(attach), Reservation::Settle).await;
         if let Err(error) = result {
             let reason = abort_reason_for(&error);
             self.abort_internal(reason).await;
