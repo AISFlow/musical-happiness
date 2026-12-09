@@ -1670,6 +1670,7 @@ CREATE TABLE deleted_containers (
     team_roles jsonb NOT NULL DEFAULT '[]',
     next_card_number bigint NOT NULL DEFAULT 1,
     trip_snapshot jsonb,
+    card_templates jsonb NOT NULL DEFAULT '[]',
     CONSTRAINT deleted_containers_pkey PRIMARY KEY (id, org_id)
 );
 CREATE INDEX deleted_containers_deleted_at_idx ON deleted_containers (deleted_at);

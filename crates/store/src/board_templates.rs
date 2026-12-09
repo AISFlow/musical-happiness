@@ -2,8 +2,10 @@
 
 mod row;
 mod sweep;
+mod trash;
 
 pub use sweep::{DueCardTemplate, DueRun, SweptCard, TEMPLATE_SWEEP_LIMIT};
+pub(crate) use trash::{bring_back, keep_with_trashed};
 
 use std::collections::BTreeSet;
 
