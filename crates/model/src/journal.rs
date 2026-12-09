@@ -64,7 +64,7 @@ pub fn is_valid_recorded_at(millis: i64) -> bool {
 
 /// Normalizes a single tag: strips the leading `#` and whitespace (`# #lab` is `lab`),
 /// trims, collapses whitespace, NFC-normalizes and lowercases. Normalizing twice gives
-/// what normalizing once does, as [`is_tags_value`] asks of a stored tag.
+/// what normalizing once does, as `is_tags_value` asks of a stored tag.
 #[must_use]
 pub fn normalize_tag(raw: &str) -> String {
     let trimmed = raw
