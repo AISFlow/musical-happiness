@@ -268,6 +268,13 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
+              // The goals' strings, loaded with the goals' page alone.
+              name: 'i18n-goals',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]goals_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
               // The taste and place catalogs' strings, loaded lazily with their page and map.
               name: 'i18n-catalog',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]catalog_/i,

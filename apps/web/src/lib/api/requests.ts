@@ -29,6 +29,7 @@ import type { FsrsApi } from '../state/fsrs-types.ts';
 import type { RoutinesApi } from '../state/routine-types.ts';
 import type { MigrationHubApi } from '../state/migration-types.ts';
 import type { LibraryApi } from '../state/library-types.ts';
+import type { GoalsApi } from '../state/goal-types.ts';
 import type { ReaderApi } from '../state/reader-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
@@ -204,6 +205,10 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   /** The routines of a workspace, fetched as their own chunk on first use (`routines.ts`). */
   readonly routines = lazyClient<RoutinesApi>(() =>
     import('./routines.ts').then(({ ServerRoutines }) => new ServerRoutines(this.#http)),
+  );
+  /** The goals of a workspace, fetched as their own chunk on first use (`goals.ts`). */
+  readonly goals = lazyClient<GoalsApi>(() =>
+    import('./goals.ts').then(({ ServerGoals }) => new ServerGoals(this.#http)),
   );
   /** The taste and place catalogs, fetched as their own chunk on first use (`catalogs.ts`). */
   readonly catalogs = lazyClient<CatalogsApi>(() =>

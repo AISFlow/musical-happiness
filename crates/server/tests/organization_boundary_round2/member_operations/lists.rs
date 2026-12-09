@@ -213,6 +213,9 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "downloadLibraryFile",
     "listCardCitations",
     "listBlockCitations",
+    "listGoals",
+    "getGoal",
+    "listGoalCheckins",
 ];
 
 /// Fills the placeholders of `path` that name no fixture with values of their own.

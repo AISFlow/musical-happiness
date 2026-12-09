@@ -23,6 +23,7 @@
   import SearchIcon from '@lucide/svelte/icons/search';
   import SproutIcon from '@lucide/svelte/icons/sprout';
   import SunIcon from '@lucide/svelte/icons/sun';
+  import TargetIcon from '@lucide/svelte/icons/target';
   import WaypointsIcon from '@lucide/svelte/icons/waypoints';
   import BookOpenTextIcon from '@lucide/svelte/icons/book-open-text';
   import XIcon from '@lucide/svelte/icons/x';
@@ -65,6 +66,8 @@
     graph?: { active: boolean; onOpen: () => void } | undefined;
     /** The routines of the workspace, own space included. */
     routines?: { active: boolean; onOpen: () => void } | undefined;
+    /** The goals of the workspace; none for a guest. */
+    goals?: { active: boolean; onOpen: () => void } | undefined;
     /** The taste and place catalogs of the workspace, the own space's too. */
     catalog?: { active: boolean; onOpen: () => void } | undefined;
     /** Optional lazy navigation entry for operator-enabled workspace modules. */
@@ -92,7 +95,9 @@
     onWarmSearch?: (() => void) | undefined;
     /** Fetches ahead the page of a kind of container, of Today or of the graph. */
     onWarm?:
-      | ((page: ContainerKind | 'today' | 'graph' | 'routines' | 'reader' | 'library') => void)
+      | ((
+          page: ContainerKind | 'today' | 'graph' | 'routines' | 'goals' | 'reader' | 'library',
+        ) => void)
       | undefined;
   }
 
@@ -105,6 +110,7 @@
     todayHub,
     graph,
     routines,
+    goals,
     catalog,
     secretNav,
     onSecretNavOpened,
@@ -358,6 +364,18 @@
   {#if hubShown}<div class="shrink-0 px-2 pb-1">{@render hub()}</div>{/if}
   {#if graphShown}<div class="shrink-0 px-2 pb-1">{@render graphButton()}</div>{/if}
   {#if routinesShown}<div class="shrink-0 px-2 pb-1">{@render routinesButton()}</div>{/if}
+{/if}
+{#if goals && workspace.me?.id && !isGuest(workspace)}
+  <div class="shrink-0 px-2 pb-1">
+    <SidebarNavButton
+      testId="open-goals"
+      active={goals.active}
+      label={m.shell_goals()}
+      onclick={goals.onOpen}
+      onWarm={() => onWarm?.('goals')}
+      icon={TargetIcon}
+    />
+  </div>
 {/if}
 {#if catalog && workspace.me?.id && !isGuest(workspace)}
   <div class="shrink-0 px-2 pb-1">

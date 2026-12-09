@@ -70,6 +70,7 @@ mod favorites;
 mod file_refs;
 mod file_versions;
 mod files;
+pub mod goals;
 mod handles;
 mod invitations;
 mod invited_signups;
@@ -149,8 +150,7 @@ mod workspace_graph;
 mod workspace_membership;
 mod workspaces;
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use sqlx::Connection as _;
 use sqlx::postgres::{PgPool, Postgres};

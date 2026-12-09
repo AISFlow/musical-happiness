@@ -52,6 +52,7 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n-fsrs',
   'i18n-routines',
   'i18n-accounting',
+  'i18n-goals',
   'i18n-catalog',
   'i18n-reader',
   'i18n-library',
@@ -168,6 +169,8 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/accounting-data.ts',
   'src/lib/features/accounting-data/AccountingWorkbench.svelte',
   'src/lib/features/accounting-data/workbench.svelte.ts',
+  'src/lib/api/goals.ts',
+  'src/lib/state/goals.svelte.ts',
   'src/app/CatalogPage.svelte',
   'src/lib/api/catalogs.ts',
   'src/app/ReaderPage.svelte',
@@ -239,6 +242,8 @@ export const LAZY_FEATURES: readonly {
       'src/lib/api/accounting-data.ts',
     ],
   },
+  // The goals of a workspace: only their page opens them.
+  { directory: 'src/lib/features/goals/', opens: [] },
   // The taste and place catalogs: fetched with their page (`CatalogPage`), their client
   // with them (`ServerRequests.catalogs`), the vector map only when the map is shown.
   {

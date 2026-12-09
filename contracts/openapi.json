@@ -214,8 +214,19 @@
             },
             "type": "array"
           },
+          "dueGoalCheckins": {
+            "description": "The caller's goals under way that ask for this week's check-in, across open\nworkspaces (up to 100).",
+            "items": {
+              "$ref": "#/components/schemas/TodayGoalCheckin"
+            },
+            "type": "array"
+          },
           "hasMoreCards": {
             "description": "Whether more than 100 due/overdue cards matched across open workspaces.",
+            "type": "boolean"
+          },
+          "hasMoreDueGoalCheckins": {
+            "description": "Whether more than 100 goals asked for a check-in across open workspaces.",
             "type": "boolean"
           },
           "hasMoreMeetings": {
@@ -275,7 +286,9 @@
         },
         "required": [
           "cards",
+          "dueGoalCheckins",
           "hasMoreCards",
+          "hasMoreDueGoalCheckins",
           "hasMoreMeetings",
           "hasMoreReviews",
           "hasMoreTrips",
@@ -4222,6 +4235,16 @@
         ],
         "type": "object"
       },
+      "CheckinStatus": {
+        "description": "The light a check-in gives its goal.",
+        "enum": [
+          "on_track",
+          "at_risk",
+          "off_track",
+          "achieved"
+        ],
+        "type": "string"
+      },
       "CitationTargetKind": {
         "description": "Kind of workspace item that cites a paper (`paper_citations.target_kind`).",
         "enum": [
@@ -5970,6 +5993,103 @@
         ],
         "type": "object"
       },
+      "CreateGoal": {
+        "additionalProperties": false,
+        "description": "A goal to make (`createGoal`).",
+        "properties": {
+          "description": {
+            "description": "What it is about (at most 4,000 characters).",
+            "type": "string"
+          },
+          "dueDate": {
+            "description": "The day it is due (`YYYY-MM-DD`, not before `startDate`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerUserId": {
+            "description": "Who answers for it, a member of the workspace who is no guest; the caller if\nleft out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parentGoalId": {
+            "description": "The goal of the workspace it is aligned under: one that is under no other.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "periodLabel": {
+            "description": "The period it is of (`2026 Q4`; at most 40 characters).",
+            "type": "string"
+          },
+          "startDate": {
+            "description": "The first day it counts from (`YYYY-MM-DD`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GoalStatus",
+                "description": "Where it stands; `on_track` if left out."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "description": "Its title (1..=200 characters, one line).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "CreateGoalCheckin": {
+        "additionalProperties": false,
+        "description": "A weekly check-in to post (`createGoalCheckin`).",
+        "properties": {
+          "blockersNote": {
+            "description": "What is in the way (at most 2,000 characters).",
+            "type": "string"
+          },
+          "nextFocusNote": {
+            "description": "What next week is about (at most 2,000 characters).",
+            "type": "string"
+          },
+          "progressNote": {
+            "description": "What moved this week (at most 2,000 characters).",
+            "type": "string"
+          },
+          "progressPercent": {
+            "description": "The progress to record for a goal without key results (`0..=100`); a goal with\nthem records theirs, and this is ignored.",
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/CheckinStatus",
+            "description": "The light it gives the goal, which becomes the goal's status."
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
       "CreateHighlightCard": {
         "additionalProperties": false,
         "description": "Makes the caller's FSRS card of a highlight of theirs.",
@@ -6002,6 +6122,74 @@
         },
         "required": [
           "cardKind"
+        ],
+        "type": "object"
+      },
+      "CreateKeyResult": {
+        "additionalProperties": false,
+        "description": "A key result to add to a goal (`createGoalKeyResult`).",
+        "properties": {
+          "currentValue": {
+            "description": "Its value now, for a manual one; the start if left out.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "sourceContainerId": {
+            "description": "The board it reads: required for the board sources, optional for `time_hours`\n(the whole workspace without one), refused for `manual`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KeyResultSource",
+                "description": "Where its value comes from; `manual` if left out."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startValue": {
+            "description": "Where it starts; 0 if left out.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "targetValue": {
+            "description": "Where it is to get to (not the start); 100 if left out.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Its title (1..=200 characters, one line).",
+            "type": "string"
+          },
+          "unit": {
+            "description": "The unit of its values (at most 24 characters).",
+            "type": "string"
+          },
+          "weight": {
+            "description": "Its weight in the goal's progress (`0 < weight <= 100`); 1 if left out.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "title"
         ],
         "type": "object"
       },
@@ -8551,6 +8739,334 @@
         ],
         "type": "object"
       },
+      "Goal": {
+        "description": "A goal as it is stored.",
+        "properties": {
+          "archivedAt": {
+            "description": "When it was archived, in ms; `null` while it is not.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "description": "When it was made, in ms.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdBy": {
+            "description": "Who made it.",
+            "type": "string"
+          },
+          "description": {
+            "description": "What it is about.",
+            "type": "string"
+          },
+          "dueDate": {
+            "description": "The day it is due (`YYYY-MM-DD`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "ownerUserId": {
+            "description": "Who answers for it.",
+            "type": "string"
+          },
+          "parentGoalId": {
+            "description": "The goal it is aligned under (a year's under which a quarter's sits).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "periodLabel": {
+            "description": "The period it is of, as its writers name it (`2026 Q4`, `2026-2학기`).",
+            "type": "string"
+          },
+          "sortOrder": {
+            "description": "Its place among the goals of the workspace, smallest first.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "startDate": {
+            "description": "The first day it counts from (`YYYY-MM-DD`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/GoalStatus",
+            "description": "Where it stands."
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When it last changed, in ms.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workspaceId": {
+            "description": "The workspace it is of.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "archivedAt",
+          "createdAt",
+          "createdBy",
+          "description",
+          "dueDate",
+          "id",
+          "ownerUserId",
+          "parentGoalId",
+          "periodLabel",
+          "sortOrder",
+          "startDate",
+          "status",
+          "title",
+          "updatedAt",
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "GoalCheckin": {
+        "description": "A weekly check-in of a goal.",
+        "properties": {
+          "authorId": {
+            "description": "Who posted it.",
+            "type": "string"
+          },
+          "blockersNote": {
+            "description": "What is in the way (`막힌 점`).",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "When it was posted, in ms.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "goalId": {
+            "description": "The goal it is of.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "nextFocusNote": {
+            "description": "What next week is about (`다음 주 집중`).",
+            "type": "string"
+          },
+          "progressNote": {
+            "description": "What moved this week (`이번 주 진척`).",
+            "type": "string"
+          },
+          "progressPercent": {
+            "description": "The goal's progress when it was posted, as its poster could read it, `0..=100`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CheckinStatus",
+            "description": "The light it gave the goal."
+          }
+        },
+        "required": [
+          "authorId",
+          "blockersNote",
+          "createdAt",
+          "goalId",
+          "id",
+          "nextFocusNote",
+          "progressNote",
+          "progressPercent",
+          "status"
+        ],
+        "type": "object"
+      },
+      "GoalCheckinPage": {
+        "description": "A page of a goal's check-ins, newest first.",
+        "properties": {
+          "checkins": {
+            "description": "The check-ins of the page, newest first (`createdAt` then identifier, descending).",
+            "items": {
+              "$ref": "#/components/schemas/GoalCheckin"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "The cursor of the next page; `null` after the last.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "checkins",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "GoalDetail": {
+        "description": "One goal with the history of its progress, as `getGoal` answers.",
+        "properties": {
+          "childGoalIds": {
+            "description": "The goals aligned under it, by `sortOrder` then creation.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "history": {
+            "description": "Its latest check-ins' progress, oldest first (at most `GOAL_HISTORY_POINTS`).",
+            "items": {
+              "$ref": "#/components/schemas/GoalProgressPoint"
+            },
+            "type": "array"
+          },
+          "view": {
+            "$ref": "#/components/schemas/GoalView",
+            "description": "The goal as the reader is shown it."
+          }
+        },
+        "required": [
+          "childGoalIds",
+          "history",
+          "view"
+        ],
+        "type": "object"
+      },
+      "GoalList": {
+        "description": "The goals of a workspace, as `listGoals` answers.",
+        "properties": {
+          "activeCount": {
+            "description": "The goals of the workspace that are not archived, against `GOALS_PER_WORKSPACE`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "activeLimit": {
+            "description": "`GOALS_PER_WORKSPACE`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "goals": {
+            "description": "The goals asked for, by `sortOrder` then creation.",
+            "items": {
+              "$ref": "#/components/schemas/GoalView"
+            },
+            "type": "array"
+          },
+          "periods": {
+            "description": "The period labels of the workspace's goals that are not archived, in order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "activeCount",
+          "activeLimit",
+          "goals",
+          "periods"
+        ],
+        "type": "object"
+      },
+      "GoalProgressPoint": {
+        "description": "One point of a goal's progress over time: a check-in's.",
+        "properties": {
+          "postedAt": {
+            "description": "When it was posted, in ms.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "progressPercent": {
+            "description": "The progress it recorded, `0..=100`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CheckinStatus",
+            "description": "The light it gave."
+          }
+        },
+        "required": [
+          "postedAt",
+          "progressPercent",
+          "status"
+        ],
+        "type": "object"
+      },
+      "GoalStatus": {
+        "description": "Where a goal stands: three lights for a goal under way, and two ends.",
+        "enum": [
+          "on_track",
+          "at_risk",
+          "off_track",
+          "achieved",
+          "dropped"
+        ],
+        "type": "string"
+      },
+      "GoalView": {
+        "description": "A goal with its key results, its progress and its latest check-in, as one reader is\nshown it.",
+        "properties": {
+          "goal": {
+            "$ref": "#/components/schemas/Goal",
+            "description": "The goal."
+          },
+          "keyResults": {
+            "description": "Its key results, in their order.",
+            "items": {
+              "$ref": "#/components/schemas/KeyResultView"
+            },
+            "type": "array"
+          },
+          "latestCheckin": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GoalCheckin",
+                "description": "Its latest check-in."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "needsCheckin": {
+            "description": "Whether it is under way, not archived, and has had no check-in in the last\nseven days.",
+            "type": "boolean"
+          },
+          "progressPercent": {
+            "description": "The weighted progress of its key results, `0..=100`, from live values where this\nreader reads the source; without key results, that of its latest check-in.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "goal",
+          "keyResults",
+          "latestCheckin",
+          "needsCheckin",
+          "progressPercent"
+        ],
+        "type": "object"
+      },
       "GraphContainerKind": {
         "description": "The kind of a container a graph shows: a `ContainerKind` other than a diary or a\ntrip, which no graph names, so that no node can say it is of one.",
         "enum": [
@@ -9486,6 +10002,132 @@
           "recent"
         ],
         "type": "string"
+      },
+      "KeyResultSource": {
+        "description": "Where a key result's current value comes from.",
+        "enum": [
+          "manual",
+          "board_cards_done",
+          "board_cards_percent",
+          "time_hours"
+        ],
+        "type": "string"
+      },
+      "KeyResultView": {
+        "description": "A key result as one reader is shown it.",
+        "properties": {
+          "createdAt": {
+            "description": "When it was made, in ms.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "currentValue": {
+            "description": "Its value: read live from its source when `live`, else the last set or synced.",
+            "format": "double",
+            "type": "number"
+          },
+          "goalId": {
+            "description": "The goal it measures.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "live": {
+            "description": "Whether `currentValue` was read from the source for this answer.",
+            "type": "boolean"
+          },
+          "progressPercent": {
+            "description": "How far it has come from its start to its target, `0..=100`.",
+            "format": "double",
+            "type": "number"
+          },
+          "sortOrder": {
+            "description": "Its place among the key results of its goal.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sourceContainerId": {
+            "description": "The board it reads, for a reader who reads that board; else `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceKind": {
+            "$ref": "#/components/schemas/KeyResultSource",
+            "description": "Where its value comes from."
+          },
+          "sourceReadable": {
+            "description": "Whether this reader may read the source: `false` hides a board that is private\nto them, or gone, and another member's time; a manual key result is readable.",
+            "type": "boolean"
+          },
+          "sourceTitle": {
+            "description": "The title of that board, for a reader who reads it; else `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startValue": {
+            "description": "Where it started.",
+            "format": "double",
+            "type": "number"
+          },
+          "syncedAt": {
+            "description": "When the stored value was last read from the source, in ms.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "targetValue": {
+            "description": "Where it is to get to.",
+            "format": "double",
+            "type": "number"
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          },
+          "unit": {
+            "description": "The unit of its values.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When it last changed, in ms.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "weight": {
+            "description": "Its weight in the goal's progress.",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "createdAt",
+          "currentValue",
+          "goalId",
+          "id",
+          "live",
+          "progressPercent",
+          "sortOrder",
+          "sourceContainerId",
+          "sourceKind",
+          "sourceReadable",
+          "sourceTitle",
+          "startValue",
+          "syncedAt",
+          "targetValue",
+          "title",
+          "unit",
+          "updatedAt",
+          "weight"
+        ],
+        "type": "object"
       },
       "LearningTodayItem": {
         "description": "One incomplete unit scheduled for today or overdue across enrolled courses in a workspace.",
@@ -14915,6 +15557,171 @@
         },
         "type": "object"
       },
+      "PatchGoal": {
+        "additionalProperties": false,
+        "description": "A change of a goal (`patchGoal`): what is sent replaces what it had.",
+        "properties": {
+          "archived": {
+            "description": "`true` archives it, `false` brings it back (if the workspace has room).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "A new description.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dueDate": {
+            "description": "A new due day; `null` clears it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerUserId": {
+            "description": "A new owner, a member of the workspace who is no guest.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parentGoalId": {
+            "description": "A new goal to be aligned under; `null` makes it a goal of its own.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "periodLabel": {
+            "description": "A new period label.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sortOrder": {
+            "description": "A new place among the goals (`0..=1_000_000_000`).",
+            "format": "int64",
+            "maximum": 1000000000,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "startDate": {
+            "description": "A new first day; `null` clears it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GoalStatus",
+                "description": "A new status."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "description": "A new title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "PatchKeyResult": {
+        "additionalProperties": false,
+        "description": "A change of a key result (`patchGoalKeyResult`): what is sent replaces what it had.",
+        "properties": {
+          "currentValue": {
+            "description": "A new value, for a manual key result.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "sortOrder": {
+            "description": "A new place among the key results of the goal (`0..=1_000_000_000`).",
+            "format": "int64",
+            "maximum": 1000000000,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sourceContainerId": {
+            "description": "A new board to read; `null` reads none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KeyResultSource",
+                "description": "A new source."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startValue": {
+            "description": "A new start.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "targetValue": {
+            "description": "A new target.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "A new title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit": {
+            "description": "A new unit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "weight": {
+            "description": "A new weight.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "PatchReaderFeed": {
         "additionalProperties": false,
         "description": "Renames a feed or moves it to another folder.",
@@ -15533,6 +16340,24 @@
           "name",
           "orgId",
           "role"
+        ],
+        "type": "object"
+      },
+      "PostedGoalCheckin": {
+        "description": "What posting a check-in made: the check-in and the goal after it.",
+        "properties": {
+          "checkin": {
+            "$ref": "#/components/schemas/GoalCheckin",
+            "description": "The check-in."
+          },
+          "goal": {
+            "$ref": "#/components/schemas/GoalView",
+            "description": "The goal, with its new status and its key results synced where the poster reads\ntheir source."
+          }
+        },
+        "required": [
+          "checkin",
+          "goal"
         ],
         "type": "object"
       },
@@ -19828,6 +20653,48 @@
           "overdueDays",
           "title",
           "updatedAt",
+          "workspace"
+        ],
+        "type": "object"
+      },
+      "TodayGoalCheckin": {
+        "description": "An active goal of the caller's that asks for this week's check-in, on Today.",
+        "properties": {
+          "goalId": {
+            "description": "The goal's identifier.",
+            "type": "string"
+          },
+          "lastCheckinAt": {
+            "description": "When it was last checked in, in ms; `null` if never.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "periodLabel": {
+            "description": "Its period label.",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GoalStatus",
+            "description": "Where it stands."
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/TodayWorkspaceMeta",
+            "description": "The workspace it is of."
+          }
+        },
+        "required": [
+          "goalId",
+          "lastCheckinAt",
+          "periodLabel",
+          "status",
+          "title",
           "workspace"
         ],
         "type": "object"
@@ -45638,6 +46505,669 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/goals": {
+      "get": {
+        "description": "Returns the goals not archived (and with `includeArchived` the archived ones after\nthem), each with its key results, weighted progress, latest check-in and whether it\nasks for this week's; the period labels in use; and how many goals are under way of\nthe 200 a workspace keeps. A key result read from a board or time the caller does not\nread shows the value last synced, without the source (`sourceReadable: false`).",
+        "operationId": "listGoals",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the goals of this period label (`2026 Q4`).",
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the goals in this status.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "description": "Where a goal stands: three lights for a goal under way, and two ends.",
+              "enum": [
+                "on_track",
+                "at_risk",
+                "off_track",
+                "achieved",
+                "dropped"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` lists the archived goals too, after the others; `false` or omitted leaves them out.",
+            "in": "query",
+            "name": "includeArchived",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Words each of which the title, the description or the period label holds, in any case (at most 200 characters).",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalList"
+                }
+              }
+            },
+            "description": "The goals of the workspace."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List the goals of a workspace",
+        "tags": [
+          "goals"
+        ]
+      },
+      "post": {
+        "description": "Makes a goal of the workspace, owned by the caller unless `ownerUserId` names another\nmember who is no guest, aligned under `parentGoalId` if given (a goal at the top: two\nlevels at most). A workspace keeps 200 goals under way.",
+        "operationId": "createGoal",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGoal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalView"
+                }
+              }
+            },
+            "description": "The goal made."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Make a goal",
+        "tags": [
+          "goals"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/goals/{goalId}": {
+      "delete": {
+        "description": "Removes the goal with its key results and check-ins; the goals aligned under it stay,\nat the top. Its owner, its maker or an administrator of the workspace removes it.",
+        "operationId": "deleteGoal",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a goal of the workspace.",
+            "in": "path",
+            "name": "goalId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The goal is removed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Remove a goal",
+        "tags": [
+          "goals"
+        ]
+      },
+      "get": {
+        "description": "Returns one goal as the list shows it, with the goals aligned under it and the\nprogress and light of its latest check-ins, oldest first, for a sparkline.",
+        "operationId": "getGoal",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a goal of the workspace.",
+            "in": "path",
+            "name": "goalId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalDetail"
+                }
+              }
+            },
+            "description": "The goal."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Read a goal",
+        "tags": [
+          "goals"
+        ]
+      },
+      "patch": {
+        "description": "Changes what is sent; `null` clears a day or the parent. `archived: true` archives\nthe goal and `false` brings it back, if the workspace has room. Changing\n`ownerUserId` takes the current owner, the maker or an administrator of the\nworkspace (unless the current owner is no longer an active member).",
+        "operationId": "patchGoal",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a goal of the workspace.",
+            "in": "path",
+            "name": "goalId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchGoal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalView"
+                }
+              }
+            },
+            "description": "The goal as it is now."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Change a goal",
+        "tags": [
+          "goals"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/goals/{goalId}/checkins": {
+      "get": {
+        "description": "Returns a page of the goal's check-ins, newest first, and the cursor of the next.",
+        "operationId": "listGoalCheckins",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a goal of the workspace.",
+            "in": "path",
+            "name": "goalId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `nextCursor` of the page before; omitted for the newest check-ins.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The most check-ins of the page (1-50, default 20).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalCheckinPage"
+                }
+              }
+            },
+            "description": "A page of check-ins."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List the check-ins of a goal",
+        "tags": [
+          "goals"
+        ]
+      },
+      "post": {
+        "description": "Posts the week's check-in: its light (`on_track`, `at_risk`, `off_track`,\n`achieved`), which becomes the goal's status, and three lines. Its progress is the\ngoal's from its key results as the caller reads them, synced as they post; without\nkey results, `progressPercent` or the last check-in's.",
+        "operationId": "createGoalCheckin",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a goal of the workspace.",
+            "in": "path",
+            "name": "goalId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGoalCheckin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostedGoalCheckin"
+                }
+              }
+            },
+            "description": "The check-in and the goal after it."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Check in on a goal",
+        "tags": [
+          "goals"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/goals/{goalId}/checkins/{checkinId}": {
+      "delete": {
+        "description": "Its author or an administrator of the workspace removes it; the goal keeps its status.",
+        "operationId": "deleteGoalCheckin",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a goal of the workspace.",
+            "in": "path",
+            "name": "goalId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a check-in of the goal.",
+            "in": "path",
+            "name": "checkinId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The check-in is removed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Remove a check-in",
+        "tags": [
+          "goals"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/goals/{goalId}/key-results": {
+      "post": {
+        "description": "Adds a key result counted by hand (`manual`), or read live from a board's cards done\n(`board_cards_done`) or their share done (`board_cards_percent`), or from the goal\nowner's hours (`time_hours`). A board is one of the workspace that the caller reads.\nA goal has 20 key results at most.",
+        "operationId": "createGoalKeyResult",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a goal of the workspace.",
+            "in": "path",
+            "name": "goalId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateKeyResult"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyResultView"
+                }
+              }
+            },
+            "description": "The key result added."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Add a key result to a goal",
+        "tags": [
+          "goals"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/goals/{goalId}/key-results/{keyResultId}": {
+      "delete": {
+        "operationId": "deleteGoalKeyResult",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a goal of the workspace.",
+            "in": "path",
+            "name": "goalId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a key result of the goal.",
+            "in": "path",
+            "name": "keyResultId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The key result is removed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Remove a key result",
+        "tags": [
+          "goals"
+        ]
+      },
+      "patch": {
+        "description": "Changes what is sent; a board it comes to read is one the caller reads.",
+        "operationId": "patchGoalKeyResult",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a goal of the workspace.",
+            "in": "path",
+            "name": "goalId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a key result of the goal.",
+            "in": "path",
+            "name": "keyResultId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchKeyResult"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyResultView"
+                }
+              }
+            },
+            "description": "The key result as it is now."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Change a key result",
+        "tags": [
+          "goals"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/graph": {
       "get": {
         "description": "The boards, wikis and courses of this workspace the user reads (as `getCard`,\n`getPage` and `getUnit` ask), the cards, pages and units on them, and the edges\nbetween those: what the body of one, or of a comment on it, names (`body_link`, to a\ncard, a page or a unit by a reference, or to a board by a board view of one of its\nviews), and what a card relation of a card names (`card_relation`, with its\n`relationKind`). A diary and its entries are never in it, nor a template, a card that\nis a template of its board's cards, or anything in the trash; an edge is told only\nbetween two nodes of the answer. The workspace of the user's own space has no graph\n(404, as a workspace the user is no member of).\n\nAt most `limit` nodes: the cards, pages and units the most linked first, then those\nchanged last, each with its container, then the other containers. `truncated` says\nwhether there was more to show than that, of what the user reads: a graph of one\ncontainer (`containerId`) or of fewer kinds (`kinds`) shows more of it.\n\nA local graph (`focusId`) is the card, page or unit it is around and what is one link\naway from it, or two (`depth`): what a body names or is named by, and what a card\nrelation names, of the same nodes and edges and under the same rules; a board a body\nshows a view of is a node the graph goes no further from. At most 120 nodes (and no\nmore than `limit`), the most linked first at each step; `truncated` says whether a\nstep had more.\n\nA personal API token is taken, of either scope (`read` or `write`).",
@@ -54919,6 +56449,10 @@
     {
       "description": "Dedicated 4-tab Trip containers (`kind: \"trip\"`): itinerary stops & Plan B wishlist, bookings, multi-currency expenses & settlement, preparation/packing/contacts, server-proxied Google Maps Platform endpoints, offline GPX/GeoJSON/ICS exports, and `.xlsx` workbook import.",
       "name": "trips"
+    },
+    {
+      "description": "The objectives of a workspace (OKR): key results counted by hand or read live from a board's cards or the owner's time, only where the caller reads the source, aligned two levels deep, and weekly traffic-light check-ins.",
+      "name": "goals"
     },
     {
       "description": "The reader of a workspace: the pages its members clip, kept as Markdown to read offline, the RSS and Atom feeds they subscribe to, and the passages they mark, each of which makes its author an FSRS card. The server fetches what is named from public `https` addresses alone, each redirect checked again. A user's own space has no reader, and a guest none either.",

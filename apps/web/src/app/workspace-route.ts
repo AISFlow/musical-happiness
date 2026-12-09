@@ -1,4 +1,4 @@
-/** What follows `/w/{workspace}` in an address: a board, wiki, diary, course, trip, graph, routines, reader, module or studio (`route-path.ts`). */
+/** What follows `/w/{workspace}` in an address: a board, wiki, diary, course, trip, graph, routines, goals, reader, library, module or studio (`route-path.ts`). */
 import type { Route } from './route-path.ts';
 import { tripAddress } from './trip-route.ts';
 
@@ -13,9 +13,11 @@ const RESERVED_SECTIONS = new Set([
   'containers',
   'graph',
   'routines',
+  'goals',
   'migrate',
   'catalog',
   'reader',
+  'library',
 ]);
 
 /** A four-digit year (`0001`–`9999`) for a diary page's `?year=YYYY` query; undefined for anything else. */
@@ -84,6 +86,9 @@ export function workspaceRoute(segments: readonly string[], search: string): Rou
     boardId === undefined
   ) {
     return { kind: section, workspaceId };
+  }
+  if (section === 'goals' && viewId === undefined) {
+    return { kind: 'goals', workspaceId, ...(boardId ? { goalId: boardId } : {}) };
   }
   if (section === 'reader' && boardId === undefined) {
     const readerItemId = new URLSearchParams(search).get('item');

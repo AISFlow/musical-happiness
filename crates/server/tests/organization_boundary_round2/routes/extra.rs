@@ -14,6 +14,33 @@ use super::super::common::{
 };
 use super::{REACHED_BY_ITEM, fill_with_nothing, workspace_routes};
 
+/// The parameters that no item of a comparison stands for: each is an identifier of
+/// nothing, asked about something as about nothing.
+const OF_NOTHING: [&str; 14] = [
+    "{fsrsCardId}",
+    "{reviewId}",
+    "{noteId}",
+    "{travelerId}",
+    "{stopId}",
+    "{itemId}",
+    "{bookingId}",
+    "{expenseId}",
+    "{taskId}",
+    "{contactId}",
+    "{leaseId}",
+    "{goalId}",
+    "{keyResultId}",
+    "{checkinId}",
+];
+
+/// `path` with every parameter of [`OF_NOTHING`] filled in with an identifier of nothing.
+pub(super) fn of_nothing(mut path: String) -> String {
+    for name in OF_NOTHING {
+        path = path.replace(name, UNKNOWN_ID);
+    }
+    path
+}
+
 pub(in super::super) fn archive_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).expect("an export is a ZIP");
     let mut entries = Vec::new();

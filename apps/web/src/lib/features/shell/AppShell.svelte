@@ -63,6 +63,7 @@
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     graph?: { active: boolean; onOpen: () => void } | undefined;
     routines?: { active: boolean; onOpen: () => void } | undefined;
+    goals?: { active: boolean; onOpen: () => void } | undefined;
     catalog?: { active: boolean; onOpen: () => void } | undefined;
     secretNav?: Snippet<[() => void]> | undefined;
     reader?: { active: boolean; onOpen: () => void } | undefined;
@@ -93,7 +94,9 @@
     search?: Snippet<[Workspace]>;
     /** Fetches ahead the page of a kind of container, of Today or of the graph. */
     onWarm?:
-      | ((page: ContainerKind | 'today' | 'graph' | 'routines' | 'reader' | 'library') => void)
+      | ((
+          page: ContainerKind | 'today' | 'graph' | 'routines' | 'goals' | 'reader' | 'library',
+        ) => void)
       | undefined;
     children: Snippet<[PaneTools]>;
   }
@@ -108,6 +111,7 @@
     todayHub,
     graph,
     routines,
+    goals,
     catalog,
     secretNav,
     reader,
@@ -224,6 +228,7 @@
   const todayHubEntry = $derived(sidebar.drawerEntry(todayHub));
   const graphEntry = $derived(sidebar.drawerEntry(graph));
   const routinesEntry = $derived(sidebar.drawerEntry(routines));
+  const goalsEntry = $derived(sidebar.drawerEntry(goals));
   const catalogEntry = $derived(sidebar.drawerEntry(catalog));
   const readerEntry = $derived(sidebar.drawerEntry(reader));
   const libraryEntry = $derived(sidebar.drawerEntry(library));
@@ -398,6 +403,7 @@
       todayHub={todayHubEntry}
       graph={graphEntry}
       routines={routinesEntry}
+      goals={goalsEntry}
       catalog={catalogEntry}
       {secretNav}
       onSecretNavOpened={() => void (sidebar.drawerOpen = false)}
@@ -469,9 +475,7 @@
         : undefined}
       inert={paneCovered()}
     />
-    {#if banner}
-      {@render banner()}
-    {/if}
+    {@render banner?.()}
     <div class="relative min-h-0 flex-1">
       {@render children({ workspace, addBoard: isGuest(workspace) ? undefined : addBoard })}
     </div>

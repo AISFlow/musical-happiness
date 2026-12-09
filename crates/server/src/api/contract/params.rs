@@ -3,6 +3,7 @@
 //! The handlers read their parameters themselves; these types only say, in a handler's
 //! `params(...)`, which ones it reads.
 
+use fvoci_model::goal::GoalStatus;
 use fvoci_model::{NotificationKind, TimeEntryKind};
 use utoipa::openapi::path::{Parameter, ParameterBuilder, ParameterIn};
 use utoipa::openapi::schema::{KnownFormat, ObjectBuilder, Schema, SchemaFormat, Type};
@@ -235,6 +236,15 @@ parameter!(RoutineId: Path "routineId", String, True, "The identifier of a routi
 parameter!(RoutineLogDate: Path "logDate", String, True, "A day, `YYYY-MM-DD`: today or one of the 13 days before it, in the reader's time zone.");
 parameter!(RoutineFrom: Query "from", String, False, "The first day of the logs read, `YYYY-MM-DD`; with `to`, at most 371 days before it. Without both, this ISO week and the 52 before it, to today.");
 parameter!(RoutineTo: Query "to", String, False, "The last day of the logs read, `YYYY-MM-DD`; with `from`.");
+parameter!(GoalId: Path "goalId", String, True, "The identifier of a goal of the workspace.");
+parameter!(GoalKeyResultId: Path "keyResultId", String, True, "The identifier of a key result of the goal.");
+parameter!(GoalCheckinId: Path "checkinId", String, True, "The identifier of a check-in of the goal.");
+parameter!(GoalPeriod: Query "period", String, False, "Only the goals of this period label (`2026 Q4`).");
+parameter!(GoalStatusFilter: Query "status", GoalStatus, False, "Only the goals in this status.");
+parameter!(GoalIncludeArchived: Query "includeArchived", bool, False, "`true` lists the archived goals too, after the others; `false` or omitted leaves them out.");
+parameter!(GoalSearch: Query "q", String, False, "Words each of which the title, the description or the period label holds, in any case (at most 200 characters).");
+parameter!(GoalCheckinCursor: Query "cursor", String, False, "The `nextCursor` of the page before; omitted for the newest check-ins.");
+parameter!(GoalCheckinLimit: Query "limit", u32, False, "The most check-ins of the page (1-50, default 20).");
 parameter!(CatalogId: Path "catalogId", String, True, "The identifier of a taste and place catalog of the workspace.");
 parameter!(CatalogEntryId: Path "entryId", String, True, "The identifier of an entry of the catalog of the path.");
 parameter!(CatalogFilterId: Query "catalogId", String, False, "The one catalog whose entries are listed or counted; every catalog of the workspace when left out.");

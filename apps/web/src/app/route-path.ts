@@ -79,6 +79,8 @@ export type Route =
   /** The routines of a workspace: habits and metrics, their grass and the team's. */
   | { readonly kind: 'routines'; readonly workspaceId: string }
   | { readonly kind: 'migrate'; readonly workspaceId: string }
+  /** The goals of a workspace, and the one selected. */
+  | { readonly kind: 'goals'; readonly workspaceId: string; readonly goalId?: string }
   /** The taste and place catalogs of the workspace. */
   | { readonly kind: 'catalog'; readonly workspaceId: string }
   | { readonly kind: 'workspaceModule'; readonly workspaceId: string; readonly slug: string }
@@ -128,6 +130,8 @@ export interface RouteFields {
   readonly containerId?: string | undefined;
   readonly fileId?: string | undefined;
   readonly slug?: string | undefined;
+  /** With `kind: 'goals'`, the goal selected. */
+  readonly goalId?: string | undefined;
   /** With `kind: 'reader'`, the item open in the reader. */
   readonly readerItemId?: string | undefined;
 }
@@ -163,6 +167,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'graph':
     case 'routines':
     case 'migrate':
+    case 'goals':
     case 'catalog':
     case 'workspaceModule':
     case 'reader':
@@ -347,6 +352,10 @@ export function settled(target: RouteTarget): Route {
   if (route.kind === 'workspaceModule' && route.slug) {
     return { kind: 'workspaceModule', workspaceId, slug: route.slug };
   }
+  if (route.kind === 'goals') {
+    const goalId = route.goalId || undefined;
+    return { kind: 'goals', workspaceId, ...(goalId ? { goalId } : {}) };
+  }
   if (route.kind === 'reader') {
     const readerItemId = route.readerItemId || undefined;
     return { kind: 'reader', workspaceId, ...(readerItemId ? { readerItemId } : {}) };
@@ -448,6 +457,10 @@ export function routePath(target: RouteTarget, basePath: string): string {
     case 'workspaceModule': {
       const section = next.kind === 'workspaceModule' ? encodeURIComponent(next.slug) : next.kind;
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/${section}`, basePath);
+    }
+    case 'goals': {
+      const rest = next.goalId ? `/${encodeURIComponent(next.goalId)}` : '';
+      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/goals${rest}`, basePath);
     }
     case 'reader': {
       const item = next.readerItemId ? `?item=${encodeURIComponent(next.readerItemId)}` : '';

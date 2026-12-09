@@ -19,6 +19,7 @@
   const graphPageChunk = new LazyChunk(() => import('./GraphPage.svelte'));
   const routinesPageChunk = new LazyChunk(() => import('./RoutinesPage.svelte'));
   const migrationHubChunk = new LazyChunk(() => import('./MigrationHubPage.svelte'));
+  const goalsPageChunk = new LazyChunk(() => import('./GoalsPage.svelte'));
   const catalogPageChunk = new LazyChunk(() => import('./CatalogPage.svelte'));
   const readerPageChunk = new LazyChunk(() => import('./ReaderPage.svelte'));
   const libraryPageChunk = new LazyChunk(() => import('./LibraryPage.svelte'));
@@ -325,6 +326,17 @@
     <LazyView chunk={libraryPageChunk}>
       {#snippet children(LibraryPage)}
         <LibraryPage {workspace} {router} {workspaceId} {loadApi} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
+{:else if router.route.kind === 'goals'}
+  {#if workspace.backend.goals && !isGuest(workspace)}
+    {@const { workspaceId, goalId } = router.route}
+    <LazyView chunk={goalsPageChunk}>
+      {#snippet children(GoalsPage)}
+        <GoalsPage {workspace} {router} {workspaceId} {goalId} />
       {/snippet}
     </LazyView>
   {:else}

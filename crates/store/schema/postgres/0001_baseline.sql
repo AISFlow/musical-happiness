@@ -5160,6 +5160,159 @@ ALTER TABLE catalog_entries FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON catalog_entries USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The objectives of a workspace (`/w/{workspaceId}/goals`): a year's goal and the
+-- quarter's goals under it, one level deep, which the store keeps to one workspace, two
+-- levels and no cycle. Dates are calendar days (`YYYY-MM-DD`), compared as text.
+CREATE TABLE goals (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    parent_goal_id uuid,
+    owner_user_id uuid NOT NULL,
+    created_by uuid NOT NULL,
+    title text NOT NULL,
+    description text NOT NULL DEFAULT '',
+    period_label text NOT NULL DEFAULT '',
+    start_date text,
+    due_date text,
+    status text NOT NULL DEFAULT 'on_track',
+    sort_order bigint NOT NULL DEFAULT 0,
+    archived_at timestamptz,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT goals_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT goals_status_check
+        CHECK (status IN ('on_track', 'at_risk', 'off_track', 'achieved', 'dropped')),
+    CONSTRAINT goals_parent_check CHECK (parent_goal_id IS NULL OR parent_goal_id <> id),
+    CONSTRAINT goals_title_check CHECK (char_length(title) BETWEEN 1 AND 200),
+    CONSTRAINT goals_description_check CHECK (char_length(description) <= 4000),
+    CONSTRAINT goals_period_label_check CHECK (char_length(period_label) <= 40),
+    CONSTRAINT goals_dates_check CHECK (
+        (start_date IS NULL OR start_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        AND (due_date IS NULL OR due_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        AND (start_date IS NULL OR due_date IS NULL OR start_date <= due_date)
+    ),
+    CONSTRAINT goals_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT goals_parent_org_fkey
+        FOREIGN KEY (org_id, parent_goal_id) REFERENCES goals (org_id, id)
+        ON DELETE SET NULL (parent_goal_id),
+    CONSTRAINT goals_owner_user_id_fkey FOREIGN KEY (owner_user_id) REFERENCES users (id),
+    CONSTRAINT goals_created_by_fkey FOREIGN KEY (created_by) REFERENCES users (id)
+);
+CREATE INDEX goals_workspace_idx ON goals (org_id, workspace_id, sort_order, id);
+CREATE INDEX goals_parent_idx ON goals (org_id, parent_goal_id)
+    WHERE parent_goal_id IS NOT NULL;
+CREATE INDEX goals_owner_idx ON goals (owner_user_id, workspace_id);
+CREATE INDEX goals_created_by_idx ON goals (created_by);
+ALTER TABLE goals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE goals FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON goals USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The key results of a goal, each measured by hand or read live from a board (cards
+-- done, or done of all) or from the goal owner's time entries. `current_value` is the
+-- value last synced by someone who could read the source: what is shown to a reader
+-- who cannot. A board that goes (to the trash, or for good) leaves the key result
+-- with its last value and no source, and a restore does not link it again.
+-- `source_whole_workspace` is the owner's hours of the whole workspace chosen
+-- (`time_hours` with no board): a board gone sets `source_container_id` to NULL and
+-- leaves it false, so that the hours of a board are never read as the workspace's.
+CREATE TABLE goal_key_results (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    goal_id uuid NOT NULL,
+    title text NOT NULL,
+    unit text NOT NULL DEFAULT '',
+    start_value double precision NOT NULL DEFAULT 0,
+    current_value double precision NOT NULL DEFAULT 0,
+    target_value double precision NOT NULL DEFAULT 100,
+    weight double precision NOT NULL DEFAULT 1,
+    source_kind text NOT NULL DEFAULT 'manual',
+    source_container_id uuid,
+    synced_at timestamptz,
+    sort_order bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    source_whole_workspace boolean NOT NULL DEFAULT false,
+    CONSTRAINT goal_key_results_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT goal_key_results_title_check CHECK (char_length(title) BETWEEN 1 AND 200),
+    CONSTRAINT goal_key_results_unit_check CHECK (char_length(unit) <= 24),
+    CONSTRAINT goal_key_results_values_check CHECK (
+        start_value BETWEEN -1e12 AND 1e12
+        AND current_value BETWEEN -1e12 AND 1e12
+        AND target_value BETWEEN -1e12 AND 1e12
+        AND target_value <> start_value
+    ),
+    CONSTRAINT goal_key_results_weight_check CHECK (weight > 0 AND weight <= 100),
+    CONSTRAINT goal_key_results_source_kind_check CHECK (source_kind IN (
+        'manual', 'board_cards_done', 'board_cards_percent', 'time_hours')),
+    CONSTRAINT goal_key_results_manual_check
+        CHECK (source_kind <> 'manual' OR source_container_id IS NULL),
+    CONSTRAINT goal_key_results_whole_workspace_check CHECK (
+        NOT source_whole_workspace
+        OR (source_kind = 'time_hours' AND source_container_id IS NULL)
+    ),
+    CONSTRAINT goal_key_results_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT goal_key_results_goal_org_fkey
+        FOREIGN KEY (org_id, goal_id) REFERENCES goals (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT goal_key_results_source_container_org_fkey
+        FOREIGN KEY (org_id, source_container_id) REFERENCES containers (org_id, id)
+        ON DELETE SET NULL (source_container_id)
+);
+CREATE INDEX goal_key_results_goal_idx ON goal_key_results (org_id, goal_id, sort_order, id);
+CREATE INDEX goal_key_results_workspace_idx ON goal_key_results (org_id, workspace_id);
+CREATE INDEX goal_key_results_source_idx ON goal_key_results (org_id, source_container_id)
+    WHERE source_container_id IS NOT NULL;
+ALTER TABLE goal_key_results ENABLE ROW LEVEL SECURITY;
+ALTER TABLE goal_key_results FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON goal_key_results USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The weekly check-ins of a goal: a traffic light, three short lines and the progress
+-- the goal had when it was posted, as its poster could read it. Read newest first by
+-- keyset (`created_at DESC, id DESC`).
+CREATE TABLE goal_checkins (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    goal_id uuid NOT NULL,
+    author_id uuid NOT NULL,
+    status text NOT NULL,
+    progress_percent smallint NOT NULL,
+    progress_note text NOT NULL DEFAULT '',
+    blockers_note text NOT NULL DEFAULT '',
+    next_focus_note text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL,
+    CONSTRAINT goal_checkins_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT goal_checkins_status_check
+        CHECK (status IN ('on_track', 'at_risk', 'off_track', 'achieved')),
+    CONSTRAINT goal_checkins_progress_check CHECK (progress_percent BETWEEN 0 AND 100),
+    CONSTRAINT goal_checkins_notes_check CHECK (
+        char_length(progress_note) <= 2000
+        AND char_length(blockers_note) <= 2000
+        AND char_length(next_focus_note) <= 2000
+    ),
+    CONSTRAINT goal_checkins_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT goal_checkins_goal_org_fkey
+        FOREIGN KEY (org_id, goal_id) REFERENCES goals (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT goal_checkins_author_id_fkey FOREIGN KEY (author_id) REFERENCES users (id)
+);
+CREATE INDEX goal_checkins_goal_created_idx
+    ON goal_checkins (org_id, goal_id, created_at DESC, id DESC);
+CREATE INDEX goal_checkins_workspace_idx ON goal_checkins (org_id, workspace_id);
+CREATE INDEX goal_checkins_author_idx ON goal_checkins (author_id);
+ALTER TABLE goal_checkins ENABLE ROW LEVEL SECURITY;
+ALTER TABLE goal_checkins FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON goal_checkins USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another
 -- build's. The migrator made the record before this file, so a role the owner's default

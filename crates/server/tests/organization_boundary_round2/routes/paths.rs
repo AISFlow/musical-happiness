@@ -23,7 +23,7 @@ impl Items<'_> {
             &self.comment.id
         };
         let number = self.card.number.expect("the card has a number").to_string();
-        template
+        let filled = template
             .trim_start_matches("/api/v1")
             .replace("{workspaceId}", workspace)
             .replace("{containerId}", &pick(&self.board.id, UNKNOWN_ID))
@@ -96,7 +96,8 @@ impl Items<'_> {
             .replace("{citationId}", UNKNOWN_ID)
             .replace("{categoryId}", &pick(self.category, UNKNOWN_ID))
             // An emoji is one, of something or of nothing.
-            .replace("{emoji}", THUMBS_UP)
+            .replace("{emoji}", THUMBS_UP);
+        super::extra::of_nothing(filled)
     }
 }
 

@@ -12,6 +12,7 @@ pub(crate) mod tag {
     pub(crate) const DIARIES: &str = "diaries";
     pub(crate) const COURSES: &str = "courses";
     pub(crate) const TRIPS: &str = "trips";
+    pub(crate) const GOALS: &str = "goals";
     pub(crate) const READER: &str = "reader";
     pub(crate) const MEMBERS: &str = "members";
     pub(crate) const PUBLIC_LINKS: &str = "public-links";
@@ -36,7 +37,7 @@ pub(crate) mod tag {
 }
 
 /// The tags in the order the document lists them, each with what it is about.
-pub(super) const TAGS: [(&str, &str); 30] = [
+pub(super) const TAGS: [(&str, &str); 31] = [
     (
         tag::SYSTEM,
         "Whether the server is there, and what a client must know before it signs in.",
@@ -93,6 +94,12 @@ pub(super) const TAGS: [(&str, &str); 30] = [
          wishlist, bookings, multi-currency expenses & settlement, preparation/packing/contacts, \
          server-proxied Google Maps Platform endpoints, offline GPX/GeoJSON/ICS exports, and \
          `.xlsx` workbook import.",
+    ),
+    (
+        tag::GOALS,
+        "The objectives of a workspace (OKR): key results counted by hand or read live \
+         from a board's cards or the owner's time, only where the caller reads the source, \
+         aligned two levels deep, and weekly traffic-light check-ins.",
     ),
     (
         tag::READER,

@@ -4,6 +4,8 @@
 
 #[path = "member_operations/catalog.rs"]
 mod catalog;
+#[path = "member_operations/goals.rs"]
+mod goals;
 #[path = "member_operations/library.rs"]
 mod library;
 #[path = "member_operations/lists.rs"]
@@ -82,6 +84,8 @@ struct Named {
     notification: String,
     /// A running time entry the member started on the card.
     time_entry: String,
+    /// The founder's goal, its key result counting the board's cards, and its check-in.
+    goal: [String; 3],
     reader: reader::ReaderFixtures,
     /// Library item, DAV file, and card/block citations seeded for Wave 25B.
     library: library::LibraryFixtures,
@@ -146,6 +150,9 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteUnitReview"
         | "deleteUnitNote"
         | "deleteFsrsCard"
+        | "deleteGoal"
+        | "deleteGoalKeyResult"
+        | "deleteGoalCheckin"
         | "deleteCatalogEntryCover"
         | "deleteReaderFeed"
         | "deleteReaderItem"
@@ -208,7 +215,8 @@ impl Named {
         } else {
             &self.note
         };
-        let mut out = routines::routine_path(template.trim_start_matches("/api/v1"), &self.routine);
+        let mut out = goals::fill(template.trim_start_matches("/api/v1"), &self.goal);
+        out = routines::routine_path(&out, &self.routine);
         for (pat, val) in [
             ("{workspaceId}", self.workspace.as_str()),
             ("{orgId}", &self.org),
@@ -275,6 +283,8 @@ impl Named {
             "createRoutine" => json!({ "title": "R", "kind": "check" }),
             "patchRoutine" => json!({ "title": "R" }),
             "putRoutineLog" => json!({ "value": 1 }),
+            "createGoal" | "createGoalKeyResult" => json!({ "title": "Member's" }),
+            "createGoalCheckin" => json!({ "status": "at_risk", "progressNote": "Half" }),
             "startTimeEntry" => {
                 json!({ "workspaceId": self.workspace, "blockId": self.card, "kind": "work" })
             }
@@ -441,7 +451,6 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let file = file_on(&founder, &at, &board).await;
     let attachment = attached(&founder, &at, &board, &card, &file).await;
     let (invitation, member) = invited_member(server, &founder, &at, name).await;
-    let token = text(&invitation, "token");
     let member_id = member.me().await.id;
     let categories = member.get(&format!("{at}/categories")).await.value();
     let [read_token, wiki_token, course_token, trip_token] =
@@ -464,6 +473,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     .await;
     plain_member(server, &member_id, &workspace).await;
     Named {
+        goal: goals::goal_on_the_board(&founder, &at, &board).await,
         member,
         member_id,
         category: text(&categories[0], "id"),
@@ -480,7 +490,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         trip,
         file: text(&file, "fileId"),
         upload,
-        invitation: token,
+        invitation: text(&invitation, "token"),
         invitation_id: text(&invitation, "id"),
         org,
         workspace,
