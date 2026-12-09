@@ -145,6 +145,17 @@ describe("what reaches the server after trash, restore and erase", () => {
     assert.equal(server.batches[1].items.length, 50, "only the batch that failed is sent again");
   });
 
+  it("a server whose cursor went back (its rows were lost) gets the whole synced library again", async () => {
+    const lib = await library({ version: 7 });
+    await lib.sync();
+    assert.equal(lib.server.cursor, 7);
+    lib.server.cursor = 0;
+    const sent = await lib.sync();
+    assert.deepEqual(keys(sent, "items"), ["PARENT01"]);
+    assert.deepEqual(annKeys(sent), ["ANNOT001"]);
+    assert.deepEqual(await lib.sync(), [], "once is enough");
+  });
+
   // A local edit keeps the item's version until Zotero syncs with zotero.org (`items.js:1092`
   // marks it `synced = false`), so the version alone does not show the change.
   it("a local edit in a zotero.org-synced library goes out before Zotero syncs it", async () => {

@@ -124,7 +124,7 @@ export async function sendSyncPlan(client, { libraryId, plan, cursor, finalCurso
       if (!queue.length && finalCursor > cursor) queue.push(emptyStep());
       continue;
     }
-    onSent(step);
+    onSent(step, res);
     totals.upsertedItems += Number(res.upsertedItems ?? step.items.length);
     totals.upsertedAnnotations += Number(res.upsertedAnnotations ?? step.annotations.length);
     totals.deletedItems += Number(res.deletedItems ?? step.deletedItemKeys.length);

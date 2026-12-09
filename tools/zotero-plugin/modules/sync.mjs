@@ -49,12 +49,12 @@ async function runSync(env, { libraryID, apiClient } = {}) {
     const client = apiClient ?? await buildClientFromStored(env);
     const cursor = Number((await client.getCursor(libraryId)).cursorVersion ?? 0);
     const serverUrl = getSavedServerUrl(env);
-    const { doc, lib } = await loadSyncRecord(env, { serverUrl, libraryId, epoch: getSyncEpoch(env) });
+    const { doc, lib } = await loadSyncRecord(env, { serverUrl, libraryId, epoch: getSyncEpoch(env), cursor });
     const delta = await collectSyncDelta(env, libID, lib);
     const finalCursor = delta.maxCloudVersion > cursor ? delta.maxCloudVersion : 0;
     const skip = logSkipped(env);
     const plan = planFromDelta(delta, { cursor, finalCursor, skip });
-    const onSent = (step) => recordSentBatch(lib, delta, step);
+    const onSent = (step, res) => recordSentBatch(lib, delta, step, res);
     let totals;
     try {
       totals = await sendSyncPlan(client, { libraryId, plan, cursor, finalCursor, onSent, skip });

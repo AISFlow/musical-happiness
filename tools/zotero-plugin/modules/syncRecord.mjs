@@ -33,9 +33,10 @@ function cleanEntries(raw, withParent) {
 }
 
 // A record for another server is dropped. A new Connect (`epoch`) may be another account
-// behind the same server, so every recorded stamp is cleared: everything is sent once more,
-// and the deletions still owed go out with it.
-export async function loadSyncRecord(env, { serverUrl, libraryId, epoch }) {
+// behind the same server, and a server cursor below the one recorded means the server lost
+// rows: either way every recorded stamp is cleared, so everything is sent once more, and the
+// deletions still owed go out with it.
+export async function loadSyncRecord(env, { serverUrl, libraryId, epoch, cursor }) {
   let doc;
   try {
     doc = JSON.parse(await env.Zotero.File.getContentsAsync(syncRecordPath(env)));
@@ -47,8 +48,8 @@ export async function loadSyncRecord(env, { serverUrl, libraryId, epoch }) {
     doc = { v: RECORD_VERSION, serverUrl, libraries: {} };
   }
   const raw = doc.libraries[libraryId] ?? {};
-  const lib = { epoch, items: cleanEntries(raw.items, false), anns: cleanEntries(raw.anns, true) };
-  if (raw.epoch !== epoch) {
+  const lib = { epoch, cursor, items: cleanEntries(raw.items, false), anns: cleanEntries(raw.anns, true) };
+  if (raw.epoch !== epoch || (Number.isSafeInteger(raw.cursor) && raw.cursor > cursor)) {
     for (const e of [...Object.values(lib.items), ...Object.values(lib.anns)]) e[1] = "";
   }
   doc.libraries[libraryId] = lib;
@@ -152,8 +153,11 @@ const setEntry = (map, key, entry) => {
   else delete map[key];
 };
 
-// Records one batch the server applied, in the server's order: papers, then annotations.
-export function recordSentBatch(lib, delta, step) {
+// Records one batch the server applied, in the server's order: papers, then annotations, and
+// the cursor the server reports after it.
+export function recordSentBatch(lib, delta, step, res) {
+  const cursor = Number(res?.cursorVersion);
+  if (Number.isSafeInteger(cursor) && cursor >= 0) lib.cursor = cursor;
   for (const rec of step.items) setEntry(lib.items, rec.itemKey, delta.next.items.get(rec.itemKey));
   if (step.deletedItemKeys.length) {
     const gone = new Set(step.deletedItemKeys);
