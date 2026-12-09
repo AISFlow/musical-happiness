@@ -66,13 +66,14 @@ impl Drain {
     }
 }
 
-/// Starts the index job ([`tend`]), which works only while this server holds the lock.
+/// Starts the index job ([`tend`]), which works only while this server holds the lock
+/// and its sweeps are not left to [`tend`] ([`App::sweep_by_hand`]).
 pub(crate) fn start_upkeep(app: &App) -> RecurringTask {
     let app = app.clone();
     RecurringTask::spawn_starting_now("indexSearch", INTERVAL, move || {
         let app = app.clone();
         async move {
-            if app.holds_server_lock() {
+            if app.holds_server_lock() && !app.sweeps_by_hand() {
                 tend(&app).await;
             }
         }
