@@ -108,7 +108,6 @@ mod view_fields;
 mod webhook;
 pub mod wiki_seal;
 mod workspace;
-mod workspace_entry;
 
 pub use account_deletion::{
     ACCOUNT_DELETION_GRACE_DAYS, AccountDeletion, AccountDeletionAsked, DeleteAccountRequest,
@@ -499,5 +498,4 @@ pub use webhook::{
     WebhookEndpointPatch, WebhookEvent, WebhookEventType, WebhookFormSubmission, WebhookMember,
     WebhookPayload, WebhookPayloadFormat, WebhookTest,
 };
-pub use workspace::{GuestInvitationsChange, Workspace};
-pub use workspace_entry::WorkspaceEntry;
+pub use workspace::{GuestInvitationsChange, Workspace, WorkspaceEntry};
