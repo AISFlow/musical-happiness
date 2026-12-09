@@ -1,14 +1,15 @@
 //! Exporting and importing archives of boards and wikis.
 
+mod obsidian;
+mod uploaded;
+
 use axum::Extension;
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::response::IntoResponse;
-use fvoci_model::{
-    CleanFilename, Container, ContainerKind, ContainerKinds, Problem, UploadPurpose,
-};
+use fvoci_model::{CleanFilename, Container, ContainerKind, ContainerKinds, Problem};
 use serde::Deserialize;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -20,7 +21,7 @@ use super::contract::params::{ContainerId, DeviceTimeZone, MemberWorkspaceId, Wo
 use super::contract::tag;
 use super::disposition::{Disposition, content_disposition};
 use super::workspace::{InContainer, InWorkspace};
-use super::{ApiResult, RequiredSession, device, json_response};
+use super::{ApiResult, RequiredSession, device};
 use crate::app::{
     App, ExportedArchive, ImportFormat, ImportSummary, NoteGrouping, NoteImport, Slot, download,
     utc_day,
@@ -28,6 +29,7 @@ use crate::app::{
 use crate::connection::{Breaker, Connection};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
+use uploaded::import_uploaded;
 
 /// An archive or external export to import: uploaded via TUS v1.0.0 (`purpose=import`).
 #[derive(Debug, Deserialize, ToSchema)]
@@ -57,6 +59,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_export_container_markdown))
         .routes(routes!(handle_export_workspace))
         .routes(routes!(handle_import))
+        .merge(obsidian::routes())
 }
 
 /// Export a board or a wiki
@@ -364,47 +367,14 @@ async fn handle_export_workspace(
 )]
 async fn handle_import(InContainer(ws): InContainer, headers: HeaderMap, body: Bytes) -> ApiResult {
     let ws = ws.require_no_guest()?;
-    let user_id = ws.caller.user_id.clone();
     // Membership is checked before reading the body; the upload belongs to this workspace.
     let request: ImportRequest = decode_object(&body)?;
-    let upload_id = request.upload_id;
-    // Ownership, workspace, liveness and purpose come BEFORE an import slot: another user's
-    // upload is 404 even when the server is busy, and a 429 never closes the caller's upload.
-    let preview = ws.app.workspace_upload(&upload_id, &user_id).await?;
-    if preview.closed_at.is_some() {
-        return Err(AppError::not_found("upload"));
-    }
-    if preview.purpose != UploadPurpose::Import {
-        return Err(
-            AppError::bad_request("the upload is for a file, not an archive import")
-                .with_field("uploadId"),
-        );
-    }
-    // Refused, the upload stays: the import can be asked for again.
-    let slot = ws.app.start_import(&user_id)?;
-    let (upload, archive_path) = ws
-        .app
-        .claim_import_upload(&upload_id, &user_id, &ws.workspace_id)
-        .await?;
     let notes = NoteImport {
         grouping: request.grouping,
         file_name: None,
         device: device(&headers),
     };
-    let app = ws.app.clone();
-    // Run inside `spawn_tracked` so a client disconnect mid-import never drops an
-    // in-flight S3 multipart upload or leaves staged objects uncleaned.
-    let summary = ws
-        .app
-        .spawn_tracked(async move {
-            let _slot = slot;
-            app.import_upload_grouped(&upload, &archive_path, request.format, notes)
-                .await
-        })
-        .await
-        .map_err(|error| AppError::internal(format_args!("import task failed: {error}")))?
-        .map_err(AppError::outside_the_request)?;
-    Ok(json_response(&summary))
+    import_uploaded(ws, &request.upload_id, request.format, notes).await
 }
 
 /// Streams a prepared archive download as `offered`, with its `Content-Length` and

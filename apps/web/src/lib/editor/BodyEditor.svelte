@@ -36,6 +36,7 @@
 
   import { slashEntries } from './block-menu.ts';
   import { boardViewEntry, type BoardViewOptions } from './board-view.ts';
+  import { noteQueryEntry } from './note-query.ts';
   import { BodyTidy, fromTidy } from './body-tidy.ts';
   import EditorTools from './EditorTools.svelte';
   import { BODY_FIELD, type BodyEditorProps, type BodyReferences } from './body-editor.ts';
@@ -54,7 +55,7 @@
   import type { ReferenceOptions } from './reference.ts';
   import { emptyDoc, isEmptyDoc, toStoredDoc, validateDoc, type DocNode } from './schema.ts';
   import { choiceList, suggestionList } from './suggestion-list.ts';
-  import { SlashMenu } from './slash-menu.ts';
+  import { SlashMenu, type SlashEntry } from './slash-menu.ts';
   import type { TransclusionOptions } from './transclusion.ts';
   import { transclusionEntry } from './transclusion-suggest.ts';
   import { BodyUpload, fromUpload } from './uploads.ts';
@@ -68,6 +69,7 @@
     resolveUser,
     references,
     boardViews,
+    notes,
     transclusions,
     onChange,
     onFocus,
@@ -182,6 +184,7 @@
     seen: (id) => references?.seen(id) ?? Promise.resolve(false),
     render: suggestionList({ kind: 'reference', label: m.editor_suggest_references }),
     renderNumbered: suggestionList({ kind: 'card-number', label: m.editor_suggest_board_cards }),
+    stubs: { maker: () => references?.stub, hint: m.editor_stub_hint() },
   };
 
   /**
@@ -228,14 +231,12 @@
         render: suggestionList({ kind: 'transclusion', label: m.editor_suggest_transclusions }),
       }
     : { allowed: false };
-  /** What the slash menu offers to put in a body as wide as the page: a board view, a transclusion. */
-  const wideEntries =
-    viewEntries || shownHost
-      ? (current: Editor) => [
-          ...(viewEntries?.(current) ?? []),
-          ...(shownHost ? transclusionEntry(current) : []),
-        ]
-      : undefined;
+  /** What the slash menu offers to put in a body as wide as the page: a board view, a transclusion, or a note query. */
+  const wideEntries = (current: Editor): SlashEntry[] => [
+    ...(viewEntries?.(current) ?? []),
+    ...(shownHost ? transclusionEntry(current) : []),
+    ...(notes ? [noteQueryEntry()] : []),
+  ];
 
   /** The slash menu: the kinds of block, tables, board views, studios where enabled, and a file where files can be added (block-menu.ts). */
   const slashMenu = SlashMenu.configure({
@@ -288,6 +289,7 @@
           mention,
           reference,
           boardView,
+          notes: () => notes,
           transclusion,
           emoji: {
             search: async (query) => {

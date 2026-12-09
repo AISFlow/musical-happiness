@@ -259,7 +259,7 @@ interface TrelloListLike {
   closed?: unknown;
 }
 
-/** Reads an import file in `format` (`fvoci`, `trello`, `notion`, or notes) for the memory backend. */
+/** Reads an import file in `format` (`fvoci`, `trello`, `notion`, `obsidian`, or notes) for the memory backend. */
 export async function readImportFile(
   file: File,
   format: ImportFormat,
@@ -275,7 +275,7 @@ export async function readImportFile(
     return { ...parsed, skipped: [] };
   }
   if (file.size === 0) fail(400, 'cannot import an empty file');
-  if (format !== 'trello' && format !== 'notion') {
+  if (format !== 'trello' && format !== 'notion' && format !== 'obsidian') {
     // The notes of the other formats are read by the server: here the export is one
     // wiki named after it.
     const title = file.name.replace(/\.[^.]+$/, '') || format;
@@ -287,7 +287,9 @@ export async function readImportFile(
   }
   const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
   if (head[0] !== 0x50 || head[1] !== 0x4b) fail(400, 'invalid zip archive');
-  const title = file.name.replace(/\.zip$/i, '') || 'Notion Import';
+  const title =
+    file.name.replace(/\.zip$/i, '') ||
+    (format === 'obsidian' ? 'Obsidian Import' : 'Notion Import');
   const wiki: Container = { ...createBoard(), workspaceId, title, kind: 'wiki' };
   return { containers: [wiki], blocks: [], schedules: new Map(), skipped: [] };
 }

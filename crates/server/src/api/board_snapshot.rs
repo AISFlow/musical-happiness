@@ -16,8 +16,14 @@ use super::workspace::InWorkspace;
 use crate::app::App;
 use crate::error::AppError;
 
+mod computed;
+
+pub(crate) use computed::computed_of_cards;
+
 pub(super) fn routes() -> OpenApiRouter<App> {
-    OpenApiRouter::new().routes(routes!(handle_get_board_snapshot))
+    OpenApiRouter::new()
+        .routes(routes!(handle_get_board_snapshot))
+        .merge(computed::routes())
 }
 
 /// A board as its reader opens it

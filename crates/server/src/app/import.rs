@@ -359,6 +359,7 @@ mod native_stream_write;
 pub(super) mod notes;
 pub(crate) mod notion;
 pub(crate) mod notion_csv;
+mod obsidian;
 pub(crate) mod places;
 mod pointing;
 pub(crate) mod spreadsheet;

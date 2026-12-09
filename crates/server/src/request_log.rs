@@ -182,10 +182,11 @@ fn identify(mut response: Response, request_id: &str, base_path: &str) -> Respon
 /// The parts of an address followed by a path-embedded secret token, under whatever base
 /// path the server is served at: `invite` for invitations, `calendar` for live `.ics`
 /// subscription feeds, `forms` for the public intake forms (`/forms/<token>`,
-/// `/api/v1/forms/<token>/submit`). What follows any of them is a credential and is
-/// left out of request logs; an organization's own form addresses
+/// `/api/v1/forms/<token>/submit`), `book` for the booking pages of office hours
+/// (`/book/<token>`, `/api/v1/book/<token>/slots`). What follows any of them is a
+/// credential and is left out of request logs; an organization's own form addresses
 /// (`…/boards/<id>/forms/<id>`) lose their form's identifier with it.
-const SECRET_PATH_SEGMENTS: [&[u8]; 3] = [b"invite", b"calendar", b"forms"];
+const SECRET_PATH_SEGMENTS: [&[u8]; 4] = [b"invite", b"calendar", b"forms", b"book"];
 
 /// The path of a request as the log has it: addresses whose next segment carries a
 /// credential (`/invite/<token>`, `/api/v1/calendar/<token>.ics`) have what follows left

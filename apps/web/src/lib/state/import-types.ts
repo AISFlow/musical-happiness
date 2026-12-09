@@ -1,19 +1,29 @@
 /**
- * Types for importing archives and external exports (`fvoci`, `trello`, `notion`, and
- * the notes of `evernote`, `keep`, `bear`, `applenotes`, `logseq`, `roam`) through the
- * backend boundary.
+ * Types for importing archives and external exports (`fvoci`, `trello`, `notion`,
+ * `obsidian`, a vault as a ZIP, and the notes of `evernote`, `keep`, `bear`, `applenotes`,
+ * `logseq`, `roam`) through the backend boundary.
  */
 import type { UploadOptions } from './backend.ts';
 
 /** Source format accepted by `importArchive`. */
 export type ImportFormat =
-  'fvoci' | 'trello' | 'notion' | 'evernote' | 'keep' | 'bear' | 'applenotes' | 'logseq' | 'roam';
+  | 'fvoci'
+  | 'trello'
+  | 'notion'
+  | 'obsidian'
+  | 'evernote'
+  | 'keep'
+  | 'bear'
+  | 'applenotes'
+  | 'logseq'
+  | 'roam';
 
 /** Supported import formats in display order. */
 export const IMPORT_FORMATS: readonly ImportFormat[] = [
   'fvoci',
   'trello',
   'notion',
+  'obsidian',
   'evernote',
   'keep',
   'bear',

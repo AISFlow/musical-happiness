@@ -580,6 +580,7 @@ async fn seed_course_learning_rows(
         .create_course_exam(
             &c.id,
             &NewCourseExam {
+                deadline_tz_mode: fvoci_model::scheduling::deadline::DeadlineTzMode::Local,
                 title: "Quiz".to_owned(),
                 exam_date: None,
                 max_score: 100.0,

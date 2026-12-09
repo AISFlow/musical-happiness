@@ -85,7 +85,9 @@ impl Tool {
             Self::ListCards => {
                 "One page of a board's cards in short (id, number, title, parent, property values, \
                  updatedAt), chosen by title text, parent, assignee, one property's value or a time \
-                 of change. Property ids and option ids are in get_workspace_overview."
+                 of change, and the values the server computes for them (computed: by card id, by \
+                 property id, each formula and rollup that comes to something). Property ids and \
+                 option ids are in get_workspace_overview."
             }
             Self::GetItem => {
                 "A card, a page or a unit with its body in Markdown (bodyMarkdown), whether the body \

@@ -1,7 +1,8 @@
 /**
  * Pure-TypeScript stored-ZIP packer for browser Markdown / Obsidian folder
  * import (`packFolderAsZip`): verifies UTF-8/NFC names, IEEE 802.3 CRC-32,
- * macOS junk filtering (`.DS_Store`, `__MACOSX`), and entry count bounds.
+ * macOS junk filtering (`.DS_Store`, `__MACOSX`), a vault's hidden folders left
+ * out before the bounds are counted, and entry count bounds.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -81,6 +82,38 @@ describe('packFolderAsZip', () => {
   it('returns empty when no usable files remain after filtering', async () => {
     const packed = await packFolderAsZip(asFileList([fakeFile('.DS_Store', 'x')]));
     expect(packed).toBe('empty');
+  });
+
+  it("leaves a vault's hidden folders and files out before it counts the bounds", async () => {
+    const git = Array.from({ length: 2100 }, (_, i) =>
+      fakeFile(`vault/.git/objects/${String(i)}`, 'object'),
+    );
+    const files = asFileList([
+      ...git,
+      fakeFile('vault/.obsidian/plugins/sync/data.json', '{"token":"secret"}'),
+      fakeFile('vault/.trash/Old.md', 'gone'),
+      fakeFile('vault/notes/.draft.md', 'hidden'),
+      fakeFile('vault/Ledger.md', '# Ledger'),
+      fakeFile('vault/notes/Books.md', '[[Ledger]]'),
+    ]);
+
+    const packed = await packFolderAsZip(files, 'leave-out');
+    expect(packed).toBeInstanceOf(File);
+    if (!(packed instanceof File)) return;
+    const entries = parseStoredZip(new Uint8Array(await packed.arrayBuffer()));
+    expect([...entries.keys()]).toEqual(['vault/Ledger.md', 'vault/notes/Books.md']);
+  });
+
+  it('keeps the notes of a chosen folder whose own name begins with a dot', async () => {
+    const files = asFileList([
+      fakeFile('.vault/Ledger.md', '# Ledger'),
+      fakeFile('.vault/.obsidian/app.json', '{}'),
+    ]);
+    const packed = await packFolderAsZip(files, 'leave-out');
+    expect(packed).toBeInstanceOf(File);
+    if (!(packed instanceof File)) return;
+    const entries = parseStoredZip(new Uint8Array(await packed.arrayBuffer()));
+    expect([...entries.keys()]).toEqual(['.vault/Ledger.md']);
   });
 
   it('enforces the hard file count bound', async () => {

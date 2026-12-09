@@ -15,6 +15,8 @@ use crate::Store;
 use crate::db::{Id, Time};
 use crate::error::StoreError;
 
+mod booking;
+mod booking_claim;
 mod consents;
 mod intake;
 mod rows;
@@ -22,6 +24,13 @@ mod rows;
 pub(crate) use consents::forget_gone_cards as forget_consents_of_gone_cards;
 pub(crate) use rows::find_form;
 
+pub use booking::HostPage;
+pub use booking_claim::{BookingTaken, OpenBooking, SlotClaim};
+pub(crate) use booking_claim::{
+    forget_gone_cards as forget_booking_cards,
+    forget_host_in_organization as forget_booking_host_in_organization,
+    forget_host_in_workspace as forget_booking_host_in_workspace, public_page,
+};
 pub use intake::{FormCard, FormTaken};
 use rows::{FORM_COLUMNS, form_of_row, hold_board, insert_form, write_settings};
 

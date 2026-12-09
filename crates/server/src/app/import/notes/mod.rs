@@ -273,6 +273,7 @@ impl App {
             ImportFormat::Fvoci
             | ImportFormat::Trello
             | ImportFormat::Notion
+            | ImportFormat::Obsidian
             | ImportFormat::Evernote => {
                 return Err(AppError::bad_request(format_args!(
                     "import format `{format}` is not one of notes"
@@ -324,6 +325,9 @@ const fn default_title(format: ImportFormat) -> &'static str {
         ImportFormat::AppleNotes => "Apple Notes",
         ImportFormat::Logseq => "Logseq",
         ImportFormat::Roam => "Roam Research",
-        ImportFormat::Fvoci | ImportFormat::Trello | ImportFormat::Notion => "Notes",
+        ImportFormat::Fvoci
+        | ImportFormat::Trello
+        | ImportFormat::Notion
+        | ImportFormat::Obsidian => "Notes",
     }
 }

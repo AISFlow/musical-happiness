@@ -32,6 +32,8 @@ pub enum ImportFormat {
     Trello,
     /// Notion Markdown and CSV ZIP export.
     Notion,
+    /// An Obsidian vault as a ZIP: its notes become a wiki.
+    Obsidian,
     /// Evernote notebook export (`.enex`): its notes become the pages of a wiki.
     Evernote,
     /// Google Keep in a Google Takeout `.zip`: its notes become the pages of a wiki.
@@ -65,6 +67,7 @@ impl ImportFormat {
             Self::Fvoci => "fvoci",
             Self::Trello => "trello",
             Self::Notion => "notion",
+            Self::Obsidian => "obsidian",
             Self::Evernote => "evernote",
             Self::Keep => "keep",
             Self::Bear => "bear",
@@ -79,7 +82,9 @@ impl ImportFormat {
         match self {
             Self::Fvoci => &["fvoci", "zip"],
             Self::Trello => &["json"],
-            Self::Notion | Self::Keep | Self::AppleNotes | Self::Logseq => &["zip"],
+            Self::Notion | Self::Obsidian | Self::Keep | Self::AppleNotes | Self::Logseq => {
+                &["zip"]
+            }
             Self::Evernote => &["enex"],
             Self::Bear => &["bear2bk", "textpack", "textbundle", "zip"],
             Self::Roam => &["json", "zip"],
@@ -144,6 +149,7 @@ impl FromStr for ImportFormat {
             "fvoci" => Ok(Self::Fvoci),
             "trello" => Ok(Self::Trello),
             "notion" => Ok(Self::Notion),
+            "obsidian" => Ok(Self::Obsidian),
             "evernote" => Ok(Self::Evernote),
             "keep" => Ok(Self::Keep),
             "bear" => Ok(Self::Bear),

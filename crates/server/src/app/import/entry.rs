@@ -7,7 +7,7 @@ use fvoci_model::Upload;
 use super::notes::NoteImport;
 use super::staged::FileOrigin;
 use super::summary::{BundleLimits, ImportFormat, ImportSummary};
-use super::{ImportOptions, bundle, notion, trello};
+use super::{ImportOptions, bundle, obsidian, trello};
 use crate::app::App;
 use crate::error::AppError;
 
@@ -109,11 +109,11 @@ impl App {
                 self.commit_staged_archive(staged, FileOrigin::Nowhere, &options, &limits)
                     .await
             }
-            ImportFormat::Notion => {
+            ImportFormat::Notion | ImportFormat::Obsidian => {
                 let temp_root = self.config().tmp_dir();
                 let bundle = bundle::SafeBundle::open(path, &temp_root, limits).await?;
                 let staged =
-                    notion::convert_notion_bundle(&bundle, &limits, options.page_limits).await?;
+                    obsidian::convert_bundle(format, &bundle, &limits, options.page_limits).await?;
                 self.commit_staged_archive(staged, FileOrigin::Bundle(&bundle), &options, &limits)
                     .await
             }

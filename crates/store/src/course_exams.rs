@@ -20,12 +20,16 @@ use fvoci_model::{
     ValidatedNewExam, is_id, new_id,
 };
 
+mod stored;
+
+use stored::{EXAM_COLUMNS, StoredExam};
+
 use crate::Store;
 use crate::course_cleanup::{self, PersonalCourseTable};
 use crate::course_meetings::{
     push_active_course_members_subquery, require_active_course_member, require_live_course,
 };
-use crate::db::{FromRow, Id, LockRank, Param, Row, RowLock, Scope, Time};
+use crate::db::{FromRow, Id, LockRank, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 
 /// Minimum active enrolled course members with a recorded score required to publish an
@@ -119,44 +123,6 @@ impl std::fmt::Display for ExamPublishError {
 
 impl std::error::Error for ExamPublishError {}
 
-struct StoredExam {
-    exam: CourseExam,
-    results_published_at: Option<i64>,
-    published_average_score: Option<f64>,
-    published_score_bucket: Option<u32>,
-    published_submission_count: Option<u32>,
-}
-
-impl StoredExam {
-    fn into_unjoined_view(self) -> CourseExam {
-        self.exam
-    }
-
-    fn into_view(
-        mut self,
-        viewer: ExamViewer<'_>,
-        live_score_count: u32,
-        my_score: Option<MyExamScore>,
-    ) -> CourseExam {
-        match viewer {
-            ExamViewer::Unjoined => return self.exam,
-            ExamViewer::Learner(_) => {
-                self.exam.score_count = (live_score_count / 5) * 5;
-            }
-            ExamViewer::Manager(_) => {
-                self.exam.score_count = live_score_count;
-            }
-        }
-        self.exam.my_score = my_score;
-        if self.results_published_at.is_some() {
-            self.exam.results_published_at = self.results_published_at;
-            self.exam.average_score = self.published_average_score;
-            self.exam.published_score_bucket = self.published_score_bucket;
-        }
-        self.exam
-    }
-}
-
 impl Store {
     /// Lists all exams of live course `course_id`, ordered by `exam_date ASC NULLS LAST,
     /// created_at ASC, id ASC`.
@@ -178,17 +144,15 @@ impl Store {
     ) -> Result<Vec<CourseExam>, StoreError> {
         self.with_conn(async |scope| {
             let org = scope.org()?;
-            let mut sql = scope.sql(
-                "SELECT e.id, e.container_id, e.title, e.exam_date, e.max_score, \
-                 e.description, e.created_at, e.updated_at, e.results_published_at, \
-                 e.published_average_score, e.published_score_bucket, \
-                 e.published_submission_count \
-                 FROM course_exams AS e \
+            let mut sql = scope.sql([
+                "SELECT ",
+                EXAM_COLUMNS,
+                " FROM course_exams AS e \
                  JOIN containers AS c ON c.id = e.container_id \
                  JOIN workspaces AS w ON w.id = c.workspace_id \
                  JOIN organizations AS o ON o.id = w.org_id \
                  WHERE e.container_id = ",
-            );
+            ]);
             sql.bind(Id(course_id))
                 .push_bind(" AND e.org_id = ", org.clone())
                 .push_bind(" AND c.kind = ", ContainerKind::Course.as_str())
@@ -247,8 +211,8 @@ impl Store {
             let now = scope.now_millis();
             let mut sql = scope.sql(
                 "INSERT INTO course_exams \
-                 (id, org_id, container_id, title, exam_date, max_score, description, \
-                  created_at, updated_at) VALUES (",
+                 (id, org_id, container_id, title, exam_date, deadline_tz_mode, max_score, \
+                  description, created_at, updated_at) VALUES (",
             );
             sql.changing_no_access()
                 .bind(Id(&id))
@@ -256,6 +220,7 @@ impl Store {
                 .push_bind(", ", Id(course_id))
                 .push_bind(", ", &new.title)
                 .push_bind(", ", Param::OptText(new.exam_date.clone()))
+                .push_bind(", ", new.deadline_tz_mode.as_str())
                 .push_bind(", ", new.max_score)
                 .push_bind(", ", &new.description)
                 .push_bind(", ", Time(now))
@@ -267,6 +232,7 @@ impl Store {
                 container_id: course_id.to_owned(),
                 title: new.title.clone(),
                 exam_date: new.exam_date.clone(),
+                deadline_tz_mode: new.deadline_tz_mode,
                 max_score: new.max_score,
                 description: new.description.clone(),
                 created_at: now,
@@ -314,6 +280,9 @@ impl Store {
                 ExamDateChange::Clear => None,
                 ExamDateChange::Set(date) => Some(date.clone()),
             };
+            let mode = change
+                .deadline_tz_mode
+                .unwrap_or(existing.exam.deadline_tz_mode);
             let max_score = change.max_score.unwrap_or(existing.exam.max_score);
             let description = change
                 .description
@@ -324,6 +293,7 @@ impl Store {
             sql.changing_no_access()
                 .bind(&title)
                 .push_bind(", exam_date = ", Param::OptText(exam_date.clone()))
+                .push_bind(", deadline_tz_mode = ", mode.as_str())
                 .push_bind(", max_score = ", max_score)
                 .push_bind(", description = ", &description)
                 .push_bind(", updated_at = ", Time(now))
@@ -334,6 +304,7 @@ impl Store {
 
             existing.exam.title = title;
             existing.exam.exam_date = exam_date;
+            existing.exam.deadline_tz_mode = mode;
             existing.exam.max_score = max_score;
             existing.exam.description = description;
             existing.exam.updated_at = now;
@@ -719,14 +690,14 @@ async fn fetch_exam_for_update(
     exam_id: &str,
     org: &Param,
 ) -> Result<StoredExam, StoreError> {
-    let mut sql = scope.sql(
-        "SELECT id, container_id, title, exam_date, max_score, description, created_at, \
-         updated_at, results_published_at, published_average_score, published_score_bucket, \
-         published_submission_count FROM course_exams WHERE id = ",
-    );
+    let mut sql = scope.sql([
+        "SELECT ",
+        EXAM_COLUMNS,
+        " FROM course_exams AS e WHERE e.id = ",
+    ]);
     sql.bind(Id(exam_id))
-        .push_bind(" AND org_id = ", org.clone())
-        .push_bind(" AND container_id = ", Id(course_id))
+        .push_bind(" AND e.org_id = ", org.clone())
+        .push_bind(" AND e.container_id = ", Id(course_id))
         .push_lock(scope.row_lock(LockRank::CourseItem, exam_id, RowLock::Update));
     scope.one(sql, "exam").await
 }
@@ -813,40 +784,6 @@ async fn fetch_my_scores(
         );
     }
     Ok(scores)
-}
-
-impl FromRow for StoredExam {
-    fn from_row(row: &Row) -> Result<Self, StoreError> {
-        let results_published_at = row.opt_time(8)?;
-        let published_average_score = row.opt_float(9)?.filter(|v| v.is_finite());
-        let published_score_bucket = row
-            .opt_int(10)?
-            .map(|v| u32::try_from(v.max(0)).unwrap_or(u32::MAX));
-        let published_submission_count = row
-            .opt_int(11)?
-            .map(|v| u32::try_from(v.max(0)).unwrap_or(u32::MAX));
-        Ok(StoredExam {
-            exam: CourseExam {
-                id: row.id(0)?,
-                container_id: row.id(1)?,
-                title: row.text(2)?,
-                exam_date: row.opt_text(3)?,
-                max_score: row.float(4)?,
-                description: row.text(5)?,
-                created_at: row.time(6)?,
-                updated_at: row.time(7)?,
-                my_score: None,
-                average_score: None,
-                score_count: 0,
-                results_published_at: None,
-                published_score_bucket: None,
-            },
-            results_published_at,
-            published_average_score,
-            published_score_bucket,
-            published_submission_count,
-        })
-    }
 }
 
 /// Removes `course_exams` and `exam_scores` rows of courses that are gone for good:

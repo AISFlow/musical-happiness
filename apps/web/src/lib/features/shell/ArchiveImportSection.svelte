@@ -1,8 +1,8 @@
 <!--
-  Archive export and multi-format import (`fvoci`, `trello`, `notion`, and the notes
-  of Evernote, Google Keep, Bear, Apple Notes, Logseq and Roam, which may be grouped
-  by month) inside the workspace settings dialog. Shows inline upload progress while
-  an import runs, then renders a structured result summary with created counts,
+  Archive export and multi-format import (`fvoci`, `trello`, `notion`, `obsidian`, and
+  the notes of Evernote, Google Keep, Bear, Apple Notes, Logseq and Roam, which may be
+  grouped by month) inside the workspace settings dialog. Shows inline upload progress
+  while an import runs, then renders a structured result summary with created counts,
   skipped/warning details, members left out, and direct links to newly created boards
   or wikis.
 -->
@@ -27,7 +27,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import type { PackFolderError } from './folder-zip.ts';
-  import { ACCEPT_BY_FORMAT, FORMAT_LABELS, importHint } from './import-formats.ts';
+  import { ACCEPT_BY_FORMAT, FOLDER_FORMATS, FORMAT_LABELS, importHint } from './import-formats.ts';
   import { migrationOpener } from './migration-opener.ts';
   import SettingChoice from './SettingChoice.svelte';
 
@@ -166,13 +166,14 @@
     const field = event.currentTarget;
     const files = field.files;
     const workspaceId = workspace.info?.id;
+    const packedAs = format;
     if (!files || files.length === 0 || workspaceId === undefined) return;
     packingFolder = true;
     folderError = undefined;
     let packed: File | PackFolderError;
     try {
       const { packFolderAsZip } = await import('./folder-zip.ts');
-      packed = await packFolderAsZip(files);
+      packed = await packFolderAsZip(files, packedAs === 'obsidian' ? 'leave-out' : 'keep');
     } catch {
       // The packer did not load, or a file of the folder could not be read.
       folderError = m.shell_import_folder_failed();
@@ -191,7 +192,7 @@
       return;
     }
     const session = onStartImport();
-    const result = await workspace.importArchive(packed, 'notion');
+    const result = await workspace.importArchive(packed, packedAs);
     if (result) onImported(workspaceId, result, session);
   }
 
@@ -272,7 +273,7 @@
         data-testid="import-archive"
         onchange={handleFileChange}
       />
-      {#if format === 'notion'}
+      {#if FOLDER_FORMATS.includes(format)}
         <Button
           variant="outline"
           class="roomy:min-h-touch"
