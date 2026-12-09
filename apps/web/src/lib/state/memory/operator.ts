@@ -30,6 +30,8 @@ import type {
   EntitlementGrantRequest,
   OperatorOrgEntitlements,
   OperatorProductStats,
+  OperatorSecretModules,
+  OperatorSecretModulesRequest,
 } from '../plan-types.ts';
 
 import {
@@ -44,6 +46,7 @@ import {
   paginateByCursor,
   REASON_MAX_CHARS,
 } from './operator-shared.ts';
+import { secretModulesOf, switchSecretModules } from './secret-modules.ts';
 import { buildPersonalDataPackage, sharedOrgsOf } from './privacy.ts';
 import { grantPlan, grantRequestOf, operatorPlan, productStatsOf, sharedOrgOf } from './plans.ts';
 import { fail } from './refuse.ts';
@@ -51,46 +54,11 @@ import { copy } from './shapes.ts';
 import { eraseUser as eraseMemoryUser } from './users.ts';
 import type { World } from './world.ts';
 
+export { ensureSeedComplianceLogs } from './operator-shared.ts';
+
 const STEP_UP_WINDOW_MS = 15 * 60 * 1000;
 const POLICY_MAX_CHARS = 64;
 const QUERY_MAX_CHARS = 254;
-
-/** Seeds realistic initial compliance register rows on a memory `World` once if empty. */
-export function ensureSeedComplianceLogs(world: World, adminId: string): void {
-  if (world.adminPrivilegeLog.length === 0) {
-    world.adminPrivilegeLog.push({
-      id: world.newId(),
-      actorUserId: null,
-      actorChannel: 'bootstrap',
-      targetUserId: adminId,
-      granted: true,
-      reason: 'initial instance bootstrap administrator',
-      clientIp: '127.0.0.1',
-      createdAt: world.users.get(adminId)?.createdAt ?? world.now(),
-    });
-  }
-  if (world.operatorAuditLog.length === 0) {
-    world.operatorAuditLog.push({
-      id: world.newId(),
-      actorUserId: adminId,
-      actorChannel: 'web_admin',
-      clientIp: '127.0.0.1',
-      userAgent: 'fvoci-memory',
-      action: 'update_policies',
-      subjectUserId: null,
-      targetOrgId: null,
-      reason: 'initial baseline policy verification',
-      outcome: 'succeeded',
-      detail: {
-        termsVersion: world.policies.termsVersion,
-        privacyVersion: world.policies.privacyVersion,
-      },
-      createdAt: world.now(),
-      inspectedAt: null,
-      inspectedBy: null,
-    });
-  }
-}
 
 export class MemoryOperatorAdmin implements OperatorAdminApi {
   readonly #world: World;
@@ -397,6 +365,23 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     const detail = { tier: set.tier, alphaEarlyAdopter: set.alphaEarlyAdopter };
     this.#recordAudit('grant_entitlements', reason, { targetOrgId: org.id, detail });
     return Promise.resolve(set);
+  }
+
+  async orgSecretModules(orgId: string): Promise<OperatorSecretModules> {
+    this.#requireStepUp();
+    return Promise.resolve(secretModulesOf(this.#world, sharedOrgOf(this.#world, orgId)));
+  }
+
+  async setOrgSecretModules(
+    orgId: string,
+    request: OperatorSecretModulesRequest,
+  ): Promise<OperatorSecretModules> {
+    this.#requireStepUp();
+    const reason = checkTextField('reason', request.reason, REASON_MAX_CHARS, true);
+    const org = sharedOrgOf(this.#world, orgId);
+    const detail = switchSecretModules(this.#world, org.id, request.secretAccountingEnabled);
+    this.#recordAudit('set_secret_modules', reason, { targetOrgId: org.id, detail });
+    return Promise.resolve(secretModulesOf(this.#world, org));
   }
 
   async productStats(days = 30): Promise<OperatorProductStats> {
