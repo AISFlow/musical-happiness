@@ -10,6 +10,13 @@
 /** The longest title a link by title names, in characters (the server's). */
 export const TITLE_LINK_MAX_CHARS = 200;
 
+/**
+ * What a suggestion's value is when it puts a waiting link, followed by the
+ * title: made by what `[[` offers (features/card/body-references.ts) and read
+ * by the editor (editor/reference.ts), so here, away from the editing library.
+ */
+export const STUB_VALUE_PREFIX = 'stub:';
+
 /** A link by title of a text: the title it names, and where it stands, by UTF-16 units. */
 export interface TitleLink {
   readonly title: string;

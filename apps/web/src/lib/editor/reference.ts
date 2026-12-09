@@ -24,9 +24,10 @@ import { REFERENCE_CLASS, REFERENCE_ID_ATTRIBUTE } from './drawing.ts';
 import type { SuggestionEntry, SuggestionRenderer } from './extensions.ts';
 import { drawReference, openClickedReference, type ReferenceDrawing } from './reference-chip.ts';
 import { COPIED_CARD_LINK } from '$lib/logic/card-numbers.ts';
+import { STUB_VALUE_PREFIX } from '$lib/logic/title-links.ts';
 
 import { isBlockId } from './schema.ts';
-import { STUB_VALUE_PREFIX, stubLinks, type StubLinkOptions } from './stub-links.ts';
+import { stubLinks, type StubLinkOptions } from './stub-links.ts';
 import { keepTouchFromText } from './touch-press.ts';
 
 export interface ReferenceOptions {

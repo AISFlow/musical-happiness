@@ -22,9 +22,6 @@ const STUB_STYLE_READONLY =
   'text-decoration-line: underline; text-decoration-style: dashed; text-underline-offset: 3px;';
 const STUB_STYLE_EDITABLE = `${STUB_STYLE_READONLY} cursor: pointer;`;
 
-/** What a suggestion's value is when it puts a waiting link, followed by the title. */
-export const STUB_VALUE_PREFIX = 'stub:';
-
 export interface StubLinkOptions {
   /**
    * What makes the page of a title, or opens the one there is, as it is now;

@@ -5,9 +5,8 @@
  * `[[` and `#` offer.
  */
 import { cardNumberText } from '$lib/logic/card-numbers.ts';
-import { titleKey } from '$lib/logic/title-links.ts';
+import { STUB_VALUE_PREFIX, titleKey } from '$lib/logic/title-links.ts';
 import type { BodyReferences } from '$lib/editor/body-editor.ts';
-import { STUB_VALUE_PREFIX } from '$lib/editor/stub-links.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
