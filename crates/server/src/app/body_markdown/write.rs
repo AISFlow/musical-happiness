@@ -725,7 +725,6 @@ impl Mark {
     }
 }
 
-
 fn destination(href: &str) -> String {
     if href.contains(' ') {
         let bracket = |letter| match letter {

@@ -749,7 +749,8 @@ fn a_transclusion_inside_non_kept_details_degrades_to_reference() {
 /// paragraphs of its markers and the card into a link.
 #[test]
 fn columns_and_a_bookmark_card_are_named_and_keep_the_body_whole() {
-    let para = |text: &str| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]});
+    let para =
+        |text: &str| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]});
     let body = doc(&json!([
         {"type": "columnList", "content": [
             {"type": "columnItem", "content": [para("Left")]},
