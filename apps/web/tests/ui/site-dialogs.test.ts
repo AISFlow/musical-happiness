@@ -1,15 +1,18 @@
 /**
  * The dialogs of a published site and of its settings: a line break typed in the
  * site's description is kept as a space, since the server keeps no control character;
- * a title or a description the server refuses is marked at its field; and a copy being
- * made can be neither closed away nor asked twice.
+ * a title or a description the server refuses is marked at its field; a copy being
+ * made can be neither closed away nor asked twice; and a search typed but not yet asked
+ * finds nothing yet, rather than nothing at all.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import SiteCloneDialog from '$lib/features/public-site/SiteCloneDialog.svelte';
+import SiteSearchDialog from '$lib/features/public-site/SiteSearchDialog.svelte';
 import { SiteView } from '$lib/features/public-site/site-view.svelte.ts';
 import PublicSiteSettingsSection from '$lib/features/shell/PublicSiteSettingsSection.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import { BackendError } from '$lib/state/problems.ts';
 import type { SiteReader } from '$lib/state/site-reader.ts';
 import { firstKanban } from '$lib/state/workspace-entry.ts';
@@ -113,5 +116,39 @@ describe('the copy of a site', () => {
     expect(clone).toHaveBeenCalledTimes(1);
     finish('copy');
     expect((await screen.findByTestId('site-clone-open')).getAttribute('href')).toBe('/w/w1/copy');
+  });
+});
+
+describe('the search of a site', () => {
+  it('says nothing is found only once the words typed were asked', async () => {
+    let answer: (hits: []) => void = () => undefined;
+    const search = vi.fn<SiteReader['search']>(() => new Promise((resolve) => (answer = resolve)));
+    const reader: SiteReader = {
+      shell: () => Promise.reject(new Error('not read here')),
+      page: () => Promise.reject(new Error('not read here')),
+      search,
+      fileUrl: () => '',
+      targets: () => Promise.resolve([]),
+      clone: () => Promise.resolve(''),
+    };
+    const view = new SiteView(() => Promise.resolve(reader));
+    render(SiteSearchDialog, {
+      props: {
+        open: true,
+        view,
+        slug: 'handbook',
+        hrefOf: (id: string) => id,
+        onpick: () => undefined,
+      },
+    });
+    const input = await screen.findByTestId('site-search-input');
+    await fireEvent.input(input, { target: { value: 'guide' } });
+    expect(screen.queryByText(m.site_search_empty())).toBeNull();
+    expect(screen.getByText(m.site_loading())).toBeTruthy();
+    await waitFor(() => {
+      expect(search).toHaveBeenCalledTimes(1);
+    });
+    answer([]);
+    expect(await screen.findByText(m.site_search_empty())).toBeTruthy();
   });
 });

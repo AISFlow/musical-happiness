@@ -24,11 +24,14 @@
   let { open = $bindable(), view, slug, hrefOf, onpick }: Props = $props();
 
   let query = $state('');
+  /** Typed and not asked yet, for the wait between keys: nothing is found until it is. */
+  let pending = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   /** What was asked and found is forgotten, however the dialog closes. */
   function forget(): void {
     clearTimeout(timer);
+    pending = false;
     query = '';
     void view.search(slug, '');
   }
@@ -43,7 +46,11 @@
   function typed(text: string): void {
     query = text;
     clearTimeout(timer);
-    timer = setTimeout(() => void view.search(slug, text), 200);
+    pending = text.trim() !== '';
+    timer = setTimeout(() => {
+      pending = false;
+      void view.search(slug, text);
+    }, 200);
   }
 
   function pick(id: string): void {
@@ -82,6 +89,8 @@
     <div aria-live="polite" class="results">
       {#if query.trim() === ''}
         <p class="note">{m.site_search_hint()}</p>
+      {:else if (pending || view.searching) && view.hits.length === 0}
+        <p class="note">{m.site_loading()}</p>
       {:else if view.searchFailed}
         <p class="note" role="alert">{m.site_search_failed()}</p>
         <Button
@@ -92,8 +101,6 @@
         >
           {m.site_retry()}
         </Button>
-      {:else if view.searching && view.hits.length === 0}
-        <p class="note">{m.site_loading()}</p>
       {:else if view.hits.length === 0}
         <p class="note">{m.site_search_empty()}</p>
       {:else}
