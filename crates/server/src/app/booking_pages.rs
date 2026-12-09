@@ -66,7 +66,8 @@ impl App {
     /// Makes a booking page of `host_id` on the board `board_id` with `settings`, with a
     /// token the server makes. A page that offers slots is refused while the
     /// organization has its public links off. The caller has checked that the host may
-    /// make cards on the board.
+    /// share the board ([`ContainerPermission::Share`]), as an enabled page is a public
+    /// link of it.
     ///
     /// # Errors
     ///
@@ -96,12 +97,12 @@ impl App {
     }
 
     /// Changes the page `of` names as `patch` says, verifying that the host may still
-    /// manage cards on the page's board.
+    /// share the page's board.
     ///
     /// # Errors
     ///
-    /// As [`App::create_booking_page`], 403/404 if the host lost `ManageCards` on the
-    /// board, and not found for a page that is not theirs.
+    /// As [`App::create_booking_page`], 403/404 if the host lost `Share` on the board,
+    /// and not found for a page that is not theirs.
     pub async fn update_booking_page(
         &self,
         of: PageOfHost<'_>,
@@ -113,8 +114,8 @@ impl App {
             .await?
             .ok_or_else(|| AppError::not_found(PAGE))?;
         self.reach(of.host_id, &page.board_id).await?.require(
-            ContainerPermission::ManageCards,
-            "access denied to make cards on the board",
+            ContainerPermission::Share,
+            "access denied to the booking pages of the board",
         )?;
         if patch.enabled == Some(true) {
             self.require_public_links_for_pages().await?;
@@ -126,13 +127,12 @@ impl App {
     }
 
     /// Gives the page `of` names a new token: its address before opens
-    /// nothing from then on. Requires that the host may still manage cards on the page's
-    /// board.
+    /// nothing from then on. Requires that the host may still share the page's board.
     ///
     /// # Errors
     ///
-    /// Returns 403/404 if the host lost `ManageCards` on the board, and not found for a
-    /// page that is not theirs.
+    /// Returns 403/404 if the host lost `Share` on the board, and not found for a page
+    /// that is not theirs.
     pub async fn rotate_booking_page_token(
         &self,
         of: PageOfHost<'_>,
@@ -143,8 +143,8 @@ impl App {
             .await?
             .ok_or_else(|| AppError::not_found(PAGE))?;
         self.reach(of.host_id, &page.board_id).await?.require(
-            ContainerPermission::ManageCards,
-            "access denied to make cards on the board",
+            ContainerPermission::Share,
+            "access denied to the booking pages of the board",
         )?;
         self.store()
             .set_booking_page_token(of.stored(), &new_secret(), now_millis())
@@ -196,8 +196,8 @@ impl App {
 
     /// The page that `token` opens while it offers slots, with the application behind
     /// the wall of its organization, reaching boards alone. `None` while the server is
-    /// configured without public links, for a page whose host may no longer make cards
-    /// on its board, and for any other token.
+    /// configured without public links, for a page whose host may no longer share its
+    /// board, and for any other token.
     ///
     /// # Errors
     ///
@@ -215,18 +215,16 @@ impl App {
         let app = self
             .in_organization(&page.org_id)?
             .reaching(fvoci_model::ContainerKinds::BOARDS);
-        let host_makes_cards = app
+        let host_shares = app
             .reach(&page.host_id, &page.container_id)
             .await
             .is_ok_and(|reached| {
                 reached
                     .access()
                     .is_some_and(|access| access.actor.works_there())
-                    && reached
-                        .require(ContainerPermission::ManageCards, PAGE)
-                        .is_ok()
+                    && reached.require(ContainerPermission::Share, PAGE).is_ok()
             });
-        Ok(host_makes_cards.then_some((app, page)))
+        Ok(host_shares.then_some((app, page)))
     }
 
     /// What whoever holds the address `token` reads of its page now: what to book and

@@ -1,6 +1,6 @@
 //! The items of a calendar feed as their rows hold them.
 
-use fvoci_model::scheduling::deadline::{DeadlineTzMode, card_deadline_mode, card_due_end_millis};
+use fvoci_model::scheduling::deadline::{DeadlineTzMode, card_deadline_mode, card_due_span_millis};
 use fvoci_model::{BlockFields, Recurrence, due_date_property_of, extract_card_due_first_date};
 
 use super::{CalendarFeedCard, CalendarFeedExam, CalendarFeedMeeting, CalendarFeedReview};
@@ -19,7 +19,12 @@ pub(super) fn card_from_row(row: &Row) -> Result<Option<CalendarFeedCard>, Store
     let due_prop = due_date_property_of(&card_properties, named_due.as_deref());
     let values = fields.card_values();
     let due_first_date = values.and_then(|v| extract_card_due_first_date(v, due_prop));
-    let due_end_millis = values.and_then(|v| card_due_end_millis(v, due_prop));
+    let due_at_millis = row.opt_time(7)?;
+    // A booked slot's card is due at the slot's start; its end is the booking's.
+    let booked_until = due_at_millis.zip(row.opt_time(11)?);
+    let due_span_millis = values
+        .and_then(|v| card_due_span_millis(v, due_prop))
+        .or(booked_until);
     Ok(Some(CalendarFeedCard {
         card_id: row.id(0)?,
         card_number: card_numbers::number_from_row(row, 1)?,
@@ -27,8 +32,8 @@ pub(super) fn card_from_row(row: &Row) -> Result<Option<CalendarFeedCard>, Store
         board_id: row.id(4)?,
         board_title: row.text(5)?,
         due_date: row.text(6)?,
-        due_at_millis: row.opt_time(7)?,
-        due_end_millis,
+        due_at_millis,
+        due_span_millis,
         due_first_date,
         recurrence: Recurrence::of_fields(&fields),
         deadline_tz_mode: card_deadline_mode(values, &card_properties, named_due.as_deref()),

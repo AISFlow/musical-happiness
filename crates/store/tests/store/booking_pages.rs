@@ -129,10 +129,10 @@ pub(crate) async fn a_booking_of(store: &Store, board_id: &str, user_id: &str) {
         .save_member(&ContainerMember::new(
             board_id,
             user_id,
-            ContainerRole::Editor,
+            ContainerRole::Admin,
         ))
         .await
-        .expect("host edits board");
+        .expect("host shares board");
     let made = store
         .create_booking_page(&page(board_id, user_id, &new_id().repeat(2)))
         .await
@@ -587,14 +587,16 @@ async fn board_permission_loss_blocks_claims_updates_and_rotations_in_store() {
         host_id: &host,
         page_id: &made.id,
     };
-    // Downgrade host to viewer on the board: store-level claim, update, and rotate all fail.
+    // Make the host an editor of the board, who makes cards but shares nothing: an
+    // enabled page is a public link of the board, so claim, update and rotate all fail,
+    // and no other page of it is made.
     test.save_member(&ContainerMember::new(
         &board_id,
         &host,
-        ContainerRole::Viewer,
+        ContainerRole::Editor,
     ))
     .await
-    .expect("viewer");
+    .expect("editor");
     let err = book(
         &test,
         &opened(&test.org_id, &made),
@@ -602,7 +604,7 @@ async fn board_permission_loss_blocks_claims_updates_and_rotations_in_store() {
         &claim("ada", TWO_PM),
     )
     .await
-    .expect_err("viewer host cannot take claims");
+    .expect_err("an editor host takes no claims");
     assert!(err.is_not_found(), "{err:?}");
     assert!(
         test.update_booking_page(
@@ -623,6 +625,11 @@ async fn board_permission_loss_blocks_claims_updates_and_rotations_in_store() {
             .expect("rotate")
             .is_none()
     );
+    let refused = test
+        .create_booking_page(&page(&board_id, &host, &token('s')))
+        .await
+        .expect_err("an editor makes no page");
+    assert!(refused.is_not_found(), "{refused:?}");
     test.teardown().await;
 }
 

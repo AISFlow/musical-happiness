@@ -103,15 +103,14 @@ pub fn card_deadline_mode(
     }
 }
 
-/// The end instant of a timed due span (`{"from": start_ms, "to": end_ms}`), in
-/// milliseconds since the Unix epoch; `None` for a single timestamp, a calendar date, or a
-/// date range.
+/// The start and end instants of a timed due span (`{"from": start_ms, "to": end_ms}`),
+/// in milliseconds since the Unix epoch, which is due at its end; `None` for a single
+/// timestamp, a calendar date, or a date range.
 #[must_use]
-pub fn card_due_end_millis(values: &JsonMap, due_property_id: Option<&str>) -> Option<i64> {
+pub fn card_due_span_millis(values: &JsonMap, due_property_id: Option<&str>) -> Option<(i64, i64)> {
     let obj = values.get(due_property_id?)?.as_object()?;
     crate::date_value::check_date_value(obj).ok()?;
-    obj.get("from")?.as_i64()?;
-    obj.get("to")?.as_i64()
+    Some((obj.get("from")?.as_i64()?, obj.get("to")?.as_i64()?))
 }
 
 /// The deadline of a card's `values` by its board's due property, whose days end as
@@ -267,17 +266,23 @@ mod tests {
     }
 
     #[test]
-    fn a_timed_span_is_due_at_its_start_and_keeps_its_end() {
-        let start = 1_772_703_000_000_i64;
-        let end = start + 20 * 60_000;
+    fn a_timed_span_over_days_is_due_at_its_end_and_keeps_its_start() {
+        // Monday 09:00 to Friday 17:00 (UTC): due on Friday, as the board's Overdue
+        // filter and Insights read a range, not on Monday.
+        let start = 1_772_442_000_000_i64;
+        let end = start + 4 * 86_400_000 + 8 * 3_600_000;
         let values = json!({"due": {"from": start, "to": end}});
         let values = values.as_object().expect("an object");
         let point = deadline_point(values, Some("due"), DeadlineTzMode::Aoe).expect("due");
-        assert_eq!(point.due_millis, Some(start));
-        assert_eq!(super::card_due_end_millis(values, Some("due")), Some(end));
+        assert_eq!(point.due_millis, Some(end));
+        assert_eq!(point.due_date, "2026-03-06");
+        assert_eq!(
+            super::card_due_span_millis(values, Some("due")),
+            Some((start, end))
+        );
         let single = json!({"due": {"from": start}});
         assert_eq!(
-            super::card_due_end_millis(single.as_object().expect("an object"), Some("due")),
+            super::card_due_span_millis(single.as_object().expect("an object"), Some("due")),
             None
         );
     }

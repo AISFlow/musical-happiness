@@ -133,7 +133,13 @@ async fn a_guest_without_an_account_books_a_slot_that_becomes_a_card() {
     };
     assert_eq!(card.created_by, "", "made by nobody");
     assert_eq!(card.title, "Office hours · ada");
-    assert_eq!(card.properties["due"]["from"], first, "due at the slot");
+    // Due at the slot's start, a point: a range is due at its end, and the host's feed
+    // reads the slot's end from the booking.
+    assert_eq!(
+        card.properties["due"],
+        json!({"from": first}),
+        "due at the slot"
+    );
     let host = f.ts.client.me().await.id;
     assert_eq!(
         card.properties["who"],
@@ -286,7 +292,7 @@ async fn booked_slot_appears_in_host_ics_calendar_at_slot_start_to_slot_end() {
 }
 
 #[tokio::test]
-async fn downgraded_or_removed_host_cannot_patch_or_rotate_booking_page() {
+async fn only_a_board_admin_hosts_a_page_and_a_demoted_hosts_page_opens_nothing() {
     let ts = Setup::local_mode().start().await.init_basic().await;
     let host_id = ts.client2.me().await.id;
     let board: Container = ts
@@ -304,31 +310,44 @@ async fn downgraded_or_removed_host_cannot_patch_or_rotate_booking_page() {
         )
         .await
         .created_json();
+    let members = format!("{TEST_WS}/containers/{}/members", board.id);
+    let pages = format!("{TEST_WS}/boards/{}/booking-pages", board.id);
+    // An editor makes cards but shares nothing: an enabled page is a public link of the
+    // board, which its admins alone give, as they do its forms.
     ts.client
-        .post(
-            &format!("{TEST_WS}/containers/{}/members", board.id),
-            &json!({"userId": host_id, "role": "editor"}),
-        )
+        .post(&members, &json!({"userId": host_id, "role": "editor"}))
         .await
         .check_ok();
-    let page: Value = ts
+    let refused = ts.client2.post(&pages, &every_day()).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::FORBIDDEN,
+        "an editor hosts no page"
+    );
+    let mine: Vec<Value> = ts
         .client2
-        .post(
-            &format!("{TEST_WS}/boards/{}/booking-pages", board.id),
-            &every_day(),
-        )
+        .get(&format!("{TEST_WS}/booking-pages"))
         .await
-        .created_json();
+        .ok_json();
+    assert!(mine.is_empty(), "the refused page was not made: {mine:?}");
+
+    let member = format!("{members}/{host_id}");
+    ts.client
+        .put(&member, &json!({"role": "admin"}))
+        .await
+        .check_ok();
+    let page: Value = ts.client2.post(&pages, &every_day()).await.created_json();
     let page_id = page["id"].as_str().expect("page id");
     let page_path = format!("{TEST_WS}/booking-pages/{page_id}");
     let public_path = format!("/book/{}", page["token"].as_str().expect("token"));
+    let public: Value = ts.anonymous().get(&public_path).await.ok_json();
+    let start = public["slots"][1]["start"].clone();
+    assert!(start.is_i64(), "{public}");
 
-    // Downgrade host to viewer: PATCH and rotate-token return 403, public page returns 404.
+    // The host made an editor again: the page is theirs no more to change, and its
+    // address neither reads nor books.
     ts.client
-        .put(
-            &format!("{TEST_WS}/containers/{}/members/{host_id}", board.id),
-            &json!({"role": "viewer"}),
-        )
+        .put(&member, &json!({"role": "editor"}))
         .await
         .check_ok();
     let patch_res = ts
@@ -345,15 +364,13 @@ async fn downgraded_or_removed_host_cannot_patch_or_rotate_booking_page() {
         .await;
     assert_eq!(rotate_res.status, StatusCode::FORBIDDEN);
     ts.anonymous().get(&public_path).await.check_not_found();
-
-    // Remove host from private board: PATCH and rotate-token return 404.
-    ts.client
-        .delete(&format!(
-            "{TEST_WS}/containers/{}/members/{host_id}",
-            board.id
-        ))
+    ts.anonymous()
+        .post(&format!("{public_path}/slots"), &claim("ada", &start))
         .await
-        .check_no_content();
+        .check_not_found();
+
+    // Removed from the private board: PATCH and rotate-token return 404.
+    ts.client.delete(&member).await.check_no_content();
     ts.client2
         .patch(&page_path, &json!({"title": "Gone"}))
         .await

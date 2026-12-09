@@ -82,8 +82,10 @@ pub struct CalendarFeedCard {
     pub due_date: String,
     /// Exact due timestamp in milliseconds, if the due property stores a timestamp.
     pub due_at_millis: Option<i64>,
-    /// Exact end timestamp in milliseconds for a timed span (`{"from": start, "to": end}`).
-    pub due_end_millis: Option<i64>,
+    /// Start and end timestamps in milliseconds of what the card is due for: a timed span
+    /// (`{"from": start, "to": end}`, due at its end), or the slot it was booked for
+    /// (due at its start).
+    pub due_span_millis: Option<(i64, i64)>,
     /// The first `YYYY-MM-DD` date of a due range of dates, whose last is `due_date`;
     /// `None` for a card due on one date or at a time.
     pub due_first_date: Option<String>,
@@ -373,7 +375,10 @@ async fn query_cards(
     let inherited = inherited_members_source(scope);
     let mut sql = scope.sql(
         "SELECT b.id, b.number, b.title, b.fields, c.id, c.title, \
-         b.due_date, b.due_at, b.updated_at, c.card_properties, c.due_date_property_id \
+         b.due_date, b.due_at, b.updated_at, c.card_properties, c.due_date_property_id, \
+         (SELECT bs.slot_end FROM booking_slots AS bs WHERE bs.org_id = b.org_id \
+           AND bs.card_id = b.id AND bs.slot_start = b.due_at AND bs.status = 'booked' \
+           ORDER BY bs.slot_end LIMIT 1) \
          FROM card_assignees AS ca \
          JOIN blocks AS b ON b.id = ca.card_id AND b.container_id = ca.container_id \
          JOIN containers AS c ON c.id = ca.container_id \

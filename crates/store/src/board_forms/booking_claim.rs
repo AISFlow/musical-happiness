@@ -31,7 +31,7 @@ pub struct OpenBooking {
     pub page_id: String,
     /// The board its bookings become cards on.
     pub container_id: String,
-    /// Its host, who must still be able to make cards on the board.
+    /// Its host, who must still be able to share the board: be its admin.
     pub host_id: String,
 }
 
@@ -251,9 +251,11 @@ pub(super) async fn take_host_turn(
     Ok(())
 }
 
-/// Whether `host_id` holds at least `editor` on `board_id` (directly or through a team),
-/// matching `ContainerPermission::ManageCards` under the held board lock.
-pub(super) async fn host_manages_cards(
+/// Whether `host_id` is an admin of `board_id`, matching the server's
+/// `ContainerPermission::Share` under the held board lock: an enabled page is a public
+/// link of the board, which its admins alone give, as they do its forms. A team gives
+/// no more than `editor`, so only a direct membership counts.
+pub(super) async fn host_shares_board(
     scope: &mut Scope<'_>,
     board_id: &str,
     host_id: &str,
@@ -263,13 +265,13 @@ pub(super) async fn host_manages_cards(
         .member
         .map(|member| member.role)
         .max(facts.team_role.map(|role| role.min(ContainerRole::Editor)));
-    Ok(role.is_some_and(|role| role >= ContainerRole::Editor))
+    Ok(role == Some(ContainerRole::Admin))
 }
 
 /// Verifies under `WorkspaceMembers -> Users` shared locks (after `Container`/`BookingHost`)
-/// that `host_id` is an active, non-guest, non-suspended workspace worker who may manage
-/// cards on `board_id`.
-pub(super) async fn host_works_and_manages_cards(
+/// that `host_id` is an active, non-guest, non-suspended workspace worker who may share
+/// `board_id` ([`host_shares_board`]).
+pub(super) async fn host_works_and_shares_board(
     scope: &mut Scope<'_>,
     board_id: &str,
     host_id: &str,
@@ -305,7 +307,7 @@ pub(super) async fn host_works_and_manages_cards(
     if scope.fetch_optional(user_sql).await?.is_none() {
         return Ok(false);
     }
-    host_manages_cards(scope, board_id, host_id).await
+    host_shares_board(scope, board_id, host_id).await
 }
 
 /// Holds the row of the handle's organization against any change (`FOR SHARE`), at its
@@ -326,7 +328,7 @@ async fn hold_policy(scope: &mut Scope<'_>) -> Result<(), StoreError> {
 }
 
 /// The page as it is with its board held, while it takes claims under `token`: enabled,
-/// with the token, its host still working in the board's workspace.
+/// with the token, its host still working in the board's workspace and its admin.
 async fn taking_page(
     scope: &mut Scope<'_>,
     page: &OpenBooking,
@@ -359,7 +361,7 @@ async fn taking_page(
             held && found.settings.enabled
         })
         .ok_or_else(|| StoreError::not_found("booking page"))?;
-    if !host_manages_cards(scope, &found.board_id, &found.host_id).await? {
+    if !host_shares_board(scope, &found.board_id, &found.host_id).await? {
         return Err(StoreError::not_found("booking page"));
     }
     Ok(found)

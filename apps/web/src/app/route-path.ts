@@ -78,6 +78,8 @@ export type Route =
       readonly fileId: string;
     }
   | { readonly kind: 'graph'; readonly workspaceId: string }
+  /** The taste and place catalogs of the workspace. */
+  | { readonly kind: 'catalog'; readonly workspaceId: string }
   /** The reader of a shared workspace, with an item open (`?item=`). */
   | { readonly kind: 'reader'; readonly workspaceId: string; readonly readerItemId?: string };
 
@@ -154,6 +156,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'reviewsToday':
     case 'studio':
     case 'graph':
+    case 'catalog':
     case 'reader':
       return route.workspaceId;
     default:
@@ -327,7 +330,7 @@ export function settled(target: RouteTarget): Route {
   if (route.kind === 'learningToday' || route.learningToday) {
     return { kind: 'learningToday', workspaceId };
   }
-  if (route.kind === 'graph') return { kind: 'graph', workspaceId };
+  if (route.kind === 'graph' || route.kind === 'catalog') return { kind: route.kind, workspaceId };
   if (route.kind === 'reader') {
     const readerItemId = route.readerItemId || undefined;
     return { kind: 'reader', workspaceId, ...(readerItemId ? { readerItemId } : {}) };
@@ -424,7 +427,8 @@ export function routePath(target: RouteTarget, basePath: string): string {
       return buildUrl(`${container}/files/${fileId}/studio`, basePath);
     }
     case 'graph':
-      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/graph`, basePath);
+    case 'catalog':
+      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/${next.kind}`, basePath);
     case 'reader': {
       const item = next.readerItemId ? `?item=${encodeURIComponent(next.readerItemId)}` : '';
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/reader`, basePath) + item;
