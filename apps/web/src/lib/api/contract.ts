@@ -668,6 +668,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/login/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in with a passkey
+         * @description Starts a session for the account of the passkey that answered
+         *     `startPasskeyLogin`, stepped up as it is made; it comes in the `Set-Cookie` header.
+         *     An answer that does not hold, for whatever reason (an unknown passkey among them),
+         *     is 400 with the reason `passkey_refused`, and counted with the failed logins from
+         *     where it comes.
+         */
+        post: operations["loginWithPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/login/passkey/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start signing in with a passkey
+         * @description The options of `navigator.credentials.get()` to sign in with whichever passkey the
+         *     authenticator has for the server: they name no account, and are the same for all
+         *     but their challenge. Counted by where the request comes from, as a login is: too
+         *     many are 429. 409 with the reason `passkeys_unavailable` where `passkeys` of
+         *     `getLoginOptions` is false.
+         */
+        post: operations["startPasskeyLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/logout": {
         parameters: {
             query?: never;
@@ -1056,6 +1104,31 @@ export interface paths {
          *     complaint puts it back. Answers the suppression lifted; 404 if it is not on the list.
          */
         post: operations["operatorLiftMailSuppression"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/organizations/{orgId}/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove an organization that waits to be deleted
+         * @description Removes for good, now, an organization whose administrators asked to delete it,
+         *     as the server does when its 30 days end: everything in it and its files, with a
+         *     record in `privacy_destruction_log` that names it by a digest alone, and in
+         *     `operator_audit_log`. 404 for one that does not wait to be deleted. Asked as the
+         *     other operations of the operator are: by an administrator of the server whose
+         *     session stepped up, with a reason (a blank one is 400, and recorded refused).
+         */
+        post: operations["operatorPurgeOrganization"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1595,6 +1668,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/{orgId}/deletion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What deleting the organization comes to
+         * @description Whether the organization can be asked to be deleted (`refusal` says why not: the
+         *     server's first organization, or an own space), how many days it waits
+         *     (`graceDays`), and whether its administrators step up with a passkey for it
+         *     (`requirePasskey`).
+         */
+        get: operations["getOrgDeletion"];
+        put?: never;
+        /**
+         * Ask to delete the organization
+         * @description Puts the organization out of use for 30 days, then the server removes it for good,
+         *     with everything in it and its files; an administrator takes the asking back until
+         *     then (`cancelOrgDeletion`). Nobody enters it meanwhile, and it is in no list.
+         *     `organizationName` is the organization's name, typed out: another is 400 naming it.
+         *     A member who does not administer it is 403 with the reason `admin_required`. Asked
+         *     of a session that stepped up in the last 15 minutes (403, `step_up_required`),
+         *     with a passkey where the organization requires passkeys (403,
+         *     `passkey_step_up_required`). The server's first organization is 409 with the reason
+         *     `org_deletion_refused`; an own space is 404, as nobody administers it, and so is one
+         *     asked to be deleted already, which is out of use (409 for one asked meanwhile).
+         *     Recorded in the organization's audit log and the operator's.
+         */
+        post: operations["scheduleOrgDeletion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/{orgId}/edu-verification": {
         parameters: {
             query?: never;
@@ -2031,6 +2141,35 @@ export interface paths {
          *     many sign-ins of late.
          */
         post: operations["startOidcTrial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/passkey-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The organization's passkey policy
+         * @description Whether the organization requires passkeys: then its administrators step up with a
+         *     passkey, and no password, for its deletion, the keys of its single sign-on, AI and
+         *     maps, and this policy. `canRequire` says whether its plan lets it.
+         */
+        get: operations["getOrgPasskeyPolicy"];
+        /**
+         * Change the organization's passkey policy
+         * @description Requires passkeys of the organization's administrators, or not, from a session that
+         *     stepped up with a passkey in the last 15 minutes (403,
+         *     `passkey_step_up_required`). Turning it on where the plan does not let it is 403
+         *     with the reason `plan_limit`. Recorded in the organization's audit log.
+         */
+        put: operations["putOrgPasskeyPolicy"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2988,6 +3127,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/me/dav-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List active WebDAV device tokens
+         * @description Returns every live (unrevoked, unexpired) WebDAV device token owned by the session user
+         *     across their organizations, newest first. Never includes raw token secrets.
+         */
+        get: operations["getDavTokens"];
+        put?: never;
+        /**
+         * Issue a WebDAV device token
+         * @description Creates a per-device WebDAV / library-sync token (`fvoci_dav_…`) and returns the raw
+         *     secret once. The raw secret is used as the HTTP Basic password for `/dav/…` clients
+         *     (macOS Finder, Windows `WebClient`, Zotero, rclone); only its SHA-256 digest is stored.
+         *     Optional `workspaceId` restricts the token to a single workspace root; omitting both
+         *     `orgId` and `workspaceId` binds the token to the caller's personal space. An account
+         *     holds at most 25 live device tokens in an organization (fewer if its plan says so),
+         *     counted apart from its API tokens.
+         */
+        post: operations["createDavToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/dav-tokens/{tokenId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a WebDAV device token
+         * @description Immediately revokes the token so subsequent `/dav/…` and library-sync requests using it
+         *     receive 401. Returns 404 if the token does not belong to the caller or is already revoked.
+         */
+        delete: operations["revokeDavToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/me/deletion": {
         parameters: {
             query?: never;
@@ -3220,6 +3411,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/me/organization-deletions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Organizations that wait to be deleted
+         * @description The organizations asked to be deleted that the session's account administers, the
+         *     soonest to go first: each with when it goes (`scheduled.purgeAfter`).
+         */
+        get: operations["getMyOrgDeletions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/organization-deletions/{orgId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Keep the organization
+         * @description Takes back the asking to delete the organization: it is in use again as it was.
+         *     Asked of a session that stepped up as `scheduleOrgDeletion` is, and, where the
+         *     organization takes no password, one made through its provider (401, `sso_required`):
+         *     its administrators sign in through it while it waits. 404 for an organization that
+         *     does not wait to be deleted, whose 30 days are over, or that the account does not
+         *     administer.
+         */
+        delete: operations["cancelOrgDeletion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/me/organizations": {
         parameters: {
             query?: never;
@@ -3243,6 +3480,88 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The account's passkeys
+         * @description The passkeys of the session's account, oldest first: their names, when they were
+         *     made and last used, and whether they are synced to the person's other devices.
+         */
+        get: operations["getMyPasskeys"];
+        put?: never;
+        /**
+         * Keep a passkey
+         * @description Keeps the passkey the browser made in answer to `startPasskeyRegistration`, under
+         *     `label`. An answer that does not hold (its challenge not given to this session or
+         *     used, another origin, an unverified person, a credential kept already) is 400 with
+         *     the reason `passkey_refused`, whatever is wrong with it.
+         */
+        post: operations["registerPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/passkeys/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start making a passkey
+         * @description The options of `navigator.credentials.create()`, with a challenge for five minutes,
+         *     for the session's account. Asked of a session that stepped up (`confirmPassword` or
+         *     `stepUpWithPasskey`) in the last 15 minutes: otherwise 403 with the reason
+         *     `step_up_required`. An account that has no password and no passkey yet asks from a
+         *     session made through its provider in the last five minutes instead: otherwise 403
+         *     with the reason `sign_in_again`. 400 with the reason `too_many_passkeys` for an
+         *     account that has 20; 409 with the reason `passkeys_unavailable` on a server at an
+         *     address browsers make no passkeys for.
+         */
+        post: operations["startPasskeyRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/passkeys/{passkeyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a passkey
+         * @description Removes a passkey of the account, from a session that stepped up in the last 15
+         *     minutes (otherwise 403, `step_up_required`), and ends the sessions signed in with
+         *     it. The account's last way in (no password, no provider's identity, no other
+         *     passkey) stays: 409 with the reason `last_sign_in`.
+         */
+        delete: operations["removePasskey"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a passkey
+         * @description Gives a passkey of the account another name: 1 to 64 characters.
+         */
+        patch: operations["renamePasskey"];
         trace?: never;
     };
     "/api/v1/users/me/password": {
@@ -3394,6 +3713,72 @@ export interface paths {
          *     refused and changes nothing.
          */
         patch: operations["patchUserSettings"];
+        trace?: never;
+    };
+    "/api/v1/users/me/step-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The session's step-up
+         * @description What the session can step up with (the account's password, a passkey), and when it
+         *     last did, if that stands: a step-up stands for 15 minutes (`windowMillis`).
+         */
+        get: operations["getStepUp"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/step-up/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step up with a passkey
+         * @description Steps the session up with a passkey's answer to `startPasskeyStepUp`: for 15
+         *     minutes it does what asks a recent step-up (the operator's console, making or
+         *     removing a passkey, deleting an organization). The session goes on under a new token,
+         *     in the cookie in place of the old one, as after `confirmPassword`. An answer that
+         *     does not hold is 400 with the reason `passkey_refused`.
+         */
+        post: operations["stepUpWithPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/step-up/passkey/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start stepping up with a passkey
+         * @description The options of `navigator.credentials.get()` that step the session up with one of
+         *     its account's passkeys, which they name. 404 for an account that has none.
+         */
+        post: operations["startPasskeyStepUp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/users/me/time/active": {
@@ -7612,6 +7997,13 @@ export interface paths {
          *     whether there was more to show than that, of what the user reads: a graph of one
          *     container (`containerId`) or of fewer kinds (`kinds`) shows more of it.
          *
+         *     A local graph (`focusId`) is the card, page or unit it is around and what is one link
+         *     away from it, or two (`depth`): what a body names or is named by, and what a card
+         *     relation names, of the same nodes and edges and under the same rules; a board a body
+         *     shows a view of is a node the graph goes no further from. At most 120 nodes (and no
+         *     more than `limit`), the most linked first at each step; `truncated` says whether a
+         *     step had more.
+         *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
         get: operations["getWorkspaceGraph"];
@@ -8106,6 +8498,250 @@ export interface paths {
         get: operations["getWorkspaceOverview"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/clips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clip a page
+         * @description Fetches the page at `url` and keeps its article as Markdown, to read offline: its
+         *     text, its links and images at `http(s)` addresses, and nothing of its markup,
+         *     scripts or styles. A plain `http` address is fetched as `https`. The address and each
+         *     redirect (at most 3) must be public, `https`, and without credentials (400
+         *     `reader_url_refused`); the fetch takes at most 10 seconds and 5 MiB, and what cannot
+         *     be read is 422 `reader_fetch_failed`. A page the workspace kept already is answered
+         *     as it is (200), without fetching it again. A user fetches at most 30 times a minute
+         *     (429).
+         */
+        post: operations["clipReaderUrl"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/feeds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the feeds
+         * @description The workspace's feeds by folder and title, each with its unread entries, and the
+         *     counts of its items by view.
+         */
+        get: operations["listReaderFeeds"];
+        put?: never;
+        /**
+         * Subscribe to a feed
+         * @description Reads the RSS 2.0, Atom 1.0 or RSS 1.0 feed at `url`, fetched as a page is
+         *     (`clipReaderUrl`), and keeps its newest 100 entries as items, each address once. A
+         *     feed the workspace subscribes to already is answered as it is (200). At most 200
+         *     feeds a workspace (400).
+         */
+        post: operations["createReaderFeed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/feeds/{readerFeedId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Unsubscribe from a feed
+         * @description For whom subscribed and the workspace's administrators (403 for anybody else). The
+         *     entries it brought stay, as items of no feed.
+         */
+        delete: operations["deleteReaderFeed"];
+        options?: never;
+        head?: never;
+        /** Rename a feed or move it to a folder */
+        patch: operations["patchReaderFeed"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/feeds/{readerFeedId}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh a feed
+         * @description Reads the feed again and keeps its new entries, at most 100. A feed read in the last
+         *     15 minutes is not read again (`cooling_down`) unless `force` is `true`, which is
+         *     refused (429) within a minute of the feed's last reading.
+         */
+        post: operations["refreshReaderFeed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the items
+         * @description The workspace's clipped pages and feed entries, newest first, a page at a time: ask
+         *     for the next with `cursor`, the `nextCursor` of the page before, which is absent on
+         *     the last. `q` searches their title, excerpt and text; a search that takes too long
+         *     is 422.
+         */
+        get: operations["listReaderItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/items/{readerItemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read an item
+         * @description The item with its snapshot in Markdown and its highlights, the caller's and others'.
+         */
+        get: operations["getReaderItem"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an item
+         * @description For whom saved it and the workspace's administrators (403 for anybody else). Its
+         *     highlights go with it; the cards made of them stay their authors'.
+         */
+        delete: operations["deleteReaderItem"];
+        options?: never;
+        head?: never;
+        /**
+         * Mark or tag an item
+         * @description Read, starred, archived, and its tags (at most 10, each at most 40 characters), for
+         *     every member of the workspace.
+         */
+        patch: operations["patchReaderItem"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/items/{readerItemId}/highlights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Highlight a passage
+         * @description Marks the passage between `startOffset` and `endOffset` of the item's text as the
+         *     reader shows it, counted in UTF-16 code units, with a note if any. At most 500
+         *     highlights an item.
+         */
+        post: operations["createReaderHighlight"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/items/{readerItemId}/highlights/{highlightId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a highlight
+         * @description For its author alone (403 for anybody else). A card made of it stays.
+         */
+        delete: operations["deleteReaderHighlight"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a highlight's note or color
+         * @description For its author alone (403 for anybody else).
+         */
+        patch: operations["patchReaderHighlight"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/items/{readerItemId}/highlights/{highlightId}/fsrs-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make an FSRS card of a highlight
+         * @description For the highlight's author (403 for anybody else), once: asked again, the card made
+         *     already is answered (200). `qa` asks the note, or the item's title, and answers the
+         *     passage; `cloze` hides the passage, the title on the back; `front` and `back` replace
+         *     them. The card's source is the highlight, and leads back to
+         *     `/w/{workspaceId}/reader?item={readerItemId}#hl-{highlightId}`. Takes FSRS in the
+         *     plan (403 `plan_limit`), and a deck the caller reads (404).
+         */
+        post: operations["createReaderHighlightCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh the feeds that are due
+         * @description Reads again at most 5 of the workspace's feeds whose 15 minutes have passed, those
+         *     read longest ago first, and says how many more are due.
+         */
+        post: operations["refreshReaderFeeds"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10271,7 +10907,7 @@ export interface components {
          * @description What a record of the audit log says was done.
          * @enum {string}
          */
-        AuditAction: "self_added_to_container" | "added_to_container" | "org_admin_joined" | "org_admin_left" | "org_admin_revoked" | "org_admin_granted" | "org_admin_removed" | "org_member_removed" | "workspace_created" | "workspace_renamed" | "workspace_deleted" | "workspace_restored" | "public_links_disabled" | "public_links_enabled" | "oidc_provider_configured" | "oidc_provider_removed" | "sso_required" | "sso_released" | "oidc_provider_pending_saved" | "oidc_provider_pending_applied" | "oidc_provider_pending_discarded" | "password_reset_link_made" | "password_set_by_operator" | "oidc_former_provider_kept" | "oidc_former_provider_ended" | "oidc_former_provider_lapsed" | "oidc_identity_bound" | "oidc_identity_carried_over" | "email_verified_by_operator" | "container_copied_out" | "copy_out_disabled" | "copy_out_enabled" | "api_tokens_enabled" | "api_tokens_disabled" | "api_token_revoked" | "org_ai_updated" | "org_geo_updated" | "org_audit_exported" | "edu_verified" | "form_badge_hidden" | "form_badge_shown";
+        AuditAction: "self_added_to_container" | "added_to_container" | "org_admin_joined" | "org_admin_left" | "org_admin_revoked" | "org_admin_granted" | "org_admin_removed" | "org_member_removed" | "workspace_created" | "workspace_renamed" | "workspace_deleted" | "workspace_restored" | "public_links_disabled" | "public_links_enabled" | "oidc_provider_configured" | "oidc_provider_removed" | "sso_required" | "sso_released" | "oidc_provider_pending_saved" | "oidc_provider_pending_applied" | "oidc_provider_pending_discarded" | "password_reset_link_made" | "password_set_by_operator" | "oidc_former_provider_kept" | "oidc_former_provider_ended" | "oidc_former_provider_lapsed" | "oidc_identity_bound" | "oidc_identity_carried_over" | "email_verified_by_operator" | "container_copied_out" | "copy_out_disabled" | "copy_out_enabled" | "api_tokens_enabled" | "api_tokens_disabled" | "api_token_revoked" | "org_ai_updated" | "org_geo_updated" | "org_audit_exported" | "edu_verified" | "form_badge_hidden" | "form_badge_shown" | "org_deletion_scheduled" | "org_deletion_cancelled" | "passkey_required" | "passkey_released";
         /** @description A user as a record of the audit log names them. */
         AuditPerson: {
             /** @description The name the user shows; empty for none. */
@@ -10910,7 +11546,7 @@ export interface components {
             /** @description The created, moved, or duplicated view block. */
             view: components["schemas"]["Block"];
         };
-        /** @description A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 7, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes. */
+        /** @description A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 8, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes. */
         Body: {
             [key: string]: unknown;
         };
@@ -11626,6 +12262,16 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** @description Asks to clip the page at an address. */
+        ClipReaderUrl: {
+            /** @description Tags of the item (at most 10, each at most 40 characters without spaces). */
+            tags?: string[];
+            /**
+             * @description The address of the page: `https` (or `http` where the server allows private
+             *     addresses), at most 2048 characters, without credentials.
+             */
+            url: string;
+        };
         /**
          * @description What PIPA Article 20 asks to be told of an account: where its data came from, and
          *     how to have the processing stopped. What each source's data is processed for is not
@@ -11794,7 +12440,7 @@ export interface components {
          * @description Why the Markdown of a body does not hold one of its blocks as it is.
          * @enum {string}
          */
-        ComplexBlockReason: "merged_cell" | "cell_with_blocks" | "uneven_table" | "unwritten_formula" | "heading_with_break" | "markup_in_summary" | "board_view";
+        ComplexBlockReason: "merged_cell" | "cell_with_blocks" | "uneven_table" | "unwritten_formula" | "heading_with_break" | "markup_in_summary" | "board_view" | "transclusion_heading";
         ConfirmEmailChange: {
             /** @description The secret from the confirmation link's fragment. */
             token: string;
@@ -12260,6 +12906,46 @@ export interface components {
             /** @description Optional personal tags (at most 20 tags, each <= 64 characters). */
             tags?: string[];
         };
+        /** @description Makes the caller's FSRS card of a highlight of theirs. */
+        CreateHighlightCard: {
+            /** @description The back, instead of the one made of the highlight. */
+            back?: string | null;
+            /**
+             * @description `qa` asks the note (or the item's title) and answers the passage; `cloze` hides
+             *     the passage under the item's title.
+             */
+            cardKind: components["schemas"]["FsrsCardKind"];
+            /** @description The deck (a course, wiki or board) to file the card under. */
+            deckContainerId?: string | null;
+            /** @description The front, instead of the one made of the highlight. */
+            front?: string | null;
+        };
+        /** @description Asks to subscribe to a feed. */
+        CreateReaderFeed: {
+            /** @description The folder to list it under (at most 60 characters); empty for none. */
+            folder?: string;
+            /** @description The address of the feed (RSS 2.0 or Atom 1.0). */
+            url: string;
+        };
+        /** @description Marks a passage of an item. */
+        CreateReaderHighlight: {
+            color?: components["schemas"]["HighlightColor"] | null;
+            /**
+             * Format: int32
+             * @description Where it ends, past its last character; after `startOffset`, at most 200,000.
+             */
+            endOffset: number;
+            /** @description A note on it (at most 2,000 characters). */
+            note?: string;
+            /** @description The passage (1 to 4,000 characters). */
+            quoteText: string;
+            /**
+             * Format: int32
+             * @description Where it begins in the text of the item as the reader shows it (the text of its
+             *     rendered Markdown), in UTF-16 code units, as a browser's selection counts them.
+             */
+            startOffset: number;
+        };
         /** @description Request body for creating an immutable SHA-256 seal on a kept wiki revision. */
         CreateRevisionSealRequest: {
             /** @description Optional bounded seal note (at most 500 characters). */
@@ -12311,6 +12997,50 @@ export interface components {
          * @enum {string}
          */
         Credential: "phd" | "md" | "dds" | "jd" | "edd" | "mba" | "ms" | "ma" | "cpa" | "cfa" | "pe" | "rn" | "kr_attorney" | "kr_patent_attorney" | "kr_tax_accountant" | "kr_cpa" | "kr_architect" | "kr_professional_engineer" | "kr_pharmacist" | "kr_korean_medicine_doctor";
+        /** @description A WebDAV device token as listed in user settings (never carries the raw secret). */
+        DavToken: {
+            /**
+             * Format: int64
+             * @description Creation time in milliseconds since Unix epoch.
+             */
+            createdAt: number;
+            /**
+             * Format: int64
+             * @description Optional expiration time in milliseconds since Unix epoch.
+             */
+            expiresAt?: number | null;
+            /** @description Token identifier. */
+            id: string;
+            /**
+             * Format: int64
+             * @description Last-used time in milliseconds since Unix epoch, if ever used.
+             */
+            lastUsedAt?: number | null;
+            /** @description User-chosen label. */
+            name: string;
+            /** @description Organization the token is bound to. */
+            orgId: string;
+            /** @description Display name of the organization. */
+            orgName: string;
+            /** @description Granted capability scopes (`dav`, `library_sync`). */
+            scopes: components["schemas"]["DavTokenScope"][];
+            /** @description Non-secret prefix (`fvoci_dav_` + 6 chars) for identification. */
+            tokenPrefix: string;
+            /** @description Owning user. */
+            userId: string;
+            /**
+             * @description Optional workspace root restriction; `None` reaches the member's personal root and
+             *     all permitted workspaces in `org_id`.
+             */
+            workspaceId?: string | null;
+            /** @description Display name of the restricted workspace, when `workspace_id` is set. */
+            workspaceName?: string | null;
+        };
+        /**
+         * @description Capabilities a `DavToken` grants.
+         * @enum {string}
+         */
+        DavTokenScope: "dav" | "library_sync";
         /** @description A request to delete the account of the session. */
         DeleteAccountRequest: {
             /**
@@ -13274,7 +14004,7 @@ export interface components {
         FsrsSourceAnchor: {
             /** @description Owning container ID (wiki, board, or course; optional for `paper`). */
             containerId?: string | null;
-            /** @description Kind of origin (`wiki`, `card`, `unit`, `file`, or `paper`). */
+            /** @description Kind of origin (`wiki`, `card`, `unit`, `file`, `paper`, or `reader`). */
             kind: components["schemas"]["FsrsSourceKind"];
             /**
              * Format: int32
@@ -13322,7 +14052,7 @@ export interface components {
          * @description Kind of workspace source a review card is anchored to.
          * @enum {string}
          */
-        FsrsSourceKind: "wiki" | "card" | "unit" | "file" | "paper";
+        FsrsSourceKind: "wiki" | "card" | "unit" | "file" | "paper" | "reader";
         /**
          * @description Learning lifecycle state of an FSRS card.
          * @enum {string}
@@ -13408,6 +14138,11 @@ export interface components {
              */
             seconds: number;
         };
+        /**
+         * @description The color of a highlight.
+         * @enum {string}
+         */
+        HighlightColor: "yellow" | "green" | "blue" | "pink";
         /**
          * @description How the hours of a day are written. The names are those of the browsers' `Intl`.
          * @enum {string}
@@ -13703,6 +14438,13 @@ export interface components {
             /** @description Full `webcal://` subscription URL for Apple Calendar on macOS and iOS. */
             webcalUrl: string;
         };
+        /** @description Response body of `POST /api/v1/users/me/dav-tokens` (secret returned once). */
+        IssuedDavToken: {
+            /** @description Stored token metadata. */
+            davToken: components["schemas"]["DavToken"];
+            /** @description Raw token secret to use as the HTTP Basic password (never stored or shown again). */
+            token: string;
+        };
         /**
          * @description An endpoint with its signing secret: the one answer that shows the secret, to its
          *     registration and to the rotation of its secret.
@@ -13892,6 +14634,11 @@ export interface components {
              *     the name out and start with the account's own space alone.
              */
             organizationRequired: boolean;
+            /**
+             * @description Whether accounts sign in with passkeys here: on a server whose `server_url` is
+             *     `https`, or `http` on `localhost`, which browsers make passkeys for.
+             */
+            passkeys: boolean;
             /**
              * @description Whether somebody without an invitation may register and start an organization: on a
              *     server where everybody may, and on any server until its first user did. Where it
@@ -14476,6 +15223,25 @@ export interface components {
             /** @description Identifiers of units covered by this meeting (at most 200 valid identifiers). */
             unitIds?: string[];
         };
+        /** @description Request body for `POST /api/v1/users/me/dav-tokens`. */
+        NewDavToken: {
+            /**
+             * Format: int32
+             * @description Optional lifetime in days (1–365); omit for a non-expiring device token.
+             */
+            expiresInDays?: number | null;
+            /** @description User-chosen label (1–80 chars after trimming). */
+            name: string;
+            /**
+             * @description Target organization identifier (optional when `workspace_id` is given or when
+             *     issuing for the caller's personal space).
+             */
+            orgId?: string | null;
+            /** @description Requested scopes (defaults to `[Dav]` if omitted). */
+            scopes?: components["schemas"]["DavTokenScope"][];
+            /** @description Optional single-workspace restriction inside `org_id`. */
+            workspaceId?: string | null;
+        };
         /** @description A diary to make. */
         NewDiary: {
             /** @description The diary's description. Left out, empty. */
@@ -14578,6 +15344,13 @@ export interface components {
         NewPageComment: {
             /** @description The comment's text, as a page's body is written; neither empty nor `null`. */
             body: components["schemas"]["Body"];
+        };
+        /** @description A request to keep a passkey the browser made. */
+        NewPasskey: {
+            /** @description What the browser made. */
+            credential: components["schemas"]["PasskeyRegistration"];
+            /** @description The name to give it: 1 to 64 characters, no control character. */
+            label: string;
         };
         /** @description A subscription to make. */
         NewSubscription: {
@@ -15023,10 +15796,10 @@ export interface components {
             linkPassword?: string;
         };
         /**
-         * @description Channel through which an operator action was invoked.
+         * @description Channel through which an action recorded in `operator_audit_log` was invoked.
          * @enum {string}
          */
-        OperatorAuditChannel: "web_admin" | "unix_socket";
+        OperatorAuditChannel: "web_admin" | "unix_socket" | "org_admin" | "housekeeping";
         /** @description Entry from the `operator_audit_log` legal register (2-year retention). */
         OperatorAuditEntry: {
             /** @description Action name. */
@@ -15383,6 +16156,30 @@ export interface components {
              */
             source: components["schemas"]["AiKeySource"];
         };
+        /** @description Where an organization stands as to its deletion, for its administrators. */
+        OrgDeletion: {
+            /**
+             * Format: int64
+             * @description How many days the organization waits (`ORG_DELETION_GRACE_DAYS`).
+             */
+            graceDays: number;
+            /** @description Its name, which the asking types out. */
+            name: string;
+            /** @description The organization's identifier. */
+            orgId: string;
+            refusal?: components["schemas"]["OrgDeletionRefusal"] | null;
+            /**
+             * @description Whether its administrators step up with a passkey alone for this
+             *     (`putOrgPasskeyPolicy`).
+             */
+            requirePasskey: boolean;
+            scheduled?: components["schemas"]["ScheduledOrgDeletion"] | null;
+        };
+        /**
+         * @description Why an organization cannot be asked to be deleted.
+         * @enum {string}
+         */
+        OrgDeletionRefusal: "server_organization" | "own_space";
         /** @description Request payload for `PUT /api/v1/org/{orgId}/geo-settings`. */
         OrgGeoSettingsChange: {
             /** @description Optional new Google Maps API key to seal and store; omit to keep the current key. */
@@ -15425,6 +16222,25 @@ export interface components {
             userId: string;
             /** @description The user's handle. */
             username: string;
+        };
+        /**
+         * @description Whether an organization's administrators show a passkey for what changes its
+         *     security: its deletion, the keys of its single sign-on, AI and maps, and this.
+         */
+        OrgPasskeyPolicy: {
+            /**
+             * @description Whether the organization's plan lets it be turned on
+             *     (`canManageEnterprisePolicies`). Where it does not, a policy turned on before is
+             *     kept but asks nothing, and may only be turned off.
+             */
+            canRequire: boolean;
+            /** @description Whether they do. */
+            required: boolean;
+        };
+        /** @description A request to turn the passkey policy on or off. */
+        OrgPasskeyPolicyChange: {
+            /** @description Whether to require it. */
+            required: boolean;
         };
         /**
          * @description What a member of an organization is in it.
@@ -15788,6 +16604,185 @@ export interface components {
              */
             reactions?: components["schemas"]["Reaction"][];
         };
+        /** @description A passkey of the account, as its person sees it in their settings. */
+        Passkey: {
+            /** @description Whether it was copied so when it was last used. */
+            backedUp: boolean;
+            /**
+             * @description Whether the authenticator may copy it to the person's other devices (a synced
+             *     passkey); `false` for one bound to its device, as a security key's is.
+             */
+            backupEligible: boolean;
+            /**
+             * Format: int64
+             * @description When it was registered, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description The passkey's identifier (not the credential's). */
+            id: string;
+            /** @description The name its person gave it: `MacBook Touch ID`, `YubiKey 5C`. */
+            label: string;
+            /**
+             * Format: int64
+             * @description When it last signed in or stepped up, in milliseconds since the Unix epoch.
+             */
+            lastUsedAt?: number | null;
+            /**
+             * @description How the browser said it reaches the authenticator (`internal`, `usb`, `nfc`,
+             *     `ble`, `hybrid`), as hints for the next ceremony.
+             */
+            transports: string[];
+        };
+        /** @description An algorithm the server takes, as COSE numbers it. */
+        PasskeyAlgorithm: {
+            /**
+             * Format: int32
+             * @description `-7` (ES256), `-8` (`EdDSA`) or `-257` (RS256).
+             */
+            alg: number;
+            /** @description Always `public-key`. */
+            type: string;
+        };
+        /**
+         * @description A passkey's answer to a challenge (`AuthenticationResponseJSON`): to sign in, or to
+         *     step up.
+         */
+        PasskeyAssertion: {
+            /** @description The credential's identifier, base64url. */
+            id: string;
+            /** @description The same, base64url. */
+            rawId: string;
+            /** @description The authenticator's answer. */
+            response: components["schemas"]["PasskeyAssertionResponse"];
+            /** @description Always `public-key`. */
+            type: string;
+        };
+        /** @description The authenticator's answer to `get()` (`AuthenticatorAssertionResponseJSON`). */
+        PasskeyAssertionResponse: {
+            /** @description The authenticator data, base64url. */
+            authenticatorData: string;
+            /** @description The client data the browser signed for, base64url. */
+            clientDataJSON: string;
+            /**
+             * @description The signature over the authenticator data and the client data's digest,
+             *     base64url.
+             */
+            signature: string;
+            /** @description The user handle the passkey was made with, base64url; required to sign in. */
+            userHandle?: string | null;
+        };
+        /** @description The authenticator's answer to `create()` (`AuthenticatorAttestationResponseJSON`). */
+        PasskeyAttestationResponse: {
+            /** @description The attestation object (CBOR), base64url. */
+            attestationObject: string;
+            /** @description The client data the browser signed for, base64url. */
+            clientDataJSON: string;
+            /** @description `getTransports()`. */
+            transports?: string[];
+        };
+        /** @description What the authenticator is asked to be. */
+        PasskeyAuthenticatorSelection: {
+            /** @description Always `true`, for browsers that read no `residentKey`. */
+            requireResidentKey: boolean;
+            /** @description Always `required`: a passkey is found by the authenticator, without a name typed. */
+            residentKey: string;
+            /**
+             * @description Always `required`: the authenticator checks its person (a fingerprint, a face, a
+             *     PIN), not only that somebody is there.
+             */
+            userVerification: string;
+        };
+        /**
+         * @description The options of `navigator.credentials.create()` that make a passkey
+         *     (`PublicKeyCredentialCreationOptionsJSON`).
+         */
+        PasskeyCreationOptions: {
+            /** @description Always `none`: the server does not ask who made the authenticator. */
+            attestation: string;
+            /** @description What the authenticator is asked to be. */
+            authenticatorSelection: components["schemas"]["PasskeyAuthenticatorSelection"];
+            /** @description The one-time challenge, base64url. */
+            challenge: string;
+            /** @description The account's passkeys, which the authenticator does not make again. */
+            excludeCredentials: components["schemas"]["PasskeyDescriptor"][];
+            /** @description The algorithms the server takes, the one it prefers first. */
+            pubKeyCredParams: components["schemas"]["PasskeyAlgorithm"][];
+            /** @description The server. */
+            rp: components["schemas"]["PasskeyRelyingParty"];
+            /**
+             * Format: int32
+             * @description How long the browser waits for its person, in milliseconds.
+             */
+            timeout: number;
+            /** @description The account. */
+            user: components["schemas"]["PasskeyUser"];
+        };
+        /**
+         * @description A credential the ceremony names: one the account has, not to be made again, or one
+         *     that may answer.
+         */
+        PasskeyDescriptor: {
+            /** @description The credential's identifier, base64url. */
+            id: string;
+            /** @description The transports the browser said the authenticator has. */
+            transports: string[];
+            /** @description Always `public-key`. */
+            type: string;
+        };
+        /** @description A passkey the browser made (`RegistrationResponseJSON`). */
+        PasskeyRegistration: {
+            /** @description The credential's identifier, base64url. */
+            id: string;
+            /** @description The same, base64url. */
+            rawId: string;
+            /** @description The authenticator's answer. */
+            response: components["schemas"]["PasskeyAttestationResponse"];
+            /** @description Always `public-key`. */
+            type: string;
+        };
+        /** @description The relying party of a ceremony: the server, by the host of its `server_url`. */
+        PasskeyRelyingParty: {
+            /** @description The host of the server's `server_url`. */
+            id: string;
+            /** @description What the browser shows of the server. */
+            name: string;
+        };
+        /** @description A request to rename a passkey. */
+        PasskeyRename: {
+            /** @description The new name: 1 to 64 characters, no control character. */
+            label: string;
+        };
+        /**
+         * @description The options of `navigator.credentials.get()` that ask for a passkey
+         *     (`PublicKeyCredentialRequestOptionsJSON`).
+         */
+        PasskeyRequestOptions: {
+            /**
+             * @description The passkeys that may answer: the account's for a step-up; none to sign in,
+             *     where the authenticator offers what it has for the server.
+             */
+            allowCredentials: components["schemas"]["PasskeyDescriptor"][];
+            /** @description The one-time challenge, base64url. */
+            challenge: string;
+            /** @description The host of the server's `server_url`. */
+            rpId: string;
+            /**
+             * Format: int32
+             * @description How long the browser waits for its person, in milliseconds.
+             */
+            timeout: number;
+            /** @description Always `required`. */
+            userVerification: string;
+        };
+        /** @description The account a passkey is made for, as the authenticator keeps it. */
+        PasskeyUser: {
+            /** @description The account's name as people see it. */
+            displayName: string;
+            /** @description The account's user handle: its identifier's 16 bytes, base64url. */
+            id: string;
+            /** @description The account's email address, or its handle where it has none. */
+            name: string;
+        };
         /** @description Request body for editing an existing personal FSRS flashcard. */
         PatchFsrsCard: {
             /** @description Replacement back text. */
@@ -15800,6 +16795,30 @@ export interface components {
             /** @description Replacement front text. */
             front?: string | null;
             /** @description Replacement tag list. */
+            tags?: string[] | null;
+        };
+        /** @description Renames a feed or moves it to another folder. */
+        PatchReaderFeed: {
+            /** @description Its new folder; empty for none. */
+            folder?: string | null;
+            /** @description Its new title (1 to 300 characters). */
+            title?: string | null;
+        };
+        /** @description Changes the note or the color of a highlight. */
+        PatchReaderHighlight: {
+            color?: components["schemas"]["HighlightColor"] | null;
+            /** @description Its new note; empty for none. */
+            note?: string | null;
+        };
+        /** @description Marks an item, or tags it. */
+        PatchReaderItem: {
+            /** @description Whether it is archived. */
+            isArchived?: boolean | null;
+            /** @description Whether it was read. */
+            isRead?: boolean | null;
+            /** @description Whether it is starred. */
+            isStarred?: boolean | null;
+            /** @description Its tags, all of them. */
             tags?: string[] | null;
         };
         /**
@@ -16069,7 +17088,7 @@ export interface components {
          * @description Kind of personal data destruction event recorded in `privacy_destruction_log`.
          * @enum {string}
          */
-        PrivacyDestructionKind: "account_erased_grace" | "account_erased_operator" | "expired_signup_purged";
+        PrivacyDestructionKind: "account_erased_grace" | "account_erased_operator" | "expired_signup_purged" | "org_purged_grace" | "org_purged_operator";
         /** @description One page of `privacy_destruction_log` entries, newest first. */
         PrivacyDestructionPage: {
             /** @description Entries in descending `(createdAt, id)` order. */
@@ -16177,7 +17196,7 @@ export interface components {
          * @description Closed set of de-identified daily product metrics across live shared organizations.
          * @enum {string}
          */
-        ProductStatMetric: "orgs_by_tier" | "storage_utilization" | "forms_utilization" | "mail_utilization" | "active_orgs_forms" | "active_orgs_mcp" | "edu_conversions";
+        ProductStatMetric: "orgs_by_tier" | "storage_utilization" | "forms_utilization" | "mail_utilization" | "active_orgs_forms" | "active_orgs_mcp" | "active_orgs_webdav" | "edu_conversions";
         /**
          * @description Chip color shown for a `PropertyOption`.
          * @enum {string}
@@ -16300,6 +17319,252 @@ export interface components {
             /** @description Who answered with it, the first of them first; never empty. */
             userIds: string[];
         };
+        /** @description What the reader of a workspace counts. */
+        ReaderCounts: {
+            /**
+             * Format: int64
+             * @description Items archived.
+             */
+            archived: number;
+            /**
+             * Format: int64
+             * @description Items not archived.
+             */
+            inbox: number;
+            /**
+             * Format: int64
+             * @description Items not archived and not read.
+             */
+            inboxUnread: number;
+            /**
+             * Format: int64
+             * @description Items starred.
+             */
+            starred: number;
+            /**
+             * Format: int64
+             * @description Every item.
+             */
+            total: number;
+        };
+        /** @description A feed a workspace subscribes to. */
+        ReaderFeed: {
+            /**
+             * Format: int64
+             * @description When it was subscribed to.
+             */
+            createdAt: number;
+            /** @description Who subscribed to it; `null` once their account is gone. */
+            createdBy: string | null;
+            /** @description The address of the feed. */
+            feedUrl: string;
+            /** @description The folder it is listed under; empty for none. */
+            folder: string;
+            /** @description Its identifier. */
+            id: string;
+            /**
+             * @description The code of the last refresh that failed (`refused`, `unreachable`, `timeout`,
+             *     `http_<status>`, `too_large`, `not_a_feed`, `item_limit`); empty after one that
+             *     did not.
+             */
+            lastError: string;
+            /**
+             * Format: int64
+             * @description When it was last read with success.
+             */
+            lastFetchedAt: number | null;
+            /** @description The address of the site the feed is of; empty if it names none. */
+            siteUrl: string;
+            /** @description Its title, as the feed names itself or as renamed. */
+            title: string;
+            /**
+             * Format: int64
+             * @description Its items not read yet.
+             */
+            unreadCount: number;
+            /**
+             * Format: int64
+             * @description When it last changed.
+             */
+            updatedAt: number;
+            /** @description Its workspace. */
+            workspaceId: string;
+        };
+        /** @description The feeds of a workspace and what its reader counts. */
+        ReaderFeedList: {
+            /** @description The counts of the items. */
+            counts: components["schemas"]["ReaderCounts"];
+            /**
+             * Format: int64
+             * @description The most feeds the workspace subscribes to.
+             */
+            feedLimit: number;
+            /** @description The feeds, by folder and title. */
+            feeds: components["schemas"]["ReaderFeed"][];
+            /**
+             * Format: int64
+             * @description The most items the workspace keeps.
+             */
+            itemLimit: number;
+        };
+        /** @description A highlight of an item. */
+        ReaderHighlight: {
+            /** @description Its color. */
+            color: components["schemas"]["HighlightColor"];
+            /**
+             * Format: int64
+             * @description When it was made.
+             */
+            createdAt: number;
+            /** @description Who marked it. */
+            createdBy: string;
+            /**
+             * Format: int32
+             * @description Where it ends, past its last character.
+             */
+            endOffset: number;
+            /**
+             * @description The caller's FSRS card made from it; `null` for none, and always for a
+             *     highlight of somebody else.
+             */
+            fsrsCardId: string | null;
+            /** @description Its identifier. */
+            id: string;
+            /** @description Its item. */
+            itemId: string;
+            /** @description Whether the caller marked it: only its author changes it or makes a card of it. */
+            mine: boolean;
+            /** @description The note on it; empty for none. */
+            note: string;
+            /** @description The passage. */
+            quoteText: string;
+            /**
+             * Format: int32
+             * @description Where the passage begins in the text of the item as the reader shows it, in UTF-16
+             *     code units (`CreateReaderHighlight`).
+             */
+            startOffset: number;
+            /**
+             * Format: int64
+             * @description When it last changed.
+             */
+            updatedAt: number;
+        };
+        /** @description A highlight and the caller's FSRS card made from it. */
+        ReaderHighlightCard: {
+            /** @description The card. */
+            card: components["schemas"]["FsrsCardView"];
+            /** @description Whether the card was made now, rather than made before. */
+            created: boolean;
+            /** @description The highlight, naming the card. */
+            highlight: components["schemas"]["ReaderHighlight"];
+        };
+        /** @description An item of the reader, without its snapshot. */
+        ReaderItem: {
+            /** @description Its author; empty if unknown. */
+            author: string;
+            /** @description The address the page names as its own; empty if none. */
+            canonicalUrl: string;
+            /**
+             * Format: int64
+             * @description When it was saved.
+             */
+            createdAt: number;
+            /** @description Its first words, plain text. */
+            excerpt: string;
+            /** @description The feed it is an entry of, while the workspace subscribes to it. */
+            feedId: string | null;
+            /**
+             * Format: int64
+             * @description How many highlights it has.
+             */
+            highlightCount: number;
+            /** @description Its identifier. */
+            id: string;
+            /** @description Whether it is archived. */
+            isArchived: boolean;
+            /** @description Whether it was read. */
+            isRead: boolean;
+            /** @description Whether it is starred. */
+            isStarred: boolean;
+            /**
+             * Format: int64
+             * @description When it was published, if it says.
+             */
+            publishedAt: number | null;
+            /**
+             * Format: int32
+             * @description About how many minutes it takes to read.
+             */
+            readingMinutes: number;
+            /** @description Who saved it (a feed's entry: who subscribed); `null` once their account is gone. */
+            savedBy: string | null;
+            /** @description The name of its site; empty if unknown. */
+            siteName: string;
+            /** @description Where it came from. */
+            sourceKind: components["schemas"]["ReaderSourceKind"];
+            /** @description Its tags. */
+            tags: string[];
+            /** @description Its title. */
+            title: string;
+            /**
+             * Format: int64
+             * @description When it last changed.
+             */
+            updatedAt: number;
+            /** @description Its address, as asked for (a feed's entry: as the feed links it). */
+            url: string;
+            /** @description Its workspace. */
+            workspaceId: string;
+        };
+        /** @description An item with its snapshot and its highlights. */
+        ReaderItemDetail: {
+            /** @description The page as it was read, Markdown without HTML: links and images are `http(s)`. */
+            contentMarkdown: string;
+            /** @description Its highlights, in the order of the text. */
+            highlights: components["schemas"]["ReaderHighlight"][];
+            /** @description The item. */
+            item: components["schemas"]["ReaderItem"];
+        };
+        /** @description A page of a list of items, the newest saved first. */
+        ReaderItemPage: {
+            /** @description The items. */
+            items: components["schemas"]["ReaderItem"][];
+            /** @description What to ask for the next page with (`cursor`); `null` after the last. */
+            nextCursor: string | null;
+        };
+        /** @description What a refresh of a feed did. */
+        ReaderRefresh: {
+            /**
+             * Format: int32
+             * @description How many entries were kept as new items.
+             */
+            added: number;
+            /** @description The feed after it. */
+            feed: components["schemas"]["ReaderFeed"];
+            /** @description How it ended. */
+            outcome: components["schemas"]["ReaderRefreshOutcome"];
+        };
+        /** @description What a refresh of the feeds that were due did. */
+        ReaderRefreshAll: {
+            /** @description The refreshes, one for each feed that was due and taken. */
+            refreshed: components["schemas"]["ReaderRefresh"][];
+            /**
+             * Format: int64
+             * @description How many feeds are due still: asked again, the next of them are taken.
+             */
+            remaining: number;
+        };
+        /**
+         * @description How a refresh of a feed ended.
+         * @enum {string}
+         */
+        ReaderRefreshOutcome: "refreshed" | "not_modified" | "cooling_down" | "failed";
+        /**
+         * @description Where an item came from.
+         * @enum {string}
+         */
+        ReaderSourceKind: "clip" | "rss";
         /** @description The checks of the readiness: what the server depends on to serve. */
         Readiness: {
             /**
@@ -16584,6 +17849,11 @@ export interface components {
             /** @description Persisted review log entry. */
             log: components["schemas"]["FsrsReviewLog"];
         };
+        /** @description A request to delete an organization: its name, typed out. */
+        ScheduleOrgDeletionRequest: {
+            /** @description The organization's name, as it is (white space around it aside). */
+            organizationName: string;
+        };
         /**
          * @description Request body for scheduling a personal review on a course unit.
          *
@@ -16600,6 +17870,22 @@ export interface components {
             intervalDays?: number;
             /** @description Target calendar date (`YYYY-MM-DD`). */
             scheduledDate?: string;
+        };
+        /** @description An asking that waits: when it was made, by whom, and when the organization goes. */
+        ScheduledOrgDeletion: {
+            /**
+             * Format: int64
+             * @description When the organization is removed for good, at the earliest, in milliseconds
+             *     since the Unix epoch: the hourly housekeeping does it after that.
+             */
+            purgeAfter: number;
+            /**
+             * Format: int64
+             * @description When it was asked, in milliseconds since the Unix epoch.
+             */
+            requestedAt: number;
+            /** @description Who asked; absent once their account is gone. */
+            requestedBy?: string | null;
         };
         /**
          * @description One live unit of a course with its shared schedule, caller's personal override,
@@ -17022,6 +18308,29 @@ export interface components {
          * @enum {string}
          */
         StarterTemplatePreset: "edu_lab_seminar" | "irb_recruitment" | "team_project";
+        /**
+         * @description What a session showed of its account to step up: its password, or a passkey.
+         * @enum {string}
+         */
+        StepUpMethod: "password" | "passkey";
+        /** @description What the session can step up with, and its last step-up (`getStepUp`). */
+        StepUpState: {
+            method?: components["schemas"]["StepUpMethod"] | null;
+            /** @description Whether it has a passkey to step up with, on a server that takes passkeys. */
+            passkey: boolean;
+            /** @description Whether the account has a password to step up with. */
+            password: boolean;
+            /**
+             * Format: int64
+             * @description When the session last stepped up, if it did within the window.
+             */
+            steppedUpAt?: number | null;
+            /**
+             * Format: int64
+             * @description How long a step-up stands, in milliseconds.
+             */
+            windowMillis: number;
+        };
         /** @description A subscription to the changes of a block. */
         Subscription: {
             /** @description The identifier of the block subscribed to. */
@@ -19845,6 +21154,90 @@ export interface operations {
             };
         };
     };
+    loginWithPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyAssertion"];
+            };
+        };
+        responses: {
+            /** @description The user is signed in. */
+            204: {
+                headers: {
+                    /** @description The session cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many attempts from where the request comes from. */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    startPasskeyLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The options of the ceremony. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRequestOptions"];
+                };
+            };
+            /** @description Too many attempts from where the request comes from. */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     logout: {
         parameters: {
             query?: never;
@@ -20372,6 +21765,40 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MailSuppression"];
                 };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorPurgeOrganization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a shared organization asked to be deleted that waits. 404 for any other. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The organization was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
@@ -21244,6 +22671,74 @@ export interface operations {
             };
         };
     };
+    getOrgDeletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What deleting the organization comes to. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgDeletion"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    scheduleOrgDeletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of an organization that people work in together. 404 unless the user of the session is a member of it (a guest of its workspaces is none); and 404 for the user's own space, which nobody is a member of. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleOrgDeletionRequest"];
+            };
+        };
+        responses: {
+            /** @description The organization waits to be removed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgDeletion"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     requestEduVerification: {
         parameters: {
             query?: never;
@@ -21863,6 +23358,74 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getOrgPasskeyPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's passkey policy. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgPasskeyPolicy"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putOrgPasskeyPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgPasskeyPolicyChange"];
+            };
+        };
+        responses: {
+            /** @description The organization's passkey policy. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgPasskeyPolicy"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -23415,6 +24978,98 @@ export interface operations {
             };
         };
     };
+    getDavTokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active WebDAV device tokens. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DavToken"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createDavToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDavToken"];
+            };
+        };
+        responses: {
+            /** @description The issued device token, shown this once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedDavToken"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeDavToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the WebDAV device token. */
+                tokenId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The WebDAV device token has been revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getAccountDeletion: {
         parameters: {
             query?: never;
@@ -23717,6 +25372,65 @@ export interface operations {
             };
         };
     };
+    getMyOrgDeletions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organizations that wait to be deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgDeletion"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelOrgDeletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of an organization asked to be deleted. 404 unless the user of the session administers it and it waits to be deleted. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization is in use again. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getMyOrganizations: {
         parameters: {
             query?: never;
@@ -23734,6 +25448,161 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["UserOrganization"][];
                 };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getMyPasskeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account's passkeys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Passkey"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    registerPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPasskey"];
+            };
+        };
+        responses: {
+            /** @description The passkey that was kept. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Passkey"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    startPasskeyRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The options of the ceremony. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyCreationOptions"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removePasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a passkey of the session's account (`id` of `getMyPasskeys`). 404 for one of another account. */
+                passkeyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The passkey was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    renamePasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a passkey of the session's account (`id` of `getMyPasskeys`). 404 for one of another account. */
+                passkeyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyRename"];
+            };
+        };
+        responses: {
+            /** @description The passkey was renamed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
@@ -23956,6 +25825,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserSettings"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getStepUp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's step-up. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpState"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    stepUpWithPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyAssertion"];
+            };
+        };
+        responses: {
+            /** @description The session stepped up. */
+            204: {
+                headers: {
+                    /** @description The session cookie, with its new value. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    startPasskeyStepUp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The options of the ceremony. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRequestOptions"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -31339,6 +33299,10 @@ export interface operations {
                 kinds?: string;
                 /** @description Centers the graph on this board, wiki or course: what is on it, and what links with that. 404 unless it is one of the workspace the user reads, of the kinds asked for: a diary, a container in the trash or of another workspace, one the user does not read and an identifier of nothing are answered alike. */
                 containerId?: string;
+                /** @description Makes the graph local: this card, page or unit, and what is one or two links away from it (`depth`), at most 120 nodes. 404 unless it is one on a board, wiki or course of the workspace the user reads, of the kinds asked for: one in a diary, in the trash, of another workspace, one the user does not read and an identifier of nothing are answered alike. Not with `containerId` (400). */
+                focusId?: string;
+                /** @description How many links away from `focusId` a local graph reaches: 1 or 2; left out, 1. Any other value, or a depth without `focusId`, is refused (400). */
+                depth?: number;
                 /** @description The most nodes the graph has, from 1 to 500; left out, 250. Any other value is refused (400). */
                 limit?: number;
             };
@@ -31548,7 +33512,7 @@ export interface operations {
                 dueOnly?: boolean;
                 /** @description Optional course, wiki, or board container UUID to narrow FSRS cards or TSV export to one deck. */
                 deckContainerId?: string;
-                /** @description Optional source anchor kind filter: `wiki`, `card`, `unit`, `file`, or `paper`. */
+                /** @description Optional source anchor kind filter: `wiki`, `card`, `unit`, `file`, `paper`, or `reader`. */
                 sourceKind?: string;
                 /** @description Optional source target identifier filter (page/card/unit/paper UUID or attachment `fileId`). */
                 sourceTargetId?: string;
@@ -32065,6 +34029,579 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceOverview"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    clipReaderUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClipReaderUrl"];
+            };
+        };
+        responses: {
+            /** @description The page the workspace kept already. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderItemDetail"];
+                };
+            };
+            /** @description The page, kept. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderItemDetail"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listReaderFeeds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The feeds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderFeedList"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createReaderFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateReaderFeed"];
+            };
+        };
+        responses: {
+            /** @description The feed the workspace subscribes to already. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderFeed"];
+                };
+            };
+            /** @description The feed, subscribed to. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderFeed"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteReaderFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of a feed the workspace subscribes to. */
+                readerFeedId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subscription ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchReaderFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of a feed the workspace subscribes to. */
+                readerFeedId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchReaderFeed"];
+            };
+        };
+        responses: {
+            /** @description The feed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderFeed"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    refreshReaderFeed: {
+        parameters: {
+            query?: {
+                /** @description `true` reads the feed before its 15 minutes have passed: at most once a minute (429 sooner). */
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of a feed the workspace subscribes to. */
+                readerFeedId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How the refresh ended, and the feed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderRefresh"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listReaderItems: {
+        parameters: {
+            query?: {
+                /** @description Which items: `inbox` (not archived; also when left out), `starred`, `archive` or `all`. Anything else is 400. */
+                view?: string;
+                /** @description Only the entries of this feed of the workspace. */
+                feedId?: string;
+                /** @description Only the items with this tag. */
+                tag?: string;
+                /** @description Only the items whose title, excerpt or text holds every word of this, in any letter case: at most 8 words and 200 characters. */
+                q?: string;
+                /** @description `true` lists only the items not read. */
+                unread?: boolean;
+                /** @description `nextCursor` of the page before. Anything else is 400. */
+                cursor?: string;
+                /** @description The most items of the page, 1 to 100; 30 if left out. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of items. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderItemPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getReaderItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of an item of the workspace's reader. */
+                readerItemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The item. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderItemDetail"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteReaderItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of an item of the workspace's reader. */
+                readerItemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The item is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchReaderItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of an item of the workspace's reader. */
+                readerItemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchReaderItem"];
+            };
+        };
+        responses: {
+            /** @description The item. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderItem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createReaderHighlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of an item of the workspace's reader. */
+                readerItemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateReaderHighlight"];
+            };
+        };
+        responses: {
+            /** @description The highlight. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderHighlight"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteReaderHighlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of an item of the workspace's reader. */
+                readerItemId: string;
+                /** @description The identifier of a highlight of the item of the path. */
+                highlightId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The highlight is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchReaderHighlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of an item of the workspace's reader. */
+                readerItemId: string;
+                /** @description The identifier of a highlight of the item of the path. */
+                highlightId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchReaderHighlight"];
+            };
+        };
+        responses: {
+            /** @description The highlight. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderHighlight"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createReaderHighlightCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of an item of the workspace's reader. */
+                readerItemId: string;
+                /** @description The identifier of a highlight of the item of the path. */
+                highlightId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateHighlightCard"];
+            };
+        };
+        responses: {
+            /** @description The card made already. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderHighlightCard"];
+                };
+            };
+            /** @description The card, made. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderHighlightCard"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    refreshReaderFeeds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The feeds refreshed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderRefreshAll"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

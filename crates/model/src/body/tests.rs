@@ -239,6 +239,48 @@ fn board_views_are_linked_emptied_for_a_link_and_renamed_with_references() {
     assert_eq!(renamed.board_view_count(), 3);
 }
 
+/// A transclusion names what it shows as a reference does: it is told with the
+/// references, emptied with its heading for a reader by link who is not told of what it
+/// names, and renamed with them where a body is copied, its heading kept.
+#[test]
+fn transclusions_are_references_shown_whole() {
+    let shown = "01a1c8e0-e250-735f-b851-4aaaa2ad2d83";
+    let outside = "01a1c8e0-e250-735f-b851-4aaaa2ad2d84";
+    let copy = "01a1c8e0-e250-735f-b851-4aaaa2ad2d85";
+    let whole = |id: &str| json!({"type": "transclusion", "attrs": {"id": id}});
+    let part = |id: &str| json!({"type": "transclusion", "attrs": {"id": id, "heading": "Plan"}});
+    let parsed = Body::parse(document(&[part(outside), whole(shown), part(shown)]))
+        .expect("a body")
+        .expect("not empty");
+    assert_eq!(parsed.reference_ids(), [outside, shown]);
+    assert_eq!(parsed.linked_ids(), [outside, shown]);
+    assert!(
+        parsed.text().is_empty(),
+        "what it shows is not the body's text"
+    );
+
+    let mut cleared = parsed.clone();
+    cleared.clear_references_but(&HashSet::from([shown.to_owned()]));
+    let value = serde_json::to_value(&cleared).expect("JSON");
+    assert_eq!(
+        value["content"][0],
+        whole(""),
+        "neither what it names nor which heading"
+    );
+    assert_eq!(value["content"][2], part(shown));
+    assert!(!value.to_string().contains(outside));
+
+    let mut renamed = parsed;
+    renamed.rename_links(|id| (id == shown).then(|| copy.to_owned()));
+    assert_eq!(renamed.reference_ids(), [outside, copy]);
+    let value = serde_json::to_value(&renamed).expect("JSON");
+    assert_eq!(
+        value["content"][2],
+        part(copy),
+        "the heading goes with the copy"
+    );
+}
+
 /// A body shows at most ten board views, wherever they stand; the eleventh is refused
 /// once all else of the body is allowed.
 #[test]
@@ -259,6 +301,35 @@ fn a_body_shows_at_most_ten_board_views() {
     assert!(
         matches!(
             Body::parse(document(&eleven)),
+            Err(BodyError::InvalidNode { .. })
+        ),
+        "a node that is not allowed is told first"
+    );
+}
+
+/// A body shows at most twenty transclusions, wherever they stand; the twenty-first is
+/// refused once all else of the body is allowed.
+#[test]
+fn a_body_shows_at_most_twenty_transclusions() {
+    let embed = |at: usize| json!({"type": "transclusion", "attrs": {"id": format!("01a1c8e0-e250-735f-b851-4aaaa2ad{at:04x}")}});
+    let twenty: Vec<Value> = (0..BODY_MAX_TRANSCLUSIONS).map(embed).collect();
+    let parsed = Body::parse(document(&twenty))
+        .expect("twenty")
+        .expect("not empty");
+    assert_eq!(parsed.transclusion_count(), BODY_MAX_TRANSCLUSIONS);
+    let mut twenty_one = twenty;
+    twenty_one.push(json!({"type": "details", "content": [
+        {"type": "detailsSummary"},
+        {"type": "detailsContent", "content": [embed(99)]},
+    ]}));
+    assert_eq!(
+        Body::parse(document(&twenty_one)),
+        Err(BodyError::TooManyTransclusions)
+    );
+    twenty_one.push(json!({"type": "transclusion"}));
+    assert!(
+        matches!(
+            Body::parse(document(&twenty_one)),
             Err(BodyError::InvalidNode { .. })
         ),
         "a node that is not allowed is told first"

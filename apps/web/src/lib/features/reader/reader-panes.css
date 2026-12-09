@@ -1,0 +1,193 @@
+/*
+ * Where the reader's panes go, by the width of its box (container queries): one pane
+ * on a phone, the rail over the list beside the article from 52rem, the three side by
+ * side from 72rem; the highlights beside the text once the article has room for both.
+ *
+ * A stylesheet of its own, imported by the reader's screen and so fetched with it:
+ * Tailwind reads no CSS file for class names, and an `@container` rule written in a
+ * component's style would be taken for its `@container` utility and put in the boot
+ * stylesheet. Every class here begins with `reader-`.
+ */
+
+.reader-screen {
+  container: reader / inline-size;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.reader-layout {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: 'rail' 'list';
+}
+
+.reader-rail {
+  grid-area: rail;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.reader-list {
+  grid-area: list;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.reader-pane {
+  grid-area: article;
+  display: none;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.reader-layout[data-open='true'] {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: 'article';
+}
+
+.reader-layout[data-open='true'] > .reader-rail,
+.reader-layout[data-open='true'] > .reader-list {
+  display: none;
+}
+
+.reader-layout[data-open='true'] > .reader-pane {
+  display: block;
+}
+
+.reader-rail-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem;
+}
+
+.reader-clip {
+  display: flex;
+  flex: 1 1 100%;
+  gap: 0.5rem;
+}
+
+.reader-views {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 0.25rem;
+  overflow-x: auto;
+}
+
+.reader-article {
+  --measure: 48rem;
+  container: article / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: 0.75rem 1rem 4rem;
+}
+
+.reader-article[data-large='true'] {
+  --measure: 56rem;
+}
+
+.reader-head {
+  width: 100%;
+  max-width: var(--measure);
+  margin-inline: auto;
+}
+
+.reader-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+  margin-top: 1.5rem;
+}
+
+.reader-highlights {
+  width: 100%;
+  max-width: var(--measure, 48rem);
+  margin-inline: auto;
+}
+
+@container reader (min-width: 52rem) {
+  .reader-layout,
+  .reader-layout[data-open='true'] {
+    grid-template-columns: 20rem minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: 'rail article' 'list article';
+  }
+
+  .reader-layout[data-open='true'] > .reader-rail,
+  .reader-layout[data-open='true'] > .reader-list {
+    display: block;
+  }
+
+  .reader-layout > .reader-pane,
+  .reader-layout[data-open='true'] > .reader-pane {
+    display: block;
+    border-inline-start: 1px solid var(--border);
+  }
+
+  .reader-back {
+    display: none;
+  }
+}
+
+@container reader (min-width: 72rem) {
+  .reader-layout,
+  .reader-layout[data-open='true'] {
+    grid-template-columns: 13rem 20rem minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: 'rail list article';
+  }
+
+  .reader-rail {
+    overflow-y: auto;
+    border-bottom: 0;
+    border-inline-end: 1px solid var(--border);
+  }
+
+  .reader-rail-body {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+  }
+
+  .reader-clip {
+    flex: none;
+    flex-direction: column;
+  }
+
+  .reader-views {
+    flex: none;
+    flex-direction: column;
+    overflow: visible;
+  }
+}
+
+/* The measure, the gap and the highlights: a column of 48rem beside them, never less. */
+@container article (min-width: 66.5rem) {
+  .reader-columns {
+    grid-template-columns: minmax(0, var(--measure)) 17rem;
+    justify-content: center;
+  }
+
+  .reader-head {
+    max-width: calc(var(--measure) + 18.5rem);
+  }
+
+  .reader-highlights {
+    position: sticky;
+    top: 1rem;
+    align-self: start;
+    max-height: calc(100dvh - 8rem);
+    overflow-y: auto;
+  }
+}

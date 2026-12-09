@@ -59,6 +59,7 @@ mod course_exams;
 mod course_meetings;
 mod course_schedules;
 mod courses;
+pub mod dav;
 mod db;
 mod diaries;
 mod directory;
@@ -75,6 +76,7 @@ mod handles;
 mod invitations;
 mod invited_signups;
 mod joinings;
+pub mod library_items;
 mod link_locks;
 mod linked_blocks;
 mod loose_objects;
@@ -99,12 +101,14 @@ mod operator_compliance;
 mod operator_records;
 mod org_admin;
 mod org_ai;
+mod org_deletion;
 mod org_geo;
 mod org_leaving;
 mod page_copies;
 mod page_places;
 mod page_trash;
 mod pages;
+mod passkeys;
 mod password_reset;
 mod person_names;
 mod privacy_notices;
@@ -246,9 +250,14 @@ pub use operator_compliance::{
 };
 pub use org_admin::{Joining, OrgRoleChange, WorkspaceTrashing};
 pub use org_ai::{AI_PROVIDER_ANTHROPIC, ApiKeyChange, OrgAiChange, OrgAiSettings};
+pub use org_deletion::{OrgDeletionAsked, OrgPasskeyRequirement, OrgPurger};
 pub use org_geo::{GeoApiKeyChange, OrgGeoChange, OrgGeoSettings};
 pub use org_leaving::{Departure, DepartureRefused, MemberRemoval, RemovalRefused};
 pub use pages::Written;
+pub use passkeys::{
+    ChallengeHolder, ChallengePurpose, NewChallenge, PasskeyAdded, PasskeyRemoved, PasskeyStanding,
+    PasskeyToAdd, PasskeyUse, StoredPasskey, TakenChallenge,
+};
 pub use password_reset::PASSWORD_RESET_LIFETIME_MILLIS;
 pub use person_names::ChangedName;
 pub use privacy_notices::{NOTICE_WINDOW_MOST, NoticeBatch, NoticeClaim, NoticeRecipient};
@@ -284,7 +293,7 @@ pub use webhook_deliveries::{
 };
 pub use webhook_endpoints::{EndpointChange, EndpointMade, NewEndpointRow};
 pub use workspace_entry::{Entering, EntryRead};
-pub use workspace_graph::{GraphBlock, GraphLink, GraphLinks};
+pub use workspace_graph::{GraphBlock, GraphCards, GraphLink, GraphLinks, RelationTargets};
 pub use workspace_membership::MembershipChange;
 
 use db::Scope;
@@ -783,11 +792,7 @@ async fn finish<T>(
             if let Err(rollback_error) = tx.rollback().await {
                 // The operation's own error says why it failed; the rollback's is
                 // logged with it, and leaves the write unsettled.
-                tracing::error!(
-                    error = %rollback_error,
-                    cause = %error,
-                    "transaction rollback failed"
-                );
+                tracing::error!(error = %rollback_error, cause = %error, "transaction rollback failed");
                 return Err(error);
             }
             visibility.settled();
@@ -798,49 +803,4 @@ async fn finish<T>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_transaction_begins_by_saying_whose_rows_it_reaches() {
-        let limits = "set_config('lock_timeout', '60000ms', true), set_config('idle_in_transaction_session_timeout', '60000ms', true)";
-        for (tenant, org, sys) in [
-            (Tenant::Unset, "", "off"),
-            (
-                Tenant::org("01890000-0000-7000-8000-000000000001").expect("id"),
-                "01890000-0000-7000-8000-000000000001",
-                "off",
-            ),
-            (Tenant::System, "", "on"),
-        ] {
-            assert_eq!(
-                tenant.begin_on_postgres().0,
-                format!(
-                    "BEGIN; SELECT set_config('fvoci.org', '{org}', true), set_config('fvoci.system', '{sys}', true), {limits}"
-                )
-            );
-        }
-        assert_eq!(
-            Tenant::System.begin_read_snapshot_on_postgres().0,
-            format!(
-                "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT set_config('fvoci.org', '', true), set_config('fvoci.system', 'on', true), {limits}"
-            ),
-            "a snapshot is held to the same limits"
-        );
-    }
-
-    #[test]
-    fn only_an_identifier_names_an_organization() {
-        for text in [
-            "",
-            "o1",
-            "00000000-0000-0000-0000-000000000000",
-            "'; DROP TABLE boards; --",
-        ] {
-            assert!(
-                matches!(Tenant::org(text), Err(StoreError::InvalidId(_))),
-                "{text:?}"
-            );
-        }
-    }
-}
+mod tests;

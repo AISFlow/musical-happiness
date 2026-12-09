@@ -39,7 +39,7 @@ pub fn format_hhmm(minutes: i32) -> Option<String> {
 
 /// Great-circle Haversine distance between two WGS84 coordinates in kilometers.
 #[must_use]
-pub fn haversine_km(origin: GeoPoint, destination: GeoPoint) -> f64 {
+pub(crate) fn haversine_km(origin: GeoPoint, destination: GeoPoint) -> f64 {
     let d_lat = (destination.lat - origin.lat).to_radians();
     let d_lng = (destination.lng - origin.lng).to_radians();
     let lat1 = origin.lat.to_radians();

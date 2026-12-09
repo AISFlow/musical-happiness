@@ -25,6 +25,7 @@ use super::{ApiResult, accept_language, created, decode_object, json_response, n
 use crate::app::{App, TripStart};
 use crate::error::AppError;
 
+/// The trip's routes, with those of its notes, expenses, workbooks and map.
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_list_trips, handle_create_trip))
@@ -38,6 +39,11 @@ pub(super) fn routes() -> OpenApiRouter<App> {
             handle_patch_trip_traveler,
             handle_delete_trip_traveler
         ))
+        .merge(super::trip_expenses::routes())
+        .merge(super::trip_notes::routes())
+        .merge(super::trip_note_items::routes())
+        .merge(super::trip_xlsx::routes())
+        .merge(super::trip_geo::routes())
 }
 
 fn default_trip_minimum_role() -> MinimumRole {

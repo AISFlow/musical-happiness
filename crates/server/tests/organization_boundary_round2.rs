@@ -28,6 +28,9 @@ mod fake_smtp;
 #[path = "api/fake_sns.rs"]
 mod fake_sns;
 
+#[path = "api/fake_web.rs"]
+mod fake_web;
+
 #[path = "organization_boundary_round2/leaving.rs"]
 mod leaving;
 
@@ -61,8 +64,14 @@ mod webhooks;
 #[path = "organization_boundary_round2/oidc_domains.rs"]
 mod oidc_domains;
 
+#[path = "organization_boundary_round2/org_deletion.rs"]
+mod org_deletion;
+
 #[path = "organization_boundary_round2/wiki_transfers.rs"]
 mod wiki_transfers;
+
+#[path = "organization_boundary_round2/dav.rs"]
+mod dav;
 
 use fvoci_model::{Container, OrgRole, Workspace, WorkspaceRole, new_id};
 use reqwest::{Method, StatusCode};
