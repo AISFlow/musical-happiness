@@ -348,12 +348,14 @@ impl Body {
         first_image(&self.document)
     }
 
-    /// Empties the `userId` of every mention: the body as it goes to whoever reads with a
-    /// read token alone, who is not told who the server's users are. That is a shape that
-    /// is sent, never one that is stored or received: the allowlist refuses a mention
-    /// without a user.
+    /// Empties the `userId` of every mention, and makes the body what it is as accepted
+    /// ([`Self::accept_suggestions`]): the body as it goes to whoever reads with a read
+    /// token alone, who is not told who the server's users are nor what is only
+    /// suggested. That is a shape that is sent, never one that is stored or received: the
+    /// allowlist refuses a mention without a user.
     pub fn clear_mentions(&mut self) {
         clear_mentions_in(&mut self.document);
+        self.accept_suggestions();
     }
 
     /// Whether the body has a file block, which a comment's body may not have. Stops at

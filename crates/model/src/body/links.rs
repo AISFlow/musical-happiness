@@ -85,45 +85,15 @@ pub(super) fn mentioned_user(node: &Value) -> Option<&str> {
     (!id.is_empty()).then_some(id)
 }
 
-/// Empties the `userId` of every mention, strips internal `inlineComment` marks, and
-/// clears `authorId` on `suggestionInsert`/`suggestionDelete` marks below and at `node`.
+/// Empties the `userId` of every mention below and at `node`. The marks of inline review
+/// go with [`super::Body::accept_suggestions`], which [`super::Body::clear_mentions`] runs
+/// after it.
 pub(super) fn clear_mentions_in(node: &mut Value) {
-    match node.get("type").and_then(Value::as_str) {
-        Some("mention") => {
-            if let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) {
-                attrs.insert("userId".to_owned(), Value::String(String::new()));
-            }
-            return;
+    if node.get("type").and_then(Value::as_str) == Some("mention") {
+        if let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) {
+            attrs.insert("userId".to_owned(), Value::String(String::new()));
         }
-        Some("text") => {
-            if let Some(marks) = node.get_mut("marks").and_then(Value::as_array_mut) {
-                marks.retain_mut(|mark| {
-                    let kind = mark.get("type").and_then(Value::as_str).unwrap_or("");
-                    if kind == "inlineComment" {
-                        return false;
-                    }
-                    if matches!(kind, "suggestionInsert" | "suggestionDelete")
-                        && let Some(attrs) = mark.get_mut("attrs").and_then(Value::as_object_mut)
-                        && let Some(meta) = attrs.get("meta").and_then(Value::as_str)
-                    {
-                        let mut parts = meta.split('|');
-                        if let (Some(sid), Some(_), Some(at), None) =
-                            (parts.next(), parts.next(), parts.next(), parts.next())
-                        {
-                            attrs.insert("meta".to_owned(), Value::String(format!("{sid}||{at}")));
-                        }
-                    }
-                    true
-                });
-                if marks.is_empty()
-                    && let Some(obj) = node.as_object_mut()
-                {
-                    obj.remove("marks");
-                }
-            }
-            return;
-        }
-        _ => {}
+        return;
     }
     if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
         for child in children {

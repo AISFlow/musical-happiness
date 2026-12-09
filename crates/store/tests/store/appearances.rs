@@ -6,8 +6,8 @@ use fvoci_model::appearance::{
     AppearanceTargetKind, CoverKind, CoverMime, CoverPreset, PutAppearanceRequest,
 };
 use fvoci_model::{
-    BlobKey, Block, BlockType, Container, ContainerKind, ContainerVisibility, Sha256Digest,
-    Workspace, new_id,
+    BlobKey, Block, BlockType, Container, ContainerKind, ContainerKinds, ContainerVisibility,
+    Sha256Digest, Workspace, new_id,
 };
 use fvoci_store::{
     AppearanceMutation, CommitCover, Erasing, ErasureEnd, ErasureStart, LooseState,
@@ -348,6 +348,90 @@ async fn trash_restore_preserves_appearance_and_purge_releases_cover_blobs() {
     assert_eq!(used_bytes(&test).await, 0);
     assert!(doomed_paths(&test).await.contains(&wiki_path));
 
+    test.teardown().await;
+}
+
+/// A wiki of `workspace_id` made by `user_id`, with a page, a cover on each: the wiki,
+/// the page and the two covers' blobs.
+async fn covered_wiki(
+    test: &Store,
+    workspace_id: &str,
+    user_id: &str,
+    seed: u8,
+) -> (Container, Block, [String; 2]) {
+    let mut wiki = Container {
+        id: new_id(),
+        workspace_id: workspace_id.to_owned(),
+        visibility: ContainerVisibility::Open,
+        kind: ContainerKind::Wiki,
+        title: "Covered".to_owned(),
+        ..Container::default()
+    };
+    test.insert_container_with_admin(&mut wiki, user_id)
+        .await
+        .expect("insert wiki");
+    let mut page = Block {
+        id: new_id(),
+        container_id: wiki.id.clone(),
+        block_type: BlockType::Page,
+        title: "Covered page".to_owned(),
+        ..Block::default()
+    };
+    common::insert_blocks(test, std::slice::from_mut(&mut page), user_id).await;
+    let wiki_cover = (AppearanceTargetKind::Container, wiki.id.as_str());
+    let (_, wiki_blob, _) = upload_cover(
+        test,
+        Cover::of(workspace_id, wiki_cover, seed, 1000, CoverMime::Png),
+    )
+    .await;
+    let page_cover = (AppearanceTargetKind::Block, page.id.as_str());
+    let (_, page_blob, _) = upload_cover(
+        test,
+        Cover::of(workspace_id, page_cover, seed + 1, 500, CoverMime::Jpeg),
+    )
+    .await;
+    (wiki, page, [wiki_blob, page_blob])
+}
+
+/// A purge asked for by hand gives the covers of what it takes back with it, as a due
+/// purge does: of one container from the trash, and of the whole trash emptied.
+#[tokio::test]
+async fn a_manual_purge_releases_the_covers_of_what_it_takes() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "carol").await;
+    let workspace_id = common::workspace_of(&test, &[&user_id]).await;
+    let (one, _, one_blobs) = covered_wiki(&test, &workspace_id, &user_id, 0x51).await;
+    let (other, _, other_blobs) = covered_wiki(&test, &workspace_id, &user_id, 0x61).await;
+    assert_eq!(used_bytes(&test).await, 3000);
+
+    test.delete_container(&one.id, &user_id)
+        .await
+        .expect("trash one");
+    let purged = test
+        .purge_deleted_container(&workspace_id, &one.id, None, ContainerKinds::EVERY)
+        .await
+        .expect("purge one")
+        .expect("one was in the trash");
+    for blob in &one_blobs {
+        assert_eq!(test.blob_ref_count(blob).await.expect("ref"), None);
+        let path = BlobKey::for_id(blob);
+        assert!(purged.zeroed_blob_paths.contains(&path), "{path} is kept");
+    }
+    assert_eq!(used_bytes(&test).await, 1500);
+
+    test.delete_container(&other.id, &user_id)
+        .await
+        .expect("trash the other");
+    let emptied = test
+        .empty_workspace_trash(&workspace_id, None, ContainerKinds::EVERY, None)
+        .await
+        .expect("empty the trash");
+    for blob in &other_blobs {
+        assert_eq!(test.blob_ref_count(blob).await.expect("ref"), None);
+        let path = BlobKey::for_id(blob);
+        assert!(emptied.zeroed_blob_paths.contains(&path), "{path} is kept");
+    }
+    assert_eq!(used_bytes(&test).await, 0);
     test.teardown().await;
 }
 

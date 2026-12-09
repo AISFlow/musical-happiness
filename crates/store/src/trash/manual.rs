@@ -73,8 +73,10 @@ impl Store {
             if containers.is_empty() {
                 return Ok(None);
             }
+            // The covers of the container and of its pages go with it, as at a due purge.
+            let (covers, cover_bytes) = crate::appearances::take_orphaned_in_tx(scope).await?;
             let mut purged =
-                release_deleted_container_rows(scope, &containers, org, Vec::new(), Vec::new())
+                release_deleted_container_rows(scope, &containers, org, covers, cover_bytes)
                     .await?;
             purged.records += remove_what_they_left(scope).await?;
             Ok(Some(purged))
@@ -112,14 +114,11 @@ impl Store {
                 Some(target) => take_dav_trash_in_tx(scope, target).await?,
                 None => (0, Vec::new(), 0),
             };
-            let purged = release_deleted_container_rows(
-                scope,
-                &containers,
-                org,
-                dav_deltas,
-                vec![(None, dav_bytes)],
-            )
-            .await?;
+            let (mut deltas, mut freed) = crate::appearances::take_orphaned_in_tx(scope).await?;
+            deltas.extend(dav_deltas);
+            freed.push((None, dav_bytes));
+            let purged =
+                release_deleted_container_rows(scope, &containers, org, deltas, freed).await?;
             let mut purged_blocks = remove_what_they_left(scope).await?;
             if only_admin_of.is_none() {
                 purged_blocks +=

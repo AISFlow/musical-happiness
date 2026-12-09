@@ -147,7 +147,7 @@ fn a_body_as_accepted_keeps_no_suggestion_nor_comment_mark() {
     let insert = json!({"type": "suggestionInsert", "attrs": {"meta": meta}});
     let delete = json!({"type": "suggestionDelete", "attrs": {"meta": meta}});
     let comment = json!({"type": "inlineComment", "attrs": {"threadId": thread}});
-    let mut body = Body::parse(document(&[
+    let parsed = Body::parse(document(&[
         json!({"type": "paragraph", "content": [
             {"type": "text", "text": "kept "},
             marked("added ", json!([insert])),
@@ -160,25 +160,30 @@ fn a_body_as_accepted_keeps_no_suggestion_nor_comment_mark() {
     ]))
     .expect("a body")
     .expect("not empty");
-    body.accept_suggestions();
-    let value = serde_json::to_value(&body).expect("JSON");
-    assert_eq!(
-        value["content"][0]["content"],
-        json!([
-            {"type": "text", "text": "kept "},
-            {"type": "text", "text": "removed "},
-            {"type": "text", "text": "noted", "marks": [{"type": "bold"}]},
-        ]),
-        "{value}"
-    );
-    assert_eq!(
-        value["content"][1]["content"][0]["content"][0]["content"],
-        json!([]),
-        "{value}"
-    );
-    let text = value.to_string();
-    for gone in ["added", "suggestion", "inlineComment", thread, meta] {
-        assert!(!text.contains(gone), "{gone} is left: {text}");
+    // As a site shows it, and as a share link does, which also empties the mentions.
+    let ways: [fn(&mut Body); 2] = [Body::accept_suggestions, Body::clear_mentions];
+    for accept in ways {
+        let mut body = parsed.clone();
+        accept(&mut body);
+        let value = serde_json::to_value(&body).expect("JSON");
+        assert_eq!(
+            value["content"][0]["content"],
+            json!([
+                {"type": "text", "text": "kept "},
+                {"type": "text", "text": "removed "},
+                {"type": "text", "text": "noted", "marks": [{"type": "bold"}]},
+            ]),
+            "{value}"
+        );
+        assert_eq!(
+            value["content"][1]["content"][0]["content"][0]["content"],
+            json!([]),
+            "{value}"
+        );
+        let text = value.to_string();
+        for gone in ["added", "suggestion", "inlineComment", thread, meta] {
+            assert!(!text.contains(gone), "{gone} is left: {text}");
+        }
     }
 }
 
