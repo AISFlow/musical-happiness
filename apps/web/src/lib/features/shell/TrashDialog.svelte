@@ -84,25 +84,44 @@
 
   let list = $state<HTMLElement>();
   let closer = $state<HTMLElement | null>(null);
-  let activeTab = $state<'items' | 'files'>('items');
-  let confirmPurgeId = $state<string | undefined>(undefined);
-  let confirmEmpty = $state(false);
-  let emptiedNotice = $state(false);
 
-  function resetUi(): void {
-    activeTab = 'items';
-    confirmPurgeId = undefined;
-    confirmEmpty = false;
-    emptiedNotice = false;
-  }
+  /** One opening: its readings, the tab shown, a question asked, the notice of an emptying. */
+  class Opening {
+    readonly trash: Trash | undefined;
+    readonly files: DavTrash | undefined;
+    tab = $state<'items' | 'files'>('items');
+    confirmPurgeId = $state<string | undefined>(undefined);
+    confirmEmpty = $state(false);
+    emptiedNotice = $state(false);
 
-  function selectTab(tab: 'items' | 'files'): void {
-    activeTab = tab;
-    confirmPurgeId = undefined;
-    if (tab === 'files' && davTrash?.status === 'idle') {
-      void davTrash.read();
+    constructor(trash: Trash | undefined, files: DavTrash | undefined) {
+      this.trash = trash;
+      this.files = files;
+    }
+
+    select(tab: 'items' | 'files'): void {
+      this.tab = tab;
+      this.confirmPurgeId = undefined;
+      if (tab === 'files' && this.files?.status === 'idle') void this.files.read();
+    }
+
+    async purge(of: Trash, id: string): Promise<void> {
+      this.confirmPurgeId = undefined;
+      await of.purge(id);
+    }
+
+    async empty(): Promise<void> {
+      this.confirmEmpty = false;
+      if (!(await this.trash?.empty())) return;
+      if (this.files?.clearsOnEmpty) this.files.clear();
+      else if (this.files && this.files.status !== 'idle') void this.files.read();
+      this.emptiedNotice = true;
     }
   }
+
+  // Every opener makes new readings for each opening, so nothing the last one asked or
+  // showed stays, however it was closed: Escape, "Close", back, or by its page.
+  const opening = $derived(new Opening(trash, davTrash));
 
   /** Brings one back; the focus, lost with its button, goes to the row in its place. */
   async function restore(of: Trash, id: string): Promise<void> {
@@ -115,20 +134,6 @@
     if (focused?.isConnected && focused.matches(control)) return;
     const buttons = list?.querySelectorAll<HTMLElement>('[data-restore]') ?? [];
     (buttons[Math.min(at, buttons.length - 1)] ?? closer)?.focus();
-  }
-
-  async function purgeItem(of: Trash, id: string): Promise<void> {
-    confirmPurgeId = undefined;
-    await of.purge(id);
-  }
-
-  async function emptyAll(of: Trash): Promise<void> {
-    confirmEmpty = false;
-    if (await of.empty()) {
-      if (davTrash?.clearsOnEmpty) davTrash.clear();
-      else if (davTrash && davTrash.status !== 'idle') void davTrash.read();
-      emptiedNotice = true;
-    }
   }
 
   const hasAnyItems = $derived(
@@ -149,12 +154,7 @@
     (userId === '' ? undefined : workspace.userName(userId)) ?? m['centerPanel.unknown-user']();
 </script>
 
-<Dialog.Root
-  bind:open
-  onOpenChange={(next: boolean) => {
-    if (!next) resetUi();
-  }}
->
+<Dialog.Root bind:open>
   <Dialog.Content
     data-testid={testId}
     class="flex max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))] flex-col gap-3"
@@ -174,13 +174,13 @@
         <Button
           type="button"
           role="tab"
-          aria-selected={activeTab === 'items'}
-          variant={activeTab === 'items' ? 'outline' : 'ghost'}
+          aria-selected={opening.tab === 'items'}
+          variant={opening.tab === 'items' ? 'outline' : 'ghost'}
           size="sm"
           class="roomy:min-h-touch"
           data-testid="trash-tab-items"
           onclick={() => {
-            selectTab('items');
+            opening.select('items');
           }}
         >
           {m.shell_trash_tab_containers()}
@@ -188,13 +188,13 @@
         <Button
           type="button"
           role="tab"
-          aria-selected={activeTab === 'files'}
-          variant={activeTab === 'files' ? 'outline' : 'ghost'}
+          aria-selected={opening.tab === 'files'}
+          variant={opening.tab === 'files' ? 'outline' : 'ghost'}
           size="sm"
           class="roomy:min-h-touch"
           data-testid="trash-tab-files"
           onclick={() => {
-            selectTab('files');
+            opening.select('files');
           }}
         >
           {m.shell_trash_tab_files()}
@@ -202,13 +202,13 @@
       </div>
     {/if}
 
-    {#if emptiedNotice}
+    {#if opening.emptiedNotice}
       <p class="text-xs text-muted-foreground" role="status" data-testid="trash-empty-done">
         {m.shell_trash_empty_done()}
       </p>
     {/if}
 
-    {#if activeTab === 'files' && davTrash}
+    {#if opening.tab === 'files' && davTrash}
       <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {#if davTrash.restoreProblem}
           <p class="pb-2 text-xs text-destructive" role="alert" data-testid="trash-dav-problem">
@@ -240,7 +240,7 @@
                     · <span>{leftOf(item.deletedAt)}</span>
                   </span>
                 </span>
-                {#if confirmPurgeId === item.id}
+                {#if opening.confirmPurgeId === item.id}
                   <Button
                     variant="destructive"
                     size="sm"
@@ -248,7 +248,7 @@
                     data-confirm-purge
                     disabled={davTrash.purging.includes(item.id)}
                     onclick={() => {
-                      confirmPurgeId = undefined;
+                      opening.confirmPurgeId = undefined;
                       void davTrash.purge(item.id);
                     }}
                   >
@@ -259,7 +259,7 @@
                     size="sm"
                     class="roomy:min-h-touch"
                     onclick={() => {
-                      confirmPurgeId = undefined;
+                      opening.confirmPurgeId = undefined;
                     }}
                   >
                     {m.shared_cancel()}
@@ -286,7 +286,7 @@
                     data-purge
                     disabled={davTrash.purging.includes(item.id)}
                     onclick={() => {
-                      confirmPurgeId = item.id;
+                      opening.confirmPurgeId = item.id;
                     }}
                   >
                     <Trash2Icon class="size-4" aria-hidden="true" />
@@ -365,14 +365,14 @@
                     · <span data-testid="trash-days-left">{leftOf(item.deletedAt)}</span>
                   </span>
                 </span>
-                {#if confirmPurgeId === item.id && trash.canPurge}
+                {#if opening.confirmPurgeId === item.id && trash.canPurge}
                   <Button
                     variant="destructive"
                     size="sm"
                     class="roomy:min-h-touch"
                     data-confirm-purge
                     disabled={trash.purging.includes(item.id)}
-                    onclick={() => void purgeItem(trash, item.id)}
+                    onclick={() => void opening.purge(trash, item.id)}
                   >
                     {m.shell_trash_purge_confirm()}
                   </Button>
@@ -381,7 +381,7 @@
                     size="sm"
                     class="roomy:min-h-touch"
                     onclick={() => {
-                      confirmPurgeId = undefined;
+                      opening.confirmPurgeId = undefined;
                     }}
                   >
                     {m.shared_cancel()}
@@ -408,7 +408,7 @@
                       data-purge
                       disabled={trash.purging.includes(item.id)}
                       onclick={() => {
-                        confirmPurgeId = item.id;
+                        opening.confirmPurgeId = item.id;
                       }}
                     >
                       <Trash2Icon class="size-4" aria-hidden="true" />
@@ -443,7 +443,7 @@
       </div>
     {/if}
 
-    {#if confirmEmpty && trash}
+    {#if opening.confirmEmpty && trash}
       <div class="grid gap-2 rounded-md border p-3 text-sm" data-testid="trash-empty-confirm">
         <p class="text-muted-foreground">{m.shell_trash_empty_confirm()}</p>
         <div class="flex flex-wrap justify-end gap-2">
@@ -452,7 +452,7 @@
             size="sm"
             class="roomy:min-h-touch"
             onclick={() => {
-              confirmEmpty = false;
+              opening.confirmEmpty = false;
             }}
           >
             {m.shared_cancel()}
@@ -463,7 +463,7 @@
             class="roomy:min-h-touch"
             data-testid="trash-empty-confirm-submit"
             disabled={trash.emptying}
-            onclick={() => void emptyAll(trash)}
+            onclick={() => void opening.empty()}
           >
             {m.shell_trash_purge_confirm()}
           </Button>
@@ -472,14 +472,14 @@
     {/if}
 
     <Dialog.Footer>
-      {#if trash?.canEmpty && hasAnyItems && !confirmEmpty}
+      {#if trash?.canEmpty && hasAnyItems && !opening.confirmEmpty}
         <Button
           variant="ghost"
           class="roomy:min-h-touch"
           data-testid="trash-empty-button"
           disabled={trash.emptying}
           onclick={() => {
-            confirmEmpty = true;
+            opening.confirmEmpty = true;
           }}
         >
           {m.shell_trash_empty_button()}

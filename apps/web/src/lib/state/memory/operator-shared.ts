@@ -216,7 +216,9 @@ export async function eraseMemoryWaitlistEntry(
   if (!removed) return false;
   world.privacyDestructionLog.push({
     id: world.newId(),
-    subjectRef: await digestRef(`waitlist:${removed.email.toLowerCase()}`),
+    // The row's random identifier, as the server digests it: one of the address would be
+    // found again by hashing a guess.
+    subjectRef: await digestRef(`waitlist:${removed.id}`),
     kind: 'waitlist_erased',
     actorChannel: 'web_admin',
     actorUserId,

@@ -359,7 +359,10 @@ export function containerTrash(workspace: Workspace): Trash {
   );
 }
 
-/** Soft-deleted WebDAV files and folders of the active workspace (or personal drive for non-admins). */
+/**
+ * Soft-deleted WebDAV files and folders: for an admin or an own space's owner, the workspace's
+ * drive and their own (the server's `workspace` scope); for a member, their own drive.
+ */
 export function davTrash(workspace: Workspace): DavTrash {
   const scope: DavTrashScope =
     isOwnSpace(workspace.info) || workspace.info?.role === 'admin' ? 'workspace' : 'personal';

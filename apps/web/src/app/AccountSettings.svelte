@@ -35,7 +35,6 @@
     type PersonalPrivacy,
     type UserOrganization,
   } from '$lib/state/backend.ts';
-  import { confirmPassword } from '$lib/state/account.ts';
   import { leaveOrganization } from '$lib/state/workspace-entry.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 

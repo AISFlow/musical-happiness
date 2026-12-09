@@ -278,14 +278,21 @@ export function emptyWorkspaceTrashInWorld(
       purgedContainers += 1;
     }
   }
-  const wsKey = `workspace:${workspaceId}`;
-  const purgedFiles = world.deletedDavNodes.get(wsKey)?.length ?? 0;
-  world.deletedDavNodes.delete(wsKey);
+  let purgedFiles = 0;
+  for (const key of davKeys('workspace', workspaceId, userId)) {
+    purgedFiles += world.deletedDavNodes.get(key)?.length ?? 0;
+    world.deletedDavNodes.delete(key);
+  }
   return { purgedContainers, purgedBlocks: 0, purgedFiles };
 }
 
-function davKey(scope: DavTrashScope, workspaceId: string, userId: string): string {
-  return scope === 'personal' ? `personal:${userId}` : `workspace:${workspaceId}`;
+/**
+ * The trashes of WebDAV files a scope reaches: the `workspace` scope holds the user's own
+ * drive too, as the server's does for an administrator in any organization.
+ */
+function davKeys(scope: DavTrashScope, workspaceId: string, userId: string): string[] {
+  const own = `personal:${userId}`;
+  return scope === 'personal' ? [own] : [`workspace:${workspaceId}`, own];
 }
 
 export function deletedDavNodesOf(
@@ -295,9 +302,9 @@ export function deletedDavNodesOf(
   scope: DavTrashScope,
   paging: Paging | undefined,
 ): DeletedDavItem[] {
-  const items = [...(world.deletedDavNodes.get(davKey(scope, workspaceId, userId)) ?? [])].sort(
-    (a, b) => b.deletedAt - a.deletedAt,
-  );
+  const items = davKeys(scope, workspaceId, userId)
+    .flatMap((key) => world.deletedDavNodes.get(key) ?? [])
+    .sort((a, b) => b.deletedAt - a.deletedAt);
   return pageOf(items, paging);
 }
 
@@ -308,11 +315,15 @@ export function removeDeletedDavNodeInWorld(
   scope: DavTrashScope,
   nodeId: string,
 ): void {
-  const key = davKey(scope, workspaceId, userId);
-  const items = world.deletedDavNodes.get(key) ?? [];
-  const next = items.filter((item) => item.id !== nodeId);
-  if (next.length === items.length) fail(404, 'no such dav node');
-  world.deletedDavNodes.set(key, next);
+  for (const key of davKeys(scope, workspaceId, userId)) {
+    const items = world.deletedDavNodes.get(key) ?? [];
+    const next = items.filter((item) => item.id !== nodeId);
+    if (next.length < items.length) {
+      world.deletedDavNodes.set(key, next);
+      return;
+    }
+  }
+  fail(404, 'no such dav node');
 }
 
 /** Collects `root` and every block below it in `world`, parents before children. */
