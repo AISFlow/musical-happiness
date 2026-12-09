@@ -17,13 +17,18 @@
 
 mod json;
 
+use csv::StringRecord;
+
 use super::jira_markup::jira_to_markdown;
 use super::table::{Table, cell, cells};
 use super::text::{non_blank, parse_day, parse_millis, split_list};
-use super::{Export, Issue, IssueComment, TrackerLimits};
+use super::{Deadline, Export, Issue, IssueComment, TrackerLimits};
 use crate::error::AppError;
 
 pub(crate) use json::read_json;
+
+/// The columns of the CSV export that hold a comment each.
+const COMMENT_COLUMNS: [&str; 2] = ["Comment", "Comments"];
 
 /// Reads Jira's CSV export.
 ///
@@ -32,7 +37,7 @@ pub(crate) use json::read_json;
 /// Returns 400 for a CSV without the columns `Issue key` and `Summary`, and the errors
 /// of [`Table::read`].
 pub(crate) fn read_csv(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, AppError> {
-    let table = Table::read(bytes, limits)?;
+    let table = Table::read(bytes, limits, &COMMENT_COLUMNS)?;
     if !table.has_all(&["Issue key", "Summary"]) {
         return Err(AppError::bad_request(
             "not a Jira CSV export: it has no columns `Issue key` and `Summary`",
@@ -57,12 +62,14 @@ pub(crate) fn read_csv(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, A
     let epic = col(&["Custom field (Epic Link)", "Epic Link"]);
     let project = col(&["Project name"]);
     let labels = table.columns(&["Labels"]);
-    let comments = table.columns(&["Comment", "Comments"]);
+    let comments = table.columns(&COMMENT_COLUMNS);
     let inward = table.columns(&["Inward issue link (Blocks)"]);
     let outward = table.columns(&["Outward issue link (Blocks)"]);
 
+    let deadline = limits.deadline;
     let mut export = Export::default();
     for row in table.rows() {
+        deadline.check()?;
         if export.title.is_empty() {
             cell(row, project).clone_into(&mut export.title);
         }
@@ -70,7 +77,7 @@ pub(crate) fn read_csv(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, A
             key: cell(row, key).to_owned(),
             aliases: non_blank(cell(row, id)).into_iter().collect(),
             title: cell(row, summary).to_owned(),
-            description: jira_to_markdown(cell(row, description)),
+            description: jira_to_markdown(cell(row, description), deadline),
             status: non_blank(cell(row, status)),
             priority: non_blank(cell(row, priority)),
             kind: non_blank(cell(row, kind)),
@@ -84,7 +91,10 @@ pub(crate) fn read_csv(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, A
             parent: non_blank(cell(row, parent)).or_else(|| non_blank(cell(row, epic))),
             blocked_by: links(row, &inward),
             blocks: links(row, &outward),
-            comments: cells(row, &comments).into_iter().map(csv_comment).collect(),
+            comments: cells(row, &comments)
+                .into_iter()
+                .map(|value| csv_comment(value, deadline))
+                .collect(),
         };
         export.issues.push(issue);
     }
@@ -92,7 +102,7 @@ pub(crate) fn read_csv(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, A
 }
 
 /// The keys in the link columns `columns` of `row`: one or more each, split at commas.
-fn links(row: &[String], columns: &[usize]) -> Vec<String> {
+fn links(row: &StringRecord, columns: &[usize]) -> Vec<String> {
     cells(row, columns)
         .into_iter()
         .flat_map(|value| split_list(value, ','))
@@ -101,19 +111,19 @@ fn links(row: &[String], columns: &[usize]) -> Vec<String> {
 
 /// A comment of a CSV cell: `<time>;<author>;<text>` where its first part is a time,
 /// else all of it is text.
-fn csv_comment(value: &str) -> IssueComment {
+fn csv_comment(value: &str, deadline: Deadline) -> IssueComment {
     let mut parts = value.splitn(3, ';');
     if let (Some(time), Some(author), Some(text)) = (parts.next(), parts.next(), parts.next())
         && let Some(created_at) = parse_millis(time)
     {
         return IssueComment {
             author: author.trim().to_owned(),
-            markdown: jira_to_markdown(text),
+            markdown: jira_to_markdown(text, deadline),
             created_at: Some(created_at),
         };
     }
     IssueComment {
-        markdown: jira_to_markdown(value),
+        markdown: jira_to_markdown(value, deadline),
         ..IssueComment::default()
     }
 }

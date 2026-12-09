@@ -18,7 +18,7 @@ use serde::Deserialize;
 
 use super::table::{Table, cell};
 use super::text::{non_blank, parse_day, parse_millis, plain_markdown, split_list};
-use super::wire::{Many, Named, Ref, Text, names, refs};
+use super::wire::{Many, Named, Ref, Text, names, read_lists, refs};
 use super::{Export, Issue, IssueComment, TrackerLimits, not_a_shape};
 use crate::error::AppError;
 
@@ -31,7 +31,7 @@ const SHAPES: &str = "a project's JSON export or the API's tasks, `{\"data\": [.
 /// Returns 400 for a CSV without the columns `Task ID` and `Name`, and the errors of
 /// [`Table::read`].
 pub(crate) fn read_csv(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, AppError> {
-    let table = Table::read(bytes, limits)?;
+    let table = Table::read(bytes, limits, &[])?;
     if !table.has_all(&["Task ID", "Name"]) {
         return Err(AppError::bad_request(
             "not an Asana CSV export: it has no columns `Task ID` and `Name`",
@@ -142,12 +142,14 @@ struct Story {
 ///
 /// # Errors
 ///
-/// Returns 400 for JSON of none of the shapes read.
-pub(crate) fn read_json(bytes: &[u8], _limits: &TrackerLimits) -> Result<Export, AppError> {
+/// Returns 400 for JSON of none of the shapes read, and the error of a conversion past
+/// its deadline.
+pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, AppError> {
     let tasks: Many<AsanaTask> =
-        serde_json::from_slice(bytes).map_err(|error| not_a_shape("Asana", SHAPES, error))?;
+        read_lists(bytes, limits, |error| not_a_shape("Asana", SHAPES, error))?;
     let mut export = Export::default();
     for task in tasks.0 {
+        limits.deadline.check()?;
         let Some(key) = task.gid.0 else {
             return Err(not_a_shape("Asana", SHAPES, "a task has no `gid`"));
         };

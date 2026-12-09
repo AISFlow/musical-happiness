@@ -160,16 +160,23 @@ fn hold_to_depth(issues: &[Issue], parent: &mut [Option<usize>], summary: &mut I
     }
 }
 
-/// The predecessors of each issue (the issues that block it), by place.
+/// The predecessors of each issue (the issues that block it), by place: the first
+/// [`RELATION_LIMIT`] of each, so that telling a link from one kept costs no more.
 pub(crate) fn predecessors(
     issues: &[Issue],
     keys: &Keys,
     summary: &mut ImportSummary,
 ) -> Vec<Vec<usize>> {
     let mut before: Vec<Vec<usize>> = vec![Vec::new(); issues.len()];
-    let add = |pred: usize, succ: usize, before: &mut Vec<Vec<usize>>| {
-        if pred != succ && !before[succ].contains(&pred) {
+    let mut over = vec![false; issues.len()];
+    let mut add = |pred: usize, succ: usize| {
+        if pred == succ || before[succ].contains(&pred) {
+            return;
+        }
+        if before[succ].len() < RELATION_LIMIT {
             before[succ].push(pred);
+        } else {
+            over[succ] = true;
         }
     };
     for (at, issue) in issues.iter().enumerate() {
@@ -180,8 +187,8 @@ pub(crate) fn predecessors(
             .chain(issue.blocks.iter().map(|named| (named, true)))
         {
             match keys.find(named) {
-                Some(other) if blocks => add(at, other, &mut before),
-                Some(other) => add(other, at, &mut before),
+                Some(other) if blocks => add(at, other),
+                Some(other) => add(other, at),
                 None => summary.push_warning(
                     ImportWarningCode::UnresolvedReference,
                     &issue.key,
@@ -190,15 +197,12 @@ pub(crate) fn predecessors(
             }
         }
     }
-    for (at, preds) in before.iter_mut().enumerate() {
-        if preds.len() > RELATION_LIMIT {
-            preds.truncate(RELATION_LIMIT);
-            summary.push_warning(
-                ImportWarningCode::ContentTruncated,
-                &issues[at].key,
-                format!("blocked by more than {RELATION_LIMIT} issues; the first are kept"),
-            );
-        }
+    for (at, _) in over.iter().enumerate().filter(|(_, over)| **over) {
+        summary.push_warning(
+            ImportWarningCode::ContentTruncated,
+            &issues[at].key,
+            format!("blocked by more than {RELATION_LIMIT} issues; the first are kept"),
+        );
     }
     drop_cycles(issues, &mut before, summary);
     before

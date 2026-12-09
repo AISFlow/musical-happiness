@@ -31,8 +31,10 @@ pub(super) mod text;
 mod wire;
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use super::bundle::{check_json_safety, read_bounded_file};
+use super::bundle_stream::check_parse_deadline;
 use super::staged::StagedArchive;
 use super::staged_authors::StagedAuthors;
 use super::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode};
@@ -48,6 +50,12 @@ pub(crate) const MAX_ISSUES: usize = 10_000;
 
 /// The most comments of one export, of all its issues together.
 pub(crate) const MAX_COMMENTS: usize = 50_000;
+
+/// The most items the lists and maps of an export's issues hold together (comments,
+/// labels, links, stories, custom fields), refused as they are read: many times what
+/// [`MAX_ISSUES`] issues and [`MAX_COMMENTS`] comments need, and a bound on what holding
+/// them costs.
+const MAX_LIST_ITEMS: usize = 1_000_000;
 
 /// The most columns of a CSV export: Jira repeats a column for each comment, label and
 /// watcher of the issue that has the most.
@@ -110,21 +118,59 @@ pub(crate) struct Export {
 pub(crate) struct TrackerLimits {
     pub(crate) issues: usize,
     pub(crate) comments: usize,
+    /// The items of the lists and maps of the issues of a JSON export, together.
+    pub(crate) items: usize,
     pub(crate) columns: usize,
     pub(crate) json_depth: usize,
     pub(crate) markdown_depth: usize,
+    pub(crate) deadline: Deadline,
 }
 
 impl TrackerLimits {
-    /// The limits of an import whose bundle limits are `limits`.
-    pub(crate) const fn of(limits: &BundleLimits) -> Self {
+    /// The limits of an import whose bundle limits are `limits`, its conversion ending
+    /// [`BundleLimits::parse_timeout`] from now at the latest.
+    pub(crate) fn of(limits: &BundleLimits) -> Self {
         Self {
             issues: MAX_ISSUES,
             comments: MAX_COMMENTS,
+            items: MAX_LIST_ITEMS,
             columns: MAX_COLUMNS,
             json_depth: limits.max_json_nesting_depth,
             markdown_depth: limits.max_markdown_depth,
+            deadline: Deadline::after(limits.parse_timeout),
         }
+    }
+}
+
+/// When the conversion of an export ends at the latest: past it the import is refused,
+/// as one of a Confluence space is.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Deadline {
+    at: Instant,
+    timeout: Duration,
+}
+
+impl Deadline {
+    /// The deadline `timeout` from now.
+    pub(crate) fn after(timeout: Duration) -> Self {
+        Self {
+            at: Instant::now() + timeout,
+            timeout,
+        }
+    }
+
+    /// Whether it has passed.
+    pub(crate) fn passed(self) -> bool {
+        Instant::now() >= self.at
+    }
+
+    /// Refuses once it has passed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the 400 of an import that took longer than its timeout.
+    pub(crate) fn check(self) -> Result<(), AppError> {
+        check_parse_deadline(self.at, self.timeout)
     }
 }
 
@@ -213,6 +259,8 @@ pub(crate) fn convert_export(
         );
     }
     let container = board::build_board(format, export, limits, &mut summary)?;
+    // A text converted as time ran out was converted in part: the import is refused.
+    limits.deadline.check()?;
     Ok(StagedArchive {
         containers: vec![container],
         summary,

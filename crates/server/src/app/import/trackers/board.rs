@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::links::{Keys, parents, predecessors};
 use super::properties::Properties;
-use super::text::plain_markdown;
+use super::text::{attribution, plain_markdown};
 use super::{Export, Issue, IssueComment, TrackerLimits};
 use crate::app::import::markdown::{
     BodyContext, ExternalOnlyResolver, blocks_to_body, markdown_to_blocks, text_paragraph,
@@ -39,6 +39,7 @@ pub(crate) fn build_board(
     summary: &mut ImportSummary,
 ) -> Result<StagedContainer, AppError> {
     let issues = without_repeated_keys(export.issues, summary);
+    note_numbering(format, &issues, summary);
     let keys = Keys::of(&issues);
     let parent = parents(&issues, &keys, summary);
     let before = predecessors(&issues, &keys, summary);
@@ -51,6 +52,7 @@ pub(crate) fn build_board(
     let mut comments = Vec::new();
     let mut cards = Vec::with_capacity(issues.len());
     for (at, issue) in issues.into_iter().enumerate() {
+        limits.deadline.check()?;
         let mut values = props.values_of(&issue);
         if let Some(relation) = &props.relation
             && !before[at].is_empty()
@@ -75,7 +77,16 @@ pub(crate) fn build_board(
             &mut budget,
             summary,
         )?);
-        let block = card_block(&board_id, card, &issue, limits, &mut budget, summary)?;
+        let title = card_title(format, &issue);
+        let block = card_block(
+            &board_id,
+            card,
+            &issue,
+            &title,
+            limits,
+            &mut budget,
+            summary,
+        )?;
         cards.push((block, rank, at));
     }
     // Kanban order: by status column, then as the export had them.
@@ -129,6 +140,33 @@ pub(crate) const fn tracker_name(format: ImportFormat) -> &'static str {
     }
 }
 
+/// Tells that the board numbers its cards anew (`#1`, `#2`, …), as it numbers every
+/// card made on it: the tracker's keys are in the cards' titles and "Issue Key", and
+/// what descriptions and comments say of `#412` or `DEV-99` names the tracker's issues.
+fn note_numbering(format: ImportFormat, issues: &[Issue], summary: &mut ImportSummary) {
+    if format == ImportFormat::Asana || issues.is_empty() {
+        return;
+    }
+    summary.push_warning(
+        ImportWarningCode::UnresolvedReference,
+        tracker_name(format),
+        "the cards are numbered anew (#1, #2, …): each issue's key is at the start of its \
+         card's title and in \"Issue Key\", and a key named in a description or comment \
+         is the tracker's, not the card's number",
+    );
+}
+
+/// The title of an issue's card: the tracker's key first, where people read it (not
+/// Asana's task ID), so that searching the board finds the issue by its key.
+fn card_title(format: ImportFormat, issue: &Issue) -> String {
+    let title = issue.title.trim();
+    let key = issue.key.trim();
+    if format == ImportFormat::Asana || title.is_empty() || title.starts_with(key) {
+        return title.to_owned();
+    }
+    format!("{key} {title}")
+}
+
 /// The issues of an export without those whose key an issue before them has, or that
 /// have none.
 fn without_repeated_keys(issues: Vec<Issue>, summary: &mut ImportSummary) -> Vec<Issue> {
@@ -162,6 +200,7 @@ fn card_block(
     board_id: &str,
     card: Card<'_>,
     issue: &Issue,
+    title: &str,
     limits: &TrackerLimits,
     budget: &mut BodyBudget,
     summary: &mut ImportSummary,
@@ -183,14 +222,15 @@ fn card_block(
         container_id: board_id.to_owned(),
         parent_id: card.parent,
         block_type: BlockType::Card,
-        title: clean_title(&issue.title, &issue.key, summary),
+        title: clean_title(title, &issue.key, summary),
         fields,
         body,
         ..Block::default()
     })
 }
 
-/// The comments of a card, oldest first, each opening with who wrote it as text.
+/// The comments of a card, oldest first, each opening with who wrote it and when as
+/// text (a comment is stored as made now).
 fn comment_blocks(
     board_id: &str,
     card: &Card<'_>,
@@ -203,17 +243,10 @@ fn comment_blocks(
     ordered.sort_by_key(|comment| comment.created_at.unwrap_or(0));
     let mut blocks = Vec::with_capacity(ordered.len());
     for comment in ordered {
+        limits.deadline.check()?;
         let author = comment.author.trim();
-        let author = if author.is_empty() {
-            "알 수 없음"
-        } else {
-            author
-        };
         // The author is named as text only: no account of the workspace is linked.
-        let mut nodes = vec![text_paragraph(&format!(
-            "가져옴: {}",
-            truncate_chars(author, 100)
-        ))];
+        let mut nodes = vec![text_paragraph(&attribution(author, comment.created_at))];
         nodes.extend(markdown_body(
             &comment.markdown,
             BodyContext::Comment,
@@ -229,7 +262,6 @@ fn comment_blocks(
             parent_id: card.id.to_owned(),
             block_type: BlockType::Comment,
             body,
-            created_at: comment.created_at.unwrap_or(0),
             ..Block::default()
         });
     }

@@ -1,7 +1,7 @@
 //! What every tracker's reader does to text: plain text written as Markdown, the days
 //! and times trackers write, and lists in one cell.
 
-use fvoci_model::{JsonMap, check_date_value};
+use fvoci_model::{JsonMap, TABLE_MAX_COLUMNS, check_date_value};
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
 use serde_json::Value;
@@ -41,6 +41,52 @@ pub(crate) fn plain_markdown(text: &str) -> String {
         paragraph = true;
     }
     out.trim_end().to_owned()
+}
+
+/// How many times as long as its source the Markdown of a text may grow (past
+/// [`MARKDOWN_SLACK`]) before the text is written as plain text instead: more than
+/// quotes, callouts, tables and escapes add to a source that means them.
+const MARKDOWN_GROWTH: usize = 4;
+
+/// The bytes of Markdown any text may take besides [`MARKDOWN_GROWTH`]'s: a short
+/// text's callouts and table rows.
+const MARKDOWN_SLACK: usize = 4096;
+
+/// The most bytes of Markdown a text whose source is `source` bytes long is written as;
+/// past it the text is written as plain text.
+pub(crate) const fn markdown_bound(source: usize) -> usize {
+    source
+        .saturating_mul(MARKDOWN_GROWTH)
+        .saturating_add(MARKDOWN_SLACK)
+}
+
+/// Rows of cells (each the Markdown of one line, its `|` escaped) as a Markdown table
+/// whose first row is its header, each row filled out to the widest. A table wider than
+/// [`TABLE_MAX_COLUMNS`], which no body holds as a table, is written as a paragraph of
+/// each row's cells instead: filling it out would cost its rows times its width. `""`
+/// for no cells.
+pub(crate) fn markdown_table(rows: Vec<Vec<String>>) -> String {
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if width == 0 {
+        return String::new();
+    }
+    if width > usize::from(TABLE_MAX_COLUMNS) {
+        return rows
+            .into_iter()
+            .filter(|row| row.iter().any(|cell| !cell.trim().is_empty()))
+            .map(|row| row.join(" \\| "))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+    }
+    let mut lines = Vec::with_capacity(rows.len() + 1);
+    for (at, mut row) in rows.into_iter().enumerate() {
+        row.resize(width, String::new());
+        lines.push(format!("| {} |", row.join(" | ")));
+        if at == 0 {
+            lines.push(format!("|{}", " --- |".repeat(width)));
+        }
+    }
+    lines.join("\n")
 }
 
 /// The day `raw` names, as `YYYY-MM-DD`: an RFC 3339 time (its UTC day), a day
@@ -130,6 +176,22 @@ fn month_of(name: &str) -> Option<i8> {
     let name = name.get(..3)?.to_ascii_lowercase();
     let index = MONTHS.iter().position(|month| *month == name)?;
     i8::try_from(index + 1).ok()
+}
+
+/// The first line of an imported comment: who wrote it (at most 100 characters,
+/// `알 수 없음` where no one is named) and, where known, when, as text.
+pub(crate) fn attribution(author: &str, created_at: Option<i64>) -> String {
+    let author = author.trim();
+    let author = if author.is_empty() {
+        "알 수 없음"
+    } else {
+        author
+    };
+    let author = fvoci_model::first_chars(author, 100);
+    match created_at.and_then(|millis| jiff::Timestamp::from_millisecond(millis).ok()) {
+        Some(at) => format!("가져옴: {author} · {}", at.strftime("%Y-%m-%d %H:%M UTC")),
+        None => format!("가져옴: {author}"),
+    }
 }
 
 /// The items of a cell that lists several, split at `separator`: each trimmed, and the

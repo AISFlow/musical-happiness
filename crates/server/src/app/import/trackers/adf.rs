@@ -3,29 +3,76 @@
 //! quotes, panels as callouts, expands as toggles, rules, tables, and text with its
 //! strong, emphasis, code, strike and link marks; mentions, emoji, statuses, dates and
 //! cards as their text. Media (files Jira keeps) is not fetched: it is left out.
+//!
+//! A text is kept as the JSON it came as until it is converted, one at a time, so that
+//! the tree of a document is held only while it is written; Markdown that grows past
+//! [`markdown_bound`] of that JSON is given up for the document's text alone.
 
+use fvoci_model::BODY_MAX_BYTES;
 use serde::Deserialize;
 use serde_json::Value;
+use serde_json::value::RawValue;
 
-use super::text::{escape_markdown, parse_day};
+use super::Deadline;
+use super::jira_markup::jira_to_markdown;
+use super::text::{escape_markdown, markdown_bound, markdown_table, parse_day, plain_markdown};
+use crate::error::{AppError, Reason};
 
 /// How deep nodes nest before the rest is left out (the JSON is held to less already).
 const MOST_DEPTH: usize = 48;
+
+/// The most bytes of JSON of one description or comment: twice what a body holds
+/// ([`BODY_MAX_BYTES`]), so that no tree read of one is larger than that allows.
+const MOST_TEXT_BYTES: usize = 2 * BODY_MAX_BYTES;
 
 /// A description or comment as Jira's API gives it: an ADF document (an object, as
 /// version 3 gives it) or wiki markup (text, version 2); anything else is no text.
 #[derive(Debug, Default, Deserialize)]
 #[serde(transparent)]
-pub(crate) struct RichText(Value);
+pub(crate) struct RichText(Option<Box<RawValue>>);
 
 impl RichText {
-    /// The text as Markdown.
-    pub(crate) fn to_markdown(&self) -> String {
-        match &self.0 {
-            Value::String(markup) => super::jira_markup::jira_to_markdown(markup),
-            Value::Object(_) => adf_to_markdown(&self.0),
-            _ => String::new(),
+    /// The text as Markdown, its markup read until `deadline`.
+    ///
+    /// # Errors
+    ///
+    /// Returns 413 for a text of more than [`MOST_TEXT_BYTES`] of JSON.
+    pub(crate) fn to_markdown(&self, deadline: Deadline) -> Result<String, AppError> {
+        let Some(raw) = &self.0 else {
+            return Ok(String::new());
+        };
+        let json = raw.get();
+        if json.len() > MOST_TEXT_BYTES {
+            return Err(AppError::too_large(
+                format_args!(
+                    "a description or comment is more than {MOST_TEXT_BYTES} bytes of JSON, \
+                     more than a body holds"
+                ),
+                u64::try_from(MOST_TEXT_BYTES).unwrap_or(u64::MAX),
+            )
+            .with_reason(Reason::ArchiveTooLarge));
         }
+        let unread = |error: serde_json::Error| {
+            AppError::bad_request(format_args!(
+                "a description or comment cannot be read: {error}"
+            ))
+        };
+        Ok(match json.as_bytes().first() {
+            Some(b'"') => jira_to_markdown(
+                &serde_json::from_str::<String>(json).map_err(unread)?,
+                deadline,
+            ),
+            Some(b'{') => {
+                let document: Value = serde_json::from_str(json).map_err(unread)?;
+                let markdown = adf_to_markdown(&document);
+                if markdown.len() > markdown_bound(json.len()) {
+                    adf_text(&document)
+                } else {
+                    markdown
+                }
+            }
+            _ => String::new(),
+        })
     }
 }
 
@@ -34,6 +81,19 @@ fn adf_to_markdown(document: &Value) -> String {
     let mut blocks = Vec::new();
     children_blocks(document, 0, &mut blocks);
     blocks.join("\n\n")
+}
+
+/// The text of an ADF document's text nodes, in order, as plain text.
+fn adf_text(document: &Value) -> String {
+    let mut words = Vec::new();
+    let mut stack = vec![document];
+    while let Some(node) = stack.pop() {
+        if let Some(text) = node.get("text").and_then(Value::as_str) {
+            words.push(text);
+        }
+        stack.extend(content(node).iter().rev());
+    }
+    plain_markdown(&words.join(" "))
 }
 
 fn content(node: &Value) -> &[Value] {
@@ -198,20 +258,7 @@ fn table(node: &Value) -> String {
                 .collect()
         })
         .collect();
-    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-    if width == 0 {
-        return String::new();
-    }
-    let mut lines = Vec::with_capacity(rows.len() + 1);
-    for (at, row) in rows.iter().enumerate() {
-        let mut cells = row.clone();
-        cells.resize(width, String::new());
-        lines.push(format!("| {} |", cells.join(" | ")));
-        if at == 0 {
-            lines.push(format!("|{}", " --- |".repeat(width)));
-        }
-    }
-    lines.join("\n")
+    markdown_table(rows)
 }
 
 fn card(node: &Value) -> String {

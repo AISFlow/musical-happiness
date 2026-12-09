@@ -4,11 +4,21 @@
 //! and `{tip}` as callouts, lists of `*`, `#` and `-`, tables of `||` and `|`, `----`,
 //! links `[label|url]`, mentions `[~name]`, `{{monospace}}`, and `*strong*`,
 //! `_emphasis_`, `-deleted-` and `??citation??`. Every other letter is text.
+//!
+//! What it costs is held to the markup's length: tags that follow one another on a line
+//! are read in a loop, a panel's tag closes the panel of its name however deep it is (as
+//! Jira reads it, so at most one of each is open), each closer of a line is looked for
+//! from one place on at most once, and Markdown that grows past [`markdown_bound`] of the
+//! markup is given up for the markup as plain text.
 
-use super::text::escape_markdown;
+use super::Deadline;
+use super::text::{escape_markdown, markdown_bound, plain_markdown};
 
 /// How deep marks nest before the rest is text.
 const MOST_MARKS: usize = 8;
+
+/// How many lines are read between two looks at the deadline.
+const LINES_PER_LOOK: usize = 1024;
 
 /// The callout each of Jira's panels is, by the alert it is written as.
 const PANELS: [(&str, &str); 6] = [
@@ -20,78 +30,97 @@ const PANELS: [(&str, &str); 6] = [
     ("quote", ""),
 ];
 
-/// `markup` as Markdown.
-pub(crate) fn jira_to_markdown(markup: &str) -> String {
+/// `markup` as Markdown. Once `deadline` passes, what is left is not read: the caller
+/// refuses the import then.
+pub(crate) fn jira_to_markdown(markup: &str, deadline: Deadline) -> String {
+    let most = markdown_bound(markup.len());
     let mut writer = Writer::default();
-    for line in markup.lines() {
+    for (at, line) in markup.lines().enumerate() {
+        if at % LINES_PER_LOOK == 0 && deadline.passed() {
+            break;
+        }
         writer.line(line);
+        if writer.out.len() > most {
+            return plain_markdown(markup);
+        }
     }
-    writer.finish()
+    let written = writer.finish();
+    if written.len() > most {
+        return plain_markdown(markup);
+    }
+    written
 }
 
 #[derive(Default)]
 struct Writer {
-    out: Vec<String>,
-    /// The lines of the code block open, and its language.
-    code: Option<(Vec<String>, String)>,
-    /// The panels open, innermost last.
+    /// The Markdown written, a line feed after each line.
+    out: String,
+    /// The code block open: its text (a line feed after each line) and its language.
+    code: Option<(String, String)>,
+    /// The panels open, innermost last; no name twice.
     panels: Vec<&'static str>,
     in_table: bool,
 }
 
 impl Writer {
-    fn prefix(&self) -> String {
-        "> ".repeat(self.panels.len())
-    }
-
     fn push(&mut self, line: &str) {
-        let prefix = self.prefix();
-        self.out.push(format!("{prefix}{line}"));
+        for _ in &self.panels {
+            self.out.push_str("> ");
+        }
+        self.out.push_str(line);
+        self.out.push('\n');
     }
 
+    /// One line of markup: the code it is part of, or its tags that open code or open
+    /// or close panels one after another, and then its text.
     fn line(&mut self, line: &str) {
-        if let Some((lines, _)) = &mut self.code {
-            match line.find("{code}").or_else(|| line.find("{noformat}")) {
-                Some(end) => {
-                    lines.push(line[..end].to_owned());
+        let mut rest = line;
+        loop {
+            if let Some((text, _)) = &mut self.code {
+                let end = rest.find("{code}").or_else(|| rest.find("{noformat}"));
+                text.push_str(&rest[..end.unwrap_or(rest.len())]);
+                text.push('\n');
+                if end.is_some() {
                     self.close_code();
                 }
-                None => lines.push(line.to_owned()),
+                return;
             }
-            return;
-        }
-        let trimmed = line.trim();
-        if let Some(language) = code_opener(trimmed) {
-            self.end_table();
-            let rest = &trimmed[trimmed.find('}').map_or(trimmed.len(), |at| at + 1)..];
-            self.code = Some((Vec::new(), language));
-            if !rest.is_empty() {
-                self.line(rest);
-            }
-            return;
-        }
-        if let Some((name, rest)) = panel_tag(trimmed) {
-            self.end_table();
-            if self.panels.last() == Some(&name) {
-                self.panels.pop();
-                self.out.push(String::new());
+            let trimmed = rest.trim();
+            let after = if let Some(language) = code_opener(trimmed) {
+                self.end_table();
+                self.code = Some((String::new(), language));
+                &trimmed[trimmed.find('}').map_or(trimmed.len(), |at| at + 1)..]
+            } else if let Some((name, after)) = panel_tag(trimmed) {
+                self.end_table();
+                self.panel(name);
+                after
             } else {
-                let alert = PANELS
-                    .iter()
-                    .find(|(panel, _)| *panel == name)
-                    .map_or("", |(_, alert)| alert);
-                self.push("");
-                self.panels.push(name);
-                if !alert.is_empty() {
-                    self.push(&format!("[!{alert}]"));
-                }
+                self.text_line(trimmed);
+                return;
+            };
+            if after.trim().is_empty() {
+                return;
             }
-            if !rest.trim().is_empty() {
-                self.line(rest);
-            }
+            rest = after;
+        }
+    }
+
+    /// Closes the panel `name` (with those open in it) where one is open, else opens it.
+    fn panel(&mut self, name: &'static str) {
+        if let Some(at) = self.panels.iter().rposition(|open| *open == name) {
+            self.panels.truncate(at);
+            self.out.push('\n');
             return;
         }
-        self.text_line(trimmed);
+        let alert = PANELS
+            .iter()
+            .find(|(panel, _)| *panel == name)
+            .map_or("", |(_, alert)| alert);
+        self.push("");
+        self.panels.push(name);
+        if !alert.is_empty() {
+            self.push(&format!("[!{alert}]"));
+        }
     }
 
     fn text_line(&mut self, trimmed: &str) {
@@ -145,11 +174,11 @@ impl Writer {
     }
 
     fn close_code(&mut self) {
-        let Some((lines, language)) = self.code.take() else {
+        let Some((text, language)) = self.code.take() else {
             return;
         };
-        let body = lines.join("\n");
-        let fence = "`".repeat(longest_run(&body, '`').max(2) + 1);
+        let body = text.strip_suffix('\n').unwrap_or(&text);
+        let fence = "`".repeat(longest_run(body, '`').max(2) + 1);
         self.push("");
         self.push(&format!("{fence}{language}"));
         for line in body.lines() {
@@ -161,7 +190,7 @@ impl Writer {
 
     fn finish(mut self) -> String {
         self.close_code();
-        self.out.join("\n").trim().to_owned()
+        self.out.trim().to_owned()
     }
 }
 
@@ -267,56 +296,106 @@ fn longest_run(text: &str, letter: char) -> usize {
     longest
 }
 
+/// What closes a mark of a line: `]`, `}}`, `}`, `??`, and each of the [`MARKERS`].
+const CLOSERS: usize = 4 + MARKERS.len();
+const BRACKET: usize = 0;
+const BRACES: usize = 1;
+const BRACE: usize = 2;
+const CITATION: usize = 3;
+
+/// The letters that open and close a mark, and what each is written as.
+const MARKERS: [(char, &str); 6] = [
+    ('*', "**"),
+    ('_', "*"),
+    ('-', "~~"),
+    ('+', ""),
+    ('^', ""),
+    ('~', ""),
+];
+
+/// Of one text, where each closer was looked for and not found: a look from there on
+/// finds none either, so none is made again, and every closer of a line is looked for
+/// past each place at most once.
+struct Misses([usize; CLOSERS]);
+
+impl Misses {
+    const fn new() -> Self {
+        Self([usize::MAX; CLOSERS])
+    }
+
+    /// What `find` finds in `text` from `from` on, unless a look for `closer` from as far
+    /// found nothing.
+    fn find(
+        &mut self,
+        closer: usize,
+        text: &str,
+        from: usize,
+        find: impl FnOnce(&str) -> Option<usize>,
+    ) -> Option<usize> {
+        if from >= self.0[closer] {
+            return None;
+        }
+        let found = text.get(from..).and_then(find);
+        if found.is_none() {
+            self.0[closer] = from;
+        }
+        found
+    }
+}
+
 /// A line of text with its marks as Markdown.
 fn inline(text: &str, depth: usize) -> String {
     let mut out = String::with_capacity(text.len() + 8);
+    let mut misses = Misses::new();
     let mut at = 0;
     while at < text.len() {
-        let rest = &text[at..];
-        if let Some((written, used)) = special(text, at, depth) {
+        if let Some((written, used)) = special(text, at, depth, &mut misses) {
             out.push_str(&written);
             at += used;
             continue;
         }
-        let letter = rest.chars().next().unwrap_or(' ');
-        out.push_str(&escape_markdown(letter.encode_utf8(&mut [0; 4])));
+        let letter = text[at..].chars().next().unwrap_or(' ');
+        if letter.is_ascii_punctuation() {
+            out.push('\\');
+        }
+        out.push(letter);
         at += letter.len_utf8();
     }
     out
 }
 
 /// The Markdown of the markup that starts at `at` of `text`, and how many bytes it took.
-fn special(text: &str, at: usize, depth: usize) -> Option<(String, usize)> {
+fn special(text: &str, at: usize, depth: usize, misses: &mut Misses) -> Option<(String, usize)> {
     let rest = &text[at..];
-    if let Some(inner) = rest.strip_prefix("{{") {
-        let end = inner.find("}}")?;
-        let code = &inner[..end];
+    if rest.starts_with("{{") {
+        let end = misses.find(BRACES, text, at + 2, |inner| inner.find("}}"))?;
+        let code = &rest[2..2 + end];
         let ticks = "`".repeat(longest_run(code, '`') + 1);
         return Some((format!("{ticks} {code} {ticks}"), end + 4));
     }
     if rest.starts_with('[') {
-        let end = rest.find(']')?;
+        let end = misses.find(BRACKET, text, at, |rest| rest.find(']'))?;
         return Some((link(&rest[1..end], depth), end + 1));
     }
-    if rest.starts_with("{color") || rest.starts_with("{color}") {
-        let end = rest.find('}')?;
+    if rest.starts_with("{color") {
+        let end = misses.find(BRACE, text, at, |rest| rest.find('}'))?;
         return Some((String::new(), end + 1));
     }
     if depth >= MOST_MARKS {
         return None;
     }
-    if let Some(inner) = rest.strip_prefix("??") {
-        let end = inner.find("??").filter(|&end| end > 0)?;
-        return Some((format!("*{}*", inline(&inner[..end], depth + 1)), end + 4));
+    if rest.starts_with("??") {
+        let end = misses
+            .find(CITATION, text, at + 2, |inner| inner.find("??"))
+            .filter(|&end| end > 0)?;
+        let written = inline(&rest[2..2 + end], depth + 1);
+        return Some((format!("*{written}*"), end + 4));
     }
     let marker = rest.chars().next()?;
-    let wrap = match marker {
-        '*' => "**",
-        '_' => "*",
-        '-' => "~~",
-        '+' | '^' | '~' => "",
-        _ => return None,
-    };
+    let (place, (_, wrap)) = MARKERS
+        .iter()
+        .enumerate()
+        .find(|(_, (letter, _))| *letter == marker)?;
     let before = text[..at].chars().next_back();
     if before.is_some_and(char::is_alphanumeric) {
         return None;
@@ -325,12 +404,14 @@ fn special(text: &str, at: usize, depth: usize) -> Option<(String, usize)> {
     if inner.starts_with(char::is_whitespace) {
         return None;
     }
-    let end = closing(inner, marker)?;
+    let end = misses.find(4 + place, text, at + 1, |inner| closing(inner, marker))?;
     let written = inline(&inner[..end], depth + 1);
     Some((format!("{wrap}{written}{wrap}"), end + 2))
 }
 
-/// Where the mark `marker` that opened before `inner` closes in it.
+/// Where the mark `marker` that opened before `inner` closes in it. A place that closes
+/// it closes every mark of `marker` opened before it, so where none is found from one
+/// place on, none is from any later place.
 fn closing(inner: &str, marker: char) -> Option<usize> {
     inner
         .match_indices(marker)

@@ -13,7 +13,7 @@
 use serde::Deserialize;
 
 use super::text::{non_blank, parse_day, parse_millis};
-use super::wire::{Many, Named, Ref, Text, names, refs};
+use super::wire::{Many, Named, Ref, Text, names, read_lists, refs};
 use super::{Export, Issue, IssueComment, TrackerLimits, not_a_shape};
 use crate::error::AppError;
 
@@ -66,12 +66,15 @@ struct GhComment {
 ///
 /// # Errors
 ///
-/// Returns 400 for JSON of none of the shapes read.
-pub(crate) fn read_json(bytes: &[u8], _limits: &TrackerLimits) -> Result<Export, AppError> {
-    let issues: Many<GhIssue> = serde_json::from_slice(bytes)
-        .map_err(|error| not_a_shape("GitHub Issues", SHAPES, error))?;
+/// Returns 400 for JSON of none of the shapes read, and the error of a conversion past
+/// its deadline.
+pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, AppError> {
+    let issues: Many<GhIssue> = read_lists(bytes, limits, |error| {
+        not_a_shape("GitHub Issues", SHAPES, error)
+    })?;
     let mut export = Export::default();
     for issue in issues.0 {
+        limits.deadline.check()?;
         let number = issue.number.0.clone().unwrap_or_default();
         if issue.pull_request.is_some() {
             export.skipped.push((

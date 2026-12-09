@@ -10,8 +10,8 @@ use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 
 use super::super::adf::RichText;
 use super::super::text::{parse_day, parse_millis};
-use super::super::wire::{Many, Named, Ref, Text, names};
-use super::super::{Export, Issue, IssueComment, TrackerLimits, not_a_shape};
+use super::super::wire::{Many, Named, Ref, Text, names, read_lists, take_item};
+use super::super::{Deadline, Export, Issue, IssueComment, TrackerLimits, not_a_shape};
 use crate::error::AppError;
 
 const SHAPES: &str =
@@ -20,7 +20,8 @@ const SHAPES: &str =
 /// The longest text of a custom field that is kept.
 const CUSTOM_CHARS: usize = 64;
 
-/// What Jira Cloud names the start day and the epic link where `names` does not say.
+/// What Jira Cloud names the start day and the epic link where `names` does not say
+/// (and does not name the field something else).
 const START_FIELD: &str = "customfield_10015";
 const EPIC_FIELD: &str = "customfield_10014";
 
@@ -28,7 +29,43 @@ const EPIC_FIELD: &str = "customfield_10014";
 #[serde(default)]
 struct Search {
     issues: Many<JiraIssue>,
-    names: HashMap<String, String>,
+    names: FieldNames,
+}
+
+/// The names of the fields by their identifiers (the answer's `names`), each counted as
+/// it is read ([`take_item`]); a name that is no text is passed over.
+#[derive(Debug, Default)]
+struct FieldNames(HashMap<String, String>);
+
+impl<'de> Deserialize<'de> for FieldNames {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(FieldNamesVisitor)
+    }
+}
+
+struct FieldNamesVisitor;
+
+impl<'de> Visitor<'de> for FieldNamesVisitor {
+    type Value = FieldNames;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("the names of fields by their identifiers")
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<FieldNames, E> {
+        Ok(FieldNames::default())
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<FieldNames, A::Error> {
+        let mut names = HashMap::new();
+        while let Some(id) = map.next_key::<String>()? {
+            if let Some(name) = map.next_value::<Text>()?.0 {
+                take_item()?;
+                names.insert(id, name);
+            }
+        }
+        Ok(FieldNames(names))
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -121,6 +158,7 @@ impl<'de> Visitor<'de> for FieldsVisitor {
                     if let Some(text) = map.next_value::<Ref>()?.0
                         && text.chars().count() <= CUSTOM_CHARS
                     {
+                        take_item()?;
                         fields.custom.insert(key, text);
                     }
                 }
@@ -137,33 +175,28 @@ impl<'de> Visitor<'de> for FieldsVisitor {
 ///
 /// # Errors
 ///
-/// Returns 400 for JSON of none of the shapes read.
-pub(crate) fn read_json(bytes: &[u8], _limits: &TrackerLimits) -> Result<Export, AppError> {
+/// Returns 400 for JSON of none of the shapes read, 413 for a text larger than a body
+/// holds, and the error of a conversion past its deadline.
+pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, AppError> {
     let array = bytes
         .iter()
         .find(|byte| !byte.is_ascii_whitespace())
         .is_some_and(|byte| *byte == b'[');
+    let shape = |error| not_a_shape("Jira", SHAPES, error);
     let search = if array {
         Search {
-            issues: serde_json::from_slice(bytes)
-                .map_err(|error| not_a_shape("Jira", SHAPES, error))?,
-            names: HashMap::new(),
+            issues: read_lists(bytes, limits, shape)?,
+            names: FieldNames::default(),
         }
     } else {
-        serde_json::from_slice::<Search>(bytes)
-            .map_err(|error| not_a_shape("Jira", SHAPES, error))?
+        read_lists::<Search>(bytes, limits, shape)?
     };
-    let named = |wanted: &str, otherwise: &str| {
-        search
-            .names
-            .iter()
-            .find(|(_, name)| name.eq_ignore_ascii_case(wanted))
-            .map_or_else(|| otherwise.to_owned(), |(id, _)| id.clone())
-    };
-    let start_field = named("Start date", START_FIELD);
-    let epic_field = named("Epic Link", EPIC_FIELD);
+    let start_field = named(&search.names.0, "Start date", START_FIELD);
+    let epic_field = named(&search.names.0, "Epic Link", EPIC_FIELD);
+    let deadline = limits.deadline;
     let mut export = Export::default();
     for issue in search.issues.0 {
+        deadline.check()?;
         let Some(key) = issue.key.0 else {
             return Err(not_a_shape("Jira", SHAPES, "an issue has no `key`"));
         };
@@ -176,27 +209,46 @@ pub(crate) fn read_json(bytes: &[u8], _limits: &TrackerLimits) -> Result<Export,
             key,
             aliases: issue.id.0.into_iter().collect(),
             title: fields.summary.0.unwrap_or_default(),
-            description: fields.description.to_markdown(),
+            description: fields.description.to_markdown(deadline)?,
             status: fields.status.0,
             priority: fields.priority.0,
             kind: fields.kind.0,
             labels: names(fields.labels),
             assignee: fields.assignee.0,
-            start: fields
-                .custom
-                .get(&start_field)
+            start: start_field
+                .and_then(|field| fields.custom.get(field))
                 .and_then(|day| parse_day(day)),
             due: fields.due.0.as_deref().and_then(parse_day),
             parent: fields
                 .parent
                 .0
-                .or_else(|| fields.custom.get(&epic_field).cloned()),
+                .or_else(|| epic_field.and_then(|field| fields.custom.get(field).cloned())),
             blocked_by,
             blocks,
-            comments: fields.comments.0.into_iter().map(comment_of).collect(),
+            comments: fields
+                .comments
+                .0
+                .into_iter()
+                .map(|comment| comment_of(comment, deadline))
+                .collect::<Result<_, _>>()?,
         });
     }
     Ok(export)
+}
+
+/// The custom field `names` names `wanted` (whatever its case; of several, the first
+/// by its identifier), else `otherwise` unless `names` names that field otherwise.
+fn named<'a>(
+    names: &'a HashMap<String, String>,
+    wanted: &str,
+    otherwise: &'a str,
+) -> Option<&'a str> {
+    let found = names
+        .iter()
+        .filter(|(_, name)| name.eq_ignore_ascii_case(wanted))
+        .map(|(id, _)| id.as_str())
+        .min();
+    found.or_else(|| (!names.contains_key(otherwise)).then_some(otherwise))
 }
 
 /// The keys of the issues that block an issue and that it blocks, of its links.
@@ -217,10 +269,11 @@ fn blocking(links: Many<JiraLink>) -> (Vec<String>, Vec<String>) {
     (blocked_by, blocks)
 }
 
-fn comment_of(comment: JiraComment) -> IssueComment {
-    IssueComment {
+fn comment_of(comment: JiraComment, deadline: Deadline) -> Result<IssueComment, AppError> {
+    deadline.check()?;
+    Ok(IssueComment {
         author: comment.author.0.unwrap_or_default(),
-        markdown: comment.body.to_markdown(),
+        markdown: comment.body.to_markdown(deadline)?,
         created_at: comment.created.0.as_deref().and_then(parse_millis),
-    }
+    })
 }

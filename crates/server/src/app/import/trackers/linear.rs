@@ -6,7 +6,8 @@
 //! board's title. Linear writes no comments or relations in CSV.
 //!
 //! JSON: issues of Linear's GraphQL API (`{"data": {"issues": {"nodes": [...]}}}`,
-//! `{"issues": {"nodes": [...]}}`, `{"issues": [...]}` or an array): `identifier`,
+//! `{"issues": {"nodes": [...]}}`, `{"issues": [...]}` or an array): `identifier` (and
+//! `id`, which other issues may name it by),
 //! `title`, `description`, `state` (or `status`), `priorityLabel` (or `priority`, 0 to
 //! 4), `labels`, `assignee`, `dueDate`, `parent`, `project` or `team`, `comments`
 //! (`body`, `user`, `createdAt`), `relations` of the type `blocks` (issues it blocks)
@@ -16,7 +17,7 @@ use serde::Deserialize;
 
 use super::table::{Table, cell};
 use super::text::{non_blank, parse_day, parse_millis, split_list};
-use super::wire::{Many, Named, Ref, Text, names};
+use super::wire::{Many, Named, Ref, Text, names, read_lists};
 use super::{Export, Issue, IssueComment, TrackerLimits, not_a_shape};
 use crate::error::AppError;
 
@@ -32,7 +33,7 @@ const PRIORITIES: [&str; 5] = ["No priority", "Urgent", "High", "Medium", "Low"]
 /// Returns 400 for a CSV without the columns `ID` and `Title`, and the errors of
 /// [`Table::read`].
 pub(crate) fn read_csv(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, AppError> {
-    let table = Table::read(bytes, limits)?;
+    let table = Table::read(bytes, limits, &[])?;
     if !table.has_all(&["ID", "Title"]) {
         return Err(AppError::bad_request(
             "not a Linear CSV export: it has no columns `ID` and `Title`",
@@ -69,6 +70,7 @@ pub(crate) fn read_csv(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, A
 #[serde(default)]
 struct LinearIssue {
     identifier: Text,
+    id: Text,
     title: Text,
     description: Text,
     state: Named,
@@ -121,17 +123,18 @@ struct Answer {
 ///
 /// # Errors
 ///
-/// Returns 400 for JSON of none of the shapes read.
-pub(crate) fn read_json(bytes: &[u8], _limits: &TrackerLimits) -> Result<Export, AppError> {
+/// Returns 400 for JSON of none of the shapes read, and the error of a conversion past
+/// its deadline.
+pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, AppError> {
     let array = bytes
         .iter()
         .find(|byte| !byte.is_ascii_whitespace())
         .is_some_and(|byte| *byte == b'[');
     let bad = |error: serde_json::Error| not_a_shape("Linear", SHAPES, error);
     let issues = if array {
-        serde_json::from_slice::<Many<LinearIssue>>(bytes).map_err(bad)?
+        read_lists::<Many<LinearIssue>>(bytes, limits, bad)?
     } else {
-        let answer: Answer = serde_json::from_slice(bytes).map_err(bad)?;
+        let answer: Answer = read_lists(bytes, limits, bad)?;
         answer
             .data
             .or(answer.issues)
@@ -140,6 +143,7 @@ pub(crate) fn read_json(bytes: &[u8], _limits: &TrackerLimits) -> Result<Export,
     };
     let mut export = Export::default();
     for issue in issues.0 {
+        limits.deadline.check()?;
         let Some(key) = issue.identifier.0 else {
             return Err(not_a_shape(
                 "Linear",
@@ -161,6 +165,7 @@ pub(crate) fn read_json(bytes: &[u8], _limits: &TrackerLimits) -> Result<Export,
         });
         export.issues.push(Issue {
             key,
+            aliases: issue.id.0.into_iter().collect(),
             title: issue.title.0.unwrap_or_default(),
             description: issue.description.0.unwrap_or_default(),
             status: issue.state.0.or(issue.status.0),

@@ -72,7 +72,10 @@ fn property_id(board: &Container, name: &str) -> String {
 fn card<'a>(blocks: &'a [Block], title: &str) -> &'a Block {
     blocks
         .iter()
-        .find(|block| block.block_type == BlockType::Card && block.title == title)
+        .find(|block| {
+            block.block_type == BlockType::Card
+                && (block.title == title || block.title.ends_with(&format!(" {title}")))
+        })
         .unwrap_or_else(|| panic!("no card {title}"))
 }
 
@@ -118,6 +121,15 @@ async fn jira_csv_imports_a_board_with_keys_parents_relations_and_comments() {
     let api = card(&blocks, "Build API");
     let ui = card(&blocks, "Ship UI");
     assert_eq!(api.fields["properties"][&key], json!("DEV-108"));
+    assert_eq!(
+        api.title, "DEV-108 Build API",
+        "the tracker's key leads the stored title, which search reads"
+    );
+    assert!(
+        api.number.is_some_and(|number| number != 108),
+        "the board numbers its cards anew: {:?}",
+        api.number
+    );
     assert_eq!(api.parent_id, epic.id, "the parent is the epic's card");
     assert_eq!(
         predecessors(ui, &relation),

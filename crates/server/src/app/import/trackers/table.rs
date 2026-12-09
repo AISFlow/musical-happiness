@@ -1,6 +1,9 @@
 //! A tracker's CSV export, read whole: its header and rows, its columns found by name
 //! whatever their case, and a name a header repeats (Jira's `Comment`, `Labels`) read
-//! as every column of it.
+//! as every column of it. Each row is held as one buffer of its text, and the comments
+//! of an export are counted as its rows are read.
+
+use csv::StringRecord;
 
 use super::TrackerLimits;
 use super::too_many;
@@ -10,17 +13,24 @@ use crate::error::AppError;
 #[derive(Debug, Default)]
 pub(crate) struct Table {
     headers: Vec<String>,
-    rows: Vec<Vec<String>>,
+    rows: Vec<StringRecord>,
 }
 
 impl Table {
-    /// Reads `bytes` (UTF-8, its BOM taken off before) as CSV with a header row.
+    /// Reads `bytes` (UTF-8, its BOM taken off before) as CSV with a header row whose
+    /// columns named one of `comments` (whatever their case) hold a comment each.
     ///
     /// # Errors
     ///
     /// Returns 400 for text that is no UTF-8 or no CSV, and 413 past the rows
-    /// ([`TrackerLimits::issues`]) or columns ([`TrackerLimits::columns`]).
-    pub(crate) fn read(bytes: &[u8], limits: &TrackerLimits) -> Result<Self, AppError> {
+    /// ([`TrackerLimits::issues`]), the columns ([`TrackerLimits::columns`]) or the
+    /// comments ([`TrackerLimits::comments`], the cells of those columns that are not
+    /// blank), before any cell is converted.
+    pub(crate) fn read(
+        bytes: &[u8],
+        limits: &TrackerLimits,
+        comments: &[&str],
+    ) -> Result<Self, AppError> {
         let text = std::str::from_utf8(bytes).map_err(|error| {
             AppError::bad_request(format_args!("the CSV export is not UTF-8: {error}"))
         })?;
@@ -37,25 +47,35 @@ impl Table {
         if headers.len() > limits.columns {
             return Err(too_many("columns", limits.columns));
         }
-        let mut rows = Vec::new();
+        let mut table = Self {
+            headers,
+            rows: Vec::new(),
+        };
+        let comment_columns = table.columns(comments);
+        let mut comment_count = 0_usize;
         for record in reader.records() {
             let record = record.map_err(|error| bad_csv(&error))?;
             if record.iter().all(|cell| cell.trim().is_empty()) {
                 continue;
             }
-            if rows.len() >= limits.issues {
+            limits.deadline.check()?;
+            if table.rows.len() >= limits.issues {
                 return Err(too_many("rows", limits.issues));
             }
             if record.len() > limits.columns {
                 return Err(too_many("columns", limits.columns));
             }
-            rows.push(record.iter().map(str::to_owned).collect());
+            comment_count += cells(&record, &comment_columns).len();
+            if comment_count > limits.comments {
+                return Err(too_many("comments", limits.comments));
+            }
+            table.rows.push(record);
         }
-        Ok(Self { headers, rows })
+        Ok(table)
     }
 
     /// The rows, in the order of the file.
-    pub(crate) fn rows(&self) -> &[Vec<String>] {
+    pub(crate) fn rows(&self) -> &[StringRecord] {
         &self.rows
     }
 
@@ -86,18 +106,16 @@ impl Table {
 }
 
 /// The cell of `row` in `column`, trimmed: `""` where the row or the column has none.
-pub(crate) fn cell(row: &[String], column: Option<usize>) -> &str {
-    column
-        .and_then(|at| row.get(at))
-        .map_or("", |text| text.trim())
+pub(crate) fn cell(row: &StringRecord, column: Option<usize>) -> &str {
+    column.and_then(|at| row.get(at)).map_or("", str::trim)
 }
 
 /// The cells of `row` in `columns` that are not blank, trimmed.
-pub(crate) fn cells<'a>(row: &'a [String], columns: &[usize]) -> Vec<&'a str> {
+pub(crate) fn cells<'a>(row: &'a StringRecord, columns: &[usize]) -> Vec<&'a str> {
     columns
         .iter()
         .filter_map(|&at| row.get(at))
-        .map(|text| text.trim())
+        .map(str::trim)
         .filter(|text| !text.is_empty())
         .collect()
 }

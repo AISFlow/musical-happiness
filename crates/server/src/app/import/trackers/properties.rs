@@ -44,8 +44,14 @@ pub(crate) struct Choice {
 impl Choice {
     /// The option of `label` (whatever its case) and its place among the options.
     fn find(&self, label: &str) -> Option<&(String, usize)> {
-        self.by_label.get(&label.trim().to_lowercase())
+        self.by_label.get(&option_key(label))
     }
+}
+
+/// What an option is found by: its label as it is kept (trimmed, at most
+/// [`OPTION_CHARS`] characters), whatever its case.
+fn option_key(label: &str) -> String {
+    truncate_chars(label.trim(), OPTION_CHARS).to_lowercase()
 }
 
 /// The properties of a board of issues.
@@ -203,14 +209,14 @@ fn choice<'a>(
     let mut over = false;
     for label in labels {
         let label = truncate_chars(label.trim(), OPTION_CHARS);
-        if label.is_empty() || lowered.contains(&label.to_lowercase()) {
+        if label.is_empty() || lowered.contains(&option_key(&label)) {
             continue;
         }
         if seen.len() >= most {
             over = true;
             continue;
         }
-        lowered.insert(label.to_lowercase());
+        lowered.insert(option_key(&label));
         seen.push(label);
     }
     if over {
@@ -237,7 +243,7 @@ fn choice<'a>(
         let color = palette.color(rank, place);
         choice
             .by_label
-            .insert(label.to_lowercase(), (option_id.clone(), place));
+            .insert(option_key(&label), (option_id.clone(), place));
         choice.option_ids.push(option_id.clone());
         options.push(PropertyOption::new(option_id, label, color));
     }

@@ -18,6 +18,8 @@ use crate::app::import::staged::StagedArchive;
 use crate::app::import::summary::{BundleLimits, ImportFormat, ImportWarningCode};
 use crate::error::ErrorKind;
 
+mod bounds;
+
 fn limits() -> TrackerLimits {
     TrackerLimits::of(&BundleLimits::default())
 }
@@ -35,11 +37,15 @@ fn property<'a>(archive: &'a StagedArchive, name: &str) -> &'a CardPropertyDefin
         .unwrap_or_else(|| panic!("no property {name}"))
 }
 
+/// The card of the issue titled `title`: its title, after the issue's key.
 fn card<'a>(archive: &'a StagedArchive, title: &str) -> &'a Block {
     archive.containers[0]
         .blocks
         .iter()
-        .find(|block| block.block_type == BlockType::Card && block.title == title)
+        .find(|block| {
+            block.block_type == BlockType::Card
+                && (block.title == title || block.title.ends_with(&format!(" {title}")))
+        })
         .unwrap_or_else(|| panic!("no card {title}"))
 }
 
@@ -131,10 +137,14 @@ fn jira_csv_makes_a_board_with_keys_parents_relations_and_comments() {
     assert_eq!(comments.len(), 2);
     let first = body_text(comments[0]);
     assert!(
-        first.contains("가져옴: bob") && first.contains("good"),
+        first.contains("가져옴: bob · 2024-03-31 06:49 UTC") && first.contains("good"),
         "{first}"
     );
-    assert!(comments[0].created_at < comments[1].created_at);
+    let second = body_text(comments[1]);
+    assert!(
+        second.contains("가져옴: carol · 2024-04-01 09:00 UTC"),
+        "{second}"
+    );
     let views: Vec<&Block> = board
         .blocks
         .iter()
@@ -193,8 +203,11 @@ fn jira_json_reads_adf_links_and_custom_fields() {
         "{description}"
     );
     let comments = comments_of(&archive, rotate);
-    assert!(body_text(comments[0]).contains("가져옴: Eve"));
-    assert_eq!(comments[0].created_at, 1_718_931_600_000);
+    let comment = body_text(comments[0]);
+    assert!(
+        comment.contains("가져옴: Eve · 2024-06-21 01:00 UTC"),
+        "{comment}"
+    );
 }
 
 #[test]
@@ -461,7 +474,8 @@ fn text_nested_deeper_than_a_body_takes_is_kept_as_plain_text() {
 fn markup_and_days_read_as_written() {
     assert_eq!(
         jira_to_markdown(
-            "h1. Title\n* one\n** two\n{noformat}a `b`{noformat}\n[site|https://x.y] [bad|javascript:x] {{mono}}"
+            "h1. Title\n* one\n** two\n{noformat}a `b`{noformat}\n[site|https://x.y] [bad|javascript:x] {{mono}}",
+            limits().deadline
         ),
         "# Title\n- one\n    - two\n\n```\na `b`\n```\n\n[site](<https://x.y>) bad ` mono `"
     );
@@ -469,8 +483,11 @@ fn markup_and_days_read_as_written() {
         {"type": "bulletList", "content": [{"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "a*b"}]}]}]},
         {"type": "taskList", "content": [{"type": "taskItem", "attrs": {"state": "DONE"}, "content": [{"type": "text", "text": "done"}]}]}
     ]});
-    let adf: RichText = serde_json::from_value(adf).expect("an ADF document");
-    assert_eq!(adf.to_markdown(), "- a\\*b\n\n- [x] done");
+    let adf: RichText = serde_json::from_str(&adf.to_string()).expect("an ADF document");
+    assert_eq!(
+        adf.to_markdown(limits().deadline).expect("converted"),
+        "- a\\*b\n\n- [x] done"
+    );
     assert_eq!(
         parse_day("2024-06-03T23:30:00-05:00").as_deref(),
         Some("2024-06-04")
