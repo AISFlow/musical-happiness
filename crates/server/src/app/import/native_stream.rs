@@ -10,7 +10,7 @@
 //! relations dropped or short IDs expanding to 36-char UUIDs), [`recheck_planned_fields`]
 //! validates only those flagged line numbers before any database transaction begins.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{self, BufRead, BufReader};
 
 use fvoci_model::{
@@ -29,7 +29,8 @@ use serde_json::value::RawValue;
 
 use super::archive::{Archive, entry_name};
 use super::places::{self, BlockPlace};
-use super::{ArchiveFiles, ImportOptions, MAX_JSONL_BYTES, file_names_of, missing_files_of};
+use super::staged_authors::MAX_DETECTED_AUTHORS;
+use super::{ArchiveFiles, ImportOptions, MAX_JSONL_BYTES};
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
 use fvoci_store::StoreError;
@@ -83,14 +84,6 @@ pub(super) struct RawArchiveLine {
     #[serde(rename = "type")]
     pub(super) line_type: String,
     pub(super) data: Option<Box<RawValue>>,
-}
-
-/// Optional archive-only metadata carried alongside a `container` JSONL line.
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct ArchiveContainerExtras {
-    file_names: Option<Value>,
-    missing_files: Option<Value>,
 }
 
 /// Typed `block` wire payload keeping `body` as `Option<Box<RawValue>>` so large card/page
@@ -199,12 +192,12 @@ pub(super) fn decode_archive_block(raw_data: &str, line_number: usize) -> Result
 }
 
 /// Lightweight per-block metadata retained across Pass 1 (no body, title, or fields).
-struct BlockMeta {
+pub(crate) struct BlockMeta {
     line_number: usize,
-    id: String,
-    container_idx: Option<usize>,
+    pub(crate) id: String,
+    pub(super) container_idx: Option<usize>,
     parent_id: String,
-    block_type: BlockType,
+    pub(crate) block_type: BlockType,
     is_template: bool,
     diary_date: Option<DiaryDate>,
     invalid: Option<BlockError>,
@@ -223,18 +216,20 @@ struct ArchiveCourseSchedule {
 }
 
 /// Output of Pass 1 for a single `container.jsonl` entry, holding only structural metadata.
-pub(super) struct ScannedBoard {
+pub(crate) struct ScannedBoard {
     pub(super) zip_index: usize,
-    pub(super) dir: String,
-    pub(super) containers: Vec<Container>,
-    pub(super) members: Vec<ContainerMember>,
+    pub(crate) dir: String,
+    pub(crate) containers: Vec<Container>,
+    pub(crate) members: Vec<ContainerMember>,
     pub(super) schedules: Vec<(usize, ValidatedCourseSchedule)>,
-    pub(super) files: ArchiveFiles,
-    blocks: Vec<BlockMeta>,
-    keep: Vec<bool>,
+    pub(crate) files: ArchiveFiles,
+    pub(crate) blocks: Vec<BlockMeta>,
+    pub(crate) keep: Vec<bool>,
     referenced: HashSet<String>,
     pub(super) external_refs: HashSet<String>,
-    pub(super) diaries: u32,
+    pub(crate) diaries: u32,
+    /// The first [`MAX_DETECTED_AUTHORS`] distinct `createdBy` of its blocks.
+    pub(crate) creators: BTreeSet<String>,
 }
 
 /// Compact identifier-renewal plan for Pass 2 of one `container.jsonl` entry.
@@ -325,7 +320,7 @@ pub(super) fn read_bounded_line(
 /// Pass 1: streams a `container.jsonl` entry off the Tokio runtime, validates its containers,
 /// block placements, and kept blocks, and returns lightweight metadata without keeping
 /// block bodies in RAM.
-pub(super) async fn scan_native_board(
+pub(crate) async fn scan_native_board(
     zip: &Archive,
     zip_index: usize,
     dir: String,
@@ -402,6 +397,7 @@ struct ScanAccum {
     blocks: Vec<BlockMeta>,
     referenced: HashSet<String>,
     body_refs: HashSet<String>,
+    creators: BTreeSet<String>,
     current_container_idx: Option<usize>,
 }
 
@@ -419,6 +415,7 @@ impl ScanAccum {
             blocks: Vec::new(),
             referenced: HashSet::new(),
             body_refs: HashSet::new(),
+            creators: BTreeSet::new(),
             current_container_idx: None,
         }
     }
@@ -502,15 +499,7 @@ impl ScanAccum {
                 "a trip cannot be imported from an archive (line {line_number}): import its workbook"
             )));
         }
-        let extras: ArchiveContainerExtras = serde_json::from_str(raw_data).unwrap_or_default();
-        if let Some(file_names) = extras.file_names {
-            let wrapper = serde_json::json!({ "fileNames": file_names });
-            self.files.names.extend(file_names_of(&wrapper));
-        }
-        if let Some(missing_files) = extras.missing_files {
-            let wrapper = serde_json::json!({ "missingFiles": missing_files });
-            self.files.missing.extend(missing_files_of(&wrapper));
-        }
+        recheck::collect_archive_file_extras(&mut self.files, raw_data);
         modified_by.clone_into(&mut container.modified_by);
         container.updated_at = self.now;
         container.deleted_at = None;
@@ -570,6 +559,9 @@ impl ScanAccum {
             .then(|| fvoci_model::entry_date(&block))
             .flatten();
         let is_template = block.is_template();
+        if self.creators.len() < MAX_DETECTED_AUTHORS && fvoci_model::is_id(&block.created_by) {
+            self.creators.insert(block.created_by.clone());
+        }
         let (invalid, needs_fields_recheck) = validate_pass1_block(&mut block, container_state);
         self.blocks.push(BlockMeta {
             line_number,
@@ -654,6 +646,7 @@ impl ScanAccum {
             referenced: self.referenced,
             external_refs,
             diaries,
+            creators: self.creators,
         })
     }
 }
@@ -844,6 +837,7 @@ pub(super) fn build_write_plan(
         referenced,
         external_refs: _,
         diaries: _,
+        creators: _,
     } = scanned;
 
     let mut old_to_new_container: HashMap<String, String> =
@@ -968,7 +962,7 @@ fn assign_block_ids(
     )
 }
 
-mod recheck;
+pub(super) mod recheck;
 pub(super) use recheck::recheck_planned_fields;
 
 #[cfg(test)]

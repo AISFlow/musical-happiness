@@ -4,13 +4,20 @@
 use std::collections::HashSet;
 
 use fvoci_model::{
-    Body, BodyChange, CardPropertyDefinition, ColumnMapping, ColumnTarget, ImportColumn, ImportRow,
-    InferredColumn, PropertyType, SPREADSHEET_INFERENCE_ROWS, SPREADSHEET_MAX_CARD_BYTES,
-    SPREADSHEET_PREVIEW_ROWS, SpreadsheetCards, SpreadsheetPreview, SpreadsheetWarningCode,
-    SpreadsheetWarnings, choose_title_column, infer_column, is_importable_type, json_bytes,
+    Block, BlockType, Body, BodyChange, CardPropertyDefinition, ColumnMapping, ColumnTarget,
+    Container, ContainerKind, ContainerVisibility, ContainersAndBlocks, ImportColumn, ImportRow,
+    InferredColumn, JsonMap, NewOptions, PAGE_ORDER_FIELD, PropertyType,
+    SPREADSHEET_INFERENCE_ROWS, SPREADSHEET_MAX_CARD_BYTES, SPREADSHEET_PREVIEW_ROWS,
+    SpreadsheetCards, SpreadsheetPreview, SpreadsheetWarningCode, SpreadsheetWarnings,
+    choose_title_column, infer_column, is_importable_type, json_bytes, new_id, plan_cards,
+    spread_view_orders,
 };
+use serde_json::{Value, json};
+use unicode_normalization::UnicodeNormalization as _;
 
-use super::read::{Grid, MAX_HEADER_CHARS, too_large};
+use super::super::super::language::Language;
+use super::plan_refusal;
+use super::read::{Grid, MAX_HEADER_CHARS, file_stem, too_large};
 use crate::app::body_of_markdown;
 use crate::error::AppError;
 
@@ -351,5 +358,135 @@ fn body_of_row(
             );
             None
         }
+    }
+}
+
+/// The title of a board made of a spreadsheet: the one asked for, else the file's name
+/// without its extension, else the sheet's name.
+pub(super) fn board_title_of(asked: Option<&str>, file_name: &str, grid: &Grid) -> String {
+    let asked: String = asked.unwrap_or_default().nfc().collect();
+    let title = [
+        asked.trim().to_owned(),
+        file_stem(file_name),
+        grid.selected_sheet.clone(),
+    ]
+    .into_iter()
+    .find(|title| !title.is_empty())
+    .unwrap_or_default();
+    title
+        .chars()
+        .take(fvoci_model::BLOCK_TITLE_MAX_CHARS)
+        .collect()
+}
+
+/// A board made of a spreadsheet, before it is stored.
+pub(super) struct NewBoard {
+    pub(super) made: ContainersAndBlocks,
+    pub(super) cards: Vec<Block>,
+    pub(super) skipped_empty_rows: u32,
+    pub(super) warnings: SpreadsheetWarnings,
+}
+
+/// The board, its views and its cards, made of `mapped`.
+pub(super) fn new_board(
+    workspace_id: String,
+    title: String,
+    mapped: MappedRows,
+    language: Language,
+) -> Result<NewBoard, AppError> {
+    let MappedRows {
+        cards,
+        skipped_empty_rows,
+        mut warnings,
+    } = mapped;
+    let board_id = new_id();
+    let plan = plan_cards(&board_id, &[], cards, NewOptions::Added).map_err(plan_refusal)?;
+    warnings.extend(plan.warnings);
+    let board = Container {
+        id: board_id,
+        workspace_id,
+        visibility: ContainerVisibility::Private,
+        kind: ContainerKind::Board,
+        title,
+        card_properties: plan.card_properties,
+        ..Container::default()
+    };
+    board.validate().map_err(AppError::bad_request)?;
+    let views = views_of(&board, language);
+    Ok(NewBoard {
+        made: ContainersAndBlocks {
+            containers: vec![board],
+            blocks: views,
+        },
+        cards: plan.cards,
+        skipped_empty_rows,
+        warnings,
+    })
+}
+
+/// The views of a board made of a spreadsheet: a table of every property, and, where a
+/// property is a `select`, a kanban grouped by the first, of the others.
+fn views_of(board: &Container, language: Language) -> Vec<Block> {
+    let korean = language == Language::Korean;
+    let all: Vec<&str> = board
+        .card_properties
+        .iter()
+        .map(|def| def.id.as_str())
+        .collect();
+    let mut views = vec![view_block(
+        &board.id,
+        if korean { "표" } else { "Table" },
+        json!({
+            "viewType": "table",
+            "visibleGroups": [],
+            "hiddenGroups": [],
+            "collapsedGroups": [],
+            "shownProperties": all,
+        }),
+    )];
+    let first_select = board
+        .card_properties
+        .iter()
+        .find(|def| def.property_type == PropertyType::Select);
+    if let Some(group) = first_select {
+        let groups: Vec<&str> = group
+            .options
+            .iter()
+            .map(|option| option.id.as_str())
+            .collect();
+        let shown: Vec<&str> = all.iter().copied().filter(|id| *id != group.id).collect();
+        views.push(view_block(
+            &board.id,
+            if korean { "보드" } else { "Board" },
+            json!({
+                "viewType": "board",
+                "groupBy": group.id,
+                "visibleGroups": groups,
+                "hiddenGroups": [""],
+                "collapsedGroups": [],
+                "shownProperties": shown,
+            }),
+        ));
+    }
+    let orders = spread_view_orders(views.len());
+    for (view, order) in views.iter_mut().zip(orders) {
+        view.fields
+            .insert(PAGE_ORDER_FIELD.to_owned(), Value::String(order));
+    }
+    views
+}
+
+fn view_block(board_id: &str, title: &str, fields: Value) -> Block {
+    let fields = match fields {
+        Value::Object(map) => map,
+        _ => JsonMap::new(),
+    };
+    Block {
+        id: new_id(),
+        container_id: board_id.to_owned(),
+        block_type: BlockType::View,
+        title: title.to_owned(),
+        fields,
+        ..Block::default()
     }
 }

@@ -247,6 +247,7 @@ mod tests {
         let row = |title: &str| ParsedCsvRow {
             title: title.to_owned(),
             properties: JsonMap::new(),
+            authors: Vec::new(),
         };
         let rows = [row("Café"), row("cafe\u{301}")];
         let page = "Tasks/café 0123456789abcdef0123456789abcdef.md";

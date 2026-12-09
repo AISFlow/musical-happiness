@@ -171,15 +171,16 @@ describe('reading an address', () => {
     forgetFragmentToken('verify-email');
   });
 
-  it('reads a trip at its tab, a tab it has not as the plan, and nothing with more or less', () => {
+  it('reads a trip at its note and pane, a pane it has not as the notes, and nothing with more or less', () => {
     expect(parseRoute('/w/t/trips/x', '')).toEqual({ kind: 'trip', workspaceId: 't', tripId: 'x' });
-    expect(parseRoute('/w/t/trips/x', '', '?tab=expenses')).toEqual({
+    expect(parseRoute('/w/t/trips/x', '', '?note=n&tab=money')).toEqual({
       kind: 'trip',
       workspaceId: 't',
       tripId: 'x',
-      tripTab: 'expenses',
+      tripTab: 'money',
+      tripNote: 'n',
     });
-    expect(parseRoute('/w/t/trips/x', '', '?tab=elsewhere')).toEqual({
+    expect(parseRoute('/w/t/trips/x', '', '?tab=bookings')).toEqual({
       kind: 'trip',
       workspaceId: 't',
       tripId: 'x',
@@ -187,9 +188,9 @@ describe('reading an address', () => {
     expect(parseRoute('/w/t/trips', '')).toEqual({ kind: 'unknown' });
     expect(parseRoute('/w/t/trips/x/more', '')).toEqual({ kind: 'unknown' });
     expect(parseRoute('/w/t/trips/x/more/still', '')).toEqual({ kind: 'unknown' });
-    expect(routePath({ kind: 'trip', workspaceId: 't', tripId: 'x', tripTab: 'prep' }, '')).toBe(
-      '/w/t/trips/x?tab=prep',
-    );
+    expect(
+      routePath({ kind: 'trip', workspaceId: 't', tripId: 'x', tripTab: 'map', tripNote: 'n' }, ''),
+    ).toBe('/w/t/trips/x?note=n&tab=map');
   });
 
   it('does not know other addresses, the old ones among them', () => {
