@@ -242,3 +242,98 @@ async fn a_site_shows_no_cover_nor_icon_of_anything_else() {
     }
     th.teardown().await;
 }
+
+/// A copy of a site takes no synced block, which stays in its own workspace, nor a
+/// button that would act on a board or page of the site's workspace, whose label stays
+/// as plain text; a button whose steps act on the copy alone comes along as it was.
+#[tokio::test]
+async fn a_copy_of_a_site_takes_no_synced_block_nor_a_button_that_acts_elsewhere() {
+    let th = Setup::local_mode()
+        .configure(|config| "open".clone_into(&mut config.org_creation))
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let owner = &th.client;
+    let mine = made(owner, TEST_WS, "private", "Copied guide").await;
+    let synced = owner
+        .post(
+            &format!("{TEST_WS}/synced-blocks"),
+            &json!({
+                "sourceContainerId": mine.wiki,
+                "title": "Shared steps",
+                "bodyJson": {"type": "doc", "content": [{"type": "paragraph", "content": [
+                    {"type": "text", "text": "SYNCED-WORDS"},
+                ]}]},
+            }),
+        )
+        .await;
+    synced.check_created();
+    let synced = synced.value()["id"].as_str().expect("an id").to_owned();
+    let elsewhere = json!([{"type": "create_card", "boardId": mine.board, "title": "Task"}]);
+    let here = json!([{"type": "insert_blocks", "placement": "below", "markdown": "Notes"}]);
+    let button = |label: &str, actions: &Value| {
+        json!({"type": "actionButton",
+            "attrs": {"label": label, "actionsJson": actions.to_string()}})
+    };
+    page_holds(
+        owner,
+        &mine,
+        &[
+            json!({"type": "syncedBlock", "attrs": {"id": synced}}),
+            button("Make a card", &elsewhere),
+            button("Add notes", &here),
+        ],
+    )
+    .await;
+    owner
+        .put(
+            &format!("{TEST_WS}/containers/{}/public-site", mine.wiki),
+            &json!({"slug": "copied-guide", "enabled": true, "allowTemplateClone": true}),
+        )
+        .await
+        .check_ok();
+
+    let reader = &th.client2;
+    let theirs = reader.post("/org", &json!({"name": "Readers"})).await;
+    theirs.check_created();
+    let theirs = theirs.value()["id"]
+        .as_str()
+        .expect("a workspace")
+        .to_owned();
+    let into = json!({"workspaceId": theirs});
+    let copied = reader.post("/public/sites/copied-guide/clone", &into).await;
+    copied.check_created();
+    let copy = copied.value()["container"]["id"]
+        .as_str()
+        .expect("a copy")
+        .to_owned();
+    let at = format!("/w/{theirs}");
+    let tree = reader.get(&format!("{at}/wikis/{copy}/pages")).await;
+    let page = tree.value()[0]["id"].as_str().expect("a page").to_owned();
+    let page = reader.get(&format!("{at}/wikis/{copy}/pages/{page}")).await;
+    page.check_ok();
+    let text = page.text();
+    for gone in [
+        "syncedBlock",
+        "SYNCED-WORDS",
+        &synced,
+        &mine.board,
+        "create_card",
+    ] {
+        assert!(!text.contains(gone), "{gone} is copied: {text}");
+    }
+    let kept: Vec<Value> = page.value()["body"]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|node| node["type"] == "actionButton")
+        .cloned()
+        .collect();
+    assert_eq!(kept.len(), 1, "{text}");
+    assert_eq!(kept[0]["attrs"]["label"], "Add notes", "{text}");
+    assert_eq!(kept[0]["attrs"]["actionsJson"], here.to_string(), "{text}");
+    let label = json!({"type": "paragraph", "content": [{"type": "text", "text": "Make a card"}]});
+    assert_eq!(page.value()["body"]["content"][2], label, "{text}");
+    th.teardown().await;
+}
