@@ -313,4 +313,24 @@ pub(super) const LIBRARY_ROUTES: &[(&str, &str, &str)] = &[
         "/containers/{containerId}/blocks/{blockId}/citations/{citationId}",
         "deleteBlockCitation",
     ),
+    (
+        "GET",
+        "/library/citekeys?keys=kim2026parity",
+        "resolveCitekeys",
+    ),
+    (
+        "GET",
+        "/library/export?format=bibtex",
+        "exportLibraryBibliography",
+    ),
+    (
+        "GET",
+        "/containers/{containerId}/blocks/{blockId}/bibliography?format=ris",
+        "exportBlockBibliography",
+    ),
+    (
+        "GET",
+        "/containers/{containerId}/blocks/{blockId}/overleaf",
+        "exportBlockOverleaf",
+    ),
 ];

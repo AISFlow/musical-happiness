@@ -60,10 +60,12 @@ pub(super) enum Tool {
     CreateReviewCard,
     SetAutomationEnabled,
     PaperIngestIdentifier,
+    PaperResolveCitations,
+    PaperExportBibliography,
 }
 
 /// Every tool, in the order they are listed: those that read, then those that write.
-pub(super) const TOOLS: [Tool; 29] = [
+pub(super) const TOOLS: [Tool; 31] = [
     Tool::ListWorkspaces,
     Tool::GetWorkspaceOverview,
     Tool::FindPeople,
@@ -83,6 +85,8 @@ pub(super) const TOOLS: [Tool; 29] = [
     Tool::ListAutomations,
     Tool::PaperSearch,
     Tool::PaperReadPages,
+    Tool::PaperResolveCitations,
+    Tool::PaperExportBibliography,
     Tool::SaveCard,
     Tool::SaveCards,
     Tool::SavePageOrUnit,
@@ -133,6 +137,8 @@ impl Tool {
             Self::CreateReviewCard => "create_review_card",
             Self::SetAutomationEnabled => "set_automation_enabled",
             Self::PaperIngestIdentifier => "paper_ingest_identifier",
+            Self::PaperResolveCitations => "paper_resolve_citations",
+            Self::PaperExportBibliography => "paper_export_bibliography",
         }
     }
 
@@ -339,6 +345,12 @@ async fn run(tool: Tool, app: &App, caller: &Caller, arguments: Value) -> Result
         }
         Tool::PaperSearch => papers::paper_search(app, caller, decode(arguments)?).await,
         Tool::PaperReadPages => papers::paper_read_pages(app, caller, decode(arguments)?).await,
+        Tool::PaperResolveCitations => {
+            papers::paper_resolve_citations(app, caller, decode(arguments)?).await
+        }
+        Tool::PaperExportBibliography => {
+            papers::paper_export_bibliography(app, caller, decode(arguments)?).await
+        }
         Tool::SaveCard => writes::save_card(app, caller, decode(arguments)?).await,
         Tool::SaveCards => writes::save_cards(app, caller, decode(arguments)?).await,
         Tool::SavePageOrUnit => writes::save_page_or_unit(app, caller, decode(arguments)?).await,

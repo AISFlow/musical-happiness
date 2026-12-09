@@ -3,7 +3,9 @@
 //! (`library_ingest_jobs`), owner/workspace visibility transitions, and card/wiki citations
 //! with permission-filtered Lab Citation Backlinks (`paper_citations`).
 
+pub(crate) mod body_citations;
 pub mod citations;
+pub mod citekeys;
 pub mod items;
 pub mod jobs;
 pub mod pages;

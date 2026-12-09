@@ -2,7 +2,10 @@
 //! and ingestion state types, bounded pure-Rust `.bib`/`.ris` parsing, and API wire shapes.
 
 mod bibliography;
+pub mod citekey;
+pub mod export;
 mod identifiers;
+pub mod inline_citation;
 pub mod passages;
 mod wire;
 

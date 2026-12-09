@@ -67,8 +67,8 @@ fn a_token_that_reads_is_told_of_every_tool_but_those_that_write() {
             "paper_ingest_identifier",
         ]
     );
-    assert_eq!(all.len(), 29);
-    assert_eq!(read.len(), 19);
+    assert_eq!(all.len(), 31);
+    assert_eq!(read.len(), 21);
     for tool in TOOLS {
         assert_eq!(
             read.iter().any(|name| name == tool.name()),

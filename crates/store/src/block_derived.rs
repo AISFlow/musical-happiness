@@ -15,6 +15,7 @@ use serde_json::Value;
 use crate::db::{Id, OptTime, Param, Scope};
 use crate::error::StoreError;
 use crate::file_refs::{self, NewBodyFiles};
+use crate::paper::body_citations;
 use crate::search_outbox;
 use crate::{
     body_docs, body_links, body_versions, comment_versions, containers, diaries, unit_progress,
@@ -50,7 +51,8 @@ pub(crate) enum Before<'a> {
 
 /// Brings what follows from `block` up to it, as it was just written: the files it
 /// shows ([`file_refs::refresh`], which asks about the files of its body as
-/// `new_files` says), the blocks its body names ([`body_links::refresh`]), the day an
+/// `new_files` says), the blocks its body names ([`body_links::refresh`]) and the keys
+/// it cites ([`body_citations::refresh`]), the day an
 /// entry is of ([`diaries::refresh`], which refuses a second entry of a day), and the
 /// search server's document of it.
 ///
@@ -66,6 +68,7 @@ pub(crate) async fn refresh(
     diaries::refresh(scope, block, Refreshing(())).await?;
     file_refs::refresh(scope, block, new_files, Refreshing(())).await?;
     body_links::refresh(scope, block, Refreshing(())).await?;
+    body_citations::refresh(scope, block, Refreshing(())).await?;
     refresh_card_derived(scope, block).await?;
     let told = match before {
         Before::Absent | Before::Unknown => is_searched(block),
@@ -171,6 +174,7 @@ pub(crate) async fn forget_block(
         .bind(Id(block_id))
         .push_bind(" OR target_id = ", Id(block_id));
     scope.execute(links).await?;
+    body_citations::forget_block(scope, block_id).await?;
 
     let org = scope.has_org().then(|| scope.org()).transpose()?;
     for prefix in [
@@ -224,6 +228,7 @@ pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), Stor
     body_docs::forget_gone_blocks(scope).await?;
     body_versions::forget_gone_blocks(scope).await?;
     body_links::forget_gone_blocks(scope).await?;
+    body_citations::forget_gone_blocks(scope).await?;
     unit_progress::forget_gone_blocks(scope).await?;
     unit_reviews::forget_gone_blocks(scope).await?;
     crate::favorites::forget_gone_targets(scope).await?;
@@ -246,6 +251,7 @@ pub(crate) async fn refresh_new_cards(
     new_files: NewBodyFiles,
 ) -> Result<(), StoreError> {
     body_links::put_down_new(scope, cards, Refreshing(())).await?;
+    body_citations::put_down_new(scope, cards, Refreshing(())).await?;
     let mut org_id = None;
     for card in cards {
         if !card.shown_files().is_empty() {

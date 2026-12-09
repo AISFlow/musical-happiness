@@ -1,0 +1,456 @@
+//! Inline `[@citekey]` citations (Wave 28A): what a key names for each reader and never
+//! for another, the backlinks a body's citations make and unmake as it is written, put in
+//! the trash and brought back, `.bib`/`.ris` downloads, the Overleaf bundle, and the MCP
+//! tools.
+
+use std::io::{Cursor, Read as _};
+
+use fvoci_model::{ContainerMember, ContainerRole, ContainerVisibility};
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+
+use crate::collab::{editing, joined, paragraphs};
+use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::mcp::{agent_of, called};
+
+/// Imports `text` (BibTeX or RIS) into `client`'s library: the items made.
+async fn imported(client: &Client, text: &str, format: &str) -> Vec<Value> {
+    let answer: Value = Client::send(
+        client
+            .request(
+                Method::POST,
+                &format!("{TEST_WS}/library/import/bibliography?format={format}"),
+            )
+            .header("Content-Type", "text/plain")
+            .body(text.to_owned()),
+    )
+    .await
+    .ok_json();
+    answer["items"].as_array().expect("items").clone()
+}
+
+fn cites(text: &str) -> Value {
+    json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": text}]}
+    ]})
+}
+
+/// A card made by `client` on `board` with a body of `text`: its identifier.
+async fn card_citing(client: &Client, board: &str, text: &str) -> Value {
+    client
+        .post(
+            &format!("{TEST_WS}/boards/{board}/cards"),
+            &json!({"title": "Notes", "body": cites(text)}),
+        )
+        .await
+        .created_json()
+}
+
+async fn resolved(client: &Client, keys: &str) -> Value {
+    client
+        .get(&format!("{TEST_WS}/library/citekeys?keys={keys}"))
+        .await
+        .ok_json()
+}
+
+/// The backlinks `client` reads of their item `key`.
+async fn backlinks(client: &Client, item_key: &str) -> Vec<Value> {
+    let detail: Value = client
+        .get(&format!("{TEST_WS}/library/items/{item_key}"))
+        .await
+        .ok_json();
+    detail["backlinks"].as_array().expect("backlinks").clone()
+}
+
+fn blocks_of(links: &[Value]) -> Vec<&str> {
+    links
+        .iter()
+        .map(|link| link["blockId"].as_str().expect("a block"))
+        .collect()
+}
+
+async fn open_board_with(ts: &TestServer, editor: &Client) -> String {
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    ts.client
+        .add_member_in(
+            TEST_WORKSPACE_ID,
+            &ContainerMember {
+                container_id: board.id.clone(),
+                user_id: editor.me().await.id,
+                role: ContainerRole::Editor,
+                synthetic: false,
+                inherited_role: None,
+            },
+        )
+        .await
+        .check_ok();
+    board.id
+}
+
+const ATTENTION: &str = "@article{vaswani2017attention,\n  title = {Attention Is All You Need},\n  author = {Vaswani, Ashish},\n  year = {2017}\n}\n";
+
+/// Alice's private paper is named for Alice only: Bob, who cites its key, is told of
+/// nothing, his own import of the paper takes the key as if hers were not there, and
+/// once she shares it, it is what the key names for him too, and his next one is `-b`.
+#[tokio::test]
+async fn a_key_names_only_what_its_reader_sees() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let (alice, bob) = (&ts.client, &ts.client2);
+    let items = imported(alice, ATTENTION, "bibtex").await;
+    assert_eq!(
+        items[0]["citekey"], "vaswani2017attention",
+        "a key given is kept"
+    );
+    let alices = items[0]["itemKey"].as_str().expect("key").to_owned();
+    let board = open_board_with(&ts, bob).await;
+    let card = card_citing(
+        bob,
+        &board,
+        "As shown [@vaswani2017attention; @nobody2020].",
+    )
+    .await;
+    let card_id = card["id"].as_str().expect("id");
+
+    let for_bob = resolved(bob, "vaswani2017attention,nobody2020").await;
+    assert_eq!(
+        for_bob,
+        json!({"citations": [
+            {"key": "vaswani2017attention", "item": null},
+            {"key": "nobody2020", "item": null}
+        ]})
+    );
+    let for_alice = resolved(alice, "VASWANI2017attention").await;
+    assert_eq!(for_alice["citations"][0]["item"]["itemKey"], json!(alices));
+    assert_eq!(
+        for_alice["citations"][0]["item"]["title"],
+        "Attention Is All You Need"
+    );
+    let links = backlinks(alice, &alices).await;
+    assert_eq!(
+        blocks_of(&links),
+        [card_id],
+        "Bob's card cites Alice's paper for her"
+    );
+    assert_eq!(links[0]["inline"], true);
+    let listed: Value = alice
+        .get(&format!("{TEST_WS}/library/items"))
+        .await
+        .ok_json();
+    assert_eq!(listed["items"][0]["backlinkCount"], 1, "{listed}");
+
+    let bib = bob
+        .get(&format!(
+            "{TEST_WS}/containers/{board}/blocks/{card_id}/bibliography?format=bibtex"
+        ))
+        .await;
+    bib.check_ok();
+    assert!(!bib.text().contains("Attention"), "{}", bib.text());
+    let bobs = imported(bob, ATTENTION, "bibtex").await;
+    assert_eq!(
+        bobs[0]["citekey"], "vaswani2017attention",
+        "her private key takes nothing"
+    );
+
+    alice
+        .post(
+            &format!("{TEST_WS}/library/visibility"),
+            &json!({"items": [{"libraryId": "users/1", "itemKey": alices}], "visibility": "workspace"}),
+        )
+        .await
+        .check_ok();
+    let shared = resolved(bob, "vaswani2017attention").await;
+    // Both items have the key; Bob's own is private, Alice's is the workspace's.
+    assert_eq!(
+        (
+            &shared["citations"][0]["item"]["isOwner"],
+            &shared["citations"][0]["item"]["visibility"]
+        ),
+        (&json!(false), &json!("workspace")),
+        "shared first: {shared}"
+    );
+    let bib = bob
+        .get(&format!(
+            "{TEST_WS}/containers/{board}/blocks/{card_id}/bibliography?format=bibtex"
+        ))
+        .await;
+    assert!(
+        bib.text().contains("@misc{vaswani2017attention,"),
+        "{}",
+        bib.text()
+    );
+    // The same paper by its DOI is another item of Bob's: his own takes the key.
+    let ris = "TY  - JOUR\nTI  - Attention Is All You Need\nAU  - Vaswani, Ashish\nPY  - 2017\nDO  - 10.48550/arXiv.1706.03762\nER  -\n";
+    let made = imported(bob, ris, "ris").await;
+    assert_eq!(made[0]["citekey"], "vaswani2017attention-b");
+    ts.teardown().await;
+}
+
+/// What a card's body cites follows the body: a save that drops the key drops the
+/// backlink, one that writes it again brings it back, the trash takes it and the restore
+/// gives it back, and a body written by the editors together counts as any other.
+#[tokio::test]
+async fn backlinks_follow_the_body_through_saves_the_trash_and_editing_together() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let alice = &ts.client;
+    let items = imported(alice, ATTENTION, "bibtex").await;
+    let item = items[0]["itemKey"].as_str().expect("key").to_owned();
+    let board = open_board_with(&ts, &ts.client2).await;
+    let card = card_citing(alice, &board, "[@vaswani2017attention]").await;
+    let card_id = card["id"].as_str().expect("id").to_owned();
+    assert_eq!(
+        blocks_of(&backlinks(alice, &item).await),
+        [card_id.as_str()]
+    );
+
+    let path = format!("{TEST_WS}/cards/{card_id}");
+    let patched: Value = alice
+        .patch(
+            &path,
+            &json!({"body": cites("no citation"), "readAt": card["updatedAt"]}),
+        )
+        .await
+        .ok_json();
+    assert!(
+        backlinks(alice, &item).await.is_empty(),
+        "the stale edge is gone"
+    );
+    let body = cites("again [@Vaswani2017Attention, p. 3]");
+    alice
+        .patch(
+            &path,
+            &json!({"body": body, "readAt": patched["updatedAt"]}),
+        )
+        .await
+        .check_ok();
+    assert_eq!(
+        blocks_of(&backlinks(alice, &item).await),
+        [card_id.as_str()]
+    );
+
+    alice
+        .post(
+            &format!("{TEST_WS}/boards/{board}/cards/batch-delete"),
+            &json!({"cardIds": [card_id]}),
+        )
+        .await
+        .check_no_content();
+    assert!(
+        backlinks(alice, &item).await.is_empty(),
+        "a card in the trash cites nothing"
+    );
+    crate::blocks::restore_card(alice, &board, &card_id)
+        .await
+        .check_ok();
+    assert_eq!(
+        blocks_of(&backlinks(alice, &item).await),
+        [card_id.as_str()]
+    );
+
+    let together = editing(&ts, &paragraphs(&["plain"])).await;
+    let collab = together.app.collab().clone();
+    let (editor, epoch) = joined(&collab, &together.app, &together.card_id, 7).await;
+    let update = editor.append_paragraph("typed [@vaswani2017attention]");
+    collab
+        .take(
+            &together.app,
+            &together.card_id,
+            epoch,
+            &together.user1,
+            &update,
+        )
+        .await
+        .expect("taken");
+    collab
+        .write_body(&together.app, &together.card_id)
+        .await
+        .expect("written");
+    let mut cited = blocks_of(&backlinks(alice, &item).await)
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    cited.sort();
+    let mut expected = vec![card_id, together.card_id];
+    expected.sort();
+    assert_eq!(cited, expected);
+    ts.teardown().await;
+}
+
+/// The general purpose flags of each local header of `zip`, by the entry's name.
+fn local_flags(zip: &[u8]) -> Vec<(String, u16)> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(offset) = zip[at..].windows(4).position(|w| w == b"PK\x03\x04") {
+        let start = at + offset;
+        let flags = u16::from_le_bytes([zip[start + 6], zip[start + 7]]);
+        let name_len = usize::from(u16::from_le_bytes([zip[start + 26], zip[start + 27]]));
+        let name = &zip[start + 30..start + 30 + name_len];
+        found.push((String::from_utf8_lossy(name).into_owned(), flags));
+        at = start + 30 + name_len;
+    }
+    found
+}
+
+fn entry(zip: &[u8], name: &str) -> String {
+    let mut archive = zip::ZipArchive::new(Cursor::new(zip)).expect("a ZIP");
+    let mut file = archive.by_name(name).expect(name);
+    let mut text = String::new();
+    file.read_to_string(&mut text).expect("UTF-8");
+    text
+}
+
+fn header<'a>(response: &'a ApiResponse, name: &str) -> &'a str {
+    response.headers[name].to_str().expect("a header")
+}
+
+/// What LaTeX reads as commands is escaped in BibTeX and kept in RIS; a page's
+/// citations become `\cite` in a ZIP whose names are NFC and marked as UTF-8.
+#[tokio::test]
+async fn bibliographies_escape_and_the_overleaf_bundle_cites() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let alice = &ts.client;
+    let ris = "TY  - JOUR\nTI  - Costs of 100% & $5 {x}_y #1 \\input{/etc/passwd}\nAU  - Kim, Minsoo\nPY  - 2026\nT2  - Journal of A & B\nER  -\n";
+    let made = imported(alice, ris, "ris").await;
+    assert_eq!(made[0]["citekey"], "kim2026costs");
+
+    let bib = alice
+        .get(&format!("{TEST_WS}/library/export?format=bibtex"))
+        .await;
+    bib.check_ok();
+    assert!(header(&bib, "content-type").starts_with("application/x-bibtex"));
+    assert!(header(&bib, "content-disposition").starts_with("attachment"));
+    assert_eq!(header(&bib, "x-content-type-options"), "nosniff");
+    let text = bib.text();
+    assert!(
+        text.contains(
+            "Costs of 100\\% \\& \\$5 \\{x\\}\\_y \\#1 \\textbackslash{}input\\{/etc/passwd\\}"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("\\input{"), "{text}");
+    let ris_out = alice
+        .get(&format!("{TEST_WS}/library/export?format=ris"))
+        .await;
+    assert!(
+        ris_out
+            .text()
+            .contains("TI  - Costs of 100% & $5 {x}_y #1 \\input{/etc/passwd}\r\n")
+    );
+    let refused = alice
+        .get(&format!("{TEST_WS}/library/export?format=xml"))
+        .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+
+    let wiki: Value = alice
+        .post(
+            &format!("{TEST_WS}/wikis"),
+            &json!({"title": "Lab", "visibility": "open"}),
+        )
+        .await
+        .created_json();
+    let wiki = wiki["id"].as_str().expect("id").to_owned();
+    let pages = format!("{TEST_WS}/wikis/{wiki}/pages");
+    let page: Value = alice
+        .post(&pages, &json!({"title": "연구 노트"}))
+        .await
+        .created_json();
+    let page_id = page["id"].as_str().expect("id").to_owned();
+    let body = cites("Costs [@kim2026costs, p. 3] and [@kim2026costs; @missing1].");
+    alice
+        .patch(
+            &format!("{pages}/{page_id}"),
+            &json!({"body": body, "readAt": page["updatedAt"]}),
+        )
+        .await
+        .check_ok();
+    let bundle = alice
+        .get(&format!(
+            "{TEST_WS}/containers/{wiki}/blocks/{page_id}/overleaf"
+        ))
+        .await;
+    bundle.check_ok();
+    assert_eq!(header(&bundle, "content-type"), "application/zip");
+    assert!(header(&bundle, "content-disposition").contains("filename*=UTF-8''"));
+    let flags = local_flags(&bundle.body);
+    assert_eq!(flags.len(), 3, "{flags:?}");
+    for (name, flag) in &flags {
+        assert!(name.starts_with("연구 노트/"), "{name}");
+        assert_ne!(flag & 0x0800, 0, "{name} is marked as UTF-8");
+    }
+    let markdown = entry(&bundle.body, "연구 노트/page.md");
+    assert!(
+        markdown.contains("\\cite[p. 3]{kim2026costs}"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("\\cite{kim2026costs,missing1}"),
+        "{markdown}"
+    );
+    assert!(!markdown.contains('\u{E000}'), "{markdown}");
+    let main = entry(&bundle.body, "연구 노트/main.tex");
+    assert!(main.contains("\\bibliography{references}"), "{main}");
+    let references = entry(&bundle.body, "연구 노트/references.bib");
+    assert!(
+        references.contains("@article{kim2026costs,"),
+        "{references}"
+    );
+    assert!(
+        references.contains("% Cited with no entry here: missing1"),
+        "{references}"
+    );
+    ts.teardown().await;
+}
+
+/// A diary entry that writes `[@key]` cites nothing anyone can follow: no row is kept.
+#[tokio::test]
+async fn a_diary_entry_cites_nothing() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let own = crate::own_space::own_workspace(&ts.client).await;
+    let ws = format!("/w/{}", own.id);
+    let diary = crate::diaries::a_diary(&ts.client, &ws).await;
+    let entry = crate::diaries::written(&ts.client, &diary, &json!({"date": "2024-03-01"})).await;
+    let entry_path = format!("{diary}/entries/{}", entry["id"].as_str().expect("id"));
+    crate::diaries::write_body(
+        &ts.client,
+        &entry_path,
+        &entry,
+        "secret [@vaswani2017attention]",
+    )
+    .await;
+    let store = ts.app.store().for_org(&own.org_id).expect("org store");
+    assert_eq!(store.count_rows("body_citations").await.expect("count"), 0);
+    ts.teardown().await;
+}
+
+/// The MCP tools answer as the routes do, for the token's user.
+#[tokio::test]
+async fn the_mcp_tools_resolve_and_export_for_their_user() {
+    let ts = Setup::native().start().await.init_basic().await;
+    imported(&ts.client, ATTENTION, "bibtex").await;
+    let mine = agent_of(&ts, &ts.client, "read", &[TEST_WORKSPACE_ID]).await;
+    let theirs = agent_of(&ts, &ts.client2, "read", &[TEST_WORKSPACE_ID]).await;
+    let ask = json!({"workspaceId": TEST_WORKSPACE_ID, "keys": ["vaswani2017attention"]});
+    let named = called(&mine, "paper_resolve_citations", &ask).await;
+    assert_eq!(
+        named["citations"][0]["item"]["title"],
+        "Attention Is All You Need"
+    );
+    let unnamed = called(&theirs, "paper_resolve_citations", &ask).await;
+    assert_eq!(unnamed["citations"][0]["item"], Value::Null);
+    let export = json!({"workspaceId": TEST_WORKSPACE_ID, "format": "bibtex", "keys": ["vaswani2017attention"]});
+    let written = called(&mine, "paper_export_bibliography", &export).await;
+    assert_eq!(written["count"], 1);
+    assert!(
+        written["text"]
+            .as_str()
+            .expect("text")
+            .contains("{vaswani2017attention,")
+    );
+    let nothing = called(&theirs, "paper_export_bibliography", &export).await;
+    assert_eq!(
+        (nothing["count"].clone(), nothing["text"].clone()),
+        (json!(0), json!(""))
+    );
+    ts.teardown().await;
+}

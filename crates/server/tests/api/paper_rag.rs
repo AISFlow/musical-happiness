@@ -3,6 +3,7 @@
 //! default visibility, and `Bearer fvoci_dav_` (`library_sync`) auth.
 
 mod citations;
+mod cite;
 mod fixtures;
 mod office;
 mod review_fixes;

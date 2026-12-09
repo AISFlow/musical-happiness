@@ -941,6 +941,88 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Resolve citation keys"
+      },
+      "description": "What citation keys (as [@key] is written in a wiki page or a card) name for the caller in the workspace: the library item's title, authors, year, venue and DOI, or null where the caller sees no item of that key. A paper shared with the workspace comes before the caller's own private one; keys ignore case.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `paper_resolve_citations`.",
+        "properties": {
+          "keys": {
+            "description": "Citation keys as `[@key]` writes them (1..=50), without the `@`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "keys"
+        ],
+        "type": "object"
+      },
+      "name": "paper_resolve_citations",
+      "title": "Resolve citation keys"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Export papers as BibTeX or RIS"
+      },
+      "description": "The caller's library items as BibTeX or RIS text: those the given citation keys name, or every item of a scope (all, mine or shared; at most 1,000). Values are NFC with LaTeX's special characters escaped in BibTeX.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `paper_export_bibliography`.",
+        "properties": {
+          "format": {
+            "description": "`bibtex` or `ris`.",
+            "type": "string"
+          },
+          "keys": {
+            "description": "The items these citation keys name (1..=50); when absent, every item of `scope`.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "scope": {
+            "description": "The items exported when no keys are given: `all` (default), `mine` or `shared`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "format"
+        ],
+        "type": "object"
+      },
+      "name": "paper_export_bibliography",
+      "title": "Export papers as BibTeX or RIS"
+    },
+    {
+      "annotations": {
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": false,

@@ -67,6 +67,8 @@ export interface PaperBacklinkView {
   pageNumber?: number | null;
   quote?: string | null;
   createdAt: number;
+  /** The card or page cites the item in its text (`[@key]`), not by a citation attached to it. */
+  inline: boolean;
 }
 
 export interface LibraryItemDetailView {

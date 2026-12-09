@@ -50,6 +50,7 @@ pub(super) fn decode_backlink_row(
         page_number: row.opt_int(7)?.and_then(|p| u32::try_from(p).ok()),
         quote: row.opt_text(8)?,
         created_at: row.time(9)?,
+        inline: false,
     })
 }
 

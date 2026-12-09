@@ -5054,6 +5054,50 @@ ALTER TABLE paper_citations FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON paper_citations USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- ============================================================================
+-- Wave 28A: citation keys of library items and inline `[@citekey]` citations
+-- ============================================================================
+
+-- A citation key is what `\cite{…}`, `@article{…,` and `[@…]` take verbatim: ASCII
+-- letters, digits and `_`, with `:` `.` `+` `-` inside it, at most 100 characters. One
+-- member's keys differ in more than case, as BibTeX reads `Kim2026` and `kim2026` as one
+-- (the store gives `-b`, `-c`… to a key taken, `fvoci_store::paper::citekeys`).
+ALTER TABLE library_items ADD CONSTRAINT library_items_citekey_check CHECK (
+    citekey IS NULL OR (char_length(citekey) <= 100
+        AND citekey ~ '^[A-Za-z0-9_]([A-Za-z0-9_:.+-]*[A-Za-z0-9_])?$'));
+CREATE UNIQUE INDEX library_items_owner_citekey_key
+    ON library_items (org_id, owner_id, lower(citekey)) WHERE citekey IS NOT NULL;
+CREATE INDEX library_items_workspace_citekey_idx
+    ON library_items (org_id, workspace_id, lower(citekey))
+    WHERE citekey IS NOT NULL AND workspace_id IS NOT NULL;
+
+-- The keys the body of a card or a wiki page cites (`[@key]`), put down again with every
+-- write of the body, as `body_links` are: a row says what the body says. Which item a key
+-- names is decided for each reader as they read, among the items they see, so that a
+-- private paper of one member is never named to another. A diary's entry never cites.
+-- The rows stay while the block is in the trash and come back with it; a board or a wiki
+-- in the trash takes them, and each block that comes back puts them down again.
+CREATE TABLE body_citations (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    source_id uuid NOT NULL,
+    container_id uuid NOT NULL,
+    citekey text NOT NULL,
+    CONSTRAINT body_citations_pkey PRIMARY KEY (org_id, source_id, citekey),
+    CONSTRAINT body_citations_citekey_check CHECK (char_length(citekey) <= 100
+        AND citekey ~ '^[A-Za-z0-9_]([A-Za-z0-9_:.+-]*[A-Za-z0-9_])?$'),
+    CONSTRAINT body_citations_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT body_citations_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX body_citations_key_idx ON body_citations (org_id, lower(citekey), container_id);
+CREATE INDEX body_citations_container_idx ON body_citations (org_id, container_id);
+ALTER TABLE body_citations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE body_citations FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON body_citations USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
 -- Taste and place catalogs of a workspace (`/w/{workspaceId}/catalog`): a team's or one
 -- person's collections of restaurants, cafes, books, films and exhibitions. Each entry has
 -- a half-star rating (`rating_half` 1..=10 is 0.5..=5.0), a one-line review, an optional

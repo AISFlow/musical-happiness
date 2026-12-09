@@ -342,8 +342,13 @@ pub struct PaperBacklinkView {
     /// Optional bounded quote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
-    /// Creation timestamp (ms since Unix epoch).
+    /// Creation timestamp (ms since Unix epoch); for an inline one, when the citing block
+    /// last changed.
     pub created_at: i64,
+    /// Whether the block cites the paper in its text (`[@citekey]`) rather than by a
+    /// citation attached to it: it goes when the text does, and is removed by editing it.
+    #[serde(default)]
+    pub inline: bool,
 }
 
 /// Response listing all caller-readable Lab Citation Backlinks for a paper.

@@ -1,4 +1,5 @@
-//! OpenAPI schema member-presence table for Wave 25B Paper RAG and citation wire types.
+//! OpenAPI schema member-presence table for Wave 25B Paper RAG and citation wire types, and
+//! the inline `[@citekey]` citations of Wave 28A.
 
 use super::Members;
 
@@ -58,6 +59,8 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
     ("ImportBibliographyResponse", Members::All),
     ("CreateCitationRequest", Members::Only(&[])),
     ("PaperCitationView", Members::All),
+    ("CitekeyResolution", Members::All),
+    ("CitekeyResolutionResponse", Members::All),
     (
         "PaperBacklinkView",
         Members::AllBut(&["pageNumber", "quote"]),

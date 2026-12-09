@@ -1,11 +1,15 @@
 //! MCP tools for Wave 25B Paper RAG: `paper_search` (`read`), `paper_read_pages` (`read`,
 //! bounded to `<= 10` pages and `<= 32 KiB`, returning permission-filtered Lab Citation
-//! Backlinks on item reads), and `paper_ingest_identifier` (`write`, gated by
-//! `can_ingest_doi_arxiv`).
+//! Backlinks on item reads), `paper_ingest_identifier` (`write`, gated by
+//! `can_ingest_doi_arxiv`), and of Wave 28A `paper_resolve_citations` and
+//! `paper_export_bibliography` (`read`): what `[@key]` names for the caller, and items as
+//! BibTeX or RIS.
 
+use fvoci_model::paper::inline_citation::CitekeyResolutionResponse;
 use fvoci_model::paper::{
-    IngestIdentifierRequest, PAPER_SEARCH_DEFAULT_LIMIT, PAPER_SEARCH_MAX_LIMIT,
-    PAPER_SEARCH_MAX_QUERY_CHARS, PageRange, PaperScope, PaperVisibilityKind,
+    BibliographyFormat, IngestIdentifierRequest, PAPER_SEARCH_DEFAULT_LIMIT,
+    PAPER_SEARCH_MAX_LIMIT, PAPER_SEARCH_MAX_QUERY_CHARS, PageRange, PaperScope,
+    PaperVisibilityKind,
 };
 use fvoci_model::{ApiTokenScope, ContainerKinds, is_id};
 use serde::Deserialize;
@@ -14,7 +18,7 @@ use utoipa::ToSchema;
 
 use super::reads::to_json;
 use super::tools::{ToolError, enter};
-use crate::app::{App, Caller, LibraryItemLocator, PaperReader};
+use crate::app::{App, Caller, LibraryItemLocator, PaperReader, write_bibliography};
 
 /// Arguments for `paper_search`.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -201,4 +205,105 @@ pub(super) async fn paper_ingest_identifier(
         )
         .await?;
     Ok(to_json(&res)?)
+}
+
+/// Arguments for `paper_resolve_citations`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PaperResolveCitationsArguments {
+    /// The workspace, as `list_workspaces` names it.
+    pub(super) workspace_id: String,
+    /// Citation keys as `[@key]` writes them (1..=50), without the `@`.
+    pub(super) keys: Vec<String>,
+}
+
+/// Arguments for `paper_export_bibliography`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PaperExportBibliographyArguments {
+    /// The workspace, as `list_workspaces` names it.
+    pub(super) workspace_id: String,
+    /// `bibtex` or `ris`.
+    pub(super) format: String,
+    /// The items these citation keys name (1..=50); when absent, every item of `scope`.
+    #[serde(default)]
+    pub(super) keys: Option<Vec<String>>,
+    /// The items exported when no keys are given: `all` (default), `mine` or `shared`.
+    #[serde(default)]
+    pub(super) scope: Option<String>,
+}
+
+pub(super) async fn paper_resolve_citations(
+    app: &App,
+    caller: &Caller,
+    args: PaperResolveCitationsArguments,
+) -> Result<Value, ToolError> {
+    let ws = enter(
+        app,
+        caller,
+        &args.workspace_id,
+        ApiTokenScope::Read,
+        ContainerKinds::LINKED,
+    )
+    .await?
+    .require_no_guest()?;
+    if args.keys.is_empty() {
+        return Err(ToolError::arguments("keys must name at least one key"));
+    }
+    let reader = PaperReader {
+        user_id: &ws.caller.user_id,
+        workspace_id: &ws.workspace_id,
+        role: ws.role,
+        org_kind: ws.kind,
+    };
+    let citations = ws.app.resolve_citekeys(reader, &args.keys).await?;
+    Ok(to_json(&CitekeyResolutionResponse { citations })?)
+}
+
+pub(super) async fn paper_export_bibliography(
+    app: &App,
+    caller: &Caller,
+    args: PaperExportBibliographyArguments,
+) -> Result<Value, ToolError> {
+    let ws = enter(
+        app,
+        caller,
+        &args.workspace_id,
+        ApiTokenScope::Read,
+        ContainerKinds::LINKED,
+    )
+    .await?
+    .require_no_guest()?;
+    let format = match args.format.as_str() {
+        "bibtex" | "bib" => BibliographyFormat::BibTex,
+        "ris" => BibliographyFormat::Ris,
+        _ => return Err(ToolError::arguments("format must be \"bibtex\" or \"ris\"")),
+    };
+    let reader = PaperReader {
+        user_id: &ws.caller.user_id,
+        workspace_id: &ws.workspace_id,
+        role: ws.role,
+        org_kind: ws.kind,
+    };
+    let rows = match args.keys {
+        Some(keys) if keys.is_empty() => {
+            return Err(ToolError::arguments("keys must name at least one key"));
+        }
+        Some(keys) => ws.app.cited_items_by_keys(reader, &keys).await?,
+        None => {
+            let scope = args
+                .scope
+                .as_deref()
+                .unwrap_or("all")
+                .parse::<PaperScope>()
+                .map_err(|e| ToolError::arguments(&e.to_string()))?;
+            ws.app.scoped_items(reader, scope).await?
+        }
+    };
+    let written = write_bibliography(&rows, format);
+    Ok(serde_json::json!({
+        "format": written.extension,
+        "count": rows.len(),
+        "text": written.text,
+    }))
 }
