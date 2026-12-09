@@ -384,8 +384,9 @@ impl BookingClaim {
 
 impl BookingClaim {
     /// The card the slot `slot` booked through the page titled `page_title` becomes:
-    /// titled with the page and the guest's name, due at the slot as a time span where
-    /// the board has a due date property (`due_property`), given to the host where it
+    /// titled with the page and the guest's name, due at the slot's start where the board
+    /// has a due date property (`due_property`; a range would be due at its end, and the
+    /// host's calendar feed reads the slot's end from the booking), given to the host where it
     /// has a person property (`host`: the first, and the host's identifier), so that the
     /// host's calendar and today list show it, with the guest's address and note as its
     /// body.
@@ -415,7 +416,7 @@ impl BookingClaim {
         );
         if let Some(due) = due_property {
             card.properties
-                .insert(due.to_owned(), json!({"from": slot.start, "to": slot.end}));
+                .insert(due.to_owned(), json!({"from": slot.start}));
         }
         let mut lines = vec![format!("{} <{}>", self.name.trim(), self.email.trim())];
         lines.extend(self.note.lines().map(str::to_owned));

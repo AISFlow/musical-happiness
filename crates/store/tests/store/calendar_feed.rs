@@ -585,3 +585,44 @@ async fn query_cards_upcoming_first_limit_does_not_evict_tomorrow_for_500_overdu
 
     test.teardown().await;
 }
+
+#[tokio::test]
+async fn a_timed_range_over_days_is_due_at_its_end_and_shown_from_its_start() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let alice = common::user(store, "range_alice").await;
+    let ws_id = common::workspace_of(store, &[&alice]).await;
+    let board_id = insert_due_board(store, &ws_id, &alice).await;
+    // Monday 2025-12-01 09:00 to Friday 2025-12-05 17:00 (UTC): due on Friday, as the
+    // board's Overdue filter and Insights read a range, and shown as the whole span.
+    let monday = T0 - 15 * 3_600_000;
+    let friday = T0 + 3 * 86_400_000 + 17 * 3_600_000;
+    let mut cards = vec![make_due_card(
+        &board_id,
+        &alice,
+        "The week's report".to_owned(),
+        &json!({"from": monday, "to": friday}),
+    )];
+    common::insert_blocks(store, &mut cards, &alice).await;
+
+    let window = CalendarFeedWindow {
+        min_date: "2025-09-01",
+        max_date: "2026-12-02",
+        today_date: "2025-12-02",
+        min_millis: T0 - 90 * 86_400_000,
+        max_millis: T0 + 365 * 86_400_000,
+        now_millis: T0,
+        limit: 500,
+    };
+    let items = store
+        .workspace_calendar_feed_items(&ws_id, &alice, &window)
+        .await
+        .expect("query the range");
+    let [card] = &items.cards[..] else {
+        panic!("one card: {:?}", items.cards);
+    };
+    assert_eq!(card.due_at_millis, Some(friday), "due at its end");
+    assert_eq!(card.due_date, "2025-12-05");
+    assert_eq!(card.due_span_millis, Some((monday, friday)));
+    test.teardown().await;
+}

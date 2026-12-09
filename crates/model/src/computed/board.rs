@@ -405,14 +405,13 @@ pub(super) fn leading_number(text: &str) -> Option<f64> {
     text[..end].parse().ok()
 }
 
-/// The deadline point of a date value: its last day (`to`) on a calendar-date range, or
-/// its start (`from`) for a single date or timed span, matching
-/// [`crate::board_ops::extract_card_due_point`].
+/// The deadline point of a date value: its end (`to`) on a range, or its sole point
+/// (`from`), matching [`crate::board_ops::extract_card_due_point`].
 fn date_point(value: &Value) -> Option<DatePoint> {
     let object = value.as_object()?;
-    let from = object.get("from")?;
-    if let Some(day) = object.get("to").unwrap_or(from).as_str() {
+    let target = object.get("to").or_else(|| object.get("from"))?;
+    if let Some(day) = target.as_str() {
         return day.parse::<Date>().ok().map(DatePoint::Day);
     }
-    from.as_i64().map(DatePoint::Instant)
+    target.as_i64().map(DatePoint::Instant)
 }

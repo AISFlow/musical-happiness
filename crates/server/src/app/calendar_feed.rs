@@ -258,11 +258,15 @@ fn event_from_card(card: CalendarFeedCard) -> Option<CalendarEvent> {
     // Only a card due on a date repeats in the feed: one due at a time keeps its
     // wall-clock time where it is completed, which no rule from a UTC `DTSTART` keeps
     // (`Recurrence::to_rrule`). Its event is its next due point, and moves with it.
-    let (time, sort_key_millis, rrule) = if let Some(start_millis) = card.due_at_millis {
-        let end_millis = card
-            .due_end_millis
-            .filter(|&end| end > start_millis)
-            .unwrap_or_else(|| start_millis.saturating_add(TIMED_EVENT_DURATION_MILLIS));
+    let (time, sort_key_millis, rrule) = if let Some(due_millis) = card.due_at_millis {
+        // A span shows as itself (a range due at its end, a booked slot at its start).
+        let (start_millis, end_millis) = card
+            .due_span_millis
+            .filter(|&(start, end)| end > start)
+            .unwrap_or_else(|| {
+                let end = due_millis.saturating_add(TIMED_EVENT_DURATION_MILLIS);
+                (due_millis, end)
+            });
         (
             CalendarEventTime::Timed {
                 start_millis,

@@ -133,7 +133,13 @@ async fn a_guest_without_an_account_books_a_slot_that_becomes_a_card() {
     };
     assert_eq!(card.created_by, "", "made by nobody");
     assert_eq!(card.title, "Office hours · ada");
-    assert_eq!(card.properties["due"]["from"], first, "due at the slot");
+    // Due at the slot's start, a point: a range is due at its end, and the host's feed
+    // reads the slot's end from the booking.
+    assert_eq!(
+        card.properties["due"],
+        json!({"from": first}),
+        "due at the slot"
+    );
     let host = f.ts.client.me().await.id;
     assert_eq!(
         card.properties["who"],
