@@ -121,6 +121,15 @@ export class Workspace {
       ? this.info.trashRetentionDays
       : this.defaultTrashRetentionDays,
   );
+  /**
+   * Whether the organization has the secret accounting data module on (`WorkspaceInfo`),
+   * as the workspaces were last listed: the operator's switch shows once they are again.
+   */
+  readonly secretAccountingEnabled = $derived.by(() => {
+    const id = this.info?.id;
+    const listed = id === undefined ? undefined : this.workspaces.find((one) => one.id === id);
+    return (listed ?? this.info)?.secretAccountingEnabled === true;
+  });
   readonly #usersById = $derived<Record<string, User | undefined>>(
     Object.fromEntries(this.users.map((user) => [user.id, user])),
   );
@@ -206,6 +215,10 @@ export class Workspace {
   }
   reloadWorkspaces(): Promise<void> {
     return this.#session.reloadWorkspaces();
+  }
+  /** Reads the containers again, failing with why they could not be read. */
+  refreshContainers(): Promise<void> {
+    return this.#session.refreshOrFail();
   }
   close(): void {
     this.#session.close();

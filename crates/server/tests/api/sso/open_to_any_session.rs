@@ -39,10 +39,17 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     // `startTimeEntry` and `createTimeEntry` stay in the sweep below targeting the walled
     // organization's card.
     "deleteTimeEntry",
+    // The secret accounting data module answers every caller without access — including
+    // a session that does not open an organization behind the SSO wall — with the
+    // no-route 404 rather than `401 sso_required`, so feature existence is never
+    // disclosed (`accounting_data::an_organization_behind_the_sso_wall_keeps_the_module_behind_it`).
+    "exportAccountingExtraction",
     // The two ends of a sign-in held for a browser come before there is a session, as
     // the sign-in itself does: they look at the browser's cookie of it, and at none.
     "finishHeldOidcLogin",
     "finishOidcLogin",
+    "getAccountingDataStatus",
+    "getAccountingDictionary",
     "getClientConfig",
     "getAccountDeletion",
     // Aggregates across organizations opened by the session, excluding walled organizations
@@ -121,11 +128,12 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "startPasskeyLogin",
     "logout",
     // The server's operator (`users.is_admin` and a recent `confirmPassword`): account
-    // metadata, the PIPA registers, SSO recovery, the mail suppression list (digests) and
-    // the organizations' plans, and removing at once one that waits to be deleted,
-    // never an organization's content or a personal space.
+    // metadata, the PIPA registers, SSO recovery, the mail suppression list (digests),
+    // the organizations' plans and secret module switches, and removing at once one that
+    // waits to be deleted, never an organization's content or a personal space.
     "operatorEraseUser",
     "operatorGetOrgEntitlements",
+    "operatorGetOrgSecretModules",
     "operatorGetPersonalDataPackage",
     "operatorInspectAuditRegister",
     "operatorLiftMailSuppression",
@@ -140,6 +148,7 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "operatorReleaseOrgSso",
     "operatorSearchUsers",
     "operatorSetOrgEntitlements",
+    "operatorSetOrgSecretModules",
     "operatorSetUserSuspension",
     "operatorSuppressMailAddress",
     "operatorUpdatePolicies",
@@ -154,6 +163,7 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     // tool enters its workspace
     // (`api_tokens::an_organization_that_takes_no_password_gives_its_workspaces_to_tokens_while_it_lets`).
     "postMcp",
+    "previewAccountingExtraction",
     // What a link leads into is shown to whoever holds it, signed in or not.
     "previewInvitation",
     // Marking as read what the account was told, as listing it (`getNotifications`):
@@ -175,6 +185,7 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "requestEmailVerification",
     "requestPasswordReset",
     "resendEmailChange",
+    "resolveAccountingLineage",
     // Giving an account the address it had back asks for no session: whoever holds the
     // link mailed to that address uses it (`email_revert`).
     "revertEmailChange",

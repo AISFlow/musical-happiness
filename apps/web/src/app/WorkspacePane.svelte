@@ -16,7 +16,10 @@
   const todayHubChunk = new LazyChunk(() => import('./TodayHubPage.svelte'));
   const tripPageChunk = new LazyChunk(() => import('./TripPage.svelte'));
   const studioPageChunk = new LazyChunk(() => import('./DocumentStudioPage.svelte'));
+  const accountingPageChunk = new LazyChunk(() => import('./AccountingDataPage.svelte'));
   const graphPageChunk = new LazyChunk(() => import('./GraphPage.svelte'));
+  const routinesPageChunk = new LazyChunk(() => import('./RoutinesPage.svelte'));
+  const migrationHubChunk = new LazyChunk(() => import('./MigrationHubPage.svelte'));
   const catalogPageChunk = new LazyChunk(() => import('./CatalogPage.svelte'));
   const readerPageChunk = new LazyChunk(() => import('./ReaderPage.svelte'));
 </script>
@@ -293,12 +296,47 @@
   {:else}
     <NotFound {router} />
   {/if}
+{:else if router.route.kind === 'routines'}
+  {#if workspace.backend.routines && !isGuest(workspace)}
+    {@const workspaceId = router.route.workspaceId}
+    <LazyView chunk={routinesPageChunk}>
+      {#snippet children(RoutinesPage)}
+        <RoutinesPage {workspace} {workspaceId} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
+{:else if router.route.kind === 'migrate'}
+  {#if workspace.backend.migrations && !isGuest(workspace)}
+    {@const workspaceId = router.route.workspaceId}
+    <LazyView chunk={migrationHubChunk}>
+      {#snippet children(MigrationHubPage)}
+        <MigrationHubPage {workspace} {router} {workspaceId} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
 {:else if router.route.kind === 'catalog'}
   {#if workspace.backend.catalogs && !isGuest(workspace)}
     {@const workspaceId = router.route.workspaceId}
     <LazyView chunk={catalogPageChunk}>
       {#snippet children(CatalogPage)}
         <CatalogPage {workspace} {workspaceId} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
+{:else if router.route.kind === 'workspaceModule'}
+  {@const accounting = workspace.backend.accountingData}
+  {#if accounting && workspace.secretAccountingEnabled && !isOwnSpace(shown)}
+    {@const workspaceId = router.route.workspaceId}
+    {@const slug = router.route.slug}
+    <LazyView chunk={accountingPageChunk}>
+      {#snippet children(AccountingDataPage)}
+        <AccountingDataPage {workspace} {router} {workspaceId} {slug} load={accounting} />
       {/snippet}
     </LazyView>
   {:else}

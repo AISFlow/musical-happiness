@@ -1,10 +1,11 @@
-//! That no key of the configuration file is given twice, at the top or inside
-//! `file_storage_s3`. The decoded JSON cannot tell: its object keeps one value of a key,
-//! the last; so the text is read for its keys.
+//! The keys of the configuration file: that none is given twice, at the top or inside
+//! `file_storage_s3` (the decoded JSON cannot tell: its object keeps one value of a key,
+//! the last; so the text is read for its keys), and those no setting reads ([`UnreadKeys`]).
 
 use std::collections::BTreeSet;
 use std::fmt;
 
+use serde::Deserialize;
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use super::NESTED;
@@ -93,6 +94,37 @@ impl<'de> Visitor<'de> for Keys {
 
     fn visit_unit<E>(self) -> Result<(), E> {
         Ok(())
+    }
+}
+
+/// The keys of an object of the configuration file that no setting reads, by name.
+/// Their values are not kept: one may be a secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnreadKeys(pub(super) Vec<String>);
+
+impl<'de> Deserialize<'de> for UnreadKeys {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(UnreadKeysVisitor)
+    }
+}
+
+/// Reads the keys of a map in order, and passes over their values.
+struct UnreadKeysVisitor;
+
+impl<'de> serde::de::Visitor<'de> for UnreadKeysVisitor {
+    type Value = UnreadKeys;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the keys of an object")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<UnreadKeys, A::Error> {
+        let mut keys = Vec::new();
+        while let Some((key, IgnoredAny)) = map.next_entry::<String, IgnoredAny>()? {
+            keys.push(key);
+        }
+        keys.sort_unstable();
+        Ok(UnreadKeys(keys))
     }
 }
 

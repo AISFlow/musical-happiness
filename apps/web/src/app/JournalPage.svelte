@@ -261,7 +261,7 @@
             boardViews={embeddedBoards(workspace).host}
             transclusions={embeddedTransclusions(workspace).hostFor(entry.entryId)}
             keep={() => keepEntryVersion(store, entry)}
-            {...studios.slash}
+            {...studios.slashFor(workspace.secretAccountingEnabled)}
             onEditor={(editor: TiptapEditor) => {
               entryEditor = { entryId: entry.entryId, editor };
               studios.adopt(entry.entryId, editor);
@@ -397,5 +397,5 @@
     onConfirm={() => void deleteJournal(workspace, router, store)}
   />
 
-  <BodyStudiosHost {studios} />
+  <BodyStudiosHost {studios} secret={workspace.secretAccountingEnabled} />
 {/if}

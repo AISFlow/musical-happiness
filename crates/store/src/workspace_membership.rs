@@ -332,7 +332,7 @@ async fn in_organization(scope: &mut Scope<'_>, user_id: &str) -> Result<bool, S
 
 /// The members of a workspace `t` of an organization; the workspace's identifier and
 /// the conditions on `t` follow. The name's columns, unqualified, are the user's alone.
-const SELECT_MEMBERS: &str = concat!(
+pub(super) const SELECT_MEMBERS: &str = concat!(
     "SELECT wm.user_id, u.username, u.display_name, wm.role, wm.created_at, wm.via_org_admin, ",
     person_names::name_columns!(),
     " FROM workspace_members AS wm \

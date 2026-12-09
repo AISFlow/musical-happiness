@@ -171,7 +171,7 @@ pub use blocks::{
 };
 pub use board_automations::{AutomationGate, AutomationStanding, DueFired};
 pub use board_forms::{FormCard, FormTaken};
-pub use board_ops::{MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
+pub use board_ops::{ExportedCardFile, MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
 pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend};
 pub use body_digest::body_digest;
@@ -283,7 +283,7 @@ pub use subscriptions::WatchedBlock;
 pub use time_entries::{NewStoredTimeEntry, TimeEntryFilter, TimeEntryPatchOutcome, TimeReader};
 pub use today::{DueReminderTitles, DueSoonCardCandidate, TodayWindow};
 pub use trash::{DeletedBlock, DeletedContainer, Purged};
-pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData};
+pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData, TripRead, is_trip_note};
 pub use unit_reviews::DueReviewCandidate;
 pub use uploads::{ClaimedImportUpload, OpenUploads, TusPatchAdvance, UploadUsage};
 pub use users::AdminChange;

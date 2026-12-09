@@ -8,6 +8,8 @@ mod catalog;
 mod lists;
 #[path = "member_operations/reader.rs"]
 mod reader;
+#[path = "member_operations/routines.rs"]
+mod routines;
 #[path = "member_operations/sharing.rs"]
 mod sharing;
 
@@ -56,6 +58,8 @@ struct Named {
     review: String,
     note: String,
     fsrs_card: String,
+    /// A routine of the workspace the member made, with a day of today.
+    routine: String,
     /// A catalog the member made, and an entry of it with a cover photo.
     catalog: String,
     catalog_entry: String,
@@ -97,24 +101,16 @@ async fn commented(founder: &Client, at: &str, board: &str, card: &Value) -> Str
     text(&comment, "id")
 }
 
-/// Uploads a file on `board` and attaches it to `card`, returning `(file_id, attachment_id)`.
-async fn attached(founder: &Client, at: &str, board: &str, card: &Value) -> (String, String) {
-    let file = Client::send(
-        founder
-            .request(Method::POST, &format!("{at}/containers/{board}/files"))
-            .multipart(Form::new().part("file", Part::bytes(b"of it".to_vec()).file_name("a.txt"))),
-    )
-    .await
-    .value();
-    let file_id = text(&file, "fileId");
+/// The identifier of an attachment of `file` that `founder` puts on `card` of `board`.
+async fn attached(founder: &Client, at: &str, board: &str, card: &Value, file: &Value) -> String {
     let attachment = founder
         .post(
             &format!("{at}/boards/{board}/cards/{}/attachments", text(card, "id")),
-            &json!({"fileId": file_id}),
+            &json!({"fileId": text(file, "fileId")}),
         )
         .await
         .value();
-    (file_id, text(&attachment, "id"))
+    text(&attachment, "id")
 }
 
 /// The operations the contract publishes: method, path and identifier, in its order.
@@ -157,17 +153,11 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteReaderFeed"
         | "deleteReaderItem"
         | "deleteReaderHighlight"
+        | "deleteRoutine"
         | "deleteCourseSchedule"
         | "deleteTripTraveler"
-        | "deleteTripStop"
-        | "demoteTripStop"
-        | "deleteTripWishlistItem"
-        | "promoteTripWishlistItem"
-        | "deleteTripBooking"
+        | "deleteTripNote"
         | "deleteTripExpense"
-        | "deleteTripTask"
-        | "deleteTripPackingItem"
-        | "deleteTripContact"
         | "tusTerminate"
         | "deleteCategory"
         | "deleteTimeEntry"
@@ -203,6 +193,8 @@ impl Named {
         let template = self.linked(template);
         let comment = if template.contains("/courses/") {
             &self.course_comment
+        } else if template.contains("/trips/") {
+            &self.trip.note_comment
         } else if template.contains("/cards/") {
             &self.card_comment
         } else {
@@ -217,8 +209,7 @@ impl Named {
         } else {
             &self.card
         };
-        template
-            .trim_start_matches("/api/v1")
+        routines::routine_path(template.trim_start_matches("/api/v1"), &self.routine)
             .replace("{workspaceId}", &self.workspace)
             .replace("{orgId}", &self.org)
             .replace("{containerId}", &self.board)
@@ -243,32 +234,17 @@ impl Named {
             .replace("{meetingId}", &self.meeting)
             .replace("{examId}", &self.exam)
             .replace("{reviewId}", &self.review)
-            .replace("{noteId}", &self.note)
+            .replace(
+                "{noteId}",
+                if template.contains("/trips/") {
+                    &self.trip.note
+                } else {
+                    &self.note
+                },
+            )
             .replace("{tripId}", &self.trip.trip)
             .replace("{travelerId}", &self.trip.traveler)
-            .replace(
-                "{stopId}",
-                if template.ends_with("/demote") {
-                    &self.trip.stop_demote
-                } else {
-                    &self.trip.stop
-                },
-            )
-            .replace("{dayDate}", "2026-07-10")
-            .replace(
-                "{itemId}",
-                if template.contains("/packing/") {
-                    &self.trip.packing
-                } else if template.ends_with("/promote") {
-                    &self.trip.wishlist_promote
-                } else {
-                    &self.trip.wishlist
-                },
-            )
-            .replace("{bookingId}", &self.trip.booking)
             .replace("{expenseId}", &self.trip.expense)
-            .replace("{taskId}", &self.trip.task)
-            .replace("{contactId}", &self.trip.contact)
             // No workspace of an organization has a diary: the board named as one is
             // none, in either organization.
             .replace("{diaryId}", &self.board)
@@ -310,13 +286,18 @@ impl Named {
             "getWorkspaceUsersById" => json!([self.member_id]),
             "resolveReferences" => json!([self.card, self.page, self.unit]),
             "reorderCardProperties" => json!([]),
-            "importArchive" => json!({ "uploadId": self.upload }),
+            "importArchive" | "inspectMigration" | "commitMigration" => {
+                json!({ "uploadId": self.upload })
+            }
             "previewInvitation" => json!({ "token": self.invitation }),
             "patchMe" => json!({ "customName": "a member" }),
             "patchUnitNote" => json!({ "content": "updated note" }),
             "createFsrsCard" => json!({ "cardKind": "qa", "front": "Q", "back": "A" }),
             "reviewFsrsCard" => json!({ "rating": "good" }),
             "importAnkiTsv" => json!({ "content": "Q\tA\n" }),
+            "createRoutine" => json!({ "title": "R", "kind": "check" }),
+            "patchRoutine" => json!({ "title": "R" }),
+            "putRoutineLog" => json!({ "value": 1 }),
             "startTimeEntry" => {
                 json!({ "workspaceId": self.workspace, "blockId": self.card, "kind": "work" })
             }
@@ -332,8 +313,6 @@ impl Named {
             "aiAssist" => {
                 json!({ "containerId": self.board, "blockId": self.card, "action": "summarize" })
             }
-            "shiftTripDay" => json!({ "fromStopId": self.trip.stop, "deltaMinutes": 10 }),
-            "promoteTripWishlistItem" => json!({ "dayDate": "2026-07-11" }),
             "parseTripLocation" => json!({ "text": "36.1069, -112.1129" }),
             "searchTripPlaces" => json!({ "query": "Grand Canyon" }),
             "computeTripRoute" => json!({
@@ -465,7 +444,8 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let trip = trip_with_items(&founder, &at, name).await;
     let (journal, journal_entry) = journal_with_entry(&founder, &at, name).await;
     write_a_body(&founder, &at, &card).await;
-    let (file, attachment) = attached(&founder, &at, &board, &card).await;
+    let file = file_on(&founder, &at, &board).await;
+    let attachment = attached(&founder, &at, &board, &card, &file).await;
     let (invitation, member) = invited_member(server, &founder, &at, name).await;
     let token = text(&invitation, "token");
     let member_id = member.me().await.id;
@@ -480,6 +460,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
     let (catalog, catalog_entry) = catalog::member_catalog(&member, &at).await;
     let reader = reader::ReaderFixtures::kept_by(&member, &at, site, name).await;
+    let routine = routines::routine_of(&member, &at).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
     let (upload, time_entry) =
@@ -504,7 +485,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         trip,
         journal,
         journal_entry,
-        file,
+        file: text(&file, "fileId"),
         upload,
         invitation: token,
         invitation_id: text(&invitation, "id"),
@@ -522,6 +503,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         review,
         note,
         fsrs_card,
+        routine,
         catalog,
         catalog_entry,
         team,
@@ -529,6 +511,17 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         time_entry,
         reader,
     }
+}
+
+/// A file `founder` puts on the board: the answer that names it.
+async fn file_on(founder: &Client, at: &str, board: &str) -> Value {
+    Client::send(
+        founder
+            .request(Method::POST, &format!("{at}/containers/{board}/files"))
+            .multipart(Form::new().part("file", Part::bytes(b"of it".to_vec()).file_name("a.txt"))),
+    )
+    .await
+    .value()
 }
 
 async fn member_card_activity(
@@ -627,15 +620,11 @@ async fn course_with_a_unit(
 struct TripFixtures {
     trip: String,
     traveler: String,
-    stop: String,
-    stop_demote: String,
-    wishlist: String,
-    wishlist_promote: String,
-    booking: String,
+    /// A note of the founder's, with a body written whole (a version of it is kept),
+    /// and a comment of the founder's on it.
+    note: String,
+    note_comment: String,
     expense: String,
-    task: String,
-    packing: String,
-    contact: String,
 }
 
 async fn trip_with_items(founder: &Client, at: &str, name: &str) -> TripFixtures {
@@ -648,38 +637,34 @@ async fn trip_with_items(founder: &Client, at: &str, name: &str) -> TripFixtures
         .value();
     let trip = text(&trip, "id");
     let base = format!("{at}/trips/{trip}");
-    let post = async |suffix: &str, body: Value| -> String {
-        text(
-            &founder
-                .post(&format!("{base}/{suffix}"), &body)
-                .await
-                .value(),
-            "id",
-        )
+    let post = async |suffix: &str, body: Value| -> Value {
+        founder
+            .post(&format!("{base}/{suffix}"), &body)
+            .await
+            .value()
     };
-    let traveler = post("travelers", json!({"name": format!("{name} traveler")})).await;
-    let stop = post(
-        "stops",
-        json!({
-            "dayDate": "2026-07-10",
-            "title": format!("{name} stop"),
-            "arriveTime": "09:00",
-            "departTime": "10:00",
-            "lat": 36.1069,
-            "lng": -112.1129
-        }),
+    let traveler = text(
+        &post("travelers", json!({"name": format!("{name} traveler")})).await,
+        "id",
+    );
+    let note = post(
+        "notes",
+        json!({"title": format!("{name} day"), "dayDate": "2026-07-10"}),
     )
     .await;
-    let stop_demote = post(
-        "stops",
-        json!({"dayDate": "2026-07-10", "title": format!("{name} stop demote")}),
-    )
-    .await;
-    let wishlist = post("wishlist", json!({"title": format!("{name} wish")})).await;
-    let wishlist_promote = post("wishlist", json!({"title": format!("{name} wish promote")})).await;
-    let booking = post(
-        "bookings",
-        json!({"bookingKind": "lodging", "provider": format!("{name} hotel")}),
+    let note_id = text(&note, "id");
+    founder
+        .patch(
+            &format!("{base}/notes/{note_id}"),
+            &json!({"readAt": note["updatedAt"], "body": {"type": "doc", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "09:00 36.1069, -112.1129"}]}]}}),
+        )
+        .await
+        .check_ok();
+    let comment = post(
+        &format!("notes/{note_id}/comments"),
+        json!({"body": {"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "a comment"}]}]}}),
     )
     .await;
     let expense = post(
@@ -692,25 +677,12 @@ async fn trip_with_items(founder: &Client, at: &str, name: &str) -> TripFixtures
         }),
     )
     .await;
-    let task = post("tasks", json!({"title": format!("{name} task")})).await;
-    let packing = post("packing", json!({"title": format!("{name} pack")})).await;
-    let contact = post(
-        "contacts",
-        json!({"name": format!("{name} contact"), "phone": "+1-555-0100"}),
-    )
-    .await;
     TripFixtures {
         trip,
         traveler,
-        stop,
-        stop_demote,
-        wishlist,
-        wishlist_promote,
-        booking,
-        expense,
-        task,
-        packing,
-        contact,
+        note: note_id,
+        note_comment: text(&comment, "id"),
+        expense: text(&expense, "id"),
     }
 }
 

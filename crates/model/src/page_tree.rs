@@ -389,7 +389,7 @@ const _: () = assert!(DIGITS.len() == 62, "BASE is the number of digits");
 /// `count` orders, each after the one before, spread evenly over the orders of as few
 /// digits as leave room between every two: short, and with room at both ends.
 #[must_use]
-pub(crate) fn spread_orders(count: usize) -> Vec<String> {
+pub fn spread_orders(count: usize) -> Vec<String> {
     let base = BASE;
     // A count is less than any `u128`.
     let slots = u128::try_from(count).unwrap_or(u128::MAX).saturating_add(1);

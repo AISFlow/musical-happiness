@@ -16,6 +16,7 @@ import {
   type User,
   type WorkspaceEntry,
 } from '../state/backend.ts';
+import type { AccountingData } from '../state/accounting-types.ts';
 import type { ApiTokens } from '../state/api-tokens.ts';
 import type { CalendarFeed } from '../state/calendar-feed.ts';
 import type { DavTokens } from '../state/dav-tokens.ts';
@@ -25,7 +26,8 @@ import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
 import type { CatalogsApi } from '../state/catalog-types.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
-import type { Journals } from '../state/journal-types.ts';
+import type { RoutinesApi } from '../state/routine-types.ts';
+import type { MigrationHubApi } from '../state/migration-types.ts';
 import type { ReaderApi } from '../state/reader-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
@@ -44,6 +46,7 @@ import { categoryOf, containerOf, userOf, type Schemas } from './convert.ts';
 import { ServerCourses } from './courses.ts';
 import { ServerDiaries } from './diaries.ts';
 import { downloadWithProgress } from './download.ts';
+import { lazyClient } from './lazy-client.ts';
 import { ServerEmailChange } from './email-change.ts';
 import { ServerFavorites } from './favorites.ts';
 import { ServerGraph } from './graph.ts';
@@ -74,16 +77,6 @@ export type WorkspacePath = ApiPath extends infer P
  */
 export function underWorkspace<P extends WorkspacePath>(path: P): `/api/v1/w/{workspaceId}${P}` {
   return `/api/v1/w/{workspaceId}${path}`;
-}
-
-/** Caches a lazy chunk promise until it rejects, so a failed load retries next time. */
-function lazyChunk<T>(load: () => Promise<T>): () => Promise<T> {
-  let held: Promise<T> | undefined;
-  return () =>
-    (held ??= load().catch((error: unknown) => {
-      held = undefined;
-      throw error;
-    }));
 }
 
 /** The trash as the contract lists it: a board's `kind` where it says one. */
@@ -131,84 +124,112 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   /** The AI assistant of the organizations the reader works in. */
   readonly assistant: ServerAssistant;
   /** The trips' calls, fetched as their own chunk the first time a trip is opened (`trips.ts`). */
-  readonly trips = lazyChunk<Trips>(() =>
-    import('./trips.ts').then(
+  readonly trips = (): Promise<Trips> =>
+    (this.#trips ??= import('./trips.ts').then(
       ({ ServerTrips }) =>
         new ServerTrips(this.#http, (made) => {
           this.learnPlaces(made);
         }),
+      (error: unknown) => {
+        // Not kept: the next trip opened asks for the chunk again.
+        this.#trips = undefined;
+        throw error;
+      },
+    ));
+  #trips: Promise<Trips> | undefined;
+  /** The accounting data module's calls, fetched as their own chunk when its page opens. */
+  readonly accountingData = lazyClient<AccountingData>(() =>
+    import('./accounting-data.ts').then(
+      ({ ServerAccountingData }) =>
+        new ServerAccountingData((path, params, options, workspaceId) =>
+          this.inWorkspace(path, params, options, workspaceId),
+        ),
     ),
   );
   /** The intake forms of boards, fetched as their own chunk the first time (`board-forms.ts`). */
-  readonly boardForms = lazyChunk<BoardForms>(() =>
-    import('./board-forms.ts').then(({ ServerBoardForms }) => new ServerBoardForms(this.#http)),
-  );
+  readonly boardForms = (): Promise<BoardForms> =>
+    (this.#boardForms ??= import('./board-forms.ts').then(
+      ({ ServerBoardForms }) => new ServerBoardForms(this.#http),
+      (error: unknown) => {
+        this.#boardForms = undefined;
+        throw error;
+      },
+    ));
+  #boardForms: Promise<BoardForms> | undefined;
   /** The automations of boards, fetched as their own chunk the first time (`board-automations.ts`). */
-  readonly boardAutomations = lazyChunk<BoardAutomations>(() =>
-    import('./board-automations.ts').then(
+  readonly boardAutomations = (): Promise<BoardAutomations> =>
+    (this.#boardAutomations ??= import('./board-automations.ts').then(
       ({ ServerBoardAutomations }) => new ServerBoardAutomations(this.#http),
-    ),
-  );
+      (error: unknown) => {
+        this.#boardAutomations = undefined;
+        throw error;
+      },
+    ));
+  #boardAutomations: Promise<BoardAutomations> | undefined;
   /** WebDAV device tokens, fetched as their own chunk when account settings open (`dav-tokens.ts`). */
-  readonly davTokens = lazyChunk<DavTokens>(() =>
-    import('./dav-tokens.ts').then(({ ServerDavTokens }) => new ServerDavTokens(this.#http)),
-  );
+  readonly davTokens = (): Promise<DavTokens> =>
+    (this.#davTokens ??= import('./dav-tokens.ts').then(
+      ({ ServerDavTokens }) => new ServerDavTokens(this.#http),
+      (error: unknown) => {
+        this.#davTokens = undefined;
+        throw error;
+      },
+    ));
+  #davTokens: Promise<DavTokens> | undefined;
   /** Wiki revision line diffing & ELN sealing, fetched on demand (`wiki-revisions.ts`). */
-  readonly wikiRevisions = lazyChunk<WikiRevisions>(() =>
-    import('./wiki-revisions.ts').then(
+  readonly wikiRevisions = (): Promise<WikiRevisions> =>
+    (this.#wikiRevisions ??= import('./wiki-revisions.ts').then(
       ({ ServerWikiRevisions }) =>
         new ServerWikiRevisions(
           (path, params, options) => this.inWorkspace(path, params, options),
           (path, params, signal) => this.inWorkspaceBytes(path, params, signal),
         ),
-    ),
-  );
-  /** Journals CRUD & body versions, fetched on demand (`journals.ts`). */
-  readonly journals = lazyChunk<Journals>(() =>
-    import('./journals.ts').then(
-      ({ ServerJournals }) =>
-        new ServerJournals(
-          this.#http,
-          (path, params, options) => this.inWorkspace(path, params, options),
-          (made) => {
-            this.learnPlaces(made);
-          },
-        ),
-    ),
-  );
-  /** Journal entry revision diffing & ELN sealing, fetched on demand (`journals.ts`). */
-  readonly journalRevisions = lazyChunk<WikiRevisions>(() =>
-    import('./journals.ts').then(
-      ({ ServerJournalRevisions }) =>
-        new ServerJournalRevisions(
-          (path, params, options) => this.inWorkspace(path, params, options),
-          (path, params, signal) => this.inWorkspaceBytes(path, params, signal),
-        ),
-    ),
-  );
+      (error: unknown) => {
+        this.#wikiRevisions = undefined;
+        throw error;
+      },
+    ));
+  #wikiRevisions: Promise<WikiRevisions> | undefined;
   /** 1-click atomic starter templates (`EDU`/`IRB`/`TEAM`), fetched on demand (`starter-templates.ts`). */
-  readonly starterTemplates = lazyChunk<StarterTemplates>(() =>
-    import('./starter-templates.ts').then(
+  readonly starterTemplates = (): Promise<StarterTemplates> =>
+    (this.#starterTemplates ??= import('./starter-templates.ts').then(
       ({ ServerStarterTemplates }) =>
         new ServerStarterTemplates(this.#http, (made) => {
           this.learnPlaces(made);
         }),
-    ),
-  );
+      (error: unknown) => {
+        this.#starterTemplates = undefined;
+        throw error;
+      },
+    ));
+  #starterTemplates: Promise<StarterTemplates> | undefined;
   /** Personal FSRS flashcards, fetched as their own chunk on first use (`fsrs.ts`). */
-  readonly fsrs = lazyChunk<FsrsApi>(() =>
+  readonly fsrs = lazyClient<FsrsApi>(() =>
     import('./fsrs.ts').then(({ ServerFsrs }) => new ServerFsrs(this.#http)),
   );
+  /** Soft-landing migration wizard hub, fetched on demand (`migrations.ts`). */
+  readonly migrations = lazyClient<MigrationHubApi>(() =>
+    import('./migrations.ts').then(
+      ({ ServerMigrations }) =>
+        new ServerMigrations(this.#http, (made) => {
+          this.learnPlaces(made);
+        }),
+    ),
+  );
+  /** The routines of a workspace, fetched as their own chunk on first use (`routines.ts`). */
+  readonly routines = lazyClient<RoutinesApi>(() =>
+    import('./routines.ts').then(({ ServerRoutines }) => new ServerRoutines(this.#http)),
+  );
   /** The taste and place catalogs, fetched as their own chunk on first use (`catalogs.ts`). */
-  readonly catalogs = lazyChunk<CatalogsApi>(() =>
+  readonly catalogs = lazyClient<CatalogsApi>(() =>
     import('./catalogs.ts').then(({ ServerCatalogs }) => new ServerCatalogs(this.#http)),
   );
   /** Passkeys, the step-up and organizations' deletion, fetched as their own chunk (`security.ts`). */
-  readonly security = lazyChunk<Security>(() =>
+  readonly security = lazyClient<Security>(() =>
     import('./security.ts').then(({ ServerSecurity }) => new ServerSecurity(this.#http)),
   );
   /** The reader of a shared workspace, fetched as its own chunk on first use (`reader.ts`). */
-  readonly reader = lazyChunk<ReaderApi>(() =>
+  readonly reader = lazyClient<ReaderApi>(() =>
     import('./reader.ts').then(({ ServerReader }) => new ServerReader(this.#http)),
   );
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
@@ -407,15 +428,6 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     });
     this.learnPlaces(trips);
     return trips.map(containerOf);
-  }
-
-  /** The journals of the workspace (`getJournals`), without loading `journals.ts`. */
-  async journalList(workspaceId: string): Promise<Container[]> {
-    const journals = await this.#http.request<Schemas['Container'][]>(underWorkspace('/journals'), {
-      workspaceId,
-    });
-    this.learnPlaces(journals);
-    return journals.map(containerOf);
   }
 
   async container(containerId: string): Promise<Container> {

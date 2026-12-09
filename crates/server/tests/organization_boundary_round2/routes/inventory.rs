@@ -1,21 +1,44 @@
 //! Inventory of every operation under `/w/{workspaceId}`.
 
-#[path = "inventory_modules.rs"]
-mod modules;
+#[path = "inventory_journals.rs"]
+mod inventory_journals;
+#[path = "inventory_tail.rs"]
+mod inventory_tail;
 
-// The paths of a catalog's entries, of one entry and of its cover.
-const CATALOG_ENTRIES: &str = "/catalogs/{catalogId}/entries";
-const CATALOG_ENTRY: &str = "/catalogs/{catalogId}/entries/{entryId}";
-const CATALOG_COVER: &str = "/catalogs/{catalogId}/entries/{entryId}/cover";
-const UNIT_NOTES: &str = "/courses/{courseId}/units/{unitId}/notes";
-const COURSE_NOTE: &str = "/courses/{courseId}/notes/{noteId}";
-const FSRS_CARD: &str = "/learning/fsrs/cards/{fsrsCardId}";
+pub(in super::super) fn workspace_routes()
+-> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
+    WORKSPACE_ROUTES_HEAD
+        .iter()
+        .chain(inventory_tail::WORKSPACE_ROUTES_TAIL.iter())
+        .chain(inventory_journals::JOURNAL_ROUTES.iter())
+}
 
 // Method, path suffix, operation ID: every operation under `/w/{workspaceId}`, also
 // compared against the published contract. A parameter of the path is filled in with an
 // identifier of nothing; `{partNumber}` with 1, `{emoji}` with 👍.
-const BASE_ROUTES: &[(&str, &str, &str)] = &[
+pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
     ("GET", "", "getWorkspace"),
+    ("GET", "/accounting-data/status", "getAccountingDataStatus"),
+    (
+        "GET",
+        "/accounting-data/dictionary",
+        "getAccountingDictionary",
+    ),
+    (
+        "POST",
+        "/accounting-data/preview",
+        "previewAccountingExtraction",
+    ),
+    (
+        "POST",
+        "/accounting-data/export-to-drive",
+        "exportAccountingExtraction",
+    ),
+    (
+        "POST",
+        "/accounting-data/lineage",
+        "resolveAccountingLineage",
+    ),
     (
         "GET",
         "/containers/{containerId}/teams",
@@ -44,6 +67,8 @@ const BASE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/archive/export", "exportWorkspaceArchive"),
     ("POST", "/archive/import", "importArchive"),
+    ("POST", "/migrations/inspect", "inspectMigration"),
+    ("POST", "/migrations/commit", "commitMigration"),
     ("GET", "/audit", "getWorkspaceAudit"),
     ("POST", "/boards", "createBoard"),
     ("POST", "/boards/preview-spreadsheet", "previewSpreadsheet"),
@@ -504,390 +529,4 @@ const BASE_ROUTES: &[(&str, &str, &str)] = &[
         "/courses/{courseId}/units/{unitId}/restore",
         "restoreUnit",
     ),
-    ("GET", "/courses/{courseId}/progress", "getMyCourseProgress"),
-    (
-        "PUT",
-        "/courses/{courseId}/units/{unitId}/progress",
-        "putUnitProgress",
-    ),
-    (
-        "GET",
-        "/courses/{courseId}/progress/summary",
-        "getCourseProgressSummary",
-    ),
-    ("GET", "/courses/{courseId}/meetings", "listCourseMeetings"),
-    (
-        "POST",
-        "/courses/{courseId}/meetings",
-        "createCourseMeeting",
-    ),
-    (
-        "PATCH",
-        "/courses/{courseId}/meetings/{meetingId}",
-        "patchCourseMeeting",
-    ),
-    (
-        "DELETE",
-        "/courses/{courseId}/meetings/{meetingId}",
-        "deleteCourseMeeting",
-    ),
-    (
-        "PUT",
-        "/courses/{courseId}/meetings/{meetingId}/attendance/{userId}",
-        "putMeetingAttendance",
-    ),
-    ("GET", "/courses/{courseId}/exams", "listCourseExams"),
-    ("POST", "/courses/{courseId}/exams", "createCourseExam"),
-    (
-        "PATCH",
-        "/courses/{courseId}/exams/{examId}",
-        "patchCourseExam",
-    ),
-    (
-        "DELETE",
-        "/courses/{courseId}/exams/{examId}",
-        "deleteCourseExam",
-    ),
-    (
-        "PUT",
-        "/courses/{courseId}/exams/{examId}/my-score",
-        "putMyExamScore",
-    ),
-    (
-        "DELETE",
-        "/courses/{courseId}/exams/{examId}/my-score",
-        "deleteMyExamScore",
-    ),
-    (
-        "POST",
-        "/courses/{courseId}/exams/{examId}/results-publication",
-        "publishCourseExamResults",
-    ),
-    (
-        "DELETE",
-        "/courses/{courseId}/exams/{examId}/results-publication",
-        "unpublishCourseExamResults",
-    ),
-    ("GET", "/courses/{courseId}/reviews", "listMyCourseReviews"),
-    (
-        "POST",
-        "/courses/{courseId}/units/{unitId}/reviews",
-        "scheduleUnitReview",
-    ),
-    (
-        "POST",
-        "/courses/{courseId}/reviews/{reviewId}/complete",
-        "completeUnitReview",
-    ),
-    (
-        "DELETE",
-        "/courses/{courseId}/reviews/{reviewId}",
-        "deleteUnitReview",
-    ),
-    ("GET", UNIT_NOTES, "listMyUnitNotes"),
-    ("POST", UNIT_NOTES, "createUnitNote"),
-    ("PATCH", COURSE_NOTE, "patchUnitNote"),
-    ("DELETE", COURSE_NOTE, "deleteUnitNote"),
-    ("GET", "/learning/reviews/today", "getWorkspaceTodayReviews"),
-    ("GET", "/learning/fsrs/cards", "listFsrsCards"),
-    ("POST", "/learning/fsrs/cards", "createFsrsCard"),
-    ("PATCH", FSRS_CARD, "patchFsrsCard"),
-    ("DELETE", FSRS_CARD, "deleteFsrsCard"),
-    (
-        "POST",
-        "/learning/fsrs/cards/{fsrsCardId}/review",
-        "reviewFsrsCard",
-    ),
-    (
-        "GET",
-        "/learning/fsrs/cards/{fsrsCardId}/source",
-        "resolveFsrsCardSource",
-    ),
-    ("POST", "/learning/fsrs/import/tsv", "importAnkiTsv"),
-    ("GET", "/learning/fsrs/export/tsv", "exportAnkiTsv"),
-    ("GET", "/catalogs", "listCatalogs"),
-    ("POST", "/catalogs", "createCatalog"),
-    ("GET", "/catalogs/{catalogId}", "getCatalog"),
-    ("PATCH", "/catalogs/{catalogId}", "updateCatalog"),
-    ("DELETE", "/catalogs/{catalogId}", "deleteCatalog"),
-    ("GET", "/catalogs/{catalogId}/recap", "getCatalogRecap"),
-    ("GET", "/catalog-recap", "getWorkspaceCatalogRecap"),
-    ("POST", "/catalog-location/parse", "parseCatalogLocation"),
-    ("GET", "/catalog-entries", "listWorkspaceCatalogEntries"),
-    ("GET", CATALOG_ENTRIES, "listCatalogEntries"),
-    ("POST", CATALOG_ENTRIES, "createCatalogEntry"),
-    ("GET", CATALOG_ENTRY, "getCatalogEntry"),
-    ("PATCH", CATALOG_ENTRY, "updateCatalogEntry"),
-    ("DELETE", CATALOG_ENTRY, "deleteCatalogEntry"),
-    ("PUT", CATALOG_COVER, "putCatalogEntryCover"),
-    ("GET", CATALOG_COVER, "getCatalogEntryCover"),
-    ("DELETE", CATALOG_COVER, "deleteCatalogEntryCover"),
-    ("POST", "/reader/clips", "clipReaderUrl"),
-    ("GET", "/reader/feeds", "listReaderFeeds"),
-    ("POST", "/reader/feeds", "createReaderFeed"),
-    ("PATCH", "/reader/feeds/{readerFeedId}", "patchReaderFeed"),
-    ("DELETE", "/reader/feeds/{readerFeedId}", "deleteReaderFeed"),
-    (
-        "POST",
-        "/reader/feeds/{readerFeedId}/refresh",
-        "refreshReaderFeed",
-    ),
-    ("POST", "/reader/refresh", "refreshReaderFeeds"),
-    ("GET", "/reader/items", "listReaderItems"),
-    ("GET", "/reader/items/{readerItemId}", "getReaderItem"),
-    ("PATCH", "/reader/items/{readerItemId}", "patchReaderItem"),
-    ("DELETE", "/reader/items/{readerItemId}", "deleteReaderItem"),
-    (
-        "POST",
-        "/reader/items/{readerItemId}/highlights",
-        "createReaderHighlight",
-    ),
-    (
-        "PATCH",
-        "/reader/items/{readerItemId}/highlights/{highlightId}",
-        "patchReaderHighlight",
-    ),
-    (
-        "DELETE",
-        "/reader/items/{readerItemId}/highlights/{highlightId}",
-        "deleteReaderHighlight",
-    ),
-    (
-        "POST",
-        "/reader/items/{readerItemId}/highlights/{highlightId}/fsrs-card",
-        "createReaderHighlightCard",
-    ),
-    ("GET", "/courses/{courseId}/schedule", "getCourseSchedule"),
-    ("PUT", "/courses/{courseId}/schedule", "putCourseSchedule"),
-    (
-        "DELETE",
-        "/courses/{courseId}/schedule",
-        "deleteCourseSchedule",
-    ),
-    (
-        "POST",
-        "/courses/{courseId}/schedule/redistribute",
-        "redistributeCourseSchedule",
-    ),
-    (
-        "POST",
-        "/courses/{courseId}/my-schedule/redistribute",
-        "redistributeMyCourseSchedule",
-    ),
-    (
-        "PUT",
-        "/courses/{courseId}/units/{unitId}/schedule",
-        "putUnitSchedule",
-    ),
-    ("GET", "/learning/today", "getWorkspaceLearningToday"),
-    ("GET", "/today", "getWorkspaceToday"),
-    (
-        "GET",
-        "/containers/{containerId}/my-permissions",
-        "getMyContainerPermissions",
-    ),
-    (
-        "POST",
-        "/containers/{containerId}/copy-to-workspace",
-        "copyContainerToWorkspace",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/{cardId}/duplicate",
-        "duplicateCard",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/batch-delete",
-        "batchDeleteCards",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/batch-restore",
-        "batchRestoreCards",
-    ),
-    ("POST", "/boards/{boardId}/views", "createBoardView"),
-    (
-        "POST",
-        "/boards/{boardId}/views/{viewId}/move",
-        "moveBoardView",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/views/{viewId}/duplicate",
-        "duplicateBoardView",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/views/{viewId}/card-moves",
-        "moveViewCards",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/cards/{cardId}/comments",
-        "getCardComments",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/{cardId}/comments",
-        "createCardComment",
-    ),
-    (
-        "PATCH",
-        "/boards/{boardId}/cards/{cardId}/comments/{commentId}",
-        "patchCardComment",
-    ),
-    (
-        "DELETE",
-        "/boards/{boardId}/cards/{cardId}/comments/{commentId}",
-        "deleteCardComment",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/{cardId}/comments/{commentId}/restore",
-        "restoreCardComment",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/cards/{cardId}/comments/{commentId}/versions",
-        "getCardCommentVersions",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/{cardId}/attachments",
-        "createCardAttachment",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/cards/{cardId}/attachments",
-        "getCardAttachments",
-    ),
-    (
-        "DELETE",
-        "/boards/{boardId}/cards/{cardId}/attachments/{attachmentId}",
-        "deleteCardAttachment",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/{cardId}/attachments/{attachmentId}/restore",
-        "restoreCardAttachment",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/batch-patch",
-        "batchPatchCards",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/batch-revert",
-        "revertCards",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/card-previews",
-        "getBoardCardPreviews",
-    ),
-    ("GET", "/boards/{boardId}/views", "getBoardViews"),
-    ("GET", "/boards/{boardId}/snapshot", "getBoardSnapshot"),
-    ("GET", "/boards/{boardId}/forms", "listBoardForms"),
-    ("POST", "/boards/{boardId}/forms", "createBoardForm"),
-    (
-        "PATCH",
-        "/boards/{boardId}/forms/{formId}",
-        "updateBoardForm",
-    ),
-    (
-        "DELETE",
-        "/boards/{boardId}/forms/{formId}",
-        "deleteBoardForm",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/forms/{formId}/rotate-token",
-        "rotateBoardFormToken",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/cards/{cardId}/form-consent",
-        "getCardFormConsent",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/automations",
-        "listBoardAutomations",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/automations",
-        "createBoardAutomation",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/automations/dry-run",
-        "dryRunBoardAutomations",
-    ),
-    (
-        "PATCH",
-        "/boards/{boardId}/automations/{automationId}",
-        "updateBoardAutomation",
-    ),
-    (
-        "DELETE",
-        "/boards/{boardId}/automations/{automationId}",
-        "deleteBoardAutomation",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/automations/{automationId}/enable",
-        "enableBoardAutomation",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/automations/{automationId}/disable",
-        "disableBoardAutomation",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/automations/{automationId}/runs",
-        "listBoardAutomationRuns",
-    ),
-    ("GET", "/boards/{boardId}/views/{viewId}", "getBoardView"),
-    (
-        "PATCH",
-        "/boards/{boardId}/views/{viewId}",
-        "patchBoardView",
-    ),
-    (
-        "DELETE",
-        "/boards/{boardId}/views/{viewId}",
-        "deleteBoardView",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/views/{viewId}/restore",
-        "restoreBoardView",
-    ),
-    ("PATCH", "/categories/{categoryId}", "patchCategory"),
-    (
-        "PUT",
-        "/categories/{categoryId}/containers/{containerId}",
-        "putCategoryContainer",
-    ),
 ];
-
-static ALL_ROUTES: [(&str, &str, &str); BASE_ROUTES.len() + modules::MODULE_ROUTES.len()] = {
-    let mut all = [("", "", ""); BASE_ROUTES.len() + modules::MODULE_ROUTES.len()];
-    let mut i = 0;
-    while i < BASE_ROUTES.len() {
-        all[i] = BASE_ROUTES[i];
-        i += 1;
-    }
-    let mut j = 0;
-    while j < modules::MODULE_ROUTES.len() {
-        all[BASE_ROUTES.len() + j] = modules::MODULE_ROUTES[j];
-        j += 1;
-    }
-    all
-};
-
-pub(in super::super) static WORKSPACE_ROUTES: &[(&str, &str, &str)] = &ALL_ROUTES;

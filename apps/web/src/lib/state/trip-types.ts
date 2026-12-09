@@ -1,76 +1,64 @@
 /**
- * A trip's part of the data boundary: the snapshot of its four tabs, the rows
- * of its lists, its settings, its geo helpers and its files for offline use.
- * Loaded on demand (`Backend.trips`): the code of a trip is fetched the first
+ * A trip's part of the data boundary: its snapshot (notes, the places they name,
+ * travelers, expenses and their settlement), its notes one by one with their
+ * comments and versions, its workbook, its geo helpers and its files for offline
+ * use. Loaded on demand (`Backend.trips`): the code of a trip is fetched the first
  * time one is opened, so the app without trips carries none of it.
  */
+import type { DocNode } from '../editor/schema.ts';
 import type {
-  NewTripBooking,
-  NewTripContact,
   NewTripExpense,
-  NewTripPackingItem,
-  NewTripStop,
-  NewTripTask,
+  NewTripNote,
   NewTripTraveler,
-  NewTripWishlistItem,
-  TripBookingPatch,
-  TripContactPatch,
   TripExpensePatch,
   TripImportCounts,
-  TripPackingItemPatch,
+  TripNotePatch,
   TripSettingsUpdate,
-  TripStopDemoteRequest,
-  TripStopPatch,
-  TripTaskPatch,
   TripTravelerPatch,
-  TripWishlistItemPatch,
-  TripWishlistPromoteRequest,
 } from '../logic/trip-inputs.ts';
 import type {
   GeoKeySource,
   SharedTripSnapshot,
-  TripBooking,
   TripComputeRouteResponse,
-  TripContact,
-  TripDayShiftResult,
   TripExpense,
-  TripPackingItem,
+  TripNote,
   TripParsedLocation,
   TripPlaceCandidate,
   TripSettings,
   TripSettlementSummary,
   TripSnapshot,
-  TripStop,
-  TripTask,
   TripTransitMode,
   TripTraveler,
-  TripWishlistItem,
 } from '../logic/trip-wire.ts';
 import type { Container, ContainerVisibility } from '../logic/wire.ts';
 
-import type { DownloadedFile } from './backend-model.ts';
+import type { BodyWrite, Comment, CommentVersion, DownloadedFile } from './backend-model.ts';
+import type { BodyVersions } from './body-versions.ts';
+import type { WithReactions } from './reaction-types.ts';
 
 export type * from '../logic/trip-wire.ts';
 export type * from '../logic/trip-inputs.ts';
 
 /** The lists of a trip, by the name of their path, with what each row, new row and change is. */
 export interface TripLists {
-  stops: { row: TripStop; draft: NewTripStop; patch: TripStopPatch };
-  bookings: { row: TripBooking; draft: NewTripBooking; patch: TripBookingPatch };
   travelers: { row: TripTraveler; draft: NewTripTraveler; patch: TripTravelerPatch };
   expenses: { row: TripExpense; draft: NewTripExpense; patch: TripExpensePatch };
-  packing: { row: TripPackingItem; draft: NewTripPackingItem; patch: TripPackingItemPatch };
-  tasks: { row: TripTask; draft: NewTripTask; patch: TripTaskPatch };
-  contacts: { row: TripContact; draft: NewTripContact; patch: TripContactPatch };
-  wishlist: { row: TripWishlistItem; draft: NewTripWishlistItem; patch: TripWishlistItemPatch };
 }
 export type TripListName = keyof TripLists;
 
-/** A new trip: its title (empty: untitled) and, in a shared space, who finds it. */
+/** A note as one opens it: its body the editor's document. */
+export type TripNoteDetail = Omit<TripNote, 'body'> & { body: DocNode | null };
+
+/**
+ * A new trip: its title (empty: untitled), in a shared space who finds it, and its
+ * dates, which give it a note a day.
+ */
 export interface TripDraft {
   title: string;
   visibility: ContainerVisibility;
   icon?: string;
+  startDate?: string;
+  endDate?: string;
 }
 
 export interface TripImport {
@@ -79,7 +67,7 @@ export interface TripImport {
   warnings: string[];
 }
 
-export type TripExportFormat = 'gpx' | 'geojson' | 'ics';
+export type TripExportFormat = 'gpx' | 'geojson' | 'ics' | 'xlsx';
 
 export interface StaticMapAsk {
   day?: string | undefined;
@@ -87,11 +75,25 @@ export interface StaticMapAsk {
   height: number;
 }
 
+/** The comments of a trip's notes, each call naming its trip and note. */
+export interface TripNoteComments {
+  comments(tripId: string, noteId: string): Promise<WithReactions<Comment>[]>;
+  createComment(tripId: string, noteId: string, body: DocNode): Promise<Comment>;
+  patchComment(tripId: string, noteId: string, id: string, write: BodyWrite): Promise<Comment>;
+  deleteComment(tripId: string, noteId: string, id: string): Promise<void>;
+  restoreComment(tripId: string, noteId: string, id: string): Promise<Comment>;
+  commentVersions(tripId: string, noteId: string, id: string): Promise<CommentVersion[]>;
+}
+
 /** What one trip asks of its backend, every call under the trip's workspace. */
 export interface Trips {
   createTrip(workspaceId: string, draft: TripDraft): Promise<Container>;
-  /** Makes a trip of a `.xlsx` workbook (the trip sheet's columns); the reader its admin. */
+  /** Makes a trip of a `.xlsx` workbook (the template's two sheets); the reader its admin. */
   importXlsx(workspaceId: string, file: File, title: string): Promise<TripImport>;
+  /** Writes a workbook over the trip: its notes, travelers, expenses and settings. */
+  replaceXlsx(workspaceId: string, tripId: string, file: File): Promise<TripImport>;
+  /** The workbook to fill in: the two sheets a trip is read from. */
+  templateXlsx(workspaceId: string): Promise<DownloadedFile>;
   snapshot(workspaceId: string, tripId: string, signal?: AbortSignal): Promise<TripSnapshot>;
   putSettings(
     workspaceId: string,
@@ -112,28 +114,21 @@ export interface Trips {
     patch: TripLists[L]['patch'],
   ): Promise<TripLists[L]['row']>;
   remove(workspaceId: string, tripId: string, list: TripListName, id: string): Promise<void>;
-  /** Moves the stop and those after it on its day by `deltaMinutes`, all or none. */
-  shiftDay(
+  /** One note with its body, as its room's document begins. */
+  note(workspaceId: string, tripId: string, noteId: string): Promise<TripNoteDetail>;
+  addNote(workspaceId: string, tripId: string, draft: NewTripNote): Promise<TripNote>;
+  /** A note's title, section, day or place; its body only with `readAt`. */
+  patchNote(
     workspaceId: string,
     tripId: string,
-    dayDate: string,
-    fromStopId: string,
-    deltaMinutes: number,
-  ): Promise<TripDayShiftResult>;
-  /** Puts a Plan B place on a day: a stop made of it, the item gone from the list. */
-  promote(
-    workspaceId: string,
-    tripId: string,
-    itemId: string,
-    ask: TripWishlistPromoteRequest,
-  ): Promise<TripStop>;
-  /** Takes a stop off its day into Plan B. */
-  demote(
-    workspaceId: string,
-    tripId: string,
-    stopId: string,
-    ask: TripStopDemoteRequest,
-  ): Promise<TripWishlistItem>;
+    noteId: string,
+    patch: TripNotePatch,
+  ): Promise<TripNote>;
+  removeNote(workspaceId: string, tripId: string, noteId: string): Promise<void>;
+  /** The comments of the notes, the trip's workspace known from the trip's calls before. */
+  readonly noteComments: TripNoteComments;
+  /** The versions of the notes' bodies (the trip as the container, the note as the item). */
+  readonly bodyVersions: BodyVersions;
   settlement(workspaceId: string, tripId: string): Promise<TripSettlementSummary>;
   exportFile(
     workspaceId: string,
