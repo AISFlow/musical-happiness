@@ -1,21 +1,6 @@
-//! A shared board, wiki or course as whoever holds its link reads it:
-//! `/shared/{containerId}`, with its read token and no session. A board's link reads its
-//! views, cards and comments; a wiki's its tree and pages; a course's its outline and
-//! units; and none reads the routes of another. All three read their files.
-//!
-//! These routes look at nothing of the request but the container, the token and the
-//! client's address: a session that comes along is not read, so who is signed in reads
-//! a shared container as anybody else with the link does. What they answer names no user:
-//! who made or changed the container, a block, a card, a page or a unit, the values of
-//! person properties, the people of a view's filter, and the mentions of a body are
-//! emptied. Nor does it name anything that is not of the container: a reference in a
-//! body keeps its identifier for a card of the board, a page of the wiki, or a unit of
-//! the course, and goes out with an empty one for anything else.
-//!
-//! A token that opens nothing, a container that is not shared and a container in the
-//! trash answer alike, 404. Each such answer, and a read that fails before its token is
-//! looked at, counts against the client's address (`App::shared_reads`), so that tokens
-//! cannot be guessed at speed.
+//! Public-link read-only routes (`/shared/{containerId}` with `readToken`, no session).
+//! Each kind serves only its own endpoints; user identifiers and cross-container references
+//! are stripped, and failed/invalid reads are rate-limited per client address (`App::shared_reads`).
 
 use axum::extract::rejection::RawPathParamsRejection;
 use axum::extract::{FromRequestParts, Path, RawPathParams};
@@ -172,6 +157,19 @@ impl InSharedContainer {
         container.hide_people();
         container.workspace_id.clear();
         Ok(container)
+    }
+
+    /// Rejects files hidden by a shared trip's `shareHideSensitiveNotes`/`shareHideExpenses`.
+    async fn require_shared_file(&self, file_id: &str) -> Result<(), AppError> {
+        if self.app.kinds().holds(ContainerKind::Trip)
+            && !self
+                .app
+                .shared_trip_shows_file(&self.container_id, file_id)
+                .await?
+        {
+            return Err(AppError::not_found("file"));
+        }
+        Ok(())
     }
 }
 
@@ -372,10 +370,10 @@ async fn handle_get_shared_card_previews(
     Ok(json_response(&previews))
 }
 
-/// A file of a shared board, wiki or course
+/// A file of a shared container
 ///
-/// What `getFile` gives of a file of the board, wiki or course, read with its read token
-/// as `getSharedContainer` is: a file of another container is not there.
+/// What `getFile` gives of a file of the shared container, read with its read token;
+/// shared trips hide files per `shareHideSensitiveNotes` and `shareHideExpenses`.
 #[utoipa::path(
     get,
     path = "/shared/{containerId}/files/{fileId}",
@@ -395,6 +393,7 @@ async fn handle_get_shared_file(
     method: Method,
     headers: HeaderMap,
 ) -> ApiResult {
+    shared.require_shared_file(&file_id).await?;
     let asked = FileRequest {
         method: &method,
         headers: &headers,
@@ -402,10 +401,10 @@ async fn handle_get_shared_file(
     serve_container_file(&shared.app, &shared.container_id, &file_id, asked).await
 }
 
-/// What is known about a file of a shared board, wiki or course
+/// Metadata of a file of a shared container
 ///
-/// What `getFileRecord` gives of a file of the board, wiki or course, read with its read
-/// token as `getSharedContainer` is.
+/// What `getFileRecord` gives of a file of the shared container, read with its read token;
+/// shared trips hide files per `shareHideSensitiveNotes` and `shareHideExpenses`.
 #[utoipa::path(
     get,
     path = "/shared/{containerId}/files/{fileId}/info",
@@ -420,6 +419,7 @@ async fn handle_get_shared_file_record(
     Path((_, file_id)): Path<(String, String)>,
     QueryParams(_): QueryParams<SharedTokenQuery>,
 ) -> ApiResult {
+    shared.require_shared_file(&file_id).await?;
     Ok(json_response(
         &container_file_record(&shared.app, &shared.container_id, &file_id).await?,
     ))
@@ -547,13 +547,12 @@ async fn handle_get_shared_unit(
     Ok(json_response(&Unit::from(unit)))
 }
 
-/// Sanitized read-only 4-tab snapshot of a shared trip
+/// Sanitized read-only snapshot of a shared trip
 ///
-/// Returns the trip's schedule, daily rollups, stored coordinates/polylines, bookings,
-/// prep lists, and (unless hidden by `shareHideExpenses`) expenses and settlement summary
-/// for a companion holding the trip's public link read token. Strips all user identifiers,
-/// honors `shareHideSensitiveNotes`, never calls external Google Maps APIs, and answers
-/// 404 for non-trip containers or invalid tokens.
+/// Returns the trip's notes, extracted places, daily route summaries, travelers, and
+/// (unless `shareHideExpenses`) budget, exchange rates, expenses, and settlement. Strips
+/// user identifiers, honors `shareHideSensitiveNotes`, makes no external map calls, and
+/// answers 404 for non-trips or invalid tokens.
 #[utoipa::path(
     get,
     path = "/shared/{containerId}/trip",
@@ -561,16 +560,17 @@ async fn handle_get_shared_unit(
     tag = tag::PUBLIC_LINKS,
     params(ContainerId, SharedReadToken),
     security(()),
-    responses((status = 200, description = "Sanitized read-only 4-tab trip snapshot.", body = SharedTripSnapshot)),
+    responses((status = 200, description = "Sanitized read-only trip snapshot.", body = SharedTripSnapshot)),
 )]
 async fn handle_get_shared_trip(
     shared: InSharedContainer,
     QueryParams(_): QueryParams<SharedTokenQuery>,
 ) -> ApiResult {
     shared.require_kind(ContainerKind::Trip)?;
-    let snapshot = shared
-        .app
-        .shared_trip_snapshot(&shared.container_id)
-        .await?;
-    Ok(json_response(&snapshot))
+    Ok(json_response(
+        &shared
+            .app
+            .shared_trip_snapshot(&shared.container_id)
+            .await?,
+    ))
 }

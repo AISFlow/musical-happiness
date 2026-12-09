@@ -113,6 +113,7 @@ export interface RouteFields {
   readonly meetingId?: string | undefined;
   readonly tripId?: string | undefined;
   readonly tripTab?: TripTab | undefined;
+  readonly tripNote?: string | undefined;
   readonly reviewsToday?: boolean | undefined;
   readonly learningToday?: boolean | undefined;
   readonly invitation?: string | undefined;
@@ -319,7 +320,7 @@ export function settled(target: RouteTarget): Route {
       ...(meetingId ? { meetingId } : {}),
     };
   }
-  if (route.tripId) return tripRoute(workspaceId, route.tripId, route.tripTab);
+  if (route.tripId) return tripRoute(workspaceId, route.tripId, route.tripTab, route.tripNote);
   if (route.kind === 'reviewsToday' || route.reviewsToday) {
     return { kind: 'reviewsToday', workspaceId };
   }

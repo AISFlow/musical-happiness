@@ -18,6 +18,7 @@
 
 mod automations;
 mod databases;
+mod trips;
 
 use sqlx::types::Uuid;
 

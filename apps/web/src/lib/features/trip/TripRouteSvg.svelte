@@ -5,17 +5,16 @@
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { midpointOf, pathOf, toScreen, type MapView } from '$lib/logic/trip-map.ts';
-  import { circled } from '$lib/logic/trip-timeline.ts';
-  import type { GeoPoint, TripStop } from '$lib/state/trip-types.ts';
+  import type { GeoPoint } from '$lib/state/trip-types.ts';
 
-  import { duration, km, type MapMark } from './trip-format.ts';
+  import { circled, duration, km, type MapMark, type MapStop } from './trip-format.ts';
   import type { TripLegData } from './trip-map-pins.ts';
 
   interface Props {
     width: number;
     height: number;
     view: MapView;
-    placed: readonly (TripStop & GeoPoint)[];
+    placed: readonly (MapStop & GeoPoint)[];
     numbers: ReadonlyMap<string, number>;
     lodgings: readonly MapMark[];
     planB: readonly MapMark[];

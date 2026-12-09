@@ -1,4 +1,6 @@
-//! Workspace search (`Cmd+K`) across readable `Trip` containers, itinerary stops, and bookings.
+//! Workspace search (`Cmd+K`) across readable trips: their titles, their notes and their
+//! expenses. A trip's notes are searched here and not in the search index, which holds
+//! no trip's (`search_docs`): what a trip holds is read only by who reads the trip.
 
 use fvoci_model::{ContainerKind, SearchHit, SearchKind, SnippetPart};
 
@@ -70,8 +72,8 @@ impl Store {
     /// Searches readable `Trip` containers in `workspace_id` matching every word in `words`
     /// across:
     /// - Trip container title
-    /// - Stop `title`, `place_name`, and `formatted_address`
-    /// - Booking `provider`, `code_or_flight_no`, and `confirmation_no`
+    /// - Note `title` and body text
+    /// - Expense `title` and `notes`
     ///
     /// Caller MUST pass only `readable_trip_ids` that the authenticated user is permitted to read.
     ///
@@ -107,27 +109,11 @@ impl Store {
                 &mut hits,
             )
             .await?;
-            if hits.len() < capped {
-                search_trip_stops(
-                    scope,
-                    workspace_id,
-                    readable_trip_ids,
-                    &words,
-                    capped_i64,
-                    &mut hits,
-                )
-                .await?;
-            }
-            if hits.len() < capped {
-                search_trip_bookings(
-                    scope,
-                    workspace_id,
-                    readable_trip_ids,
-                    &words,
-                    capped_i64,
-                    &mut hits,
-                )
-                .await?;
+            for rows in [&NOTES, &EXPENSES] {
+                if hits.len() < capped {
+                    let trips = (workspace_id, readable_trip_ids);
+                    search_trip_rows(scope, rows, trips, &words, capped_i64, &mut hits).await?;
+                }
             }
             hits.truncate(capped);
             Ok(hits)
@@ -177,127 +163,77 @@ async fn search_trip_titles(
     Ok(())
 }
 
-async fn search_trip_stops(
-    scope: &mut Scope<'_>,
-    workspace_id: &str,
-    trip_ids: &[String],
-    words: &[String],
-    limit: i64,
-    hits: &mut Vec<SearchHit>,
-) -> Result<(), StoreError> {
-    let mut sql = scope.sql(
-        "SELECT s.id, s.container_id, c.title, s.title, s.place_name, s.formatted_address \
-         FROM trip_stops AS s \
-         JOIN containers AS c ON c.id = s.container_id",
-    );
-    sql.push(&scope.same_organization(&[("s", "c")]))
-        .push_bind(" WHERE c.workspace_id = ", Id(workspace_id))
-        .push_bind(" AND c.kind = ", ContainerKind::Trip.as_str())
-        .push_bind(" AND c.is_template = ", false)
-        .push_bind(" AND s.org_id = ", scope.org()?)
-        .push(" AND s.container_id IN (")
-        .bind_list(trip_ids.iter().map(|id| Id(id)))
-        .push(")");
-    for word in words {
-        sql.push(" AND (");
-        push_contains(&mut sql, "s.title", word);
-        sql.push(" OR ");
-        push_contains(&mut sql, "s.place_name", word);
-        sql.push(" OR ");
-        push_contains(&mut sql, "s.formatted_address", word);
-        sql.push(")");
-    }
-    sql.push(" ORDER BY s.updated_at DESC, s.id ASC")
-        .push_bind(" LIMIT ", limit);
-    for row in scope.fetch_all(sql).await? {
-        let stop_id = row.id(0)?;
-        let container_id = row.id(1)?;
-        let container_title = row.text(2)?;
-        let title = row.text(3)?;
-        let place = row.text(4)?;
-        let addr = row.text(5)?;
-        let combined = [place.as_str(), addr.as_str()]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let snippet_src = if combined.is_empty() {
-            title.as_str()
-        } else {
-            combined.as_str()
-        };
-        let snippet = build_snippet(snippet_src, words);
-        hits.push(SearchHit {
-            id: stop_id,
-            kind: SearchKind::Trip,
-            container_id,
-            container_kind: ContainerKind::Trip,
-            container_title,
-            title,
-            number: None,
-            snippet,
-        });
-    }
-    Ok(())
+/// One table of trip content [`search_trip_rows`] reads: what it selects as
+/// `(id, container_id, title, text)`, from where, and what of it the words are looked
+/// for in.
+struct Rows {
+    select: &'static str,
+    alias: &'static str,
+    filter: &'static str,
+    columns: [&'static str; 2],
 }
 
-async fn search_trip_bookings(
+/// The notes of trips: their titles and their bodies' text.
+const NOTES: Rows = Rows {
+    select: "SELECT r.id, r.container_id, c.title, r.title, COALESCE(r.body_text, '') \
+             FROM blocks AS r JOIN containers AS c ON c.id = r.container_id",
+    alias: "r",
+    filter: " AND r.type = 'page' AND r.parent_id IS NULL",
+    columns: ["r.title", "COALESCE(r.body_text, '')"],
+};
+
+/// The expenses of trips: their titles and notes.
+const EXPENSES: Rows = Rows {
+    select: "SELECT r.id, r.container_id, c.title, r.title, r.notes \
+             FROM trip_expenses AS r JOIN containers AS c ON c.id = r.container_id",
+    alias: "r",
+    filter: "",
+    columns: ["r.title", "r.notes"],
+};
+
+async fn search_trip_rows(
     scope: &mut Scope<'_>,
-    workspace_id: &str,
-    trip_ids: &[String],
+    rows: &Rows,
+    (workspace_id, trip_ids): (&str, &[String]),
     words: &[String],
     limit: i64,
     hits: &mut Vec<SearchHit>,
 ) -> Result<(), StoreError> {
-    let mut sql = scope.sql(
-        "SELECT b.id, b.container_id, c.title, b.provider, b.code_or_flight_no, \
-         b.confirmation_no FROM trip_bookings AS b \
-         JOIN containers AS c ON c.id = b.container_id",
-    );
-    sql.push(&scope.same_organization(&[("b", "c")]))
+    let mut sql = scope.sql(rows.select);
+    sql.push(&scope.same_organization(&[(rows.alias, "c")]))
         .push_bind(" WHERE c.workspace_id = ", Id(workspace_id))
         .push_bind(" AND c.kind = ", ContainerKind::Trip.as_str())
         .push_bind(" AND c.is_template = ", false)
-        .push_bind(" AND b.org_id = ", scope.org()?)
-        .push(" AND b.container_id IN (")
+        .push_bind(" AND r.org_id = ", scope.org()?)
+        .push(rows.filter)
+        .push(" AND r.container_id IN (")
         .bind_list(trip_ids.iter().map(|id| Id(id)))
         .push(")");
     for word in words {
         sql.push(" AND (");
-        push_contains(&mut sql, "b.provider", word);
+        push_contains(&mut sql, rows.columns[0], word);
         sql.push(" OR ");
-        push_contains(&mut sql, "b.code_or_flight_no", word);
-        sql.push(" OR ");
-        push_contains(&mut sql, "b.confirmation_no", word);
+        push_contains(&mut sql, rows.columns[1], word);
         sql.push(")");
     }
-    sql.push(" ORDER BY b.updated_at DESC, b.id ASC")
+    sql.push(" ORDER BY r.updated_at DESC, r.id ASC")
         .push_bind(" LIMIT ", limit);
     for row in scope.fetch_all(sql).await? {
-        let booking_id = row.id(0)?;
-        let container_id = row.id(1)?;
-        let container_title = row.text(2)?;
-        let provider = row.text(3)?;
-        let code = row.text(4)?;
-        let conf = row.text(5)?;
-        let detail = [code.as_str(), conf.as_str()]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let snippet_src = if detail.is_empty() {
-            provider.as_str()
+        let title = row.text(3)?;
+        let text = row.text(4)?;
+        let source = if text.trim().is_empty() {
+            &title
         } else {
-            detail.as_str()
+            &text
         };
-        let snippet = build_snippet(snippet_src, words);
+        let snippet = build_snippet(source, words);
         hits.push(SearchHit {
-            id: booking_id,
+            id: row.id(0)?,
             kind: SearchKind::Trip,
-            container_id,
+            container_id: row.id(1)?,
             container_kind: ContainerKind::Trip,
-            container_title,
-            title: provider,
+            container_title: row.text(2)?,
+            title,
             number: None,
             snippet,
         });

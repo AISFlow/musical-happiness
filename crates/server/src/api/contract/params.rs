@@ -82,14 +82,8 @@ parameter!(EntryId: Path "entryId", String, True, "The identifier of the entry: 
 parameter!(CourseId: Path "courseId", String, True, "The identifier of the course: a container of the `kind` `course`. A container of another kind is 404, as an identifier of nothing is.");
 parameter!(TripId: Path "tripId", String, True, "The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is.");
 parameter!(TripTravelerId: Path "travelerId", String, True, "The identifier of the traveler belonging to the trip of the path.");
-parameter!(TripStopId: Path "stopId", String, True, "The identifier of the itinerary stop belonging to the trip of the path.");
-parameter!(TripDayDate: Path "dayDate", String, True, "Calendar date (`YYYY-MM-DD`) whose stops will be ripple-shifted.");
-parameter!(TripWishlistItemId: Path "itemId", String, True, "The identifier of the Plan B wishlist item belonging to the trip of the path.");
-parameter!(TripBookingId: Path "bookingId", String, True, "The identifier of the booking belonging to the trip of the path.");
+parameter!(TripNoteId: Path "noteId", String, True, "The identifier of the note belonging to the trip of the path.");
 parameter!(TripExpenseId: Path "expenseId", String, True, "The identifier of the expense belonging to the trip of the path.");
-parameter!(TripTaskId: Path "taskId", String, True, "The identifier of the pre-departure task belonging to the trip of the path.");
-parameter!(TripPackingItemId: Path "itemId", String, True, "The identifier of the packing item belonging to the trip of the path.");
-parameter!(TripContactId: Path "contactId", String, True, "The identifier of the emergency contact belonging to the trip of the path.");
 parameter!(MeetingId: Path "meetingId", String, True, "The identifier of the study meeting: a meeting of the course of the path. 404 for one of another course.");
 parameter!(ExamId: Path "examId", String, True, "The identifier of the exam: an exam of the course of the path. 404 for one of another course.");
 parameter!(UnitId: Path "unitId", String, True, "The identifier of the unit or chapter: a unit or chapter of the course of the path. 404 for one of another course.");
@@ -115,6 +109,7 @@ parameter!(PageId: Path "pageId", String, True, "The identifier of the page: a p
 parameter!(CommentId: Path "commentId", String, True, "The identifier of the comment: a comment on the page of the path. 404 for a comment on another page, and for a block that is no comment.");
 parameter!(CardNumber: Path "number", i64, True, "The number of the card on the board, as `Card.number` gives it. One that no card of the board has, and what is no number, is 404.");
 parameter!(BodyVersionNumber: Path "version", i64, True, "The number of the version of the card's body, as `getCardBodyVersions` lists it.");
+parameter!(TripNoteVersionNumber: Path "version", i64, True, "The number of the version of the note's body, as `getTripNoteBodyVersions` lists it.");
 parameter!(PageVersionNumber: Path "version", i64, True, "The number of the version of the page's body, as `getPageBodyVersions` lists it.");
 parameter!(PageDiffFromVersion: Path "fromVersion", i64, True, "The base revision number of the wiki page to compare from.");
 parameter!(PageDiffToVersion: Path "toVersion", i64, True, "The target revision number of the wiki page to compare to.");
