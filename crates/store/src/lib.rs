@@ -4,8 +4,9 @@
 //! tasks. Every method that writes more than one statement runs in a transaction. The
 //! schema is this server's own: a list of migrations applied by sqlx's migrator.
 //!
-//! No `unsafe` here: SQL text is held to `&'static str` by `db.rs`, and `clippy.toml`
-//! refuses runtime `leak`s (`LazyLock`/`OnceLock` strings remain reviewed).
+//! No `unsafe` here: SQL text is held to `&'static str` by the types of `db.rs`, and
+//! `clippy.toml` refuses the `leak`s that make one at run time. A `static` filled at run
+//! time (`LazyLock`, `OnceLock`) lends `&'static` strings no lint refuses: review keeps it out.
 #![forbid(unsafe_code)]
 
 mod account_deletion;
@@ -169,10 +170,9 @@ pub use board_automations::{AutomationGate, AutomationStanding, DueFired};
 pub use board_forms::{FormCard, FormTaken};
 pub use board_ops::{MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
-pub use board_spreadsheet::{
-    DiaryDayImport, DiaryImportOutcome, ICS_UID_FIELD, PersonalBoardAppend, PersonalBoardAppended,
-    PersonalBoardPlan, PlannedAppend, SpreadsheetAppend,
-};
+pub use board_spreadsheet::{DiaryDayImport, DiaryImportOutcome, PlannedAppend, SpreadsheetAppend};
+pub use board_spreadsheet::{DiaryImport, PersonalBoardPlan};
+pub use board_spreadsheet::{ICS_UID_FIELD, PersonalBoardAppend, PersonalBoardAppended};
 pub use body_digest::body_digest;
 pub use body_docs::{DocAsRead, LoggedUpdate, Projection, StoredDoc};
 pub use body_versions::{

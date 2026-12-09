@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use fvoci_model::{ENTRIES_PER_DIARY, FileRecord};
-use fvoci_store::DiaryDayImport;
+use fvoci_store::{DiaryDayImport, DiaryImport};
 
 use super::dayone_days::{BuiltDays, build_day_imports};
 use super::dayone_journal::read_dayone_json_entries;
@@ -61,7 +61,9 @@ pub(super) async fn import_dayone_zip(
         build_day_imports(raw_entries, catalog, &flat_limits, now, summary)
     })
     .await
-    .map_err(|error| AppError::internal(format_args!("Day One conversion task failed: {error}")))??;
+    .map_err(|error| {
+        AppError::internal(format_args!("Day One conversion task failed: {error}"))
+    })??;
     if day_imports.is_empty() {
         summary.container_ids = vec![diary_id.to_owned()];
         return Ok(summary);
@@ -99,41 +101,69 @@ pub(super) async fn import_dayone_zip(
     Ok(summary)
 }
 
+/// How many times the days are read again when an entry is made on one of them while the
+/// import writes: past it, the import is refused (409) and may be asked for again.
+const MAX_DIARY_IMPORT_RETRIES: usize = 3;
+
+/// Writes the days, replacing the rooms of the entries they merge into. Which those are
+/// is read before the write and checked in its transaction: an entry made on one of the
+/// days in between, whose room would be left open with what its editor last had, makes
+/// the store write nothing, and the days are read again.
 async fn commit_diary_days(
     app: &App,
     diary_id: &str,
     day_keys: &[String],
-    day_imports: Vec<DiaryDayImport>,
+    mut day_imports: Vec<DiaryDayImport>,
     records: &[FileRecord],
     user_id: &str,
 ) -> Result<fvoci_store::DiaryImportOutcome, AppError> {
-    let existing_rooms = app
-        .store()
-        .diary_entry_rooms_for_days(diary_id, day_keys)
-        .await?;
-    if existing_rooms.is_empty() {
-        let _structure = app.collab().changing_structure(app, diary_id).await;
-        Ok(app
+    for _ in 0..MAX_DIARY_IMPORT_RETRIES {
+        let existing_rooms = app
             .store()
-            .import_diary_entries(diary_id, day_imports, records, ENTRIES_PER_DIARY, user_id)
-            .await?)
-    } else {
-        let diary_id = diary_id.to_owned();
-        let records = records.to_vec();
-        let user_id = user_id.to_owned();
-        app.collab()
-            .write_whole(app, existing_rooms, async move |inner| {
-                Ok(inner
-                    .store()
-                    .import_diary_entries(
-                        &diary_id,
-                        day_imports,
-                        &records,
-                        ENTRIES_PER_DIARY,
-                        &user_id,
-                    )
-                    .await?)
-            })
-            .await
+            .diary_entry_rooms_for_days(diary_id, day_keys)
+            .await?;
+        let known: Vec<String> = existing_rooms
+            .iter()
+            .map(|(entry, _)| entry.clone())
+            .collect();
+        let imported = if existing_rooms.is_empty() {
+            let _structure = app.collab().changing_structure(app, diary_id).await;
+            app.store()
+                .import_diary_entries(
+                    diary_id,
+                    day_imports,
+                    records,
+                    ENTRIES_PER_DIARY,
+                    user_id,
+                    &known,
+                )
+                .await?
+        } else {
+            let diary_id = diary_id.to_owned();
+            let records = records.to_vec();
+            let user_id = user_id.to_owned();
+            app.collab()
+                .write_whole(app, existing_rooms, async move |inner| {
+                    Ok(inner
+                        .store()
+                        .import_diary_entries(
+                            &diary_id,
+                            day_imports,
+                            &records,
+                            ENTRIES_PER_DIARY,
+                            &user_id,
+                            &known,
+                        )
+                        .await?)
+                })
+                .await?
+        };
+        match imported {
+            DiaryImport::Stored(outcome) => return Ok(outcome),
+            DiaryImport::Changed(days) => day_imports = days,
+        }
     }
+    Err(AppError::conflict(
+        "the diary changed while the import wrote; please retry the import",
+    ))
 }

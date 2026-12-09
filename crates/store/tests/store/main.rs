@@ -58,6 +58,7 @@ mod courses;
 mod dav;
 mod dav_tree;
 mod diaries;
+mod diary_imports;
 mod diary_schema;
 mod due_reminders;
 mod edu_and_stats;

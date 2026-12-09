@@ -95,6 +95,16 @@ pub struct DiaryImportOutcome {
     pub merged_entries: usize,
 }
 
+/// What [`Store::import_diary_entries`] did.
+#[derive(Debug, Clone)]
+pub enum DiaryImport {
+    /// Committed.
+    Stored(DiaryImportOutcome),
+    /// A day of the import has an entry the caller did not name, made since it read the
+    /// days: nothing is written, and the days are handed back to read them again with.
+    Changed(Vec<DiaryDayImport>),
+}
+
 impl Store {
     /// Appends external calendar or task blocks onto `board_id`, deduplicating `.ics`
     /// cards by [`ICS_UID_FIELD`] under the board row lock in one atomic transaction.
@@ -198,7 +208,8 @@ impl Store {
 
     /// Atomically imports Day One entries and pre-streamed photo blobs into `diary_id`,
     /// enforcing that `diary_id` belongs to a `Personal` organization's `Diary` container
-    /// and appending onto existing dates without overwriting user diary text.
+    /// and appending onto existing dates without overwriting user diary text: onto the
+    /// entries `known` names, whose rooms the caller replaces, else it is `Changed`.
     ///
     /// # Errors
     ///
@@ -213,11 +224,20 @@ impl Store {
         files: &[FileRecord],
         limit: u32,
         user_id: &str,
-    ) -> Result<DiaryImportOutcome, StoreError> {
+        known: &[String],
+    ) -> Result<DiaryImport, StoreError> {
         self.transaction(async |scope| {
             require_personal_diary_in_tx(scope, diary_id).await?;
-            loose_objects::stage_written_files(scope, files, "imported").await?;
             let existing_by_day = read_existing_diary_days(scope, diary_id).await?;
+            let unknown = |day: &DiaryDayImport| {
+                existing_by_day
+                    .get(&day.date.to_string())
+                    .is_some_and(|entry| !known.contains(entry))
+            };
+            if days.iter().any(unknown) {
+                return Ok(DiaryImport::Changed(days));
+            }
+            loose_objects::stage_written_files(scope, files, "imported").await?;
             let added_days = days
                 .iter()
                 .filter(|d| !existing_by_day.contains_key(&d.date.to_string()))
@@ -255,11 +275,11 @@ impl Store {
                 BlobAccounting::AlreadyCommitted,
             )
             .await?;
-            Ok(DiaryImportOutcome {
+            Ok(DiaryImport::Stored(DiaryImportOutcome {
                 entries,
                 created_entries,
                 merged_entries,
-            })
+            }))
         })
         .await
     }
