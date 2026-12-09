@@ -1,4 +1,28 @@
-/** Draws a document body for reading without loading the editor (`BodyView.svelte`). */
+/**
+ * Draws a document body for reading, without the editor.
+ *
+ * A card preview, a list of comments and a shared board show bodies that
+ * nobody is editing; the editor is far too heavy to load for that. This
+ * turns a stored document straight into DOM nodes: the same elements,
+ * classes and `data-` attributes the editor produces, so that editor.css
+ * styles both and a body looks the same whether or not it is being edited.
+ * A test draws real documents both ways and compares the two.
+ *
+ * Two things are not drawn here but only given a place: a formula becomes an
+ * element that holds its source, and a diagram is the code block it is
+ * stored as. Drawing them needs libraries that are fetched on demand, which
+ * this function, being synchronous, leaves to its caller (embeds.ts).
+ *
+ * What makes this safe to feed with whatever the server sends:
+ *
+ * - A document is drawn only when the validator (schema.ts) accepts it.
+ *   Anything else gives a failure and no nodes at all.
+ * - Text goes in as text nodes and attributes through `setAttribute`.
+ *   Nothing here parses markup.
+ * - Only the elements and attributes named in this file are ever created.
+ *   A link gets its address only when `isAllowedHref` accepts it here, again,
+ *   whatever the validator said.
+ */
 import { lineCount, lineDigits } from './code-lines.ts';
 import {
   FILE_BLOCK_ATTRIBUTE,
