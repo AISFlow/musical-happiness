@@ -440,14 +440,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let workspace = text(&workspaces[0], "id");
     let org = text(&workspaces[0], "orgId");
     let at = format!("/w/{workspace}");
-    let board = founder
-        .post(
-            &format!("{at}/boards"),
-            &json!({"title": format!("{name} board"), "visibility": "open"}),
-        )
-        .await
-        .value();
-    let board = text(&board, "id");
+    let board = open_board(&founder, &at, name).await;
     let (view, form, automation) = view_form_and_rule(&founder, &at, &board, name).await;
     let card = founder
         .post(
@@ -535,6 +528,18 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         reader,
         library,
     }
+}
+
+/// The identifier of an open board that `founder` makes in the workspace at `at`.
+async fn open_board(founder: &Client, at: &str, name: &str) -> String {
+    let board = founder
+        .post(
+            &format!("{at}/boards"),
+            &json!({"title": format!("{name} board"), "visibility": "open"}),
+        )
+        .await
+        .value();
+    text(&board, "id")
 }
 
 /// A file `founder` puts on the board: the answer that names it.
