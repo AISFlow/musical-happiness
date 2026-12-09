@@ -110,6 +110,10 @@ pub(crate) async fn dec_refs_in_tx(
     if refs.is_empty() {
         return Ok(Vec::new());
     }
+    if let Some(held) = scope.held_blob_refs() {
+        held.extend(refs.iter().map(|(id, org)| (id.clone(), org.clone(), -1)));
+        return Ok(Vec::new());
+    }
     let deltas: Vec<(String, Option<String>, i64)> = refs
         .iter()
         .map(|(id, org)| (id.clone(), org.clone(), -1))
@@ -131,6 +135,12 @@ pub(crate) async fn adjust_refs_in_tx(
     deltas: &[(String, Option<String>, i64)],
 ) -> Result<bool, StoreError> {
     if deltas.is_empty() {
+        return Ok(true);
+    }
+    if deltas.iter().all(|(_, _, delta)| *delta <= 0)
+        && let Some(held) = scope.held_blob_refs()
+    {
+        held.extend_from_slice(deltas);
         return Ok(true);
     }
     let ids: Vec<&str> = deltas.iter().map(|(id, _, _)| id.as_str()).collect();
