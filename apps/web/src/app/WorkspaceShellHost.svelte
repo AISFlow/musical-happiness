@@ -260,6 +260,10 @@
     const workspaceId = workspace.info?.id;
     if (workspaceId) router.go({ kind: 'routines', workspaceId });
   };
+  const openLibrary = (): void => {
+    const workspaceId = workspace.info?.id;
+    if (workspaceId) router.go({ kind: 'library', workspaceId });
+  };
   const openCatalog = (): void => {
     const workspaceId = workspace.info?.id;
     if (workspaceId) router.go({ kind: 'catalog', workspaceId });
@@ -403,6 +407,9 @@
     : undefined}
   routines={workspace.backend.routines
     ? { active: router.route.kind === 'routines', onOpen: openRoutines }
+    : undefined}
+  library={workspace.backend.library
+    ? { active: router.route.kind === 'library', onOpen: openLibrary }
     : undefined}
   catalog={workspace.backend.catalogs
     ? { active: router.route.kind === 'catalog', onOpen: openCatalog }

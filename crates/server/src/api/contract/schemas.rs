@@ -3,11 +3,11 @@
 mod accounting;
 mod catalog;
 mod learning;
+mod library;
 mod operator;
 mod passkeys;
 mod tables;
 mod words;
-
 pub(super) use self::tables::listed_schemas;
 
 /// Which members of a schema are always there.

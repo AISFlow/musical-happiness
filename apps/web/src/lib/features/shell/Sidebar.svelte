@@ -15,6 +15,7 @@
 -->
 <script lang="ts">
   import BookHeartIcon from '@lucide/svelte/icons/book-heart';
+  import BookOpenIcon from '@lucide/svelte/icons/book-open';
   import type { Snippet } from 'svelte';
   import LockIcon from '@lucide/svelte/icons/lock';
   import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
@@ -71,6 +72,8 @@
     onSecretNavOpened?: (() => void) | undefined;
     /** The reader of the workspace; none of an own space, none for a guest. */
     reader?: { active: boolean; onOpen: () => void } | undefined;
+    /** The paper library of the workspace. */
+    library?: { active: boolean; onOpen: () => void } | undefined;
     containerHref: (container: ContainerPlace) => string;
     /** Where the reader's stars lead; none, no stars. */
     favoritePlaces?: FavoritePlaces | undefined;
@@ -89,7 +92,8 @@
     onWarmSearch?: (() => void) | undefined;
     /** Fetches ahead the page of a kind of container, of Today or of the graph. */
     onWarm?:
-      ((page: ContainerKind | 'today' | 'graph' | 'routines' | 'reader') => void) | undefined;
+      | ((page: ContainerKind | 'today' | 'graph' | 'routines' | 'reader' | 'library') => void)
+      | undefined;
   }
 
   let {
@@ -105,6 +109,7 @@
     secretNav,
     onSecretNavOpened,
     reader,
+    library,
     containerHref,
     favoritePlaces,
     beside,
@@ -160,6 +165,7 @@
   const graphShown = $derived(Boolean(graph && !ownSpace && workspace.me?.id));
   const routinesShown = $derived(Boolean(routines && workspace.me?.id && !isGuest(workspace)));
   const readerShown = $derived(Boolean(reader && !ownSpace && workspace.me?.id));
+  const libraryShown = $derived(Boolean(library && workspace.me?.id && !isGuest(workspace)));
 
   const firstDiaryOffered = $derived(
     ownSpace &&
@@ -330,6 +336,18 @@
     />
   {/if}
 {/snippet}
+{#snippet libraryButton()}
+  {#if library}
+    <SidebarNavButton
+      testId="open-library"
+      active={library.active}
+      label={m.shell_library()}
+      onclick={library.onOpen}
+      onWarm={() => onWarm?.('library')}
+      icon={BookOpenIcon}
+    />
+  {/if}
+{/snippet}
 {#if !beside && hubShown && graphShown}
   <div class="grid shrink-0 grid-cols-2 gap-1 px-2 pb-1">
     {@render hub()}
@@ -369,6 +387,7 @@
     />
   </div>
 {/if}
+{#if libraryShown}<div class="shrink-0 px-2 pb-1">{@render libraryButton()}</div>{/if}
 
 {#snippet tools(part: 'diary' | 'rest' | 'drawer')}
   <SidebarTools

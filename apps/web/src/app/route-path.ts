@@ -83,7 +83,9 @@ export type Route =
   | { readonly kind: 'catalog'; readonly workspaceId: string }
   | { readonly kind: 'workspaceModule'; readonly workspaceId: string; readonly slug: string }
   /** The reader of a shared workspace, with an item open (`?item=`). */
-  | { readonly kind: 'reader'; readonly workspaceId: string; readonly readerItemId?: string };
+  | { readonly kind: 'reader'; readonly workspaceId: string; readonly readerItemId?: string }
+  /** The paper library of the workspace. */
+  | { readonly kind: 'library'; readonly workspaceId: string };
 
 /**
  * Shorthand accepted by `settled`, `routePath`, and `Router` navigation methods
@@ -164,6 +166,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'catalog':
     case 'workspaceModule':
     case 'reader':
+    case 'library':
       return route.workspaceId;
     default:
       return undefined;
@@ -336,7 +339,8 @@ export function settled(target: RouteTarget): Route {
     route.kind === 'graph' ||
     route.kind === 'catalog' ||
     route.kind === 'routines' ||
-    route.kind === 'migrate'
+    route.kind === 'migrate' ||
+    route.kind === 'library'
   ) {
     return { kind: route.kind, workspaceId };
   }
@@ -440,6 +444,7 @@ export function routePath(target: RouteTarget, basePath: string): string {
     case 'catalog':
     case 'routines':
     case 'migrate':
+    case 'library':
     case 'workspaceModule': {
       const section = next.kind === 'workspaceModule' ? encodeURIComponent(next.slug) : next.kind;
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/${section}`, basePath);

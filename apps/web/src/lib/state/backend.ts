@@ -53,6 +53,7 @@ import type { FsrsOfBackend } from './fsrs-types.ts';
 import type { ReaderOfBackend } from './reader-types.ts';
 import type { GraphOfBackend } from './graph-types.ts';
 import type { RoutinesOfBackend } from './routine-types.ts';
+import type { LibraryOfBackend } from './library-types.ts';
 import type { VersionsOfFiles } from './file-versions.ts';
 import type { ImportOptions, ImportSummary } from './import-types.ts';
 import type { MarkdownOfBackend } from './markdown-types.ts';
@@ -135,6 +136,7 @@ export interface Backend
     FavoritesOfBackend,
     GraphOfBackend,
     AccountingDataOfBackend,
+    LibraryOfBackend,
     MarkdownOfBackend,
     ReactionsOfBackend,
     TimeOfBackend,

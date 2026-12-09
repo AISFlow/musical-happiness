@@ -79,7 +79,8 @@ export function workspaceRoute(segments: readonly string[], search: string): Rou
     (section === 'graph' ||
       section === 'catalog' ||
       section === 'routines' ||
-      section === 'migrate') &&
+      section === 'migrate' ||
+      section === 'library') &&
     boardId === undefined
   ) {
     return { kind: section, workspaceId };

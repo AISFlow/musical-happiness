@@ -325,6 +325,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       'i18n-accounting',
       'i18n-catalog',
       'i18n-reader',
+      'i18n-library',
       'i18n-board',
     ]);
     for (const group of groups) {

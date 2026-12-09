@@ -13,7 +13,7 @@
  */
 import type { ContainerKind } from '$lib/logic/wire.ts';
 
-export type WarmedPage = ContainerKind | 'today' | 'graph' | 'routines' | 'reader';
+export type WarmedPage = ContainerKind | 'today' | 'graph' | 'routines' | 'reader' | 'library';
 
 const LOADS: Record<WarmedPage, () => Promise<unknown>> = {
   board: () => import('./BoardPage.svelte'),
@@ -25,6 +25,7 @@ const LOADS: Record<WarmedPage, () => Promise<unknown>> = {
   graph: () => import('./GraphPage.svelte'),
   routines: () => import('./RoutinesPage.svelte'),
   reader: () => import('./ReaderPage.svelte'),
+  library: () => import('./LibraryPage.svelte'),
 };
 
 /**

@@ -71,6 +71,7 @@ mod organization;
 mod overview;
 mod page;
 mod page_tree;
+pub mod paper;
 pub mod passkey;
 mod person_name;
 mod personal_data;

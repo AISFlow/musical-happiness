@@ -66,6 +66,7 @@
     catalog?: { active: boolean; onOpen: () => void } | undefined;
     secretNav?: Snippet<[() => void]> | undefined;
     reader?: { active: boolean; onOpen: () => void } | undefined;
+    library?: { active: boolean; onOpen: () => void } | undefined;
     reviewsToday?: boolean;
     learningToday?: boolean;
     containerHref: (container: ContainerPlace) => string;
@@ -92,7 +93,8 @@
     search?: Snippet<[Workspace]>;
     /** Fetches ahead the page of a kind of container, of Today or of the graph. */
     onWarm?:
-      ((page: ContainerKind | 'today' | 'graph' | 'routines' | 'reader') => void) | undefined;
+      | ((page: ContainerKind | 'today' | 'graph' | 'routines' | 'reader' | 'library') => void)
+      | undefined;
     children: Snippet<[PaneTools]>;
   }
 
@@ -109,6 +111,7 @@
     catalog,
     secretNav,
     reader,
+    library,
     reviewsToday = false,
     learningToday = false,
     containerHref,
@@ -223,14 +226,13 @@
   const routinesEntry = $derived(sidebar.drawerEntry(routines));
   const catalogEntry = $derived(sidebar.drawerEntry(catalog));
   const readerEntry = $derived(sidebar.drawerEntry(reader));
+  const libraryEntry = $derived(sidebar.drawerEntry(library));
 
   const handoff = new DrawerHandoff();
   onDestroy(() => void handoff.cancel());
 
-  /**
-   * Closes the drawer, then does `then` (`DrawerHandoff`) unless something
-   * else was opened while it waited; at once where the drawer is not out.
-   */
+  /** Closes the drawer, then does `then` (`DrawerHandoff`) unless something else was
+   * opened while it waited; at once where the drawer is not out. */
   function afterDrawerClosed(then: () => void): void {
     handoff.cancel();
     if (!drawerOut) {
@@ -400,6 +402,7 @@
       {secretNav}
       onSecretNavOpened={() => void (sidebar.drawerOpen = false)}
       reader={readerEntry}
+      library={libraryEntry}
       {containerHref}
       favoritePlaces={favoritePlaces && {
         href: favoritePlaces.href,

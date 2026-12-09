@@ -212,7 +212,17 @@ async fn insert_copy_in_tx(
         .push_bind(", ", Time(now))
         .push(
             " FROM map AS m JOIN dav_nodes AS n ON n.id = m.old_id \
-             LEFT JOIN map AS pm ON pm.old_id = n.parent_id RETURNING id) \
+             LEFT JOIN map AS pm ON pm.old_id = n.parent_id RETURNING id, is_metadata_hidden), \
+             copied_pages AS (INSERT INTO library_pages \
+             (dav_node_id, page_number, content_text, search_vector, analyzer_version, \
+              source_etag, updated_at) \
+             SELECT m.new_id, lp.page_number, lp.content_text, lp.search_vector, \
+              lp.analyzer_version, m.new_id::text, ",
+        )
+        .bind(Time(now))
+        .push(
+            " FROM map AS m JOIN library_pages AS lp ON lp.dav_node_id = m.old_id \
+             JOIN made ON made.id = m.new_id WHERE NOT made.is_metadata_hidden) \
              INSERT INTO dav_props (node_id, namespace, local_name, value_xml, updated_at) \
              SELECT m.new_id, p.namespace, p.local_name, p.value_xml, ",
         )
@@ -262,6 +272,7 @@ async fn rebind_moved_in_tx(
         scope.execute(sql).await?;
     }
     let now = scope.now_millis();
+    let new_etag = new_id();
     let mut upd = scope.sql("UPDATE dav_nodes SET parent_id = ");
     upd.bind(Id(&dest_parent.id))
         .push_bind(", name = ", dest_name)
@@ -269,10 +280,11 @@ async fn rebind_moved_in_tx(
             ", is_metadata_hidden = ",
             is_finder_metadata_chatter(dest_name),
         )
-        .push_bind(", etag = ", new_id())
+        .push_bind(", etag = ", &new_etag)
         .push_bind(", updated_at = ", Time(now))
         .push_bind(" WHERE id = ", Id(&source.id));
     scope.execute(upd).await?;
+    crate::paper::jobs::on_dav_moved_in_tx(scope, source, dest_name, &new_etag).await?;
     Ok(())
 }
 
@@ -371,6 +383,7 @@ async fn copy_in_tx(
     let net = tree::byte_count(&added).saturating_sub(freed);
     settle_net_bytes_in_tx(scope, net, params.storage_cap).await?;
     let node = written_in_tx(scope, params.dest_parent_id, params.dest_name).await?;
+    crate::paper::jobs::on_dav_copied_in_tx(scope, &node.id).await?;
     Ok(CopyMoveOutcome::Done {
         node: Box::new(node),
         created: plan.existing_dest.is_none(),

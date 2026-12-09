@@ -53,6 +53,7 @@ mod graph;
 mod invitation_mail;
 mod invitations;
 mod items;
+mod library;
 mod limits;
 mod lists;
 mod mail_events;
@@ -203,6 +204,7 @@ fn routes() -> Routes {
         .merge(unit_reviews::routes())
         .merge(fsrs::routes())
         .merge(reader::routes())
+        .merge(library::routes())
         .merge(unit_versions::routes())
         .merge(board_ops::routes())
         .merge(views::routes())
@@ -277,6 +279,7 @@ fn upload_routes() -> OpenApiRouter<App> {
         .merge(wikis::upload_routes())
         .merge(board_spreadsheet::upload_routes())
         .merge(trip_xlsx::upload_routes())
+        .merge(library::upload_routes())
         .merge(catalogs::upload_routes())
 }
 
