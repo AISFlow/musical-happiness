@@ -25,6 +25,7 @@ import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
 import type { CatalogsApi } from '../state/catalog-types.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
+import type { RoutinesApi } from '../state/routine-types.ts';
 import type { ReaderApi } from '../state/reader-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
@@ -43,6 +44,7 @@ import { categoryOf, containerOf, userOf, type Schemas } from './convert.ts';
 import { ServerCourses } from './courses.ts';
 import { ServerDiaries } from './diaries.ts';
 import { downloadWithProgress } from './download.ts';
+import { lazyClient } from './lazy-client.ts';
 import { ServerEmailChange } from './email-change.ts';
 import { ServerFavorites } from './favorites.ts';
 import { ServerGraph } from './graph.ts';
@@ -200,16 +202,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #fsrs: Promise<FsrsApi> | undefined;
+  /** The routines of a workspace, fetched as their own chunk on first use (`routines.ts`). */
+  readonly routines: () => Promise<RoutinesApi> = lazyClient(
+    () => import('./routines.ts'),
+    ({ ServerRoutines }) => new ServerRoutines(this.#http),
+  );
   /** The taste and place catalogs, fetched as their own chunk on first use (`catalogs.ts`). */
-  readonly catalogs = (): Promise<CatalogsApi> =>
-    (this.#catalogs ??= import('./catalogs.ts').then(
-      ({ ServerCatalogs }) => new ServerCatalogs(this.#http),
-      (error: unknown) => {
-        this.#catalogs = undefined;
-        throw error;
-      },
-    ));
-  #catalogs: Promise<CatalogsApi> | undefined;
+  readonly catalogs: () => Promise<CatalogsApi> = lazyClient(
+    () => import('./catalogs.ts'),
+    ({ ServerCatalogs }) => new ServerCatalogs(this.#http),
+  );
   /** Passkeys, the step-up and organizations' deletion, fetched as their own chunk (`security.ts`). */
   readonly security = (): Promise<Security> =>
     (this.#security ??= import('./security.ts').then(

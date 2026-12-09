@@ -37,6 +37,8 @@ impl Items<'_> {
             .replace("{readerFeedId}", UNKNOWN_ID)
             .replace("{readerItemId}", UNKNOWN_ID)
             .replace("{highlightId}", UNKNOWN_ID)
+            .replace("{routineId}", UNKNOWN_ID)
+            .replace("{logDate}", "2026-07-10")
             .replace("{attachmentId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{blockId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{targetId}", &pick(&self.card.id, UNKNOWN_ID))

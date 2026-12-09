@@ -927,7 +927,7 @@ async fn a_team_on_board(store: &Store, board: &Container, user_id: &str) {
     )).await.expect("the team has a board role");
 }
 
-/// Course with unit, progress, meetings, exams, reviews, notes, schedule, and FSRS cards.
+/// Course with unit, progress, meetings, exams, reviews, notes, schedule, FSRS cards, routines.
 async fn a_course_with_progress(store: &Store, workspace_id: &str, user_id: &str) {
     let mut course = Container {
         id: new_id(),
@@ -1005,7 +1005,7 @@ async fn a_course_with_progress(store: &Store, workspace_id: &str, user_id: &str
         )
         .await
         .expect("course schedule is stored");
-    crate::fsrs_cards::seed_tenancy(store, workspace_id, &course.id, &unit.id, user_id).await;
+    crate::routines::seed_tenancy(store, workspace_id, &course.id, &unit.id, user_id).await;
 }
 
 async fn seed_course_meetings_and_exams(

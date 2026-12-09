@@ -1,0 +1,57 @@
+/*
+ * The hues of routines and the five levels of their grass, light and dark.
+ * Loaded with the routines' screens alone (their chunk), so the app's
+ * stylesheet, which every page loads, carries none of it. Each hue aliases a
+ * semantic token of styles/app.css so both themes and contrast follow the
+ * design system with zero raw colour literals.
+ */
+.routine-hues {
+  --grass-empty: color-mix(in oklab, var(--muted) 88%, var(--input-border));
+  --routine-green: var(--diff-added-line);
+  --routine-teal: var(--code-regexp);
+  --routine-blue: var(--ring);
+  --routine-violet: var(--code-title);
+  --routine-rose: var(--diff-removed-line);
+  --routine-amber: var(--code-type);
+  --routine-slate: var(--code-comment);
+  --hue: var(--routine-green);
+}
+
+/* Worked out where the hue is set: a custom property inherits as it was computed. */
+.routine-hues,
+.routine-hues [data-hue] {
+  --grass-1: color-mix(in oklab, var(--hue) 28%, var(--grass-empty));
+  --grass-2: color-mix(in oklab, var(--hue) 52%, var(--grass-empty));
+  --grass-3: color-mix(in oklab, var(--hue) 76%, var(--grass-empty));
+  --grass-4: var(--hue);
+  --hue-soft: color-mix(in oklab, var(--hue) 16%, transparent);
+}
+
+.routine-hues [data-hue='green'],
+.routine-hues[data-hue='green'] {
+  --hue: var(--routine-green);
+}
+.routine-hues [data-hue='teal'],
+.routine-hues[data-hue='teal'] {
+  --hue: var(--routine-teal);
+}
+.routine-hues [data-hue='blue'],
+.routine-hues[data-hue='blue'] {
+  --hue: var(--routine-blue);
+}
+.routine-hues [data-hue='violet'],
+.routine-hues[data-hue='violet'] {
+  --hue: var(--routine-violet);
+}
+.routine-hues [data-hue='rose'],
+.routine-hues[data-hue='rose'] {
+  --hue: var(--routine-rose);
+}
+.routine-hues [data-hue='amber'],
+.routine-hues[data-hue='amber'] {
+  --hue: var(--routine-amber);
+}
+.routine-hues [data-hue='slate'],
+.routine-hues[data-hue='slate'] {
+  --hue: var(--routine-slate);
+}

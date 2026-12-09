@@ -244,6 +244,7 @@ mod rooms_rejoin;
 mod rooms_review;
 mod rooms_snapshots;
 mod rooms_teams;
+mod routines;
 mod search;
 mod search_database;
 mod search_database_size;

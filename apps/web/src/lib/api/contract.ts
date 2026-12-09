@@ -9084,6 +9084,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/routines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The routines of a workspace
+         * @description The workspace's routines, those not archived first by `sortOrder` and then the
+         *     archived, each with the reader's days from `from` to `to` (by default this ISO week
+         *     and the 52 before it, to today; at most 371 days), the reader's day of today, their
+         *     weekly streak (ISO weeks, Monday first, that met the target; this week counted once
+         *     met, never breaking the streak before) and, in a shared workspace, how many members
+         *     did it in the last 30 days and today. Today is the day in the reader's time zone, as
+         *     `getAccountToday` reads it. 404 for a guest.
+         */
+        get: operations["listRoutines"];
+        put?: never;
+        /**
+         * Make a routine
+         * @description Makes a habit (`check`) or a metric in the workspace, last of its routines. A
+         *     workspace has at most 100 routines that are not archived, 500 in all (400, member
+         *     `routines`). 404 for a guest.
+         */
+        post: operations["createRoutine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/routines/{routineId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take a routine away
+         * @description Takes the routine away for good, with every member's days of it. Who may change it
+         *     may take it away (403 for anybody else).
+         */
+        delete: operations["deleteRoutine"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a routine
+         * @description Changes what the body names of a routine; what it counts (`kind`) stays. Its maker
+         *     changes it, an admin of the workspace, or the owner of the space (403 for anybody
+         *     else). `archived` archives it or brings it back, within the workspace's cap. Answers
+         *     the routine with the reader's streak and their day of today alone in `logs`.
+         */
+        patch: operations["patchRoutine"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/routines/{routineId}/logs/{logDate}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Write my day of a routine
+         * @description Writes the reader's value and note of `logDate` for a routine that is not archived,
+         *     the same however often it is sent: a habit's day is `1` (checked) or `0`; `0` takes
+         *     the day away. `logDate` is today or one of the 13 days before it, in the reader's
+         *     time zone (400 otherwise). Answers the routine with that day alone in `logs` and the
+         *     streak as it is now.
+         */
+        put: operations["putRoutineLog"];
+        post?: never;
+        /**
+         * Take my day of a routine away
+         * @description Unchecks the reader's `logDate` of a routine, its note with it, as a value of `0`
+         *     does; a day there is not is no error. Answers as `putRoutineLog`.
+         */
+        delete: operations["deleteRoutineLog"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/routines/{routineId}/participants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who of the team does a routine
+         * @description The members of a shared workspace, no guests, who logged the routine in the last 30
+         *     days, the most recently active first (at most 200): each one's values of those days,
+         *     the days of this ISO week done, and whether today is. No notes. 404 in a user's own
+         *     space and for a guest.
+         */
+        get: operations["listRoutineParticipants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/search": {
         parameters: {
             query?: never;
@@ -9367,6 +9479,29 @@ export interface paths {
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
         get: operations["getWorkspaceToday"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/today/routines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My routines of today
+         * @description The workspace's routines that are not archived, by `sortOrder`, each with the
+         *     reader's value of today, the days of this ISO week done and the weekly streak: what
+         *     Today shows to check in with one tap. Empty for a workspace without routines. 404
+         *     for a guest.
+         */
+        get: operations["getTodayRoutines"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13463,6 +13598,30 @@ export interface components {
         CreateRevisionSealRequest: {
             /** @description Optional bounded seal note (at most 500 characters). */
             note?: string;
+        };
+        /** @description A routine to make. */
+        CreateRoutine: {
+            /** @description Its color (default `green`). */
+            color?: components["schemas"]["RoutineColor"];
+            /** @description Its icon: an emoji or a short token (at most 16 characters). */
+            icon?: string;
+            /** @description What it counts: a habit checked off, or a quantity. */
+            kind: components["schemas"]["RoutineKind"];
+            /**
+             * Format: int32
+             * @description On how many days of a week it is to be done (1–7, default 5).
+             */
+            targetDaysPerWeek?: number | null;
+            /**
+             * Format: double
+             * @description The value that makes a day of a metric done (greater than 0, at most 1,000,000;
+             *     default 1). A habit's is 1.
+             */
+            targetValue?: number | null;
+            /** @description Its title (1–80 characters). */
+            title: string;
+            /** @description The unit of a metric (at most 24 characters); a habit has none. */
+            unit?: string;
         };
         /** @description Request payload for creating a 1-click atomic starter template kit in a workspace. */
         CreateStarterTemplateRequest: {
@@ -17579,6 +17738,33 @@ export interface components {
             /** @description Its tags, all of them. */
             tags?: string[] | null;
         };
+        /** @description What changes of a routine. What it counts does not: its days would mean another thing. */
+        PatchRoutine: {
+            /** @description `true` archives it, `false` brings it back. */
+            archived?: boolean | null;
+            color?: components["schemas"]["RoutineColor"] | null;
+            /** @description A new icon. */
+            icon?: string | null;
+            /**
+             * Format: int32
+             * @description A new place among the workspace's routines.
+             */
+            sortOrder?: number | null;
+            /**
+             * Format: int32
+             * @description A new number of target days of a week.
+             */
+            targetDaysPerWeek?: number | null;
+            /**
+             * Format: double
+             * @description A new target value (a metric's alone).
+             */
+            targetValue?: number | null;
+            /** @description A new title. */
+            title?: string | null;
+            /** @description A new unit (a metric's alone). */
+            unit?: string | null;
+        };
         /**
          * @description Request body for updating a personal note on a course unit.
          *
@@ -18057,6 +18243,20 @@ export interface components {
              *     working.
              */
             regenerate?: boolean | null;
+        };
+        /** @description One member's day of a routine to write. */
+        PutRoutineLog: {
+            /**
+             * @description A note of the day (at most 280 characters). Omitted (or null), an existing note of
+             *     that day is kept; empty string clears it.
+             */
+            note?: string | null;
+            /**
+             * Format: double
+             * @description The value: for a habit `1` (done) or `0` (not); for a metric 0 to 1,000,000. `0`
+             *     takes the day away, its note with it.
+             */
+            value: number;
         };
         /**
          * @description An option of a `select` property that the server draws for every card a form makes,
@@ -18606,6 +18806,168 @@ export interface components {
             card: components["schemas"]["FsrsCardView"];
             /** @description Persisted review log entry. */
             log: components["schemas"]["FsrsReviewLog"];
+        };
+        /**
+         * @description The color of a routine: the key of a semantic token of the web's palette.
+         * @enum {string}
+         */
+        RoutineColor: "green" | "teal" | "blue" | "violet" | "rose" | "amber" | "slate";
+        /**
+         * @description What a routine counts.
+         * @enum {string}
+         */
+        RoutineKind: "check" | "metric";
+        /** @description The routines of a workspace, with the reader's days. */
+        RoutineList: {
+            /** @description The first day of `logs`. */
+            from: string;
+            /** @description The routines: those not archived first, by `sortOrder`, then the archived. */
+            routines: components["schemas"]["RoutineView"][];
+            /** @description Whether the workspace is shared, and its routines have a team. */
+            shared: boolean;
+            /** @description The last day of `logs`. */
+            to: string;
+            /** @description Today in the reader's time zone, `YYYY-MM-DD`: the day a client writes as today. */
+            today: string;
+            /** @description The Monday of this ISO week. */
+            weekStart: string;
+        };
+        /** @description One day of a routine of the reader's. */
+        RoutineLog: {
+            /** @description The day, `YYYY-MM-DD` in the reader's time zone. */
+            date: string;
+            /** @description The reader's note of the day, or empty. */
+            note: string;
+            /**
+             * Format: double
+             * @description The value: `1` for a habit checked off, the quantity of a metric.
+             */
+            value: number;
+        };
+        /** @description One member of a shared workspace who does a routine. */
+        RoutineParticipant: {
+            /** @description Whether their today is done. */
+            checkedInToday: boolean;
+            /** @description Their days of the last 30 with a value, oldest first; no notes. */
+            days: components["schemas"]["RoutineTeamDay"][];
+            /**
+             * Format: int32
+             * @description The days of this week they did it.
+             */
+            thisWeekDone: number;
+            /** @description The member. */
+            userId: string;
+        };
+        /** @description Who of a shared workspace does a routine lately. */
+        RoutineParticipants: {
+            /** @description The first day of the rows. */
+            from: string;
+            /**
+             * @description The members who logged it in the last 30 days, the most recently active first,
+             *     at most 200.
+             */
+            participants: components["schemas"]["RoutineParticipant"][];
+            /** @description Today in the reader's time zone, `YYYY-MM-DD`. */
+            today: string;
+        };
+        /** @description How a shared workspace's members do a routine. */
+        RoutineTeam: {
+            /**
+             * Format: int32
+             * @description Members whose today is done.
+             */
+            checkedInToday: number;
+            /**
+             * Format: int32
+             * @description Members who logged it in the last 30 days.
+             */
+            participants: number;
+        };
+        /** @description A value of one day on a team's row. */
+        RoutineTeamDay: {
+            /** @description The day, `YYYY-MM-DD`. */
+            date: string;
+            /**
+             * Format: double
+             * @description The member's value that day.
+             */
+            value: number;
+        };
+        /** @description A routine as its workspace's members read it, with the reader's days and streak. */
+        RoutineView: {
+            /**
+             * Format: int64
+             * @description When it was archived; left out while it is not.
+             */
+            archivedAt?: number | null;
+            /**
+             * Format: int32
+             * @description The reader's longest run of weeks met in the last two years.
+             */
+            bestWeeklyStreak: number;
+            /**
+             * @description Whether the reader may change it: its maker, a workspace admin, or the owner of
+             *     the space.
+             */
+            canEdit: boolean;
+            /** @description Its color. */
+            color: components["schemas"]["RoutineColor"];
+            /**
+             * Format: int64
+             * @description When it was made.
+             */
+            createdAt: number;
+            /** @description Who made it; left out once that account is gone. */
+            createdBy?: string | null;
+            /**
+             * Format: int32
+             * @description ISO weeks in a row the reader met its target, this week counted once met.
+             */
+            currentWeeklyStreak: number;
+            /** @description Its icon, or empty. */
+            icon: string;
+            /** @description Its identifier. */
+            id: string;
+            /** @description What it counts. */
+            kind: components["schemas"]["RoutineKind"];
+            /**
+             * @description The reader's days of it in the range asked for, oldest first; none for one that
+             *     is archived.
+             */
+            logs: components["schemas"]["RoutineLog"][];
+            /**
+             * Format: int32
+             * @description Its place among the workspace's routines.
+             */
+            sortOrder: number;
+            /**
+             * Format: int32
+             * @description On how many days of a week it is to be done.
+             */
+            targetDaysPerWeek: number;
+            /**
+             * Format: double
+             * @description The value that makes a day done.
+             */
+            targetValue: number;
+            team?: components["schemas"]["RoutineTeam"] | null;
+            /**
+             * Format: int32
+             * @description The days of this week the reader did it.
+             */
+            thisWeekDone: number;
+            /** @description Its title. */
+            title: string;
+            todayLog?: components["schemas"]["RoutineLog"] | null;
+            /** @description The unit of a metric, or empty. */
+            unit: string;
+            /**
+             * Format: int64
+             * @description When it last changed.
+             */
+            updatedAt: number;
+            /** @description The workspace it is in. */
+            workspaceId: string;
         };
         /** @description A request to delete an organization: its name, typed out. */
         ScheduleOrgDeletionRequest: {
@@ -19454,6 +19816,53 @@ export interface components {
              * @description Last modification time in milliseconds since the Unix epoch.
              */
             updatedAt: number;
+        };
+        /** @description A routine on the reader's Today. */
+        TodayRoutine: {
+            /** @description Its color. */
+            color: components["schemas"]["RoutineColor"];
+            /**
+             * Format: int32
+             * @description ISO weeks in a row the reader met its target.
+             */
+            currentWeeklyStreak: number;
+            /** @description Its icon, or empty. */
+            icon: string;
+            /** @description Its identifier. */
+            id: string;
+            /** @description What it counts. */
+            kind: components["schemas"]["RoutineKind"];
+            /**
+             * Format: int32
+             * @description On how many days of a week it is to be done.
+             */
+            targetDaysPerWeek: number;
+            /**
+             * Format: double
+             * @description The value that makes a day done.
+             */
+            targetValue: number;
+            /**
+             * Format: int32
+             * @description The days of this week the reader did it.
+             */
+            thisWeekDone: number;
+            /** @description Its title. */
+            title: string;
+            /**
+             * Format: double
+             * @description The reader's value today, 0 for none.
+             */
+            todayValue: number;
+            /** @description The unit of a metric, or empty. */
+            unit: string;
+        };
+        /** @description The routines of a workspace that are not archived, as the reader's Today shows them. */
+        TodayRoutines: {
+            /** @description The routines, by `sortOrder`. */
+            routines: components["schemas"]["TodayRoutine"][];
+            /** @description Today in the reader's time zone, `YYYY-MM-DD`. */
+            today: string;
         };
         /** @description A booking whose `freeCancelUntil` deadline falls within the next 3 days (`today..=today+3`). */
         TodayTripCancelWarning: {
@@ -36666,6 +37075,277 @@ export interface operations {
             };
         };
     };
+    listRoutines: {
+        parameters: {
+            query?: {
+                /** @description The first day of the logs read, `YYYY-MM-DD`; with `to`, at most 371 days before it. Without both, this ISO week and the 52 before it, to today. */
+                from?: string;
+                /** @description The last day of the logs read, `YYYY-MM-DD`; with `from`. */
+                to?: string;
+            };
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The routines and the reader's days. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutineList"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createRoutine: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRoutine"];
+            };
+        };
+        responses: {
+            /** @description The routine made. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutineView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteRoutine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a routine of the workspace. */
+                routineId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The routine was taken away. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchRoutine: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a routine of the workspace. */
+                routineId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchRoutine"];
+            };
+        };
+        responses: {
+            /** @description The routine as changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutineView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putRoutineLog: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a routine of the workspace. */
+                routineId: string;
+                /** @description A day, `YYYY-MM-DD`: today or one of the 13 days before it, in the reader's time zone. */
+                logDate: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutRoutineLog"];
+            };
+        };
+        responses: {
+            /** @description The routine with the day written. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutineView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteRoutineLog: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a routine of the workspace. */
+                routineId: string;
+                /** @description A day, `YYYY-MM-DD`: today or one of the 13 days before it, in the reader's time zone. */
+                logDate: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The routine without the day. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutineView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRoutineParticipants: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no people to invite, to group, to give another role or to take out. */
+                workspaceId: string;
+                /** @description The identifier of a routine of the workspace. */
+                routineId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The team's rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutineParticipants"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     searchWorkspaceContent: {
         parameters: {
             query?: {
@@ -37154,6 +37834,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceToday"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTodayRoutines: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Today's routines. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodayRoutines"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

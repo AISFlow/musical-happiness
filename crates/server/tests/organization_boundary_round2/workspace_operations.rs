@@ -16,6 +16,8 @@ mod lifecycle;
 mod mail_events;
 #[path = "workspace_operations/reader.rs"]
 mod reader;
+#[path = "workspace_operations/routines.rs"]
+mod routines;
 #[path = "workspace_operations/seals.rs"]
 mod seals;
 #[path = "workspace_operations/service.rs"]
@@ -37,7 +39,7 @@ use super::fake_anthropic::FakeAnthropic;
 use super::fake_geo::FakeGeo;
 use super::fake_search::{FakeSearch, document};
 use super::open;
-use super::routes::WORKSPACE_ROUTES;
+use super::routes::workspace_routes;
 
 type Parameters<'a> = &'a [(&'a str, &'a str)];
 
@@ -143,9 +145,8 @@ impl Case {
     }
 
     fn request(&self, operation: &str, parameters: Parameters<'_>) -> RequestBuilder {
-        let (method, mut path) = if let Some((method, suffix, _)) = WORKSPACE_ROUTES
-            .iter()
-            .find(|(_, _, name)| *name == operation)
+        let (method, mut path) = if let Some((method, suffix, _)) =
+            workspace_routes().find(|(_, _, name)| *name == operation)
         {
             (
                 (*method).to_owned(),
@@ -359,6 +360,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     lifecycle::exercise(&mut first, &server).await;
     reader::exercise(&mut first, &site.url).await;
     seals::exercise(&mut first, &server).await;
+    routines::exercise(&mut first).await;
     catalogs::exercise(&mut first).await;
     service::exercise(&mut first, &server, &fake, &smtp).await;
     mail_events::exercise(&mut first, &server, &sns).await;
@@ -376,6 +378,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     lifecycle::exercise(&mut second, &server).await;
     reader::exercise(&mut second, &site.url).await;
     seals::exercise(&mut second, &server).await;
+    routines::exercise(&mut second).await;
     catalogs::exercise(&mut second).await;
     service::exercise(&mut second, &server, &fake, &smtp).await;
     mail_events::exercise(&mut second, &server, &sns).await;

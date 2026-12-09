@@ -40,12 +40,16 @@
     type TodayWorkspaceMeta,
   } from '$lib/state/backend.ts';
   import { organizationNames } from '$lib/state/organization-names.svelte.ts';
+  import { isGuest } from '$lib/state/people.ts';
   import { TodayHubStore, type TodayDiary } from '$lib/state/today-hub.svelte.ts';
   import { isOpen } from '$lib/state/workspace-entry.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  import LazyView from './LazyView.svelte';
   import { goToPlace } from './places.ts';
   import type { Router } from './router.svelte.ts';
   import TodayHubLearningTab from './TodayHubLearningTab.svelte';
@@ -64,6 +68,15 @@
   let unlockingOwn = $state(false);
   let startingDiary = $state(false);
 
+  const routinesStrip = new LazyChunk(
+    () => import('$lib/features/routines/TodayRoutinesStrip.svelte'),
+  );
+  /** The workspace whose routines the hub checks in: the one the reader is in (no guests). */
+  const routinesAt = $derived(
+    workspace.backend.routines && workspace.me?.id && !isGuest(workspace)
+      ? workspace.info?.id
+      : undefined,
+  );
   const workspaceId = $derived(
     workspace.backend.course && workspace.info?.id && workspace.me?.id
       ? workspace.info.id
@@ -362,6 +375,22 @@
               {m.today_hub_unlock()}
             </Button>
           </div>
+        {/if}
+
+        {#if routinesAt}
+          {@const at = routinesAt}
+          <LazyView chunk={routinesStrip} quiet>
+            {#snippet children(Strip)}
+              <Strip
+                {workspace}
+                workspaceId={at}
+                href={router.href({ kind: 'routines', workspaceId: at })}
+                onOpenAll={() => {
+                  router.go({ kind: 'routines', workspaceId: at });
+                }}
+              />
+            {/snippet}
+          </LazyView>
         {/if}
 
         {#if store.diaries.length > 0}

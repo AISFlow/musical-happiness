@@ -16,6 +16,7 @@
   const tripPageChunk = new LazyChunk(() => import('./TripPage.svelte'));
   const studioPageChunk = new LazyChunk(() => import('./DocumentStudioPage.svelte'));
   const graphPageChunk = new LazyChunk(() => import('./GraphPage.svelte'));
+  const routinesPageChunk = new LazyChunk(() => import('./RoutinesPage.svelte'));
   const catalogPageChunk = new LazyChunk(() => import('./CatalogPage.svelte'));
   const readerPageChunk = new LazyChunk(() => import('./ReaderPage.svelte'));
 </script>
@@ -287,6 +288,17 @@
     <LazyView chunk={graphPageChunk}>
       {#snippet children(GraphPage)}
         <GraphPage {workspace} {router} {workspaceId} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
+{:else if router.route.kind === 'routines'}
+  {#if workspace.backend.routines && !isGuest(workspace)}
+    {@const workspaceId = router.route.workspaceId}
+    <LazyView chunk={routinesPageChunk}>
+      {#snippet children(RoutinesPage)}
+        <RoutinesPage {workspace} {workspaceId} />
       {/snippet}
     </LazyView>
   {:else}

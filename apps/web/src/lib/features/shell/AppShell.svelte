@@ -62,6 +62,7 @@
     onOpenTime?: (() => void) | undefined;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     graph?: { active: boolean; onOpen: () => void } | undefined;
+    routines?: { active: boolean; onOpen: () => void } | undefined;
     catalog?: { active: boolean; onOpen: () => void } | undefined;
     reader?: { active: boolean; onOpen: () => void } | undefined;
     reviewsToday?: boolean;
@@ -89,7 +90,8 @@
     readRecords?: (workspaceId: string) => Promise<AuditRecord[]>;
     search?: Snippet<[Workspace]>;
     /** Fetches ahead the page of a kind of container, of Today or of the graph. */
-    onWarm?: ((page: ContainerKind | 'today' | 'graph' | 'reader') => void) | undefined;
+    onWarm?:
+      ((page: ContainerKind | 'today' | 'graph' | 'routines' | 'reader') => void) | undefined;
     children: Snippet<[PaneTools]>;
   }
 
@@ -102,6 +104,7 @@
     onOpenTime,
     todayHub,
     graph,
+    routines,
     catalog,
     reader,
     reviewsToday = false,
@@ -213,17 +216,11 @@
     sidebar.drawerOpen = false;
   }
 
-  const closeDrawerThen = (action?: () => void) =>
-    action ? () => (action(), (sidebar.drawerOpen = false), undefined) : undefined;
-  const drawerEntry = (entry?: { active: boolean; onOpen: () => void }) =>
-    entry && {
-      active: entry.active,
-      onOpen: () => void (entry.onOpen(), (sidebar.drawerOpen = false)),
-    };
-  const todayHubEntry = $derived(drawerEntry(todayHub));
-  const graphEntry = $derived(drawerEntry(graph));
-  const catalogEntry = $derived(drawerEntry(catalog));
-  const readerEntry = $derived(drawerEntry(reader));
+  const todayHubEntry = $derived(sidebar.drawerEntry(todayHub));
+  const graphEntry = $derived(sidebar.drawerEntry(graph));
+  const routinesEntry = $derived(sidebar.drawerEntry(routines));
+  const catalogEntry = $derived(sidebar.drawerEntry(catalog));
+  const readerEntry = $derived(sidebar.drawerEntry(reader));
 
   const handoff = new DrawerHandoff();
   onDestroy(() => void handoff.cancel());
@@ -344,7 +341,7 @@
     {containerId}
     {meTime}
     {timeHref}
-    onOpenTime={closeDrawerThen(onOpenTime)}
+    onOpenTime={sidebar.closeDrawerThen(onOpenTime)}
     todayHub={todayHubEntry}
     {containerHref}
     hidden={!layout.strip}
@@ -393,9 +390,10 @@
       {containerId}
       {meTime}
       {timeHref}
-      onOpenTime={closeDrawerThen(onOpenTime)}
+      onOpenTime={sidebar.closeDrawerThen(onOpenTime)}
       todayHub={todayHubEntry}
       graph={graphEntry}
+      routines={routinesEntry}
       catalog={catalogEntry}
       reader={readerEntry}
       {containerHref}
@@ -410,7 +408,7 @@
       onAddBoard={addBoard}
       onOpenSettings={openSettings}
       {orgHref}
-      onOpenOperatorAdmin={closeDrawerThen(onOpenOperatorAdmin)}
+      onOpenOperatorAdmin={sidebar.closeDrawerThen(onOpenOperatorAdmin)}
       {onSwitchWorkspace}
       {onCreateOrganization}
       onOpenSearch={searching.attached ? openSearch : undefined}

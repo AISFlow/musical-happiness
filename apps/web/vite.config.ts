@@ -253,6 +253,13 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
+              // The routines' strings, loaded with their page and Today's strip alone.
+              name: 'i18n-routines',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]routine_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
               // The taste and place catalogs' strings, loaded lazily with their page and map.
               name: 'i18n-catalog',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]catalog_/i,

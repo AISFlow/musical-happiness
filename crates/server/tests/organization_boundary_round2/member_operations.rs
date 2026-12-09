@@ -8,6 +8,8 @@ mod catalog;
 mod lists;
 #[path = "member_operations/reader.rs"]
 mod reader;
+#[path = "member_operations/routines.rs"]
+mod routines;
 
 use std::collections::BTreeMap;
 
@@ -53,6 +55,8 @@ struct Named {
     review: String,
     note: String,
     fsrs_card: String,
+    /// A routine of the workspace the member made, with a day of today.
+    routine: String,
     /// A catalog the member made, and an entry of it with a cover photo.
     catalog: String,
     catalog_entry: String,
@@ -142,6 +146,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteReaderFeed"
         | "deleteReaderItem"
         | "deleteReaderHighlight"
+        | "deleteRoutine"
         | "deleteCourseSchedule"
         | "deleteTripTraveler"
         | "deleteTripStop"
@@ -192,8 +197,7 @@ impl Named {
         } else {
             &self.card
         };
-        template
-            .trim_start_matches("/api/v1")
+        routines::routine_path(template.trim_start_matches("/api/v1"), &self.routine)
             .replace("{workspaceId}", &self.workspace)
             .replace("{orgId}", &self.org)
             .replace("{containerId}", &self.board)
@@ -291,6 +295,9 @@ impl Named {
             "createFsrsCard" => json!({ "cardKind": "qa", "front": "Q", "back": "A" }),
             "reviewFsrsCard" => json!({ "rating": "good" }),
             "importAnkiTsv" => json!({ "content": "Q\tA\n" }),
+            "createRoutine" => json!({ "title": "R", "kind": "check" }),
+            "patchRoutine" => json!({ "title": "R" }),
+            "putRoutineLog" => json!({ "value": 1 }),
             "startTimeEntry" => {
                 json!({ "workspaceId": self.workspace, "blockId": self.card, "kind": "work" })
             }
@@ -446,13 +453,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         course_with_a_unit(&founder, &at, name).await;
     let trip = trip_with_items(&founder, &at, name).await;
     write_a_body(&founder, &at, &card).await;
-    let file = Client::send(
-        founder
-            .request(Method::POST, &format!("{at}/containers/{board}/files"))
-            .multipart(Form::new().part("file", Part::bytes(b"of it".to_vec()).file_name("a.txt"))),
-    )
-    .await
-    .value();
+    let file = file_on(&founder, &at, &board).await;
     let attachment = attached(&founder, &at, &board, &card, &file).await;
     let (invitation, member) = invited_member(server, &founder, &at, name).await;
     let token = text(&invitation, "token");
@@ -472,6 +473,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
     let (catalog, catalog_entry) = catalog::member_catalog(&member, &at).await;
     let reader = reader::ReaderFixtures::kept_by(&member, &at, site, name).await;
+    let routine = routines::routine_of(&member, &at).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
     let (upload, time_entry) =
@@ -511,6 +513,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         review,
         note,
         fsrs_card,
+        routine,
         catalog,
         catalog_entry,
         team,
@@ -518,6 +521,17 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         time_entry,
         reader,
     }
+}
+
+/// A file `founder` puts on the board: the answer that names it.
+async fn file_on(founder: &Client, at: &str, board: &str) -> Value {
+    Client::send(
+        founder
+            .request(Method::POST, &format!("{at}/containers/{board}/files"))
+            .multipart(Form::new().part("file", Part::bytes(b"of it".to_vec()).file_name("a.txt"))),
+    )
+    .await
+    .value()
 }
 
 async fn member_card_activity(

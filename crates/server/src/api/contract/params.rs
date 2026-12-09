@@ -236,6 +236,10 @@ parameter!(FsrsLimit: Query "limit", u32, False, "Maximum number of FSRS flashca
 parameter!(SealsBefore: Query "before", i64, False, "Lists only the seals of versions below this one: the `version` of the last seal of the page before, to read the next. Omitted, the newest.");
 parameter!(SealsLimit: Query "limit", u32, False, "The most seals listed (1-100, default 100). A page shorter than this is the last.");
 parameter!(FsrsExportBom: Query "bom", bool, False, "`true` (default) prefixes the Anki `.tsv` export with a UTF-8 BOM for Excel and Anki compatibility; `false` omits the BOM.");
+parameter!(RoutineId: Path "routineId", String, True, "The identifier of a routine of the workspace.");
+parameter!(RoutineLogDate: Path "logDate", String, True, "A day, `YYYY-MM-DD`: today or one of the 13 days before it, in the reader's time zone.");
+parameter!(RoutineFrom: Query "from", String, False, "The first day of the logs read, `YYYY-MM-DD`; with `to`, at most 371 days before it. Without both, this ISO week and the 52 before it, to today.");
+parameter!(RoutineTo: Query "to", String, False, "The last day of the logs read, `YYYY-MM-DD`; with `from`.");
 parameter!(CatalogId: Path "catalogId", String, True, "The identifier of a taste and place catalog of the workspace.");
 parameter!(CatalogEntryId: Path "entryId", String, True, "The identifier of an entry of the catalog of the path.");
 parameter!(CatalogFilterId: Query "catalogId", String, False, "The one catalog whose entries are listed or counted; every catalog of the workspace when left out.");

@@ -2,7 +2,6 @@
 
 #[macro_use]
 mod words;
-
 mod account_deletion;
 mod ai;
 mod allowlist;
@@ -83,6 +82,7 @@ pub mod reader;
 mod recurrence;
 mod refusal;
 mod relation;
+pub mod routine;
 mod search;
 mod serde_util;
 mod settings;
@@ -108,7 +108,6 @@ mod webhook;
 pub mod wiki_seal;
 mod workspace;
 mod workspace_entry;
-
 pub use account_deletion::{
     ACCOUNT_DELETION_GRACE_DAYS, AccountDeletion, AccountDeletionAsked, DeleteAccountRequest,
     DeletionProof, Leaving, LeavingOrganization, OrganizationName,
