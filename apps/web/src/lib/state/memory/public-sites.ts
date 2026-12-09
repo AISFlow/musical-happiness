@@ -1,9 +1,10 @@
 /**
  * The sites of boards and wikis in the memory backend, held to the rules the server
- * holds them to: a board or a wiki only, an address of the right shape that no other
- * site has, a title and a description trimmed, no longer than the server keeps and
- * without a control character.
+ * holds them to: a board or a wiki only, of a shared workspace, never of one's own
+ * space; an address of the right shape that no other site has; a title and a
+ * description trimmed, no longer than the server keeps and without a control character.
  */
+import type { Container } from '../../logic/wire.ts';
 import {
   NO_SITE,
   SITE_DESCRIPTION_MAX,
@@ -23,9 +24,10 @@ function charCount(text: string): number {
   return count;
 }
 
-function publishable(ctx: MemoryContainerContext, id: string): void {
+function publishable(ctx: MemoryContainerContext, id: string): Container {
   const container = containerInWorld(ctx.world, id, 'shared');
   if (container.kind !== 'board' && container.kind !== 'wiki') fail(404, 'no board');
+  return container;
 }
 
 /** The site of a board or a wiki: one never published is off, with no address. */
@@ -39,7 +41,10 @@ export function setMemoryPublicSite(
   id: string,
   asked: PublicSite,
 ): PublicSite {
-  publishable(ctx, id);
+  const container = publishable(ctx, id);
+  if ([...ctx.world.ownSpaces.values()].some((own) => own.id === container.workspaceId)) {
+    fail(403, 'the boards and wikis of your own space are not published');
+  }
   const problem = slugProblem(asked.slug);
   if (problem !== undefined) fail(400, `the address is ${problem}`, { field: 'slug' });
   // Trimmed, and refused with a control character, as the server's `PublicSite::validate`.

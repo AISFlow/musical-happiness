@@ -14,6 +14,7 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
 
   import CopyIcon from '@lucide/svelte/icons/copy';
@@ -55,26 +56,41 @@
   let drawerOpen = $state(false);
   let searchOpen = $state(false);
   let cloneOpen = $state(false);
+  let contentsButton = $state<HTMLElement | null>(null);
   /** Whether the contents are shown: a column on a wide screen, a drawer on a narrow one. */
   const contentsVisible = $derived(wide.current ? contentsOpen : drawerOpen);
 
   nameWindow(() => [view.page?.title, title]);
 
+  // Each read depends on the address alone: the view it fills is not read here, or an
+  // answer, once shown, would ask for itself again.
   $effect(() => {
-    void view.open(slug);
+    const at = slug;
+    untrack(() => void view.open(at));
   });
 
   $effect(() => {
-    if (!current) view.closePage();
-    else void view.openPage(slug, current);
+    const at = slug;
+    const pageId = current;
+    untrack(() => {
+      if (!pageId) view.closePage();
+      else void view.openPage(at, pageId);
+    });
   });
 
   function hrefOf(pageId: string): string {
     return router.href({ kind: 'site', slug, pageId });
   }
 
-  function openPage(pageId: string): void {
+  /** Closes the drawer, which hides what had the focus: its button takes the focus back. */
+  function closeDrawer(): void {
+    if (!drawerOpen) return;
     drawerOpen = false;
+    if (!wide.current) contentsButton?.focus();
+  }
+
+  function openPage(pageId: string): void {
+    closeDrawer();
     router.go({ kind: 'site', slug, pageId });
     window.scrollTo({ top: 0 });
   }
@@ -104,8 +120,8 @@
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && shell?.allowSearch) {
       event.preventDefault();
       searchOpen = true;
-    } else if (event.key === 'Escape' && drawerOpen) {
-      drawerOpen = false;
+    } else if (event.key === 'Escape') {
+      closeDrawer();
     }
   }
 </script>
@@ -118,6 +134,7 @@
       variant="ghost"
       size="icon"
       class="bar-button"
+      bind:ref={contentsButton}
       aria-label={contentsVisible ? m.site_contents_hide() : m.site_contents_show()}
       aria-expanded={contentsVisible}
       aria-controls="site-contents"

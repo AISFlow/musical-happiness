@@ -1,7 +1,8 @@
 /**
  * What the page of a published site shows: the site, the page or the card open in
  * it, and what a search of it found. A read that a newer one replaced is dropped
- * when it comes back, so a slow answer never shows over a later one.
+ * when it comes back, so a slow answer never shows over a later one; a page's read is
+ * stopped as well.
  */
 import { pageTree, type PageTreeNode, type PlacedPage } from '$lib/logic/page-tree.ts';
 import { isBackendError, isSignedOut } from '$lib/state/problems.ts';
@@ -70,6 +71,8 @@ export class SiteView {
   #ready: SiteReader | undefined;
   #shellReads = 0;
   #pageReads = 0;
+  /** Stops the page read under way, once another page is asked or none is. */
+  #pageRead: AbortController | undefined;
   #searches = 0;
 
   constructor(load: () => Promise<SiteReader>) {
@@ -108,11 +111,13 @@ export class SiteView {
   /** Reads the page or the card `pageId` of the site at `slug`. */
   async openPage(slug: string, pageId: string): Promise<void> {
     const reading = ++this.#pageReads;
+    this.#pageRead?.abort();
+    const read = (this.#pageRead = new AbortController());
     this.pageStatus = 'loading';
     // Another page's text is not shown at this page's address while it is read.
     if (this.page?.id !== pageId) this.page = undefined;
     try {
-      const page = await (await this.#reader()).page(slug, pageId);
+      const page = await (await this.#reader()).page(slug, pageId, read.signal);
       if (reading !== this.#pageReads) return;
       this.page = page;
       this.pageStatus = 'ready';
@@ -127,6 +132,7 @@ export class SiteView {
   /** Forgets the page that was open: the site's first is shown, or none. */
   closePage(): void {
     this.#pageReads += 1;
+    this.#pageRead?.abort();
     this.page = undefined;
     this.pageStatus = 'ready';
   }

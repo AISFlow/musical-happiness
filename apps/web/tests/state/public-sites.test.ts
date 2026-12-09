@@ -1,8 +1,9 @@
 /**
  * Published sites (`/s/{slug}`) in the web app: the route of a site and of its pages,
  * the rules of an address, what the reader asks the server (the reads without cookies,
- * the copy and the workspaces it may go to with the session), a slow answer never
- * shown over a later one, and the memory backend holding a site to the server's rules.
+ * the copy and the workspaces it may go to with the session), a page read that a later
+ * one replaced stopped and its slow answer never shown, and the memory backend holding
+ * a site to the server's rules (never one of the own space).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,6 +12,7 @@ import { Http } from '$lib/api/http.ts';
 import { cloneFailureOf, SiteView } from '$lib/features/public-site/site-view.svelte.ts';
 import { isBackendError } from '$lib/state/backend.ts';
 import { NO_SITE, siteText, slugFrom, slugProblem } from '$lib/state/public-site.ts';
+import { firstKanban } from '$lib/state/workspace-entry.ts';
 import type { SitePage, SiteReader, SiteShell } from '$lib/state/site-reader.ts';
 
 import { parseRoute, routePath } from '../../src/app/route-path.ts';
@@ -158,18 +160,21 @@ const SHELL: SiteShell = {
 };
 
 describe('the view of a site', () => {
-  it('lists the pages as a tree, and shows the later page when an earlier answer comes last', async () => {
+  it('lists the pages as a tree, stops a page read another replaced, and drops its late answer', async () => {
     let answerSlow: (page: { id: string; title: string; icon: string; body: null }) => void = () =>
       undefined;
     const slow = new Promise<{ id: string; title: string; icon: string; body: null }>((resolve) => {
       answerSlow = resolve;
     });
+    const signals = new Map<string, AbortSignal | undefined>();
     const fake: SiteReader = {
       shell: () => Promise.resolve(SHELL),
-      page: (_, pageId) =>
-        pageId === 'p1'
+      page: (_, pageId, signal) => {
+        signals.set(pageId, signal);
+        return pageId === 'p1'
           ? slow
-          : Promise.resolve({ id: pageId, title: 'Below', icon: '', body: null }),
+          : Promise.resolve({ id: pageId, title: 'Below', icon: '', body: null });
+      },
       search: () => Promise.resolve([]),
       fileUrl: () => '',
       targets: () => Promise.resolve([]),
@@ -183,6 +188,8 @@ describe('the view of a site', () => {
     ]);
     const first = view.openPage('handbook', 'p1');
     await view.openPage('handbook', 'p2');
+    expect([signals.get('p1')?.aborted, signals.get('p2')?.aborted]).toEqual([true, false]);
+    // A reader that answers all the same is not listened to.
     answerSlow({ id: 'p1', title: 'Top', icon: '', body: null });
     await first;
     expect(view.page?.id).toBe('p2');
@@ -275,6 +282,17 @@ describe('a site in the memory backend', () => {
       .setPublicSite(second.id, { ...site, slug: 'admin' })
       .catch((error: unknown) => error);
     expect(isBackendError(kept) && [kept.status, kept.errors[0]?.pointer]).toEqual([400, '/slug']);
+  });
+
+  it('is never published for a board of the own space', async () => {
+    const { backend } = setup([SMALL]);
+    const own = (await backend.workspaces()).find((space) => space.kind === 'personal');
+    if (!own) throw new Error('the seed has no own space');
+    const { board } = await backend.createBoard(own.id, { title: 'Mine' }, firstKanban([], 'B'));
+    expect(await backend.publicSite(board.id)).toEqual(NO_SITE);
+    const site = { ...NO_SITE, slug: 'my-notes', enabled: true };
+    const refused = await backend.setPublicSite(board.id, site).catch((error: unknown) => error);
+    expect(isBackendError(refused) && refused.status).toBe(403);
   });
 
   it('trims the title and the description, and refuses a control character in either', async () => {
