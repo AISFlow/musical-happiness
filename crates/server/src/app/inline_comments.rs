@@ -300,7 +300,8 @@ impl App {
         let Some(block) = self.block(block_id).await.found()? else {
             return Err(AppError::not_found("block"));
         };
-        if !INLINE_COMMENT_BLOCKS.contains(&block.block_type) {
+        // A board's card template is no card anybody reads: it takes no thread.
+        if !INLINE_COMMENT_BLOCKS.contains(&block.block_type) || block.is_template() {
             return Err(AppError::not_found("block"));
         }
         let on = self.reach(user_id, &block.container_id).await?;
