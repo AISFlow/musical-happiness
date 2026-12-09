@@ -78,15 +78,20 @@ pub(crate) fn looks_like_html(bytes: &[u8]) -> bool {
 }
 
 /// The bookmarks of the HTML export `bytes`, their addresses as `addresses` lets the
-/// reader fetch.
+/// reader fetch, read for at most [`READING_TIME`].
 pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Bookmarks {
+    read_until(bytes, addresses, Instant::now() + READING_TIME)
+}
+
+/// [`read`], stopping at `ends`: what was read by then is kept, and the rest is said to
+/// be left unread.
+pub(crate) fn read_until(bytes: &[u8], addresses: Addresses, ends: Instant) -> Bookmarks {
     let (text, decoded) = match std::str::from_utf8(bytes) {
         Ok(text) => (Cow::Borrowed(text), Decoded::Exact),
         Err(_) => (String::from_utf8_lossy(bytes), Decoded::Lossy),
     };
     let tokenizer = Tokenizer::new(Sink::default(), TokenizerOpts::default());
     let queue = BufferQueue::default();
-    let ends = Instant::now() + READING_TIME;
     let mut rest: &str = &text;
     let mut unfinished = false;
     while !rest.is_empty() {

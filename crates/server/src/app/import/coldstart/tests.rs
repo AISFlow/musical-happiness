@@ -15,6 +15,11 @@ use crate::egress::Addresses;
 
 const PUBLIC: Addresses = Addresses::PublicOnly;
 
+/// A deadline no test reaches: for a test of another bound than the reading time.
+fn unhurried() -> Instant {
+    Instant::now() + Duration::from_secs(3600)
+}
+
 fn codes(warnings: &[super::ColdStartWarning]) -> Vec<ColdStartWarningCode> {
     warnings.iter().map(|warning| warning.code).collect()
 }
@@ -275,7 +280,8 @@ fn folders_nested_a_hundred_thousand_deep_are_counted_not_held() {
     file.push_str("<DT><A HREF=\"https://example.com/deep\">Deep</A>");
     file.push_str(&"</DL><p>".repeat(depth));
     file.push_str("<DT><A HREF=\"https://example.com/top\">Top</A>");
-    let read = bookmarks::read(file.as_bytes(), PUBLIC);
+    // Read without the deadline, which a slow machine may reach first: the depth is measured.
+    let read = bookmarks::read_until(file.as_bytes(), PUBLIC, unhurried());
     assert_eq!(read.bookmarks.len(), 2);
     let deep = &read.bookmarks[0].item.tags;
     assert_eq!(deep.len(), 10, "at most 10 tags: {deep:?}");
@@ -312,7 +318,7 @@ fn bookmarks_past_five_thousand_are_counted_not_read() {
         )
         .expect("a String takes any text");
     }
-    let read = bookmarks::read(file.as_bytes(), PUBLIC);
+    let read = bookmarks::read_until(file.as_bytes(), PUBLIC, unhurried());
     assert_eq!(read.bookmarks.len(), IMPORT_MAX_BOOKMARKS);
     assert_eq!(read.report.skipped, 1);
     assert_eq!(
@@ -338,6 +344,10 @@ fn a_tag_of_ever_more_attributes_is_read_no_longer_than_the_reading_time() {
     assert_eq!(
         read.bookmarks[0].item.title, "first",
         "what was read before is kept"
+    );
+    assert!(
+        codes(&read.report.warnings).contains(&ColdStartWarningCode::Unfinished),
+        "the rest is said to be left unread"
     );
 }
 
