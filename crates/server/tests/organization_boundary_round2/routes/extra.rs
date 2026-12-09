@@ -12,7 +12,7 @@ use super::super::answer;
 use super::super::common::{
     Client, HIDDEN_WORKSPACE_ID, ROOT_WORKSPACE_ID, ROOT_WS, Setup, UNKNOWN_ID,
 };
-use super::{REACHED_BY_ITEM, WORKSPACE_ROUTES, fill_with_nothing};
+use super::{REACHED_BY_ITEM, fill_with_nothing, workspace_routes};
 
 pub(in super::super) fn archive_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).expect("an export is a ZIP");
@@ -216,8 +216,7 @@ async fn the_paths_from_before_the_workspace_are_not_there() {
     let ts = Setup::native().start().await.init_basic().await;
     // The wikis, the references and the stars came after the move, and were never
     // anywhere else.
-    let gone = WORKSPACE_ROUTES
-        .iter()
+    let gone = workspace_routes()
         .filter(|(_, suffix, _)| !suffix.starts_with("/wikis"))
         .filter(|(_, suffix, _)| !suffix.starts_with("/favorites"))
         .filter(|(_, suffix, _)| !suffix.starts_with("/courses"))

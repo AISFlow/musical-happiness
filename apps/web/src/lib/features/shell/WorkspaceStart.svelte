@@ -7,6 +7,7 @@
   administrator it offers to invite members (`onInvite`, the people dialog).
 -->
 <script lang="ts">
+  import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
   import PlusIcon from '@lucide/svelte/icons/plus';
   import UserPlusIcon from '@lucide/svelte/icons/user-plus';
   import UserRoundIcon from '@lucide/svelte/icons/user-round';
@@ -16,6 +17,8 @@
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import type { NewKind } from '$lib/state/new-container.ts';
   import { Button } from '$lib/ui/button/index.js';
+
+  import { migrationOpener } from './migration-opener.ts';
 
   interface Props {
     /** The workspace is the reader's own space. */
@@ -33,6 +36,8 @@
   }
 
   let { own, name, kinds = ['board'], diary = false, onAddBoard, onInvite }: Props = $props();
+  const migrate = migrationOpener();
+  const migrateHref = $derived(migrate?.href());
   nameWindow(() => [own ? m.own_space_name() : undefined]);
 
   /** A trip is not among `kinds` (`newKinds`): the picker offers it. */
@@ -98,5 +103,28 @@
         </Button>
       {/if}
     </div>
+    {#if onAddBoard && migrate && migrateHref}
+      <a
+        href={migrateHref}
+        class="inline-flex min-h-touch items-center gap-1.5 text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+        data-testid="workspace-start-migrate"
+        onclick={(event) => {
+          if (
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          ) {
+            return;
+          }
+          event.preventDefault();
+          migrate.open();
+        }}
+      >
+        <span>{m.shell_migrate_from_service()}</span>
+        <ArrowRightIcon class="size-3.5" aria-hidden="true" />
+      </a>
+    {/if}
   </div>
 </div>

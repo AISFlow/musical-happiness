@@ -177,8 +177,6 @@ impl Store {
             has_more_meetings,
             trips: trip_today.trips,
             has_more_trips: trip_today.has_more_trips,
-            trip_cancel_warnings: trip_today.cancel_warnings,
-            has_more_trip_cancel_warnings: trip_today.has_more_cancel_warnings,
         })
     }
 

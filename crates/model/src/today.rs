@@ -113,38 +113,18 @@ pub struct TodayMeetingItem {
     pub workspace: TodayWorkspaceMeta,
 }
 
-/// A stop scheduled for today inside an active trip.
+/// The note of a trip's day that is today, as `'Today'` shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct TodayTripStopSummary {
-    /// Stop identifier.
-    pub stop_id: String,
-    /// Stop title.
+pub struct TodayTripNote {
+    /// The note's identifier (a page of the trip).
+    pub note_id: String,
+    /// The note's title (`Day 3`, or what its writers renamed it to).
     pub title: String,
-    /// Optional place name.
-    pub place_name: String,
-    /// Optional local arrival time (`HH:MM`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub arrive_time: Option<String>,
-    /// Optional local departure time (`HH:MM`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub depart_time: Option<String>,
-}
-
-/// A booking starting today (flight departure, lodging check-in, rental pickup, etc.).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct TodayTripCheckinSummary {
-    /// Booking identifier.
-    pub booking_id: String,
-    /// Kind of booking (`flight`, `rental_car`, `lodging`, `transit_or_pass`).
-    pub booking_kind: String,
-    /// Provider or airline/hotel name.
-    pub provider: String,
-    /// Optional confirmation number.
-    pub confirmation_no: String,
-    /// Start date/time text (`YYYY-MM-DD` or ISO timestamp).
-    pub start_at: String,
+    /// The checklist items of the note.
+    pub tasks_total: u32,
+    /// The checklist items of the note that are checked.
+    pub tasks_done: u32,
 }
 
 /// An active or soon-starting trip (`D-7` through `endDate`) surfaced on `'Today'`.
@@ -163,32 +143,13 @@ pub struct TodayTripItem {
     pub end_date: String,
     /// Days until departure (`<= 0` while the trip is in progress; `1..=7` when upcoming).
     pub days_until_start: i32,
-    /// Stops scheduled on `today`.
-    pub today_stops: Vec<TodayTripStopSummary>,
-    /// Bookings starting on `today` (flights, lodging check-ins, rentals).
-    pub today_checkins: Vec<TodayTripCheckinSummary>,
-    /// Workspace metadata.
-    pub workspace: TodayWorkspaceMeta,
-}
-
-/// A booking whose `freeCancelUntil` deadline falls within the next 3 days (`today..=today+3`).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct TodayTripCancelWarning {
-    /// Booking identifier.
-    pub booking_id: String,
-    /// Trip container identifier.
-    pub container_id: String,
-    /// Trip title.
-    pub trip_title: String,
-    /// Kind of booking (`flight`, `rental_car`, `lodging`, `transit_or_pass`).
-    pub booking_kind: String,
-    /// Booking provider name.
-    pub provider: String,
-    /// Free-cancellation deadline date (`YYYY-MM-DD`).
-    pub free_cancel_until: String,
-    /// Remaining calendar days until the deadline (`0..=3`).
-    pub days_left: i32,
+    /// The day note whose `dayDate` is `today`, if the trip has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub today_note: Option<TodayTripNote>,
+    /// The checklist items of all the trip's notes.
+    pub tasks_total: u32,
+    /// The checklist items of all the trip's notes that are checked.
+    pub tasks_done: u32,
     /// Workspace metadata.
     pub workspace: TodayWorkspaceMeta,
 }
@@ -227,12 +188,6 @@ pub struct WorkspaceToday {
     /// Whether more than 100 trips matched.
     #[serde(default)]
     pub has_more_trips: bool,
-    /// Trip booking free-cancellation deadlines within the next 3 days (up to 100).
-    #[serde(default)]
-    pub trip_cancel_warnings: Vec<TodayTripCancelWarning>,
-    /// Whether more than 100 trip cancellation warnings matched.
-    #[serde(default)]
-    pub has_more_trip_cancel_warnings: bool,
 }
 
 /// Account-wide `'Today'` hub summary (`GET /api/v1/users/me/today`).
@@ -273,10 +228,4 @@ pub struct AccountToday {
     /// Whether more than 100 trips matched across open workspaces.
     #[serde(default)]
     pub has_more_trips: bool,
-    /// Trip booking free-cancellation deadlines within 3 days across open workspaces.
-    #[serde(default)]
-    pub trip_cancel_warnings: Vec<TodayTripCancelWarning>,
-    /// Whether more than 100 trip cancellation warnings matched across open workspaces.
-    #[serde(default)]
-    pub has_more_trip_cancel_warnings: bool,
 }

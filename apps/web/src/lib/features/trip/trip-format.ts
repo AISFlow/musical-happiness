@@ -1,21 +1,25 @@
 /**
  * Words and marks of the trip screens: durations, distances, the means of
- * getting somewhere, the kinds of bookings, and what a trip shown carries
- * whether it is the reader's (`TripSnapshot`) or read by its link.
+ * getting somewhere, the map of the notes' places, and what a trip shown
+ * carries whether it is the reader's (`TripSnapshot`) or read by its link.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
+import { rebasedRates } from '$lib/logic/trip-settle.ts';
 import type {
   SharedTripSnapshot,
-  TripBookingKind,
+  TripDaySummary,
   TripExpenseCategory,
   TripGeoStatus,
+  TripNotePlace,
+  TripSettings,
+  TripSettingsUpdate,
   TripSettlementSummary,
   TripSnapshot,
   TripTransitMode,
 } from '$lib/state/trip-types.ts';
 
-/** The tabs of a trip: the plan of the days, bookings, expenses, and what to do before leaving. */
-export type TripTabName = 'plan' | 'bookings' | 'expenses' | 'prep';
+/** The pane a narrow screen shows: the notes, the map, or the money. */
+export type TripTabName = 'notes' | 'map' | 'money';
 
 /** A trip on the screen: the reader's own, or one read by its link (no map service, maybe no sums). */
 export type TripShown = Omit<TripSnapshot, 'geoStatus' | 'settlement'> & {
@@ -77,57 +81,14 @@ export const TRANSIT_MODES: readonly TripTransitMode[] = [
   'none',
 ];
 
-export const BOOKING_MARK: Record<TripBookingKind, string> = {
-  flight: '✈️',
-  rental_car: '🚗',
-  lodging: '🏨',
-  transit_or_pass: '🎫',
-};
-
-export function bookingKindName(kind: TripBookingKind): string {
-  switch (kind) {
-    case 'flight':
-      return m.trip_booking_flight();
-    case 'rental_car':
-      return m.trip_booking_rental();
-    case 'lodging':
-      return m.trip_booking_lodging();
-    case 'transit_or_pass':
-      return m.trip_booking_pass();
-    default:
-      // A kind this app does not know yet is named as the server names it.
-      return String(kind);
-  }
+/** ①…⑳ for 1…20, the number itself past them. */
+export function circled(number: number): string {
+  return number >= 1 && number <= 20 ? String.fromCodePoint(0x2460 + number - 1) : String(number);
 }
 
-/** `2027-05-01T10:30` as `5/1 10:30`, a day alone as `5/1`. */
-export function wallTime(at: string): string {
-  if (!/^\d{4}-\d\d-\d\d/.test(at)) return at;
-  const day = `${String(Number(at.slice(5, 7)))}/${String(Number(at.slice(8, 10)))}`;
-  return at.length >= 16 ? `${day} ${at.slice(11, 16)}` : day;
-}
-
-/** Writes `text` to the clipboard; false where the browser refuses. */
-export async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** A place found from a pasted link, coordinates, or the map service. */
-export interface FoundPlace {
-  lat: number;
-  lng: number;
-  label?: string | undefined;
-  googlePlaceId?: string | undefined;
-  formattedAddress?: string | undefined;
-  countryCode?: string | null | undefined;
-  ianaTz?: string | null | undefined;
-  openHours?: string | null | undefined;
-  mapsUrl?: string | undefined;
+/** `5/1` of `2027-05-01`. */
+export function shortDate(day: string): string {
+  return `${String(Number(day.slice(5, 7)))}/${String(Number(day.slice(8, 10)))}`;
 }
 
 /** A mark on the route map other than a stop: a lodging, a place of Plan B. */
@@ -153,16 +114,86 @@ export function changedFields<T extends object>(draft: T, opened: object | undef
   ) as Partial<T>;
 }
 
-/** The rows that have a place, as marks on the route map. */
-export function mapMarks<T extends { id: string; lat?: number | null; lng?: number | null }>(
-  rows: readonly T[],
-  title: (row: T) => string,
-): MapMark[] {
-  return rows.flatMap((row) =>
-    typeof row.lat === 'number' && typeof row.lng === 'number'
-      ? [{ id: row.id, lat: row.lat, lng: row.lng, title: title(row) }]
-      : [],
+/**
+ * What a save of a trip's settings sends: what is `written` that differs from what was
+ * `opened`, so that what another changed meanwhile stays. A new home currency carries the
+ * rates over to it as they are `now` (`rebasedRates`), and the budget as written, in the
+ * new currency, even where its number of minor units is the same (`100` KRW and `100`
+ * JPY): the server refuses a new home currency of a trip with a budget that leaves the
+ * budget out.
+ */
+export function settingsToSave(
+  written: TripSettingsUpdate,
+  opened: TripSettingsUpdate,
+  now: Pick<TripSettings, 'homeCurrency' | 'exchangeRates'>,
+): TripSettingsUpdate {
+  const changes = changedFields(written, opened);
+  if (changes.homeCurrency) {
+    changes.exchangeRates = rebasedRates(now.exchangeRates, now.homeCurrency, changes.homeCurrency);
+    changes.budgetHomeMinor = written.budgetHomeMinor ?? null;
+  }
+  return changes;
+}
+
+/** A place of a day on the map, in its day's order, with the leg that comes to it. */
+export interface MapStop {
+  id: string;
+  lat: number;
+  lng: number;
+  /** What the legs are drawn within: the note of the day. */
+  dayDate: string;
+  title: string;
+  routePolyline?: string | null;
+  distanceKm?: number | null;
+  transitMinutes?: number | null;
+  transitMode: TripTransitMode;
+}
+
+/** The map of a trip's notes: each day's places, numbered, and the others as marks. */
+export interface PlacesMap {
+  stops: MapStop[];
+  numbers: Map<string, number>;
+  /** The places of the overview: where to stay, where to arrive. */
+  lodgings: MapMark[];
+  planB: MapMark[];
+}
+
+/** The id a place is known by on the map: its note and its number there. */
+export const placeKey = (place: Pick<TripNotePlace, 'noteId' | 'ordinal'>): string =>
+  `${place.noteId}:${String(place.ordinal)}`;
+
+/** The places of the notes as the map draws them; `noteId` given, that day's alone beside the others' marks. */
+export function placesMap(
+  places: readonly TripNotePlace[],
+  days: readonly TripDaySummary[],
+  noteId?: string,
+): PlacesMap {
+  // One note's map: its own places, with the lodgings and the places in reserve beside them.
+  const shown = noteId
+    ? places.filter((place) => place.sectionKind !== 'day' || place.noteId === noteId)
+    : places;
+  const legs = new Map(
+    days.flatMap((day) => day.legs.map((leg) => [`${day.noteId}:${String(leg.toOrdinal)}`, leg])),
   );
+  const map: PlacesMap = { stops: [], numbers: new Map(), lodgings: [], planB: [] };
+  for (const place of shown) {
+    const id = placeKey(place);
+    const mark = { id, lat: place.lat, lng: place.lng, title: place.label };
+    if (place.sectionKind === 'overview') map.lodgings.push({ ...mark, id: `lodging:${id}` });
+    else if (place.sectionKind === 'plan_b') map.planB.push({ ...mark, id: `planb:${id}` });
+    else {
+      const leg = legs.get(id);
+      map.stops.push({
+        ...mark,
+        dayDate: place.noteId,
+        distanceKm: leg?.distanceKm ?? null,
+        transitMinutes: leg?.minutes ?? null,
+        transitMode: leg?.mode ?? 'none',
+      });
+      map.numbers.set(id, place.ordinal);
+    }
+  }
+  return map;
 }
 
 export const EXPENSE_CATEGORIES: readonly TripExpenseCategory[] = [

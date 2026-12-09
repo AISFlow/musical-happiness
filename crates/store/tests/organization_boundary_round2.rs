@@ -593,6 +593,15 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     // No key says a row stays what it was: an organization keeps its kind and
     // the account whose space it is.
     ("organizations", "organizations_keep_their_kind"),
+    // No key says a secret module is the operator's alone to turn on or off.
+    (
+        "organizations",
+        "organizations_secret_modules_made_by_operators",
+    ),
+    (
+        "organizations",
+        "organizations_secret_modules_set_by_operators",
+    ),
     // No key says a domain claim belongs to a shared organization.
     (
         "org_verified_domains",

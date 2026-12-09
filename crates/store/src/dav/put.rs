@@ -8,7 +8,7 @@ use fvoci_model::dav::{DavNode, DavNodeKind, DavWriteGuard, is_finder_metadata_c
 use fvoci_model::{BlobKey, BlobRef, Sha256Digest, new_id};
 
 use crate::Store;
-use crate::blobs::{self, BlobAttach, CompleteTusUpload};
+use crate::blobs::{self, BlobAttach, CompleteTusUpload, SettleReservation};
 use crate::dav::DAV_NODE_COLUMNS;
 use crate::dav::nodes::{find_child_in_tx, lock_dav_nodes_in_tx};
 use crate::dav::{guard, tree};
@@ -352,8 +352,7 @@ impl Store {
     /// Returns [`StoreError::NoOrganization`], [`StoreError::NotFound`], or [`StoreError::Database`].
     pub async fn commit_empty_blob(
         &self,
-        reservation_id: &str,
-        cap: i64,
+        settle: Option<SettleReservation<'_>>,
         attach: Option<BlobAttach<'_>>,
     ) -> Result<BlobRef, StoreError> {
         self.transaction(async |scope| {
@@ -361,7 +360,7 @@ impl Store {
                 blobs::attach::hold(scope, attach, fvoci_model::dav::empty_blob_sha256()).await?;
             let blob = blobs::acquire_empty_blob_in_tx(scope, held.prelocked_blob()).await?;
             let freed = blobs::attach::attach_in_tx(scope, &blob, held).await?;
-            storage_quota::settle_in_tx(scope, reservation_id, -freed, cap).await?;
+            blobs::settle_written_blob_in_tx(scope, settle, 0, freed).await?;
             Ok(blob)
         })
         .await

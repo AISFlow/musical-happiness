@@ -2,8 +2,9 @@
  * Offline self-hosted vector maps (PMTiles + lazy MapLibre GL) against the real server:
  *
  * - Verifies `TripRouteMap` vector map mode renders the `< 50 KB` synthetic `.pmtiles`
- *   fixture with numbered stops, lodging, Plan B, decoded `trip_geo` polylines, 2D/3D
- *   pitch toggle, SVG fallback toggle, and Protomaps + OpenStreetMap attribution.
+ *   fixture with the numbered places a day's note names, the overview's lodging and the
+ *   Plan B's place, 2D/3D pitch toggle, SVG fallback toggle, and Protomaps +
+ *   OpenStreetMap attribution.
  * - Verifies Board Map view (`ViewType === 'map'`) and Board card location/route map
  *   render lazily ONLY when opened (zero `maplibre-gl` or `/api/geo/` fetches on Kanban).
  * - Strictly enforces zero external network calls (`connect-src 'self'`), zero CORS
@@ -31,6 +32,42 @@ interface NetworkAudit {
   pmtilesStatuses: number[];
   mapChunkRequests: string[];
   cspViolations: () => Promise<string[]>;
+}
+
+/**
+ * A trip of one day (2026-07-01) whose notes name Seoul and Busan stations on
+ * the day, a lodging in the overview, and Namsan Tower in the Plan B: written
+ * as the notes' bodies, from which the server reads the places.
+ */
+async function tripWithPlaces(
+  api: Awaited<ReturnType<typeof signedIn>>,
+  workspaceId: string,
+  title: string,
+): Promise<Schemas['Container']> {
+  const trip = (await (
+    await api.post(`/api/v1/w/${workspaceId}/trips`, {
+      data: { title, visibility: 'private', startDate: '2026-07-01', endDate: '2026-07-01' },
+    })
+  ).json()) as Schemas['Container'];
+  const snapshot = (await (
+    await api.get(`/api/v1/w/${workspaceId}/trips/${trip.id}`)
+  ).json()) as Schemas['TripSnapshot'];
+  const line = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+  const bodies: Record<string, string[]> = {
+    overview: ['Haeundae Stay 35.1587, 129.1604'],
+    day: ['09:00 Seoul Station 37.5547, 126.9707', '12:30 Busan Station 35.1152, 129.0422'],
+    plan_b: ['Namsan Tower 37.5512, 126.9882'],
+  };
+  for (const note of snapshot.notes) {
+    const written = await api.patch(`/api/v1/w/${workspaceId}/trips/${trip.id}/notes/${note.id}`, {
+      data: {
+        readAt: note.updatedAt,
+        body: { type: 'doc', content: (bodies[note.sectionKind] ?? []).map(line) },
+      },
+    });
+    expect(written.ok()).toBe(true);
+  }
+  return trip;
 }
 
 async function attachNetworkAudit(page: Page, baseURL: string): Promise<NetworkAudit> {
@@ -91,57 +128,7 @@ test('TripRouteMap renders offline PMTiles vector map with zero external request
   ).json()) as Schemas['UserWorkspace'][];
   const workspaceId = workspaces[0]?.id ?? '';
 
-  const trip = (await (
-    await api.post(`/api/v1/w/${workspaceId}/trips`, {
-      data: { title: 'Korea Self-Hosted Vector Trip', visibility: 'private' },
-    })
-  ).json()) as Schemas['Container'];
-
-  // Two geocoded stops with an encoded polyline between Seoul and Busan.
-  const stop1 = await api.post(`/api/v1/w/${workspaceId}/trips/${trip.id}/stops`, {
-    data: {
-      dayDate: '2026-07-01',
-      title: 'Seoul Station',
-      lat: 37.5547,
-      lng: 126.9707,
-      transitMode: 'none',
-    },
-  });
-  expect(stop1.ok()).toBe(true);
-  const stop2 = await api.post(`/api/v1/w/${workspaceId}/trips/${trip.id}/stops`, {
-    data: {
-      dayDate: '2026-07-01',
-      title: 'Busan Station',
-      lat: 35.1152,
-      lng: 129.0422,
-      transitMode: 'transit',
-      distanceKm: 325.4,
-      transitMinutes: 155,
-      routePolyline: 'a`|dF_qzeW~l|L_f}K',
-    },
-  });
-  expect(stop2.ok()).toBe(true);
-
-  const lodging = await api.post(`/api/v1/w/${workspaceId}/trips/${trip.id}/bookings`, {
-    data: {
-      bookingKind: 'lodging',
-      provider: 'Haeundae Stay',
-      startAt: '2026-07-01',
-      endAt: '2026-07-02',
-      lat: 35.1587,
-      lng: 129.1604,
-    },
-  });
-  expect(lodging.ok()).toBe(true);
-
-  const planB = await api.post(`/api/v1/w/${workspaceId}/trips/${trip.id}/wishlist`, {
-    data: {
-      title: 'Namsan Tower',
-      lat: 37.5512,
-      lng: 126.9882,
-    },
-  });
-  expect(planB.ok()).toBe(true);
+  const trip = await tripWithPlaces(api, workspaceId, 'Korea Self-Hosted Vector Trip');
   await api.dispose();
 
   const errors = watchErrors(page);
@@ -161,12 +148,9 @@ test('TripRouteMap renders offline PMTiles vector map with zero external request
   await expect(attribution).toContainText('Protomaps');
   await expect(attribution).toContainText('OpenStreetMap contributors');
 
-  // Numbered stops and lodging pins render on the vector map.
+  // The day's numbered places, the overview's lodging and the Plan B's place.
   await expect(page.getByTestId('trip-map-pin')).toHaveCount(2);
   await expect(page.getByTestId('trip-map-lodging')).toHaveCount(1);
-
-  // Toggle Plan B pins onto the vector map.
-  await page.getByTestId('trip-planb-pins').click();
   await expect(page.getByTestId('trip-map-planb')).toHaveCount(1);
 
   // Toggle 2D -> 3D -> 2D pitch.
@@ -272,32 +256,7 @@ test('TripRouteMap falls back to offline SVG when planet.pmtiles responds with 5
   ).json()) as Schemas['UserWorkspace'][];
   const workspaceId = workspaces[0]?.id ?? '';
 
-  const trip = (await (
-    await api.post(`/api/v1/w/${workspaceId}/trips`, {
-      data: { title: 'Basemap Fallback Trip', visibility: 'private' },
-    })
-  ).json()) as Schemas['Container'];
-
-  const stop1 = await api.post(`/api/v1/w/${workspaceId}/trips/${trip.id}/stops`, {
-    data: {
-      dayDate: '2026-07-01',
-      title: 'Seoul Station',
-      lat: 37.5547,
-      lng: 126.9707,
-      transitMode: 'none',
-    },
-  });
-  expect(stop1.ok()).toBe(true);
-  const stop2 = await api.post(`/api/v1/w/${workspaceId}/trips/${trip.id}/stops`, {
-    data: {
-      dayDate: '2026-07-01',
-      title: 'Busan Station',
-      lat: 35.1152,
-      lng: 129.0422,
-      transitMode: 'transit',
-    },
-  });
-  expect(stop2.ok()).toBe(true);
+  const trip = await tripWithPlaces(api, workspaceId, 'Basemap Fallback Trip');
   await api.dispose();
 
   const errors = watchErrors(page);

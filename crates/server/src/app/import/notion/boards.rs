@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::super::bundle_stream::check_parse_deadline;
 use super::super::notion_csv::ParsedCsvDatabase;
 use super::super::staged::StagedContainer;
+use super::super::staged_authors::extract_frontmatter_author;
 use super::bodies::convert_markdown_off_thread;
 use super::{Conversion, CsvDatabaseSpec, truncate_title};
 use crate::error::AppError;
@@ -48,12 +49,16 @@ pub(super) async fn build_board_container(
         .zip(orders)
     {
         check_parse_deadline(conversion.deadline, limits.parse_timeout)?;
+        let mut frontmatter_author = None;
         let body = if let Some(md_path) = matched_md
             && let Some(entry) = lookup.by_logical.get(md_path.as_str())
         {
             let md_text = bundle
                 .read_text_before(entry, limits.max_text_entry_bytes, conversion.deadline)
                 .await?;
+            if row.authors.is_empty() {
+                frontmatter_author = extract_frontmatter_author(&md_text);
+            }
             let base_dir = md_path
                 .rsplit_once('/')
                 .map_or("", |(dir, _)| dir)
@@ -80,19 +85,20 @@ pub(super) async fn build_board_container(
             None
         };
 
-        let mut fields = JsonMap::new();
-        fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(row.properties));
-        fields.insert(CONTENT_ORDER_FIELD.to_owned(), Value::Array(Vec::new()));
-        fields.insert(PAGE_ORDER_FIELD.to_owned(), Value::String(order));
-        blocks.push(Block {
-            id: card_id.clone(),
-            container_id: board_id.clone(),
-            block_type: BlockType::Card,
-            title: truncate_title(&row.title, conversion.summary),
-            fields,
+        if !row.authors.is_empty() {
+            conversion.authors.record_block(card_id, row.authors);
+        } else if let Some(author) = frontmatter_author {
+            conversion.authors.record_block(card_id, [author]);
+        }
+
+        blocks.push(build_csv_card(
+            card_id,
+            &board_id,
+            truncate_title(&row.title, conversion.summary),
+            row.properties,
+            order,
             body,
-            ..Block::default()
-        });
+        ));
     }
 
     let container = Container {
@@ -108,6 +114,29 @@ pub(super) async fn build_board_container(
         blocks,
         files: staged_files,
     })
+}
+
+fn build_csv_card(
+    card_id: &str,
+    board_id: &str,
+    title: String,
+    properties: JsonMap,
+    order: String,
+    body: Option<fvoci_model::Body>,
+) -> Block {
+    let mut fields = JsonMap::new();
+    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(properties));
+    fields.insert(CONTENT_ORDER_FIELD.to_owned(), Value::Array(Vec::new()));
+    fields.insert(PAGE_ORDER_FIELD.to_owned(), Value::String(order));
+    Block {
+        id: card_id.to_owned(),
+        container_id: board_id.to_owned(),
+        block_type: BlockType::Card,
+        title,
+        fields,
+        body,
+        ..Block::default()
+    }
 }
 
 fn build_csv_view(
