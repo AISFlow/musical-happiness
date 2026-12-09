@@ -14,6 +14,7 @@ import {
   WORKSPACE,
   type Place,
 } from './address.ts';
+import { openFirstBoard } from './shell.support.ts';
 
 test('the root shows the first board of the sidebar, and its first view', async ({ page }) => {
   await page.goto('/');
@@ -115,7 +116,7 @@ test('a board of another workspace is not found at this workspace’s address', 
 test('a card is an address: opening adds a step, back closes it, forward opens it again', async ({
   page,
 }) => {
-  await page.goto('/');
+  await openFirstBoard(page);
   const card = page.locator('[data-card]').first();
   await expect(card).toBeVisible();
   const board = page.url();

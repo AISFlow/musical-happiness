@@ -77,8 +77,8 @@ interface Drag {
   press: Point;
   /**
    * The day under the press, with its fraction, counted from FROM: read when
-   * the drag shows. A press may first give a bar the focus, which scrolls
-   * a bar that begins under the titles out from under them.
+   * the drag shows, as the days may have scrolled under a pointer held still
+   * since the press.
    */
   origin: number;
   last: Point;
