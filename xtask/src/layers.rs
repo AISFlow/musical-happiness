@@ -27,19 +27,13 @@ use walk::ModuleFile;
 #[derive(Debug)]
 pub(crate) struct Layer {
     name: &'static str,
-    /// What the layer is made of: crates (`axum`) and modules of the crates of this
-    /// workspace (`fvoci_server::app`), with everything under them. Where two layers
-    /// claim a path, the longer claim wins: `fvoci_server::app` is logic although
-    /// `fvoci_server` is HTTP.
+    /// Crates and modules belonging to this layer (longer path claims win).
     owns: &'static [&'static str],
-    /// The other layers its code may name.
+    /// Other layers its code may name.
     may_use: &'static [&'static str],
-    /// The accessors and fields through which other code holds this layer: `.store()`
-    /// and `.store` are the database, whatever the type is called where they are used.
+    /// Accessors/fields through which other code holds this layer (e.g. `.store()`).
     handles: &'static [&'static str],
-    /// What the layer may name of what is in no layer (the standard library and
-    /// [`NO_LAYER`]): `None` for all of it, else only these paths and what is under
-    /// them. A module `tests` names what it needs.
+    /// Unlayered std/[`NO_LAYER`] allowlist (`None` allows all; `tests` names what it needs).
     unlayered: Option<&'static [&'static str]>,
 }
 
@@ -142,7 +136,9 @@ pub(crate) const LAYERS: &[Layer] = &[
             "mail_builder",
             "pulldown_cmark",
         ],
-        may_use: &["metrics", "collab", "worker", "store", "model", "webdav"],
+        may_use: &[
+            "metrics", "collab", "worker", "store", "model", "webdav", "analyzer", "pdf_text",
+        ],
         handles: &[],
         unlayered: None,
     },
@@ -293,7 +289,7 @@ pub(crate) const LAYERS: &[Layer] = &[
     Layer {
         name: "store",
         owns: &["fvoci_store"],
-        may_use: &["model"],
+        may_use: &["model", "analyzer"],
         handles: &["store"],
         unlayered: None,
     },
@@ -302,9 +298,10 @@ pub(crate) const LAYERS: &[Layer] = &[
         owns: &["fvoci_analyzer", "lindera", "icu_properties"],
         may_use: &[],
         handles: &[],
-        // The archive of the dictionary is read from memory (`Cursor`, `Read`).
+        // Archive read in memory (`Cursor`/`Read`); `Cell` is `test-util` step counting.
         unlayered: Some(&[
             "std::borrow::Cow",
+            "std::cell::Cell",
             "std::collections::HashSet",
             "std::fmt",
             "std::io::Cursor",

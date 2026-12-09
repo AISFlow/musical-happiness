@@ -3,6 +3,7 @@
 //! The handlers read their parameters themselves; these types only say, in a handler's
 //! `params(...)`, which ones it reads.
 
+use fvoci_model::goal::GoalStatus;
 use fvoci_model::{NotificationKind, TimeEntryKind};
 use utoipa::openapi::path::{Parameter, ParameterBuilder, ParameterIn};
 use utoipa::openapi::schema::{KnownFormat, ObjectBuilder, Schema, SchemaFormat, Type};
@@ -235,6 +236,15 @@ parameter!(RoutineId: Path "routineId", String, True, "The identifier of a routi
 parameter!(RoutineLogDate: Path "logDate", String, True, "A day, `YYYY-MM-DD`: today or one of the 13 days before it, in the reader's time zone.");
 parameter!(RoutineFrom: Query "from", String, False, "The first day of the logs read, `YYYY-MM-DD`; with `to`, at most 371 days before it. Without both, this ISO week and the 52 before it, to today.");
 parameter!(RoutineTo: Query "to", String, False, "The last day of the logs read, `YYYY-MM-DD`; with `from`.");
+parameter!(GoalId: Path "goalId", String, True, "The identifier of a goal of the workspace.");
+parameter!(GoalKeyResultId: Path "keyResultId", String, True, "The identifier of a key result of the goal.");
+parameter!(GoalCheckinId: Path "checkinId", String, True, "The identifier of a check-in of the goal.");
+parameter!(GoalPeriod: Query "period", String, False, "Only the goals of this period label (`2026 Q4`).");
+parameter!(GoalStatusFilter: Query "status", GoalStatus, False, "Only the goals in this status.");
+parameter!(GoalIncludeArchived: Query "includeArchived", bool, False, "`true` lists the archived goals too, after the others; `false` or omitted leaves them out.");
+parameter!(GoalSearch: Query "q", String, False, "Words each of which the title, the description or the period label holds, in any case (at most 200 characters).");
+parameter!(GoalCheckinCursor: Query "cursor", String, False, "The `nextCursor` of the page before; omitted for the newest check-ins.");
+parameter!(GoalCheckinLimit: Query "limit", u32, False, "The most check-ins of the page (1-50, default 20).");
 parameter!(CatalogId: Path "catalogId", String, True, "The identifier of a taste and place catalog of the workspace.");
 parameter!(CatalogEntryId: Path "entryId", String, True, "The identifier of an entry of the catalog of the path.");
 parameter!(CatalogFilterId: Query "catalogId", String, False, "The one catalog whose entries are listed or counted; every catalog of the workspace when left out.");
@@ -258,3 +268,18 @@ parameter!(ReaderUnreadOnly: Query "unread", bool, False, "`true` lists only the
 parameter!(ReaderCursor: Query "cursor", String, False, "`nextCursor` of the page before. Anything else is 400.");
 parameter!(ReaderLimit: Query "limit", u32, False, "The most items of the page, 1 to 100; 30 if left out.");
 parameter!(ReaderForce: Query "force", bool, False, "`true` reads the feed before its 15 minutes have passed: at most once a minute (429 sooner).");
+parameter!(LibraryItemKeyPath: Path "itemKey", String, True, "8-character uppercase Zotero item key.");
+parameter!(LibraryItemKeyQuery: Query "itemKey", String, False, "8-character uppercase Zotero item key.");
+parameter!(LibraryDavNodeIdPath: Path "davNodeId", String, True, "WebDAV resource UUID backing a library document.");
+parameter!(LibraryDavNodeIdQuery: Query "davNodeId", String, False, "WebDAV resource UUID backing a library document.");
+parameter!(LibraryOwnerIdParam: Query "ownerId", String, False, "Owning member user UUID when disambiguating shared library items.");
+parameter!(ZoteroLibraryIdParam: Query "libraryId", String, False, "Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.");
+parameter!(LibraryScopeParam: Query "scope", String, False, "Visibility filter: `all` (default), `mine`, or `shared`.");
+parameter!(LibraryLimitParam: Query "limit", u32, False, "Maximum items or hits returned.");
+parameter!(LibraryOffsetParam: Query "offset", u32, False, "Zero-based pagination offset.");
+parameter!(LibraryQueryParam: Query "q", String, True, "Search query in Korean, English, or mixed scripts (1..=400 characters).");
+parameter!(LibraryFromPage: Query "fromPage", u32, False, "Inclusive 1-based starting page number (default 1).");
+parameter!(LibraryToPage: Query "toPage", u32, False, "Inclusive 1-based ending page number (at most 10 pages per request).");
+parameter!(LibraryFormatParam: Query "format", String, False, "Bibliography format: `bibtex` or `ris` (auto-detected if omitted).");
+parameter!(LibraryVisibilityParam: Query "visibility", String, False, "Initial visibility: `owner` (private by default) or `workspace`.");
+parameter!(CitationId: Path "citationId", String, True, "Paper citation UUID.");

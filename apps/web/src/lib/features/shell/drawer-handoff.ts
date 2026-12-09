@@ -8,7 +8,7 @@
  */
 import { tick } from 'svelte';
 
-import { afterOwnSteps } from '$lib/layout/back.svelte.ts';
+import { afterOwnSteps, overlayOpen } from '$lib/layout/back.svelte.ts';
 
 export class DrawerHandoff {
   #cancel: (() => void) | undefined;
@@ -45,4 +45,12 @@ export class DrawerHandoff {
     cancel?.();
     return cancel !== undefined;
   }
+}
+
+/** Whether something other than the card's dialog is open over the page: what the drawer's
+ * handoff (`AppShell`) waits for, and the shortcuts' dialog does not open over. */
+export function otherOverlayOpen(): boolean {
+  const other =
+    '[aria-modal="true"]:not([data-card-dialog], [data-state="closed"]), [role="alertdialog"]:not([data-state="closed"])';
+  return overlayOpen() || document.querySelector(other) !== null;
 }

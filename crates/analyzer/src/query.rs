@@ -47,6 +47,7 @@ const MAX_QUERY_CHARS: usize = 1_024;
 /// may be spaces only, which is all of it. A search box still searches the first part
 /// of what is pasted into it.
 pub(crate) fn within_bound(text: &str) -> (&str, Typed) {
+    crate::count_steps(text.len().min(MAX_QUERY_CHARS));
     let Some((end, _)) = text.char_indices().nth(MAX_QUERY_CHARS) else {
         return (text, Typed::Whole);
     };
@@ -68,6 +69,7 @@ impl Query {
     /// The query of `tokens`, each term once, of `typed` (all of what was typed or its
     /// first part); `None` without tokens.
     pub(crate) fn new(tokens: Vec<Token>, typed: Typed) -> Option<Self> {
+        crate::count_steps(tokens.len());
         let mut seen: HashSet<Term> = HashSet::with_capacity(tokens.len());
         let terms: Vec<Term> = tokens
             .into_iter()
@@ -89,6 +91,7 @@ impl Query {
     /// joined form with `|`, each lexeme between quotes, as in
     /// `('보고서' | '보고' <-> '서') & '작성'`.
     pub fn tsquery(&self) -> String {
+        crate::count_steps(self.terms.len());
         let mut text = String::new();
         for (index, term) in self.terms.iter().enumerate() {
             if index > 0 {

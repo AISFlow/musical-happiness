@@ -52,6 +52,7 @@ mod filename;
 mod files;
 pub mod fsrs;
 mod geo;
+pub mod goal;
 mod graph;
 mod handle;
 mod hidden;
@@ -71,6 +72,7 @@ mod organization;
 mod overview;
 mod page;
 mod page_tree;
+pub mod paper;
 pub mod passkey;
 mod person_name;
 mod personal_data;
@@ -376,7 +378,6 @@ pub use personal_data::{
     PersonalDataPackage, PersonalDataSession, PersonalDataWorkspace,
 };
 pub use problem::{InvalidInput, PROBLEM_MEDIA_TYPE, Problem, json_pointer, pointer_token};
-pub use public_containers::PublicContainers;
 pub use public_link::{PublicLink, PublicLinkChange};
 pub use reaction::{
     CardWithReactions, CommentWithReactions, EMOJI_MAX_SCALARS, Emoji, PageWithReactions,
@@ -494,6 +495,6 @@ pub use webhook::{
     WebhookPayload, WebhookPayloadFormat, WebhookTest,
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
-pub use workspace_entry::WorkspaceEntry;
 pub use {client_config::ClientConfig, comment_version::CommentVersion, deleted_item::DeletedItem};
 pub use {hidden::is_invisible_or_control, id::is_id, id::new_id};
+pub use {public_containers::PublicContainers, workspace_entry::WorkspaceEntry};

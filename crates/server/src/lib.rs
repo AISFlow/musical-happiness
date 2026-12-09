@@ -151,12 +151,11 @@ impl Server {
         // Before any request: what is left over from a run that stopped is nobody's.
         clean_up_uploads(&app).await;
         search::settle_at_start(&app).await?;
-        // The bodies of documents that a run that ended did not write to their cards,
-        // in the background: each takes the worker's time, which a start does not wait
-        // for.
+        // Warm the Korean analyzer dictionary and recover interrupted collab docs in background.
         #[expect(clippy::disallowed_methods, reason = "startup cross-org recovery")]
         let everyone = app.housekeeping();
         app.spawn_background(async move {
+            app::ready_papers(&everyone).await;
             everyone.collab().recover(&everyone).await;
         });
         #[expect(clippy::disallowed_methods, reason = "startup temp sweep")]
@@ -366,6 +365,7 @@ impl Server {
         let telling = app::start_notification_upkeep(&self.app);
         let stop = CancellationToken::new();
         let posting = app::start_webhook_upkeep(&self.app, &stop);
+        let papers = app::start_paper_ingest_upkeep(self.app.clone(), stop.clone());
         let mail_upkeep = app::start_mail_upkeep(&self.app);
 
         let service = self
@@ -436,7 +436,7 @@ impl Server {
         uploads.cancel().await;
         restock.cancel().await;
         search::stop_upkeep(search).await;
-        for upkeep in [telling, posting].into_iter().flatten() {
+        for upkeep in [telling, posting, Some(papers)].into_iter().flatten() {
             upkeep.cancel().await;
         }
         mail_upkeep.cancel().await;
