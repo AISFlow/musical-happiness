@@ -19,7 +19,8 @@
   where a board is shown, that board's card (`#12`, `12`) comes first
   (`numbered-search.ts`). A card opens over the view of its board that is
   shown, or else over the board's first view; a page at its wiki's address
-  (`places.ts`). The name of the board or wiki of a hit is the one the
+  (`places.ts`); a paper in the library, at the page that matched
+  (`paper-jump.svelte.ts`). The name of the board or wiki of a hit is the one the
   sidebar knows, or else the title the search returned.
 -->
 <script lang="ts">
@@ -40,6 +41,7 @@
   import { SearchSession } from '$lib/features/search/search-session.svelte.ts';
   import { SearchSwitch } from '$lib/features/search/search-switch.svelte.ts';
   import { searchDialogBodyChunk } from '$lib/features/search/search-chunk.ts';
+  import { leavePaperJump, refOfPaper } from '$lib/state/paper-jump.svelte.ts';
   import SearchDialog from '$lib/features/search/SearchDialog.svelte';
   import FavoriteIcon from '$lib/features/shell/FavoriteIcon.svelte';
   import { searchOpener } from '$lib/features/shell/search-opener.svelte.ts';
@@ -54,7 +56,7 @@
   import { isOpen } from '$lib/state/workspace-entry.ts';
   import { workspaceFavorites } from '$lib/state/workspace-favorites.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
-  import type { SearchHit } from '$lib/state/content-search.ts';
+  import type { BlockHit, SearchHit } from '$lib/state/content-search.ts';
 
   import { focusThePlace, goToPlace, placeOfFavorite, routeOfPlace, type Place } from './places.ts';
   import { warmPage } from './preload.ts';
@@ -114,7 +116,7 @@
 
   /** The places for what is typed, where all kinds are found. */
   const places = $derived<SearchPlace[]>(
-    session && open && session.kind === undefined
+    session && open && session.chip === 'all'
       ? searchPlaces(
           workspace,
           {
@@ -236,11 +238,14 @@
   }
 
   /** A hit, in the workspace shown. */
-  function placeOf(hit: SearchHit): Place {
+  function placeOf(hit: BlockHit): Place {
     return { ...hit, workspaceId: workspace.info?.id };
   }
 
   function hrefOf(hit: SearchHit): string {
+    const workspaceId = workspace.info?.id;
+    if (hit.kind === 'paper')
+      return workspaceId ? router.href({ kind: 'library', workspaceId }) : '';
     return router.href(routeOfPlace(router, placeOf(hit)));
   }
 
@@ -258,8 +263,17 @@
     settleFocus();
   }
 
-  /** Goes to a hit (`goToPlace`). */
+  /** Goes to a hit (`goToPlace`); to a paper in the library, which opens it at its page. */
   function go(hit: SearchHit): Promise<void> {
+    if (hit.kind === 'paper') {
+      const workspaceId = workspace.info?.id;
+      const ref = refOfPaper(hit.paper, hit.title);
+      return leave(() => {
+        if (!workspaceId) return;
+        if (ref) leavePaperJump({ workspaceId, ref, page: hit.page ?? 1 });
+        router.go({ kind: 'library', workspaceId });
+      });
+    }
     const place = placeOf(hit);
     return leave(() => {
       goToPlace(router, place);
@@ -299,6 +313,7 @@
   }
 
   function containerOf(hit: SearchHit): string {
+    if (hit.kind === 'paper') return m.library_title();
     const container = workspace.containers.find((one) => one.id === hit.containerId);
     if (container) return shownTitle(container);
     if (hit.containerTitle !== undefined) {
@@ -358,7 +373,7 @@
     withEntries={isOwnSpace(workspace.info)}
     locale={workspace.locale}
     {places}
-    placesPending={boards.pending && session.kind === undefined}
+    placesPending={boards.pending && session.chip === 'all'}
     {placeIcon}
   />
 {/if}

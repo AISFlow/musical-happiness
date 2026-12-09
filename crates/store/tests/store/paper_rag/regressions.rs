@@ -330,3 +330,15 @@ async fn a_trashed_file_leaves_the_papers_until_it_is_restored() {
     assert_eq!(found().await, 0, "a purged file is gone");
     test.teardown().await;
 }
+
+/// What is asked with a NUL finds nothing, as the workspace's search does: no text holds
+/// one, and PostgreSQL takes none in text.
+#[tokio::test]
+async fn a_query_with_a_nul_finds_nothing() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_nul").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    let ws = test.workspace_id.clone();
+    assert_eq!(search_hits(&test, &alice, &ws, "감마\0베타").await, []);
+    test.teardown().await;
+}

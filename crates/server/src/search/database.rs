@@ -14,12 +14,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use fvoci_model::{SearchHit, SearchKind};
-use fvoci_store::{NumberSearch, Store, TextFound, TextSearch};
+use fvoci_store::{NumberSearch, Store, TextFound, TextHit, TextSearch};
 
 use super::Search;
 use super::find::{Asked, Check, Pages, found_hit, unavailable};
 use super::query::Containers;
 use super::snippet::snippet_for_document;
+use super::sources::Blocks;
 use crate::app::App;
 use crate::error::AppError;
 
@@ -64,8 +65,8 @@ impl Late {
 /// A page of what the database finds.
 #[derive(Debug)]
 enum Page {
-    /// The identifiers found, the best first.
-    Ids(Vec<String>),
+    /// What was found, the best first.
+    Hits(Vec<TextHit>),
     /// None by the time.
     Late(Late),
 }
@@ -90,6 +91,8 @@ enum AskingFor {
         /// What was typed, for the search by its letters.
         typed: String,
         kind: Option<SearchKind>,
+        /// Whether a block's own text is looked at, or the files it shows alone.
+        own: bool,
     },
     CardNumber(u32),
 }
@@ -130,11 +133,17 @@ impl Asking {
         let page = tokio::spawn(async move {
             let _turn = turn;
             match target {
-                AskingFor::Words { query, typed, kind } => {
+                AskingFor::Words {
+                    query,
+                    typed,
+                    kind,
+                    own,
+                } => {
                     let search = TextSearch {
                         workspace_id: &workspace_id,
                         containers: containers.as_deref(),
                         kind,
+                        own,
                         query: query.as_ref(),
                         typed: &typed,
                         begun: &sent,
@@ -161,7 +170,7 @@ impl Asking {
         match page
             .map_err(|error| AppError::internal(format_args!("the search task failed: {error}")))?
         {
-            Ok(TextFound::Ids(ids)) => Ok(Page::Ids(ids)),
+            Ok(TextFound::Found(hits)) => Ok(Page::Hits(hits)),
             Ok(TextFound::OutOfTime) => Ok(Page::Late(late())),
             // A pool that gave no connection in its own time, shorter than the search's.
             Err(error) if error.is_pool_timeout() => Ok(Page::Late(Late::Connection)),
@@ -184,7 +193,8 @@ impl App {
             None => AskingFor::Words {
                 query: fvoci_analyzer::analyze_query(&asked.text),
                 typed: asked.text.clone(),
-                kind: asked.kind,
+                kind: asked.sources.kind,
+                own: asked.sources.blocks == Some(Blocks::OwnAndFiles),
             },
         };
         let asking = Asking {
@@ -196,25 +206,25 @@ impl App {
             target,
         };
         let size = i64::try_from(pages.size).unwrap_or(i64::MAX);
-        let ids = match asking
+        let hits = match asking
             .page(self.search(), self.store(), size, pages.by.into_std())
             .await?
         {
-            Page::Ids(ids) => ids,
+            Page::Hits(hits) => hits,
             Page::Late(late) => {
                 tracing::warn!(words = words.len(), "{}", late.said());
                 return Err(unavailable());
             }
         };
-        let kept = self.check_hits(check, ids, |id| id).await?;
+        let kept = self.check_hits(check, hits, |hit| &hit.id).await?;
         let mut found: Vec<SearchHit> = kept
             .into_iter()
-            .map(|(_, document)| {
+            .map(|(hit, document)| {
                 let snippet = match &asking.target {
                     AskingFor::Words { .. } => snippet_for_document(&document, &words),
                     AskingFor::CardNumber(_) => Vec::new(),
                 };
-                found_hit(document, snippet)
+                found_hit(document, snippet, hit.file)
             })
             .collect();
         found.truncate(asked.limit);

@@ -266,7 +266,7 @@ pub use revisions::HeldWrite;
 pub use revisions::{Fence, ReadSet, Stamp};
 pub use schema::SchemaCheck;
 pub use search_docs::{SearchAttachmentRange, SearchDocument};
-pub use search_text::{NumberSearch, TextFound, TextSearch};
+pub use search_text::{NumberSearch, TextFound, TextHit, TextSearch};
 pub use server_lock::{ServerFence, ServerLock};
 pub use sessions::{ConfirmedPassword, EndedSessionScope, PasswordSet, ProviderPut, SessionsEnded};
 pub use signups::{

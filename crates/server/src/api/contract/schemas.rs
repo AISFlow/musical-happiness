@@ -185,7 +185,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ),
     ("Readiness", Members::All),
     ("ReadinessCheck", Members::AsWritten),
-    ("SearchHit", Members::AllBut(&["number"])),
+    ("SearchHit", Members::AsWritten),
     ("ServerMetadata", Members::AsWritten),
     ("PublicLink", Members::AllBut(&["token", "updatedAt"])),
     ("Automation", Members::AllBut(&["paused"])),

@@ -10406,7 +10406,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Search what the cards, pages, entries and units of a workspace say
+         * Search what the cards, pages, entries and units of a workspace say, and its papers
          * @description The cards of the boards, the pages of the wikis and the units of the courses of the
          *     workspace that the user has a role on, their own or a team's, the pages of its open
          *     wikis and the units of its open courses for who works there (an open board they have
@@ -10429,16 +10429,29 @@ export interface paths {
          *     `kind`, its `title`, the container it is in (`containerId`, `containerKind`, and
          *     `containerTitle`, by which a client tells their addresses and names apart), and
          *     `snippet`, a piece of its body in stretches of plain text, those that matched marked;
-         *     the snippet is empty for a body that has nothing to show. The best match first: the
-         *     words in the title above those in the body, and both above a file's, then the most
-         *     recently changed. Nothing says how many match in all: fewer than `limit` means that
-         *     no more of what the user reads matches among the 400 that match first.
+         *     the snippet is empty for a body that has nothing to show; where it is a file the
+         *     block shows that matched and not its own text, `file` names that file. The best match
+         *     first: the words in the title above those in the body, and both above a file's, then
+         *     the most recently changed. Nothing says how many match in all: fewer than `limit`
+         *     means that no more of what the user reads matches among the 400 that match first.
          *
-         *     A `q` of more than 200 characters, a `kind` that is none and a `limit` outside 1
-         *     to 50 are 400; a `q` that is empty finds nothing. A user who searches more often
+         *     `scope` says where to look: everywhere (`all`), the boards' cards, the wikis' pages,
+         *     the papers, or the blocks by the files they show alone (`files`). The papers are
+         *     those `searchLibraryPapers` finds for the user, each once, at the page that matched
+         *     best: `kind` `paper`, no container, `page`, `paper` (how the library opens it) and a
+         *     snippet of that page. They are looked at for a session of one who works in the
+         *     workspace: for a guest or a personal API token, the papers find nothing. Where both
+         *     are looked at, the cards and pages and the papers are one list, ranked by their
+         *     places in their own lists (reciprocal rank fusion, k = 60): the first of each come
+         *     first, and the search is one of the user's allowance, under one time.
+         *
+         *     A `q` of more than 200 characters, a `kind` that is none, a `scope` that is none or
+         *     that holds no such `kind`, and a `limit` outside 1 to 50 are 400; a `q` that is empty
+         *     finds nothing. A user who searches more often
          *     than the server lets one is told to wait (429, `Retry-After`). Where a search takes
          *     more than three seconds, the database stops it and the answer is 503 with the reason
-         *     `search_unavailable`: nothing else of the server waits for it.
+         *     `search_unavailable`, whether the cards and pages or the papers were late: nothing
+         *     else of the server waits for it.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
@@ -17197,6 +17210,12 @@ export interface components {
          */
         HighlightColor: "yellow" | "green" | "blue" | "pink";
         /**
+         * @description What a hit is: a kind of thing in a container (`SearchKind`), or a paper of the
+         *     library.
+         * @enum {string}
+         */
+        HitKind: "card" | "page" | "entry" | "unit" | "trip" | "paper";
+        /**
          * @description How the hours of a day are written. The names are those of the browsers' `Intl`.
          * @enum {string}
          */
@@ -20218,6 +20237,20 @@ export interface components {
             /** @description True when output stopped early at the 32 KiB per-call byte ceiling. */
             truncated: boolean;
         };
+        /**
+         * @description How the library opens a paper a search found: by its item, where it is one, else by
+         *     its file.
+         */
+        PaperPlace: {
+            /** @description The file of the paper. */
+            davNodeId?: string | null;
+            /** @description The 8-character key of the item. */
+            itemKey?: string | null;
+            /** @description The library of the item. */
+            libraryId?: string | null;
+            /** @description Whose library item it is. */
+            ownerId?: string | null;
+        };
         /** @description One ranked search hit from `library_pages` or `library_item_search`. */
         PaperSearchHit: {
             /** @description Bibliographic authors if known. */
@@ -22055,21 +22088,41 @@ export interface components {
         };
         /** @description One thing a search found: the user reads it now. */
         SearchHit: {
-            /** @description The identifier of the board, wiki, diary or course the match is in. */
-            containerId: string;
-            /** @description What its container is: a board, a wiki, a diary or a course. */
-            containerKind: components["schemas"]["ContainerKind"];
-            /** @description The title of the board, wiki, diary or course the match is in; empty if untitled. */
-            containerTitle: string;
-            /** @description The identifier of the card, the page, the entry or the unit. */
+            /**
+             * @description The identifier of the board, wiki, diary or course the match is in; absent for a
+             *     paper.
+             */
+            containerId?: string | null;
+            containerKind?: components["schemas"]["ContainerKind"] | null;
+            /**
+             * @description The title of the board, wiki, diary or course the match is in; empty if untitled,
+             *     and for a paper.
+             */
+            containerTitle?: string;
+            /**
+             * @description The name of the file a card, a page, an entry or a unit shows whose name or text
+             *     matched, where its own title and body did not.
+             */
+            file?: string | null;
+            /**
+             * @description The identifier of the card, the page, the entry or the unit; of a paper, its file,
+             *     or its item in its library (`{libraryId}/{itemKey}`) where it has no file.
+             */
             id: string;
             /** @description What it is. */
-            kind: components["schemas"]["SearchKind"];
+            kind: components["schemas"]["HitKind"];
             /**
              * Format: int32
              * @description A card's number on its board, as `Card.number` gives it; absent for a page.
              */
             number?: number | null;
+            /**
+             * Format: int32
+             * @description The page of a paper the match is on, from 1; absent where its title or its
+             *     authors matched, and for what is no paper.
+             */
+            page?: number | null;
+            paper?: components["schemas"]["PaperPlace"] | null;
             /**
              * @description A piece of its body around what matched, in stretches that follow one
              *     another; empty where the body has changed since it was indexed, or has nothing
@@ -42156,6 +42209,8 @@ export interface operations {
                 q?: string;
                 /** @description The kind of thing to find: `card`, `page`, `entry`, `unit` or `trip`. Left out, every kind. Anything else is 400. */
                 kind?: string;
+                /** @description Where to look: `all` (also when left out) for everything; `boards` for cards and `wikis` for pages, as `kind` `card` and `page` are; `papers` for the papers of the library the user reads (for a session of one who works in the workspace: for a guest or a personal API token, nothing); `files` for the cards, pages, entries and units by the files they show alone. A `kind` the scope does not hold (`boards` and `page`, `papers` and any kind, `files` and `trip`) is 400, and so is anything else. */
+                scope?: string;
                 /** @description How many hits to answer with at most, from 1 to 50; 20 if left out. */
                 limit?: number;
             };

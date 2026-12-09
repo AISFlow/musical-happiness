@@ -1,8 +1,9 @@
 //! The pages of wikis in the search of bodies: found with the cards while they are
 //! there, by who reads their wiki, and by nobody else.
 
+use fvoci_model::search::HitKind;
 use fvoci_model::{
-    Container, ContainerKind, ContainerVisibility, NewPage, Page, SearchHit, SearchKind, new_id,
+    Container, ContainerKind, ContainerVisibility, NewPage, Page, SearchHit, new_id,
 };
 use fvoci_store::Store;
 use serde_json::{Value, json};
@@ -161,15 +162,15 @@ async fn a_page_is_found_with_the_cards_while_it_is_there() {
     assert_eq!(ids(&pages), both);
     assert_eq!(ids(&cards), std::slice::from_ref(&card.id));
     let found = pages.iter().find(|hit| hit.id == page.id).expect("found");
-    assert_eq!(found.kind, SearchKind::Page);
-    assert_eq!(found.container_id, wiki);
-    assert_eq!(found.container_kind, ContainerKind::Wiki);
+    assert_eq!(found.kind, HitKind::Page);
+    assert_eq!(found.container_id.as_ref(), Some(&wiki));
+    assert_eq!(found.container_kind, Some(ContainerKind::Wiki));
     assert_eq!(found.title, "환불 안내");
     assert!(found.snippet.iter().any(|part| part.matched), "{found:?}");
     let of_card = cards.first().expect("the card");
     assert_eq!(
         (of_card.kind, of_card.container_kind),
-        (SearchKind::Card, ContainerKind::Board)
+        (HitKind::Card, Some(ContainerKind::Board))
     );
     assert_eq!(
         ids(&after_the_page),
@@ -305,14 +306,14 @@ async fn nobody_finds_a_page_they_do_not_read() {
         .iter()
         .find(|hit| hit.id == read.id)
         .expect("their page");
-    assert_eq!(own.container_id, mine);
+    assert_eq!(own.container_id.as_ref(), Some(&mine));
     assert_eq!(own.title, "읽는 페이지", "the title is the database's");
     assert!(
         own.snippet.iter().any(|part| part.matched),
         "the body it has: {owner:?}"
     );
     let of_open = owner.iter().find(|hit| hit.id == open_page).expect("open");
-    assert_eq!(of_open.container_id, open);
+    assert_eq!(of_open.container_id.as_ref(), Some(&open));
     let mut read_by_other = vec![their_card.id, open_page];
     read_by_other.sort();
     assert_eq!(

@@ -6,7 +6,12 @@
  * Elsewhere, or for another text, what `ContentSearch.find` answers alone.
  */
 import { cardNumberOf, hashCardNumberOf } from '$lib/logic/card-numbers.ts';
-import type { SearchAsk, SearchHit } from '$lib/state/content-search.ts';
+import {
+  asksForCards,
+  type BlockHit,
+  type SearchAsk,
+  type SearchHit,
+} from '$lib/state/content-search.ts';
 import type { LinkedBlock } from '$lib/state/references.ts';
 
 export interface NumberedSearch {
@@ -22,11 +27,7 @@ export interface NumberedSearch {
 export async function findNumbered(search: NumberedSearch, ask: SearchAsk): Promise<SearchHit[]> {
   const number = hashCardNumberOf(ask.query) ?? cardNumberOf(ask.query);
   const boardId = search.boardShown();
-  if (
-    number === undefined ||
-    boardId === undefined ||
-    (ask.kind !== undefined && ask.kind !== 'card')
-  ) {
+  if (number === undefined || boardId === undefined || !asksForCards(ask)) {
     return search.find(ask);
   }
   const [hits, card] = await Promise.all([
@@ -35,13 +36,13 @@ export async function findNumbered(search: NumberedSearch, ask: SearchAsk): Prom
   ]);
   if (!card) {
     const isCurrentNumbered = (hit: SearchHit): boolean =>
-      hit.containerId === boardId && hit.kind === 'card' && hit.number === number;
+      hit.kind === 'card' && hit.containerId === boardId && hit.number === number;
     const onBoard = hits.filter(isCurrentNumbered);
     if (onBoard.length === 0) return hits;
     const elsewhere = hits.filter((hit) => !isCurrentNumbered(hit));
     return [...onBoard, ...elsewhere];
   }
-  const existing = hits.find((hit) => hit.id === card.id);
+  const existing = hits.find((hit): hit is BlockHit => hit.kind === 'card' && hit.id === card.id);
   const first: SearchHit = existing
     ? { ...existing, number }
     : {

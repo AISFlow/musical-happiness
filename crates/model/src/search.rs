@@ -90,6 +90,120 @@ impl FromStr for SearchKind {
     }
 }
 
+/// What a hit is: a kind of thing in a container ([`SearchKind`]), or a paper of the
+/// library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HitKind {
+    /// A card of a board.
+    Card,
+    /// A page of a wiki.
+    Page,
+    /// An entry of a diary.
+    Entry,
+    /// A unit of a course.
+    Unit,
+    /// A trip container, stop, or booking.
+    Trip,
+    /// A paper of the library, at the page that matched best.
+    Paper,
+}
+
+impl From<SearchKind> for HitKind {
+    fn from(kind: SearchKind) -> Self {
+        match kind {
+            SearchKind::Card => Self::Card,
+            SearchKind::Page => Self::Page,
+            SearchKind::Entry => Self::Entry,
+            SearchKind::Unit => Self::Unit,
+            SearchKind::Trip => Self::Trip,
+        }
+    }
+}
+
+/// Where a search looks.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchScope {
+    /// Everywhere: what is in the containers, and the papers.
+    #[default]
+    All,
+    /// The cards of the boards.
+    Boards,
+    /// The pages of the wikis.
+    Wikis,
+    /// The papers of the library.
+    Papers,
+    /// The cards, pages, entries and units by the files they show alone.
+    Files,
+}
+
+impl SearchScope {
+    /// Every scope there is.
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Boards,
+        Self::Wikis,
+        Self::Papers,
+        Self::Files,
+    ];
+
+    /// The word of the scope, as the API writes it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Boards => "boards",
+            Self::Wikis => "wikis",
+            Self::Papers => "papers",
+            Self::Files => "files",
+        }
+    }
+}
+
+impl fmt::Display for SearchScope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A word that names no scope of a search.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is no scope a search looks in")]
+pub struct UnknownSearchScope(String);
+
+impl FromStr for SearchScope {
+    type Err = UnknownSearchScope;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|scope| scope.as_str() == text)
+            .ok_or_else(|| UnknownSearchScope(text.to_owned()))
+    }
+}
+
+/// How the library opens a paper a search found: by its item, where it is one, else by
+/// its file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PaperPlace {
+    /// Whose library item it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
+    /// The library of the item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_id: Option<String>,
+    /// The 8-character key of the item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_key: Option<String>,
+    /// The file of the paper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dav_node_id: Option<String>,
+}
+
 /// A stretch of a snippet: text as it is in the body, never markup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -104,15 +218,20 @@ pub struct SnippetPart {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchHit {
-    /// The identifier of the card, the page, the entry or the unit.
+    /// The identifier of the card, the page, the entry or the unit; of a paper, its file,
+    /// or its item in its library (`{libraryId}/{itemKey}`) where it has no file.
     pub id: String,
     /// What it is.
-    pub kind: SearchKind,
-    /// The identifier of the board, wiki, diary or course the match is in.
-    pub container_id: String,
-    /// What its container is: a board, a wiki, a diary or a course.
-    pub container_kind: ContainerKind,
-    /// The title of the board, wiki, diary or course the match is in; empty if untitled.
+    pub kind: HitKind,
+    /// The identifier of the board, wiki, diary or course the match is in; absent for a
+    /// paper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container_id: Option<String>,
+    /// What its container is: a board, a wiki, a diary or a course; absent for a paper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container_kind: Option<ContainerKind>,
+    /// The title of the board, wiki, diary or course the match is in; empty if untitled,
+    /// and for a paper.
     #[serde(default)]
     pub container_title: String,
     /// Its title as it is now; of an entry, its day (`2026-11-21`).
@@ -121,6 +240,18 @@ pub struct SearchHit {
     #[schema(minimum = 1)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<u32>,
+    /// The page of a paper the match is on, from 1; absent where its title or its
+    /// authors matched, and for what is no paper.
+    #[schema(minimum = 1)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
+    /// The name of the file a card, a page, an entry or a unit shows whose name or text
+    /// matched, where its own title and body did not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// How the library opens a paper; absent for what is no paper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paper: Option<PaperPlace>,
     /// A piece of its body around what matched, in stretches that follow one
     /// another; empty where the body has changed since it was indexed, or has nothing
     /// to show.
@@ -152,5 +283,18 @@ mod tests {
         }
         assert_eq!(SearchKind::of_block(&BlockType::Comment), None);
         assert!("comment".parse::<SearchKind>().is_err());
+    }
+
+    #[test]
+    fn every_scope_reads_back_and_a_kind_is_the_hit_kind_of_its_word() {
+        for scope in SearchScope::ALL {
+            assert_eq!(scope.as_str().parse(), Ok(scope), "{scope}");
+        }
+        assert!("everything".parse::<SearchScope>().is_err());
+        assert_eq!(SearchScope::default(), SearchScope::All);
+        for kind in SearchKind::ALL {
+            let hit = serde_json::to_value(HitKind::from(kind)).expect("a hit kind");
+            assert_eq!(hit, kind.as_str(), "{kind}");
+        }
     }
 }

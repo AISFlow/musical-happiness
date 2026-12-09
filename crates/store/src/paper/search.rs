@@ -332,7 +332,8 @@ impl Store {
             input.limit.min(PAPER_SEARCH_MAX_LIMIT)
         };
         let prepared = prepare_query(input.query);
-        if prepared.nfc.is_empty() {
+        // No text holds a NUL, which PostgreSQL takes in no text: it finds nothing.
+        if prepared.nfc.is_empty() || prepared.nfc.contains('\0') {
             return Ok(Some(PaperSearchResult {
                 hits: Vec::new(),
                 query_cut: false,

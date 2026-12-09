@@ -10192,6 +10192,18 @@
         ],
         "type": "string"
       },
+      "HitKind": {
+        "description": "What a hit is: a kind of thing in a container (`SearchKind`), or a paper of the\nlibrary.",
+        "enum": [
+          "card",
+          "page",
+          "entry",
+          "unit",
+          "trip",
+          "paper"
+        ],
+        "type": "string"
+      },
       "HourCycle": {
         "description": "How the hours of a day are written. The names are those of the browsers' `Intl`.",
         "enum": [
@@ -16081,6 +16093,40 @@
         ],
         "type": "object"
       },
+      "PaperPlace": {
+        "description": "How the library opens a paper a search found: by its item, where it is one, else by\nits file.",
+        "properties": {
+          "davNodeId": {
+            "description": "The file of the paper.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemKey": {
+            "description": "The 8-character key of the item.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "libraryId": {
+            "description": "The library of the item.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerId": {
+            "description": "Whose library item it is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "PaperSearchHit": {
         "description": "One ranked search hit from `library_pages` or `library_item_search`.",
         "properties": {
@@ -20761,23 +20807,40 @@
         "description": "One thing a search found: the user reads it now.",
         "properties": {
           "containerId": {
-            "description": "The identifier of the board, wiki, diary or course the match is in.",
-            "type": "string"
+            "description": "The identifier of the board, wiki, diary or course the match is in; absent for a\npaper.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "containerKind": {
-            "$ref": "#/components/schemas/ContainerKind",
-            "description": "What its container is: a board, a wiki, a diary or a course."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ContainerKind",
+                "description": "What its container is: a board, a wiki, a diary or a course; absent for a paper."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "containerTitle": {
-            "description": "The title of the board, wiki, diary or course the match is in; empty if untitled.",
+            "description": "The title of the board, wiki, diary or course the match is in; empty if untitled,\nand for a paper.",
             "type": "string"
           },
+          "file": {
+            "description": "The name of the file a card, a page, an entry or a unit shows whose name or text\nmatched, where its own title and body did not.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
-            "description": "The identifier of the card, the page, the entry or the unit.",
+            "description": "The identifier of the card, the page, the entry or the unit; of a paper, its file,\nor its item in its library (`{libraryId}/{itemKey}`) where it has no file.",
             "type": "string"
           },
           "kind": {
-            "$ref": "#/components/schemas/SearchKind",
+            "$ref": "#/components/schemas/HitKind",
             "description": "What it is."
           },
           "number": {
@@ -20787,6 +20850,26 @@
             "type": [
               "integer",
               "null"
+            ]
+          },
+          "page": {
+            "description": "The page of a paper the match is on, from 1; absent where its title or its\nauthors matched, and for what is no paper.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "paper": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PaperPlace",
+                "description": "How the library opens a paper; absent for what is no paper."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "snippet": {
@@ -20802,13 +20885,10 @@
           }
         },
         "required": [
-          "containerId",
-          "containerKind",
-          "containerTitle",
           "id",
           "kind",
-          "snippet",
-          "title"
+          "title",
+          "snippet"
         ],
         "type": "object"
       },
@@ -53783,7 +53863,7 @@
     },
     "/api/v1/w/{workspaceId}/search": {
       "get": {
-        "description": "The cards of the boards, the pages of the wikis and the units of the courses of the\nworkspace that the user has a role on, their own or a team's, the pages of its open\nwikis and the units of its open courses for who works there (an open board they have\nnot joined is not searched), and, in the workspace of the user's own space, the\nentries of its diaries, whose title and body, or one file they show, hold every word\nof `q`. When `q` is `#` followed only by ASCII digits (such as `#12`, or `#00012`\nnormalized to `12`) and `kind` is omitted or `card`, it matches non-template cards\nacross every readable board of the workspace whose `number` equals that positive\ninteger; any other text (including non-digits mixed in) or other `kind` runs ordinary\nword search. The title of an entry is its day (`2026-11-21`). Chapters, comments and\nproperty values are not searched, and neither are templates; the names and the\nextracted text of the files a card or a page shows are searched with it. The words\nare read as the index read the text: Korean by its morphemes, whatever particles and\nendings they carry, and a compound by its parts too (\"환불 규정\" finds \"환불규정을\",\n\"배포하다\" finds \"배포합니다\"), other scripts by their words in either case. Where that\nfinds fewer than `limit`, a `q` of three characters or more is also looked for by its\nletters: a part of a word in a title or a body, and a file's name by a part or a\ntypo. A file's text is found once the server analyzed it, within seconds of its\nupload. Each hit is the card, the page, the entry or the unit as it is now: its\n`kind`, its `title`, the container it is in (`containerId`, `containerKind`, and\n`containerTitle`, by which a client tells their addresses and names apart), and\n`snippet`, a piece of its body in stretches of plain text, those that matched marked;\nthe snippet is empty for a body that has nothing to show. The best match first: the\nwords in the title above those in the body, and both above a file's, then the most\nrecently changed. Nothing says how many match in all: fewer than `limit` means that\nno more of what the user reads matches among the 400 that match first.\n\nA `q` of more than 200 characters, a `kind` that is none and a `limit` outside 1\nto 50 are 400; a `q` that is empty finds nothing. A user who searches more often\nthan the server lets one is told to wait (429, `Retry-After`). Where a search takes\nmore than three seconds, the database stops it and the answer is 503 with the reason\n`search_unavailable`: nothing else of the server waits for it.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "The cards of the boards, the pages of the wikis and the units of the courses of the\nworkspace that the user has a role on, their own or a team's, the pages of its open\nwikis and the units of its open courses for who works there (an open board they have\nnot joined is not searched), and, in the workspace of the user's own space, the\nentries of its diaries, whose title and body, or one file they show, hold every word\nof `q`. When `q` is `#` followed only by ASCII digits (such as `#12`, or `#00012`\nnormalized to `12`) and `kind` is omitted or `card`, it matches non-template cards\nacross every readable board of the workspace whose `number` equals that positive\ninteger; any other text (including non-digits mixed in) or other `kind` runs ordinary\nword search. The title of an entry is its day (`2026-11-21`). Chapters, comments and\nproperty values are not searched, and neither are templates; the names and the\nextracted text of the files a card or a page shows are searched with it. The words\nare read as the index read the text: Korean by its morphemes, whatever particles and\nendings they carry, and a compound by its parts too (\"환불 규정\" finds \"환불규정을\",\n\"배포하다\" finds \"배포합니다\"), other scripts by their words in either case. Where that\nfinds fewer than `limit`, a `q` of three characters or more is also looked for by its\nletters: a part of a word in a title or a body, and a file's name by a part or a\ntypo. A file's text is found once the server analyzed it, within seconds of its\nupload. Each hit is the card, the page, the entry or the unit as it is now: its\n`kind`, its `title`, the container it is in (`containerId`, `containerKind`, and\n`containerTitle`, by which a client tells their addresses and names apart), and\n`snippet`, a piece of its body in stretches of plain text, those that matched marked;\nthe snippet is empty for a body that has nothing to show; where it is a file the\nblock shows that matched and not its own text, `file` names that file. The best match\nfirst: the words in the title above those in the body, and both above a file's, then\nthe most recently changed. Nothing says how many match in all: fewer than `limit`\nmeans that no more of what the user reads matches among the 400 that match first.\n\n`scope` says where to look: everywhere (`all`), the boards' cards, the wikis' pages,\nthe papers, or the blocks by the files they show alone (`files`). The papers are\nthose `searchLibraryPapers` finds for the user, each once, at the page that matched\nbest: `kind` `paper`, no container, `page`, `paper` (how the library opens it) and a\nsnippet of that page. They are looked at for a session of one who works in the\nworkspace: for a guest or a personal API token, the papers find nothing. Where both\nare looked at, the cards and pages and the papers are one list, ranked by their\nplaces in their own lists (reciprocal rank fusion, k = 60): the first of each come\nfirst, and the search is one of the user's allowance, under one time.\n\nA `q` of more than 200 characters, a `kind` that is none, a `scope` that is none or\nthat holds no such `kind`, and a `limit` outside 1 to 50 are 400; a `q` that is empty\nfinds nothing. A user who searches more often\nthan the server lets one is told to wait (429, `Retry-After`). Where a search takes\nmore than three seconds, the database stops it and the answer is 503 with the reason\n`search_unavailable`, whether the cards and pages or the papers were late: nothing\nelse of the server waits for it.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "searchWorkspaceContent",
         "parameters": [
           {
@@ -53808,6 +53888,15 @@
             "description": "The kind of thing to find: `card`, `page`, `entry`, `unit` or `trip`. Left out, every kind. Anything else is 400.",
             "in": "query",
             "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where to look: `all` (also when left out) for everything; `boards` for cards and `wikis` for pages, as `kind` `card` and `page` are; `papers` for the papers of the library the user reads (for a session of one who works in the workspace: for a guest or a personal API token, nothing); `files` for the cards, pages, entries and units by the files they show alone. A `kind` the scope does not hold (`boards` and `page`, `papers` and any kind, `files` and `trip`) is 400, and so is anything else.",
+            "in": "query",
+            "name": "scope",
             "required": false,
             "schema": {
               "type": "string"
@@ -53849,7 +53938,7 @@
             "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
           }
         },
-        "summary": "Search what the cards, pages, entries and units of a workspace say",
+        "summary": "Search what the cards, pages, entries and units of a workspace say, and its papers",
         "tags": [
           "workspaces"
         ],

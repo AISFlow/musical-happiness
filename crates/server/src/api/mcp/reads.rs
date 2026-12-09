@@ -21,7 +21,7 @@ use crate::api::cards::{
     BodyFormatValue, CardsListQuery, card_by_number_read, card_read, cards_of_board,
 };
 use crate::api::comments::comments_of;
-use crate::api::content_search::{ContentSearchQuery, search_content};
+use crate::api::content_search::search_blocks;
 use crate::api::courses::{READ_DENIED as UNIT_READ_DENIED, unit_tree_read, unit_with_permission};
 use crate::api::files::{container_file_record, require_file_reader};
 use crate::api::items::{CardItem, ItemPath, PageItem, UnitItem};
@@ -194,12 +194,9 @@ pub(super) async fn search(
         ContainerKinds::EVERY,
     )
     .await?;
-    let query = ContentSearchQuery {
-        q: arguments.q,
-        kind: text(arguments.kind.map(ContentKind::as_str)),
-        limit: text(arguments.limit),
-    };
-    let hits = search_content(&ws, &query, arguments.container_id.as_deref()).await?;
+    let kind = text(arguments.kind.map(ContentKind::as_str));
+    let within = arguments.container_id.as_deref();
+    let hits = search_blocks(&ws, arguments.q, kind, text(arguments.limit), within).await?;
     Ok(json!({ "hits": hits }))
 }
 

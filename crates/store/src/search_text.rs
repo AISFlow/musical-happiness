@@ -8,8 +8,9 @@
 //! typed, of three characters or more, is looked for by its letters
 //! (`workspace_search_trgm`): a part of a word in a title or a body (`port` finds
 //! `report`), and a file's name by a part or a typo. Both are bounded before they rank
-//! and stopped at the search's time; what they answer is identifiers alone, the best
-//! first, which the caller checks against what the user reads.
+//! and stopped at the search's time; what they answer is identifiers, the best first,
+//! each with the name of the file that matched where the block's own text did not,
+//! which the caller checks against what the user reads.
 //!
 //! [`push_holds`] looks for a word by its letters, by position (`strpos`), for the
 //! catalogs' entries.
@@ -35,6 +36,9 @@ pub struct TextSearch<'a> {
     pub containers: Option<&'a [String]>,
     /// The one kind asked for, if one is.
     pub kind: Option<SearchKind>,
+    /// Whether a block's own title and body are looked at; `false` finds it by the files
+    /// it shows alone.
+    pub own: bool,
     /// What was typed, analyzed; `None` where the analysis leaves no lexeme of it.
     pub query: Option<&'a fvoci_analyzer::Query>,
     /// What was typed, for the search by letters.
@@ -57,11 +61,21 @@ pub struct NumberSearch<'a> {
     pub begun: &'a AtomicBool,
 }
 
+/// A card, a page, an entry or a unit a search found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextHit {
+    /// Its identifier.
+    pub id: String,
+    /// The name of the file it shows whose name or text matched, where its own title
+    /// and body did not.
+    pub file: Option<String>,
+}
+
 /// What came of a search by the letters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TextFound {
-    /// The identifiers of the cards and the pages found, the best first.
-    Ids(Vec<String>),
+    /// What was found, the best first.
+    Found(Vec<TextHit>),
     /// The database did not finish in the time the search had, and was stopped.
     OutOfTime,
 }
@@ -121,37 +135,37 @@ impl Store {
         let typed = search.typed.trim();
         // No text holds a NUL: what was typed with one finds nothing.
         if kinds.is_empty() || typed.contains('\0') {
-            return Ok(TextFound::Ids(Vec::new()));
+            return Ok(TextFound::Found(Vec::new()));
         }
         let by_letters = typed.chars().count() >= MIN_LETTERS;
         if search.query.is_none() && !by_letters {
-            return Ok(TextFound::Ids(Vec::new()));
+            return Ok(TextFound::Found(Vec::new()));
         }
         let wanted = usize::try_from(limit).unwrap_or(0);
         self.with_conn(async |scope| {
-            let mut ids = Vec::new();
+            let mut hits: Vec<TextHit> = Vec::new();
             if let Some(query) = search.query {
                 let sql = analyzed_statement(scope, search, &kinds, query, limit);
-                match fetch_ids_by(scope, sql, search.begun, by).await? {
-                    TextFound::Ids(found) => ids = found,
+                match fetch_hits_by(scope, sql, search.begun, by).await? {
+                    TextFound::Found(found) => hits = found,
                     TextFound::OutOfTime => return Ok(TextFound::OutOfTime),
                 }
             }
-            if ids.len() < wanted && by_letters {
+            if hits.len() < wanted && by_letters {
                 let sql = letters_statement(scope, search, &kinds, typed, limit);
-                match fetch_ids_by(scope, sql, search.begun, by).await? {
-                    TextFound::Ids(found) => {
-                        for id in found {
-                            if !ids.contains(&id) {
-                                ids.push(id);
+                match fetch_hits_by(scope, sql, search.begun, by).await? {
+                    TextFound::Found(found) => {
+                        for hit in found {
+                            if !hits.iter().any(|seen| seen.id == hit.id) {
+                                hits.push(hit);
                             }
                         }
                     }
                     TextFound::OutOfTime => return Ok(TextFound::OutOfTime),
                 }
             }
-            ids.truncate(wanted);
-            Ok(TextFound::Ids(ids))
+            hits.truncate(wanted);
+            Ok(TextFound::Found(hits))
         })
         .await
     }
@@ -171,19 +185,19 @@ impl Store {
         by: Instant,
     ) -> Result<TextFound, StoreError> {
         if search.number == 0 {
-            return Ok(TextFound::Ids(Vec::new()));
+            return Ok(TextFound::Found(Vec::new()));
         }
         self.with_conn(async |scope| {
             let sql = number_statement(scope, search, offset, limit);
-            fetch_ids_by(scope, sql, search.begun, by).await
+            fetch_hits_by(scope, sql, search.begun, by).await
         })
         .await
     }
 }
 
-/// Runs an identifier-selecting search statement under the deadline `by`, marking
-/// `begun` once sent with time remaining.
-async fn fetch_ids_by(
+/// Runs a search statement that selects identifiers and the names of the files that
+/// matched under the deadline `by`, marking `begun` once sent with time remaining.
+async fn fetch_hits_by(
     scope: &mut Scope<'_>,
     sql: Sql,
     begun: &AtomicBool,
@@ -196,14 +210,19 @@ async fn fetch_ids_by(
         return Ok(TextFound::OutOfTime);
     };
     rows.iter()
-        .map(|row| row.id(0))
-        .collect::<Result<Vec<String>, StoreError>>()
-        .map(TextFound::Ids)
+        .map(|row| {
+            Ok(TextHit {
+                id: row.id(0)?,
+                file: row.opt_text(1)?,
+            })
+        })
+        .collect::<Result<Vec<TextHit>, StoreError>>()
+        .map(TextFound::Found)
 }
 
 /// The statement of [`Store::search_cards_by_number`].
 fn number_statement(scope: &Scope<'_>, search: &NumberSearch<'_>, offset: i64, limit: i64) -> Sql {
-    let mut sql = select_documents(scope, "b.id");
+    let mut sql = select_documents(scope, "b.id, NULL::text");
     sql.push_bind(" AND bo.workspace_id = ", Id(search.workspace_id));
     if let Some(containers) = search.containers {
         sql.push(" AND b.container_id IN (")
@@ -234,8 +253,8 @@ fn block_types(kind: Option<SearchKind>) -> Vec<String> {
         .collect()
 }
 
-/// Adds the workspace, the containers (`NULL` for all of them) and the types, the first
-/// three arguments of both helpers.
+/// Adds the workspace, the containers (`NULL` for all of them), the types and whether a
+/// block's own text is looked at, the first four arguments of both helpers.
 fn push_where(sql: &mut Sql, search: &TextSearch<'_>, types: &[String]) {
     sql.bind(Id(search.workspace_id)).push(", ");
     match search.containers {
@@ -244,7 +263,9 @@ fn push_where(sql: &mut Sql, search: &TextSearch<'_>, types: &[String]) {
     };
     sql.push(", ARRAY[")
         .bind_list(types.iter().cloned())
-        .push("]::text[]");
+        .push("]::text[]")
+        .push_bind(", ", search.own)
+        .push("::boolean");
 }
 
 /// The statement that asks the analyzed index (`workspace_search_fts`).
@@ -255,7 +276,7 @@ fn analyzed_statement(
     query: &fvoci_analyzer::Query,
     limit: i64,
 ) -> Sql {
-    let mut sql = scope.sql("SELECT block_id FROM workspace_search_fts(");
+    let mut sql = scope.sql("SELECT block_id, file_name FROM workspace_search_fts(");
     push_where(&mut sql, search, types);
     sql.push_bind(", ", query.tsquery())
         .push_bind("::tsquery, ", query.rank_tsquery())
@@ -272,7 +293,7 @@ fn letters_statement(
     typed: &str,
     limit: i64,
 ) -> Sql {
-    let mut sql = scope.sql("SELECT block_id FROM workspace_search_trgm(");
+    let mut sql = scope.sql("SELECT block_id, file_name FROM workspace_search_trgm(");
     push_where(&mut sql, search, kinds);
     sql.push_bind(", ", typed.nfc().collect::<String>())
         .push_bind(", ", limit)

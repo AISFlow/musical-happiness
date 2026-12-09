@@ -140,7 +140,7 @@ async fn the_letters_of_titles_and_bodies_are_found() {
         ]
     );
     assert_eq!(rule_hit.title, "고객 응대");
-    assert_eq!(rule_hit.container_id, board.id);
+    assert_eq!(rule_hit.container_id.as_ref(), Some(&board.id));
     assert_eq!(
         ids(&every_word),
         std::slice::from_ref(&rule),

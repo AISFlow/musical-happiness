@@ -5,6 +5,7 @@
 mod citations;
 mod fixtures;
 mod review_fixes;
+mod workspace_search;
 
 use encoding_rs::EUC_KR;
 use fvoci_model::paper::{IngestStatus, SkipReason};

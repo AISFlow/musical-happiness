@@ -90,7 +90,7 @@ mod refusal;
 mod relation;
 pub mod routine;
 pub mod scheduling;
-mod search;
+pub mod search;
 mod serde_util;
 mod settings;
 pub mod signup_valve;

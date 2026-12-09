@@ -19,9 +19,9 @@ import {
 } from '$lib/features/search/search-session.svelte.ts';
 import { RETRY_SECONDS, SearchSwitch } from '$lib/features/search/search-switch.svelte.ts';
 import SearchHitRow from '$lib/features/search/SearchHitRow.svelte';
-import { BackendError, type SearchAsk, type SearchHit } from '$lib/state/backend.ts';
+import { BackendError, type BlockHit, type SearchAsk, type SearchHit } from '$lib/state/backend.ts';
 
-const hit = (id: string, title = id): SearchHit => ({
+const hit = (id: string, title = id): BlockHit => ({
   id,
   kind: 'card',
   containerId: 'b',
@@ -65,9 +65,7 @@ describe('a search session', () => {
     expect(asked).toHaveLength(0);
     expect(search.status).toBe('searching');
     await vi.advanceTimersByTimeAsync(1);
-    expect(asked.map((one) => one.ask)).toEqual([
-      { query: 'kan', kind: undefined, limit: HITS_ASKED },
-    ]);
+    expect(asked.map((one) => one.ask)).toEqual([{ query: 'kan', limit: HITS_ASKED }]);
     asked[0]?.answer([hit('a')]);
     await vi.runAllTimersAsync();
     expect(search.status).toBe('found');
@@ -87,17 +85,25 @@ describe('a search session', () => {
     expect(search.hits).toEqual([hit('two')]);
   });
 
-  it('asks at once for another kind, and finds nothing for nothing typed', async () => {
+  it('asks at once for another chip, and finds nothing for nothing typed', async () => {
     const { session: search, asked } = session();
-    search.choose('page');
+    search.choose('wikis');
     expect(search.status).toBe('empty');
     search.type('  ');
     await vi.runAllTimersAsync();
     expect(asked).toHaveLength(0);
     search.type('word');
-    search.choose('card');
+    search.choose('boards');
     await vi.advanceTimersByTimeAsync(0);
-    expect(asked.map((one) => one.ask.kind)).toEqual(['card']);
+    search.choose('units');
+    await vi.advanceTimersByTimeAsync(0);
+    search.choose('papers');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked.map(({ ask }) => [ask.scope, ask.kind])).toEqual([
+      ['boards', undefined],
+      [undefined, 'unit'],
+      ['papers', undefined],
+    ]);
   });
 
   it('drops what comes after it is closed, and asks nothing more', async () => {
@@ -389,6 +395,40 @@ describe('a row of what was found', () => {
       'Saturday, November 21, 2026',
     );
     expect(container.querySelector('[role="option"]')?.textContent).toContain('Diary entry:');
+  });
+
+  it('says the page of a paper, and the file a card shows that matched', () => {
+    const row = (found: SearchHit): HTMLElement => {
+      const { container } = render(SearchHitRow, {
+        props: {
+          hit: found,
+          id: `row-${found.id}`,
+          href: '/somewhere',
+          container: 'Paper library',
+          locale: 'en',
+          active: false,
+          onGo: () => undefined,
+          onPoint: () => undefined,
+        },
+      });
+      return container;
+    };
+    const paper = row({
+      id: 'p',
+      kind: 'paper',
+      title: 'Attention',
+      page: 7,
+      paper: { davNodeId: 'n' },
+      snippet: [{ text: 'heads', matched: true }],
+    });
+    expect(paper.querySelector('[data-hit-page]')?.textContent).toBe('p. 7');
+    expect(paper.querySelector('[data-hit-file]')).toBeNull();
+    expect(paper.querySelector('[role="option"]')?.textContent).toContain('Paper:');
+    const card = row({ ...hit('c'), file: 'quarterly-report.pdf' });
+    expect(card.querySelector('[data-hit-page]')).toBeNull();
+    expect(card.querySelector('[data-hit-file]')?.textContent).toContain(
+      'In the file quarterly-report.pdf',
+    );
   });
 
   it('goes on a plain click, and leaves a click for a new tab to the browser', () => {

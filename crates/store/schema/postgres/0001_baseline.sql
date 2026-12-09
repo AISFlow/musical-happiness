@@ -5295,17 +5295,21 @@ CREATE TRIGGER files_search_is_stale
 -- through are taken off the index, at most 400 of the blocks' own text and 400 of the
 -- files they show, in no order; only those are ranked, by `ts_rank` against at most 32
 -- lexemes (`fvoci_analyzer::Query::rank_tsquery`), the title above the body and the
--- files below both. What the server asks for it checks again, one by one, against
--- what the reader reads. A plan is made for each call (`plan_cache_mode`): how many
--- rows a query matches is what decides the plan, and a generic plan knows no query.
+-- files below both. `p_own` false looks at the files alone (the scope `files`). Each
+-- block found comes with the name of the best file of it that matched where its own
+-- text did not (`file_name`, NULL where it did). What the server asks for it checks
+-- again, one by one, against what the reader reads. A plan is made for each call
+-- (`plan_cache_mode`): how many rows a query matches is what decides the plan, and a
+-- generic plan knows no query.
 CREATE FUNCTION workspace_search_fts(
     p_workspace_id uuid,
     p_containers uuid[],
     p_types text[],
+    p_own boolean,
     p_tsquery tsquery,
     p_rank_tsquery tsquery,
     p_limit integer
-) RETURNS TABLE (block_id uuid, score double precision)
+) RETURNS TABLE (block_id uuid, score double precision, file_name text)
     LANGUAGE plpgsql
     STABLE
     SECURITY DEFINER
@@ -5316,7 +5320,7 @@ DECLARE
     v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
     v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 400);
 BEGIN
-    IF v_org IS NULL OR p_workspace_id IS NULL OR p_types IS NULL
+    IF v_org IS NULL OR p_workspace_id IS NULL OR p_types IS NULL OR p_own IS NULL
        OR p_tsquery IS NULL OR p_rank_tsquery IS NULL THEN
         RETURN;
     END IF;
@@ -5326,7 +5330,8 @@ BEGIN
         FROM search_blocks AS s
         JOIN blocks AS b ON b.org_id = s.org_id AND b.id = s.block_id
         JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
-        WHERE s.org_id = v_org
+        WHERE p_own
+          AND s.org_id = v_org
           AND s.search_vector @@ p_tsquery
           AND c.workspace_id = p_workspace_id
           AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
@@ -5336,7 +5341,7 @@ BEGIN
         LIMIT 400
     ),
     shown AS MATERIALIZED (
-        SELECT b.id, b.updated_at, f.search_vector AS v
+        SELECT b.id, b.updated_at, f.search_vector AS v, f.original_name AS file_name
         FROM files AS f
         JOIN file_refs AS r
           ON r.org_id = f.org_id AND r.container_id = f.container_id AND r.name = f.name
@@ -5357,33 +5362,38 @@ BEGIN
     ),
     ranked AS (
         SELECT o.id, o.updated_at,
-               ts_rank('{0.1, 0.2, 0.4, 1.0}', o.v, p_rank_tsquery, 32)::double precision AS rank
+               ts_rank('{0.1, 0.2, 0.4, 1.0}', o.v, p_rank_tsquery, 32)::double precision AS rank,
+               NULL::text AS file_name
         FROM own AS o
         UNION ALL
         SELECT h.id, h.updated_at,
-               0.5 * ts_rank('{0.1, 0.2, 0.4, 1.0}', h.v, p_rank_tsquery, 32)::double precision
+               0.5 * ts_rank('{0.1, 0.2, 0.4, 1.0}', h.v, p_rank_tsquery, 32)::double precision,
+               h.file_name
         FROM shown AS h
     )
-    SELECT r.id, max(r.rank)
+    SELECT r.id, max(r.rank),
+           CASE WHEN bool_or(r.file_name IS NULL) THEN NULL
+                ELSE (array_agg(r.file_name ORDER BY r.rank DESC, r.file_name))[1] END
     FROM ranked AS r
     GROUP BY r.id
     ORDER BY max(r.rank) DESC, max(r.updated_at) DESC, r.id
     LIMIT v_lim;
 END $$;
-REVOKE ALL ON FUNCTION workspace_search_fts(uuid, uuid[], text[], tsquery, tsquery, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION workspace_search_fts(uuid, uuid[], text[], boolean, tsquery, tsquery, integer) FROM PUBLIC;
 
 -- What the analysis does not find: a part of a word (`port` of `report`) in a title or
 -- a body, and a file's name by a part or a typo (`quartely` for `quarterly.pdf`), by
 -- trigrams. At least three characters, the first 256 of them: fewer make no trigram,
 -- and the index would be read whole. Bounded as `workspace_search_fts` is, a title above
--- a body and a name below both.
+-- a body and a name below both, and `p_own` and `file_name` the same.
 CREATE FUNCTION workspace_search_trgm(
     p_workspace_id uuid,
     p_containers uuid[],
     p_types text[],
+    p_own boolean,
     p_text text,
     p_limit integer
-) RETURNS TABLE (block_id uuid, score double precision)
+) RETURNS TABLE (block_id uuid, score double precision, file_name text)
     LANGUAGE plpgsql
     STABLE
     SECURITY DEFINER
@@ -5397,7 +5407,7 @@ DECLARE
     v_text text := lower(btrim(left(COALESCE(p_text, ''), 256)));
     v_like text;
 BEGIN
-    IF v_org IS NULL OR p_workspace_id IS NULL OR p_types IS NULL
+    IF v_org IS NULL OR p_workspace_id IS NULL OR p_types IS NULL OR p_own IS NULL
        OR char_length(v_text) < 3 THEN
         RETURN;
     END IF;
@@ -5409,7 +5419,8 @@ BEGIN
         FROM search_blocks AS s
         JOIN blocks AS b ON b.org_id = s.org_id AND b.id = s.block_id
         JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
-        WHERE s.org_id = v_org
+        WHERE p_own
+          AND s.org_id = v_org
           AND (s.title ILIKE v_like OR s.body ILIKE v_like)
           AND c.workspace_id = p_workspace_id
           AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
@@ -5420,7 +5431,8 @@ BEGIN
     ),
     named AS MATERIALIZED (
         SELECT b.id, b.updated_at,
-               (0.3 * word_similarity(v_text, lower(f.original_name)))::double precision AS rank
+               (0.3 * word_similarity(v_text, lower(f.original_name)))::double precision AS rank,
+               f.original_name AS file_name
         FROM files AS f
         JOIN file_refs AS r
           ON r.org_id = f.org_id AND r.container_id = f.container_id AND r.name = f.name
@@ -5440,17 +5452,19 @@ BEGIN
         LIMIT 400
     ),
     ranked AS (
-        SELECT o.id, o.updated_at, o.rank FROM own AS o
+        SELECT o.id, o.updated_at, o.rank, NULL::text AS file_name FROM own AS o
         UNION ALL
-        SELECT n.id, n.updated_at, n.rank FROM named AS n
+        SELECT n.id, n.updated_at, n.rank, n.file_name FROM named AS n
     )
-    SELECT r.id, max(r.rank)
+    SELECT r.id, max(r.rank),
+           CASE WHEN bool_or(r.file_name IS NULL) THEN NULL
+                ELSE (array_agg(r.file_name ORDER BY r.rank DESC, r.file_name))[1] END
     FROM ranked AS r
     GROUP BY r.id
     ORDER BY max(r.rank) DESC, max(r.updated_at) DESC, r.id
     LIMIT v_lim;
 END $$;
-REVOKE ALL ON FUNCTION workspace_search_trgm(uuid, uuid[], text[], text, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION workspace_search_trgm(uuid, uuid[], text[], boolean, text, integer) FROM PUBLIC;
 
 -- EXECUTE on the two helpers only to the server role(s) that read `search_blocks`
 -- (and `fvoci` if there is one), never to PUBLIC, as for the paper helpers.
@@ -5472,11 +5486,11 @@ BEGIN
         WHERE r.rolname = 'fvoci' AND r.rolname <> current_user
     LOOP
         EXECUTE format(
-            'GRANT EXECUTE ON FUNCTION %I.workspace_search_fts(uuid, uuid[], text[], tsquery, tsquery, integer) TO %s',
+            'GRANT EXECUTE ON FUNCTION %I.workspace_search_fts(uuid, uuid[], text[], boolean, tsquery, tsquery, integer) TO %s',
             current_schema(), grantee
         );
         EXECUTE format(
-            'GRANT EXECUTE ON FUNCTION %I.workspace_search_trgm(uuid, uuid[], text[], text, integer) TO %s',
+            'GRANT EXECUTE ON FUNCTION %I.workspace_search_trgm(uuid, uuid[], text[], boolean, text, integer) TO %s',
             current_schema(), grantee
         );
     END LOOP;

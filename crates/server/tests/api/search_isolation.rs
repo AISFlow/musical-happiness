@@ -327,7 +327,11 @@ fn each_found_what_they_read(world: &World, answers: &Answers) {
     let hits: Vec<SearchHit> = answers.admin.ok_json();
     let (card, board) = &world.private;
     let hit = hits.iter().find(|hit| &hit.id == card).expect("found");
-    assert_eq!(&hit.container_id, board, "the board the database says");
+    assert_eq!(
+        hit.container_id.as_ref(),
+        Some(board),
+        "the board the database says"
+    );
     assert_eq!(hit.title, "비공개 카드", "the title the database says");
 }
 

@@ -129,16 +129,16 @@ async fn run_text_search_in(
     index(store).await;
     let typed = words.join(" ");
     let query = fvoci_analyzer::analyze_query(&typed);
-    let begun = AtomicBool::new(false);
     let found = store
         .search_text(
             &TextSearch {
                 workspace_id,
                 containers,
                 kind: None,
+                own: true,
                 query: query.as_ref(),
                 typed: &typed,
-                begun: &begun,
+                begun: &AtomicBool::new(false),
             },
             50,
             Instant::now() + Duration::from_secs(10),
@@ -146,7 +146,7 @@ async fn run_text_search_in(
         .await
         .expect("search_text succeeds");
     match found {
-        TextFound::Ids(ids) => ids,
+        TextFound::Found(hits) => hits.into_iter().map(|hit| hit.id).collect(),
         TextFound::OutOfTime => panic!("search_text timed out"),
     }
 }

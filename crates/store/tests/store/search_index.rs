@@ -2,13 +2,14 @@
 //! vectors): a card is found as soon as it is written and not once it went, and again
 //! when it comes back; what a transaction leaves to the index job, and what an older
 //! analyzer made, is found once the job ran; a file is found by its text, by a part of
-//! its name and by a typo in it; a query at the analyzer's bound, and a word in every
-//! card, are answered within the search's time.
+//! its name and by a typo in it, named where it matched and the card's own text did not,
+//! and alone where the search looks at the files alone; a query at the analyzer's
+//! bound, and a word in every card, are answered within the search's time.
 
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use fvoci_store::{Store, TextFound, TextSearch};
+use fvoci_store::{Store, TextFound, TextHit, TextSearch};
 
 use crate::attachment_search::{index, insert_card_with_files, save_doc_file};
 use crate::common;
@@ -42,12 +43,55 @@ async fn found_within(
     limit: i64,
     time: Duration,
 ) -> Option<Vec<String>> {
+    let hits = hits_within(store, workspace_id, typed, Looking::Everywhere, limit, time).await?;
+    Some(hits.into_iter().map(|hit| hit.id).collect())
+}
+
+/// Where a search looks: at the cards' own text and the files they show, or at the files
+/// alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Looking {
+    Everywhere,
+    AtFiles,
+}
+
+/// What it finds now, each with the name of the file that matched.
+async fn found_with_files(
+    store: &Store,
+    workspace_id: &str,
+    typed: &str,
+    looking: Looking,
+) -> Vec<(String, Option<String>)> {
+    hits_within(
+        store,
+        workspace_id,
+        typed,
+        looking,
+        50,
+        Duration::from_secs(10),
+    )
+    .await
+    .expect("answered in its time")
+    .into_iter()
+    .map(|hit| (hit.id, hit.file))
+    .collect()
+}
+
+async fn hits_within(
+    store: &Store,
+    workspace_id: &str,
+    typed: &str,
+    looking: Looking,
+    limit: i64,
+    time: Duration,
+) -> Option<Vec<TextHit>> {
     let query = fvoci_analyzer::analyze_query(typed);
     let begun = AtomicBool::new(false);
     let search = TextSearch {
         workspace_id,
         containers: None,
         kind: None,
+        own: looking == Looking::Everywhere,
         query: query.as_ref(),
         typed,
         begun: &begun,
@@ -57,7 +101,7 @@ async fn found_within(
         .await
         .expect("the search runs")
     {
-        TextFound::Ids(ids) => Some(ids),
+        TextFound::Found(hits) => Some(hits),
         TextFound::OutOfTime => None,
     }
 }
@@ -208,6 +252,31 @@ async fn a_file_is_found_by_its_text_by_a_part_of_its_name_and_by_a_typo_in_it()
     assert_eq!(
         found_now(store, &workspace_id, "invoice").await,
         Vec::<String>::new()
+    );
+    // The file that matched is named where the card's own text did not; looking at the
+    // files alone finds the card by its file, and not by its own text.
+    let named = |file: Option<&str>| vec![(card.id.clone(), file.map(str::to_owned))];
+    let by_file = named(Some("quarterly-report.pdf"));
+    assert_eq!(
+        found_with_files(store, &workspace_id, "매출 집계", Looking::Everywhere).await,
+        by_file
+    );
+    assert_eq!(
+        found_with_files(store, &workspace_id, "매출 집계", Looking::AtFiles).await,
+        by_file
+    );
+    assert_eq!(
+        found_with_files(store, &workspace_id, "quartely", Looking::AtFiles).await,
+        by_file
+    );
+    assert_eq!(
+        found_with_files(store, &workspace_id, "첨부", Looking::Everywhere).await,
+        named(None)
+    );
+    let none: Vec<(String, Option<String>)> = Vec::new();
+    assert_eq!(
+        found_with_files(store, &workspace_id, "첨부", Looking::AtFiles).await,
+        none
     );
     test.teardown().await;
 }

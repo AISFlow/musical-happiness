@@ -1,6 +1,7 @@
 //! The search at the scale of a large organization: 3,000 members, 50,000 cards on 50
-//! boards, 200,000 comments, 2,000 wiki pages and 5,000 files the cards show, seeded
-//! past the store, then searched through the API (Korean, a Korean word of many cards,
+//! boards, 200,000 comments, 2,000 wiki pages, 5,000 files the cards show, and 10,000
+//! papers of 20 pages each in the workspace's drive, seeded past the store, then searched
+//! through the API, cards and papers in one list (Korean, a Korean word of many cards,
 //! English, a part of a word, a file's name with a typo), fifty times each: the p50 and
 //! the p95, the helpers' `EXPLAIN (ANALYZE, BUFFERS)` as the server's role runs them,
 //! and which indexes they read. Printed, for the report of the change; run by hand:
@@ -87,7 +88,7 @@ async fn search_scale_latencies_and_plans() {
         system
             .texts_unchecked(
                 "SELECT indexrelname || '=' || idx_scan FROM pg_stat_user_indexes \
-                 WHERE relname IN ('search_blocks', 'files') ORDER BY 1",
+                 WHERE relname IN ('search_blocks', 'files', 'library_pages') ORDER BY 1",
             )
             .await
             .expect("index counters")
@@ -96,7 +97,7 @@ async fn search_scale_latencies_and_plans() {
         system
             .texts_unchecked(
                 "SELECT relname || ' seq_scan=' || seq_scan FROM pg_stat_user_tables \
-                 WHERE relname IN ('search_blocks', 'files') ORDER BY 1",
+                 WHERE relname IN ('search_blocks', 'files', 'library_pages') ORDER BY 1",
             )
             .await
             .expect("table counters")
@@ -104,18 +105,22 @@ async fn search_scale_latencies_and_plans() {
     println!("before: {:?} {:?}", counters().await, seq().await);
     for (what, asked) in ASKED {
         let mut times = Vec::new();
-        let mut found = 0;
+        let mut found = (0, 0);
         for _ in 0..50 {
             let at = Instant::now();
             let answer = search_with(&th.client, TEST_WS, &[("q", asked), ("limit", "20")]).await;
             times.push(at.elapsed());
             answer.check_ok();
-            found = answer.value().as_array().map_or(0, Vec::len);
+            let hits = answer.value().as_array().cloned().unwrap_or_default();
+            let papers = hits.iter().filter(|hit| hit["kind"] == "paper").count();
+            found = (hits.len(), papers);
         }
         times.sort();
         let p = |q: usize| times[(times.len() * q / 100).min(times.len() - 1)];
         println!(
-            "{what} {asked:?}: {found} hits, p50 {:?}, p95 {:?}",
+            "{what} {asked:?}: {} hits ({} papers), p50 {:?}, p95 {:?}",
+            found.0,
+            found.1,
             p(50),
             p(95)
         );
@@ -224,9 +229,55 @@ async fn seed(th: &crate::common::TestServer) -> (String, String) {
         version = fvoci_analyzer::ANALYZER_VERSION,
     ))
     .await;
+    seed_papers(th, &org, &me).await;
     // As the owner: the server's role owns no table, and its ANALYZE skips them all.
     th.execute_as_owner("ANALYZE").await;
     (org, boards)
+}
+
+/// 10,000 papers of 20 pages each in the drive of the workspace, past the store, on one
+/// blob they share: their pages written from the seeded bodies, analyzed as the ingest
+/// analyzes them.
+async fn seed_papers(th: &crate::common::TestServer, org: &str, me: &str) {
+    let root = th
+        .app
+        .store()
+        .for_org(org)
+        .expect("the organization's scope")
+        .ensure_workspace_root(TEST_WORKSPACE_ID, me)
+        .await
+        .expect("the drive of the workspace")
+        .id;
+    let blob = fvoci_model::new_id();
+    let bodies = bodies();
+    th.execute_as_owner(&format!(
+        "INSERT INTO blobs (org_id, blob_id, sha256, size, created_at) \
+         VALUES ('{org}', '{blob}', sha256('fvoci-scale'::bytea), 1024, now())"
+    ))
+    .await;
+    th.execute_as_owner(&format!(
+        "INSERT INTO dav_nodes (id, org_id, root_kind, owner_id, workspace_id, parent_id, name, \
+                                kind, blob_id, size, etag, content_type, is_metadata_hidden, \
+                                created_by, created_at, updated_at) \
+         SELECT gen_random_uuid(), '{org}', 'workspace', NULL, '{TEST_WORKSPACE_ID}', '{root}', \
+                'paper-' || g || '.pdf', 'resource', '{blob}', 1024, 'e-' || g, \
+                'application/pdf', false, '{me}', now(), now() \
+         FROM generate_series(1, 10000) AS g"
+    ))
+    .await;
+    th.execute_as_owner(&format!(
+        "WITH t (n, body, v) AS (VALUES {bodies}) \
+         INSERT INTO library_pages (org_id, dav_node_id, page_number, content_text, \
+                                    search_vector, analyzer_version, source_etag, updated_at) \
+         SELECT n.org_id, n.id, p, t.body || ' (' || n.name || ' p.' || p || ')', t.v, \
+                {version}, n.etag, now() \
+         FROM dav_nodes AS n CROSS JOIN generate_series(1, 20) AS p \
+         JOIN t ON t.n = (abs(hashtext(n.name)::bigint) + p) % {count} \
+         WHERE n.org_id = '{org}' AND n.parent_id = '{root}'",
+        count = BODIES.len(),
+        version = fvoci_analyzer::ANALYZER_VERSION,
+    ))
+    .await;
 }
 
 /// The plans of the helpers as the server's role runs them, for each query, in the
@@ -244,7 +295,7 @@ async fn explain(th: &crate::common::TestServer, org: &str, boards: &str) {
         let containers = format!("ARRAY[{boards}]::uuid[]");
         let call = match &query {
             Some(query) => format!(
-                "workspace_search_fts('{TEST_WORKSPACE_ID}', {containers}, {types}, \
+                "workspace_search_fts('{TEST_WORKSPACE_ID}', {containers}, {types}, true, \
                  '{}'::tsquery, '{}'::tsquery, 40)",
                 query.tsquery().replace('\'', "''"),
                 query.rank_tsquery().replace('\'', "''")
@@ -252,7 +303,7 @@ async fn explain(th: &crate::common::TestServer, org: &str, boards: &str) {
             None => continue,
         };
         let letters = format!(
-            "workspace_search_trgm('{TEST_WORKSPACE_ID}', {containers}, {types}, '{}', 40)",
+            "workspace_search_trgm('{TEST_WORKSPACE_ID}', {containers}, {types}, true, '{}', 40)",
             asked.replace('\'', "''")
         );
         for helper in [call, letters] {

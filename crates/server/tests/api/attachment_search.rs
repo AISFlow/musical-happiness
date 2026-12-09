@@ -3,9 +3,9 @@
 //! in the database, `[filename] …` snippets, version updates/restores, attachment
 //! removal, and tenant/private/diary isolation.
 
+use fvoci_model::search::HitKind;
 use fvoci_model::{
-    Block, Card, Container, ContainerVisibility, OrgKind, SearchHit, SearchKind, Unit,
-    UserWorkspace,
+    Block, Card, Container, ContainerVisibility, OrgKind, SearchHit, Unit, UserWorkspace,
 };
 use fvoci_server::config::search::SearchSettings;
 use fvoci_server::file_text::fixtures::{
@@ -276,7 +276,7 @@ async fn db_search_indexes_hwp_hwpx_docx_doc_filenames_and_all_parent_kinds() {
     assert_eq!(deep_hits.len(), 1, "deep hwpx match finds card");
     assert_eq!(
         (deep_hits[0].id.as_str(), deep_hits[0].kind),
-        (card_id.as_str(), SearchKind::Card)
+        (card_id.as_str(), HitKind::Card)
     );
     let deep_snip = joined_snippet(&deep_hits[0]);
     assert!(
@@ -303,7 +303,7 @@ async fn db_search_indexes_hwp_hwpx_docx_doc_filenames_and_all_parent_kinds() {
     assert_eq!(minutes_hits.len(), 1);
     assert_eq!(
         (minutes_hits[0].id.as_str(), minutes_hits[0].kind),
-        (page_id.as_str(), SearchKind::Page)
+        (page_id.as_str(), HitKind::Page)
     );
     assert!(joined_snippet(&minutes_hits[0]).starts_with("[회의록.docx] "));
 
@@ -311,7 +311,7 @@ async fn db_search_indexes_hwp_hwpx_docx_doc_filenames_and_all_parent_kinds() {
     assert_eq!(lecture_hits.len(), 1);
     assert_eq!(
         (lecture_hits[0].id.as_str(), lecture_hits[0].kind),
-        (unit_id.as_str(), SearchKind::Unit)
+        (unit_id.as_str(), HitKind::Unit)
     );
     assert!(joined_snippet(&lecture_hits[0]).starts_with("[강의안.doc] "));
 
@@ -323,7 +323,7 @@ async fn db_search_indexes_hwp_hwpx_docx_doc_filenames_and_all_parent_kinds() {
     assert_eq!(diary_hits.len(), 1);
     assert_eq!(
         (diary_hits[0].id.as_str(), diary_hits[0].kind),
-        (entry_id.as_str(), SearchKind::Entry)
+        (entry_id.as_str(), HitKind::Entry)
     );
     assert!(joined_snippet(&diary_hits[0]).starts_with("[일기첨부.hwpx] "));
     assert_eq!(hits(&th, TEST_WS, "개인일기첨부기밀").await, EMPTY_HITS);
@@ -626,8 +626,8 @@ async fn verify_notion_docx_import(th: &TestServer) {
     );
     assert_eq!(
         notion_hits[0].kind,
-        SearchKind::Page,
-        "imported Notion page has SearchKind::Page"
+        HitKind::Page,
+        "imported Notion page has HitKind::Page"
     );
     assert!(
         joined_snippet(&notion_hits[0]).starts_with("[spec.docx] "),

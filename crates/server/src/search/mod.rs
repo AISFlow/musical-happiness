@@ -1,18 +1,24 @@
-//! The search of what cards and pages say, in the database: one search, under the
-//! wall between organizations, behind one API (`App::search_workspace`).
+//! The search of what cards and pages say and of the papers of the library, in the
+//! database: one search, under the wall between organizations, behind one API
+//! (`App::search_workspace`), looking where its scope says (`sources`).
 //!
 //! The database answers the identifiers of what matches (`database`), and every card
 //! and page it answers is then asked of the database as the user reaches it
-//! (`App::check_hits`): what the user does not read now is left out. A search that
-//! takes longer than its time is stopped in the database and answered with a 503. The
-//! index job (`index`) analyzes what a write left to it.
+//! (`App::check_hits`): what the user does not read now is left out. The papers are
+//! 25B's search of them (`papers`). The two ranked lists join by their ranks (`fuse`),
+//! where a list ranked by vectors would join too. A search that takes longer than its
+//! time is stopped in the database and answered with a 503. The index job (`index`)
+//! analyzes what a write left to it.
 
 mod database;
 mod find;
+mod fuse;
 mod index;
 mod limit;
+mod papers;
 mod query;
 mod snippet;
+mod sources;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,6 +29,7 @@ pub(crate) use find::unavailable;
 pub use find::{Asked, AskedError, MAX_LIMIT, MAX_TEXT_CHARS};
 pub(crate) use index::start_upkeep;
 pub use index::tend;
+pub use sources::{ScopeHoldsNoKind, Sources};
 
 use limit::Limiter;
 

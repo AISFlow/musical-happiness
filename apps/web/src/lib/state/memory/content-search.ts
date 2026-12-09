@@ -14,16 +14,23 @@
  * A body is read as its room has it, written into the card first
  * (`bodyFlushed`): the words just typed are found at once. The server finds
  * them once it has written the body.
+ *
+ * A card or a page is found too where the name of a file it shows (an
+ * attachment of it, or a file its body names by id) holds every word; the
+ * server reads the files' text as well.
+ * There are no papers here: a search of the papers finds nothing.
  */
 import { plainText } from '../../editor/body-text.ts';
 import { hashCardNumberOf } from '../../logic/card-numbers.ts';
 import { BackendError, problemOf } from '../backend.ts';
 import {
+  asksForCards,
   MAX_SEARCH_CHARS,
   type ContentSearch,
   type SearchAsk,
   type SearchHit,
   type SearchKind,
+  type SearchScope,
   type SnippetPart,
 } from '../content-search.ts';
 
@@ -45,6 +52,24 @@ const KIND_OF_TYPE: Readonly<Record<string, SearchKind>> = {
   entry: 'entry',
   unit: 'unit',
 };
+
+/** The one kind each scope that has one finds, as the server reads them. */
+const KIND_OF_SCOPE: Readonly<Partial<Record<SearchScope, SearchKind>>> = {
+  boards: 'card',
+  wikis: 'page',
+};
+
+/** The kind `ask` finds, if one: refused where its scope and its kind say otherwise. */
+function kindAsked(ask: SearchAsk): SearchKind | undefined {
+  const scope = ask.scope ?? 'all';
+  const ofScope = KIND_OF_SCOPE[scope];
+  const contradicts =
+    (ofScope !== undefined && ask.kind !== undefined && ask.kind !== ofScope) ||
+    (scope === 'papers' && ask.kind !== undefined) ||
+    (scope === 'files' && ask.kind === 'trip');
+  if (contradicts) refusedParameter('kind', `the scope ${scope} has no ${String(ask.kind)}`);
+  return ask.kind ?? ofScope;
+}
 
 /** The 400 of a parameter of the query out of bounds. */
 function refusedParameter(parameter: string, detail: string): never {
@@ -118,8 +143,10 @@ export class MemoryContentSearch implements ContentSearch {
     if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
       refusedParameter('limit', 'the number of hits is from 1 to 50');
     }
-    const cardNumber =
-      ask.kind === undefined || ask.kind === 'card' ? hashCardNumberOf(query) : undefined;
+    const kind = kindAsked(ask);
+    const scope = ask.scope ?? 'all';
+    if (scope === 'papers') return [];
+    const cardNumber = asksForCards(ask) && scope !== 'files' ? hashCardNumberOf(query) : undefined;
     if (cardNumber !== undefined) {
       const hits: { hit: SearchHit; updatedAt: number }[] = [];
       for (const board of world.containers.values()) {
@@ -161,20 +188,26 @@ export class MemoryContentSearch implements ContentSearch {
       if (board.workspaceId !== workspaceId || board.isTemplate) continue;
       if (!reads(world, this.#userId, board.id)) continue;
       for (const block of world.blocksOf(board.id)) {
-        const kind = this.#kindOf(block);
-        if (kind === undefined || (ask.kind !== undefined && ask.kind !== kind)) continue;
+        const found = this.#kindOf(block);
+        if (found === undefined || (kind !== undefined && kind !== found)) continue;
         world.bodyFlushed?.(block.id);
         const text = block.body ? plainText(block.body) : '';
-        if (!words.every((word) => holds(`${block.title}\n${text}`, word))) continue;
+        const own =
+          scope !== 'files' && words.every((word) => holds(`${block.title}\n${text}`, word));
+        const file = own
+          ? undefined
+          : this.#filesShown(block).find((name) => words.every((word) => holds(name, word)));
+        if (!own && file === undefined) continue;
         hits.push({
           hit: {
             id: block.id,
-            kind,
+            kind: found,
             containerId: board.id,
             containerKind: board.kind,
             containerTitle: board.title,
             title: block.title,
-            ...(kind === 'card' && block.number !== undefined ? { number: block.number } : {}),
+            ...(found === 'card' && block.number !== undefined ? { number: block.number } : {}),
+            ...(file === undefined ? {} : { file }),
             snippet: snippetOf(text, words),
           },
           inTitle: words.filter((word) => holds(block.title, word)).length,
@@ -186,6 +219,23 @@ export class MemoryContentSearch implements ContentSearch {
       .sort((first, second) => second.inTitle - first.inTitle || second.updatedAt - first.updatedAt)
       .slice(0, limit)
       .map(({ hit }) => hit);
+  }
+
+  /** The names of the files `block` shows: its attachments', and those of its container its body names by id. */
+  #filesShown(block: StoredBlock): string[] {
+    const names: string[] = [];
+    for (const each of this.#world.blocksOf(block.containerId)) {
+      if (each.type === 'attachment' && each.parentId === block.id && each.file) {
+        names.push(each.file.name);
+      }
+    }
+    const body = block.body ? JSON.stringify(block.body) : '';
+    for (const file of this.#world.files.values()) {
+      if (file.containerId === block.containerId && body !== '' && body.includes(file.fileId)) {
+        names.push(file.name);
+      }
+    }
+    return names;
   }
 
   /** What a block is found as: none for what is no card or page, or a card that is a template. */

@@ -1,14 +1,18 @@
-//! A search of a workspace's bodies, and the check of what the database answers.
+//! A search of a workspace's bodies and its papers, and the check of what the database
+//! answers.
 
 use std::collections::{HashMap, HashSet};
 
+use fvoci_model::search::HitKind;
 use fvoci_model::{ContainerKind, PublicContainers, SearchHit, SearchKind, SnippetPart};
 use fvoci_store::SearchDocument;
 use tokio::time::Instant;
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::database::MAX_BOUND_CONTAINERS;
+use super::fuse::{RRF_K, fuse};
 use super::query::{Containers, card_number_query};
+use super::sources::Sources;
 use crate::app::App;
 use crate::error::{AppError, Reason};
 use crate::metrics::SearchAsked;
@@ -25,11 +29,11 @@ const ASKED_FOR_LISTED: usize = 2;
 /// See [`ASKED_FOR_LISTED`].
 const ASKED_FOR_ALL: usize = 5;
 
-/// What a search asks for: words, and at most so many of a kind.
+/// What a search asks for: words, where to look, and at most so many.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asked {
     pub(super) text: String,
-    pub(super) kind: Option<SearchKind>,
+    pub(super) sources: Sources,
     pub(super) limit: usize,
     /// The one container searched, of those the user reads; all of them if none.
     pub(super) within: Option<String>,
@@ -47,13 +51,13 @@ pub enum AskedError {
 }
 
 impl Asked {
-    /// A search for `text`, of `kind` if one is given, answering at most `limit` hits.
+    /// A search for `text` in `sources`, answering at most `limit` hits.
     ///
     /// # Errors
     ///
     /// Returns which of the two is out of bounds: more than [`MAX_TEXT_CHARS`]
     /// characters, or a limit that is not from 1 to [`MAX_LIMIT`].
-    pub fn new(text: &str, kind: Option<SearchKind>, limit: usize) -> Result<Self, AskedError> {
+    pub fn new(text: &str, sources: Sources, limit: usize) -> Result<Self, AskedError> {
         let text: String = text.trim().nfc().collect();
         if text.chars().count() > MAX_TEXT_CHARS {
             return Err(AskedError::TextTooLong);
@@ -63,7 +67,7 @@ impl Asked {
         }
         Ok(Self {
             text,
-            kind,
+            sources,
             limit,
             within: None,
         })
@@ -79,10 +83,10 @@ impl Asked {
         }
     }
 
-    /// If the query is `#12` (or `#0012` normalized to `12`) and the requested kind
-    /// admits cards (`None` or `Some(SearchKind::Card)`), returns that positive number.
+    /// If the query is `#12` (or `#0012` normalized to `12`) and the search looks at the
+    /// cards' own text ([`Sources::finds_numbers`]), returns that positive number.
     pub(super) fn card_number(&self) -> Option<u32> {
-        if self.kind.is_some_and(|kind| kind != SearchKind::Card) {
+        if !self.sources.finds_numbers() {
             return None;
         }
         card_number_query(&self.text)
@@ -95,76 +99,77 @@ pub(crate) fn unavailable() -> AppError {
         .with_reason(Reason::SearchUnavailable)
 }
 
+/// The containers of a workspace a user reads: those a search of blocks names, and the
+/// trips, which are searched apart.
+#[derive(Debug, Default)]
+struct Readable {
+    theirs: HashSet<String>,
+    trips: Vec<String>,
+}
+
 impl App {
     /// Finds the cards and the pages of a workspace whose title or body holds the
-    /// words asked for, among those the user reads, the best match first. For a handle
-    /// of the workspace ([`App::in_workspace`]) that reaches the kinds of container
-    /// to search ([`App::reaching`]): one that reaches boards alone finds no page. The
-    /// user reads what is on the boards and in the wikis they have a role on, their
-    /// own or a team's, and in the open boards and open wikis of a workspace they work
-    /// in, joined or not.
+    /// words asked for, among those the user reads, and the papers of its library the
+    /// user reads where the search looks at them ([`Sources`]), the best match first.
+    /// For a handle of the workspace ([`App::in_workspace`]) that reaches the kinds of
+    /// container to search ([`App::reaching`]): one that reaches boards alone finds no
+    /// page. The user reads what is on the boards and in the wikis they have a role on,
+    /// their own or a team's, and in the open boards and open wikis of a workspace they
+    /// work in, joined or not.
     ///
-    /// The database is asked what matches (`search::database`); every card and page it
-    /// answers with is then asked of the database as the user reaches it
-    /// (`check_hits`): what the user does not read now is left out. Where that leaves fewer than were asked for, what comes next is asked for,
-    /// until there are enough, or nothing more matches: how many an answer holds says
-    /// nothing of what was left out. Words that are empty find nothing.
+    /// The search is one of the user's allowance, and has one time, whatever it looks
+    /// at: the blocks and the papers are asked at once, each by that time, and their
+    /// two lists join by their ranks (`fuse`). The database is asked what matches
+    /// (`search::database`); every card and page it answers with is then asked of the
+    /// database as the user reaches it (`check_hits`): what the user does not read now
+    /// is left out. Where that leaves fewer than were asked for, what comes next is
+    /// asked for, until there are enough, or nothing more matches: how many an answer
+    /// holds says nothing of what was left out. Words that are empty find nothing.
     ///
     /// # Errors
     ///
     /// Returns a 429 for a user who searches too often, a 503 with the reason
-    /// `search_unavailable` if the database does not answer in time (three seconds),
-    /// and the store's error if a fact cannot be read.
+    /// `search_unavailable` if the database does not answer the blocks or the papers in
+    /// time (three seconds), and the store's error if a fact cannot be read.
     pub async fn search_workspace(
         &self,
         user_id: &str,
         workspace_id: &str,
         asked: &Asked,
     ) -> Result<Vec<SearchHit>, AppError> {
-        let search = self.search();
-        search
-            .limiter
-            .take(user_id, Instant::now())
-            .map_err(|wait| {
-                self.metrics().search_asked(SearchAsked::Limited);
-                AppError::rate_limited(wait)
-            })?;
-        if asked.text.is_empty() {
+        let by = self.search().admit(user_id).map_err(|wait| {
+            self.metrics().search_asked(SearchAsked::Limited);
+            AppError::rate_limited(wait)
+        })?;
+        if asked.text.is_empty() || asked.sources.is_nowhere() {
             return Ok(Vec::new());
         }
-        let readable = self
-            .containers_for_user_and_workspace(user_id, workspace_id, PublicContainers::OpenToRead)
-            .await?;
-        let mut theirs: HashSet<String> = HashSet::new();
-        let mut trip_ids: Vec<String> = Vec::new();
-        for container in readable {
-            if asked
-                .within
-                .as_ref()
-                .is_some_and(|within| within != &container.id)
-            {
-                continue;
-            }
-            if container.kind == ContainerKind::Trip {
-                trip_ids.push(container.id);
-            } else {
-                theirs.insert(container.id);
-            }
-        }
-        if theirs.is_empty() && trip_ids.is_empty() {
+        let readable = if asked.sources.blocks.is_some() {
+            self.readable(user_id, workspace_id, asked).await?
+        } else {
+            Readable::default()
+        };
+        if readable.theirs.is_empty() && readable.trips.is_empty() && !asked.sources.papers {
             return Ok(Vec::new());
         }
         let started = Instant::now();
-        let found = self
-            .execute_workspace_search(user_id, workspace_id, asked, &theirs, &trip_ids)
-            .await;
+        let (blocks, papers) = tokio::join!(
+            self.execute_workspace_search(user_id, workspace_id, asked, &readable, by),
+            self.papers_if_asked(user_id, workspace_id, asked, by),
+        );
         let took = started.elapsed();
-        let found = found.inspect_err(|error| {
+        let found = blocks.and_then(|blocks| {
+            // The one place where ranked lists join; a list ranked by vectors joins here.
+            let lists = vec![blocks, papers?];
+            Ok(fuse(lists, |hit| (hit.kind, hit.id.clone()), RRF_K))
+        });
+        let mut found = found.inspect_err(|error| {
             if error.reason() == Some(Reason::SearchUnavailable) {
                 self.metrics().search_asked(SearchAsked::Unavailable);
                 self.metrics().search_took(SearchAsked::Unavailable, took);
             }
         })?;
+        found.truncate(asked.limit);
         self.metrics().search_asked(SearchAsked::Answered);
         self.metrics().search_took(SearchAsked::Answered, took);
         // Of the searches asked: one with no words, or of a user who reads nothing, is
@@ -175,18 +180,46 @@ impl App {
         Ok(found)
     }
 
+    /// The containers of `workspace_id` that `user_id` reads, of those `asked` is in.
+    async fn readable(
+        &self,
+        user_id: &str,
+        workspace_id: &str,
+        asked: &Asked,
+    ) -> Result<Readable, AppError> {
+        let containers = self
+            .containers_for_user_and_workspace(user_id, workspace_id, PublicContainers::OpenToRead)
+            .await?;
+        let mut readable = Readable::default();
+        for container in containers {
+            if asked
+                .within
+                .as_ref()
+                .is_some_and(|within| within != &container.id)
+            {
+                continue;
+            }
+            if container.kind == ContainerKind::Trip {
+                readable.trips.push(container.id);
+            } else {
+                readable.theirs.insert(container.id);
+            }
+        }
+        Ok(readable)
+    }
+
     async fn execute_workspace_search(
         &self,
         user_id: &str,
         workspace_id: &str,
         asked: &Asked,
-        theirs: &HashSet<String>,
-        trip_ids: &[String],
+        readable: &Readable,
+        by: std::time::Instant,
     ) -> Result<Vec<SearchHit>, AppError> {
         let mut found = Vec::new();
-        let want_blocks = asked.kind != Some(SearchKind::Trip) && !theirs.is_empty();
-        let want_trips =
-            matches!(asked.kind, None | Some(SearchKind::Trip)) && !trip_ids.is_empty();
+        let theirs = &readable.theirs;
+        let want_blocks = asked.sources.finds_blocks() && !theirs.is_empty();
+        let want_trips = asked.sources.finds_trips() && !readable.trips.is_empty();
         if want_blocks {
             // In one order, whatever order the set has them in.
             let mut listed: Vec<String> = theirs.iter().cloned().collect();
@@ -199,7 +232,7 @@ impl App {
             let mut check = Check {
                 user_id,
                 workspace_id,
-                kind: asked.kind,
+                kind: asked.sources.kind,
                 number: asked.card_number(),
                 theirs,
                 reads: HashMap::new(),
@@ -208,7 +241,7 @@ impl App {
             let pages = Pages {
                 containers,
                 size: asked.limit.saturating_mul(asked_for),
-                by: Instant::now() + self.search().timeout,
+                by: Instant::from_std(by),
             };
             found = self.search_database(&mut check, asked, &pages).await?;
         }
@@ -216,7 +249,7 @@ impl App {
             // A statement names at most `MAX_BOUND_CONTAINERS` trips: a user who reads
             // more is searched a batch after another, in one order, until enough are found.
             let words: Vec<String> = asked.text.split_whitespace().map(str::to_owned).collect();
-            let mut listed = trip_ids.to_vec();
+            let mut listed = readable.trips.clone();
             listed.sort_unstable();
             for batch in listed.chunks(MAX_BOUND_CONTAINERS) {
                 let remaining = asked.limit.saturating_sub(found.len());
@@ -300,17 +333,24 @@ impl App {
     }
 }
 
-/// What a search answers of a card or a page it kept: what the database says, and a
-/// piece of its body.
-pub(super) fn found_hit(document: SearchDocument, snippet: Vec<SnippetPart>) -> SearchHit {
+/// What a search answers of a card or a page it kept: what the database says, a piece
+/// of its body, and the file it shows that matched where its own text did not.
+pub(super) fn found_hit(
+    document: SearchDocument,
+    snippet: Vec<SnippetPart>,
+    file: Option<String>,
+) -> SearchHit {
     SearchHit {
         id: document.id,
-        kind: document.kind,
-        container_id: document.container_id,
-        container_kind: document.container_kind,
+        kind: HitKind::from(document.kind),
+        container_id: Some(document.container_id),
+        container_kind: Some(document.container_kind),
         container_title: document.container_title,
         title: document.title,
         number: document.number,
+        page: None,
+        file,
+        paper: None,
         snippet,
     }
 }
@@ -348,17 +388,21 @@ mod tests {
 
     #[test]
     fn what_is_asked_for_is_within_bounds() {
-        let asked = Asked::new("  환불 규정 ", Some(SearchKind::Card), 50).expect("in bounds");
+        let cards = Sources::blocks(Some(SearchKind::Card));
+        let asked = Asked::new("  환불 규정 ", cards, 50).expect("in bounds");
         assert_eq!(asked.text, "환불 규정");
-        assert_eq!(Asked::new("", None, 1).expect("empty words").text, "");
-        Asked::new(&"가".repeat(MAX_TEXT_CHARS), None, 20).expect("the longest");
         assert_eq!(
-            Asked::new(&"가".repeat(MAX_TEXT_CHARS + 1), None, 20),
+            Asked::new("", Sources::ALL, 1).expect("empty words").text,
+            ""
+        );
+        Asked::new(&"가".repeat(MAX_TEXT_CHARS), Sources::ALL, 20).expect("the longest");
+        assert_eq!(
+            Asked::new(&"가".repeat(MAX_TEXT_CHARS + 1), Sources::ALL, 20),
             Err(AskedError::TextTooLong)
         );
         for limit in [0, MAX_LIMIT + 1, usize::MAX] {
             assert_eq!(
-                Asked::new("x", None, limit),
+                Asked::new("x", Sources::ALL, limit),
                 Err(AskedError::LimitOutOfRange),
                 "{limit}"
             );
