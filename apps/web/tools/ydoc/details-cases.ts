@@ -166,14 +166,8 @@ export const DETAILS_REPAIRS: RawCase[] = [
     name: 'a toggle whose second part is a paragraph, in a toggle: the inner one goes',
     root: [toggle('outer', line('kept'), details(summary(text('in')), line('loose')))],
   },
-  {
-    name: 'a column list of one column',
-    root: [line('a'), cols(col(line('only')))],
-  },
-  {
-    name: 'a column list of four columns',
-    root: [line('a'), cols(col(line('1')), col(line('2')), col(line('3')), col(line('4')))],
-  },
+  // A row of one column, or of four, is kept as it is: two who each take a column off a
+  // row of three, or add one to a row of two, at once leave it (contracts/body-vectors.json).
   {
     name: 'nested column lists: the outer column list goes',
     root: [line('a'), cols(col(line('left')), col(cols(col(line('x')), col(line('y')))))],

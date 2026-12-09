@@ -4093,6 +4093,104 @@
       }
     },
     {
+      "name": "one column alone, as two who each take a column off a row of three leave it",
+      "update": "AQUBAAcBB2RlZmF1bHQDCmNvbHVtbkxpc3QHAAEAAwpjb2x1bW5JdGVtBwABAQMJcGFyYWdyYXBoBwABAgYEAAEDBE9ubHkA",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "columnList",
+            "content": [
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Only"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "four columns, as two who each add a third to a row of two leave them",
+      "update": "AREBAAcBB2RlZmF1bHQDCmNvbHVtbkxpc3QHAAEAAwpjb2x1bW5JdGVtBwABAQMJcGFyYWdyYXBoBwABAgYEAAEDATGHAQEDCmNvbHVtbkl0ZW0HAAEFAwlwYXJhZ3JhcGgHAAEGBgQAAQcBMocBBQMKY29sdW1uSXRlbQcAAQkDCXBhcmFncmFwaAcAAQoGBAABCwEzhwEJAwpjb2x1bW5JdGVtBwABDQMJcGFyYWdyYXBoBwABDgYEAAEPATQA",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "columnList",
+            "content": [
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "1"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "2"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "3"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "4"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "name": "a bookmark card with description and site name",
       "update": "AQYBAAcBB2RlZmF1bHQDDGJvb2ttYXJrQ2FyZCgAAQADdXJsAXcZaHR0cHM6Ly9leGFtcGxlLmNvbS9ndWlkZSgAAQAGZG9tYWluAXcLZXhhbXBsZS5jb20oAAEABXRpdGxlAXcLRmllbGQgR3VpZGUoAAEAC2Rlc2NyaXB0aW9uAXccU2FuaXRpemVkIHBsYWluLXRleHQgc3VtbWFyeSgAAQAIc2l0ZU5hbWUBdw1FeGFtcGxlIFByZXNzAA==",
       "json": {
@@ -8451,42 +8549,6 @@
       }
     },
     {
-      "name": "a column list of one column",
-      "update": "AQgBAAcBB2RlZmF1bHQDCXBhcmFncmFwaAcAAQAGBAABAQFhhwEAAwpjb2x1bW5MaXN0BwABAwMKY29sdW1uSXRlbQcAAQQDCXBhcmFncmFwaAcAAQUGBAABBgRvbmx5AA==",
-      "json": {
-        "type": "doc",
-        "content": [
-          {
-            "type": "paragraph",
-            "content": [
-              {
-                "type": "text",
-                "text": "a"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "a column list of four columns",
-      "update": "ARQBAAcBB2RlZmF1bHQDCXBhcmFncmFwaAcAAQAGBAABAQFhhwEAAwpjb2x1bW5MaXN0BwABAwMKY29sdW1uSXRlbQcAAQQDCXBhcmFncmFwaAcAAQUGBAABBgExhwEEAwpjb2x1bW5JdGVtBwABCAMJcGFyYWdyYXBoBwABCQYEAAEKATKHAQgDCmNvbHVtbkl0ZW0HAAEMAwlwYXJhZ3JhcGgHAAENBgQAAQ4BM4cBDAMKY29sdW1uSXRlbQcAARADCXBhcmFncmFwaAcAAREGBAABEgE0AA==",
-      "json": {
-        "type": "doc",
-        "content": [
-          {
-            "type": "paragraph",
-            "content": [
-              {
-                "type": "text",
-                "text": "a"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
       "name": "nested column lists: the outer column list goes",
       "update": "ARIBAAcBB2RlZmF1bHQDCXBhcmFncmFwaAcAAQAGBAABAQFhhwEAAwpjb2x1bW5MaXN0BwABAwMKY29sdW1uSXRlbQcAAQQDCXBhcmFncmFwaAcAAQUGBAABBgRsZWZ0hwEEAwpjb2x1bW5JdGVtBwABCwMKY29sdW1uTGlzdAcAAQwDCmNvbHVtbkl0ZW0HAAENAwlwYXJhZ3JhcGgHAAEOBgQAAQ8BeIcBDQMKY29sdW1uSXRlbQcAAREDCXBhcmFncmFwaAcAARIGBAABEwF5AA==",
       "json": {
@@ -8498,6 +8560,25 @@
               {
                 "type": "text",
                 "text": "a"
+              }
+            ]
+          },
+          {
+            "type": "columnList",
+            "content": [
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "left"
+                      }
+                    ]
+                  }
+                ]
               }
             ]
           }

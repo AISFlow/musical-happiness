@@ -6806,9 +6806,7 @@
                   {
                     "type": "tableCell",
                     "attrs": {
-                      "colwidth": [
-                        100
-                      ]
+                      "colwidth": [100]
                     },
                     "content": [
                       {
@@ -6839,9 +6837,7 @@
                   {
                     "type": "tableHeader",
                     "attrs": {
-                      "colwidth": [
-                        100
-                      ]
+                      "colwidth": [100]
                     },
                     "content": [
                       {
@@ -9946,7 +9942,12 @@
             "content": [
               {
                 "type": "columnItem",
-                "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Only" }] }]
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "Only" }]
+                  }
+                ]
               }
             ]
           }
@@ -9963,10 +9964,42 @@
           {
             "type": "columnList",
             "content": [
-              { "type": "columnItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "1" }] }] },
-              { "type": "columnItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "2" }] }] },
-              { "type": "columnItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "3" }] }] },
-              { "type": "columnItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "4" }] }] }
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "1" }]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "2" }]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "3" }]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "4" }]
+                  }
+                ]
+              }
             ]
           }
         ]
@@ -9995,8 +10028,14 @@
                   {
                     "type": "columnList",
                     "content": [
-                      { "type": "columnItem", "content": [{ "type": "paragraph" }] },
-                      { "type": "columnItem", "content": [{ "type": "paragraph" }] }
+                      {
+                        "type": "columnItem",
+                        "content": [{ "type": "paragraph" }]
+                      },
+                      {
+                        "type": "columnItem",
+                        "content": [{ "type": "paragraph" }]
+                      }
                     ]
                   }
                 ]
