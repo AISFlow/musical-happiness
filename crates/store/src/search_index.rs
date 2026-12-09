@@ -26,7 +26,7 @@ use fvoci_analyzer::{ANALYZER_VERSION, Analysis};
 use fvoci_model::{Block, SearchKind};
 
 use crate::Store;
-use crate::db::{Id, Ids, Scope, Time};
+use crate::db::{Id, Ids, RowLock, Scope, Time};
 use crate::error::StoreError;
 
 /// The most of a body that is indexed, in bytes: past it a word is not found. Within
@@ -147,8 +147,7 @@ async fn write_block(scope: &mut Scope<'_>, block: &Block) -> Result<(), StoreEr
     let body_text = block
         .body
         .as_ref()
-        .map(fvoci_model::Body::text)
-        .unwrap_or_default();
+        .map_or_else(String::new, fvoci_model::Body::text);
     let body = cut(&body_text, MAX_INDEXED_BODY_BYTES).to_owned();
     let lexemes = if scope.take_search_inline(title.len() + body.len()) {
         Some(Lexemes::of_owned(title.clone(), body.clone()).await?)
@@ -167,15 +166,12 @@ async fn write_block(scope: &mut Scope<'_>, block: &Block) -> Result<(), StoreEr
         .push_bind(", ", title)
         .push_bind(", ", body)
         .push(", ");
-    let version = match &lexemes {
-        Some(lexemes) => {
-            push_vector(&mut sql, lexemes);
-            i64::from(ANALYZER_VERSION)
-        }
-        None => {
-            sql.push("''::tsvector");
-            0
-        }
+    let version = if let Some(lexemes) = &lexemes {
+        push_vector(&mut sql, lexemes);
+        i64::from(ANALYZER_VERSION)
+    } else {
+        sql.push("''::tsvector");
+        0
     };
     sql.push_bind(", ", version)
         .push_bind(", ", Time(now))
@@ -237,6 +233,7 @@ impl Store {
     /// Returns [`StoreError::Database`] if a statement fails.
     pub async fn index_stale_blocks(&self) -> Result<usize, StoreError> {
         self.transaction(async |scope| {
+            let skipping = scope.skipping_held(RowLock::Update);
             let mut sql = scope.sql(
                 "SELECT org_id, block_id, title, body FROM search_blocks \
                  WHERE analyzer_version < ",
@@ -244,7 +241,7 @@ impl Store {
             sql.bind(i64::from(ANALYZER_VERSION))
                 .push(" ORDER BY analyzer_version, org_id, block_id")
                 .push_bind(" LIMIT ", JOB_BATCH_ROWS)
-                .push(" FOR UPDATE SKIP LOCKED");
+                .push_lock(skipping);
             let rows = scope.fetch_all(sql).await?;
             let taken = rows
                 .iter()
@@ -283,6 +280,7 @@ impl Store {
     /// Returns [`StoreError::Database`] if a statement fails.
     pub async fn index_stale_files(&self) -> Result<usize, StoreError> {
         self.transaction(async |scope| {
+            let skipping = scope.skipping_held(RowLock::Update);
             let mut sql = scope.sql(
                 "SELECT org_id, id, original_name, search_text FROM files \
                  WHERE analyzer_version < ",
@@ -290,7 +288,7 @@ impl Store {
             sql.bind(i64::from(ANALYZER_VERSION))
                 .push(" ORDER BY analyzer_version, org_id, id")
                 .push_bind(" LIMIT ", JOB_BATCH_ROWS)
-                .push(" FOR UPDATE SKIP LOCKED");
+                .push_lock(skipping);
             let rows = scope.fetch_all(sql).await?;
             let taken = rows
                 .iter()

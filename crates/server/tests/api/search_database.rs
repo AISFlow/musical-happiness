@@ -1,6 +1,6 @@
-//! The search of what cards and pages say in the database: by the letters of the titles
-//! and the bodies, behind the API; a search that runs past its time is a 503, and a user
-//! searches only so often.
+//! The search of what cards and pages say in the database: by the words of the titles
+//! and the bodies as the analyzer reads them, behind the API; a search that runs past
+//! its time is a 503, and a user searches only so often.
 
 use std::time::{Duration, Instant};
 
@@ -93,7 +93,7 @@ async fn the_letters_of_titles_and_bodies_are_found() {
     let config = th.anonymous().get("/client-config").await.value();
     let refund = hits(&th.client, &[("q", "환불")]).await;
     let every_word = hits(&th.client, &[("q", "환불  규정")]).await;
-    let not_an_ending = hits(&th.client, &[("q", "배포하다")]).await;
+    let an_ending = hits(&th.client, &[("q", "배포하다")]).await;
     let a_stem = hits(&th.client, &[("q", "배포")]).await;
     let upper = hits(&th.client, &[("q", "API")]).await;
     let lower = hits(&th.client, &[("q", "api")]).await;
@@ -147,9 +147,9 @@ async fn the_letters_of_titles_and_bodies_are_found() {
         "every word, in the title or the body"
     );
     assert_eq!(
-        ids(&not_an_ending),
-        Vec::<String>::new(),
-        "no ending is taken off"
+        ids(&an_ending),
+        std::slice::from_ref(&deploy),
+        "an ending is taken off: the stem is asked for"
     );
     assert_eq!(ids(&a_stem), [deploy]);
     let both = [api, lower_api];
@@ -161,17 +161,20 @@ async fn the_letters_of_titles_and_bodies_are_found() {
     );
     assert_eq!(
         accents.map(|found| ids(&found)),
-        [vec![], vec![], vec![summer]],
-        "ASCII letters alone are found in either case"
+        [vec![summer.clone()], vec![summer.clone()], vec![summer]],
+        "the letters of every script are found in either case"
     );
-    assert_eq!(ids(&percent), std::slice::from_ref(&signs), "a % is a %");
+    assert_eq!(
+        ids(&percent),
+        [hundred, signs],
+        "a % is no letter: 100 is asked for, the most recently changed first"
+    );
     assert_eq!(
         ids(&underscore),
-        std::slice::from_ref(&signs),
-        "an _ is an _"
+        Vec::<String>::new(),
+        "a mark alone finds nothing"
     );
-    assert_eq!(ids(&backslash), [signs], r"a \ is a \");
-    assert!(!ids(&percent).contains(&hundred));
+    assert_eq!(ids(&backslash), Vec::<String>::new(), r"nor a \ alone");
     assert_eq!(ids(&pages), std::slice::from_ref(&page.id));
     assert_eq!(cards.len(), 3);
     assert_eq!(ids(&one), std::slice::from_ref(&titled));

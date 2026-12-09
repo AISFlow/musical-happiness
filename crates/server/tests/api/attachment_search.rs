@@ -56,7 +56,15 @@ fn has_matched(hit: &SearchHit, needle: &str) -> bool {
         .any(|part| part.matched && part.text.eq_ignore_ascii_case(needle))
 }
 
-async fn hits(client: &Client, ws: &str, query: &str) -> Vec<SearchHit> {
+/// What `query` finds in `ws` for the first user, once the index job analyzed the
+/// files uploaded so far: their text is analyzed off the upload.
+async fn hits(th: &TestServer, ws: &str, query: &str) -> Vec<SearchHit> {
+    hits_as(th, &th.client, ws, query).await
+}
+
+/// What `query` finds in `ws` for `client`, once the index job ran.
+async fn hits_as(th: &TestServer, client: &Client, ws: &str, query: &str) -> Vec<SearchHit> {
+    fvoci_server::search::tend(&th.app).await;
     search(client, ws, query).await.ok_json()
 }
 
@@ -264,7 +272,7 @@ async fn db_search_indexes_hwp_hwpx_docx_doc_filenames_and_all_parent_kinds() {
     let (page_id, unit_id) = seed_wiki_and_course_attachments(&th).await;
     let (personal_ws, entry_id) = seed_private_board_and_diary_attachments(&th).await;
 
-    let deep_hits = hits(&th.client, TEST_WS, "심층특약키워드").await;
+    let deep_hits = hits(&th, TEST_WS, "심층특약키워드").await;
     assert_eq!(deep_hits.len(), 1, "deep hwpx match finds card");
     assert_eq!(
         (deep_hits[0].id.as_str(), deep_hits[0].kind),
@@ -277,24 +285,21 @@ async fn db_search_indexes_hwp_hwpx_docx_doc_filenames_and_all_parent_kinds() {
     );
     assert!(has_matched(&deep_hits[0], "심층특약키워드"));
 
-    let hwp_hits = hits(&th.client, TEST_WS, "한글안내문키워드").await;
+    let hwp_hits = hits(&th, TEST_WS, "한글안내문키워드").await;
     assert_eq!(hwp_hits.len(), 1);
     assert_eq!(hwp_hits[0].id, card_id);
     assert!(joined_snippet(&hwp_hits[0]).starts_with("[안내문.hwp] "));
 
-    let pdf_hits = hits(&th.client, TEST_WS, "연간예산안").await;
+    let pdf_hits = hits(&th, TEST_WS, "연간예산안").await;
     assert_eq!(pdf_hits.len(), 1);
     assert_eq!(pdf_hits[0].id, card_id);
     assert!(joined_snippet(&pdf_hits[0]).contains("[연간예산안.pdf]"));
     assert!(has_matched(&pdf_hits[0], "연간예산안"));
 
-    assert_eq!(
-        hits(&th.client, TEST_WS, "암호화비공개문구").await,
-        EMPTY_HITS
-    );
-    assert_eq!(hits(&th.client, TEST_WS, "암호화문서").await.len(), 1);
+    assert_eq!(hits(&th, TEST_WS, "암호화비공개문구").await, EMPTY_HITS);
+    assert_eq!(hits(&th, TEST_WS, "암호화문서").await.len(), 1);
 
-    let minutes_hits = hits(&th.client, TEST_WS, "워드각주고유키워드").await;
+    let minutes_hits = hits(&th, TEST_WS, "워드각주고유키워드").await;
     assert_eq!(minutes_hits.len(), 1);
     assert_eq!(
         (minutes_hits[0].id.as_str(), minutes_hits[0].kind),
@@ -302,7 +307,7 @@ async fn db_search_indexes_hwp_hwpx_docx_doc_filenames_and_all_parent_kinds() {
     );
     assert!(joined_snippet(&minutes_hits[0]).starts_with("[회의록.docx] "));
 
-    let lecture_hits = hits(&th.client, TEST_WS, "구형워드강의핵심 LegacyWordToken").await;
+    let lecture_hits = hits(&th, TEST_WS, "구형워드강의핵심 LegacyWordToken").await;
     assert_eq!(lecture_hits.len(), 1);
     assert_eq!(
         (lecture_hits[0].id.as_str(), lecture_hits[0].kind),
@@ -311,22 +316,19 @@ async fn db_search_indexes_hwp_hwpx_docx_doc_filenames_and_all_parent_kinds() {
     assert!(joined_snippet(&lecture_hits[0]).starts_with("[강의안.doc] "));
 
     assert_eq!(
-        hits(&th.client2, TEST_WS, "비공개보드첨부비밀").await,
+        hits_as(&th, &th.client2, TEST_WS, "비공개보드첨부비밀").await,
         EMPTY_HITS
     );
-    let diary_hits = hits(&th.client, &format!("/w/{personal_ws}"), "개인일기첨부기밀").await;
+    let diary_hits = hits(&th, &format!("/w/{personal_ws}"), "개인일기첨부기밀").await;
     assert_eq!(diary_hits.len(), 1);
     assert_eq!(
         (diary_hits[0].id.as_str(), diary_hits[0].kind),
         (entry_id.as_str(), SearchKind::Entry)
     );
     assert!(joined_snippet(&diary_hits[0]).starts_with("[일기첨부.hwpx] "));
+    assert_eq!(hits(&th, TEST_WS, "개인일기첨부기밀").await, EMPTY_HITS);
     assert_eq!(
-        hits(&th.client, TEST_WS, "개인일기첨부기밀").await,
-        EMPTY_HITS
-    );
-    assert_eq!(
-        hits(&th.client2, TEST_WS, "개인일기첨부기밀").await,
+        hits_as(&th, &th.client2, TEST_WS, "개인일기첨부기밀").await,
         EMPTY_HITS
     );
 
@@ -393,8 +395,8 @@ async fn db_search_reflects_file_versions_restore_removal_and_sidebar_trash() {
         .await;
     let (board, card, att, policy_id, body_doc_id) = setup_version_test_card(&th).await;
 
-    assert_eq!(hits(&th.client, TEST_WS, "초판독점키워드").await.len(), 1);
-    assert_eq!(hits(&th.client, TEST_WS, "본문첨부제거대상").await.len(), 1);
+    assert_eq!(hits(&th, TEST_WS, "초판독점키워드").await.len(), 1);
+    assert_eq!(hits(&th, TEST_WS, "본문첨부제거대상").await.len(), 1);
 
     let upload_v2 = upload_ok(
         &th.client,
@@ -413,11 +415,8 @@ async fn db_search_reflects_file_versions_restore_removal_and_sidebar_trash() {
         )
         .await
         .check_created();
-    assert_eq!(hits(&th.client, TEST_WS, "개정판신규키워드").await.len(), 1);
-    assert_eq!(
-        hits(&th.client, TEST_WS, "초판독점키워드").await,
-        EMPTY_HITS
-    );
+    assert_eq!(hits(&th, TEST_WS, "개정판신규키워드").await.len(), 1);
+    assert_eq!(hits(&th, TEST_WS, "초판독점키워드").await, EMPTY_HITS);
 
     th.client
         .post(
@@ -429,11 +428,8 @@ async fn db_search_reflects_file_versions_restore_removal_and_sidebar_trash() {
         )
         .await
         .check_ok();
-    assert_eq!(hits(&th.client, TEST_WS, "초판독점키워드").await.len(), 1);
-    assert_eq!(
-        hits(&th.client, TEST_WS, "개정판신규키워드").await,
-        EMPTY_HITS
-    );
+    assert_eq!(hits(&th, TEST_WS, "초판독점키워드").await.len(), 1);
+    assert_eq!(hits(&th, TEST_WS, "개정판신규키워드").await, EMPTY_HITS);
 
     th.app
         .store()
@@ -447,10 +443,7 @@ async fn db_search_reflects_file_versions_restore_removal_and_sidebar_trash() {
         )
         .await
         .check_ok();
-    assert_eq!(
-        hits(&th.client, TEST_WS, "본문첨부제거대상").await,
-        EMPTY_HITS
-    );
+    assert_eq!(hits(&th, TEST_WS, "본문첨부제거대상").await, EMPTY_HITS);
     th.client
         .get(&format!(
             "{TEST_WS}/containers/{}/files/{body_doc_id}",
@@ -467,10 +460,7 @@ async fn db_search_reflects_file_versions_restore_removal_and_sidebar_trash() {
         ))
         .await
         .check_status(StatusCode::NO_CONTENT);
-    assert_eq!(
-        hits(&th.client, TEST_WS, "초판독점키워드").await,
-        EMPTY_HITS
-    );
+    assert_eq!(hits(&th, TEST_WS, "초판독점키워드").await, EMPTY_HITS);
     th.client
         .post(
             &format!("{}/{}/restore", attachments_of(&board.id, &card.id), att.id),
@@ -478,7 +468,7 @@ async fn db_search_reflects_file_versions_restore_removal_and_sidebar_trash() {
         )
         .await
         .check_ok();
-    assert_eq!(hits(&th.client, TEST_WS, "초판독점키워드").await.len(), 1);
+    assert_eq!(hits(&th, TEST_WS, "초판독점키워드").await.len(), 1);
 
     th.teardown().await;
 }
@@ -515,7 +505,7 @@ async fn verify_attachment_lifecycle(th: &TestServer, engine_name: &str) {
         .await
         .created_json();
 
-    let deep_hits = hits(&th.client, TEST_WS, "엔진심층키워드").await;
+    let deep_hits = hits(th, TEST_WS, "엔진심층키워드").await;
     assert_eq!(deep_hits.len(), 1, "{engine_name}: deep hwpx match");
     assert_eq!(deep_hits[0].id, card.id, "{engine_name}: parent card hit");
     let deep_snip = joined_snippet(&deep_hits[0]);
@@ -528,7 +518,7 @@ async fn verify_attachment_lifecycle(th: &TestServer, engine_name: &str) {
         "{engine_name}: deep match highlighted"
     );
 
-    let v1_hits = hits(&th.client, TEST_WS, "엔진초판키워드").await;
+    let v1_hits = hits(th, TEST_WS, "엔진초판키워드").await;
     assert_eq!(v1_hits.len(), 1, "{engine_name}: hwp v1 indexed");
     assert!(
         joined_snippet(&v1_hits[0]).starts_with("[공문.hwp] "),
@@ -551,12 +541,12 @@ async fn verify_attachment_lifecycle(th: &TestServer, engine_name: &str) {
         .check_created();
 
     assert_eq!(
-        hits(&th.client, TEST_WS, "엔진개정키워드").await.len(),
+        hits(th, TEST_WS, "엔진개정키워드").await.len(),
         1,
         "{engine_name}: v2 keyword indexed"
     );
     assert_eq!(
-        hits(&th.client, TEST_WS, "엔진초판키워드").await,
+        hits(th, TEST_WS, "엔진초판키워드").await,
         EMPTY_HITS,
         "{engine_name}: replaced v1 keyword gone"
     );
@@ -570,12 +560,12 @@ async fn verify_attachment_lifecycle(th: &TestServer, engine_name: &str) {
         .check_ok();
 
     assert_eq!(
-        hits(&th.client, TEST_WS, "엔진개정키워드").await,
+        hits(th, TEST_WS, "엔진개정키워드").await,
         EMPTY_HITS,
         "{engine_name}: removed hwp keyword gone"
     );
     assert_eq!(
-        hits(&th.client, TEST_WS, "엔진심층키워드").await,
+        hits(th, TEST_WS, "엔진심층키워드").await,
         EMPTY_HITS,
         "{engine_name}: removed hwpx keyword gone"
     );
@@ -607,7 +597,8 @@ async fn import_with_format(
         .check_ok();
 }
 
-async fn verify_notion_docx_import(client: &Client) {
+async fn verify_notion_docx_import(th: &TestServer) {
+    let client = &th.client;
     let docx_bytes = build_simple_docx(&["노션스테이징첨부키워드 본문"]);
     let notion_zip = build_zip(&[
         (
@@ -627,7 +618,7 @@ async fn verify_notion_docx_import(client: &Client) {
         "notion",
     )
     .await;
-    let notion_hits = hits(client, TEST_WS, "노션스테이징첨부키워드").await;
+    let notion_hits = hits(th, TEST_WS, "노션스테이징첨부키워드").await;
     assert_eq!(
         notion_hits.len(),
         1,
@@ -688,9 +679,7 @@ async fn imported_native_and_notion_archives_and_board_copies_are_attachment_sea
     .await
     .check_created();
     assert_eq!(
-        hits(&th.client, TEST_WS, "네이티브이관첨부키워드")
-            .await
-            .len(),
+        hits(&th, TEST_WS, "네이티브이관첨부키워드").await.len(),
         2,
         "both original and duplicated board cards are attachment-searchable"
     );
@@ -711,14 +700,14 @@ async fn imported_native_and_notion_archives_and_board_copies_are_attachment_sea
             .check_status(StatusCode::NO_CONTENT);
     }
     assert_eq!(
-        hits(&th.client, TEST_WS, "네이티브이관첨부키워드").await,
+        hits(&th, TEST_WS, "네이티브이관첨부키워드").await,
         EMPTY_HITS
     );
 
     import(&th.client, TEST_WORKSPACE_ID, &archive_bytes)
         .await
         .check_ok();
-    let native_hits = hits(&th.client, TEST_WS, "네이티브이관첨부키워드").await;
+    let native_hits = hits(&th, TEST_WS, "네이티브이관첨부키워드").await;
     assert_eq!(
         native_hits.len(),
         1,
@@ -734,7 +723,7 @@ async fn imported_native_and_notion_archives_and_board_copies_are_attachment_sea
         joined_snippet(&native_hits[0])
     );
 
-    verify_notion_docx_import(&th.client).await;
+    verify_notion_docx_import(&th).await;
     th.teardown().await;
 }
 
@@ -781,7 +770,7 @@ async fn db_search_matches_macos_nfd_uploaded_attachment_filename_and_body() {
         "초안검토",
         nfd_keyword,
     ] {
-        let found = hits(&th.client, TEST_WS, query).await;
+        let found = hits(&th, TEST_WS, query).await;
         assert_eq!(
             found.len(),
             1,

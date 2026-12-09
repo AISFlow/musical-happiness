@@ -706,7 +706,7 @@ impl Store {
     }
 
     /// A scope of this handle on `conn`, the same for a transaction and a lone
-    /// connection: the store's clock, its notes for the search server, whom the
+    /// connection: the store's clock, the bound of its analysis for the search, whom the
     /// handle's writes of blocks tell and whose writes they are, and `visibility`/`auth`,
     /// which they move.
     fn scope<'c>(

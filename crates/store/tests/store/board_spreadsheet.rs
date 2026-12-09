@@ -263,7 +263,11 @@ async fn rows_of(test: &Store, board_id: &str) -> Vec<String> {
         beside("subscriptions", "block_id", "CAST(t.user_id AS TEXT)"),
         beside("body_links", "source_id", "CAST(t.target_id AS TEXT)"),
         beside("card_assignees", "card_id", "CAST(t.user_id AS TEXT)"),
-        beside("search_outbox", "id", "t.scope"),
+        beside(
+            "search_blocks",
+            "block_id",
+            "t.title || ' ' || CAST(t.analyzer_version AS TEXT)",
+        ),
         beside(
             "notification_outbox",
             "block_id",
@@ -301,7 +305,6 @@ async fn target_card(test: &Store, board_id: &str, user_id: &str) -> String {
 #[tokio::test]
 async fn cards_stored_all_at_once_are_stored_as_each_new_card_is() {
     let test = common::setup().await;
-    test.keep_search_outbox();
     let writer = common::user(&test, "writer").await;
     let named = common::user(&test, "named").await;
     let workspace_id = common::workspace_of(&test, &[&writer, &named]).await;

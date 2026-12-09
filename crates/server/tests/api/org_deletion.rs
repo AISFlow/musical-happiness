@@ -511,7 +511,7 @@ async fn check_nothing_left(ts: &TestServer, org_id: &str) {
         .system()
         .texts_unchecked(
             "SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' \
-             AND column_name = 'org_id' AND table_name NOT IN ('loose_objects', 'search_outbox') \
+             AND column_name = 'org_id' AND table_name NOT IN ('loose_objects') \
              ORDER BY table_name",
         )
         .await

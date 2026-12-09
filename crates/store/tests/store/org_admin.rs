@@ -1053,44 +1053,38 @@ async fn a_change_let_in_before_a_joining_was_taken_back_is_not_made() {
     test.teardown().await;
 }
 
-/// A workspace that goes for good takes its boards through the trash: each is noted
-/// for the search server, which is to hold nothing of them.
+/// A workspace that goes for good takes the rows of the search of its cards with it:
+/// kept while it is in the trash, where nobody searches it, and gone once it is purged.
 #[tokio::test]
-async fn the_boards_of_a_workspace_that_goes_for_good_are_noted_for_the_search() {
+async fn the_cards_of_a_workspace_that_goes_for_good_leave_the_search() {
     let test = common::setup().await;
-    test.keep_search_outbox();
     let admin = org_member(&test, "admin", OrgRole::Admin).await;
     let doomed = named_workspace(&test, "Doomed", &admin).await;
     let board = private_board(&test, &doomed, &admin).await;
+    crate::attachment_search::insert_card_with_files(&test, &board, &admin, "카드", "본문", &[])
+        .await;
+    let rows = async || {
+        test.system()
+            .texts_unchecked("SELECT block_id::text FROM search_blocks")
+            .await
+            .expect("the rows are read")
+            .len()
+    };
+    let written = rows().await;
     assert_eq!(
         test.trash_workspace(&doomed, &admin)
             .await
             .expect("trashed"),
         WorkspaceTrashing::Done
     );
-    let in_the_trash = test
-        .due_search_changes(i64::MAX, 10)
-        .await
-        .expect("the list is read");
-
+    let in_the_trash = rows().await;
     test.purge_workspace(&doomed, i64::MAX)
         .await
         .expect("purged");
-    let gone: Vec<(fvoci_store::SearchTarget, String)> = test
-        .due_search_changes(i64::MAX, 10)
-        .await
-        .expect("the list is read")
-        .into_iter()
-        .map(|change| (change.target, change.id))
-        .collect();
+    let gone = rows().await;
     test.teardown().await;
 
-    assert_eq!(
-        in_the_trash,
-        [],
-        "in the trash it is there for nobody, as it is"
-    );
-    assert_eq!(gone, [(fvoci_store::SearchTarget::Container, board)]);
+    assert_eq!((written, in_the_trash, gone), (1, 1, 0));
 }
 
 /// Recording a cross-organization copy-out locks the organization row and atomically

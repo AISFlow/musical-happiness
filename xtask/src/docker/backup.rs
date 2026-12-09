@@ -25,13 +25,12 @@ use super::{Trial, no_secret_in, no_values_in, script_output, secrets_file};
 use crate::steps::{capture, say};
 
 /// What the tables hold, table by table, as PostgreSQL's superuser counts; excluding
-/// `search_outbox` (which no server fills now) and `operator_audit_log` (which gains
-/// the fail-closed admin-socket entry written by `restore.sh` and is verified
-/// separately by [`integrity`]).
+/// `operator_audit_log` (which gains the fail-closed admin-socket entry written by
+/// `restore.sh` and is verified separately by [`integrity`]).
 const COUNT_ROWS: &str = "SELECT table_name || '=' || (xpath('/row/c/text()', \
      query_to_xml(format('SELECT count(*) AS c FROM public.%I', table_name), false, true, '')))[1]::text \
      FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' \
-     AND table_name NOT IN ('search_outbox', 'operator_audit_log') ORDER BY table_name";
+     AND table_name NOT IN ('operator_audit_log') ORDER BY table_name";
 
 /// Every file of the files' volume with its SHA-256, as fvoci's image lists them; the
 /// readiness check's file and files being written are not the installation's.

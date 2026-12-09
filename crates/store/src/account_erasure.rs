@@ -889,8 +889,8 @@ const UNLIKE_ANY: &str = " AND NOT EXISTS (SELECT 1 FROM invitations AS made_lik
 /// workspace goes for good (`org_admin::remove_workspace`), the sessions made through
 /// its provider, which it names, and with its row what hangs from it (its members, its
 /// links, its provider settings and its audit log: the schema lets a record go once
-/// its organization is not there). What the search server and the file storage are
-/// still to be told (`search_outbox`, `loose_objects`) stays until they were.
+/// its organization is not there). What the file storage is still to be told
+/// (`loose_objects`) stays until it was.
 pub(crate) async fn remove_organization<'c>(
     scope: &mut Scope<'c>,
     held_org: OrganizationHeld<'c>,

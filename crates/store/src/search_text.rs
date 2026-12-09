@@ -117,24 +117,28 @@ impl Store {
         limit: i64,
         by: Instant,
     ) -> Result<TextFound, StoreError> {
-        let types = block_types(search.kind);
+        let kinds = block_types(search.kind);
         let typed = search.typed.trim();
-        let by_letters = typed.chars().count() >= MIN_LETTERS && !typed.contains('\0');
-        if types.is_empty() || (search.query.is_none() && !by_letters) {
+        // No text holds a NUL: what was typed with one finds nothing.
+        if kinds.is_empty() || typed.contains('\0') {
+            return Ok(TextFound::Ids(Vec::new()));
+        }
+        let by_letters = typed.chars().count() >= MIN_LETTERS;
+        if search.query.is_none() && !by_letters {
             return Ok(TextFound::Ids(Vec::new()));
         }
         let wanted = usize::try_from(limit).unwrap_or(0);
         self.with_conn(async |scope| {
             let mut ids = Vec::new();
             if let Some(query) = search.query {
-                let sql = analyzed_statement(scope, search, &types, query, limit);
+                let sql = analyzed_statement(scope, search, &kinds, query, limit);
                 match fetch_ids_by(scope, sql, search.begun, by).await? {
                     TextFound::Ids(found) => ids = found,
                     TextFound::OutOfTime => return Ok(TextFound::OutOfTime),
                 }
             }
             if ids.len() < wanted && by_letters {
-                let sql = letters_statement(scope, search, &types, typed, limit);
+                let sql = letters_statement(scope, search, &kinds, typed, limit);
                 match fetch_ids_by(scope, sql, search.begun, by).await? {
                     TextFound::Ids(found) => {
                         for id in found {
@@ -264,12 +268,12 @@ fn analyzed_statement(
 fn letters_statement(
     scope: &Scope<'_>,
     search: &TextSearch<'_>,
-    types: &[String],
+    kinds: &[String],
     typed: &str,
     limit: i64,
 ) -> Sql {
     let mut sql = scope.sql("SELECT block_id FROM workspace_search_trgm(");
-    push_where(&mut sql, search, types);
+    push_where(&mut sql, search, kinds);
     sql.push_bind(", ", typed.nfc().collect::<String>())
         .push_bind(", ", limit)
         .push("::integer)");

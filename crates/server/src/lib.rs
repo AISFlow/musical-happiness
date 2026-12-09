@@ -434,7 +434,8 @@ impl Server {
         purge.cancel().await;
         uploads.cancel().await;
         restock.cancel().await;
-        for upkeep in [telling, posting, Some(papers), Some(indexing)].into_iter().flatten() {
+        indexing.cancel().await;
+        for upkeep in [telling, posting, Some(papers)].into_iter().flatten() {
             upkeep.cancel().await;
         }
         mail_upkeep.cancel().await;
