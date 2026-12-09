@@ -11,9 +11,6 @@
   const boardFormsChunk = new LazyChunk(
     () => import('$lib/features/forms/BoardFormsSection.svelte'),
   );
-  const bookingPagesChunk = new LazyChunk(
-    () => import('$lib/features/booking/BookingPagesSection.svelte'),
-  );
   const orgDeletionBannerChunk = new LazyChunk(
     () => import('$lib/features/organization/OrgDeletionBanner.svelte'),
   );
@@ -61,6 +58,7 @@
   import type { Organizations } from '$lib/state/organization.ts';
 
   import type { Administered } from './administered.svelte.ts';
+  import BookingShareSection from './BookingShareSection.svelte';
   import { forgetUser } from './last-workspace.ts';
   import LazyView from './LazyView.svelte';
   import { browserLocale, followAccountLanguage, locales, shownLanguage } from './locale.ts';
@@ -132,8 +130,6 @@
   });
   const formUrl = (token: string): string =>
     new URL(router.href({ formToken: token }), location.href).href;
-  const bookUrl = (token: string): string =>
-    new URL(router.href({ bookToken: token }), location.href).href;
   const isOperatorAdmin = $derived(workspace.me?.isAdmin === true);
   let legalPolicy = $state.raw<LegalPolicy | undefined>(undefined);
   let policyGen = 0;
@@ -332,11 +328,7 @@
     </LazyView>
   {/if}
   {#if bookings && shown.backend.bookings}
-    <LazyView chunk={bookingPagesChunk} quiet>
-      {#snippet children(BookingPagesSection)}
-        <BookingPagesSection workspace={shown} {board} {bookUrl} />
-      {/snippet}
-    </LazyView>
+    <BookingShareSection workspace={shown} {board} {router} />
   {/if}
 {/snippet}
 

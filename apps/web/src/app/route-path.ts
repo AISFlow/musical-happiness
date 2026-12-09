@@ -6,6 +6,7 @@ import { readBasePath } from '$lib/chunk-reload.svelte.ts';
 import { buildUrl, type ContainerPlace } from '$lib/logic/urls.ts';
 import { assertNeverContainerKind } from '$lib/logic/wire.ts';
 
+import { tokenPath, tokenRoute, type TokenRoute } from './token-route.ts';
 import { tripPath, tripRoute, type TripRoute, type TripTab } from './trip-route.ts';
 import { diaryYear, workspaceRoute } from './workspace-route.ts';
 
@@ -22,10 +23,7 @@ export type Route =
   | { readonly kind: 'emailVerify' }
   | { readonly kind: 'emailConfirm' }
   | { readonly kind: 'emailRevert' }
-  /** An intake form's address, filled in without an account. */
-  | { readonly kind: 'form'; readonly formToken: string }
-  /** A booking page's address, where office hours are booked without an account. */
-  | { readonly kind: 'book'; readonly bookToken: string }
+  | TokenRoute
   | { readonly kind: 'invite'; readonly invitation?: string }
   | { readonly kind: 'org'; readonly orgId: string }
   | { readonly kind: 'operatorAdmin' }
@@ -239,12 +237,8 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
   if (segments[0] === 'verify-email' && segments.length === 1) return { kind: 'emailVerify' };
   if (segments[0] === 'confirm-email' && segments.length === 1) return { kind: 'emailConfirm' };
   if (segments[0] === 'revert-email' && segments.length === 1) return { kind: 'emailRevert' };
-  if (segments[0] === 'forms' && segments.length === 2 && segments[1]) {
-    return { kind: 'form', formToken: segments[1] };
-  }
-  if (segments[0] === 'book' && segments.length === 2 && segments[1]) {
-    return { kind: 'book', bookToken: segments[1] };
-  }
+  const token = tokenRoute(segments);
+  if (token) return token;
   if (segments[0] === 'invite') {
     if (segments.length === 1) return { kind: 'invite' };
     if (segments.length === 2) return { kind: 'invite', invitation: segments[1] };
@@ -394,6 +388,7 @@ function encodeParts(parts: readonly (string | undefined)[]): string[] {
 /** The address of a route, from the root of the site. */
 export function routePath(target: RouteTarget, basePath: string): string {
   const next = settled(target);
+  if (next.kind === 'form' || next.kind === 'book') return tokenPath(next, basePath);
   switch (next.kind) {
     case 'home':
     case 'unknown':
@@ -408,10 +403,6 @@ export function routePath(target: RouteTarget, basePath: string): string {
       return buildUrl('/confirm-email', basePath);
     case 'emailRevert':
       return buildUrl('/revert-email', basePath);
-    case 'form':
-      return buildUrl(`/forms/${encodeURIComponent(next.formToken)}`, basePath);
-    case 'book':
-      return buildUrl(`/book/${encodeURIComponent(next.bookToken)}`, basePath);
     case 'invite':
       return buildUrl(
         next.invitation ? `/invite/${encodeURIComponent(next.invitation)}` : '/invite',
