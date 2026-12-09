@@ -101,6 +101,7 @@ describe('Synced Blocks store, isolation, and live UI', () => {
 
     // A second workspace user who reads the open wiki but NOT the private board sees only 1 usage.
     const secondUserId = [...world.users.keys()].find((id) => id !== workspace.me?.id);
+    expect(secondUserId, 'the seed has a second member').toBeDefined();
     if (secondUserId) {
       const privateWiki = await backend.wiki.createWiki(wsId, {
         title: 'Secret Wiki',

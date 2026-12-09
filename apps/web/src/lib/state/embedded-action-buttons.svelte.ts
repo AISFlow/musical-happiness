@@ -2,8 +2,8 @@
  * What draws and executes declarative `/button` (`/버튼`) action blocks inside
  * the workspace's bodies (`action-button.ts`, `ActionButtonHost.svelte`): set
  * while the workspace's pane is shown, and read by wiki pages, board cards, and
- * course units through `hostFor(containerId, blockId)` — never by diaries,
- * comments, or public shared links.
+ * course units through `host` — never by diaries, comments, or public shared
+ * links.
  */
 import type {
   ActionButtonConfig,
