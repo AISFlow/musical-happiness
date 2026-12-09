@@ -145,9 +145,8 @@ pub struct NewAdminPrivilege<'a> {
 
 /// Input for inserting a row into `privacy_destruction_log` (0% PII).
 ///
-/// The `reason` column is always derived from [`Self::kind`] as a fixed canonical code
-/// (`"operator_erasure"`, `"grace_period_expired"`, `"expired_signup_purged"`) so
-/// free-form operator text can never introduce PII into the destruction register.
+/// Its `reason` is the fixed code of [`Self::kind`] ([`canonical_destruction_reason`]):
+/// no free-form operator text, and so no PII, reaches the destruction register.
 #[derive(Debug, Clone)]
 pub struct NewPrivacyDestruction<'a> {
     /// Irreversible reference digest (`sha256:<hex>`), never raw PII or raw user ID.
@@ -164,8 +163,7 @@ pub struct NewPrivacyDestruction<'a> {
     pub created_at: i64,
 }
 
-/// Metadata passed to `finish_account_erasure_with_audit` so legal destruction and admin
-/// privilege revocation registers are recorded atomically in the erasure transaction.
+/// What `finish_account_erasure_with_audit` records in the registers, in its transaction.
 #[derive(Debug, Clone, Copy)]
 pub struct ErasureAudit<'a> {
     /// Whether this was grace-period erasure or immediate operator erasure.
@@ -181,10 +179,12 @@ pub struct ErasureAudit<'a> {
 /// Fixed zero-PII canonical reason code stored in `privacy_destruction_log.reason`.
 #[must_use]
 pub const fn canonical_destruction_reason(kind: PrivacyDestructionKind) -> &'static str {
+    use PrivacyDestructionKind as K;
     match kind {
-        PrivacyDestructionKind::AccountErasedGrace => "grace_period_expired",
-        PrivacyDestructionKind::AccountErasedOperator => "operator_erasure",
-        PrivacyDestructionKind::ExpiredSignupPurged => "expired_signup_purged",
+        K::AccountErasedGrace => "grace_period_expired",
+        K::AccountErasedOperator | K::OrgPurgedOperator => "operator_erasure",
+        K::ExpiredSignupPurged => "expired_signup_purged",
+        K::OrgPurgedGrace => "org_deletion_grace_expired",
     }
 }
 

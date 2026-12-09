@@ -66,6 +66,7 @@ mod operator_mail;
 mod org;
 mod org_admin;
 mod org_ai;
+mod org_deletion;
 mod org_geo;
 mod org_oidc_domains;
 mod org_webhooks;
@@ -73,6 +74,7 @@ mod organizations;
 mod overview;
 mod page_comments;
 mod page_versions;
+mod passkeys;
 mod password_reset;
 mod plans;
 mod public_links;
@@ -136,10 +138,9 @@ use limits::{
 use crate::app::{App, Device};
 use crate::error::{AppError, Reason};
 
-/// The header that shows a request was sent by a script of the server's own pages, and
-/// its value. A browser does not let another site's page set it, which is one half of
-/// the API's protection against cross-site request forgery; see
-/// [`guard_against_forgery`].
+/// The header that shows a request was sent by a script of the server's own pages, and its value. A
+/// browser does not let another site's page set it, which is one half of the API's protection
+/// against cross-site request forgery; see [`guard_against_forgery`].
 const HEADER_REQUESTED_WITH: &str = "X-Requested-With";
 const HEADER_REQUESTED_WITH_XML: &str = "XMLHttpRequest";
 
@@ -224,6 +225,8 @@ fn routes() -> Routes {
         .merge(onboarding::routes())
         .merge(org::routes())
         .merge(org_admin::routes())
+        .merge(org_deletion::routes())
+        .merge(passkeys::routes())
         .merge(org_ai::routes())
         .merge(org_geo::routes())
         .merge(org_oidc_domains::routes())
@@ -416,8 +419,7 @@ fn is_safe(method: &Method) -> bool {
     matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
-/// The refusal of a request, or of a websocket handshake, that a page of another origin
-/// sent.
+/// The refusal of a request, or of a websocket handshake, that a page of another origin sent.
 pub(crate) fn foreign_origin() -> AppError {
     AppError::forbidden("requests from this origin are not accepted")
         .with_reason(Reason::ForeignOrigin)

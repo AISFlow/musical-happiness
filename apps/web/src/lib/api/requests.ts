@@ -27,6 +27,7 @@ import type { FsrsApi } from '../state/fsrs-types.ts';
 import type { ReaderApi } from '../state/reader-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
+import type { Security } from '../state/security.ts';
 import type { Trips } from '../state/trip-types.ts';
 import type { BoardAutomations } from '../state/board-automation-types.ts';
 import type { Bookings } from '../state/booking-types.ts';
@@ -48,6 +49,7 @@ import { ServerFavorites } from './favorites.ts';
 import { ServerGraph } from './graph.ts';
 import { ServerFileVersions } from './file-versions.ts';
 import type { ApiPath, Http, RequestOptions } from './http.ts';
+import { loadOnce } from './load-once.ts';
 import { ServerMarkdowns } from './markdowns.ts';
 import { ServerNotifications } from './notifications.ts';
 import { ServerPeople } from './people.ts';
@@ -154,25 +156,13 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     ));
   #boardAutomations: Promise<BoardAutomations> | undefined;
   /** What boards compute, fetched as its own chunk the first time one is open (`computed.ts`). */
-  readonly computed = (): Promise<Computed> =>
-    (this.#computed ??= import('./computed.ts').then(
-      ({ ServerComputed }) => new ServerComputed(this.#http),
-      (error: unknown) => {
-        this.#computed = undefined;
-        throw error;
-      },
-    ));
-  #computed: Promise<Computed> | undefined;
+  readonly computed = loadOnce<Computed>(() =>
+    import('./computed.ts').then(({ ServerComputed }) => new ServerComputed(this.#http)),
+  );
   /** Booking pages of office hours, fetched as their own chunk the first time they are shown (`booking-pages.ts`). */
-  readonly bookings = (): Promise<Bookings> =>
-    (this.#bookings ??= import('./booking-pages.ts').then(
-      ({ ServerBookings }) => new ServerBookings(this.#http),
-      (error: unknown) => {
-        this.#bookings = undefined;
-        throw error;
-      },
-    ));
-  #bookings: Promise<Bookings> | undefined;
+  readonly bookings = loadOnce<Bookings>(() =>
+    import('./booking-pages.ts').then(({ ServerBookings }) => new ServerBookings(this.#http)),
+  );
   /** WebDAV device tokens, fetched as their own chunk when account settings open (`dav-tokens.ts`). */
   readonly davTokens = (): Promise<DavTokens> =>
     (this.#davTokens ??= import('./dav-tokens.ts').then(
@@ -220,6 +210,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #fsrs: Promise<FsrsApi> | undefined;
+  /** Passkeys, the step-up and organizations' deletion, fetched as their own chunk (`security.ts`). */
+  readonly security = (): Promise<Security> =>
+    (this.#security ??= import('./security.ts').then(
+      ({ ServerSecurity }) => new ServerSecurity(this.#http),
+      (error: unknown) => {
+        this.#security = undefined;
+        throw error;
+      },
+    ));
+  #security: Promise<Security> | undefined;
   /** The reader of a shared workspace, fetched as its own chunk on first use (`reader.ts`). */
   readonly reader = (): Promise<ReaderApi> =>
     (this.#reader ??= import('./reader.ts').then(

@@ -34,6 +34,8 @@
     homeHref: string;
     onGoHome: () => void;
     onConfirmPassword: (password: string) => Promise<void>;
+    /** Steps up with a passkey instead; offered only where the account has one. */
+    onPasskey?: (() => Promise<void>) | undefined;
   }
 
   let {
@@ -45,6 +47,7 @@
     homeHref,
     onGoHome,
     onConfirmPassword,
+    onPasskey,
   }: Props = $props();
 
   nameWindow(() => [m.operator_title()]);
@@ -140,7 +143,13 @@
       {m.operator_loading()}
     </p>
   {:else if store.status === 'stepUp'}
-    <OperatorStepUpGate mode="inline" {username} {hasPassword} onConfirm={onConfirmPassword} />
+    <OperatorStepUpGate
+      mode="inline"
+      {username}
+      {hasPassword}
+      onConfirm={onConfirmPassword}
+      {onPasskey}
+    />
   {:else if store.status === 'failed'}
     <div class="grid justify-items-start gap-3" data-testid="operator-failed">
       <p class="text-muted-foreground" role="alert">{m.operator_load_failed()}</p>
@@ -235,4 +244,5 @@
   {username}
   {hasPassword}
   onConfirm={onConfirmPassword}
+  {onPasskey}
 />
