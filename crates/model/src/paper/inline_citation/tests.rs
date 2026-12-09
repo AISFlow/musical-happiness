@@ -134,5 +134,5 @@ fn brackets_without_end_are_read_in_linear_time() {
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].start, 99_999);
     let open = "[@a ".repeat(50_000);
-    assert!(find_citations(&open).is_empty());
+    assert_eq!(find_citations(&open), []);
 }
