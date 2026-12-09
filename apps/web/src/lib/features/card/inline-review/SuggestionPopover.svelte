@@ -1,15 +1,19 @@
 <!--
   Anchored popover (or bottom sheet on compact 390px viewports) for inspecting
   one tracked suggestion mark (`suggestionInsert` / `suggestionDelete`) with
-  author, timestamp, and 1-click Accept / Reject actions.
+  author, timestamp, and 1-click Accept / Reject actions. Focus goes into it
+  when it opens and back where it was when it closes; the sheet keeps Tab
+  inside and the shell's parts inert (`coverPane`), as the rail does.
 -->
 <script lang="ts">
   import CheckIcon from '@lucide/svelte/icons/check';
   import XIcon from '@lucide/svelte/icons/x';
+  import { tick } from 'svelte';
   import { on } from 'svelte/events';
 
   import type { DocumentSuggestion } from '$lib/editor/suggestion-actions.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { coverPane } from '$lib/layout/over-pane.svelte.ts';
   import { overlayPresentation } from '$lib/layout/presentation.ts';
   import { page } from '$lib/layout/room.svelte.ts';
 
@@ -54,13 +58,47 @@
     return `left:${left}px;top:${top}px;`;
   });
 
+  coverPane(() => asSheet);
+
   const escapeWatcher = (): (() => void) =>
     on(window, 'keydown', (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
+        event.stopPropagation();
         onClose();
       }
     });
+
+  /** Takes the focus in, keeps Tab inside the sheet, and gives the focus back on closing. */
+  function holdFocus(node: HTMLElement): () => void {
+    const before = document.activeElement;
+    void tick().then(() => {
+      node.querySelector<HTMLElement>('[data-first-focus]')?.focus();
+    });
+    const off = on(node, 'keydown', (event) => {
+      if (event.key === 'Escape') {
+        // Here, before a dialog the popover is in hears it.
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab' || !asSheet) return;
+      const focusables = [...node.querySelectorAll<HTMLElement>('button:not([disabled])')];
+      const [first, last] = [focusables[0], focusables.at(-1)];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+    });
+    return () => {
+      off();
+      if (before instanceof HTMLElement && before.isConnected) before.focus();
+    };
+  }
 </script>
 
 {#if asSheet}
@@ -70,9 +108,11 @@
   class={['ir-popover', asSheet && 'ir-popover-sheet']}
   {style}
   role="dialog"
+  aria-modal={asSheet || undefined}
   aria-label={m.inline_review_suggestion_popover_label()}
   data-testid="suggestion-popover"
   {@attach escapeWatcher}
+  {@attach holdFocus}
 >
   {#if asSheet}
     <div class="ir-sheet-handle" aria-hidden="true"></div>
@@ -80,7 +120,13 @@
   <div class="ir-meta-row">
     <span class="ir-author">{authorName}</span>
     <span>{kindLabel}</span>
-    <button type="button" class="ir-btn ir-btn-ghost" aria-label={m.ui_close()} onclick={onClose}>
+    <button
+      type="button"
+      class="ir-btn ir-btn-ghost"
+      aria-label={m.ui_close()}
+      data-first-focus={canEdit ? undefined : ''}
+      onclick={onClose}
+    >
       <XIcon class="size-3.5" aria-hidden="true" />
     </button>
   </div>
@@ -104,6 +150,7 @@
       <button
         type="button"
         class="ir-btn ir-btn-primary"
+        data-first-focus
         data-testid="suggestion-accept-btn"
         onclick={() => {
           onAccept(suggestion.id);

@@ -138,7 +138,9 @@
   $effect(() => {
     bridge.layout = {
       docked: dockedVisible,
-      overlayOpen: presentation !== 'docked' && (railOpen || bridge.pendingSelection !== undefined),
+      overlayOpen:
+        (presentation !== 'docked' && (railOpen || bridge.pendingSelection !== undefined)) ||
+        (activePopoverSuggestion !== undefined && overlayPresentation(page.stage) === 'sheet'),
     };
   });
 
