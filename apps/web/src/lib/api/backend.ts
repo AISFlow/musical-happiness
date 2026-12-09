@@ -137,6 +137,7 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
     this.presence = this.#live.presence;
     this.privacy = {
       personalData: () => this.personalData(),
+      exportPersonalArchive: () => this.exportPersonalArchive(),
       reconsent: (request) => this.reconsent(request),
       legalPolicy: () => this.legalPolicy(),
     };

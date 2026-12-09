@@ -10,6 +10,7 @@ import type { Doc } from 'yjs';
 
 import type { BoardViewHost } from './board-view-read.ts';
 import type { UnfurlBookmarkFn } from './bookmark-card.ts';
+import type { NoteQueryHost } from './note-query.ts';
 import type { TransclusionHost } from './transclusion-read.ts';
 import type { SuggestionEntry } from './extensions.ts';
 import type { ReferenceDrawing } from './reference-chip.ts';
@@ -43,6 +44,13 @@ export interface BodyReferences extends ReferenceDrawing {
   named: (address: string) => string | undefined;
   /** Whether the reader may see what the identifier names. */
   seen: (id: string) => Promise<boolean>;
+  /**
+   * Makes the page a link by title (`[[Title]]`) waits for, or opens the one
+   * there is; such links are drawn as waiting. A wiki's page alone has it.
+   */
+  stub?: (title: string) => void;
+  /** What the questions of the notes in the body ask (note-query.ts); without it they are their text. */
+  notes?: NoteQueryHost;
 }
 
 export interface BodyEditorProps {
@@ -76,6 +84,11 @@ export interface BodyEditorProps {
    * diary entry's.
    */
   boardViews?: BoardViewHost | undefined;
+  /**
+   * What the questions of the notes of the body ask (note-query.ts): where
+   * it is given, `/` offers one, and each is drawn with what it finds.
+   */
+  notes?: NoteQueryHost | undefined;
   /**
    * The body may show transclusions (that of a card, a page or a unit), drawn
    * and offered by this (transclusion.ts). Without it `![[` and `/` offer

@@ -161,7 +161,6 @@ impl BookmarkClient {
     }
 }
 
-/// Validates an `http://` or `https://` URL through [`crate::egress::check_target`].
 /// What the client is told of a request that failed, with its cause logged (without
 /// the address, which is the member's).
 fn fetch_failure(err: reqwest::Error) -> UnfurlFailure {
@@ -176,6 +175,7 @@ fn fetch_failure(err: reqwest::Error) -> UnfurlFailure {
     failure
 }
 
+/// Validates an `http://` or `https://` URL through [`crate::egress::check_target`].
 fn parse_and_validate_url(raw: &str, addresses: Addresses) -> Result<Url, UnfurlFailure> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {

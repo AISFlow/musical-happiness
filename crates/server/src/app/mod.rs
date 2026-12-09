@@ -1,7 +1,5 @@
 //! The application layer: what the server does, independent of HTTP.
-//!
-//! [`App`] holds the server's shared state. Its operations are spread over the modules of
-//! this directory by area.
+//! [`App`] holds shared state across area modules.
 
 mod about;
 mod accept_language;
@@ -25,6 +23,7 @@ mod board_parts;
 mod board_snapshot;
 mod body_markdown;
 mod body_versions;
+mod booking_pages;
 pub(crate) mod bookmarks;
 mod calendar_feed;
 mod caller;
@@ -56,6 +55,7 @@ mod email_change;
 mod export;
 mod export_markdown;
 mod favorites;
+mod feedback;
 mod file_leases;
 mod file_versions;
 mod files;
@@ -65,6 +65,7 @@ mod goals;
 mod housekeeping;
 mod import;
 mod invitations;
+mod knowledge;
 mod language;
 mod limits;
 mod list_page;
@@ -101,6 +102,7 @@ mod paper_zotero;
 mod passkey_login;
 mod passkeys;
 mod password_reset;
+mod personal_export;
 mod plans;
 mod presence;
 mod privacy_notice;
@@ -158,11 +160,13 @@ pub use stamped::{MAX_AGE as CACHED_READS_MAX_AGE, Reuse};
 pub use startup::{check_database, migrate_database};
 pub(crate) use startup::{open_store, prepare_store};
 pub(crate) use template_stock::start_restock as start_template_restock;
+pub(crate) use trash::DavTrashScope;
 pub(crate) use webhook_drain::start_upkeep as start_webhook_upkeep;
 pub use webhook_drain::tend as tend_webhooks;
 mod form_submissions;
 mod public_links;
 mod shared_reads;
+mod signup_valve;
 mod signups;
 mod sso;
 mod startup;
@@ -198,14 +202,10 @@ pub use ai::{Assisting, Suggesting, ai_key_context};
 pub use audience::{Audience, Former, UnsaidByLink};
 pub(crate) use blob_sink::cover::CoverPlace;
 pub use blob_sink::{BlobCapture, DavPutTarget, SinkOutcome, StreamingBlobSink};
-pub use blocks::ChangeNotification;
-pub use board_forms::OpenBoardForm;
 pub(crate) use body_markdown::comment_text_of_markdown;
 pub use body_markdown::{BodyInMarkdown, MarkdownReader, body_of_markdown};
 pub use caller::{Caller, CallerAuth};
 pub use card_filters::{CardsFilter, CardsOrder, CardsUnder};
-pub use cards::CardPreviews;
-pub use catalogs::StoredCover;
 pub use category_containers::DEFAULT_CATEGORY_CONTAINERS;
 pub use course_events::MEETING_REMINDER_WINDOW_MILLIS;
 pub use course_schedules::CourseEnrollment;
@@ -213,24 +213,22 @@ pub use courses::{
     CREATE_UNIT_DENIED, DELETE_UNIT_DENIED, MOVE_UNIT_DENIED, PATCH_UNIT_DENIED,
     UNDELETE_UNIT_DENIED, UNIT_TRASH_DENIED,
 };
-pub use dav::VerifiedDavToken;
 pub use diaries::{
     CREATE_ENTRY_DENIED, DELETE_ENTRY_DENIED, ENTRY_TRASH_DENIED, EntryAnswer, PATCH_ENTRY_DENIED,
     UNDELETE_ENTRY_DENIED,
 };
-pub use export::ExportedArchive;
 pub(crate) use export::utc_day;
 pub(crate) use files::FILE;
 pub use form_submissions::{FORM_SUBMISSION_WINDOW, FormSubmissions, MAX_FORM_SUBMISSIONS};
-pub use geo::geo_key_context;
-pub use housekeeping::TrashPurged;
 pub use import::{
     BundleLimits, IMPORT_PROPERTIES_DENIED, IMPORT_SPREADSHEET_DENIED, ImportCounts, ImportFormat,
     ImportSummary, ImportWarning, ImportWarningCode, Imported, MAX_REPORTED_WARNINGS,
     ParseImportFormatError, SpreadsheetUpload, require_spreadsheet_board,
 };
 pub use invitations::{Accepting, Admission, Inviting};
-pub use limits::OrgLimits;
+pub use knowledge::{
+    EXPORT_CANVAS_DENIED, IMPORT_CANVAS_DENIED, LINK_MENTION_DENIED, PUT_PROPERTIES_DENIED,
+};
 pub use list_page::{DEFAULT_PER_PAGE, ListPage, MAX_PER_PAGE};
 pub use loose_objects::{RemovedObjects, WRITING_GRACE_MILLIS};
 pub(crate) use migration_hub::InspectScratch;
@@ -278,6 +276,10 @@ pub(crate) use uploads::{PART_IDLE_TIMEOUT, TusPatchAt};
 pub use users::sanitize;
 pub use workspace_graph::{GraphAsked, GraphFocus};
 pub use workspaces::Entered;
+pub use {blocks::ChangeNotification, cards::CardPreviews, catalogs::StoredCover};
+pub use {board_forms::OpenBoardForm, booking_pages::PageOfHost};
+pub use {dav::VerifiedDavToken, export::ExportedArchive, geo::geo_key_context};
+pub use {housekeeping::TrashPurged, limits::OrgLimits};
 
 use std::sync::Arc;
 
@@ -285,11 +287,8 @@ use fvoci_store::Store;
 use tokio_util::task::TaskTracker;
 
 use self::reach::Reach;
-use crate::auth::Authenticator;
-use crate::auth::hash_queue::HashQueue;
-use crate::auth::limiter::LoginLimiter;
-use crate::auth::oidc::dns_txt::TxtResolver;
-use crate::auth::oidc::fetch::Fetcher;
+use crate::auth::oidc::{dns_txt::TxtResolver, fetch::Fetcher};
+use crate::auth::{Authenticator, hash_queue::HashQueue, limiter::LoginLimiter};
 use crate::collab::Collab;
 use crate::config::{Configuration, Settings};
 use crate::metrics::Metrics;
@@ -298,12 +297,7 @@ use crate::search::Search;
 use crate::storage::{BasemapStore, FileBackend};
 use crate::webhook::WebhookClient;
 
-/// The shared state of the server. Cloning is cheap; every clone is the same server.
-///
-/// A handle reaches the rows of one organization, the one its store names
-/// ([`Tenant`](fvoci_store::Tenant)). [`App::scoped`] gives a handle to the same
-/// server that reaches other rows; work that goes on after a request takes its handle
-/// along, and with it the organization.
+/// The shared state of the server; cloning is cheap and shares the same pool/hub.
 #[derive(Debug, Clone)]
 pub struct App {
     inner: Arc<Inner>,
@@ -356,6 +350,10 @@ struct Inner {
     shared_reads: SharedReads,
     /// The limit on what the intake forms take from one address.
     form_submissions: FormSubmissions,
+    /// Per-user rate limiter for self-service PIPA Article 35 portable ZIP exports.
+    personal_exports: personal_export::PersonalExportLimiter,
+    /// Per-user rate limiter for native in-app feedback submissions.
+    feedback_limiter: feedback::FeedbackLimiter,
     /// The plans of the organizations read, kept (`plans::PlanCache`).
     plans: plans::PlanCache,
     /// Revision-exact cache for workspace entry, API token reach, and container access.
@@ -420,17 +418,13 @@ impl App {
     }
 
     /// Overrides the clock of course schedules' "today" in tests; `None` restores the real one.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal test clock mutex is poisoned.
     #[cfg(feature = "test-util")]
     pub fn set_schedule_now_millis(&self, now: Option<i64>) {
         *self
             .inner
             .schedule_now_millis
             .lock()
-            .expect("schedule clock lock poisoned") = now;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = now;
     }
 
     /// The database, as this handle reaches it.
@@ -466,6 +460,12 @@ impl App {
     /// The limit on what the intake forms take from one address.
     pub(crate) fn form_submissions(&self) -> &FormSubmissions {
         &self.inner.form_submissions
+    }
+    fn personal_exports(&self) -> &personal_export::PersonalExportLimiter {
+        &self.inner.personal_exports
+    }
+    fn feedback_limiter(&self) -> &feedback::FeedbackLimiter {
+        &self.inner.feedback_limiter
     }
 
     /// Who has which file open in the editor.

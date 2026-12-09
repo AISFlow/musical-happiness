@@ -394,6 +394,7 @@
             {resolveUser}
             {references}
             boardViews={of === 'entry' ? undefined : boardViews}
+            notes={of === 'entry' ? undefined : references?.notes}
             transclusions={of === 'entry' ? undefined : transclusions}
             {academic}
             {filing}
@@ -421,6 +422,7 @@
         {resolveUser}
         {references}
         boardViews={of === 'entry' ? undefined : boardViews}
+        notes={of === 'entry' ? undefined : references?.notes}
         transclusions={of === 'entry' ? undefined : transclusions}
         class="text-base"
       >

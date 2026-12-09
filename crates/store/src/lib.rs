@@ -1,10 +1,7 @@
 //! SQL storage for the fvoci server, on PostgreSQL 17 or later.
 //! [`Store`] is the one entry point (cheap to clone, safe to share); multi-statement
 //! writes run in a transaction, and the schema is applied by sqlx's migrator.
-//!
-//! No `unsafe` here: what reaches the database as SQL text is held to `&'static str` by
-//! the types of `db.rs`, and `clippy.toml` refuses `leak`s that would make one at run
-//! time (`db.rs` says what door stays open, and why review keeps it shut).
+//! No `unsafe` here: all SQL text stays `&'static str` via `db.rs`.
 #![forbid(unsafe_code)]
 
 mod account_deletion;
@@ -66,6 +63,7 @@ mod email_revert;
 mod entitlements;
 mod error;
 mod favorites;
+mod feedback;
 mod file_refs;
 mod file_versions;
 mod files;
@@ -100,6 +98,7 @@ mod operator_records;
 mod org_admin;
 mod org_ai;
 mod org_deletion;
+mod org_erasure;
 mod org_geo;
 mod org_leaving;
 mod page_copies;
@@ -110,6 +109,7 @@ pub mod paper;
 mod passkeys;
 mod password_reset;
 mod person_names;
+pub mod personal_export;
 mod privacy_notices;
 mod product_stats;
 mod public_links;
@@ -121,6 +121,7 @@ mod search_outbox;
 mod search_text;
 mod server_lock;
 mod sessions;
+mod signup_valve;
 mod signups;
 mod snapshot;
 mod sql_writes;
@@ -162,13 +163,12 @@ pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
 pub use appearances::{AppearanceMutation, CommitCover, ResolvedAppearanceTarget, StoredCoverBlob};
 pub use audit::{AuditEntry, AuditPlace};
-pub use audit_export::AuditExportCutoff;
 pub use blobs::{BlobAttach, BlobCommitOutcome, CompleteTusUpload, SettleReservation};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };
 pub use board_automations::{AutomationGate, AutomationStanding, DueFired};
-pub use board_forms::{FormCard, FormTaken};
+pub use board_forms::{BookingTaken, FormCard, FormTaken, HostPage, OpenBooking, SlotClaim};
 pub use board_ops::{ExportedCardFile, MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
 pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend};
@@ -183,9 +183,7 @@ pub use calendar_feed::{
     CalendarFeedTokenRecord, CalendarFeedWindow, LiveCalendarFeedToken, WorkspaceCalendarFeedItems,
 };
 pub use category_containers::ContainerPlace;
-pub use clock::Clock;
 pub use comment_versions::DEFAULT_COMMENT_VERSIONS_KEPT;
-pub use connect::PoolStatus;
 pub use container_membership::Standing;
 pub use containers::{ContainerAccessFacts, Joined, MemberChange};
 pub use containers_and_blocks::{Creator, NewContainers, StreamBatch, StreamCreateError};
@@ -250,9 +248,10 @@ pub use operator_compliance::{
 pub use org_admin::{Joining, OrgRoleChange, WorkspaceTrashing};
 pub use org_ai::{AI_PROVIDER_ANTHROPIC, ApiKeyChange, OrgAiChange, OrgAiSettings};
 pub use org_deletion::{OrgDeletionAsked, OrgPasskeyRequirement, OrgPurger};
+pub use org_erasure::OrgErasureOutcome;
 pub use org_geo::{GeoApiKeyChange, OrgGeoChange, OrgGeoSettings};
 pub use org_leaving::{Departure, DepartureRefused, MemberRemoval, RemovalRefused};
-pub use pages::Written;
+pub use pages::{Written, notes::MentionCandidate, title_links::StubOutcome};
 pub use passkeys::{
     ChallengeHolder, ChallengePurpose, NewChallenge, PasskeyAdded, PasskeyRemoved, PasskeyStanding,
     PasskeyToAdd, PasskeyUse, StoredPasskey, TakenChallenge,
@@ -280,7 +279,7 @@ pub use storage_quota::{
 pub use subscriptions::WatchedBlock;
 pub use time_entries::{NewStoredTimeEntry, TimeEntryFilter, TimeEntryPatchOutcome, TimeReader};
 pub use today::{DueReminderTitles, DueSoonCardCandidate, TodayWindow};
-pub use trash::{DeletedBlock, DeletedContainer, Purged};
+pub use trash::{DeletedBlock, DeletedContainer, EmptyWorkspaceTrash, Purged};
 pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData, TripRead, is_trip_note};
 pub use unit_reviews::DueReviewCandidate;
 pub use uploads::{ClaimedImportUpload, OpenUploads, TusPatchAdvance, UploadUsage};
@@ -294,6 +293,7 @@ pub use webhook_endpoints::{EndpointChange, EndpointMade, NewEndpointRow};
 pub use workspace_entry::{Entering, EntryRead};
 pub use workspace_graph::{GraphBlock, GraphCards, GraphLink, GraphLinks, RelationTargets};
 pub use workspace_membership::MembershipChange;
+pub use {audit_export::AuditExportCutoff, clock::Clock, connect::PoolStatus};
 
 use db::Scope;
 use observe::Watch;

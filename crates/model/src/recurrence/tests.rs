@@ -932,14 +932,12 @@ fn a_rule_given_to_a_range_gives_the_deadlines_of_its_chain() {
 fn the_next_card_starts_not_done() {
     let (todo, doing, done) = ("o-todo", "o-doing", "o-done");
     let status = CardPropertyDefinition {
-        id: "status".to_owned(),
-        name: "Status".to_owned(),
-        property_type: PropertyType::Select,
         options: vec![
             PropertyOption::new(done.to_owned(), "Done", PropertyColor::Green),
             PropertyOption::new(todo.to_owned(), "Todo", PropertyColor::Gray),
             PropertyOption::new(doing.to_owned(), "Doing", PropertyColor::Blue),
         ],
+        ..CardPropertyDefinition::new("status", "Status", PropertyType::Select)
     };
     let rule = DoneWhen {
         property_id: "status".to_owned(),

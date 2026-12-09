@@ -81,28 +81,84 @@ async fn appearance_rejects_svg_and_oversized_covers_with_zero_quota_leak() {
     ts.teardown().await;
 }
 
+/// Sends `chunks` to `base`'s cover as a form of boundary `cut`, chunked: with no
+/// `Content-Length`, the declared-length check has nothing to refuse, and only the route's
+/// limit on the body as a whole can stop it.
+async fn put_unsized_cover(
+    ts: &crate::common::TestServer,
+    base: &str,
+    chunks: impl Iterator<Item = bytes::Bytes> + Send + 'static,
+) -> crate::common::ApiResponse {
+    crate::common::Client::send(
+        ts.client
+            .request(reqwest::Method::PUT, &format!("{base}/cover"))
+            .header("Content-Type", "multipart/form-data; boundary=cut")
+            .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
+                chunks.map(Ok::<_, std::io::Error>),
+            ))),
+    )
+    .await
+}
+
+/// 82 chunks of 64 KiB: 5 MiB and 128 KiB, past the image's limit and the form's allowance.
+const FILLER_CHUNKS: usize = 82;
+
 #[tokio::test]
 async fn a_cover_form_of_no_declared_length_is_cut_off_at_the_cover_limit() {
-    // Without a `Content-Length` the declared-length check cannot refuse the request, and
-    // a part that is not the file is read past on the way to it: the body as a whole is
-    // what the limit holds, so a large part before the file is refused, not read through.
+    // A part that is not the file is read past on the way to it: the body as a whole is
+    // what the limit holds, so filler before a small, valid image is refused, not read.
     let ts = Setup::native().start().await.init_basic().await;
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
     let base = format!("{TEST_WS}/appearances/container/{}", board.id);
-    let filler = vec![b'a'; 5 * 1024 * 1024 + 128 * 1024];
-    let form = Form::new().part("filler", Part::stream(filler)).part(
-        "file",
-        Part::bytes(TINY_PNG.to_vec()).file_name("cover.png"),
+    let filler_head = "--cut\r\nContent-Disposition: form-data; name=\"filler\"\r\n\r\n";
+    let file_head = "\r\n--cut\r\nContent-Disposition: form-data; name=\"file\"; \
+                     filename=\"cover.png\"\r\nContent-Type: image/png\r\n\r\n";
+    let chunks = std::iter::once(bytes::Bytes::from(filler_head))
+        .chain(std::iter::repeat_n(
+            bytes::Bytes::from(vec![b'a'; 64 * 1024]),
+            FILLER_CHUNKS,
+        ))
+        .chain([
+            bytes::Bytes::from(file_head),
+            bytes::Bytes::from_static(TINY_PNG),
+            bytes::Bytes::from("\r\n--cut--\r\n"),
+        ]);
+    let response = put_unsized_cover(&ts, &base, chunks).await;
+    assert_eq!(
+        response.status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "{}",
+        response.text()
     );
-    crate::common::Client::send(
-        ts.client
-            .request(reqwest::Method::PUT, &format!("{base}/cover"))
-            .multipart(form),
-    )
-    .await
-    .check_status(StatusCode::PAYLOAD_TOO_LARGE);
+    let shown: PageAppearance = ts.client.get(&base).await.ok_json();
+    assert_eq!(shown.cover_kind, CoverKind::None);
+
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_cover_form_whose_part_header_never_ends_is_cut_off_at_the_cover_limit() {
+    // The parser buffers a part's headers until they end: one that never does is held to
+    // the same limit as the body, not read to the end of the stream.
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let base = format!("{TEST_WS}/appearances/container/{}", board.id);
+    let head = "--cut\r\nContent-Disposition: form-data; name=\"note\"\r\nX: ";
+    let chunks = std::iter::once(bytes::Bytes::from(head)).chain(std::iter::repeat_n(
+        bytes::Bytes::from(vec![b'a'; 64 * 1024]),
+        FILLER_CHUNKS,
+    ));
+    let response = put_unsized_cover(&ts, &base, chunks).await;
+    assert_eq!(
+        response.status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "{}",
+        response.text()
+    );
     let shown: PageAppearance = ts.client.get(&base).await.ok_json();
     assert_eq!(shown.cover_kind, CoverKind::None);
 

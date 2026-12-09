@@ -200,6 +200,8 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/image-zoom.ts',
         'src/lib/editor/katex.css',
         'src/lib/editor/math.ts',
+        // What draws a question of the notes in its place, given by the page; nothing it imports.
+        'src/lib/editor/note-query-read.ts',
         'src/lib/editor/reference-chip.ts',
         'src/lib/editor/render-blocks.ts',
         'src/lib/editor/render-table.ts',

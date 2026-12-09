@@ -24,9 +24,14 @@ import type {
   ContainerRole,
   CopiedContainerOutput,
   CopyToWorkspaceInput,
+  DavTrashScope,
+  DeletedDavItem,
   DeletedItem,
   DownloadedFile,
   DownloadOptions,
+  EmptyTrashResult,
+  FeedbackSubmissionRequest,
+  FeedbackSubmitted,
   ImportOptions,
   ImportSummary,
   Paging,
@@ -70,12 +75,19 @@ import { visibleTemplates } from './seed-templates.ts';
 import { copy, LIMITS, memberOf } from './shapes.ts';
 import * as spaces from './spaces.ts';
 import { MemoryTime } from './time.ts';
-import { deletedContainersOf } from './trash.ts';
+import {
+  deletedContainersOf,
+  deletedDavNodesOf,
+  emptyWorkspaceTrashInWorld,
+  purgeDeletedContainerInWorld,
+  removeDeletedDavNodeInWorld,
+} from './trash.ts';
 import { MemoryWatches } from './unit-watch.ts';
 import { usersAmong, usersMatching, usersNamed } from './users.ts';
 import { MemorySpreadsheetImports } from './spreadsheet-import.ts';
 import { MemoryWikis } from './wikis.ts';
 import type { World } from './world.ts';
+import { MemoryKnowledge } from './knowledge.ts';
 import type { Trips } from '../trip-types.ts';
 import type { StarterTemplates, WikiRevisions } from '../wiki-revisions-types.ts';
 import type { FsrsApi } from '../fsrs-types.ts';
@@ -150,6 +162,14 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     },
   };
   readonly markdown = new MemoryMarkdowns(this, (signal) => this.gate('markdown', signal));
+  /** What pages say of each other (`knowledge.ts`); no ZIP of a vault is written here. */
+  readonly knowledge = new MemoryKnowledge({
+    world: this.world,
+    userId: this.userId,
+    wiki: this.wiki,
+    createCard: (boardId, draft) => this.createCard(boardId, draft),
+    gate: () => this.gate('knowledge'),
+  });
   readonly reactions = new MemoryReactions(this, () => this.gate('reactions'));
   readonly time = new MemoryTime(this, () => this.gate('time'));
   readonly spreadsheets = new MemorySpreadsheetImports(this, () => this.gate('spreadsheets'));
@@ -301,6 +321,53 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   async deletedContainers(workspaceId: string, paging?: Paging): Promise<DeletedItem[]> {
     await this.gateWorkspace('deletedContainers', workspaceId);
     return deletedContainersOf(this.world, this.userId, workspaceId, paging);
+  }
+  async purgeDeletedContainer(workspaceId: string, containerId: string): Promise<void> {
+    await this.gateWorkspace('purgeDeletedContainer', workspaceId);
+    purgeDeletedContainerInWorld(this.world, this.userId, workspaceId, containerId);
+  }
+  async emptyWorkspaceTrash(workspaceId: string): Promise<EmptyTrashResult> {
+    await this.gateWorkspace('emptyWorkspaceTrash', workspaceId);
+    return emptyWorkspaceTrashInWorld(this.world, this.userId, workspaceId);
+  }
+  async deletedDavNodes(
+    workspaceId: string,
+    scope: DavTrashScope,
+    paging?: Paging,
+  ): Promise<DeletedDavItem[]> {
+    await this.gateWorkspace('deletedDavNodes', workspaceId);
+    return deletedDavNodesOf(this.world, this.userId, workspaceId, scope, paging);
+  }
+  async restoreDeletedDavNode(
+    workspaceId: string,
+    nodeId: string,
+    scope: DavTrashScope,
+  ): Promise<void> {
+    await this.gateWorkspace('restoreDeletedDavNode', workspaceId);
+    removeDeletedDavNodeInWorld(this.world, this.userId, workspaceId, scope, nodeId);
+  }
+  async purgeDeletedDavNode(
+    workspaceId: string,
+    nodeId: string,
+    scope: DavTrashScope,
+  ): Promise<void> {
+    await this.gateWorkspace('purgeDeletedDavNode', workspaceId);
+    removeDeletedDavNodeInWorld(this.world, this.userId, workspaceId, scope, nodeId);
+  }
+  async submitFeedback(request: FeedbackSubmissionRequest): Promise<FeedbackSubmitted> {
+    await this.gate('submitFeedback');
+    const createdAt = this.world.now();
+    const id = this.world.newId();
+    this.world.feedbackSubmissions.push({
+      id,
+      userId: this.userId,
+      category: request.category,
+      summary: request.summary.trim(),
+      message: request.message.trim(),
+      contactEmail: request.contactEmail?.trim() ?? '',
+      createdAt,
+    });
+    return { id, createdAt };
   }
   async searchBoards(workspaceId: string, query: string): Promise<Container[]> {
     await this.gateWorkspace('searchBoards', workspaceId);

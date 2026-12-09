@@ -6,6 +6,8 @@ mod accounting;
 mod actions;
 #[path = "workspace_operations/appearances.rs"]
 mod appearances;
+#[path = "workspace_operations/boards.rs"]
+mod boards;
 #[path = "workspace_operations/catalogs.rs"]
 mod catalogs;
 #[path = "workspace_operations/files.rs"]
@@ -16,6 +18,8 @@ mod fsrs;
 mod goals;
 #[path = "workspace_operations/identity.rs"]
 mod identity;
+#[path = "workspace_operations/knowledge.rs"]
+mod knowledge;
 #[path = "workspace_operations/library.rs"]
 mod library;
 #[path = "workspace_operations/lifecycle.rs"]
@@ -32,6 +36,8 @@ mod seals;
 mod service;
 #[path = "workspace_operations/shared.rs"]
 mod shared;
+#[path = "workspace_operations/trash_valve.rs"]
+mod trash_valve;
 #[path = "workspace_operations/trips.rs"]
 mod trips;
 
@@ -320,7 +326,7 @@ impl Case {
 
 /// What each operation of the instance's operator answers the first founder, its
 /// operator; the later founder is refused every one (403).
-const OPERATOR_STATUSES: [(&str, u16); 22] = [
+const OPERATOR_STATUSES: [(&str, u16); 28] = [
     ("operatorOverview", 200),
     ("operatorUpdatePolicies", 200),
     ("operatorSearchUsers", 200),
@@ -343,6 +349,12 @@ const OPERATOR_STATUSES: [(&str, u16); 22] = [
     ("operatorLookupMailSuppression", 200),
     ("operatorSuppressMailAddress", 200),
     ("operatorLiftMailSuppression", 200),
+    ("operatorGetSignupValve", 200),
+    ("operatorSetSignupValve", 200),
+    ("operatorListWaitlist", 200),
+    ("operatorEraseWaitlistEntry", 204),
+    ("operatorListFeedback", 200),
+    ("operatorDeleteFeedback", 204),
 ];
 
 #[tokio::test]
@@ -365,14 +377,11 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         .await;
     fvoci_server::search::tend(&server.app).await;
     let mut first = Case::founder(&server, &smtp, "parity-first", Vec::new()).await;
+    trash_valve::exercise_trash(&mut first, &server).await;
     actions::exercise(&mut first).await;
     search_content(&mut first, &index).await;
     ask_the_assistant(&mut first).await;
-    keep_a_diary(&mut first).await;
-    keep_webhooks(&mut first).await;
-    trips::exercise(&mut first).await;
-    fsrs::exercise(&mut first).await;
-    goals::exercise(&mut first).await;
+    exercise_spaces_and_boards(&mut first).await;
     lifecycle::exercise(&mut first, &server).await;
     reader::exercise(&mut first, &site.url).await;
     library::exercise(&mut first, &server).await;
@@ -385,16 +394,13 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     mail_events::exercise(&mut first, &server, &sns).await;
     first.assert_complete();
     let mut second = Case::founder(&server, &smtp, "parity-other", first.identifiers).await;
+    trash_valve::exercise_trash(&mut second, &server).await;
     actions::exercise(&mut second).await;
     // The index now answers every search with the cards of both founders: what is the
     // first's is forbidden to the second, as everywhere here.
     search_content(&mut second, &index).await;
     ask_the_assistant(&mut second).await;
-    keep_a_diary(&mut second).await;
-    keep_webhooks(&mut second).await;
-    trips::exercise(&mut second).await;
-    fsrs::exercise(&mut second).await;
-    goals::exercise(&mut second).await;
+    exercise_spaces_and_boards(&mut second).await;
     lifecycle::exercise(&mut second, &server).await;
     reader::exercise(&mut second, &site.url).await;
     library::exercise(&mut second, &server).await;
@@ -455,6 +461,18 @@ fn assert_operator_parity(
             "{operation} returns the same fields and collection contents in both organizations"
         );
     }
+}
+
+/// The founder's diary, webhooks, trips and flashcards, and what boards compute and book.
+async fn exercise_spaces_and_boards(case: &mut Case) {
+    keep_a_diary(case).await;
+    keep_webhooks(case).await;
+    trips::exercise(case).await;
+    knowledge::exercise(case).await;
+    fsrs::exercise(case).await;
+    goals::exercise(case).await;
+    boards::computed(case).await;
+    boards::booking(case).await;
 }
 
 /// The server both founders sign up on, with the fakes of the services it calls.
@@ -650,8 +668,13 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
         return json!("<instance-role>");
     }
     match value {
+        // The times of a booking page's slots count from the moment it is read.
         Value::Number(_)
-            if field.ends_with("At") || matches!(field, "deleteAfter" | "purgeAfter") =>
+            if field.ends_with("At")
+                || matches!(
+                    field,
+                    "deleteAfter" | "purgeAfter" | "start" | "end" | "slotStart" | "slotEnd"
+                ) =>
         {
             json!("<time>")
         }
@@ -693,10 +716,20 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
             values.sort_by_cached_key(Value::to_string);
             Value::Array(values)
         }
+        // The computed values of a board, and those of a formula tried on it, are named by
+        // their card's identifier.
         Value::Object(fields) => Value::Object(
             fields
                 .iter()
-                .map(|(key, value)| (key.clone(), comparable_response(value, key, founder)))
+                .map(|(key, value)| {
+                    let by_card = matches!(field, "cards" | "values");
+                    let named = if by_card && uuid::Uuid::try_parse(key).is_ok() {
+                        "<generated>".to_owned()
+                    } else {
+                        key.clone()
+                    };
+                    (named, comparable_response(value, key, founder))
+                })
                 .collect(),
         ),
         _ => value.clone(),

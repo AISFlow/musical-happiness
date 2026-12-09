@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::{FILE_SCHEME, USER_SCHEME, VIEW_SCHEME};
 
 mod names;
+mod vault_links;
 
 pub(crate) use names::{ExportPlaces, Exported, Names, relative};
 
@@ -423,12 +424,7 @@ impl Writer<'_> {
             return format!("[[{id}]]");
         };
         if let Some((to, title)) = exported.places.blocks.get(id) {
-            let link = if within == Within::Summary {
-                exported.link_in_summary(to)
-            } else {
-                exported.link(to)
-            };
-            return format!("[{}]({link})", escape(title, Line::Inside, within));
+            return exported.block_link(to, title, within);
         }
         match exported.places.titles.get(id) {
             Some(title) => escape(title, Line::Inside, within),

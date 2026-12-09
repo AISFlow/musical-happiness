@@ -23,6 +23,7 @@ import {
 import { BoardWrites, cardWritesOf, viewWritesOf } from './board-writes.ts';
 import type { BoardStore } from './board.svelte.ts';
 import { CardPreviews } from './card-previews.svelte.ts';
+import { ComputedValues } from './computed-values.svelte.ts';
 import { CardStore } from './card.svelte.ts';
 import { joinedPermissions, JoinOnWrite } from './join-on-write.ts';
 import { lastCommentsOf } from './last-comments.ts';
@@ -68,6 +69,7 @@ export class BoardRuntime {
   readonly propertyMoves;
 
   #previews: CardPreviews | undefined;
+  #computed: ComputedValues | undefined;
   #refreshing = 0;
   #stopWatching: (() => void) | undefined;
   #evictionGen = 0;
@@ -117,6 +119,10 @@ export class BoardRuntime {
     return (this.#previews ??= new CardPreviews(this.store.workspace.backend, this.store.boardId));
   }
 
+  get computed(): ComputedValues {
+    return (this.#computed ??= new ComputedValues(this.store.workspace, this.store.boardId));
+  }
+
   isClosed(): boolean {
     return this.#closed;
   }
@@ -157,6 +163,7 @@ export class BoardRuntime {
     this.#refreshing += 1;
     this.lastComments.cancel();
     this.#previews?.dispose();
+    this.#computed?.pause();
     this.#stopWatching?.();
     this.#stopWatching = undefined;
     this.closeCard();
@@ -169,6 +176,7 @@ export class BoardRuntime {
     [store.status, store.missing] = ['loading', false];
     try {
       this.#listen();
+      this.#computed?.resume();
       const [board, views, cards, members, permissions] = await readBoard(
         store.workspace,
         store.boardId,
@@ -205,6 +213,7 @@ export class BoardRuntime {
     store.visit += 1;
     const visit = store.visit;
     this.#listen();
+    this.#computed?.resume();
     try {
       await this.refresh();
     } finally {

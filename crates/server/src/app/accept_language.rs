@@ -132,7 +132,7 @@ fn language_of(settings: &UserSettings, accept_language: Option<&str>) -> Langua
 /// 0 to 1, is none.
 ///
 /// `None` for a header that names no language of the server's.
-fn accepted_language(header: &str) -> Option<Language> {
+pub(super) fn accepted_language(header: &str) -> Option<Language> {
     let mut ranges: Vec<(&str, f32)> = header.split(',').filter_map(range_of).collect();
     // Stable: ranges of the same weight stay in the order the header gives them.
     ranges.sort_by(|(_, one), (_, other)| other.total_cmp(one));

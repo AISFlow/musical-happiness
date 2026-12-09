@@ -78,6 +78,7 @@ impl Default for Configuration {
             serve_admin_socket: false,
             admin_socket_path: "/var/tmp/fvoci_local.socket".to_owned(),
             allow_public_links: false,
+            feedback_form_token: String::new(),
             feature_flags: BTreeMap::new(),
             name_display: "username".to_owned(),
             show_email_addresses: false,
