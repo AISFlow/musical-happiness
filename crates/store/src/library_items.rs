@@ -2,7 +2,7 @@
 //! item key, each the owner's own or shared with a workspace they are a member of, with
 //! the WebDAV file of the item's space that backs it.
 
-use std::collections::{BTreeMap, HashMap};
+mod plan;
 
 use fvoci_model::WorkspaceRole;
 use fvoci_model::dav::library_item::{
@@ -11,6 +11,7 @@ use fvoci_model::dav::library_item::{
 };
 use fvoci_model::paper::ParsedBibEntry;
 
+pub(crate) use self::plan::plan_bib_upserts;
 use crate::Store;
 use crate::dav::tree;
 use crate::db::{FromRow, Id, LockRank, OptId, Param, Row, RowLock, Scope, Time};
@@ -273,131 +274,6 @@ pub(crate) async fn lock_existing_bib_matches_in_tx(
             RowLock::Update,
         ));
     scope.all(lock_sql).await
-}
-
-fn merge_bib_entry(
-    owner_id: &str,
-    default_vis: &LibraryVisibility,
-    entry: &ParsedBibEntry,
-    prev: Option<&LibraryItem>,
-) -> UpsertLibraryItem {
-    match prev {
-        Some(p) => UpsertLibraryItem {
-            owner_id: owner_id.to_owned(),
-            library_id: p.library_id,
-            item_key: p.item_key.clone(),
-            visibility: p.visibility.clone(),
-            title: entry.title.clone().or_else(|| p.title.clone()),
-            authors: entry.authors.clone().or_else(|| p.authors.clone()),
-            year: entry.year.or(p.year),
-            doi: entry.doi.clone().or_else(|| p.doi.clone()),
-            venue: entry.venue.clone().or_else(|| p.venue.clone()),
-            citekey: entry.citekey.clone().or_else(|| p.citekey.clone()),
-            dav_node_id: p.dav_node_id.clone(),
-        },
-        None => UpsertLibraryItem {
-            owner_id: owner_id.to_owned(),
-            library_id: ZoteroLibraryId::User(1),
-            item_key: entry.item_key.clone(),
-            visibility: default_vis.clone(),
-            title: entry.title.clone(),
-            authors: entry.authors.clone(),
-            year: entry.year,
-            doi: entry.doi.clone(),
-            venue: entry.venue.clone(),
-            citekey: entry.citekey.clone(),
-            dav_node_id: None,
-        },
-    }
-}
-
-pub(crate) fn plan_bib_upserts(
-    owner_id: &str,
-    default_vis: &LibraryVisibility,
-    valid: &[&ParsedBibEntry],
-    mut pool: Vec<LibraryItem>,
-) -> Result<(u32, u32, Vec<UpsertLibraryItem>), StoreError> {
-    let (mut by_doi, mut by_ck, mut by_key) = (HashMap::new(), HashMap::new(), HashMap::new());
-    for (i, it) in pool.iter().enumerate() {
-        if let Some(ref d) = it.doi {
-            by_doi.entry(d.to_ascii_lowercase()).or_insert(i);
-        }
-        if let Some(ref c) = it.citekey {
-            by_ck.entry(c.clone()).or_insert(i);
-        }
-        by_key.entry(it.item_key.as_str().to_owned()).or_insert(i);
-    }
-    let mut planned: BTreeMap<(String, String), UpsertLibraryItem> = BTreeMap::new();
-    let (mut imported, mut updated) = (0_u32, 0_u32);
-    for entry in valid {
-        let hit = entry
-            .doi
-            .as_deref()
-            .and_then(|d| by_doi.get(&d.to_ascii_lowercase()).copied())
-            .or_else(|| {
-                entry.citekey.as_deref().and_then(|c| {
-                    by_ck
-                        .get(c)
-                        .copied()
-                        .filter(|&i| entry.doi.is_none() || pool[i].doi.is_none())
-                })
-            })
-            .or_else(|| by_key.get(entry.item_key.as_str()).copied());
-        let merged = merge_bib_entry(owner_id, default_vis, entry, hit.map(|i| &pool[i]));
-        merged
-            .check_lengths()
-            .map_err(|_| StoreError::InvalidInput("a field of the library item is too long"))?;
-        if hit.is_some() {
-            updated += 1;
-        } else {
-            imported += 1;
-        }
-        let idx = if let Some(i) = hit {
-            let p = &mut pool[i];
-            (p.title, p.authors, p.year) =
-                (merged.title.clone(), merged.authors.clone(), merged.year);
-            (p.doi, p.venue, p.citekey) = (
-                merged.doi.clone(),
-                merged.venue.clone(),
-                merged.citekey.clone(),
-            );
-            i
-        } else {
-            let i = pool.len();
-            pool.push(LibraryItem {
-                org_id: String::new(),
-                owner_id: merged.owner_id.clone(),
-                library_id: merged.library_id,
-                item_key: merged.item_key.clone(),
-                visibility: merged.visibility.clone(),
-                title: merged.title.clone(),
-                authors: merged.authors.clone(),
-                year: merged.year,
-                doi: merged.doi.clone(),
-                venue: merged.venue.clone(),
-                citekey: merged.citekey.clone(),
-                dav_node_id: merged.dav_node_id.clone(),
-                created_at: 0,
-                updated_at: 0,
-            });
-            i
-        };
-        if let Some(ref d) = merged.doi {
-            by_doi.insert(d.to_ascii_lowercase(), idx);
-        }
-        if let Some(ref c) = merged.citekey {
-            by_ck.insert(c.clone(), idx);
-        }
-        by_key.insert(merged.item_key.as_str().to_owned(), idx);
-        planned.insert(
-            (
-                merged.library_id.to_string(),
-                merged.item_key.as_str().to_owned(),
-            ),
-            merged,
-        );
-    }
-    Ok((imported, updated, planned.into_values().collect()))
 }
 
 impl Store {

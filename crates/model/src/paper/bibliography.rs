@@ -104,7 +104,7 @@ pub fn parse_bibliography(
     }
     let text = std::str::from_utf8(bytes).map_err(|_| BibliographyParseError::NotUtf8)?;
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-    let format = format_hint.unwrap_or_else(|| detect_format(text));
+    let format = format_hint.unwrap_or_else(|| detect_bibliography_format(text));
     let raw_entries = match format {
         BibliographyFormat::BibTex => parse_bibtex(text)?,
         BibliographyFormat::Ris => parse_ris(text)?,
@@ -117,7 +117,11 @@ pub fn parse_bibliography(
     Ok(raw_entries)
 }
 
-fn detect_format(text: &str) -> BibliographyFormat {
+/// Which tagged-text format `text` is, by the first of its lines that begins one (RIS's
+/// `TY  -`, BibTeX's `@`, an EndNote tag): lines before it, such as a vendor's header
+/// above RIS, are passed over. BibTeX when no line begins one.
+#[must_use]
+pub fn detect_bibliography_format(text: &str) -> BibliographyFormat {
     for line in text.lines() {
         let trimmed = line.trim_start();
         if trimmed.is_empty() {

@@ -77,7 +77,7 @@ fn deck() -> Vec<u8> {
     .expect("the deck");
     drop(conn);
     let bytes = std::fs::read(&path).expect("bytes");
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).expect("the deck's temp dir is removed");
     zip_of(&[("collection.anki2", &bytes)])
 }
 
@@ -144,10 +144,9 @@ async fn academic_imports_stay_in_the_organization_that_made_them() {
         in_b["totalCount"], 0,
         "organization B has none of A's cards: {in_b}"
     );
-    let library_b = client
-        .get(&format!("{b_ws}/library/items?scope=all"))
-        .await
-        .value();
+    let library_b = client.get(&format!("{b_ws}/library/items?scope=all")).await;
+    library_b.check_ok();
+    let library_b = library_b.value();
     assert!(
         !library_b.to_string().contains("Organization A's paper"),
         "{library_b}"

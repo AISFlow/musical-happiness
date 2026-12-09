@@ -62,6 +62,8 @@ pub struct BatchImportBibliographyResult {
     pub updated: u32,
     /// Count of skipped empty entries.
     pub skipped: u32,
+    /// Count of private entries left out as they match an item shared in a workspace.
+    pub left_shared: u32,
     /// Up to 50 created/updated items ready for HTTP response rendering.
     pub items: Vec<VisibleLibraryItemRow>,
 }
@@ -421,6 +423,7 @@ impl Store {
                 imported: 0,
                 updated: 0,
                 skipped,
+                left_shared: 0,
                 items: Vec::new(),
             });
         }
@@ -434,7 +437,7 @@ impl Store {
         let unheld = self
             .with_conn(async |scope| bib_matches_in_tx(scope, owner_id, &valid).await)
             .await?;
-        let (_, _, planned) = plan_bib_upserts(owner_id, &default_vis, &valid, unheld)?;
+        let (_, _, _, planned) = plan_bib_upserts(owner_id, &default_vis, &valid, unheld)?;
         let analyses: Vec<_> = planned
             .into_iter()
             .map(|upsert| {
@@ -458,7 +461,7 @@ impl Store {
                 }
             }
             let existing = lock_existing_bib_matches_in_tx(scope, owner_id, &valid).await?;
-            let (imported, updated, upserts) =
+            let (imported, updated, left, upserts) =
                 plan_bib_upserts(owner_id, &default_vis, &valid, existing)?;
             let mut view_keys: Vec<(ZoteroLibraryId, ZoteroItemKey)> = Vec::new();
             for (at, upsert) in upserts.into_iter().enumerate() {
@@ -485,6 +488,7 @@ impl Store {
                 imported,
                 updated,
                 skipped,
+                left_shared: left,
                 items,
             })
         })

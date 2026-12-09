@@ -95,7 +95,7 @@ async fn run_commit_pipeline(
             commit_spreadsheet(app, &job, slot, &existing).await?
         }
         MigrationFormat::Bibliography => academic::commit_bibliography(app, &job).await?,
-        MigrationFormat::Anki => academic::commit_anki(app, &job, &existing).await?,
+        MigrationFormat::Anki => academic::commit_anki(app, &job).await?,
         MigrationFormat::CommonCartridge => {
             academic::commit_cartridge(app, &job, &existing).await?
         }

@@ -135,20 +135,24 @@ quick-xml = { version = "0.41", default-features = false }
 object_store = { version = "0.14", default-features = false, features = ["aws"] }
 rcgen = "0.14"
 reqwest = { version = "0.13", default-features = false, features = ["form", "json", "multipart", "rustls"] }
+# SQLite, for the collection of an Anki deck (`.apkg`) the migration hub reads, in the
+# server's process: SQLite is its own file format's reference reader, fuzzed against
+# corrupt databases. The collection is copied out of the package, at most 256 MiB, to a
+# file under the server's temporary directory that is removed on every path, the
+# deadline's included. It is opened read-only and `query_only`, defensive, with views,
+# triggers, extensions and attached databases off and its schema untrusted. A collection
+# with a virtual table, or a generated column in a table read, is refused, so that no SQL
+# of the file's own runs. Values, statements, a table's columns and an expression's depth
+# are limited, SQLite's heap is held to 128 MiB, and a progress handler ends every
+# statement past the import's deadline. Only the hub's fixed reads run and none sorts, so
+# SQLite writes no file of its own; a note is read only within 256 KiB, and the notes
+# together within 64 MiB. `bundled` builds the library (public domain) into the binary;
+# `libsqlite3-sys` 0.40 is the version sqlx's lock entry has already. License: MIT.
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "hooks", "limits"] }
 # The system calls of the PDF reader's child and of what holds it, safe: its limits, its
 # death with the server, no new privileges, the memory of the host (fvoci-pdf-text).
 # The version in the tree already (procfs).
 # License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
-# SQLite, for the collection of an Anki deck (`.apkg`) the migration hub reads: the file
-# is opened read-only from a temporary copy, defensive, with views, triggers, the trusted
-# schema and extensions off, a progress handler that ends every statement past its
-# budget and limits on every value's length, and only the hub's fixed SELECTs run on it.
-# It runs in the server's process, unlike the PDF reader's child: SQLite is its own file
-# format's reference reader, fuzzed against corrupt databases, and what it is given here
-# is one capped file no statement of the file's own may run on. `bundled` builds the
-# library (public domain) into the binary; `libsqlite3-sys` 0.40 is the version sqlx's
-# lock entry has already. License: MIT.
-rusqlite = { version = "0.43", default-features = false, features = ["bundled", "hooks", "limits"] }
 rustix = { version = "0.38.44", default-features = false, features = ["std", "process", "system", "thread"] }
 # The PDF reader's child loads its filter of system calls with it (seccomp); the filter
 # is built by hand (fvoci-pdf-text's child/confine/seccomp.rs), not by its compiler.

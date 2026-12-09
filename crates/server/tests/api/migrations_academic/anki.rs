@@ -49,7 +49,7 @@ fn collection(schema: &str) -> Vec<u8> {
     }
     drop(conn);
     let bytes = std::fs::read(&path).expect("bytes");
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).expect("the deck's temp dir is removed");
     bytes
 }
 
@@ -157,6 +157,39 @@ async fn a_deck_becomes_my_cards_with_their_schedules_and_its_media_a_private_co
     // Another member's cards are theirs alone.
     let peer = ts.add_user("peer").await;
     assert_eq!(my_cards(&peer).await.total_count, 0);
+    ts.teardown().await;
+}
+
+/// Cards that cannot be stored once the deck's media course is made: the course is
+/// deleted and purged, so that the failed import leaves no course, no file and nothing
+/// in the Trash. The owner of the tables makes every card's insert fail.
+#[tokio::test]
+async fn a_deck_whose_cards_cannot_be_stored_leaves_no_media_course() {
+    let ts = Setup::native().start().await.init_basic().await;
+    for statement in [
+        "CREATE FUNCTION test_no_card() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+         RAISE EXCEPTION 'no card is stored'; END $$",
+        "CREATE TRIGGER test_no_card BEFORE INSERT ON fsrs_cards \
+         FOR EACH ROW EXECUTE FUNCTION test_no_card()",
+    ] {
+        ts.execute_as_owner(statement).await;
+    }
+    let containers = count_rows(&ts, "containers").await;
+    let files = count_rows(&ts, "files").await;
+    let upload_id = upload(&ts.client, "vocab.apkg", &sample_apkg()).await;
+    let failed = commit(&ts.client, &json!({ "uploadId": upload_id })).await;
+    assert!(failed.status.is_server_error(), "{}", failed.status);
+    assert_eq!(
+        count_rows(&ts, "containers").await,
+        containers,
+        "the media course is purged, not left in the Trash"
+    );
+    assert_eq!(
+        count_rows(&ts, "files").await,
+        files,
+        "and its medium with it"
+    );
+    assert_eq!(count_rows(&ts, "fsrs_cards").await, 0);
     ts.teardown().await;
 }
 

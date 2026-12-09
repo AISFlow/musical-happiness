@@ -15,7 +15,7 @@ pub(crate) const ENDNOTE_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" ?><
 pub(crate) const ENW: &str = "%0 Journal Article\n%A LeCun, Yann\n%T Deep learning\n%J Nature\n%V 521\n%D 2015\n%R 10.1038/nature14539\n\n%0 Conference Proceedings\n%A Vaswani, Ashish\n%T Attention Is All You Need\n%B NeurIPS\n%D 2017\n";
 
 #[tokio::test]
-async fn endnote_xml_lands_in_the_importers_library_and_a_second_import_adds_nothing() {
+async fn endnote_xml_lands_in_the_importers_library_and_a_second_import_merges_by_doi() {
     let ts = Setup::native().start().await.init_basic().await;
     let upload_id = upload(&ts.client, "My Library.xml", ENDNOTE_XML.as_bytes()).await;
     let inspected = inspect(&ts.client, &upload_id).await.value();
@@ -65,8 +65,9 @@ async fn endnote_xml_lands_in_the_importers_library_and_a_second_import_adds_not
     let peer = ts.add_user("peer").await;
     let theirs = peer
         .get(&format!("{TEST_WS}/library/items?scope=all"))
-        .await
-        .value();
+        .await;
+    theirs.check_ok();
+    let theirs = theirs.value();
     assert!(!theirs.to_string().contains("Deep learning"), "{theirs}");
     ts.teardown().await;
 }

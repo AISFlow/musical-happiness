@@ -52,7 +52,7 @@ impl App {
         Ok(ImportBibliographyResponse {
             imported: batch.imported,
             updated: batch.updated,
-            skipped: batch.skipped,
+            skipped: batch.skipped.saturating_add(batch.left_shared),
             items,
         })
     }

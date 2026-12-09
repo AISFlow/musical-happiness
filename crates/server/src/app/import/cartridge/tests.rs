@@ -2,6 +2,7 @@
 //! without their scripts, the files staged once, a quiz's answers in a toggle, and what
 //! is not imported counted.
 
+use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 
@@ -24,7 +25,9 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if let Err(error) = std::fs::remove_dir_all(&self.0) {
+            eprintln!("the temp dir {} stays: {error}", self.0.display());
+        }
     }
 }
 
@@ -206,6 +209,9 @@ async fn a_page_not_utf8_or_holding_nul_is_left_out_and_counted_not_fatal() {
       <item identifier="a" identifierref="ra"><title>읽히는 쪽</title></item>
       <item identifier="b" identifierref="rb"><title>널 문자</title></item>
       <item identifier="c" identifierref="rc"><title>깨진 글자</title></item>
+      <item identifier="m"><title>빈 장</title>
+        <item identifier="d" identifierref="rb"><title>다시 널 문자</title></item>
+      </item>
     </item></organization></organizations><resources>
       <resource identifier="ra" type="webcontent" href="a.html"><file href="a.html"/></resource>
       <resource identifier="rb" type="webcontent" href="b.html"><file href="b.html"/></resource>
@@ -229,11 +235,56 @@ async fn a_page_not_utf8_or_holding_nul_is_left_out_and_counted_not_fatal() {
         .await
         .expect("a course, with the page that reads");
     assert!(body_text(&staged.containers[0].blocks[0]).contains("kept"));
+    let titles: Vec<&str> = staged.containers[0]
+        .blocks
+        .iter()
+        .map(|b| b.title.as_str())
+        .collect();
+    assert_eq!(titles, ["읽히는 쪽"], "no empty unit, no empty chapter");
     let skipped = &staged.summary.skipped;
     for page in ["b.html", "c.html"] {
-        assert!(
-            skipped.iter().any(|w| w.item == page),
-            "{page}: {skipped:?}"
-        );
+        let times = skipped.iter().filter(|w| w.item == page).count();
+        assert_eq!(times, 1, "{page}, read and counted once: {skipped:?}");
     }
+}
+
+#[tokio::test]
+async fn the_course_files_are_listed_past_any_number_of_pages() {
+    let mut pages = String::new();
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    for page in 0..600 {
+        write!(pages, "<file href=\"p/{page:03}.html\"/>").expect("a file of the resource");
+        entries.push((format!("p/{page:03}.html"), b"<p>x</p>".to_vec()));
+    }
+    let manifest = format!(
+        r#"<manifest><organizations><organization><item identifier="root">
+      <item identifier="a" identifierref="ra"><title>첫 쪽</title></item>
+    </item></organization></organizations><resources>
+      <resource identifier="ra" type="webcontent" href="a.html"><file href="a.html"/></resource>
+      <resource identifier="rb" type="webcontent">{pages}</resource>
+      <resource identifier="rc" type="webcontent" href="handout.pdf"><file href="handout.pdf"/></resource>
+    </resources></manifest>"#
+    );
+    entries.push(("imsmanifest.xml".to_owned(), manifest.into_bytes()));
+    entries.push(("a.html".to_owned(), b"<p>first</p>".to_vec()));
+    entries.push(("handout.pdf".to_owned(), b"%PDF-1.4".to_vec()));
+    let dir = TempDir::new();
+    let path = dir.0.join("files.imscc");
+    let borrowed: Vec<(&str, &[u8])> = entries
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    write_zip(&path, &borrowed);
+    let bundle = SafeBundle::open(&path, &dir.0, BundleLimits::default())
+        .await
+        .expect("a valid bundle");
+    let staged = convert_cartridge(&bundle, &BundleLimits::default(), "files.imscc")
+        .await
+        .expect("a course");
+    let names: Vec<&str> = staged.containers[0]
+        .files
+        .iter()
+        .map(|f| f.original_name.as_str())
+        .collect();
+    assert_eq!(names, ["handout.pdf"]);
 }

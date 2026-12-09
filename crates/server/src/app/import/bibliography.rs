@@ -2,7 +2,9 @@
 //! tagged text through the model's parser, EndNote XML through [`read_endnote_xml`], and
 //! which of them a file is, by its name and its first bytes.
 
-use fvoci_model::paper::{BibliographyFormat, ParsedBibEntry, bib_entries, parse_bibliography};
+use fvoci_model::paper::{
+    BibliographyFormat, ParsedBibEntry, bib_entries, detect_bibliography_format, parse_bibliography,
+};
 
 use super::endnote_xml::read_endnote_xml;
 use crate::error::AppError;
@@ -91,7 +93,9 @@ fn root_element(head: &[u8]) -> Option<&str> {
     }
 }
 
-/// Reads `bytes` as a bibliography of `format`, or of the format they are when `None`.
+/// Reads `bytes` as a bibliography of `format`, or of the format they are when `None`:
+/// EndNote XML or what the first line says, else what the first line of the whole text
+/// that begins a record says (RIS a vendor's header lines come before).
 ///
 /// # Errors
 ///
@@ -103,7 +107,11 @@ pub(crate) fn read_bibliography(
 ) -> Result<ReadBibliography, AppError> {
     let format = format
         .or_else(|| sniff_bibliography(&bytes[..bytes.len().min(4096)], None))
-        .unwrap_or(BibliographyFormat::BibTex);
+        .unwrap_or_else(|| {
+            std::str::from_utf8(bytes).map_or(BibliographyFormat::BibTex, |text| {
+                detect_bibliography_format(text.strip_prefix('\u{FEFF}').unwrap_or(text))
+            })
+        });
     let max = format.max_bytes();
     if bytes.len() > max {
         return Err(
@@ -184,6 +192,12 @@ mod tests {
         let read = read_bibliography(ris, None).expect("RIS");
         assert_eq!(read.format, BibliographyFormat::Ris);
         assert_eq!(read.entries.len(), 1);
+        let jstor = b"Provider: JSTOR http://www.jstor.org\r\nDatabase: JSTOR\r\nContent: text/plain; charset=\"UTF-8\"\r\n\r\nTY  - JOUR\r\nTI  - A\r\nER  - \r\n";
+        let read = read_bibliography(jstor, None).expect("RIS under a vendor's header");
+        assert_eq!(
+            (read.format, read.entries.len()),
+            (BibliographyFormat::Ris, 1)
+        );
         let big = vec![b'%'; fvoci_model::paper::MAX_BIBLIOGRAPHY_BYTES + 1];
         let refused = read_bibliography(&big, Some(BibliographyFormat::Enw)).map(|r| r.format);
         assert_eq!(refused.map_err(|e| e.status()), Err(413));

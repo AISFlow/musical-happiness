@@ -160,6 +160,13 @@ pub(super) async fn commit_bibliography(
             "named no title, DOI or citekey",
         );
     }
+    if batch.left_shared > 0 {
+        summary.push_skipped(
+            ImportWarningCode::UnsupportedEntrySkipped,
+            format!("{} records", batch.left_shared),
+            "you share these in a workspace: left as they are, not merged with this private import",
+        );
+    }
     for notice in left_out_notices(&read).warnings {
         summary.push_warning(notice.code, notice.item, notice.reason);
     }

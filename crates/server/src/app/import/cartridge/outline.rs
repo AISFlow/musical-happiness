@@ -239,14 +239,17 @@ fn course_files(manifest: &Manifest, entries: &Entries, used: &HashSet<String>) 
         if !resource.kind.eq_ignore_ascii_case("webcontent") {
             continue;
         }
-        files.extend(resource.files.iter().filter_map(|f| entries.find(f)));
+        // A page is no file of the course, and takes none of their room.
+        files.extend(
+            resource
+                .files
+                .iter()
+                .filter_map(|f| entries.find(f))
+                .filter(|&e| !is_page_or_xml(&entries.list[e].path)),
+        );
         if files.len() >= MAX_COURSE_FILES {
             break;
         }
     }
-    files
-        .into_iter()
-        .filter(|&e| !is_page_or_xml(&entries.list[e].path))
-        .take(MAX_COURSE_FILES)
-        .collect()
+    files.into_iter().take(MAX_COURSE_FILES).collect()
 }

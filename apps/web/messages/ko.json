@@ -5148,7 +5148,7 @@
   "migrate_spreadsheet_s3": "머리글 열(Column)",
   "migrate_spreadsheet_t3": "카드 속성 (상태·날짜·숫자·텍스트)",
   "migrate_spreadsheet_export": ".xlsx 통합 문서나 UTF-8/CP949 .csv, .tsv 파일을 그대로 올리세요.",
-  "migrate_academic_s1": "Anki 덱·노트·복습 기록 (.apkg)",
+  "migrate_academic_s1": "Anki 덱·노트·복습 상태 (.apkg)",
   "migrate_academic_t1": "내 FSRS 플래시카드 (복습 간격 유지)",
   "migrate_academic_s2": "EndNote 서재 (.xml / .enw), BibTeX·RIS",
   "migrate_academic_t2": "논문 서재 (DOI·인용 키로 중복 정리)",
