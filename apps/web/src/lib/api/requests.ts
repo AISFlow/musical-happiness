@@ -28,6 +28,8 @@ import type { CatalogsApi } from '../state/catalog-types.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
 import type { RoutinesApi } from '../state/routine-types.ts';
 import type { MigrationHubApi } from '../state/migration-types.ts';
+import type { LibraryApi } from '../state/library-types.ts';
+import type { GoalsApi } from '../state/goal-types.ts';
 import type { ReaderApi } from '../state/reader-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
@@ -164,15 +166,9 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     ),
   );
   /** WebDAV device tokens, fetched as their own chunk when account settings open (`dav-tokens.ts`). */
-  readonly davTokens = (): Promise<DavTokens> =>
-    (this.#davTokens ??= import('./dav-tokens.ts').then(
-      ({ ServerDavTokens }) => new ServerDavTokens(this.#http),
-      (error: unknown) => {
-        this.#davTokens = undefined;
-        throw error;
-      },
-    ));
-  #davTokens: Promise<DavTokens> | undefined;
+  readonly davTokens = lazyClient<DavTokens>(() =>
+    import('./dav-tokens.ts').then(({ ServerDavTokens }) => new ServerDavTokens(this.#http)),
+  );
   /** Wiki revision line diffing & ELN sealing, fetched on demand (`wiki-revisions.ts`). */
   readonly wikiRevisions = (): Promise<WikiRevisions> =>
     (this.#wikiRevisions ??= import('./wiki-revisions.ts').then(
@@ -217,6 +213,10 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   readonly routines = lazyClient<RoutinesApi>(() =>
     import('./routines.ts').then(({ ServerRoutines }) => new ServerRoutines(this.#http)),
   );
+  /** The goals of a workspace, fetched as their own chunk on first use (`goals.ts`). */
+  readonly goals = lazyClient<GoalsApi>(() =>
+    import('./goals.ts').then(({ ServerGoals }) => new ServerGoals(this.#http)),
+  );
   /** The taste and place catalogs, fetched as their own chunk on first use (`catalogs.ts`). */
   readonly catalogs = lazyClient<CatalogsApi>(() =>
     import('./catalogs.ts').then(({ ServerCatalogs }) => new ServerCatalogs(this.#http)),
@@ -228,6 +228,10 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   /** The reader of a shared workspace, fetched as its own chunk on first use (`reader.ts`). */
   readonly reader = lazyClient<ReaderApi>(() =>
     import('./reader.ts').then(({ ServerReader }) => new ServerReader(this.#http)),
+  );
+  /** Paper RAG library & citations, fetched as their own chunk on first use (`library.ts`). */
+  readonly library = lazyClient<LibraryApi>(() =>
+    import('./library.ts').then(({ ServerLibrary }) => new ServerLibrary(this.#http)),
   );
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;

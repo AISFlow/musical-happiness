@@ -59,7 +59,7 @@ impl StreamingBlobSink {
             Some(spill) => spill.into_captured().await,
             None => CapturedUpload::NotCandidate,
         };
-        let extraction = extract_captured_upload(captured).await;
+        let extraction = extract_captured_upload(&self.app, captured).await;
         match self.finish_inner(None, Reservation::Hold).await {
             Ok(outcome) => {
                 self.finished = true;
