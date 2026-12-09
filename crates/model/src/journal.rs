@@ -41,9 +41,10 @@ pub const ENTRIES_PER_JOURNAL: u32 = 40_000;
 /// The most tags a request may send before they are normalized and deduplicated: room for
 /// duplicates that collapse (`#Lab`, `lab`), while a list of millions is refused unread.
 const SENT_TAGS_MAX: usize = 4 * JOURNAL_ENTRY_MAX_TAGS;
-/// The most bytes of one sent tag before it is normalized: 40 characters of four bytes,
-/// with room for the `#` and whitespace that normalizing drops.
-const SENT_TAG_MAX_BYTES: usize = 8 * JOURNAL_ENTRY_TAG_MAX_CHARS;
+/// The most bytes of one sent tag before it is normalized: room for 40 characters sent
+/// decomposed (a Hangul syllable is three jamo of three bytes until NFC composes it) and
+/// for the `#` and whitespace that normalizing drops.
+const SENT_TAG_MAX_BYTES: usize = 16 * JOURNAL_ENTRY_TAG_MAX_CHARS;
 
 const TITLE_TOO_LONG: &str = "a journal entry title has at most 300 characters";
 const TITLE_CONTROL: &str = "a journal entry title contains forbidden control characters";

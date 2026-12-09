@@ -86,6 +86,18 @@ fn a_list_of_tags_too_long_to_read_is_refused_unread() {
         .expect_err("a huge tag refused");
     let pointers: Vec<&str> = err.iter().map(|r| r.pointer.as_str()).collect();
     assert_eq!(pointers, ["/tags/1"], "{err}");
+
+    // A tag of 40 syllables sent decomposed (NFD, 360 bytes) is 40 characters once
+    // composed, and is taken.
+    let syllables = "한".repeat(JOURNAL_ENTRY_TAG_MAX_CHARS);
+    let decomposed = NewJournalEntry {
+        tags: vec![format!("#  {}", syllables.nfd().collect::<String>())],
+        ..NewJournalEntry::default()
+    };
+    let checked = decomposed
+        .check_request(1_765_000_000_000)
+        .expect("a decomposed tag of 40 syllables is taken");
+    assert_eq!(checked.tags, [syllables]);
 }
 
 #[test]
