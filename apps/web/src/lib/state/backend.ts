@@ -50,9 +50,11 @@ import type { DiariesOfBackend } from './diary-types.ts';
 import type { FavoritesOfBackend } from './favorite-types.ts';
 import type { CatalogsOfBackend } from './catalog-types.ts';
 import type { FsrsOfBackend } from './fsrs-types.ts';
+import type { GoalsOfBackend } from './goal-types.ts';
 import type { ReaderOfBackend } from './reader-types.ts';
 import type { GraphOfBackend } from './graph-types.ts';
 import type { RoutinesOfBackend } from './routine-types.ts';
+import type { LibraryOfBackend } from './library-types.ts';
 import type { VersionsOfFiles } from './file-versions.ts';
 import type { ImportOptions, ImportSummary } from './import-types.ts';
 import type { JournalsOfBackend } from './journal-types.ts';
@@ -130,6 +132,7 @@ export interface Backend
     CoursesOfBackend,
     FsrsOfBackend,
     RoutinesOfBackend,
+    GoalsOfBackend,
     CatalogsOfBackend,
     ReaderOfBackend,
     ContentSearchOfBackend,
@@ -138,6 +141,7 @@ export interface Backend
     FavoritesOfBackend,
     GraphOfBackend,
     AccountingDataOfBackend,
+    LibraryOfBackend,
     MarkdownOfBackend,
     ReactionsOfBackend,
     TimeOfBackend,

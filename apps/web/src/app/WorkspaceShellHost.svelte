@@ -252,25 +252,15 @@
   const openTodayHub = (): void => {
     router.go({ todayHub: true });
   };
-  const openGraph = (): void => {
-    const workspaceId = workspace.info?.id;
-    if (workspaceId) router.go({ kind: 'graph', workspaceId });
-  };
-  const openRoutines = (): void => {
-    const workspaceId = workspace.info?.id;
-    if (workspaceId) router.go({ kind: 'routines', workspaceId });
-  };
-  const openCatalog = (): void => {
-    const workspaceId = workspace.info?.id;
-    if (workspaceId) router.go({ kind: 'catalog', workspaceId });
-  };
+  /** Opens a page of the workspace shown that its kind alone names. */
+  const openPage =
+    (kind: 'graph' | 'routines' | 'library' | 'goals' | 'catalog' | 'reader') => (): void => {
+      const workspaceId = workspace.info?.id;
+      if (workspaceId) router.go({ kind, workspaceId });
+    };
   const openSecretModule = (slug: string): void => {
     const workspaceId = workspace.info?.id;
     if (workspaceId) router.go({ kind: 'workspaceModule', workspaceId, slug });
-  };
-  const openReader = (): void => {
-    const workspaceId = workspace.info?.id;
-    if (workspaceId) router.go({ kind: 'reader', workspaceId });
   };
   const openOperatorAdmin = (): void => {
     router.go({ operatorAdmin: true });
@@ -399,19 +389,25 @@
     onOpen: openTodayHub,
   }}
   graph={workspace.backend.graph
-    ? { active: router.route.kind === 'graph', onOpen: openGraph }
+    ? { active: router.route.kind === 'graph', onOpen: openPage('graph') }
     : undefined}
   routines={workspace.backend.routines
-    ? { active: router.route.kind === 'routines', onOpen: openRoutines }
+    ? { active: router.route.kind === 'routines', onOpen: openPage('routines') }
+    : undefined}
+  library={workspace.backend.library
+    ? { active: router.route.kind === 'library', onOpen: openPage('library') }
+    : undefined}
+  goals={workspace.backend.goals
+    ? { active: router.route.kind === 'goals', onOpen: openPage('goals') }
     : undefined}
   catalog={workspace.backend.catalogs
-    ? { active: router.route.kind === 'catalog', onOpen: openCatalog }
+    ? { active: router.route.kind === 'catalog', onOpen: openPage('catalog') }
     : undefined}
   secretNav={workspace.secretAccountingEnabled && workspace.backend.accountingData
     ? secretModuleNav
     : undefined}
   reader={readerIn(workspace.backend, workspace.info)
-    ? { active: router.route.kind === 'reader', onOpen: openReader }
+    ? { active: router.route.kind === 'reader', onOpen: openPage('reader') }
     : undefined}
   containerHref={(container: ContainerPlace) => router.href(placeRoute(container))}
   favoritePlaces={workspace.backend.favorites
