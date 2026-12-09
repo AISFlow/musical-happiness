@@ -1,54 +1,36 @@
 //! Exporting and importing archives of boards and wikis.
 
+mod diary_import;
+mod import;
+
 use axum::Extension;
-use axum::body::{Body, Bytes};
+use axum::body::Body;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderName, HeaderValue};
 use axum::response::IntoResponse;
-use fvoci_model::{
-    CleanFilename, Container, ContainerKind, ContainerKinds, Problem, UploadPurpose,
-};
-use serde::Deserialize;
-use utoipa::ToSchema;
+use fvoci_model::{CleanFilename, Container, ContainerKind, ContainerKinds};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::body::decode_object;
 use super::contract::bodies::Binary;
-use super::contract::params::{ContainerId, MemberWorkspaceId, WorkspaceId};
+use super::contract::params::{ContainerId, MemberWorkspaceId};
 use super::contract::tag;
 use super::disposition::{Disposition, content_disposition};
 use super::workspace::{InContainer, InWorkspace};
-use super::{ApiResult, RequiredSession, json_response};
-use crate::app::{App, ExportedArchive, ImportFormat, ImportSummary, Slot, download, utc_day};
+use super::{ApiResult, RequiredSession};
+use crate::app::{App, ExportedArchive, Slot, download, utc_day};
 use crate::connection::{Breaker, Connection};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
-
-/// An archive or external export to import: uploaded via TUS v1.0.0 (`purpose=import`).
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ImportRequest {
-    /// The TUS upload identifier of the archive, once every byte has been uploaded. It is
-    /// removed by the import, whether the import succeeds or not.
-    upload_id: String,
-    /// Source format of the uploaded file (`fvoci`, `trello`, `notion`, `ics`, `todoist`,
-    /// `ticktick`, or `mstodo`; defaults to `fvoci`).
-    #[serde(default)]
-    format: ImportFormat,
-    /// Optional target board identifier when appending `.ics`, `todoist`, `ticktick`, or
-    /// `mstodo` items onto an existing board instead of creating a new board.
-    #[serde(default)]
-    board_id: Option<String>,
-}
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_export_container))
         .routes(routes!(handle_export_container_markdown))
         .routes(routes!(handle_export_workspace))
-        .routes(routes!(handle_import))
+        .merge(import::routes())
+        .merge(diary_import::routes())
 }
 
 /// Export a board or a wiki
@@ -278,111 +260,6 @@ async fn handle_export_workspace(
     let slot = app.start_export(user_id)?;
     let archive = app.export_archive(&ws.workspace_id, &ids).await?;
     archive_response(app, archive, slot, breaker_of(connection), Download::FVOCI)
-}
-
-/// Import an archive or external board/wiki export
-///
-/// Imports an archive uploaded beforehand via TUS v1.0.0 (`tusCreate` with
-/// `purpose=import` + `tusPatch`) into the workspace, with the caller as admin of newly
-/// created containers. Missing upload bytes return 400 and leave the upload open;
-/// otherwise the upload ends when the import finishes. Another user's upload, a closed
-/// upload, or an upload for another workspace returns 404; guests cannot import.
-///
-/// Native `fvoci` archives require `version.json` v1, at most 10,000 entries and 1 GiB
-/// unpacked, `container.jsonl` <= 64 MiB (10 MiB/line), and files <= `maxFileBytes`
-/// (413 `archive_too_large` or `archive_entry_too_large` on limit; 400
-/// `archive_entries_collide` on NFC path collision; 400 `page_too_deep` or
-/// `too_many_pages` when wiki limits are exceeded). Containers, blocks, memberships, and
-/// files commit all-or-nothing. One import runs per user at a time
-/// (`max_concurrent_imports` server-wide; 429 `import_running` / `server_imports_busy`
-/// leaves the upload open).
-///
-/// Optional `format` selects `"fvoci"` (default), `"trello"` (`.json`), `"notion"`
-/// (`.zip`), `"ics"` (`.ics`), `"todoist"` (`.csv`/`.json`), `"ticktick"`
-/// (`.csv`/`.json`), or `"mstodo"` (`.csv`/`.json`). Optional `boardId` appends
-/// `"ics"`, `"todoist"`, `"ticktick"`, or `"mstodo"` cards onto an existing board.
-#[utoipa::path(
-    post,
-    path = "/w/{workspaceId}/archive/import",
-    operation_id = "importArchive",
-    tag = tag::ARCHIVES,
-    params(WorkspaceId),
-    request_body = ImportRequest,
-    responses(
-        (
-            status = 200,
-            description = "Summary of the boards, wikis, blocks, and files created by the import.",
-            body = ImportSummary,
-        ),
-        (
-            status = 507,
-            description = "Organization storage quota is full (`reason` is `storage_full`).",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-    ),
-)]
-async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
-    let ws = ws.require_no_guest()?;
-    let user_id = ws.caller.user_id.clone();
-    let ImportRequest {
-        upload_id,
-        format,
-        board_id,
-    } = decode_object(&body)?;
-    if format == ImportFormat::Dayone {
-        return Err(AppError::forbidden(
-            "Day One imports are permitted only in a personal-space diary",
-        ));
-    }
-    let target_board = board_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    if let Some(ref bid) = target_board {
-        if !format.supports_target_board() {
-            return Err(AppError::bad_request(format_args!(
-                "import format `{format}` cannot append onto an existing board"
-            ))
-            .with_field("boardId"));
-        }
-        let reached = ws.app.reach(&user_id, bid).await?;
-        let target = reached.require(
-            ContainerPermission::ManageCards,
-            "access denied to import cards into the board",
-        )?;
-        if target.kind != ContainerKind::Board || target.workspace_id != ws.workspace_id {
-            return Err(AppError::not_found("board"));
-        }
-    }
-    let preview = ws.app.workspace_upload(&upload_id, &user_id).await?;
-    if preview.closed_at.is_some() {
-        return Err(AppError::not_found("upload"));
-    }
-    if preview.purpose != UploadPurpose::Import {
-        return Err(
-            AppError::bad_request("the upload is for a file, not an archive import")
-                .with_field("uploadId"),
-        );
-    }
-    let slot = ws.app.start_import(&user_id)?;
-    let (upload, archive_path) = ws
-        .app
-        .claim_import_upload(&upload_id, &user_id, &ws.workspace_id)
-        .await?;
-    let app = ws.app.clone();
-    let summary = ws
-        .app
-        .spawn_tracked(async move {
-            let _slot = slot;
-            app.import_upload_with_target(&upload, &archive_path, format, target_board.as_deref())
-                .await
-        })
-        .await
-        .map_err(|error| AppError::internal(format_args!("import task failed: {error}")))?
-        .map_err(AppError::outside_the_request)?;
-    Ok(json_response(&summary))
 }
 
 /// Streams a prepared archive download as `offered`, with its `Content-Length` and

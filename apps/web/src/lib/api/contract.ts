@@ -4138,26 +4138,68 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Import an archive or external board/wiki export
-         * @description Imports an archive uploaded beforehand via TUS v1.0.0 (`tusCreate` with
-         *     `purpose=import` + `tusPatch`) into the workspace, with the caller as admin of newly
-         *     created containers. Missing upload bytes return 400 and leave the upload open;
-         *     otherwise the upload ends when the import finishes. Another user's upload, a closed
-         *     upload, or an upload for another workspace returns 404; guests cannot import.
+         * Import an archive
+         * @description Makes the boards and wikis of an archive in the workspace, with the user as their
+         *     admin. The members the archive names for a board become members of it with the roles
+         *     they had, where they are in the workspace. The archive is sent before via TUS v1.0.0:
+         *     open an upload with `tusCreate` (`purpose=import`), send its bytes with `tusPatch`,
+         *     then name the upload here. Missing bytes return 400 and the upload stays open for
+         *     them; otherwise the upload ends with the import, whether it succeeds or not. Another
+         *     user's upload, one that has ended, and one for another workspace are 404; an upload of
+         *     a file is 400. A workspace the user is not in is 404 before the body is read. For
+         *     users of the workspace who are not guests, at the import as when the upload was
+         *     opened: a user who may not import any more is refused, and the upload is thrown away.
          *
-         *     Native `fvoci` archives require `version.json` v1, at most 10,000 entries and 1 GiB
-         *     unpacked, `container.jsonl` <= 64 MiB (10 MiB/line), and files <= `maxFileBytes`
-         *     (413 `archive_too_large` or `archive_entry_too_large` on limit; 400
-         *     `archive_entries_collide` on NFC path collision; 400 `page_too_deep` or
-         *     `too_many_pages` when wiki limits are exceeded). Containers, blocks, memberships, and
-         *     files commit all-or-nothing. One import runs per user at a time
-         *     (`max_concurrent_imports` server-wide; 429 `import_running` / `server_imports_busy`
-         *     leaves the upload open).
+         *     The archive is of version 1, as the export routes write it. Any other version in
+         *     `version.json`, a non-ZIP payload, and a ZIP without `version.json` are 400, and
+         *     nothing of them is stored. An archive of more than 10,000 entries, whose entries
+         *     unpack to more than 1 GiB together, or with a `container.jsonl` of more than 64 MiB
+         *     (or a single JSONL line over 10 MiB) or a file larger than `maxFileBytes` is 413 with
+         *     the `limit` passed, and nothing of it is stored; for the entry or line that is too
+         *     large the reason is `archive_entry_too_large`. Two entries whose names are one once
+         *     composed (NFC), as `café.png` written composed and decomposed, are 400 with the reason
+         *     `archive_entries_collide`, which names both, in any format, and nothing is stored. The
+         *     blocks that show files are pointed at the board's new copies of them, the images and
+         *     file blocks of bodies included. A file the container's line lists under
+         *     `missingFiles` is not stored, even when the archive has an entry of its name, and
+         *     what shows it ends up showing no file. A card value that does not fit its property's
+         *     kind is cleared, as a copy does. A wiki of the archive (`kind` `wiki`) is made as a
+         *     wiki, its pages and the comments on them with it. What a write would refuse of an
+         *     archive's boards, wikis and blocks is 400 before any of them is stored, with the
+         *     message the write has: a block of a type of the other kind (a page on a board, a card
+         *     on a wiki), a page below anything but a page of its wiki or below a page the archive
+         *     does not have, pages that are each other's parents, a comment on anything but a card
+         *     or page, a wiki that is a template, and a wiki deeper or with more pages than the
+         *     organization's limits allow (400 with the reason `page_too_deep` or
+         *     `too_many_pages`), and a container of the kind `trip`, which has no archive (a trip
+         *     comes in by `importTripXlsx`).
          *
-         *     Optional `format` selects `"fvoci"` (default), `"trello"` (`.json`), `"notion"`
-         *     (`.zip`), `"ics"` (`.ics`), `"todoist"` (`.csv`/`.json`), `"ticktick"`
-         *     (`.csv`/`.json`), or `"mstodo"` (`.csv`/`.json`). Optional `boardId` appends
-         *     `"ics"`, `"todoist"`, `"ticktick"`, or `"mstodo"` cards onto an existing board.
+         *     The containers, blocks, memberships and files of the archive are committed all or
+         *     none: if any container or file fails, all staged files are removed and nothing is
+         *     stored. The members of a board who are not in the workspace are left out of it, a
+         *     guest of the workspace keeps no role above editor; the answer says how many users
+         *     were left out, not who.
+         *
+         *     A user runs one import at a time, and the server as many as its setting
+         *     `max_concurrent_imports` (2 unless set). Over either it is 429 with the reason
+         *     `import_running` or `server_imports_busy`; the upload stays open, to be named again.
+         *
+         *     Optional `format` selects `"fvoci"` (default, `.fvoci`/`.zip`), `"trello"`
+         *     (`.json`), `"notion"` (`.zip`), `"ics"` (`.ics`), or `"todoist"`, `"ticktick"` and
+         *     `"mstodo"` (`.csv`/`.json`); `"dayone"` is 403 here: a Day One export goes into a
+         *     diary of the user's own space by `importDiaryDayOne`. External formats commit all
+         *     boards, wikis, blocks, and bundled local files atomically: any validation, limit, or
+         *     storage failure leaves nothing stored. Returns a structured `ImportSummary` with
+         *     counts, newly created container identifiers, native `membersLeftOut`, and bounded
+         *     `skipped` / `warnings`.
+         *
+         *     Optional `boardId` adds the cards of an `ics`, `todoist`, `ticktick` or `mstodo` file
+         *     to that board of the workspace instead of making a new one: 400 with any other
+         *     `format`, refused as a write of cards is for a user who may not manage the board's
+         *     cards, and 404 for a container that is no board of the workspace. The board gains the
+         *     properties and options its new cards need only from a user who may manage its
+         *     properties; for another, the values that have none are left out and said in
+         *     `warnings`. An `.ics` event whose `UID` a card of the board already has is skipped.
          */
         post: operations["importArchive"];
         delete?: never;
@@ -14720,13 +14762,15 @@ export interface components {
         /** @description An archive or external export to import: uploaded via TUS v1.0.0 (`purpose=import`). */
         ImportRequest: {
             /**
-             * @description Optional target board identifier when appending `.ics`, `todoist`, `ticktick`, or
-             *     `mstodo` items onto an existing board instead of creating a new board.
+             * @description A board of the workspace to add the cards of an `ics`, `todoist`, `ticktick` or
+             *     `mstodo` file to, instead of making a new board.
              */
             boardId?: string | null;
             /**
-             * @description Source format of the uploaded file (`fvoci`, `trello`, `notion`, `ics`, `todoist`,
-             *     `ticktick`, or `mstodo`; defaults to `fvoci`).
+             * @description Source format of the uploaded file: `fvoci` (native archive `.fvoci`/`.zip`,
+             *     default when omitted), `trello` (Trello board `.json`), `notion` (Notion Markdown
+             *     & CSV `.zip`), `ics` (iCalendar `.ics`), or `todoist`, `ticktick` or `mstodo`
+             *     (task export `.csv` or `.json`).
              */
             format?: components["schemas"]["ImportFormat"];
             /**

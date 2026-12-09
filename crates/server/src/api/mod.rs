@@ -35,7 +35,6 @@ pub(crate) mod dav;
 mod dav_tokens;
 pub(crate) mod delegated;
 mod diaries;
-mod diary_import;
 mod diary_versions;
 pub(crate) mod disposition;
 mod edu;
