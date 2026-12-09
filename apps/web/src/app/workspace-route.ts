@@ -59,7 +59,9 @@ export function workspaceRoute(segments: readonly string[], search: string): Rou
     return { kind: 'learningToday', workspaceId };
   }
   if (section === 'containers') return studioRoute(workspaceId, segments.slice(3));
-  if (section === 'graph' && boardId === undefined) return { kind: 'graph', workspaceId };
+  if ((section === 'graph' || section === 'catalog') && boardId === undefined) {
+    return { kind: section, workspaceId };
+  }
   if (section === 'goals' && viewId === undefined) {
     return { kind: 'goals', workspaceId, ...(boardId ? { goalId: boardId } : {}) };
   }

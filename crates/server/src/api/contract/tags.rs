@@ -32,10 +32,11 @@ pub(crate) mod tag {
     pub(crate) const MCP: &str = "mcp";
     pub(crate) const AI: &str = "ai";
     pub(crate) const OPERATOR: &str = "operator";
+    pub(crate) const CATALOGS: &str = "catalogs";
 }
 
 /// The tags in the order the document lists them, each with what it is about.
-pub(super) const TAGS: [(&str, &str); 29] = [
+pub(super) const TAGS: [(&str, &str); 30] = [
     (
         tag::SYSTEM,
         "Whether the server is there, and what a client must know before it signs in.",
@@ -172,6 +173,14 @@ pub(super) const TAGS: [(&str, &str); 29] = [
         "The Model Context Protocol server, by which an agent with a personal API token \
          reads and writes what the token reaches through tools, as the operations above \
          do.",
+    ),
+    (
+        tag::CATALOGS,
+        "Taste and place catalogs: the collections of a workspace where its members record \
+         what they ate, drank, read, watched and visited, each entry with a rating in half \
+         stars, a one-line review, tags, a cover photo and a place on the map read offline \
+         from a pasted map link. A guest of the workspace is not answered. Nothing of a \
+         catalog is sent to an outside service: no webhook, no AI, no map service.",
     ),
     (
         tag::AI,

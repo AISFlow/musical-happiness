@@ -23,6 +23,7 @@ import type { CardActivity } from '../state/activity-types.ts';
 import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
+import type { CatalogsApi } from '../state/catalog-types.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
 import type { GoalsApi } from '../state/goal-types.ts';
 import type { ReaderApi } from '../state/reader-types.ts';
@@ -80,6 +81,19 @@ function deletedItemsOf(items: readonly Schemas['DeletedItem'][]): DeletedItem[]
   return items.map(({ kind, ...item }) => (kind ? { ...item, kind } : item));
 }
 
+/**
+ * The client of a chunk of its own, imported and made on first use and kept; a failed
+ * import is not kept, so that the next use asks for the chunk again.
+ */
+function onFirstUse<T>(load: () => Promise<T>): () => Promise<T> {
+  let made: Promise<T> | undefined;
+  return () =>
+    (made ??= load().catch((error: unknown) => {
+      made = undefined;
+      throw error;
+    }));
+}
+
 export class ServerRequests extends AccountRequests implements TrashReads {
   readonly #http: Http;
   /** The people asked for by their identifiers, a few requests at a time. */
@@ -134,35 +148,19 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     ));
   #trips: Promise<Trips> | undefined;
   /** The intake forms of boards, fetched as their own chunk the first time (`board-forms.ts`). */
-  readonly boardForms = (): Promise<BoardForms> =>
-    (this.#boardForms ??= import('./board-forms.ts').then(
-      ({ ServerBoardForms }) => new ServerBoardForms(this.#http),
-      (error: unknown) => {
-        this.#boardForms = undefined;
-        throw error;
-      },
-    ));
-  #boardForms: Promise<BoardForms> | undefined;
+  readonly boardForms = onFirstUse<BoardForms>(() =>
+    import('./board-forms.ts').then(({ ServerBoardForms }) => new ServerBoardForms(this.#http)),
+  );
   /** The automations of boards, fetched as their own chunk the first time (`board-automations.ts`). */
-  readonly boardAutomations = (): Promise<BoardAutomations> =>
-    (this.#boardAutomations ??= import('./board-automations.ts').then(
+  readonly boardAutomations = onFirstUse<BoardAutomations>(() =>
+    import('./board-automations.ts').then(
       ({ ServerBoardAutomations }) => new ServerBoardAutomations(this.#http),
-      (error: unknown) => {
-        this.#boardAutomations = undefined;
-        throw error;
-      },
-    ));
-  #boardAutomations: Promise<BoardAutomations> | undefined;
+    ),
+  );
   /** WebDAV device tokens, fetched as their own chunk when account settings open (`dav-tokens.ts`). */
-  readonly davTokens = (): Promise<DavTokens> =>
-    (this.#davTokens ??= import('./dav-tokens.ts').then(
-      ({ ServerDavTokens }) => new ServerDavTokens(this.#http),
-      (error: unknown) => {
-        this.#davTokens = undefined;
-        throw error;
-      },
-    ));
-  #davTokens: Promise<DavTokens> | undefined;
+  readonly davTokens = onFirstUse<DavTokens>(() =>
+    import('./dav-tokens.ts').then(({ ServerDavTokens }) => new ServerDavTokens(this.#http)),
+  );
   /** Wiki revision line diffing & ELN sealing, fetched on demand (`wiki-revisions.ts`). */
   readonly wikiRevisions = (): Promise<WikiRevisions> =>
     (this.#wikiRevisions ??= import('./wiki-revisions.ts').then(
@@ -191,45 +189,25 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     ));
   #starterTemplates: Promise<StarterTemplates> | undefined;
   /** Personal FSRS flashcards, fetched as their own chunk on first use (`fsrs.ts`). */
-  readonly fsrs = (): Promise<FsrsApi> =>
-    (this.#fsrs ??= import('./fsrs.ts').then(
-      ({ ServerFsrs }) => new ServerFsrs(this.#http),
-      (error: unknown) => {
-        this.#fsrs = undefined;
-        throw error;
-      },
-    ));
-  #fsrs: Promise<FsrsApi> | undefined;
+  readonly fsrs = onFirstUse<FsrsApi>(() =>
+    import('./fsrs.ts').then(({ ServerFsrs }) => new ServerFsrs(this.#http)),
+  );
   /** The goals of a workspace, fetched as their own chunk on first use (`goals.ts`). */
-  readonly goals = (): Promise<GoalsApi> =>
-    (this.#goals ??= import('./goals.ts').then(
-      ({ ServerGoals }) => new ServerGoals(this.#http),
-      (error: unknown) => {
-        this.#goals = undefined;
-        throw error;
-      },
-    ));
-  #goals: Promise<GoalsApi> | undefined;
+  readonly goals = onFirstUse<GoalsApi>(() =>
+    import('./goals.ts').then(({ ServerGoals }) => new ServerGoals(this.#http)),
+  );
+  /** The taste and place catalogs, fetched as their own chunk on first use (`catalogs.ts`). */
+  readonly catalogs = onFirstUse<CatalogsApi>(() =>
+    import('./catalogs.ts').then(({ ServerCatalogs }) => new ServerCatalogs(this.#http)),
+  );
   /** Passkeys, the step-up and organizations' deletion, fetched as their own chunk (`security.ts`). */
-  readonly security = (): Promise<Security> =>
-    (this.#security ??= import('./security.ts').then(
-      ({ ServerSecurity }) => new ServerSecurity(this.#http),
-      (error: unknown) => {
-        this.#security = undefined;
-        throw error;
-      },
-    ));
-  #security: Promise<Security> | undefined;
+  readonly security = onFirstUse<Security>(() =>
+    import('./security.ts').then(({ ServerSecurity }) => new ServerSecurity(this.#http)),
+  );
   /** The reader of a shared workspace, fetched as its own chunk on first use (`reader.ts`). */
-  readonly reader = (): Promise<ReaderApi> =>
-    (this.#reader ??= import('./reader.ts').then(
-      ({ ServerReader }) => new ServerReader(this.#http),
-      (error: unknown) => {
-        this.#reader = undefined;
-        throw error;
-      },
-    ));
-  #reader: Promise<ReaderApi> | undefined;
+  readonly reader = onFirstUse<ReaderApi>(() =>
+    import('./reader.ts').then(({ ServerReader }) => new ServerReader(this.#http)),
+  );
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**

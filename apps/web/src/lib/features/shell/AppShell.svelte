@@ -63,6 +63,7 @@
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     graph?: { active: boolean; onOpen: () => void } | undefined;
     goals?: { active: boolean; onOpen: () => void } | undefined;
+    catalog?: { active: boolean; onOpen: () => void } | undefined;
     reader?: { active: boolean; onOpen: () => void } | undefined;
     reviewsToday?: boolean;
     learningToday?: boolean;
@@ -103,6 +104,7 @@
     todayHub,
     graph,
     goals,
+    catalog,
     reader,
     reviewsToday = false,
     learningToday = false,
@@ -223,6 +225,7 @@
   const todayHubEntry = $derived(drawerEntry(todayHub));
   const graphEntry = $derived(drawerEntry(graph));
   const goalsEntry = $derived(drawerEntry(goals));
+  const catalogEntry = $derived(drawerEntry(catalog));
   const readerEntry = $derived(drawerEntry(reader));
 
   const handoff = new DrawerHandoff();
@@ -397,6 +400,7 @@
       todayHub={todayHubEntry}
       graph={graphEntry}
       goals={goalsEntry}
+      catalog={catalogEntry}
       reader={readerEntry}
       {containerHref}
       favoritePlaces={favoritePlaces && {
@@ -464,9 +468,7 @@
         : undefined}
       inert={paneCovered()}
     />
-    {#if banner}
-      {@render banner()}
-    {/if}
+    {@render banner?.()}
     <div class="relative min-h-0 flex-1">
       {@render children({ workspace, addBoard: isGuest(workspace) ? undefined : addBoard })}
     </div>

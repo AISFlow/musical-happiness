@@ -246,6 +246,17 @@ parameter!(GoalIncludeArchived: Query "includeArchived", bool, False, "`true` li
 parameter!(GoalSearch: Query "q", String, False, "Words each of which the title, the description or the period label holds, in any case (at most 200 characters).");
 parameter!(GoalCheckinCursor: Query "cursor", String, False, "The `nextCursor` of the page before; omitted for the newest check-ins.");
 parameter!(GoalCheckinLimit: Query "limit", u32, False, "The most check-ins of the page (1-50, default 20).");
+parameter!(CatalogId: Path "catalogId", String, True, "The identifier of a taste and place catalog of the workspace.");
+parameter!(CatalogEntryId: Path "entryId", String, True, "The identifier of an entry of the catalog of the path.");
+parameter!(CatalogFilterId: Query "catalogId", String, False, "The one catalog whose entries are listed or counted; every catalog of the workspace when left out.");
+parameter!(CatalogMinRating: Query "minRating", String, False, "The lowest rating in stars, in halves (`0.5` to `5`, as `3` or `3.5`); unrated entries are left out.");
+parameter!(CatalogTag: Query "tag", String, False, "A tag every entry listed has (a leading `#` is dropped).");
+parameter!(CatalogYear: Query "year", String, False, "The year (`YYYY`) the entries were experienced in.");
+parameter!(CatalogHasLocation: Query "hasLocation", bool, False, "`true` lists the entries on the map alone, `false` those off it.");
+parameter!(CatalogSearch: Query "q", String, False, "Words each in the title, subtitle, one-line review, place name or region of every entry listed (at most 10 words).");
+parameter!(CatalogCursor: Query "cursor", String, False, "The `nextCursor` of the previous page.");
+parameter!(CatalogLimit: Query "limit", u32, False, "How many entries a page has at most (1-500, default 60).");
+parameter!(CatalogCoverVersion: Query "v", String, False, "The `version` of the cover, which a client puts in its address so that a new photo is not read from a cache; not read by the server.");
 parameter!(ReaderWorkspaceId: Path "workspaceId", String, True, "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.");
 parameter!(ReaderFeedId: Path "readerFeedId", String, True, "The identifier of a feed the workspace subscribes to.");
 parameter!(ReaderItemId: Path "readerItemId", String, True, "The identifier of an item of the workspace's reader.");
