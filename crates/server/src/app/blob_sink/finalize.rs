@@ -2,7 +2,7 @@
 
 use bytes::Bytes;
 use fvoci_model::{BlobRef, Sha256Digest};
-use fvoci_store::{BlobCommitOutcome, CommitBlobFile};
+use fvoci_store::{BlobAttach, BlobCommitOutcome};
 use sha2::Digest as _;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt as _;
@@ -18,7 +18,7 @@ use crate::metrics::UploadAbortReason;
 impl StreamingBlobSink {
     pub(super) async fn finish_inner(
         &mut self,
-        attach: Option<CommitBlobFile<'_>>,
+        attach: Option<BlobAttach<'_>>,
     ) -> Result<SinkOutcome, AppError> {
         let res_id = self
             .reservation_id
@@ -44,7 +44,7 @@ impl StreamingBlobSink {
         digest: Sha256Digest,
         size: i64,
         res_id: &str,
-        attach: Option<CommitBlobFile<'_>>,
+        attach: Option<BlobAttach<'_>>,
     ) -> Result<BlobRef, AppError> {
         let cap = self.limits.max_storage_bytes;
         if size == 0 {
@@ -103,7 +103,7 @@ impl StreamingBlobSink {
         digest: Sha256Digest,
         size: i64,
         res_id: &str,
-        attach: Option<CommitBlobFile<'_>>,
+        attach: Option<BlobAttach<'_>>,
     ) -> Result<BlobRef, AppError> {
         let s3 = self
             .app
@@ -170,7 +170,7 @@ impl StreamingBlobSink {
         digest: Sha256Digest,
         size: i64,
         res_id: &str,
-        attach: Option<CommitBlobFile<'_>>,
+        attach: Option<BlobAttach<'_>>,
     ) -> Result<BlobRef, AppError> {
         let cap = self.limits.max_storage_bytes;
         let mut temp = self

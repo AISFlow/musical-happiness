@@ -23,6 +23,7 @@ import type { CardActivity } from '../state/activity-types.ts';
 import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
+import type { CatalogsApi } from '../state/catalog-types.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
 import type { MigrationHubApi } from '../state/migration-types.ts';
 import type { ReaderApi } from '../state/reader-types.ts';
@@ -46,6 +47,7 @@ import { downloadWithProgress } from './download.ts';
 import { ServerEmailChange } from './email-change.ts';
 import { ServerFavorites } from './favorites.ts';
 import { ServerGraph } from './graph.ts';
+import { lazyClient } from './lazy-client.ts';
 import { ServerFileVersions } from './file-versions.ts';
 import type { ApiPath, Http, RequestOptions } from './http.ts';
 import { ServerMarkdowns } from './markdowns.ts';
@@ -191,48 +193,30 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     ));
   #starterTemplates: Promise<StarterTemplates> | undefined;
   /** Personal FSRS flashcards, fetched as their own chunk on first use (`fsrs.ts`). */
-  readonly fsrs = (): Promise<FsrsApi> =>
-    (this.#fsrs ??= import('./fsrs.ts').then(
-      ({ ServerFsrs }) => new ServerFsrs(this.#http),
-      (error: unknown) => {
-        this.#fsrs = undefined;
-        throw error;
-      },
-    ));
-  #fsrs: Promise<FsrsApi> | undefined;
+  readonly fsrs = lazyClient<FsrsApi>(() =>
+    import('./fsrs.ts').then(({ ServerFsrs }) => new ServerFsrs(this.#http)),
+  );
   /** Soft-landing migration wizard hub, fetched on demand (`migrations.ts`). */
-  readonly migrations = (): Promise<MigrationHubApi> =>
-    (this.#migrations ??= import('./migrations.ts').then(
+  readonly migrations = lazyClient<MigrationHubApi>(() =>
+    import('./migrations.ts').then(
       ({ ServerMigrations }) =>
         new ServerMigrations(this.#http, (made) => {
           this.learnPlaces(made);
         }),
-      (error: unknown) => {
-        this.#migrations = undefined;
-        throw error;
-      },
-    ));
-  #migrations: Promise<MigrationHubApi> | undefined;
+    ),
+  );
+  /** The taste and place catalogs, fetched as their own chunk on first use (`catalogs.ts`). */
+  readonly catalogs = lazyClient<CatalogsApi>(() =>
+    import('./catalogs.ts').then(({ ServerCatalogs }) => new ServerCatalogs(this.#http)),
+  );
   /** Passkeys, the step-up and organizations' deletion, fetched as their own chunk (`security.ts`). */
-  readonly security = (): Promise<Security> =>
-    (this.#security ??= import('./security.ts').then(
-      ({ ServerSecurity }) => new ServerSecurity(this.#http),
-      (error: unknown) => {
-        this.#security = undefined;
-        throw error;
-      },
-    ));
-  #security: Promise<Security> | undefined;
+  readonly security = lazyClient<Security>(() =>
+    import('./security.ts').then(({ ServerSecurity }) => new ServerSecurity(this.#http)),
+  );
   /** The reader of a shared workspace, fetched as its own chunk on first use (`reader.ts`). */
-  readonly reader = (): Promise<ReaderApi> =>
-    (this.#reader ??= import('./reader.ts').then(
-      ({ ServerReader }) => new ServerReader(this.#http),
-      (error: unknown) => {
-        this.#reader = undefined;
-        throw error;
-      },
-    ));
-  #reader: Promise<ReaderApi> | undefined;
+  readonly reader = lazyClient<ReaderApi>(() =>
+    import('./reader.ts').then(({ ServerReader }) => new ServerReader(this.#http)),
+  );
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**

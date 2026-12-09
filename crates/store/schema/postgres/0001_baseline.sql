@@ -4450,6 +4450,112 @@ ALTER TABLE wiki_revision_seal_signoffs FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON wiki_revision_seal_signoffs USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+-- Taste and place catalogs of a workspace (`/w/{workspaceId}/catalog`): a team's or one
+-- person's collections of restaurants, cafes, books, films and exhibitions. Each entry has
+-- a half-star rating (`rating_half` 1..=10 is 0.5..=5.0), a one-line review, an optional
+-- place and an optional cover photo, a counted reference of `blobs`: whatever removes an
+-- entry, or its cover, gives the reference back (the store never lets a cascade do it).
+CREATE TABLE catalogs (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    created_by uuid NOT NULL,
+    title text NOT NULL,
+    icon text NOT NULL DEFAULT '',
+    category text NOT NULL,
+    description text NOT NULL DEFAULT '',
+    sort_order bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT catalogs_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT catalogs_title_check CHECK (char_length(title) BETWEEN 1 AND 100),
+    CONSTRAINT catalogs_icon_check CHECK (char_length(icon) <= 16),
+    CONSTRAINT catalogs_category_check
+        CHECK (category IN ('dining', 'cafe_drink', 'book', 'film', 'exhibition', 'other')),
+    CONSTRAINT catalogs_description_check CHECK (char_length(description) <= 1000),
+    CONSTRAINT catalogs_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT catalogs_created_by_fkey FOREIGN KEY (created_by) REFERENCES users (id)
+);
+CREATE INDEX catalogs_workspace_idx ON catalogs (workspace_id, sort_order, created_at, id);
+CREATE INDEX catalogs_created_by_idx ON catalogs (created_by);
+ALTER TABLE catalogs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE catalogs FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON catalogs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE catalog_entries (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    catalog_id uuid NOT NULL,
+    created_by uuid NOT NULL,
+    title text NOT NULL,
+    subtitle text NOT NULL DEFAULT '',
+    rating_half smallint,
+    one_liner text NOT NULL DEFAULT '',
+    notes text NOT NULL DEFAULT '',
+    experienced_on text NOT NULL DEFAULT '',
+    tags_json jsonb NOT NULL DEFAULT '[]',
+    cover_blob_id uuid,
+    cover_content_type text,
+    place_name text NOT NULL DEFAULT '',
+    region text NOT NULL DEFAULT '',
+    formatted_address text NOT NULL DEFAULT '',
+    maps_url text NOT NULL DEFAULT '',
+    lat double precision,
+    lng double precision,
+    country_code text,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT catalog_entries_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT catalog_entries_title_check CHECK (char_length(title) BETWEEN 1 AND 200),
+    CONSTRAINT catalog_entries_subtitle_check CHECK (char_length(subtitle) <= 200),
+    CONSTRAINT catalog_entries_rating_half_check
+        CHECK (rating_half IS NULL OR (rating_half >= 1 AND rating_half <= 10)),
+    CONSTRAINT catalog_entries_one_liner_check CHECK (char_length(one_liner) <= 300),
+    CONSTRAINT catalog_entries_notes_check CHECK (char_length(notes) <= 10000),
+    CONSTRAINT catalog_entries_experienced_on_check
+        CHECK (experienced_on = '' OR experienced_on ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+    CONSTRAINT catalog_entries_tags_check
+        CHECK (jsonb_typeof(tags_json) = 'array' AND jsonb_array_length(tags_json) <= 10),
+    CONSTRAINT catalog_entries_cover_pair_check
+        CHECK ((cover_blob_id IS NULL) = (cover_content_type IS NULL)),
+    CONSTRAINT catalog_entries_cover_type_check CHECK (cover_content_type IS NULL
+        OR cover_content_type IN ('image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif')),
+    CONSTRAINT catalog_entries_place_check CHECK (
+        char_length(place_name) <= 200 AND char_length(region) <= 100
+        AND char_length(formatted_address) <= 500 AND char_length(maps_url) <= 2048),
+    CONSTRAINT catalog_entries_lat_check CHECK (lat IS NULL OR (lat >= -90 AND lat <= 90)),
+    CONSTRAINT catalog_entries_lng_check CHECK (lng IS NULL OR (lng >= -180 AND lng <= 180)),
+    CONSTRAINT catalog_entries_coords_pair_check CHECK ((lat IS NULL) = (lng IS NULL)),
+    CONSTRAINT catalog_entries_country_code_check
+        CHECK (country_code IS NULL OR country_code ~ '^[A-Z]{2}$'),
+    CONSTRAINT catalog_entries_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT catalog_entries_catalog_org_fkey
+        FOREIGN KEY (org_id, catalog_id) REFERENCES catalogs (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT catalog_entries_cover_org_fkey
+        FOREIGN KEY (org_id, cover_blob_id) REFERENCES blobs (org_id, blob_id),
+    CONSTRAINT catalog_entries_created_by_fkey FOREIGN KEY (created_by) REFERENCES users (id)
+);
+-- The keyset pages of a catalog and of every catalog of a workspace, newest first. A
+-- catalog is named by its organization too: the first serves the key to `catalogs`.
+CREATE INDEX catalog_entries_catalog_keyset_idx
+    ON catalog_entries (org_id, catalog_id, experienced_on DESC, created_at DESC, id DESC);
+CREATE INDEX catalog_entries_workspace_keyset_idx
+    ON catalog_entries (workspace_id, experienced_on DESC, created_at DESC, id DESC);
+CREATE INDEX catalog_entries_placed_idx
+    ON catalog_entries (workspace_id, lat, lng) WHERE lat IS NOT NULL;
+CREATE INDEX catalog_entries_cover_idx
+    ON catalog_entries (org_id, cover_blob_id) WHERE cover_blob_id IS NOT NULL;
+CREATE INDEX catalog_entries_created_by_idx ON catalog_entries (created_by);
+ALTER TABLE catalog_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE catalog_entries FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON catalog_entries USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another
 -- build's. The migrator made the record before this file, so a role the owner's default

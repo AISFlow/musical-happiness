@@ -50,6 +50,7 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n-file-versions',
   'i18n-rnr',
   'i18n-fsrs',
+  'i18n-catalog',
   'i18n-reader',
 ]);
 
@@ -151,6 +152,8 @@ export const LAZY_SPLIT_MODULES = [
   'src/app/MigrationHubPage.svelte',
   'src/lib/api/migrations.ts',
   'src/lib/state/memory/migrations.ts',
+  'src/app/CatalogPage.svelte',
+  'src/lib/api/catalogs.ts',
   'src/app/ReaderPage.svelte',
   'src/lib/api/reader.ts',
 ] as const;
@@ -203,6 +206,13 @@ export const LAZY_FEATURES: readonly {
   { directory: 'node_modules/katex/', opens: [] },
   { directory: 'src/lib/features/fsrs/', opens: [] },
   { directory: 'src/lib/features/migration-hub/', opens: [] },
+  // The taste and place catalogs: fetched with their page (`CatalogPage`), their client
+  // with them (`ServerRequests.catalogs`), the vector map only when the map is shown.
+  {
+    directory: 'src/lib/features/catalog/',
+    opens: [],
+    elsewhere: ['src/lib/api/catalogs.ts', 'src/app/CatalogPage.svelte'],
+  },
   // The reader (clips, feeds, highlights): its page is fetched when it is opened, its
   // client (`api/reader.ts`) on its first request.
   { directory: 'src/lib/features/reader/', opens: [], elsewhere: ['src/lib/api/reader.ts'] },
