@@ -7,7 +7,7 @@
 
 use std::time::Instant;
 
-use fvoci_model::new_id;
+use fvoci_model::{BODY_MAX_BYTES, new_id};
 use jiff::civil::Date;
 
 use super::super::bundle::{SafeBundle, percent_decode_utf8};
@@ -15,16 +15,18 @@ use super::super::summary::{BundleLimits, ImportFormat, ImportWarningCode};
 use super::bear_apple::common_root;
 use super::google_keep::has_extension;
 use super::outline::{
-    Dialect, Outline, References, Referred, parse_outline, reference_text, render,
+    Dialect, Outline, References, Referred, parse_outline, plain_bytes, reference_text, render,
 };
 use super::roam::{MOST_ROAM_JSON_BYTES, add_roam_json, daily_date, day_names};
-use super::{Exported, Note};
+use super::{Exported, Note, off_runtime};
 use crate::error::AppError;
 
 /// The folders of a Logseq graph that hold no pages of it.
 const NOT_PAGES: [&str; 4] = ["logseq/", ".recycle/", "bak/", "version-files/"];
 /// The deepest JSON of Roam nests, as [`super::roam`] reads it.
 const MOST_ROAM_JSON_DEPTH: usize = 120;
+/// The most bytes one page is written to: a body holds at most [`BODY_MAX_BYTES`].
+const MOST_PAGE_BYTES: usize = 2 * BODY_MAX_BYTES;
 
 /// A page of an outliner, before it is a note.
 #[derive(Debug, Default)]
@@ -73,13 +75,21 @@ pub(super) async fn read_outliner(
             let text = bundle
                 .read_text_before(entry, limits.max_text_entry_bytes, deadline)
                 .await?;
-            pages.push(page_of(&entry.path, below, &text, dialect));
+            let (path, below) = (entry.path.clone(), below.to_owned());
+            let page = off_runtime(limits, deadline, move || {
+                Ok(page_of(&path, &below, &text, dialect))
+            });
+            pages.push(page.await?);
         } else if dialect == Dialect::Roam && has_extension(below, "json") {
             let text = bundle
                 .read_text_before(entry, MOST_ROAM_JSON_BYTES, deadline)
                 .await?;
             let depth = limits.max_json_nesting_depth.max(MOST_ROAM_JSON_DEPTH);
-            add_roam_json(&mut exported, text.as_bytes(), depth)?;
+            exported = off_runtime(limits, deadline, move || {
+                add_roam_json(&mut exported, text.as_bytes(), depth)?;
+                Ok(exported)
+            })
+            .await?;
         } else if has_extension(below, "org") {
             let reason = "Org-mode pages are not imported: export the graph as Markdown";
             exported.summary.push_skipped(
@@ -91,7 +101,11 @@ pub(super) async fn read_outliner(
             exported.assets.offer(entry);
         }
     }
-    add_pages(&mut exported, pages, dialect);
+    exported = off_runtime(limits, deadline, move || {
+        add_pages(&mut exported, pages, dialect);
+        Ok(exported)
+    })
+    .await?;
     if exported.notes.is_empty() {
         return Err(AppError::bad_request(
             "the file holds no pages of an outliner",
@@ -148,7 +162,10 @@ fn page_of(path: &str, below: &str, text: &str, dialect: Dialect) -> OutlinePage
     }
 }
 
-/// Adds `pages` to `exported` as notes, their block references resolved across them.
+/// Adds `pages` to `exported` as notes, their block references resolved across them. Each
+/// is written to at most [`MOST_PAGE_BYTES`], and all of them grow past what they were
+/// read from by no more than the export's room ([`Exported::growth`]); a page cut there
+/// is said so.
 pub(super) fn add_pages(exported: &mut Exported, pages: Vec<OutlinePage>, dialect: Dialect) {
     let ids: Vec<String> = pages.iter().map(|_| new_id()).collect();
     let mut references = References::new();
@@ -163,7 +180,19 @@ pub(super) fn add_pages(exported: &mut Exported, pages: Vec<OutlinePage>, dialec
         }
     }
     for (page, id) in pages.into_iter().zip(ids) {
-        let markdown = render(&page.outline, dialect, &references);
+        let plain = plain_bytes(&page.outline);
+        let most = plain.saturating_add(exported.growth).min(MOST_PAGE_BYTES);
+        let rendered = render(&page.outline, dialect, &references, most);
+        let grown = rendered.markdown.len().saturating_sub(plain);
+        exported.growth = exported.growth.saturating_sub(grown);
+        if rendered.cut {
+            let reason = "the page is longer written out (its block references and nesting) \
+                          than a page may be: only its first part is imported";
+            exported
+                .summary
+                .push_warning(ImportWarningCode::ContentTruncated, &page.title, reason);
+        }
+        let markdown = rendered.markdown;
         let tags = page.outline.property("tags").map_or_else(Vec::new, list);
         let mut aliases = page.aliases;
         let title = match page.day {

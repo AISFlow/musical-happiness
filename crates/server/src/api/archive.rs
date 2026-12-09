@@ -4,7 +4,7 @@ use axum::Extension;
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
-use axum::http::{HeaderName, HeaderValue};
+use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::response::IntoResponse;
 use fvoci_model::{
     CleanFilename, Container, ContainerKind, ContainerKinds, Problem, UploadPurpose,
@@ -16,13 +16,14 @@ use utoipa_axum::routes;
 
 use super::body::decode_object;
 use super::contract::bodies::Binary;
-use super::contract::params::{ContainerId, MemberWorkspaceId, WorkspaceId};
+use super::contract::params::{ContainerId, DeviceTimeZone, MemberWorkspaceId, WorkspaceId};
 use super::contract::tag;
 use super::disposition::{Disposition, content_disposition};
 use super::workspace::{InContainer, InWorkspace};
-use super::{ApiResult, RequiredSession, json_response};
+use super::{ApiResult, RequiredSession, device, json_response};
 use crate::app::{
-    App, ExportedArchive, ImportFormat, ImportSummary, NoteGrouping, Slot, download, utc_day,
+    App, ExportedArchive, ImportFormat, ImportSummary, NoteGrouping, NoteImport, Slot, download,
+    utc_day,
 };
 use crate::connection::{Breaker, Connection};
 use crate::error::AppError;
@@ -43,7 +44,9 @@ struct ImportRequest {
     #[serde(default)]
     format: ImportFormat,
     /// How the pages of notes are grouped: `none` (default) or `month`, under the year
-    /// and month each note was made. Ignored for formats other than notes.
+    /// and month each note was made in the importer's time zone (that of their settings,
+    /// or where those say `auto` the device's, `X-Fvoci-Time-Zone`, else UTC). Ignored
+    /// for formats other than notes.
     #[serde(default)]
     grouping: NoteGrouping,
 }
@@ -343,7 +346,7 @@ async fn handle_export_workspace(
     path = "/w/{workspaceId}/archive/import",
     operation_id = "importArchive",
     tag = tag::ARCHIVES,
-    params(WorkspaceId),
+    params(WorkspaceId, DeviceTimeZone),
     request_body = ImportRequest,
     responses(
         (
@@ -359,7 +362,7 @@ async fn handle_export_workspace(
         ),
     ),
 )]
-async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
+async fn handle_import(InContainer(ws): InContainer, headers: HeaderMap, body: Bytes) -> ApiResult {
     let ws = ws.require_no_guest()?;
     let user_id = ws.caller.user_id.clone();
     // Membership is checked before reading the body; the upload belongs to this workspace.
@@ -387,6 +390,11 @@ async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
         .app
         .claim_import_upload(&upload_id, &user_id, &ws.workspace_id)
         .await?;
+    let notes = NoteImport {
+        grouping,
+        file_name: None,
+        device: device(&headers),
+    };
     let app = ws.app.clone();
     // Run inside `spawn_tracked` so a client disconnect mid-import never drops an
     // in-flight S3 multipart upload or leaves staged objects uncleaned.
@@ -394,7 +402,7 @@ async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
         .app
         .spawn_tracked(async move {
             let _slot = slot;
-            app.import_upload_grouped(&upload, &archive_path, format, grouping)
+            app.import_upload_grouped(&upload, &archive_path, format, notes)
                 .await
         })
         .await

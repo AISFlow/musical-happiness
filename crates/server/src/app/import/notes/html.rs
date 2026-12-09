@@ -10,9 +10,12 @@
 
 use std::time::Duration;
 
+use fvoci_model::BODY_MAX_BYTES;
+
 use super::html_parts::{
-    Chunk, Line, elements_under, first_heading, flush, has_style, indent_after_first, join,
-    join_item, link_destination, one_line, push_code, push_spaced, push_text,
+    Chunk, Line, first_heading, flush, has_style, indent_after_first, join, join_item,
+    link_destination, one_line, pipe_table, preformatted, push_code, push_spaced, push_text,
+    rows_of,
 };
 use super::markdown_text::{code_span, escape_into};
 use crate::app::reader::dom::{Kind, Page, parse_within};
@@ -58,6 +61,9 @@ const MOST_LISTS: usize = 10;
 const MOST_QUOTES: usize = 4;
 /// The most columns of a table: the cells past them join the last.
 const MOST_COLUMNS: usize = 20;
+/// The most bytes written for one note, the copies made as blocks nest counted too: a
+/// body holds at most [`BODY_MAX_BYTES`], so a note is cut where it writes twice that.
+const MOST_WRITTEN_BYTES: usize = 2 * BODY_MAX_BYTES;
 
 /// What an `<en-media>` names: the digest of its file.
 #[derive(Debug, Clone, Copy)]
@@ -77,6 +83,8 @@ pub(super) struct HtmlNote {
     pub(super) encrypted: usize,
     /// How many images were inline data (`data:`), which are not imported.
     pub(super) inline_images: usize,
+    /// Whether the note wrote more than it may, and only its first part is kept.
+    pub(super) cut: bool,
 }
 
 /// The Markdown of the note `html`, read for at most `time`; `media` gives the Markdown
@@ -99,6 +107,8 @@ pub(super) fn note_markdown(
         media,
         lists: 0,
         quotes: 0,
+        tables: 0,
+        room: MOST_WRITTEN_BYTES,
         note: HtmlNote::default(),
     };
     let chunks = writer.blocks(root);
@@ -113,15 +123,34 @@ struct Writer<'p, 'm> {
     media: &'m mut dyn FnMut(MediaRef<'_>) -> Option<String>,
     lists: usize,
     quotes: usize,
+    /// How many tables the block being written is in.
+    tables: usize,
+    /// How many more bytes may be written ([`MOST_WRITTEN_BYTES`] at first).
+    room: usize,
     note: HtmlNote,
 }
 
 impl Writer<'_, '_> {
+    /// Takes `bytes` from what may still be written: false once that is spent, where the
+    /// note is cut and nothing more is written.
+    fn spend(&mut self, bytes: usize) -> bool {
+        if let Some(left) = self.room.checked_sub(bytes) {
+            self.room = left;
+            return true;
+        }
+        self.room = 0;
+        self.note.cut = true;
+        false
+    }
+
     /// The blocks of the children of `node`.
     fn blocks(&mut self, node: usize) -> Vec<Chunk> {
         let mut chunks = Vec::new();
         let mut line = Line::default();
         for &child in &self.page.item(node).children {
+            if self.note.cut {
+                break;
+            }
             if self.is_block(child) {
                 flush(&mut line, &mut chunks);
                 self.block(child, &mut chunks);
@@ -146,7 +175,7 @@ impl Writer<'_, '_> {
                 let mut line = Line::default();
                 self.inline_children(node, &mut line);
                 let text = one_line(&line.text);
-                if !text.is_empty() {
+                if !text.is_empty() && self.spend(text.len()) {
                     let level = usize::from(tag.as_bytes()[1] - b'0');
                     chunks.push(Chunk {
                         text: format!("{} {text}", "#".repeat(level)),
@@ -156,10 +185,8 @@ impl Writer<'_, '_> {
             }
             "ul" | "ol" => self.list(node, chunks),
             "blockquote" => self.quote(node, chunks),
-            "pre" => push_code(chunks, &self.preformatted(node)),
-            "div" if has_style(style, "en-codeblock:true") => {
-                push_code(chunks, &self.preformatted(node));
-            }
+            "pre" => self.code(node, chunks),
+            "div" if has_style(style, "en-codeblock:true") => self.code(node, chunks),
             "hr" => chunks.push(Chunk {
                 text: "---".to_owned(),
                 list: false,
@@ -167,12 +194,14 @@ impl Writer<'_, '_> {
             "table" => self.table(node, chunks),
             "en-crypt" => {
                 self.note.encrypted += 1;
-                chunks.push(Chunk {
-                    text:
-                        "> [!WARNING]\n> 🔒 암호화된 내용 · Encrypted content (Evernote `en-crypt`)"
-                            .to_owned(),
-                    list: false,
-                });
+                let text =
+                    "> [!WARNING]\n> 🔒 암호화된 내용 · Encrypted content (Evernote `en-crypt`)";
+                if self.spend(text.len()) {
+                    chunks.push(Chunk {
+                        text: text.to_owned(),
+                        list: false,
+                    });
+                }
             }
             "li" => self.list_items(&[node], None, chunks),
             _ => chunks.extend(self.blocks(node)),
@@ -181,14 +210,26 @@ impl Writer<'_, '_> {
 
     fn inline_children(&mut self, node: usize, line: &mut Line) {
         for &child in &self.page.item(node).children {
+            if self.note.cut {
+                return;
+            }
             self.inline(child, line);
+        }
+    }
+
+    fn code(&mut self, node: usize, chunks: &mut Vec<Chunk>) {
+        let text = preformatted(self.page, node);
+        if self.spend(text.len()) {
+            push_code(chunks, &text);
         }
     }
 
     fn inline(&mut self, node: usize, line: &mut Line) {
         let tag = match &self.page.item(node).kind {
             Kind::Text(text) => {
-                push_text(&mut line.text, text);
+                if self.spend(text.len()) {
+                    push_text(&mut line.text, text);
+                }
                 return;
             }
             Kind::Document => return,
@@ -208,7 +249,9 @@ impl Writer<'_, '_> {
             }
             "en-media" => {
                 let hash = self.page.attr(node, "hash").unwrap_or_default();
-                if let Some(markdown) = (self.media)(MediaRef { hash }) {
+                if let Some(markdown) = (self.media)(MediaRef { hash })
+                    && self.spend(markdown.len())
+                {
                     push_spaced(&mut line.text, &markdown);
                 }
                 // A media element is empty; what an HTML reader put inside it follows it.
@@ -218,7 +261,7 @@ impl Writer<'_, '_> {
             "a" => self.link(node, line),
             "code" | "kbd" | "samp" | "tt" => {
                 let text = one_line(&self.page.text(node));
-                if !text.is_empty() {
+                if !text.is_empty() && self.spend(text.len()) {
                     push_spaced(&mut line.text, &code_span(&text));
                 }
             }
@@ -236,10 +279,16 @@ impl Writer<'_, '_> {
             }
             _ if self.is_block(node) => {
                 // A block where only text may stand: its text, on a line of its own.
-                let mut chunks = self.blocks(node);
-                let text = chunks.drain(..).map(|chunk| chunk.text).collect::<Vec<_>>();
-                push_spaced(&mut line.text, &text.join(" "));
-                line.text.push_str("\\\n");
+                let chunks = self.blocks(node);
+                let text = chunks
+                    .into_iter()
+                    .map(|chunk| chunk.text)
+                    .collect::<Vec<_>>();
+                let text = text.join(" ");
+                if self.spend(text.len()) {
+                    push_spaced(&mut line.text, &text);
+                    line.text.push_str("\\\n");
+                }
             }
             _ => self.inline_children(node, line),
         }
@@ -249,6 +298,9 @@ impl Writer<'_, '_> {
     fn wrapped(&mut self, node: usize, line: &mut Line, mark: &str) {
         let mut inner = Line::default();
         self.inline_children(node, &mut inner);
+        if !self.spend(inner.text.len()) {
+            return;
+        }
         let core = inner.text.trim_matches(' ');
         if core.is_empty() || core.contains(mark) {
             line.text.push_str(&inner.text);
@@ -281,7 +333,9 @@ impl Writer<'_, '_> {
         } else {
             label
         };
-        push_spaced(&mut line.text, &format!("[{label}]({dest})"));
+        if self.spend(label.len() + dest.len()) {
+            push_spaced(&mut line.text, &format!("[{label}]({dest})"));
+        }
     }
 
     fn image(&mut self, node: usize, line: &mut Line) {
@@ -298,7 +352,9 @@ impl Writer<'_, '_> {
             &mut alt,
             &one_line(self.page.attr(node, "alt").unwrap_or_default()),
         );
-        push_spaced(&mut line.text, &format!("![{alt}]({dest})"));
+        if self.spend(alt.len() + dest.len()) {
+            push_spaced(&mut line.text, &format!("![{alt}]({dest})"));
+        }
     }
 
     fn list(&mut self, node: usize, chunks: &mut Vec<Chunk>) {
@@ -357,7 +413,11 @@ impl Writer<'_, '_> {
                     mark
                 }
             };
-            written.push(indent_after_first(&mark, &join_item(&inner)));
+            let item = indent_after_first(&mark, &join_item(&inner));
+            if !self.spend(item.len()) {
+                break;
+            }
+            written.push(item);
         }
         self.lists -= 1;
         if !written.is_empty() {
@@ -389,17 +449,19 @@ impl Writer<'_, '_> {
                 }
             })
             .collect();
-        chunks.push(Chunk {
-            text: quoted.join("\n"),
-            list: false,
-        });
+        let text = quoted.join("\n");
+        if self.spend(text.len()) {
+            chunks.push(Chunk { text, list: false });
+        }
     }
 
+    /// A table as Markdown's; one inside the cell of another as its text, as Markdown's
+    /// tables do not nest.
     fn table(&mut self, node: usize, chunks: &mut Vec<Chunk>) {
         let page = self.page;
-        let rows = elements_under(page, node, "tr");
+        self.tables += 1;
         let mut table: Vec<Vec<String>> = Vec::new();
-        for row in rows {
+        for row in rows_of(page, node) {
             let mut cells = Vec::new();
             for &cell in &page.item(row).children {
                 if !matches!(page.tag(cell), "td" | "th") {
@@ -422,61 +484,14 @@ impl Writer<'_, '_> {
                 table.push(cells);
             }
         }
-        let columns = table.iter().map(Vec::len).max().unwrap_or(0);
-        if columns == 0 {
-            return;
+        self.tables -= 1;
+        let text = if self.tables > 0 {
+            one_line(&table.concat().join(" "))
+        } else {
+            pipe_table(table)
+        };
+        if !text.is_empty() && self.spend(text.len()) {
+            chunks.push(Chunk { text, list: false });
         }
-        let mut lines = Vec::with_capacity(table.len() + 1);
-        for (index, mut cells) in table.into_iter().enumerate() {
-            cells.resize(columns, String::new());
-            lines.push(format!("| {} |", cells.join(" | ")));
-            if index == 0 {
-                lines.push(format!("|{}", " --- |".repeat(columns)));
-            }
-        }
-        chunks.push(Chunk {
-            text: lines.join("\n"),
-            list: false,
-        });
-    }
-
-    /// The text of `node` as it stands, a line for each block and `<br>` in it.
-    fn preformatted(&self, node: usize) -> String {
-        let mut text = String::new();
-        let mut stack = vec![(node, false)];
-        while let Some((at, closing)) = stack.pop() {
-            if closing {
-                if !text.is_empty() && !text.ends_with('\n') {
-                    text.push('\n');
-                }
-                continue;
-            }
-            match &self.page.item(at).kind {
-                Kind::Text(part) => text.push_str(part),
-                Kind::Document => {}
-                Kind::Element { tag, .. } => {
-                    if tag == "br" {
-                        text.push('\n');
-                        continue;
-                    }
-                    let block = at != node && (tag == "div" || tag == "p");
-                    if block {
-                        if !text.is_empty() && !text.ends_with('\n') {
-                            text.push('\n');
-                        }
-                        stack.push((at, true));
-                    }
-                    stack.extend(
-                        self.page
-                            .item(at)
-                            .children
-                            .iter()
-                            .rev()
-                            .map(|&c| (c, false)),
-                    );
-                }
-            }
-        }
-        text.trim_end_matches('\n').replace('\u{a0}', " ")
     }
 }

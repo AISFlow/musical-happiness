@@ -6,7 +6,7 @@ use fvoci_model::Upload;
 
 use super::notes::NoteImport;
 use super::staged::FileOrigin;
-use super::summary::{BundleLimits, ImportFormat, ImportSummary, NoteGrouping};
+use super::summary::{BundleLimits, ImportFormat, ImportSummary};
 use super::{ImportOptions, bundle, notion, trello};
 use crate::app::App;
 use crate::error::AppError;
@@ -24,13 +24,13 @@ impl App {
         path: &Path,
         format: ImportFormat,
     ) -> Result<ImportSummary, AppError> {
-        self.import_upload_grouped(upload, path, format, NoteGrouping::None)
+        self.import_upload_grouped(upload, path, format, NoteImport::default())
             .await
     }
 
     /// Imports a completed TUS archive upload as [`App::import_upload_with_format`] does,
-    /// the pages of an export of notes grouped as `grouping` says, its wiki named by the
-    /// upload's file where the export names none.
+    /// an export of notes as `notes` asks, its wiki named by the upload's file where the
+    /// export names none (the file name of `notes` is the upload's).
     ///
     /// # Errors
     ///
@@ -40,7 +40,7 @@ impl App {
         upload: &Upload,
         path: &Path,
         format: ImportFormat,
-        grouping: NoteGrouping,
+        notes: NoteImport,
     ) -> Result<ImportSummary, AppError> {
         if let Err(error) = format.validate_upload(&upload.name, upload.size) {
             self.finish_import_upload(upload).await;
@@ -48,8 +48,8 @@ impl App {
         }
         let result = if format.is_notes() {
             let notes = NoteImport {
-                grouping,
                 file_name: Some(upload.name.clone()),
+                ..notes
             };
             self.import_notes(path, format, &upload.workspace_id, &upload.user_id, &notes)
                 .await

@@ -9,25 +9,23 @@ use std::time::Instant;
 
 use fvoci_model::{
     BLOCK_TITLE_MAX_CHARS, Block, BlockError, BlockType, Body, Container, ContainerKind,
-    ContainerVisibility, JsonMap, PAGE_ICON_FIELD, PAGE_ORDER_FIELD, PageLimits, new_id,
-    order_between,
+    ContainerVisibility, JsonMap, PAGE_ICON_FIELD, PAGE_ORDER_FIELD, PageLimits, TimeZone, day_at,
+    new_id, order_between,
 };
 use fvoci_store::StoreError;
 use serde_json::Value;
 
 use super::super::ImportOptions;
-use super::super::bundle_stream::{check_parse_deadline, parse_timeout_error, remaining_timeout};
+use super::super::bundle_stream::check_parse_deadline;
 use super::super::markdown::{
     BodyContext, MarkdownNotice, blocks_to_body, markdown_to_blocks_with_wikilinks,
 };
 use super::super::markdown_nodes::BodyBudget;
 use super::super::staged::{StagedArchive, StagedContainer};
-use super::super::summary::{
-    BundleLimits, ImportSummary, ImportWarningCode, NoteGrouping, truncate_chars,
-};
+use super::super::summary::{BundleLimits, ImportSummary, ImportWarningCode, truncate_chars};
 use super::markdown_text::escaped;
 use super::resolve::{Assets, NoteResolver, Shelf, Titles};
-use super::{Exported, Note, default_title};
+use super::{Exported, Note, default_title, off_runtime};
 use crate::app::pages::refused_without_member;
 use crate::error::{AppError, Reason};
 
@@ -38,21 +36,30 @@ pub(super) const JOURNALS: &str = "일간 노트 / Journals";
 /// past a body's bounds (nodes, text, depth): the rest is left out, and said so.
 const CUT_MARKDOWN_BYTES: usize = 512 * 1024;
 
+/// How the notes that are no journal's days are grouped.
+#[derive(Debug, Clone)]
+pub(super) enum Grouping {
+    /// Under their folders alone.
+    None,
+    /// Under their folders and the year and month each was made, as the importer's time
+    /// zone counts them.
+    Month(TimeZone),
+}
+
 /// Lays out the notes of `exported` as one wiki and makes their bodies, off the runtime.
 /// The wiki is titled as the export says, else `named` (the uploaded file's name), else
 /// after its format.
 pub(super) async fn stage(
     exported: Exported,
     named: Option<String>,
-    grouping: NoteGrouping,
+    grouping: Grouping,
     limits: &BundleLimits,
     options: &ImportOptions,
     deadline: Instant,
 ) -> Result<StagedArchive, AppError> {
     let limits = *limits;
     let page_limits = options.page_limits;
-    let remain = remaining_timeout(deadline, limits.parse_timeout)?;
-    let task = tokio::task::spawn_blocking(move || {
+    off_runtime(&limits, deadline, move || {
         let layout = Layout {
             grouping,
             limits: &limits,
@@ -60,16 +67,13 @@ pub(super) async fn stage(
             deadline,
         };
         layout.stage(exported, named)
-    });
-    tokio::time::timeout(remain, task)
-        .await
-        .map_err(|_| parse_timeout_error(limits.parse_timeout))?
-        .map_err(|error| AppError::internal(format_args!("note import task failed: {error}")))?
+    })
+    .await
 }
 
 /// How the pages of an import are laid out and bounded.
 struct Layout<'a> {
-    grouping: NoteGrouping,
+    grouping: Grouping,
     limits: &'a BundleLimits,
     page_limits: PageLimits,
     deadline: Instant,
@@ -98,6 +102,7 @@ impl Layout<'_> {
             mut notes,
             assets,
             mut summary,
+            ..
         } = exported;
         if notes.is_empty() {
             return Err(AppError::bad_request("the export holds no notes to import"));
@@ -229,13 +234,13 @@ impl Layout<'_> {
             ]
         } else {
             let mut folders: Vec<String> = note.folders.iter().map(|f| page_title(f)).collect();
-            if self.grouping == NoteGrouping::Month
+            // The day as `YYYY-MM-DD`, in years 1 to 9999.
+            if let Grouping::Month(zone) = &self.grouping
                 && let Some(made) = note.created.or(note.updated)
-                && let Ok(stamp) = jiff::Timestamp::from_millisecond(made)
+                && let Some(day) = day_at(made, zone)
             {
-                let day = jiff::tz::TimeZone::UTC.to_datetime(stamp).date();
-                folders.push(format!("{:04}", day.year()));
-                folders.push(format!("{:04}-{:02}", day.year(), day.month()));
+                folders.push(day[..4].to_owned());
+                folders.push(day[..7].to_owned());
             }
             folders
         };

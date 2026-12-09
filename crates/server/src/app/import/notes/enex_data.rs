@@ -102,7 +102,8 @@ fn changed(error: &io::Error) -> AppError {
 pub(super) struct Decoder {
     /// The letters read and not decoded yet: fewer than four after each piece.
     pending: Vec<u8>,
-    /// Whether the padding (`=`) was read: nothing may follow it.
+    /// Whether the padding (`=`) was read: nothing may follow it but the `=` that end
+    /// its group of four.
     padded: bool,
     decoded: Vec<u8>,
 }
@@ -113,8 +114,8 @@ impl Decoder {
     ///
     /// # Errors
     ///
-    /// `InvalidData` for a letter that is not of base64 or one after the padding, and
-    /// what `out` fails with.
+    /// `InvalidData` for a letter that is not of base64, or one after the padding (a `=`
+    /// past the group it ends too), and what `out` fails with.
     pub(super) fn push(
         &mut self,
         text: &[u8],
@@ -124,14 +125,16 @@ impl Decoder {
             if byte.is_ascii_whitespace() {
                 continue;
             }
-            if self.padded && byte != b'=' {
+            // Once padded, only the `=` that fill its group may come: the group is whole
+            // when what is held is, so nothing past the padding is ever held.
+            if self.padded && (byte != b'=' || self.pending.len().is_multiple_of(4)) {
                 return Err(not_base64("a letter after the padding"));
             }
             self.padded |= byte == b'=';
             self.pending.push(byte);
         }
         let whole = self.pending.len() / 4 * 4;
-        if whole == 0 || self.padded {
+        if whole == 0 {
             return Ok(());
         }
         self.decode(whole, out)

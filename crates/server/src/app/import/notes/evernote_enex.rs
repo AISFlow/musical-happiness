@@ -18,11 +18,11 @@ use quick_xml::Reader;
 use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesRef, Event};
 
-use super::super::bundle_stream::{check_parse_deadline, parse_timeout_error, remaining_timeout};
+use super::super::bundle_stream::check_parse_deadline;
 use super::super::summary::{BundleLimits, ImportFormat};
-use super::Exported;
 use super::enex_data::{Base64Span, Decoder};
 use super::enex_note::{NoteParts, Resource, add_note};
+use super::{Exported, off_runtime};
 use crate::error::{AppError, Reason};
 
 /// The most bytes of markup or text held at once: a tag, or a run of text between tags.
@@ -41,16 +41,12 @@ pub(super) async fn read_enex(
 ) -> Result<Exported, AppError> {
     let limits = *limits;
     let path: PathBuf = path.to_owned();
-    let remain = remaining_timeout(deadline, limits.parse_timeout)?;
-    let task = tokio::task::spawn_blocking(move || {
+    off_runtime(&limits, deadline, move || {
         let file = File::open(&path)
             .map_err(|error| AppError::internal(format_args!("cannot open the .enex: {error}")))?;
         EnexReader::new(file, limits, deadline).read()
-    });
-    tokio::time::timeout(remain, task)
-        .await
-        .map_err(|_| parse_timeout_error(limits.parse_timeout))?
-        .map_err(|error| AppError::internal(format_args!("enex import task failed: {error}")))?
+    })
+    .await
 }
 
 /// The input, refusing to give more once [`MOST_HELD_BYTES`] were taken since `held` was
@@ -222,10 +218,9 @@ impl EnexReader {
             (Some(b"note"), b"updated") => self.field = Some(Field::Updated),
             (Some(b"note"), b"content") => self.field = Some(Field::Content),
             (Some(b"note"), b"tag") => {
-                if let Some(note) = &mut self.note {
-                    note.tags.push(String::new());
+                if self.note.as_mut().is_some_and(NoteParts::begin_tag) {
+                    self.field = Some(Field::Tag);
                 }
-                self.field = Some(Field::Tag);
             }
             (Some(b"note-attributes"), b"source-url") => self.field = Some(Field::SourceUrl),
             (Some(b"note"), b"resource") => self.begin_resource()?,
@@ -451,7 +446,8 @@ fn push_bounded(field: &mut String, text: &str, most: usize) -> bool {
     false
 }
 
-fn hex(bytes: &[u8]) -> String {
+/// `bytes` in small hexadecimal.
+pub(super) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     bytes
         .iter()

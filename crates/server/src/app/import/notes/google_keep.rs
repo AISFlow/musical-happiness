@@ -14,7 +14,7 @@ use super::super::summary::{BundleLimits, ImportFormat, ImportWarningCode};
 use super::markdown_text::{Destination, destination, escaped, plain_text};
 use super::pages::page_title;
 use super::resolve::is_image_path;
-use super::{Exported, Note};
+use super::{Exported, Note, off_runtime};
 use crate::error::AppError;
 
 /// The folder of the notes archived in Keep.
@@ -94,20 +94,12 @@ pub(super) async fn read_keep(
         let text = bundle
             .read_text_before(entry, limits.max_text_entry_bytes, deadline)
             .await?;
-        check_json_safety(text.as_bytes(), limits.max_json_nesting_depth)?;
-        let Ok(note) = serde_json::from_str::<KeepNote>(&text) else {
-            let reason = "not a note of Google Keep";
-            exported.summary.push_skipped(
-                ImportWarningCode::UnsupportedEntrySkipped,
-                &entry.path,
-                reason,
-            );
-            continue;
-        };
-        if !note.is_note() {
-            continue;
-        }
-        add_note(&mut exported, &entry.path, &note);
+        let (path, depth) = (entry.path.clone(), limits.max_json_nesting_depth);
+        exported = off_runtime(limits, deadline, move || {
+            read_note(&mut exported, &path, &text, depth)?;
+            Ok(exported)
+        })
+        .await?;
     }
     if exported.notes.is_empty() {
         return Err(AppError::bad_request(
@@ -115,6 +107,28 @@ pub(super) async fn read_keep(
         ));
     }
     Ok(exported)
+}
+
+/// Reads the JSON `text` at `path`, nesting at most `depth` deep, as a note of Keep: a
+/// file that is not one is passed over, said so where it is no JSON of a note.
+fn read_note(
+    exported: &mut Exported,
+    path: &str,
+    text: &str,
+    depth: usize,
+) -> Result<(), AppError> {
+    check_json_safety(text.as_bytes(), depth)?;
+    let Ok(note) = serde_json::from_str::<KeepNote>(text) else {
+        let reason = "not a note of Google Keep";
+        exported
+            .summary
+            .push_skipped(ImportWarningCode::UnsupportedEntrySkipped, path, reason);
+        return Ok(());
+    };
+    if note.is_note() {
+        add_note(exported, path, &note);
+    }
+    Ok(())
 }
 
 fn add_note(exported: &mut Exported, path: &str, note: &KeepNote) {

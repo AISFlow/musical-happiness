@@ -2,15 +2,26 @@
 //! at a time, Bear's tags, and the outlines of Logseq and Roam.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use fvoci_model::{BODY_MAX_BYTES, new_id};
+
+use super::super::summary::{BundleLimits, ImportFormat, ImportWarningCode};
+use super::Exported;
 use super::bear_apple::hashtags;
 use super::enex_data::Decoder;
 use super::enex_note::enex_time;
+use super::evernote_enex::read_enex;
 use super::html::{MediaRef, note_markdown};
 use super::markdown_text::plain_text;
-use super::outline::{Dialect, References, Referred, inline, parse_outline, render};
-use super::roam::{daily_date, day_names};
+use super::outline::{Dialect, References, Referred, inline, parse_outline, plain_bytes, render};
+use super::outliners::{OutlinePage, add_pages};
+use super::roam::{daily_date, day_names, read_roam_file};
+
+/// Room enough for every block reference.
+const fn unbounded() -> usize {
+    usize::MAX
+}
 
 fn markdown_of(html: &str) -> String {
     note_markdown(html, Duration::from_secs(5), &mut |_| None).markdown
@@ -73,6 +84,37 @@ fn html_drops_script_and_unsafe_links() {
 }
 
 #[test]
+fn nested_tables_are_written_once_each() {
+    let depth = 16;
+    let html = format!(
+        "{}deep{}",
+        "<table><tr><td>".repeat(depth),
+        "</td></tr></table>".repeat(depth)
+    );
+    let markdown = markdown_of(&html);
+    // The tables inside a cell are its text: Markdown's tables do not nest.
+    assert_eq!(markdown, "| deep |\n| --- |");
+}
+
+#[test]
+fn a_note_that_writes_more_than_a_body_holds_is_cut() {
+    // Each media element a sibling (HTML does not close `<en-media/>` itself), each
+    // written as a kilobyte: forty megabytes in all, were nothing cut.
+    let html = format!(
+        "<en-note>{}</en-note>",
+        "<en-media hash=\"a\"></en-media>".repeat(40_000)
+    );
+    let shown = format!("[{}](enex-a)", "n".repeat(1024));
+    let note = note_markdown(&html, Duration::from_secs(30), &mut |_| Some(shown.clone()));
+    assert!(
+        note.markdown.len() < 3 * BODY_MAX_BYTES,
+        "cut near twice what a body holds, not at {} bytes",
+        note.markdown.len()
+    );
+    assert!(note.markdown.starts_with(&shown), "the first part is kept");
+}
+
+#[test]
 fn checklists_of_evernote_ten_are_tasks() {
     let markdown = markdown_of(
         r#"<ul style="--en-todo:true;"><li style="--en-checked:true;">done</li><li style="--en-checked:false;">open</li></ul>"#,
@@ -98,6 +140,51 @@ fn base64_decodes_across_pieces_and_refuses_garbage() {
         .push(b"aGVs*G8=", &mut |_| Ok(()))
         .and_then(|()| bad.finish(&mut |_| Ok(())));
     assert!(failed.is_err());
+}
+
+#[test]
+fn base64_refuses_padding_past_its_group_without_holding_it() {
+    let mut out = Vec::new();
+    let mut decoder = Decoder::default();
+    let mut sink = |bytes: &[u8]| {
+        out.extend_from_slice(bytes);
+        Ok(())
+    };
+    // Padding split across pieces still ends its group.
+    decoder.push(b"QUJDQQ=", &mut sink).expect("base64");
+    decoder
+        .push(b"=\n", &mut sink)
+        .expect("the padding's last letter");
+    let refused = decoder.push(&[b'='; 64 * 1024], &mut sink);
+    assert!(refused.is_err(), "a `=` past the padded group is refused");
+    decoder.finish(&mut sink).expect("finish");
+    assert_eq!(out, b"ABCA");
+}
+
+#[tokio::test]
+async fn enex_tags_past_the_most_a_note_has_are_counted_not_kept() {
+    let tags: String = (0..5_000).map(|n| format!("<tag>t{n}</tag>")).collect();
+    let enex = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<en-export><note><title>Tagged</title>\
+         <content><![CDATA[<en-note>x</en-note>]]></content><tag>t1</tag>{tags}</note></en-export>"
+    );
+    let path = std::env::temp_dir().join(format!("fvoci-enex-tags-{}.enex", new_id()));
+    std::fs::write(&path, enex).expect("write the .enex");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let read = read_enex(&path, &BundleLimits::default(), deadline).await;
+    std::fs::remove_file(&path).expect("remove the .enex");
+    let exported = read.expect("the .enex is read");
+    let tags = &exported.notes[0].tags;
+    assert_eq!(tags.len(), 99, "the first 100, one of them twice: {tags:?}");
+    assert_eq!(tags[..2], ["t1", "t0"]);
+    assert!(
+        exported.summary.warnings.iter().any(|warning| {
+            warning.code == ImportWarningCode::ContentTruncated
+                && warning.reason.contains("4901 tags")
+        }),
+        "{:?}",
+        exported.summary.warnings
+    );
 }
 
 #[test]
@@ -129,7 +216,7 @@ fn logseq_outline_nests_and_marks_tasks() {
         outline.blocks[1].uid.as_deref(),
         Some("650000aa-0000-4000-8000-000000000001")
     );
-    let markdown = render(&outline, Dialect::Logseq, &HashMap::new());
+    let markdown = render(&outline, Dialect::Logseq, &HashMap::new(), usize::MAX).markdown;
     assert_eq!(
         markdown,
         "# Heading\n\n- [ ] write\n  - [x] child\n* plain\n  second line"
@@ -150,6 +237,7 @@ fn block_references_become_text_and_a_reference() {
         "see ((abc123def)) and {{embed ((abc123def))}} and ((missing)) #[[Tag Two]]",
         Dialect::Roam,
         &references,
+        &mut unbounded(),
     );
     assert_eq!(
         text,
@@ -160,7 +248,8 @@ fn block_references_become_text_and_a_reference() {
         inline(
             "an __italic__ [alias]([[Page]])",
             Dialect::Roam,
-            &References::new()
+            &References::new(),
+            &mut unbounded(),
         ),
         "an *italic* [[Page|alias]]"
     );
@@ -175,4 +264,92 @@ fn roam_daily_titles_are_days() {
         day_names(day),
         ["January 31st, 2024", "Jan 31st, 2024", "2024_01_31"]
     );
+}
+
+/// A block of 80 emoji, which a reference shows whole.
+fn referring_to_emoji() -> References {
+    let mut references = References::new();
+    references.insert(
+        "a".to_owned(),
+        Referred {
+            page_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+            text: "😀".repeat(80),
+        },
+    );
+    references
+}
+
+#[test]
+fn block_references_past_the_room_of_a_page_are_left_as_written() {
+    let page = format!("- {}", "((a))".repeat(100_000));
+    let outline = parse_outline(&page);
+    let most = page.len() + 64 * 1024;
+    let rendered = render(&outline, Dialect::Logseq, &referring_to_emoji(), most);
+    let markdown = &rendered.markdown;
+    assert!(rendered.cut, "said to be cut");
+    assert!(
+        markdown.len() <= most + 2,
+        "{} bytes of at most {most}",
+        markdown.len()
+    );
+    assert!(markdown.starts_with("* “😀"), "the first are shown");
+    assert!(markdown.ends_with("((a))((a))"), "the rest are as written");
+}
+
+#[test]
+fn deep_blocks_of_many_lines_are_cut_at_the_most_a_page_is() {
+    let nested: String = (0..13)
+        .map(|depth| format!("{}- {depth}\n", "\t".repeat(depth)))
+        .collect();
+    let page = format!("{nested}{}", "x\n".repeat(200_000));
+    let outline = parse_outline(&page);
+    let most = 256 * 1024;
+    let rendered = render(&outline, Dialect::Logseq, &References::new(), most);
+    assert!(rendered.cut, "said to be cut");
+    let length = rendered.markdown.len();
+    assert!(
+        length < most + 64,
+        "{length} bytes, from {} read",
+        page.len()
+    );
+}
+
+#[test]
+fn the_pages_of_an_export_grow_by_no_more_than_its_room() {
+    let pages: Vec<OutlinePage> = (0..2)
+        .map(|n| OutlinePage {
+            title: format!("Page {n}"),
+            outline: parse_outline(&format!("- block\n  id:: a\n- {}", "((a))".repeat(10_000))),
+            ..OutlinePage::default()
+        })
+        .collect();
+    let plain: usize = pages.iter().map(|page| plain_bytes(&page.outline)).sum();
+    let room = 100 * 1024;
+    let mut exported = Exported::new(ImportFormat::Logseq);
+    exported.growth = room;
+    add_pages(&mut exported, pages, Dialect::Logseq);
+    let written: usize = exported.notes.iter().map(|note| note.markdown.len()).sum();
+    assert!(
+        written <= plain + room,
+        "{written} bytes, {plain} of them plain"
+    );
+    let cut = exported.summary.warnings.iter();
+    let cut = cut.filter(|warning| warning.code == ImportWarningCode::ContentTruncated);
+    assert_eq!(cut.count(), 2, "{:?}", exported.summary.warnings);
+}
+
+#[tokio::test]
+async fn a_roam_file_is_read_within_the_deadline() {
+    let path = std::env::temp_dir().join(format!("fvoci-roam-{}.json", new_id()));
+    std::fs::write(
+        &path,
+        r#"[{"title":"Page","children":[{"string":"text"}]}]"#,
+    )
+    .expect("write the export");
+    let limits = BundleLimits::default();
+    let late = read_roam_file(&path, &limits, Instant::now()).await;
+    let read = read_roam_file(&path, &limits, Instant::now() + Duration::from_secs(60)).await;
+    std::fs::remove_file(&path).expect("remove the export");
+    assert!(late.is_err(), "past the deadline it is refused");
+    assert_eq!(read.expect("within it, read").notes.len(), 1);
 }

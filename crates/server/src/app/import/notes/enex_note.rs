@@ -2,18 +2,20 @@
 //! each `<en-media hash>` shown as the attachment of that MD5, the attachments no media
 //! names listed at its end, and the dates, tags and source of the note kept.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use fvoci_model::{CleanFilename, new_id};
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
+use md5::{Digest as _, Md5};
 
 use super::super::markdown::is_allowed_href;
 use super::super::staged::{FileSource, StagedFile};
 use super::super::summary::ImportWarningCode;
 use super::enex_data::Base64Span;
+use super::evernote_enex::hex;
 use super::html::{MediaRef, note_markdown};
 use super::markdown_text::{Destination, destination, escaped};
 use super::pages::page_title;
@@ -24,6 +26,8 @@ use crate::error::AppError;
 
 /// The longest the HTML of one note is read for.
 const MOST_NOTE_TIME: Duration = Duration::from_secs(10);
+/// The most tags of a note kept, as many as Evernote itself puts on one.
+pub(super) const MOST_TAGS: usize = 100;
 
 /// The fields of a `<note>` as they were read.
 #[derive(Debug, Default)]
@@ -31,12 +35,26 @@ pub(super) struct NoteParts {
     pub(super) title: String,
     pub(super) created: String,
     pub(super) updated: String,
+    /// Its tags, at most [`MOST_TAGS`], and how many more it had.
     pub(super) tags: Vec<String>,
+    pub(super) tags_left_out: usize,
     pub(super) source_url: String,
     /// The ENML (`<en-note>`), and whether it was cut at the bound of a text.
     pub(super) content: String,
     pub(super) content_cut: bool,
     pub(super) resources: Vec<Resource>,
+}
+
+impl NoteParts {
+    /// Begins a tag of the note: false past [`MOST_TAGS`], where the tag is only counted.
+    pub(super) fn begin_tag(&mut self) -> bool {
+        if self.tags.len() >= MOST_TAGS {
+            self.tags_left_out = self.tags_left_out.saturating_add(1);
+            return false;
+        }
+        self.tags.push(String::new());
+        true
+    }
 }
 
 /// A `<resource>` of a note: an attachment.
@@ -100,7 +118,7 @@ pub(super) fn add_note(
         let _ = write!(markdown, "\n\n🔗 [{shown}]({dest})");
     }
     let summary = &mut exported.summary;
-    if parts.content_cut {
+    if parts.content_cut || html.cut {
         let reason = "only the first part of the note's text is imported";
         summary.push_warning(ImportWarningCode::ContentTruncated, &title, reason);
     }
@@ -112,13 +130,21 @@ pub(super) fn add_note(
         let reason = "images written into the note's HTML (data:) are not imported";
         summary.push_warning(ImportWarningCode::MarkdownDegraded, &title, reason);
     }
-    let mut tags: Vec<String> = Vec::new();
-    for tag in parts.tags {
-        let tag = tag.trim();
-        if !tag.is_empty() && !tags.iter().any(|known| known == tag) {
-            tags.push(tag.to_owned());
-        }
+    if parts.tags_left_out > 0 {
+        let reason = format!(
+            "{} tags past the first {MOST_TAGS} are left out",
+            parts.tags_left_out
+        );
+        summary.push_warning(ImportWarningCode::ContentTruncated, &title, reason);
     }
+    let mut seen: HashSet<&str> = HashSet::new();
+    let tags: Vec<String> = parts
+        .tags
+        .iter()
+        .map(|tag| tag.trim())
+        .filter(|tag| !tag.is_empty() && seen.insert(*tag))
+        .map(str::to_owned)
+        .collect();
     exported.notes.push(Note {
         id: new_id(),
         title,
@@ -155,7 +181,7 @@ fn stage_attachments(
         if attached.contains_key(&hash) {
             continue;
         }
-        let placeholder = format!("enex-{hash}{}", stored_extension(&name));
+        let placeholder = placeholder(&hash, &name);
         let shown = if resource.mime.starts_with("image/") {
             Shown::Image
         } else {
@@ -178,6 +204,13 @@ fn stage_attachments(
         attached.insert(hash, file);
     }
     attached
+}
+
+/// The placeholder of the attachment of MD5 `hash` named `name`: the same bytes under two
+/// names (in two notes) are two files, each under the name its note gives it.
+fn placeholder(hash: &str, name: &str) -> String {
+    let named = hex(&Md5::digest(name.as_bytes())[..4]);
+    format!("enex-{hash}-{named}{}", stored_extension(name))
 }
 
 /// The Markdown that shows `file`: an image, or a link to it.

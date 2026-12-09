@@ -19,7 +19,7 @@ use super::google_keep::has_extension;
 use super::html::note_markdown;
 use super::markdown_text::plain_text;
 use super::pages::page_title;
-use super::{Exported, Note};
+use super::{Exported, Note, off_runtime};
 use crate::error::AppError;
 
 /// The folder of the notes archived in Bear.
@@ -67,7 +67,7 @@ pub(super) async fn read_notes(
         let text = bundle
             .read_text_before(entry, limits.max_text_entry_bytes, deadline)
             .await?;
-        let mut bear = BearInfo::default();
+        let mut info = None;
         if kind == Kind::Bundle {
             let dir = entry.path.rsplit_once('/').map_or("", |(dir, _)| dir);
             let info_path = if dir.is_empty() {
@@ -75,11 +75,22 @@ pub(super) async fn read_notes(
             } else {
                 format!("{dir}/info.json")
             };
-            if let Some(info) = infos.get(info_path.as_str()) {
-                bear = bundle_info(bundle, info, limits, deadline, &mut exported).await?;
+            if let Some(&found) = infos.get(info_path.as_str()) {
+                let most = limits.max_text_entry_bytes.min(1024 * 1024);
+                let read = bundle.read_text_before(found, most, deadline).await?;
+                info = Some((found.path.clone(), read));
             }
         }
-        add_note(&mut exported, entry, kind, &text, &bear, &root, deadline);
+        let (entry, root, depth) = (entry.clone(), root.clone(), limits.max_json_nesting_depth);
+        exported = off_runtime(limits, deadline, move || {
+            let bear = match info {
+                Some((path, text)) => bundle_info(&path, &text, depth, &mut exported)?,
+                None => BearInfo::default(),
+            };
+            add_note(&mut exported, &entry, kind, &text, &bear, &root, deadline);
+            Ok(exported)
+        })
+        .await?;
     }
     if exported.notes.is_empty() {
         return Err(AppError::bad_request(
@@ -156,34 +167,25 @@ fn flag<'de, D: Deserializer<'de>>(input: D) -> Result<bool, D::Error> {
     })
 }
 
-/// Bear's part of the `info.json` of a `TextBundle`. One that is not of the shape Bear
-/// writes is told in the summary, and its note is imported without its flags and dates.
-async fn bundle_info(
-    bundle: &SafeBundle,
-    entry: &BundleEntry,
-    limits: &BundleLimits,
-    deadline: Instant,
+/// Bear's part of the `info.json` at `path` of a `TextBundle`, `text`, nesting at most
+/// `depth` deep. One that is not of the shape Bear writes is told in the summary, and its
+/// note is imported without its flags and dates.
+fn bundle_info(
+    path: &str,
+    text: &str,
+    depth: usize,
     exported: &mut Exported,
 ) -> Result<BearInfo, AppError> {
-    let text = bundle
-        .read_text_before(
-            entry,
-            limits.max_text_entry_bytes.min(1024 * 1024),
-            deadline,
-        )
-        .await?;
-    check_json_safety(text.as_bytes(), limits.max_json_nesting_depth)?;
-    match serde_json::from_str::<BundleInfo>(&text) {
+    check_json_safety(text.as_bytes(), depth)?;
+    match serde_json::from_str::<BundleInfo>(text) {
         Ok(info) => Ok(info.bear),
         Err(error) => {
             let reason = format!(
                 "not an info.json Bear writes ({error}): its note is imported without its dates and flags"
             );
-            exported.summary.push_warning(
-                ImportWarningCode::UnsupportedEntrySkipped,
-                &entry.path,
-                reason,
-            );
+            exported
+                .summary
+                .push_warning(ImportWarningCode::UnsupportedEntrySkipped, path, reason);
             Ok(BearInfo::default())
         }
     }
@@ -206,6 +208,12 @@ fn add_note(
                 .saturating_duration_since(Instant::now())
                 .min(MOST_NOTE_TIME);
             let html = note_markdown(text, time, &mut |_| None);
+            if html.cut {
+                let reason = "only the first part of the note's text is imported";
+                exported
+                    .summary
+                    .push_warning(ImportWarningCode::ContentTruncated, path, reason);
+            }
             if html.inline_images > 0 {
                 let reason = "images written into the note's HTML (data:) are not imported";
                 exported

@@ -36,10 +36,12 @@ pub(crate) use enex_data::Base64Span;
 
 use super::ImportOptions;
 use super::bundle::SafeBundle;
+use super::bundle_stream::{parse_timeout_error, remaining_timeout};
 use super::staged::FileOrigin;
 use super::summary::{BundleLimits, ImportFormat, ImportSummary, NoteGrouping};
-use crate::app::App;
+use crate::app::{App, Device};
 use crate::error::AppError;
+use pages::Grouping;
 use resolve::Assets;
 
 /// What an import of notes is asked beyond its format.
@@ -51,6 +53,10 @@ pub struct NoteImport {
     /// one notebook, named after it). The other exports name their wiki themselves (a
     /// Logseq graph's folder) or after their app.
     pub file_name: Option<String>,
+    /// The device the import is asked from: the months of [`NoteGrouping::Month`] are
+    /// those of the importer's time zone, which is its own where their settings leave
+    /// it to the device.
+    pub device: Device,
 }
 
 /// One note of an export, before it is a page.
@@ -80,6 +86,10 @@ struct Note {
     aliases: Vec<String>,
 }
 
+/// How many bytes the pages of an outliner may be written to, all told, beyond those they
+/// were read from: their block references and nesting are written out within it.
+const MOST_GROWTH_BYTES: usize = 128 * 1024 * 1024;
+
 /// What a reader read of an export: its notes, the files they may show, and what it
 /// skipped or changed on the way.
 #[derive(Debug)]
@@ -89,6 +99,9 @@ struct Exported {
     notes: Vec<Note>,
     assets: Assets,
     summary: ImportSummary,
+    /// How many more bytes its pages may grow by as they are written
+    /// ([`MOST_GROWTH_BYTES`] at first).
+    growth: usize,
 }
 
 impl Exported {
@@ -98,8 +111,24 @@ impl Exported {
             notes: Vec::new(),
             assets: Assets::default(),
             summary: ImportSummary::new(format),
+            growth: MOST_GROWTH_BYTES,
         }
     }
+}
+
+/// Runs `work` off the runtime within what is left of the import's `deadline`. Past it the
+/// import fails; `work` is not stopped, so it is bounded itself.
+async fn off_runtime<T: Send + 'static>(
+    limits: &BundleLimits,
+    deadline: Instant,
+    work: impl FnOnce() -> Result<T, AppError> + Send + 'static,
+) -> Result<T, AppError> {
+    let remain = remaining_timeout(deadline, limits.parse_timeout)?;
+    let task = tokio::task::spawn_blocking(work);
+    tokio::time::timeout(remain, task)
+        .await
+        .map_err(|_| parse_timeout_error(limits.parse_timeout))?
+        .map_err(|error| AppError::internal(format_args!("note import task failed: {error}")))?
 }
 
 impl App {
@@ -141,20 +170,25 @@ impl App {
         options: &ImportOptions,
         limits: &BundleLimits,
     ) -> Result<ImportSummary, AppError> {
+        let grouping = match notes.grouping {
+            NoteGrouping::None => Grouping::None,
+            NoteGrouping::Month => Grouping::Month(
+                self.user_time_zone(&options.modified_by, &notes.device)
+                    .await?,
+            ),
+        };
         let deadline = Instant::now() + limits.parse_timeout;
         if format == ImportFormat::Evernote {
             let named = notes.file_name.as_deref().map(file_stem);
             let exported = evernote_enex::read_enex(path, limits, deadline).await?;
-            let staged =
-                pages::stage(exported, named, notes.grouping, limits, options, deadline).await?;
+            let staged = pages::stage(exported, named, grouping, limits, options, deadline).await?;
             return self
                 .commit_staged_archive(staged, FileOrigin::Upload(path), options, limits)
                 .await;
         }
         if format == ImportFormat::Roam && !is_zip(path).await? {
-            let exported = roam::read_roam_file(path, limits).await?;
-            let staged =
-                pages::stage(exported, None, notes.grouping, limits, options, deadline).await?;
+            let exported = roam::read_roam_file(path, limits, deadline).await?;
+            let staged = pages::stage(exported, None, grouping, limits, options, deadline).await?;
             return self
                 .commit_staged_archive(staged, FileOrigin::Nowhere, options, limits)
                 .await;
@@ -177,8 +211,7 @@ impl App {
                 )));
             }
         };
-        let staged =
-            pages::stage(exported, None, notes.grouping, limits, options, deadline).await?;
+        let staged = pages::stage(exported, None, grouping, limits, options, deadline).await?;
         self.commit_staged_archive(staged, FileOrigin::Bundle(&bundle), options, limits)
             .await
     }

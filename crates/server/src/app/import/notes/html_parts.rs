@@ -4,7 +4,7 @@
 use super::super::bundle::has_url_scheme;
 use super::super::markdown::is_allowed_href;
 use super::markdown_text::{Destination, code_block, destination, escape_into};
-use crate::app::reader::dom::Page;
+use crate::app::reader::dom::{Kind, Page};
 
 /// A block of Markdown, and whether it is a list (joined to a list beside it tightly).
 #[derive(Debug)]
@@ -37,17 +37,71 @@ pub(super) fn flush(line: &mut Line, chunks: &mut Vec<Chunk>) {
     }
 }
 
-/// The elements named `tag` under `index` of `page`, in the order of the document.
-pub(super) fn elements_under(page: &Page, index: usize, tag: &str) -> Vec<usize> {
+/// The rows of the table `table` of `page`, in the order of the document: not those of
+/// a table inside one of its cells, which are that table's own.
+pub(super) fn rows_of(page: &Page, table: usize) -> Vec<usize> {
     let mut found = Vec::new();
-    let mut stack = vec![index];
+    let mut stack = vec![table];
     while let Some(at) = stack.pop() {
-        if at != index && page.tag(at) == tag {
+        let tag = page.tag(at);
+        if at != table && tag == "tr" {
             found.push(at);
         }
-        stack.extend(page.item(at).children.iter().rev());
+        if at == table || tag != "table" {
+            stack.extend(page.item(at).children.iter().rev());
+        }
     }
     found
+}
+
+/// The rows of a table as Markdown's: a line for each, the first its head, every row as
+/// wide as the widest.
+pub(super) fn pipe_table(table: Vec<Vec<String>>) -> String {
+    let columns = table.iter().map(Vec::len).max().unwrap_or(0);
+    if columns == 0 {
+        return String::new();
+    }
+    let mut lines = Vec::with_capacity(table.len() + 1);
+    for (index, mut cells) in table.into_iter().enumerate() {
+        cells.resize(columns, String::new());
+        lines.push(format!("| {} |", cells.join(" | ")));
+        if index == 0 {
+            lines.push(format!("|{}", " --- |".repeat(columns)));
+        }
+    }
+    lines.join("\n")
+}
+
+/// The text of `node` of `page` as it stands, a line for each block and `<br>` in it.
+pub(super) fn preformatted(page: &Page, node: usize) -> String {
+    let mut text = String::new();
+    let mut stack = vec![(node, false)];
+    while let Some((at, closing)) = stack.pop() {
+        if closing {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            continue;
+        }
+        match &page.item(at).kind {
+            Kind::Text(part) => text.push_str(part),
+            Kind::Document => {}
+            Kind::Element { tag, .. } => {
+                if tag == "br" {
+                    text.push('\n');
+                    continue;
+                }
+                if at != node && (tag == "div" || tag == "p") {
+                    if !text.is_empty() && !text.ends_with('\n') {
+                        text.push('\n');
+                    }
+                    stack.push((at, true));
+                }
+                stack.extend(page.item(at).children.iter().rev().map(|&c| (c, false)));
+            }
+        }
+    }
+    text.trim_end_matches('\n').replace('\u{a0}', " ")
 }
 
 /// The destination of a link or an image of a note, as Markdown may hold it: an address

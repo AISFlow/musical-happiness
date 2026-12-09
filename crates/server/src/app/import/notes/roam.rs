@@ -4,15 +4,16 @@
 //! before it is parsed, off the runtime.
 
 use std::path::Path;
+use std::time::Instant;
 
 use jiff::civil::Date;
 use serde::Deserialize;
 
 use super::super::bundle::{check_json_safety, read_bounded_file};
 use super::super::summary::{BundleLimits, ImportFormat};
-use super::Exported;
 use super::outline::{Outline, OutlineBlock};
 use super::outliners::{OutlinePage, add_pages};
+use super::{Exported, off_runtime};
 use crate::error::AppError;
 
 /// The largest Roam JSON read.
@@ -63,20 +64,21 @@ struct RoamBlock {
     children: Vec<RoamBlock>,
 }
 
-/// Reads a Roam JSON export uploaded as it is.
+/// Reads a Roam JSON export uploaded as it is, off the runtime and within the import's
+/// deadline.
 pub(super) async fn read_roam_file(
     path: &Path,
     limits: &BundleLimits,
+    deadline: Instant,
 ) -> Result<Exported, AppError> {
     let bytes = read_bounded_file(path, MOST_ROAM_JSON_BYTES).await?;
     let depth = limits.max_json_nesting_depth.max(MOST_ROAM_JSON_DEPTH);
-    let mut exported = tokio::task::spawn_blocking(move || {
+    let mut exported = off_runtime(limits, deadline, move || {
         let mut exported = Exported::new(ImportFormat::Roam);
         add_roam_json(&mut exported, &bytes, depth)?;
-        Ok::<_, AppError>(exported)
+        Ok(exported)
     })
-    .await
-    .map_err(|error| AppError::internal(format_args!("roam import task failed: {error}")))??;
+    .await?;
     if exported.notes.is_empty() {
         return Err(AppError::bad_request("the Roam export holds no pages"));
     }

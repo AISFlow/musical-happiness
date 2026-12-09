@@ -12,6 +12,9 @@ use super::markdown_text::escaped;
 const MOST_DEPTH: usize = 12;
 /// The most characters of a block shown where another block refers to it.
 const REFERENCE_CHARS: usize = 80;
+/// The most bytes a block's first line is written with beyond its text: the indent of
+/// the deepest item, a task's mark, and the line breaks before it.
+const BLOCK_MARK_BYTES: usize = 2 * MOST_DEPTH + "- [ ] ".len() + "\n\n".len();
 
 /// Whose syntax an outline is written in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,18 +185,53 @@ pub(super) fn reference_text(text: &str, dialect: Dialect) -> String {
     plain.trim().chars().take(REFERENCE_CHARS).collect()
 }
 
+/// The Markdown of a page, and whether it was cut at the most it may be written to.
+#[derive(Debug)]
+pub(super) struct Rendered {
+    pub(super) markdown: String,
+    pub(super) cut: bool,
+}
+
+/// How many bytes `outline` is written to at most with nothing grown: its text, and each
+/// block marked as an item of the deepest list. Its block references, and the indent of
+/// the lines of a block after its first, are what it grows by.
+pub(super) fn plain_bytes(outline: &Outline) -> usize {
+    let blocks = outline.blocks.iter();
+    let blocks: usize = blocks
+        .map(|block| block.text.len() + BLOCK_MARK_BYTES)
+        .sum();
+    outline.preamble.len().saturating_add(blocks)
+}
+
 /// The Markdown of `outline`'s blocks: nested lists, a heading at the top as a heading.
-pub(super) fn render(outline: &Outline, dialect: Dialect, references: &References) -> String {
+/// It is cut where it holds `most` bytes, and a block reference that would take it past
+/// them is left as written.
+pub(super) fn render(
+    outline: &Outline,
+    dialect: Dialect,
+    references: &References,
+    most: usize,
+) -> Rendered {
     let mut out = String::new();
+    let mut cut = false;
     if !outline.preamble.is_empty() {
-        out.push_str(&inline(&outline.preamble, dialect, references));
+        let mut room = most.saturating_sub(outline.preamble.len());
+        out.push_str(&inline(&outline.preamble, dialect, references, &mut room));
+        cut = room == 0;
     }
     let mut shift = 0;
     let mut previous: Option<usize> = None;
     let mut in_list = false;
     for block in &outline.blocks {
+        if cut || out.len() >= most {
+            cut = true;
+            break;
+        }
         let (done, text) = task_marker(&block.text, dialect);
-        let text = inline(text, dialect, references);
+        // What references may add: the room left past the block's own text and marks.
+        let mut room = (most - out.len()).saturating_sub(text.len() + BLOCK_MARK_BYTES);
+        let text = inline(text, dialect, references, &mut room);
+        cut = room == 0;
         let heading = block.heading.or_else(|| heading_level(&text));
         if block.depth == 0 {
             shift = 0;
@@ -229,6 +267,10 @@ pub(super) fn render(outline: &Outline, dialect: Dialect, references: &Reference
             None => "* ",
         };
         for (index, line) in text.lines().enumerate() {
+            if out.len() >= most {
+                cut = true;
+                break;
+            }
             if index == 0 {
                 let _ = write!(out, "{indent}{mark}{line}");
             } else if line.trim().is_empty() {
@@ -238,7 +280,7 @@ pub(super) fn render(outline: &Outline, dialect: Dialect, references: &Reference
             }
         }
     }
-    out
+    Rendered { markdown: out, cut }
 }
 
 /// Ends what `out` holds with a blank line, unless it is empty.
@@ -299,14 +341,22 @@ pub(super) fn task_marker(text: &str, dialect: Dialect) -> (Option<bool>, &str) 
 /// The text of a block with the syntax of its outliner written as Markdown: block
 /// references and embeds as the block's text and a reference to its page, `#[[tags]]`
 /// and Roam's aliases as `[[links]]`, and Roam's `__italic__` and `^^highlight^^`.
-pub(super) fn inline(text: &str, dialect: Dialect, references: &References) -> String {
+///
+/// The references add at most `room` bytes, which they take from it: one that does not
+/// fit is left as written, and `room` is 0 from then on.
+pub(super) fn inline(
+    text: &str,
+    dialect: Dialect,
+    references: &References,
+    room: &mut usize,
+) -> String {
     let mut out = text
         .replace("{{embed: ((", "((")
         .replace("{{embed ((", "((")
         .replace("{{[[embed]]: ((", "((")
         .replace("))}}", "))")
         .replace("#[[", "[[");
-    out = replace_block_refs(&out, references);
+    out = replace_block_refs(&out, references, room);
     if dialect == Dialect::Roam {
         out = roam_aliases(&out);
         out = pairs(&out, "__", "*");
@@ -315,9 +365,10 @@ pub(super) fn inline(text: &str, dialect: Dialect, references: &References) -> S
     out
 }
 
-/// `((uid))` as the text of the block it names and a reference to its page; left as it
-/// is where no block of the export has that identifier.
-fn replace_block_refs(text: &str, references: &References) -> String {
+/// `((uid))` as the text of the block it names and a reference to its page, while that
+/// adds no more than `room` bytes (taken from it); left as it is where no block of the
+/// export has that identifier, or past the room.
+fn replace_block_refs(text: &str, references: &References, room: &mut usize) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(open) = rest.find("((") {
@@ -327,17 +378,25 @@ fn replace_block_refs(text: &str, references: &References) -> String {
             out.push_str(&rest[open..]);
             return out;
         };
+        let written = &rest[open..open + 2 + close + 2];
         let uid = after[..close].trim();
         match references.get(uid) {
-            Some(referred) if !uid.is_empty() => {
-                let _ = write!(
-                    out,
-                    "“{}” [↗]({})",
-                    escaped(&referred.text),
-                    referred.page_id
-                );
+            Some(referred) if !uid.is_empty() && *room > 0 => {
+                let shown = format!("“{}” [↗]({})", escaped(&referred.text), referred.page_id);
+                // A reference that would fill the room is left as written, so that a room
+                // of 0 always says one was.
+                match room.checked_sub(shown.len().saturating_sub(written.len())) {
+                    Some(left) if left > 0 => {
+                        *room = left;
+                        out.push_str(&shown);
+                    }
+                    _ => {
+                        *room = 0;
+                        out.push_str(written);
+                    }
+                }
             }
-            _ => out.push_str(&rest[open..open + 2 + close + 2]),
+            _ => out.push_str(written),
         }
         rest = &after[close + 2..];
     }

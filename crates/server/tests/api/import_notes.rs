@@ -8,14 +8,14 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use fvoci_model::{Container, PageNode, new_id};
+use fvoci_model::{Container, ListedFile, PageNode, new_id};
 use fvoci_server::app::{ImportFormat, ImportSummary, NoteGrouping, NoteImport};
 use fvoci_server::error::ErrorKind;
 use md5::{Digest as _, Md5};
 use serde_json::{Value, json};
 use zip::write::SimpleFileOptions;
 
-use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 
 /// The bytes of a PNG and a PDF the imports carry.
 const PNG: &[u8] =
@@ -187,6 +187,7 @@ async fn evernote_enex_streams_attachments_and_keeps_tags_and_dates() {
     let notes = NoteImport {
         grouping: NoteGrouping::None,
         file_name: Some("Recipes.enex".to_owned()),
+        ..NoteImport::default()
     };
     let summary = import(&ts, &path, ImportFormat::Evernote, &notes)
         .await
@@ -262,6 +263,108 @@ async fn evernote_enex_with_a_byte_order_mark_and_unfit_names_keeps_its_files() 
     ts.teardown().await;
 }
 
+/// The same bytes attached to two notes under two names are two files, each under the
+/// name its own note gave it.
+#[tokio::test]
+async fn evernote_enex_keeps_each_notes_name_for_the_same_bytes() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let dir = TestDir::new();
+    let note = |title: &str, name: &str| {
+        format!(
+            "<note><title>{title}</title><content><![CDATA[<en-note><en-media hash=\"{}\" type=\"application/pdf\"/></en-note>]]></content>\
+<resource><data encoding=\"base64\">{}</data><mime>application/pdf</mime><resource-attributes><file-name>{name}</file-name></resource-attributes></resource></note>\n",
+            md5_hex(PDF),
+            base64_lines(PDF),
+        )
+    };
+    let notes = [note("Report", "Q3-report.pdf"), note("Copy", "copy.pdf")].concat();
+    let path = dir.write("Twice.enex", enex(&notes, ENEX_DOCTYPE).as_bytes());
+    import(&ts, &path, ImportFormat::Evernote, &NoteImport::default())
+        .await
+        .expect("enex imported");
+    let (wiki, pages) = the_wiki(&ts).await;
+    let files: Vec<ListedFile> = ts
+        .client
+        .get(&format!("{TEST_WS}/containers/{}/files", wiki.id))
+        .await
+        .ok_json();
+    for (title, name) in [("Report", "Q3-report.pdf"), ("Copy", "copy.pdf")] {
+        let body = body(&ts, &wiki, &page(&pages, title).id).await;
+        let shown = nodes(&body, "file");
+        assert_eq!(shown.len(), 1, "{body}");
+        let file_id = shown[0]["attrs"]["fileId"].as_str().expect("fileId");
+        let file = files.iter().find(|file| file.file_id == file_id);
+        assert_eq!(file.map(|file| file.name.as_str()), Some(name), "{files:?}");
+        assert_eq!(file_bytes(&ts, &wiki, shown[0]).await, PDF);
+    }
+    ts.teardown().await;
+}
+
+/// The note of Evernote made at 23:30 UTC on 29 February 2024, 08:30 on 1 March in Seoul.
+const MADE_ON_THE_FIRST_IN_SEOUL: &str = "<note><title>Leap</title><content><![CDATA[<en-note>x</en-note>]]></content><created>20240229T233000Z</created></note>\n";
+
+/// Asserts that the one note of the workspace's wiki sits under `2024 › 2024-03`.
+async fn assert_made_in_march(ts: &TestServer) {
+    let (_, pages) = the_wiki(ts).await;
+    let month = page(&pages, "2024-03");
+    assert_eq!(
+        page(&pages, "Leap").parent_id,
+        month.id,
+        "{:?}",
+        titles(&pages)
+    );
+    assert_eq!(month.parent_id, page(&pages, "2024").id);
+    assert!(!titles(&pages).contains(&"2024-02"), "{:?}", titles(&pages));
+}
+
+/// Grouped by month, a note is under the month its importer's settings count it in.
+#[tokio::test]
+async fn notes_are_grouped_by_the_month_of_the_importers_time_zone() {
+    let ts = Setup::native().start().await.init_basic().await;
+    ts.client
+        .patch("/users/me/settings", &json!({"timeZone": "Asia/Seoul"}))
+        .await
+        .check_ok();
+    let dir = TestDir::new();
+    let path = dir.write(
+        "Leap.enex",
+        enex(MADE_ON_THE_FIRST_IN_SEOUL, ENEX_DOCTYPE).as_bytes(),
+    );
+    let notes = NoteImport {
+        grouping: NoteGrouping::Month,
+        ..NoteImport::default()
+    };
+    import(&ts, &path, ImportFormat::Evernote, &notes)
+        .await
+        .expect("enex imported");
+    assert_made_in_march(&ts).await;
+    ts.teardown().await;
+}
+
+/// Where the importer's settings leave the time zone to the device, the import route
+/// counts the months in the one its `X-Fvoci-Time-Zone` names.
+#[tokio::test]
+async fn the_import_route_groups_months_in_the_devices_time_zone() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let bytes = enex(MADE_ON_THE_FIRST_IN_SEOUL, ENEX_DOCTYPE);
+    let upload_id = crate::uploads::tus_upload_import(
+        &ts.client,
+        TEST_WORKSPACE_ID,
+        "Leap.enex",
+        bytes.as_bytes(),
+    )
+    .await
+    .unwrap_or_else(|answer| panic!("uploaded: {}", answer.text()));
+    let request = ts
+        .client
+        .request(reqwest::Method::POST, &format!("{TEST_WS}/archive/import"))
+        .header("X-Fvoci-Time-Zone", "Asia/Seoul")
+        .json(&json!({"uploadId": upload_id, "format": "evernote", "grouping": "month"}));
+    Client::send(request).await.check_ok();
+    assert_made_in_march(&ts).await;
+    ts.teardown().await;
+}
+
 #[tokio::test]
 async fn evernote_enex_with_entities_is_refused_with_nothing_stored() {
     let ts = Setup::native().start().await.init_basic().await;
@@ -325,7 +428,7 @@ async fn google_keep_takeout_keeps_checklists_labels_files_and_groups_by_month()
     let path = dir.write("takeout.zip", &bytes);
     let notes = NoteImport {
         grouping: NoteGrouping::Month,
-        file_name: None,
+        ..NoteImport::default()
     };
     let summary = import(&ts, &path, ImportFormat::Keep, &notes)
         .await
