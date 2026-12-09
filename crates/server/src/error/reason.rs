@@ -374,6 +374,20 @@ reasons! {
     EduNotEligible => "edu_not_eligible", "Organization not eligible for EDU";
     /// The verified account or academic email address has reached the active EDU organization cap.
     EduLimitReached => "edu_limit_reached", "EDU organization limit reached";
+    /// Registration currently requires a verified academic email domain or an invitation.
+    EduOrInvitationRequired => "edu_or_invitation_required", "Academic email or invitation required";
+    /// Self-service registration is paused; prospective users may join the waitlist or use an invitation.
+    WaitlistOnly => "waitlist_only", "Registration paused; waitlist open";
+    /// Waitlist capture is inactive while self-service signup is open.
+    WaitlistClosed => "waitlist_closed", "Waitlist is not active";
+    /// A trashed WebDAV item cannot be restored while its parent folder is still in Trash.
+    ParentInTrash => "parent_in_trash", "Parent folder is in the trash";
+    /// A live item with the same name already exists in the destination folder.
+    NameConflict => "name_conflict", "Another item with that name already exists";
+    /// The server's built-in system organization cannot be deleted.
+    SystemOrganization => "system_organization", "The instance organization cannot be deleted";
+    /// The user has requested too many self-service portable data exports recently.
+    PersonalExportRateLimited => "personal_export_rate_limited", "Too many personal data exports";
     /// The session has not shown its password or a passkey recently enough for what it
     /// asks.
     StepUpRequired => "step_up_required", "Step-up required";

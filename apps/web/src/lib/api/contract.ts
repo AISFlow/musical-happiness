@@ -429,6 +429,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit native in-app feedback
+         * @description Records bounded user-supplied feedback directly in fvoci with zero third-party scripts
+         *     and zero auto-scraped PII. Rate-limited per user and per IP address.
+         */
+        post: operations["submitFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/forms/{token}": {
         parameters: {
             query?: never;
@@ -1037,6 +1058,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List stored native feedback submissions */
+        get: operations["operatorListFeedback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/feedback/{feedbackId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a stored native feedback submission */
+        delete: operations["operatorDeleteFeedback"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/mail-suppressions": {
         parameters: {
             query?: never;
@@ -1356,6 +1411,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/signup-valve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the active signup valve state */
+        get: operations["operatorGetSignupValve"];
+        /**
+         * Update the active signup valve mode
+         * @description Switches self-service registration between `open`, `edu_and_invite`, and `waitlist`.
+         *     Requires operator step-up authentication and a mandatory audit reason.
+         */
+        put: operations["operatorSetSignupValve"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/stats": {
         parameters: {
             query?: never;
@@ -1490,6 +1567,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/waitlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List waitlist entries */
+        get: operations["operatorListWaitlist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/waitlist/{waitlistEntryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Permanently erase a waitlist entry under PIPA */
+        delete: operations["operatorEraseWaitlistEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org": {
         parameters: {
             query?: never;
@@ -1538,7 +1649,14 @@ export interface paths {
         get: operations["getOrganization"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Immediately hard-purge a shared organization
+         * @description Permanently deletes the organization and all of its workspaces, boards, wikis, Trash,
+         *     and WebDAV files immediately, bypassing Trash, decrementing blob refcounts, deleting
+         *     unreferenced storage objects, and recording a PII-free entry in `privacy_destruction_log`.
+         *     Refused with 409 and reason `system_organization` for the server's system organization.
+         */
+        delete: operations["deleteOrganization"];
         options?: never;
         head?: never;
         /**
@@ -2652,7 +2770,10 @@ export interface paths {
          *     reason `required`. On a server that takes one organization (`org_creation` is
          *     `first_user_only`) only the first user registers; everybody after is
          *     refused with 403 and the reason `invitation_required`, whatever else the request
-         *     says, and gets in by the link of an invitation (`acceptInvitation`).
+         *     says, and gets in by the link of an invitation (`acceptInvitation`). When the operator
+         *     signup valve is `edu_and_invite`, non-academic emails are refused with 403 and reason
+         *     `edu_or_invitation_required`; when it is `waitlist`, self-service signups are refused
+         *     with 403 and reason `waitlist_only`.
          *
          *     The account's handle (`username`), which it is @mentioned by and may change later
          *     (`patchMe`), is made of the email address where the request names none: the part
@@ -3712,6 +3833,31 @@ export interface paths {
          *     account's processing is suspended (`processing_suspended`).
          */
         get: operations["getMyPersonalData"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/personal-data/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download own portable personal data archive (PIPA Article 35)
+         * @description Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in
+         *     bounded memory (`profile/personal-data.json`, readable live boards/cards JSON, live
+         *     wikis Markdown, personal time/study records JSON, and owner-only personal Diary
+         *     Markdown entries). Requires recent password confirmation (`confirmPassword`) or a
+         *     fresh SSO sign-in for passwordless accounts, and is rate-limited per user (429 with
+         *     reason `personal_export_rate_limited`).
+         */
+        get: operations["exportMyPersonalData"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10159,6 +10305,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/trash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Empty workspace Trash
+         * @description Permanently purges all trashed containers accessible to the caller in this workspace
+         *     (and for workspace admins or personal space owners, all trashed blocks and the trashed
+         *     WebDAV files of the workspace and of their own personal drive in this organization),
+         *     freeing organization storage quota and deleting unreferenced blobs post-commit.
+         */
+        delete: operations["emptyWorkspaceTrash"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/trash/containers": {
         parameters: {
             query?: never;
@@ -10180,6 +10349,91 @@ export interface paths {
         get: operations["getDeletedContainers"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trash/containers/{containerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Permanently delete a trashed board, wiki, course, diary, or trip
+         * @description Removes the container permanently from Trash, decrementing blob reference counts,
+         *     freeing organization storage quota, and deleting unreferenced storage objects after commit.
+         */
+        delete: operations["purgeDeletedContainer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trash/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List soft-deleted WebDAV files and folders in Trash
+         * @description Top-level soft-deleted WebDAV files and folders in the workspace or personal drive.
+         *     The last deleted first; the pages cut that order.
+         */
+        get: operations["getDeletedDavNodes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trash/files/{nodeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Permanently delete a soft-deleted WebDAV file or folder from Trash
+         * @description Decrements blob reference counts under `FOR UPDATE`, frees organization storage quota,
+         *     and deletes unreferenced storage objects after commit.
+         */
+        delete: operations["purgeDeletedDavNode"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trash/files/{nodeId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a soft-deleted WebDAV file or folder from Trash
+         * @description Validates that the parent folder is live (409 with reason `parent_in_trash` otherwise)
+         *     and no live sibling shares the same canonical name (409 with reason `name_conflict`
+         *     otherwise).
+         */
+        post: operations["restoreDeletedDavNode"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11578,6 +11832,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/waitlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Join the signup waitlist
+         * @description Records an email address on the waitlist when the signup valve is set to `waitlist`
+         *     or `edu_and_invite` (refused with 409 and reason `waitlist_closed` when `open`).
+         *     Requires explicit PIPA notice consent (`acceptedPrivacy: true`), is rate-limited by
+         *     client address, and answers identically whether or not the address was already recorded.
+         */
+        post: operations["joinWaitlist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -11684,9 +11961,11 @@ export interface components {
             /**
              * Format: int64
              * @description When the account is erased at the earliest, in milliseconds since the Unix
-             *     epoch.
+             *     epoch (the erasure timestamp when `erased` is `true`).
              */
             deleteAfter: number;
+            /** @description `true` when immediate statutory erasure completed synchronously (omitted when scheduled). */
+            erased: boolean;
         };
         /**
          * @description Account-wide `'Today'` hub summary (`GET /api/v1/users/me/today`).
@@ -14603,6 +14882,11 @@ export interface components {
          * @enum {string}
          */
         Credential: "phd" | "md" | "dds" | "jd" | "edd" | "mba" | "ms" | "ma" | "cpa" | "cfa" | "pe" | "rn" | "kr_attorney" | "kr_patent_attorney" | "kr_tax_accountant" | "kr_cpa" | "kr_architect" | "kr_professional_engineer" | "kr_pharmacist" | "kr_korean_medicine_doctor";
+        /**
+         * @description Whether a `dav_nodes` row is a collection or a file resource.
+         * @enum {string}
+         */
+        DavNodeKind: "collection" | "resource";
         /** @description A WebDAV device token as listed in user settings (never carries the raw secret). */
         DavToken: {
             /**
@@ -14650,12 +14934,53 @@ export interface components {
         /** @description A request to delete the account of the session. */
         DeleteAccountRequest: {
             /**
+             * @description When `true`, bypasses the 30-day grace wait and Trash to perform immediate
+             *     statutory PIPA erasure of the account, its personal space, solo organizations,
+             *     and unreferenced storage blobs.
+             */
+            immediate?: boolean;
+            /**
              * @description The account's password; left out, or empty, by an account that has none. Not
              *     `null`, as no member that is not optional is.
              */
             password?: string;
             /** @description The account's handle, typed out: that the person means this account. */
             username: string;
+        };
+        /** @description Request to immediately and permanently erase a shared organization (bypasses Trash). */
+        DeleteOrganizationRequest: {
+            /** @description The organization's current name, typed out to confirm permanent deletion. */
+            name: string;
+            /** @description The administrator's password (empty for passwordless SSO accounts with a fresh sign-in). */
+            password?: string;
+        };
+        /** @description A top-level soft-deleted WebDAV file or folder in Trash. */
+        DeletedDavItem: {
+            /**
+             * Format: int64
+             * @description Number of descendants deleted together with this node (`0` for files or empty folders).
+             */
+            below: number;
+            /**
+             * Format: int64
+             * @description When it was deleted, in milliseconds since the Unix epoch.
+             */
+            deletedAt: number;
+            /** @description Identifier of who deleted it; empty if unknown. */
+            deletedBy: string;
+            /** @description Node identifier in `dav_nodes`. */
+            id: string;
+            /** @description Resource or collection. */
+            kind: components["schemas"]["DavNodeKind"];
+            /** @description Node filename (UTF-8 NFC). */
+            name: string;
+            /** @description Whether its parent folder is currently also in Trash (restore the parent first). */
+            parentDeleted: boolean;
+            /**
+             * Format: int64
+             * @description Total logical bytes held by this node and its descendants from the same deletion.
+             */
+            size: number;
         };
         /**
          * @description An entry in the trash, as the trash of a diary lists it: `restoreDiaryEntry` brings
@@ -14912,6 +15237,24 @@ export interface components {
              *     leads into, or the one of its own space if it started with that alone.
              */
             workspaceId: string;
+        };
+        /** @description Summary returned after emptying workspace Trash. */
+        EmptyTrashResult: {
+            /**
+             * Format: int64
+             * @description Permanently deleted cards, pages, units, and entries.
+             */
+            purgedBlocks: number;
+            /**
+             * Format: int64
+             * @description Permanently deleted boards, wikis, courses, diaries, and trips.
+             */
+            purgedContainers: number;
+            /**
+             * Format: int64
+             * @description Permanently deleted WebDAV file/folder nodes.
+             */
+            purgedFiles: number;
         };
         /**
          * @description What an operator sets in place of the values of an organization's tier, each on its
@@ -15187,6 +15530,62 @@ export interface components {
          * @enum {string}
          */
         FavoriteKind: "container" | "card" | "page" | "unit";
+        /**
+         * @description Closed category of a native in-app feedback submission.
+         * @enum {string}
+         */
+        FeedbackCategory: "bug" | "feature" | "usability" | "other";
+        /** @description One stored feedback entry visible in `/admin`. */
+        FeedbackEntry: {
+            /** @description Feedback category. */
+            category: components["schemas"]["FeedbackCategory"];
+            /** @description Optional contact email entered by the submitter. */
+            contactEmail: string;
+            /**
+             * Format: int64
+             * @description When submitted, in milliseconds since Unix epoch.
+             */
+            createdAt: number;
+            /** @description Entry identifier. */
+            id: string;
+            /** @description Detailed message. */
+            message: string;
+            /** @description Short summary. */
+            summary: string;
+            /** @description Submitting user ID, if the account still exists. */
+            userId?: string | null;
+        };
+        /** @description Keyset-paginated page of feedback entries, newest first. */
+        FeedbackPage: {
+            /** @description Entries in descending `(createdAt, id)` order. */
+            entries: components["schemas"]["FeedbackEntry"][];
+            /** @description Cursor identifier to pass as `before` for the next page, if more entries remain. */
+            nextBefore?: string | null;
+        };
+        /**
+         * @description Request body for `POST /api/v1/feedback`. Collects only what the caller explicitly
+         *     types; no device telemetry, URL, or user-agent fields are accepted or scraped.
+         */
+        FeedbackSubmissionRequest: {
+            /** @description Feedback category (`bug`, `feature`, `usability`, `other`). */
+            category: components["schemas"]["FeedbackCategory"];
+            /** @description Optional reply email address explicitly entered by the caller. */
+            contactEmail?: string;
+            /** @description Detailed message (1-4000 characters). */
+            message: string;
+            /** @description Short one-line summary (1-200 characters). */
+            summary: string;
+        };
+        /** @description Confirmation returned after recording native feedback. */
+        FeedbackSubmitted: {
+            /**
+             * Format: int64
+             * @description When the submission was recorded, in milliseconds since Unix epoch.
+             */
+            createdAt: number;
+            /** @description Recorded submission identifier. */
+            id: string;
+        };
         /**
          * @description When a field is shown: while an earlier field of the form, a `select` or a
          *     `checkbox`, has this value.
@@ -16293,6 +16692,17 @@ export interface components {
              */
             secret: string;
         };
+        /** @description Unauthenticated request to join the signup waitlist with PIPA consent. */
+        JoinWaitlistRequest: {
+            /** @description Explicit PIPA notice consent required to record the email address. */
+            acceptedPrivacy: boolean;
+            /** @description Contact email address (at most 254 bytes). */
+            email: string;
+            /** @description Optional UI language tag (at most 32 characters). */
+            language?: string;
+            /** @description Optional affiliation or short note (at most 500 characters). */
+            note?: string;
+        };
         /** @description The answer to an editor who asked to keep a body as a version now. */
         KeptBodyVersion: {
             /** @description Whether a version was kept, and if not, why. */
@@ -16642,6 +17052,8 @@ export interface components {
              *     is `false`, the link of an invitation is the way in.
              */
             registrationOpen: boolean;
+            /** @description Active signup valve mode governing self-service registration. */
+            signupValve: components["schemas"]["SignupValve"];
         };
         /** @description What the login page may know of an organization before anybody signs in. */
         LoginOrganization: {
@@ -17976,6 +18388,8 @@ export interface components {
              * @description Active shared organizations (excludes system and personal spaces).
              */
             sharedOrganizationCount: number;
+            /** @description Active instance signup valve mode. */
+            signupValve: components["schemas"]["SignupValve"];
             /**
              * Format: int64
              * @description Active accounts currently under processing suspension.
@@ -17988,6 +18402,11 @@ export interface components {
              * @description Entries in `operator_audit_log` awaiting monthly inspection sign-off.
              */
             uninspectedAuditCount: number;
+            /**
+             * Format: int64
+             * @description Current number of emails recorded on the signup waitlist.
+             */
+            waitlistCount: number;
         };
         /** @description Active instance-level policy versions stored in `instance`. */
         OperatorPolicies: {
@@ -19454,7 +19873,7 @@ export interface components {
          * @description Channel through which a personal data destruction event occurred.
          * @enum {string}
          */
-        PrivacyDestructionChannel: "housekeeping" | "web_admin" | "unix_socket";
+        PrivacyDestructionChannel: "housekeeping" | "web_admin" | "unix_socket" | "self_service" | "org_admin";
         /** @description Entry from the `privacy_destruction_log` legal register (3-year retention, 0% PII). */
         PrivacyDestructionEntry: {
             /** @description Channel through which destruction occurred. */
@@ -19481,7 +19900,7 @@ export interface components {
          * @description Kind of personal data destruction event recorded in `privacy_destruction_log`.
          * @enum {string}
          */
-        PrivacyDestructionKind: "account_erased_grace" | "account_erased_operator" | "expired_signup_purged" | "org_purged_grace" | "org_purged_operator";
+        PrivacyDestructionKind: "account_erased_grace" | "account_erased_operator" | "account_erased_self" | "organization_erased" | "waitlist_erased" | "expired_signup_purged" | "org_purged_grace" | "org_purged_operator";
         /** @description One page of `privacy_destruction_log` entries, newest first. */
         PrivacyDestructionPage: {
             /** @description Entries in descending `(createdAt, id)` order. */
@@ -20668,6 +21087,21 @@ export interface components {
             settlement?: components["schemas"]["TripSettlementSummary"] | null;
             /** @description Travelers, never with their `userId`. */
             travelers: components["schemas"]["TripTraveler"][];
+        };
+        /**
+         * @description Operator-controlled gate governing self-service account registration.
+         * @enum {string}
+         */
+        SignupValve: "open" | "edu_and_invite" | "waitlist";
+        /** @description Current instance signup valve configuration. */
+        SignupValveState: {
+            /**
+             * Format: int64
+             * @description When the signup valve was last changed, in milliseconds since the Unix epoch.
+             */
+            updatedAt?: number | null;
+            /** @description Active signup valve mode. */
+            valve: components["schemas"]["SignupValve"];
         };
         /**
          * @description Recorded reason a document was skipped during extraction (no OCR).
@@ -22370,6 +22804,13 @@ export interface components {
              */
             count: number;
         };
+        /** @description Operator request to update the instance signup valve. */
+        UpdateSignupValveRequest: {
+            /** @description Mandatory operator reason recorded in `operator_audit_log` (1-500 chars). */
+            reason: string;
+            /** @description Target signup valve mode. */
+            valve: components["schemas"]["SignupValve"];
+        };
         /**
          * @description What an upload answers: the name the file is asked for by, and the name it is kept
          *     under.
@@ -22570,6 +23011,47 @@ export interface components {
             itemKey: string;
             /** @description Zotero library identifier (`users/<id>` or `groups/<id>`), defaults to `users/1`. */
             libraryId?: string | null;
+        };
+        /** @description One waitlist entry shown in `/admin`. */
+        WaitlistEntry: {
+            /**
+             * Format: int64
+             * @description When the entry was created, in milliseconds since Unix epoch.
+             */
+            createdAt: number;
+            /** @description Submitted email address. */
+            email: string;
+            /** @description Entry identifier. */
+            id: string;
+            /** @description UI language tag supplied by the requester. */
+            language: string;
+            /** @description Optional short note supplied by the requester. */
+            note: string;
+            /**
+             * Format: int64
+             * @description When the requester consented to PIPA waitlist notice, in milliseconds since Unix epoch.
+             */
+            pipaConsentedAt: number;
+        };
+        /**
+         * @description Generic acknowledgement returned by `POST /api/v1/waitlist` without revealing
+         *     whether the address was already recorded.
+         */
+        WaitlistJoined: {
+            /** @description Constant status word (`"recorded"`). */
+            status: string;
+        };
+        /** @description Keyset-paginated page of waitlist entries, newest first. */
+        WaitlistPage: {
+            /** @description Entries in descending `(createdAt, id)` order. */
+            entries: components["schemas"]["WaitlistEntry"][];
+            /** @description Cursor identifier to pass as `before` for the next page, if more entries remain. */
+            nextBefore?: string | null;
+            /**
+             * Format: int64
+             * @description Total waitlist rows currently stored.
+             */
+            total: number;
         };
         /** @description A card an event is about. */
         WebhookCard: {
@@ -23565,6 +24047,50 @@ export interface operations {
             };
         };
     };
+    submitFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackSubmissionRequest"];
+            };
+        };
+        responses: {
+            /** @description Feedback recorded. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackSubmitted"];
+                };
+            };
+            /** @description Too many feedback submissions. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getPublicForm: {
         parameters: {
             query?: never;
@@ -24300,6 +24826,74 @@ export interface operations {
             };
         };
     };
+    operatorListFeedback: {
+        parameters: {
+            query?: {
+                /** @description Maximum register entries per page (1-200, default 50). */
+                limit?: number;
+                /** @description Exclusive cursor entry identifier from `nextBefore` of the previous page. */
+                before?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of feedback submissions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorDeleteFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a stored native feedback submission. */
+                feedbackId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The feedback submission was deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     operatorListMailSuppressions: {
         parameters: {
             query?: {
@@ -24839,6 +25433,68 @@ export interface operations {
             };
         };
     };
+    operatorGetSignupValve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current signup valve mode. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignupValveState"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorSetSignupValve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSignupValveRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated signup valve mode. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignupValveState"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     operatorProductStats: {
         parameters: {
             query?: {
@@ -25044,6 +25700,74 @@ export interface operations {
             };
         };
     };
+    operatorListWaitlist: {
+        parameters: {
+            query?: {
+                /** @description Maximum register entries per page (1-200, default 50). */
+                limit?: number;
+                /** @description Exclusive cursor entry identifier from `nextBefore` of the previous page. */
+                before?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of waitlist entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitlistPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorEraseWaitlistEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a signup waitlist entry. */
+                waitlistEntryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The waitlist entry was permanently erased. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     createOrganization: {
         parameters: {
             query?: never;
@@ -25113,6 +25837,40 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Organization"];
                 };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteOrganization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteOrganizationRequest"];
+            };
+        };
+        responses: {
+            /** @description The organization was permanently erased. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
@@ -28490,6 +29248,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PersonalDataPackage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exportMyPersonalData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Streaming UTF-8 NFC ZIP archive of the caller's personal data. */
+            200: {
+                headers: {
+                    /** @description `attachment; filename="fvoci-my-data-YYYY-MM-DD.zip"; filename*=UTF-8''fvoci-my-data-YYYY-MM-DD.zip`. */
+                    "Content-Disposition"?: string;
+                    /** @description The size of the ZIP archive in bytes. */
+                    "Content-Length"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            /** @description Export slot busy or per-user personal export rate limit reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -40158,6 +40960,38 @@ export interface operations {
             };
         };
     };
+    emptyWorkspaceTrash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Summary of permanently purged items. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmptyTrashResult"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getDeletedContainers: {
         parameters: {
             query?: {
@@ -40183,6 +41017,147 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DeletedItem"][];
                 };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    purgeDeletedContainer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of the board, the wiki, the diary or the course. */
+                containerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trashed container was permanently deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getDeletedDavNodes: {
+        parameters: {
+            query?: {
+                /** @description Optional WebDAV trash scope: `workspace` (default, workspace admins: the workspace's drive and the admin's own personal drive in this organization) or `personal` (caller's private personal WebDAV root in this organization). */
+                scope?: string;
+                /** @description The page, counted from 0. Left out, the first one. Below 0 or above 2147483647 is 400. */
+                page?: number;
+                /** @description How many a page has, from 1 to 1000. Left out, 50. Anything else is 400: a longer list is read page after page. */
+                perPage?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Top-level trashed WebDAV files and folders. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedDavItem"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    purgeDeletedDavNode: {
+        parameters: {
+            query?: {
+                /** @description Optional WebDAV trash scope: `workspace` (default, workspace admins: the workspace's drive and the admin's own personal drive in this organization) or `personal` (caller's private personal WebDAV root in this organization). */
+                scope?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a soft-deleted WebDAV file or folder in Trash. */
+                nodeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trashed WebDAV file or folder was permanently deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restoreDeletedDavNode: {
+        parameters: {
+            query?: {
+                /** @description Optional WebDAV trash scope: `workspace` (default, workspace admins: the workspace's drive and the admin's own personal drive in this organization) or `personal` (caller's private personal WebDAV root in this organization). */
+                scope?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a soft-deleted WebDAV file or folder in Trash. */
+                nodeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The WebDAV file or folder was restored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
@@ -43035,6 +44010,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeletedPage"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    joinWaitlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinWaitlistRequest"];
+            };
+        };
+        responses: {
+            /** @description Waitlist request recorded. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitlistJoined"];
+                };
+            };
+            /** @description Too many submissions from this address. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

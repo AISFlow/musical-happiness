@@ -245,6 +245,10 @@ parameter!(GoalIncludeArchived: Query "includeArchived", bool, False, "`true` li
 parameter!(GoalSearch: Query "q", String, False, "Words each of which the title, the description or the period label holds, in any case (at most 200 characters).");
 parameter!(GoalCheckinCursor: Query "cursor", String, False, "The `nextCursor` of the page before; omitted for the newest check-ins.");
 parameter!(GoalCheckinLimit: Query "limit", u32, False, "The most check-ins of the page (1-50, default 20).");
+parameter!(DavNodeId: Path "nodeId", String, True, "The identifier of a soft-deleted WebDAV file or folder in Trash.");
+parameter!(TrashDavScope: Query "scope", String, False, "Optional WebDAV trash scope: `workspace` (default, workspace admins: the workspace's drive and the admin's own personal drive in this organization) or `personal` (caller's private personal WebDAV root in this organization).");
+parameter!(WaitlistEntryId: Path "waitlistEntryId", String, True, "The identifier of a signup waitlist entry.");
+parameter!(FeedbackId: Path "feedbackId", String, True, "The identifier of a stored native feedback submission.");
 parameter!(CatalogId: Path "catalogId", String, True, "The identifier of a taste and place catalog of the workspace.");
 parameter!(CatalogEntryId: Path "entryId", String, True, "The identifier of an entry of the catalog of the path.");
 parameter!(CatalogFilterId: Query "catalogId", String, False, "The one catalog whose entries are listed or counted; every catalog of the workspace when left out.");

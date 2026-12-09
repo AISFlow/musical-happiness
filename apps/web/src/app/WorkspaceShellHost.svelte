@@ -225,11 +225,15 @@
     if (workspace.settings.language === setting) followAccountLanguage(setting);
   }
 
-  async function askDeletion(username: string, password: string): Promise<void> {
-    const due = await signedIn(async () => account?.requestDeletion(username, password));
+  async function askDeletion(username: string, password: string, immediate = false): Promise<void> {
+    const due = await signedIn(async () => account?.requestDeletion(username, password, immediate));
     if (workspace.me) forgetUser(workspace.me.id);
     onLeaveAccount();
-    router.restart({}, { query: `account_leaving=${daysLeft(due ?? 0, Date.now())}` });
+    if (immediate) {
+      router.restart({});
+    } else {
+      router.restart({}, { query: `account_leaving=${daysLeft(due ?? 0, Date.now())}` });
+    }
   }
 
   /** Starts an organization from the switcher, and goes to its workspace. */

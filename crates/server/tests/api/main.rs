@@ -294,6 +294,7 @@ mod template_stock;
 mod templates;
 mod time_entries;
 mod time_entries_isolation;
+mod trash_valve_feedback;
 mod trip_note_room;
 mod trips;
 mod trips_geo_xlsx;

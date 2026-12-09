@@ -272,6 +272,7 @@ fn describe_the_rest(reason: Reason) -> &'static str {
         .or_else(|| describe_page_tree(reason))
         .or_else(|| describe_diary(reason))
         .or_else(|| webhooks::describe_webhooks(reason))
+        .or_else(|| describe_access(reason))
         .or_else(|| passkeys::describe_passkeys(reason))
         .unwrap_or_else(|| describe_editing_together(reason))
 }
@@ -829,49 +830,8 @@ async fn handle_problems(OriginalUri(asked): OriginalUri) -> Response {
     text_page(page)
 }
 
-fn describe_access(reason: Reason) -> Option<&'static str> {
-    Some(match reason {
-        Reason::AdminRequired => "Status 403. Only an administrator of the server may do this.",
-        Reason::PasswordConfirmationRequired => {
-            "Status 403, on SaaS operator endpoints (`/api/v1/operator/*`): the administrator session has not confirmed its password recently. Call `confirmPassword` and retry."
-        }
-        Reason::ProcessingSuspended => {
-            "Status 403: personal data processing for this account is suspended under PIPA Article 37. Workspace, container, API token, MCP, and WebSocket operations are blocked while `getMe`, `getMyPersonalData`, `reconsent`, account deletion, and `logout` remain available."
-        }
-        Reason::TeamSelfJoining => {
-            "Status 403. While joined as organization administrator, you cannot add yourself to a team. Another workspace administrator may add you. Direct board roles end with the administrative joining."
-        }
-        Reason::GuestRoleLimit => "Status 403. A guest of a workspace has no role above editor.",
-        Reason::GuestCannotJoinTeam => {
-            "Status 409. A guest of a workspace cannot be added to a team: only workspace members who work there belong to one."
-        }
-        Reason::SharingDisabled => {
-            "Status 403. Sharing a board with whoever has its link is turned off in the configuration of this server."
-        }
-        Reason::TokenForbiddenEndpoint => {
-            "Status 403, for a request with a personal API token (`Authorization: Bearer fvoci_pat_...`) to an operation that is not open to one: what is of the account (its password, sessions, tokens, notifications and settings), of who is on what (members, invitations, groups), of what is shared (public links), and of an administrator (`/org/...`). Status 401 for the handshake of the websocket, which a token opens for nothing. A token is sent in the `Authorization` header alone; in the session cookie it opens nothing. Sign in, or do it in the app."
-        }
-        Reason::TokenScopeInsufficient => {
-            "Status 403, for a request with a personal API token that reads only (`scope` `read`) to an operation that writes. Make a token that reads and writes (`createApiToken` with `scope` `write`)."
-        }
-        Reason::ApiTokensDisallowed => {
-            "Status 403, for a request with a personal API token to a workspace whose organization takes only sessions made through its provider and gives its workspaces to no token (`allowApiTokens` of the organization off). An administrator of it switches that on."
-        }
-        Reason::TokenRateLimited => {
-            "Status 429, for a request with a personal API token: the token, or the tokens that reach the workspace's organization together, sent as many requests as they may in a minute. Wait for as many seconds as `Retry-After` says."
-        }
-        Reason::TokenExpiredForOrganization => {
-            "Status 401, for a request with a personal API token to a workspace whose organization takes only sessions made through its provider: the token was made more than 90 days ago, which such an organization lets no token be, also one made to last longer before the organization took only such sessions. Its owner makes another."
-        }
-        Reason::TooManyApiTokens => {
-            "Status 400, for making a personal API token: the account holds as many tokens that open anything (not taken back, not past their end) as one may, which `limit` tells (25). Nothing was made. Taking one back makes room."
-        }
-        Reason::ProviderChanged => {
-            "Status 409, for making a personal API token from a session made through the organization's provider: the provider has been removed, switched off or changed since the session was made. Nothing was made, and the session stays signed in for the rest. Sign in through the provider again (`startOidcLogin`) and make the token from the session that comes of it."
-        }
-        _ => return None,
-    })
-}
+mod access;
+use self::access::describe_access;
 
 #[cfg(test)]
 mod tests;

@@ -262,9 +262,14 @@ BEGIN
                 MESSAGE = 'the workspace of an import is not one of its organization';
         END IF;
     ELSIF NEW.purpose = 'dav' THEN
-        IF NOT EXISTS (
+        IF (TG_OP = 'INSERT'
+            OR NEW.org_id IS DISTINCT FROM OLD.org_id
+            OR NEW.container_id IS DISTINCT FROM OLD.container_id
+            OR NEW.purpose IS DISTINCT FROM OLD.purpose)
+           AND NOT EXISTS (
             SELECT 1 FROM dav_nodes
-            WHERE id = NEW.container_id AND org_id = NEW.org_id AND kind = 'collection'
+            WHERE id = NEW.container_id AND org_id = NEW.org_id
+              AND kind = 'collection' AND deleted_at IS NULL
         ) THEN
             RAISE foreign_key_violation USING
                 MESSAGE = 'the WebDAV collection of an upload is not one of its organization';
@@ -406,10 +411,14 @@ CREATE TABLE instance (
     policy_updated_at timestamptz,
     entitlements_mode text,
     entitlements_mode_changed_at timestamptz,
+    signup_valve text NOT NULL DEFAULT 'open',
+    signup_valve_updated_at timestamptz,
     CONSTRAINT instance_pkey PRIMARY KEY (id),
     CONSTRAINT instance_id_check CHECK (id = 1),
     CONSTRAINT instance_entitlements_mode_check
-        CHECK (entitlements_mode IS NULL OR entitlements_mode IN ('off', 'on'))
+        CHECK (entitlements_mode IS NULL OR entitlements_mode IN ('off', 'on')),
+    CONSTRAINT instance_signup_valve_check
+        CHECK (signup_valve IN ('open', 'edu_and_invite', 'waitlist'))
 );
 
 CREATE TABLE users (
@@ -458,9 +467,9 @@ CREATE TABLE users (
     CONSTRAINT users_erase_started_at_check CHECK (erase_started_at IS NULL
         OR deleted_at IS NOT NULL),
     CONSTRAINT users_erase_kind_check
-        CHECK (erase_kind IN ('account_erased_grace', 'account_erased_operator')),
+        CHECK (erase_kind IN ('account_erased_grace', 'account_erased_operator', 'account_erased_self')),
     CONSTRAINT users_erase_actor_channel_check
-        CHECK (erase_actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
+        CHECK (erase_actor_channel IN ('housekeeping', 'web_admin', 'unix_socket', 'self_service')),
     CONSTRAINT users_erase_initiator_check CHECK (
         (erase_kind IS NULL) = (erase_actor_channel IS NULL)
         AND (erase_kind IS NULL OR erase_started_at IS NOT NULL)
@@ -2849,13 +2858,28 @@ CREATE TABLE privacy_destruction_log (
     CONSTRAINT privacy_destruction_log_pkey PRIMARY KEY (id),
     CONSTRAINT privacy_destruction_log_subject_ref_check CHECK (length(btrim(subject_ref)) > 0),
     CONSTRAINT privacy_destruction_log_kind_check
-        CHECK (kind IN ('account_erased_grace', 'account_erased_operator', 'expired_signup_purged',
-            'org_purged_grace', 'org_purged_operator')),
+        CHECK (kind IN (
+            'account_erased_grace',
+            'account_erased_operator',
+            'account_erased_self',
+            'organization_erased',
+            'waitlist_erased',
+            'expired_signup_purged',
+            'org_purged_grace',
+            'org_purged_operator'
+        )),
     CONSTRAINT privacy_destruction_log_actor_channel_check
-        CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
+        CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket', 'self_service', 'org_admin')),
     CONSTRAINT privacy_destruction_log_reason_check
-        CHECK (reason IN ('grace_period_expired', 'operator_erasure', 'expired_signup_purged',
-            'org_deletion_grace_expired')),
+        CHECK (reason IN (
+            'grace_period_expired',
+            'operator_erasure',
+            'self_statutory_erasure',
+            'organization_erasure',
+            'waitlist_erasure',
+            'expired_signup_purged',
+            'org_deletion_grace_expired'
+        )),
     CONSTRAINT privacy_destruction_log_actor_user_id_fkey
         FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE RESTRICT
 );
@@ -3509,8 +3533,10 @@ CREATE TABLE dav_nodes (
     created_by uuid,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
+    deleted_at timestamptz,
+    deleted_by uuid,
+    deletion_id uuid,
     CONSTRAINT dav_nodes_pkey PRIMARY KEY (org_id, id),
-    CONSTRAINT dav_nodes_parent_name_key UNIQUE (org_id, parent_id, name),
     CONSTRAINT dav_nodes_root_kind_check CHECK (
         (root_kind = 'personal' AND owner_id IS NOT NULL AND workspace_id IS NULL)
         OR (root_kind = 'workspace' AND owner_id IS NULL AND workspace_id IS NOT NULL)),
@@ -3520,6 +3546,11 @@ CREATE TABLE dav_nodes (
     CONSTRAINT dav_nodes_name_check CHECK (
         (parent_id IS NULL AND name = '')
         OR (parent_id IS NOT NULL AND octet_length(name) BETWEEN 1 AND 255)),
+    CONSTRAINT dav_nodes_root_not_deleted_check CHECK (
+        parent_id IS NOT NULL OR deleted_at IS NULL),
+    CONSTRAINT dav_nodes_deleted_shape_check CHECK (
+        (deleted_at IS NULL AND deleted_by IS NULL AND deletion_id IS NULL)
+        OR (deleted_at IS NOT NULL AND deletion_id IS NOT NULL)),
     -- `starts_with`, not `LIKE '._%'`: in a pattern `_` is any character, which would
     -- take every dotfile (`.gitignore`, `.env`) for Finder's AppleDouble chatter.
     CONSTRAINT dav_nodes_metadata_hidden_check CHECK (
@@ -3537,8 +3568,16 @@ CREATE TABLE dav_nodes (
     CONSTRAINT dav_nodes_owner_id_fkey
         FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT dav_nodes_created_by_fkey
-        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT dav_nodes_deleted_by_fkey
+        FOREIGN KEY (deleted_by) REFERENCES users (id) ON DELETE SET NULL
 );
+CREATE UNIQUE INDEX dav_nodes_parent_name_live_key
+    ON dav_nodes (org_id, parent_id, name)
+    WHERE deleted_at IS NULL;
+CREATE INDEX dav_nodes_parent_idx
+    ON dav_nodes (org_id, parent_id)
+    WHERE parent_id IS NOT NULL;
 CREATE UNIQUE INDEX dav_nodes_personal_root_key
     ON dav_nodes (org_id, owner_id)
     WHERE parent_id IS NULL AND root_kind = 'personal';
@@ -3550,6 +3589,17 @@ CREATE INDEX dav_nodes_workspace_idx ON dav_nodes (org_id, workspace_id)
     WHERE workspace_id IS NOT NULL;
 CREATE INDEX dav_nodes_owner_idx ON dav_nodes (owner_id) WHERE owner_id IS NOT NULL;
 CREATE INDEX dav_nodes_created_by_idx ON dav_nodes (created_by) WHERE created_by IS NOT NULL;
+CREATE INDEX dav_nodes_deleted_by_idx ON dav_nodes (deleted_by) WHERE deleted_by IS NOT NULL;
+CREATE INDEX dav_nodes_deleted_at_idx ON dav_nodes (org_id, deleted_at, id)
+    WHERE deleted_at IS NOT NULL;
+CREATE INDEX dav_nodes_deletion_id_idx ON dav_nodes (org_id, deletion_id)
+    WHERE deletion_id IS NOT NULL;
+CREATE INDEX dav_nodes_trash_workspace_idx
+    ON dav_nodes (org_id, workspace_id, deleted_at DESC, id DESC)
+    WHERE deleted_at IS NOT NULL AND root_kind = 'workspace';
+CREATE INDEX dav_nodes_trash_personal_idx
+    ON dav_nodes (org_id, owner_id, deleted_at DESC, id DESC)
+    WHERE deleted_at IS NOT NULL AND root_kind = 'personal';
 ALTER TABLE dav_nodes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dav_nodes FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON dav_nodes USING (
@@ -3624,6 +3674,7 @@ BEGIN
     IF NEW.dav_node_id IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM dav_nodes AS n
         WHERE n.org_id = NEW.org_id AND n.id = NEW.dav_node_id
+          AND n.deleted_at IS NULL
           AND n.kind = 'resource' AND NOT n.is_metadata_hidden
           AND ((NEW.visibility = 'owner' AND n.root_kind = 'personal'
                 AND n.owner_id = NEW.owner_id)
@@ -5054,6 +5105,48 @@ ALTER TABLE paper_citations FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON paper_citations USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Wave 27A: bounded waitlist capture (signup valve) and native zero-script in-app feedback.
+CREATE TABLE signup_waitlist (
+    id uuid NOT NULL,
+    email text NOT NULL,
+    note text NOT NULL DEFAULT '',
+    language text NOT NULL DEFAULT '',
+    pipa_consented_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT signup_waitlist_pkey PRIMARY KEY (id),
+    CONSTRAINT signup_waitlist_email_check CHECK (octet_length(email) BETWEEN 3 AND 254),
+    CONSTRAINT signup_waitlist_note_check CHECK (char_length(note) <= 500),
+    CONSTRAINT signup_waitlist_language_check CHECK (char_length(language) <= 32)
+);
+CREATE UNIQUE INDEX signup_waitlist_email_lower_key ON signup_waitlist (lower(email));
+CREATE INDEX signup_waitlist_created_at_idx ON signup_waitlist (created_at DESC, id DESC);
+
+CREATE TABLE feedback_submissions (
+    id uuid NOT NULL,
+    user_id uuid,
+    category text NOT NULL,
+    summary text NOT NULL,
+    message text NOT NULL,
+    contact_email text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL,
+    CONSTRAINT feedback_submissions_pkey PRIMARY KEY (id),
+    CONSTRAINT feedback_submissions_category_check
+        CHECK (category IN ('bug', 'feature', 'usability', 'other')),
+    CONSTRAINT feedback_submissions_summary_check
+        CHECK (char_length(btrim(summary)) BETWEEN 1 AND 200),
+    CONSTRAINT feedback_submissions_message_check
+        CHECK (char_length(btrim(message)) BETWEEN 1 AND 4000),
+    CONSTRAINT feedback_submissions_contact_email_check
+        CHECK (octet_length(contact_email) <= 254),
+    CONSTRAINT feedback_submissions_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX feedback_submissions_created_at_idx
+    ON feedback_submissions (created_at DESC, id DESC);
+CREATE INDEX feedback_submissions_user_id_idx
+    ON feedback_submissions (user_id) WHERE user_id IS NOT NULL;
+
 -- Taste and place catalogs of a workspace (`/w/{workspaceId}/catalog`): a team's or one
 -- person's collections of restaurants, cafes, books, films and exhibitions. Each entry has
 -- a half-star rating (`rating_half` 1..=10 is 0.5..=5.0), a one-line review, an optional

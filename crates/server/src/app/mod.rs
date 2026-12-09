@@ -1,7 +1,5 @@
 //! The application layer: what the server does, independent of HTTP.
-//!
-//! [`App`] holds the server's shared state. Its operations are spread over the modules of
-//! this directory by area.
+//! [`App`] holds shared state across area modules.
 
 mod about;
 mod accept_language;
@@ -54,6 +52,7 @@ mod email_change;
 mod export;
 mod export_markdown;
 mod favorites;
+mod feedback;
 mod file_leases;
 mod file_versions;
 mod files;
@@ -99,6 +98,7 @@ mod paper_zotero;
 mod passkey_login;
 mod passkeys;
 mod password_reset;
+mod personal_export;
 mod plans;
 mod presence;
 mod privacy_notice;
@@ -156,11 +156,13 @@ pub use stamped::{MAX_AGE as CACHED_READS_MAX_AGE, Reuse};
 pub use startup::{check_database, migrate_database};
 pub(crate) use startup::{open_store, prepare_store};
 pub(crate) use template_stock::start_restock as start_template_restock;
+pub(crate) use trash::DavTrashScope;
 pub(crate) use webhook_drain::start_upkeep as start_webhook_upkeep;
 pub use webhook_drain::tend as tend_webhooks;
 mod form_submissions;
 mod public_links;
 mod shared_reads;
+mod signup_valve;
 mod signups;
 mod sso;
 mod startup;
@@ -295,12 +297,7 @@ use crate::search::Search;
 use crate::storage::{BasemapStore, FileBackend};
 use crate::webhook::WebhookClient;
 
-/// The shared state of the server. Cloning is cheap; every clone is the same server.
-///
-/// A handle reaches the rows of one organization, the one its store names
-/// ([`Tenant`](fvoci_store::Tenant)). [`App::scoped`] gives a handle to the same
-/// server that reaches other rows; work that goes on after a request takes its handle
-/// along, and with it the organization.
+/// The shared state of the server; cloning is cheap and shares the same pool/hub.
 #[derive(Debug, Clone)]
 pub struct App {
     inner: Arc<Inner>,
@@ -353,6 +350,10 @@ struct Inner {
     shared_reads: SharedReads,
     /// The limit on what the intake forms take from one address.
     form_submissions: FormSubmissions,
+    /// Per-user rate limiter for self-service PIPA Article 35 portable ZIP exports.
+    personal_exports: personal_export::PersonalExportLimiter,
+    /// Per-user rate limiter for native in-app feedback submissions.
+    feedback_limiter: feedback::FeedbackLimiter,
     /// The plans of the organizations read, kept (`plans::PlanCache`).
     plans: plans::PlanCache,
     /// Revision-exact cache for workspace entry, API token reach, and container access.
@@ -415,17 +416,13 @@ impl App {
     }
 
     /// Overrides the clock of course schedules' "today" in tests; `None` restores the real one.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal test clock mutex is poisoned.
     #[cfg(feature = "test-util")]
     pub fn set_schedule_now_millis(&self, now: Option<i64>) {
         *self
             .inner
             .schedule_now_millis
             .lock()
-            .expect("schedule clock lock poisoned") = now;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = now;
     }
 
     /// The database, as this handle reaches it.
@@ -461,6 +458,12 @@ impl App {
     /// The limit on what the intake forms take from one address.
     pub(crate) fn form_submissions(&self) -> &FormSubmissions {
         &self.inner.form_submissions
+    }
+    fn personal_exports(&self) -> &personal_export::PersonalExportLimiter {
+        &self.inner.personal_exports
+    }
+    fn feedback_limiter(&self) -> &feedback::FeedbackLimiter {
+        &self.inner.feedback_limiter
     }
 
     /// Who has which file open in the editor.

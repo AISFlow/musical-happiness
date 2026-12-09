@@ -94,6 +94,7 @@ impl Items<'_> {
             .replace("{itemKey}", "ABCD2345")
             .replace("{davNodeId}", UNKNOWN_ID)
             .replace("{citationId}", UNKNOWN_ID)
+            .replace("{nodeId}", UNKNOWN_ID)
             .replace("{categoryId}", &pick(self.category, UNKNOWN_ID))
             // An emoji is one, of something or of nothing.
             .replace("{emoji}", THUMBS_UP);

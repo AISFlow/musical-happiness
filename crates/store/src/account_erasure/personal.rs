@@ -15,7 +15,7 @@ use crate::operator_compliance::{self, ErasedCounts};
 /// excluded: shared study meeting history stays under the erased user's tombstone identifier.
 /// So are `goals` (`owner_user_id`, `created_by`) and `goal_checkins` (`author_id`): a goal and
 /// its weekly check-ins are the workspace's record, kept under the tombstone like comments.
-const PERSONAL_DELETES: [&str; 31] = [
+const PERSONAL_DELETES: [&str; 32] = [
     "DELETE FROM notifications WHERE recipient_id = ",
     "DELETE FROM mail_outbox WHERE user_id = ",
     "DELETE FROM notification_outbox WHERE recipient_id = ",
@@ -47,6 +47,7 @@ const PERSONAL_DELETES: [&str; 31] = [
     "DELETE FROM fsrs_review_logs WHERE user_id = ",
     "DELETE FROM fsrs_cards WHERE user_id = ",
     "DELETE FROM routine_logs WHERE user_id = ",
+    "DELETE FROM feedback_submissions WHERE user_id = ",
 ];
 
 pub(super) async fn delete_personal_rows(
@@ -158,6 +159,9 @@ pub(super) async fn forget_addresses(
         sql.bind(address.as_str()).push(")");
         scope.execute(sql).await?;
         let mut sql = scope.sql("DELETE FROM oidc_held_sign_ins WHERE lower(email) = lower(");
+        sql.bind(address.as_str()).push(")");
+        scope.execute(sql).await?;
+        let mut sql = scope.sql("DELETE FROM signup_waitlist WHERE lower(email) = lower(");
         sql.bind(address.as_str()).push(")");
         scope.execute(sql).await?;
     }

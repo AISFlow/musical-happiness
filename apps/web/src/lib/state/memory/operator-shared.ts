@@ -2,7 +2,12 @@
  * What the in-memory operator endpoints share: the checks of their text fields, the
  * digests that stand for people and addresses, and the paging of their registers.
  */
-import { BackendError, refusedMember, type OperatorRegisterQuery } from '../backend.ts';
+import {
+  BackendError,
+  refusedMember,
+  type OperatorAuditEntry,
+  type OperatorRegisterQuery,
+} from '../backend.ts';
 
 import { copy } from './shapes.ts';
 import type { World } from './world.ts';
@@ -197,4 +202,64 @@ export function ensureSeedComplianceLogs(world: World, adminId: string): void {
       inspectedBy: null,
     });
   }
+}
+
+/** Erases a waitlist entry from memory `world`, logging a 0%-PII destruction record. */
+export async function eraseMemoryWaitlistEntry(
+  world: World,
+  actorUserId: string,
+  entryId: string,
+): Promise<boolean> {
+  const idx = world.signupWaitlist.findIndex((e) => e.id === entryId);
+  if (idx < 0) return false;
+  const [removed] = world.signupWaitlist.splice(idx, 1);
+  if (!removed) return false;
+  world.privacyDestructionLog.push({
+    id: world.newId(),
+    // The row's random identifier, as the server digests it: one of the address would be
+    // found again by hashing a guess.
+    subjectRef: await digestRef(`waitlist:${removed.id}`),
+    kind: 'waitlist_erased',
+    actorChannel: 'web_admin',
+    actorUserId,
+    reason: 'waitlist_erasure',
+    destroyedItems: { waitlistEntries: 1 },
+    createdAt: world.now(),
+  });
+  return true;
+}
+
+export interface MemoryAuditOptions {
+  subjectUserId?: string;
+  targetOrgId?: string;
+  outcome?: OperatorAuditEntry['outcome'];
+  detail?: unknown;
+}
+
+/** Appends a memory operator audit log entry and returns it. */
+export function recordMemoryAudit(
+  world: World,
+  actorUserId: string,
+  action: string,
+  reason: string,
+  options: MemoryAuditOptions = {},
+): OperatorAuditEntry {
+  const entry: OperatorAuditEntry = {
+    id: world.newId(),
+    actorUserId,
+    actorChannel: 'web_admin',
+    clientIp: '127.0.0.1',
+    userAgent: typeof navigator === 'undefined' ? 'memory-test' : navigator.userAgent,
+    action,
+    subjectUserId: options.subjectUserId ?? null,
+    targetOrgId: options.targetOrgId ?? null,
+    reason,
+    outcome: options.outcome ?? 'succeeded',
+    detail: options.detail ?? {},
+    createdAt: world.now(),
+    inspectedAt: null,
+    inspectedBy: null,
+  };
+  world.operatorAuditLog.push(entry);
+  return entry;
 }
