@@ -261,12 +261,10 @@ fn routes() -> Routes {
         .merge(search::routes())
         .merge(content_search::routes())
         .merge(public_links::routes())
-        .merge(public_sites::routes())
         .merge(board_forms::routes())
         .merge(booking_pages::routes())
         .merge(automations::routes())
         .merge(reactions::routes())
-        .merge(inline_comments::routes())
         .merge(subscriptions::routes())
         .merge(templates::routes())
         .merge(time_entries::routes())
@@ -280,8 +278,7 @@ fn routes() -> Routes {
         shared: shared::routes()
             .merge(calendar_feed::feed_routes())
             .merge(board_forms::public_routes())
-            .merge(booking_pages::public_routes())
-            .merge(public_sites::public_routes()),
+            .merge(booking_pages::public_routes()),
         mail_events: mail_events::routes(),
     }
 }

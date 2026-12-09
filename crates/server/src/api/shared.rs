@@ -83,6 +83,8 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_get_shared_unit))
         .routes(routes!(handle_get_shared_trip))
         .merge(journal::routes())
+        // A published site is read without a session too (`/public/sites/{slug}`).
+        .merge(super::public_sites::public_routes())
 }
 
 /// The container a request under `/shared/{containerId}` names, opened by its read token.
