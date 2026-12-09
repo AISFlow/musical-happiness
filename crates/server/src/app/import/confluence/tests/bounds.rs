@@ -57,9 +57,10 @@ fn cdata_sections_are_looked_through_once() {
 
 #[tokio::test]
 async fn a_page_past_the_bound_of_its_tree_is_refused_not_cut() {
+    // Past the bound before its content: read in part, it would be stored empty.
     let page = format!(
-        "<html><body><div id=\"main-content\">{}<p>the end</p></div></body></html>",
-        "<p>x</p>".repeat(100_001)
+        "<html><body>{}<div id=\"main-content\"><p>the content</p></div></body></html>",
+        "<i></i>".repeat(200_001)
     );
     let error = convert(&[("ENG/Big_1.html", page.as_bytes())])
         .await
