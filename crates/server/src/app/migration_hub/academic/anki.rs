@@ -315,14 +315,16 @@ fn media_course(deck: &AnkiDeck) -> Result<StagedArchive, AppError> {
     })
 }
 
-/// A draft as the card stored: its deck the media course, its source its first medium.
+/// A draft as the card stored, its source its first medium. Its deck is its tag, not the
+/// media course: a deck's course is the containers' (`ON DELETE SET NULL`), and the
+/// course going to the Trash and back would leave every card of it without one. The
+/// source is checked as it is followed, so it is the course's while the course is.
 fn seed(draft: AnkiDraft, course: Option<&str>, files: &HashMap<String, String>) -> SeededFsrsCard {
     let AnkiDraft {
         mut card,
         schedule,
         medium,
     } = draft;
-    card.deck_container_id = course.map(str::to_owned);
     card.source = course
         .zip(medium.and_then(|name| files.get(&name).cloned()))
         .map(|(course, stored)| FsrsSourceAnchor {

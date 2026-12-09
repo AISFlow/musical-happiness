@@ -25,9 +25,10 @@ use fvoci_model::fsrs::{
 use fvoci_model::{CleanFilename, first_chars};
 
 use self::collection::{Collection, read_collection, rollback_journal_header};
-use self::notes::card_sides;
+use self::notes::{Side, card_sides, note_sides};
 use self::schedule::anki_schedule;
 use super::bundle::{BundleBudget, BundleEntry, SafeBundle, stream_decompress};
+use super::bundle_stream::parse_timeout_error;
 use super::staged::StagedFile;
 use super::summary::{BundleLimits, ImportSummary, ImportWarningCode};
 use crate::app::doomed::Doomed;
@@ -131,19 +132,23 @@ pub(crate) async fn convert_anki(
     .await
     .map_err(|e| AppError::internal(format_args!("collection copy worker failed: {e}")))??;
     let media_names = media_map(bundle, deadline).await?;
-    let read = tokio::task::spawn_blocking(move || read_collection(&copy, deadline))
-        .await
-        .map_err(|e| AppError::internal(format_args!("collection worker failed: {e}")));
+    let parse_timeout = limits.parse_timeout;
+    // Read and drafted off the runtime, the drafting under the same deadline.
+    let drafted = tokio::task::spawn_blocking(move || {
+        let collection = read_collection(&copy, deadline).map_err(|error| match error {
+            collection::CollectionError::TooManyCards(_) => {
+                AppError::too_large(error, u64::try_from(collection::MAX_CARDS).unwrap_or(0))
+            }
+            other => AppError::bad_request(other),
+        })?;
+        draft_deck(&collection, scheduling, now_ms, deadline)
+            .ok_or_else(|| parse_timeout_error(parse_timeout))
+    })
+    .await
+    .map_err(|e| AppError::internal(format_args!("collection worker failed: {e}")));
     // Removed before anything is answered; a dropped request leaves it to the guard.
     guard.remove().await;
-    let read = read?;
-    let collection = read.map_err(|error| match error {
-        collection::CollectionError::TooManyCards(_) => {
-            AppError::too_large(error, u64::try_from(collection::MAX_CARDS).unwrap_or(0))
-        }
-        other => AppError::bad_request(other),
-    })?;
-    let mut deck = draft_deck(&collection, scheduling, now_ms);
+    let mut deck = drafted??;
     stage_media(bundle, &media_names, limits.max_file_bytes, &mut deck);
     Ok(deck)
 }
@@ -182,14 +187,24 @@ async fn media_map(
 }
 
 /// The cards of the collection, in order, each made or left out and counted.
-fn draft_deck(collection: &Collection, scheduling: Scheduling, now_ms: i64) -> AnkiDeck {
+/// `None` past `deadline`. Each note's fields are read as text once, for all its cards.
+fn draft_deck(
+    collection: &Collection,
+    scheduling: Scheduling,
+    now_ms: i64,
+    deadline: Instant,
+) -> Option<AnkiDeck> {
     let mut deck = AnkiDeck {
         title: deck_title(collection),
         ..AnkiDeck::default()
     };
+    let mut read: HashMap<i64, Vec<Side>> = HashMap::new();
     for card in &collection.cards {
+        if Instant::now() >= deadline {
+            return None;
+        }
         let label = format!("card {}", card.id);
-        match draft_card(collection, card) {
+        match draft_card(collection, card, &mut read) {
             Ok((mut new, medium)) => {
                 if card.queue < 0 && new.tags.len() < FSRS_MAX_TAGS {
                     new.tags.push("anki-suspended".to_owned());
@@ -214,7 +229,7 @@ fn draft_deck(collection: &Collection, scheduling: Scheduling, now_ms: i64) -> A
             }
         }
     }
-    deck
+    Some(deck)
 }
 
 /// The deck most of the cards are in, by its top name (`Japanese::Kana` is `Japanese`).
@@ -237,6 +252,7 @@ fn deck_title(collection: &Collection) -> String {
 fn draft_card(
     collection: &Collection,
     card: &collection::Card,
+    read: &mut HashMap<i64, Vec<Side>>,
 ) -> Result<(NewFsrsCard, Option<String>), String> {
     let note = collection
         .notes
@@ -250,6 +266,9 @@ fn draft_card(
         .note_types
         .get(&note.model)
         .ok_or("the note's type is not in the deck")?;
+    let fields = read
+        .entry(card.note)
+        .or_insert_with(|| note_sides(fields, FSRS_CARD_TEXT_MAX_CHARS));
     let (front, back) = card_sides(kind, fields, card.ord);
     let (card_kind, cloze_index) = if kind.cloze {
         let index = i32::try_from(card.ord.saturating_add(1)).map_err(|_| "a cloze past c50")?;

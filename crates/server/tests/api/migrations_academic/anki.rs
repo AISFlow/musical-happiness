@@ -115,10 +115,10 @@ async fn a_deck_becomes_my_cards_with_their_schedules_and_its_media_a_private_co
         reviewed.card.due_at > NOW_SECS * 1_000,
         "due when Anki had it due"
     );
-    assert_eq!(
-        reviewed.card.deck_container_id.as_deref(),
-        Some(course.as_str())
-    );
+    // Its deck is a tag; its medium, in the media course, is its source.
+    assert_eq!(reviewed.card.deck_container_id, None);
+    let source = reviewed.card.source.as_ref().expect("a source");
+    assert_eq!(source.container_id.as_deref(), Some(course.as_str()));
     let jump: FsrsSourceJump = ts
         .client
         .get(&format!(
@@ -217,5 +217,70 @@ async fn a_view_in_a_tables_place_and_anki_2_1_50s_format_are_refused() {
             .contains("Support older Anki versions")
     );
     assert_eq!(count_rows(&ts, "fsrs_cards").await, 0);
+    ts.teardown().await;
+}
+
+async fn source_open(client: &crate::common::Client, card: &str) -> bool {
+    let jump: FsrsSourceJump = client
+        .get(&format!("{TEST_WS}/learning/fsrs/cards/{card}/source"))
+        .await
+        .json();
+    jump.available
+}
+
+#[tokio::test]
+async fn the_media_course_goes_to_the_trash_and_back_and_is_purged_without_the_cards() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let upload_id = upload(&ts.client, "vocab.apkg", &sample_apkg()).await;
+    let committed = commit(&ts.client, &json!({ "uploadId": upload_id }))
+        .await
+        .value();
+    let course = committed["createdContainers"][0]["id"]
+        .as_str()
+        .expect("the media course")
+        .to_owned();
+    let card = my_cards(&ts.client)
+        .await
+        .cards
+        .into_iter()
+        .find(|c| c.card.front.starts_with("고양이"))
+        .expect("the basic card")
+        .card
+        .id;
+    assert!(source_open(&ts.client, &card).await);
+
+    ts.client
+        .delete(&format!("{TEST_WS}/containers/{course}"))
+        .await
+        .check_no_content();
+    assert_eq!(my_cards(&ts.client).await.total_count, 3, "the cards stay");
+    assert!(
+        !source_open(&ts.client, &card).await,
+        "its medium is in the Trash"
+    );
+
+    ts.client
+        .post_empty(&format!("{TEST_WS}/containers/{course}/restore"))
+        .await
+        .check_ok();
+    assert!(
+        source_open(&ts.client, &card).await,
+        "and back with the course"
+    );
+
+    ts.client
+        .delete(&format!("{TEST_WS}/containers/{course}"))
+        .await
+        .check_no_content();
+    ts.client
+        .delete(&format!("{TEST_WS}/trash/containers/{course}"))
+        .await
+        .check_no_content();
+    assert_eq!(
+        my_cards(&ts.client).await.total_count,
+        3,
+        "a purge keeps them too"
+    );
+    assert!(!source_open(&ts.client, &card).await);
     ts.teardown().await;
 }

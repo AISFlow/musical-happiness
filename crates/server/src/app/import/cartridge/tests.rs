@@ -199,3 +199,41 @@ async fn a_tool_and_a_file_past_the_largest_are_left_out_and_counted() {
         .collect();
     assert!(!names.contains(&"huge.bin"));
 }
+
+#[tokio::test]
+async fn a_page_not_utf8_or_holding_nul_is_left_out_and_counted_not_fatal() {
+    const PAGES: &str = r#"<manifest><organizations><organization><item identifier="root">
+      <item identifier="a" identifierref="ra"><title>읽히는 쪽</title></item>
+      <item identifier="b" identifierref="rb"><title>널 문자</title></item>
+      <item identifier="c" identifierref="rc"><title>깨진 글자</title></item>
+    </item></organization></organizations><resources>
+      <resource identifier="ra" type="webcontent" href="a.html"><file href="a.html"/></resource>
+      <resource identifier="rb" type="webcontent" href="b.html"><file href="b.html"/></resource>
+      <resource identifier="rc" type="webcontent" href="c.html"><file href="c.html"/></resource>
+    </resources></manifest>"#;
+    let dir = TempDir::new();
+    let path = dir.0.join("pages.imscc");
+    write_zip(
+        &path,
+        &[
+            ("imsmanifest.xml", PAGES.as_bytes()),
+            ("a.html", b"<p>kept</p>"),
+            ("b.html", b"<p>a\0b</p>"),
+            ("c.html", b"<p>\xff\xfe</p>"),
+        ],
+    );
+    let bundle = SafeBundle::open(&path, &dir.0, BundleLimits::default())
+        .await
+        .expect("a valid bundle");
+    let staged = convert_cartridge(&bundle, &BundleLimits::default(), "pages.imscc")
+        .await
+        .expect("a course, with the page that reads");
+    assert!(body_text(&staged.containers[0].blocks[0]).contains("kept"));
+    let skipped = &staged.summary.skipped;
+    for page in ["b.html", "c.html"] {
+        assert!(
+            skipped.iter().any(|w| w.item == page),
+            "{page}: {skipped:?}"
+        );
+    }
+}

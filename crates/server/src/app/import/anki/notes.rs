@@ -28,9 +28,9 @@ pub(crate) struct Side {
     pub(crate) media: Vec<String>,
 }
 
-/// The two sides of the card of template `ord` of a note of `kind` with `fields`, and
-/// for a cloze card its cloze field's text.
-pub(crate) fn card_sides(kind: &NoteType, fields: &[String], ord: i64) -> (Side, Side) {
+/// The two sides of the card of template `ord` of a note of `kind` whose fields read as
+/// `fields` ([`note_sides`]), and for a cloze card its cloze field's text.
+pub(crate) fn card_sides(kind: &NoteType, fields: &[Side], ord: i64) -> (Side, Side) {
     let field = |name: &str| {
         kind.fields
             .iter()
@@ -48,8 +48,8 @@ pub(crate) fn card_sides(kind: &NoteType, fields: &[String], ord: i64) -> (Side,
         return (side_of(fields.first()), side_of(fields.get(1)));
     };
     let front_names = field_names(question);
-    let front: Vec<&String> = front_names.iter().filter_map(|name| field(name)).collect();
-    let back: Vec<&String> = field_names(answer)
+    let front: Vec<&Side> = front_names.iter().filter_map(|name| field(name)).collect();
+    let back: Vec<&Side> = field_names(answer)
         .iter()
         .filter(|name| !front_names.contains(name))
         .filter_map(|name| field(name))
@@ -60,14 +60,30 @@ pub(crate) fn card_sides(kind: &NoteType, fields: &[String], ord: i64) -> (Side,
     (joined(&front), joined(&back))
 }
 
-fn side_of(field: Option<&String>) -> Side {
-    field.map_or_else(Side::default, |html| field_text(html))
+/// Each field of a note read as text once, for all of its cards: at most `max_chars` of
+/// it (what a side keeps; past that a card's side is cut anyway) and its first medium,
+/// so that many cards of one large note cost what the note does.
+pub(crate) fn note_sides(fields: &[String], max_chars: usize) -> Vec<Side> {
+    fields
+        .iter()
+        .map(|html| {
+            let mut side = field_text(html);
+            if let Some((cut, _)) = side.text.char_indices().nth(max_chars) {
+                side.text.truncate(cut);
+            }
+            side.media.truncate(1);
+            side
+        })
+        .collect()
 }
 
-fn joined(fields: &[&String]) -> Side {
+fn side_of(field: Option<&Side>) -> Side {
+    field.cloned().unwrap_or_default()
+}
+
+fn joined(fields: &[&Side]) -> Side {
     let mut side = Side::default();
-    for html in fields {
-        let read = field_text(html);
+    for read in fields {
         if read.text.is_empty() {
             continue;
         }
@@ -75,7 +91,7 @@ fn joined(fields: &[&String]) -> Side {
             side.text.push('\n');
         }
         side.text.push_str(&read.text);
-        side.media.extend(read.media);
+        side.media.extend(read.media.iter().cloned());
     }
     side
 }
@@ -302,7 +318,7 @@ mod tests {
             field_names("{{#A}}{{text:A}}{{/A}} {{FrontSide}} {{ B }} {{!c}}"),
             ["A", "B"]
         );
-        let fields = vec!["犬".into(), "dog".into(), String::new()];
+        let fields = note_sides(&["犬".into(), "dog".into(), String::new()], 100);
         let (front, back) = card_sides(&basic(), &fields, 0);
         assert_eq!((front.text.as_str(), back.text.as_str()), ("犬", "dog"));
         let (front, back) = card_sides(&basic(), &fields, 1);
@@ -319,10 +335,13 @@ mod tests {
                 "{{cloze:Text}}<br>{{Back Extra}}".into(),
             )],
         };
-        let fields = vec![
-            "{{c1::Seoul}} is the capital of {{c2::Korea::country}}".into(),
-            "Asia".into(),
-        ];
+        let fields = note_sides(
+            &[
+                "{{c1::Seoul}} is the capital of {{c2::Korea::country}}".into(),
+                "Asia".into(),
+            ],
+            100,
+        );
         let (front, back) = card_sides(&cloze, &fields, 1);
         assert_eq!(
             front.text,
