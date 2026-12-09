@@ -19,7 +19,11 @@ import ZapIcon from '@lucide/svelte/icons/zap';
 
 import { loadModule } from '$lib/chunk-reload.svelte.ts';
 import type { MenuAction } from '$lib/components/menu/actions.ts';
-import { coverMenuActions, type CoverMenu } from '$lib/components/page-banner/cover-menu.ts';
+import {
+  COVER_LOADING,
+  coverMenuActions,
+  type CoverMenu,
+} from '$lib/components/page-banner/cover-menu.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { displayProperty } from '$lib/logic/calendar.ts';
 import { randomEmoji } from '$lib/logic/random-emoji.ts';
@@ -152,6 +156,23 @@ export function automationsActions(
 export interface BoardAppearanceMenu {
   cover: CoverMenu;
   setIcon: (icon: string) => void;
+}
+
+/**
+ * The board's icon and cover for "…", for its editors alone: the icon its own field,
+ * the cover as its banner reports it (`cover`; none while the banner's chunk loads).
+ */
+export function boardAppearanceMenu(
+  board: BoardStore,
+  cover: CoverMenu | undefined,
+): BoardAppearanceMenu | undefined {
+  if (!board.canEdit) return undefined;
+  return {
+    cover: cover ?? COVER_LOADING,
+    setIcon: (icon) => {
+      void board.changeBoard((current) => ({ ...current, icon }), 'changeBoardIcon');
+    },
+  };
 }
 
 /**

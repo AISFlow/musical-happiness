@@ -37,10 +37,10 @@
 
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { pageBannerChunk } from '$lib/components/page-banner/banner-chunk.ts';
-  import { COVER_LOADING, type CoverMenu } from '$lib/components/page-banner/cover-menu.ts';
+  import type { CoverMenu } from '$lib/components/page-banner/cover-menu.ts';
   import AcademicRnrStudioHost from '$lib/features/academic-rnr/AcademicRnrStudioHost.svelte';
   import ViewHeader from '$lib/features/view-header/ViewHeader.svelte';
-  import type { BoardAppearanceMenu } from '$lib/features/view-header/view-export.ts';
+  import { boardAppearanceMenu } from '$lib/features/view-header/view-export.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import { focusAdrift } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -94,17 +94,10 @@
       ? pageAppearanceHost(workspace, board.board.workspaceId, 'container', board.boardId, board)
       : undefined,
   );
-  // The banner draws nothing until the board has a cover, so that the views keep the
-  // room they have; "…" puts one on, and sets the board's icon, its own field.
+  // No banner until the board has a cover (the views keep their room): "…" puts one on.
   let boardBanner = $state<{ coverMenu: () => CoverMenu }>();
-  const boardAppearance = $derived<BoardAppearanceMenu | undefined>(
-    bannerHost && board?.canEdit
-      ? {
-          cover: boardBanner?.coverMenu() ?? COVER_LOADING,
-          setIcon: (icon: string) =>
-            void board.changeBoard((cur) => ({ ...cur, icon }), 'changeBoardIcon'),
-        }
-      : undefined,
+  const boardAppearance = $derived(
+    bannerHost && board ? boardAppearanceMenu(board, boardBanner?.coverMenu()) : undefined,
   );
   $effect(() => {
     if (bannerHost) {
