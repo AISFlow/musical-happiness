@@ -4786,7 +4786,8 @@ BEGIN
         FROM matched AS p
         JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id
         LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
-        WHERE NOT n.is_metadata_hidden
+        WHERE n.deleted_at IS NULL
+          AND NOT n.is_metadata_hidden
           AND n.kind = 'resource'
           AND (
               (n.root_kind = 'personal' AND n.owner_id = p_caller_id)
@@ -4808,6 +4809,7 @@ BEGIN
                              AND (sh.visibility = 'owner' OR sh.workspace_id = p_workspace_id)
                              AND sn.blob_id = n.blob_id
                              AND sn.id <> n.id
+                             AND sn.deleted_at IS NULL
                        ))
                       OR (n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
                   ))
@@ -4825,6 +4827,7 @@ BEGIN
                             AND (sh.visibility = 'owner' OR sh.workspace_id = p_workspace_id)
                             AND sn.blob_id = n.blob_id
                             AND sn.id <> n.id
+                            AND sn.deleted_at IS NULL
                       ))
               ))
               OR (p_scope = 'shared' AND (
@@ -4920,7 +4923,8 @@ BEGIN
         FROM matched AS p
         JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id
         LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
-        WHERE NOT n.is_metadata_hidden
+        WHERE n.deleted_at IS NULL
+          AND NOT n.is_metadata_hidden
           AND n.kind = 'resource'
           AND (
               (n.root_kind = 'personal' AND n.owner_id = p_caller_id)
@@ -4942,6 +4946,7 @@ BEGIN
                              AND (sh.visibility = 'owner' OR sh.workspace_id = p_workspace_id)
                              AND sn.blob_id = n.blob_id
                              AND sn.id <> n.id
+                             AND sn.deleted_at IS NULL
                        ))
                       OR (n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
                   ))
@@ -4959,6 +4964,7 @@ BEGIN
                             AND (sh.visibility = 'owner' OR sh.workspace_id = p_workspace_id)
                             AND sn.blob_id = n.blob_id
                             AND sn.id <> n.id
+                            AND sn.deleted_at IS NULL
                       ))
               ))
               OR (p_scope = 'shared' AND (

@@ -198,7 +198,8 @@ impl Store {
         range: PageRange,
     ) -> Result<Option<ReadPagesResult>, StoreError> {
         self.with_conn(async |scope| {
-            let mut visible = scope.sql("SELECT 1 FROM dav_nodes WHERE id = ");
+            let mut visible =
+                scope.sql("SELECT 1 FROM dav_nodes WHERE deleted_at IS NULL AND id = ");
             visible
                 .bind(Id(dav_node_id))
                 .push(" AND kind = 'resource' AND NOT is_metadata_hidden AND (")
