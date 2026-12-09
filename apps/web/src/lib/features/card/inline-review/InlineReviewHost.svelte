@@ -59,7 +59,8 @@
 
   let store = $state.raw<InlineCommentsStore | undefined>(undefined);
   let tab = $state<ReviewRailTab>('open');
-  let railOpen = $state(false);
+  /** Opened or closed by the reader; until then the docked rail is out while there is something in it. */
+  let railOpen = $state<boolean | undefined>(undefined);
   let activeThreadId = $state<string | undefined>(undefined);
   let popoverSuggestion = $state<{ id: string; rect: DOMRect | undefined } | undefined>(undefined);
   let toggleBtn = $state<HTMLButtonElement>();
@@ -129,15 +130,16 @@
   const badgeCount = $derived(openThreads.length + suggestions.length);
   const dockedVisible = $derived(
     presentation === 'docked' &&
-      (railOpen || badgeCount > 0 || bridge.pendingSelection !== undefined),
+      ((railOpen ?? badgeCount > 0) || bridge.pendingSelection !== undefined),
   );
-  const effectiveOpen = $derived(presentation === 'docked' ? dockedVisible : railOpen);
+  const effectiveOpen = $derived(presentation === 'docked' ? dockedVisible : railOpen === true);
 
   $effect(() => {
     bridge.layout = {
       docked: dockedVisible,
       overlayOpen:
-        (presentation !== 'docked' && (railOpen || bridge.pendingSelection !== undefined)) ||
+        (presentation !== 'docked' &&
+          (railOpen === true || bridge.pendingSelection !== undefined)) ||
         (activePopoverSuggestion !== undefined && overlayPresentation(page.stage) === 'sheet'),
     };
   });

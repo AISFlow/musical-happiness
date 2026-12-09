@@ -332,6 +332,15 @@ test('responsive 4-viewport audit (390, 1280, 1920, 2560) and Board card review'
     );
     expect(overflow).toBe(false);
   }
+  // The toggle closes the docked rail though it has a thread, and opens it again.
+  await page.getByTestId('inline-review-toggle').click();
+  await expect(page.getByTestId('inline-comments-rail')).toHaveCount(0);
+  await expect(page.getByTestId('inline-review-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await page.getByTestId('inline-review-toggle').click();
+  await expect(page.getByTestId('inline-comments-rail')).toHaveAttribute(
+    'data-presentation',
+    'docked',
+  );
 
   // 2. 1280x800 -> toggleable drawer, Escape closes and restores focus to toggle button.
   await page.setViewportSize({ width: 1280, height: 800 });
