@@ -1,7 +1,7 @@
 /**
  * Wave 29L live PG18 + S3 end-to-end verification:
  * - `/2단` & `/3단` multi-column layout blocks (side-by-side on 1280/1920/2560, stacked on 390×844 with zero overflow)
- * - Page & Board icon + gradient/uploaded cover banner with vertical focal-point reposition (`0..=100%`)
+ * - Page cover banner (gradient/uploaded, focal-point reposition `0..=100%`); a board's from its "…"
  * - SSRF-safe `/북마크` web preview cards with zero external image hotlinks
  */
 import { expect, test } from '@playwright/test';
@@ -145,13 +145,13 @@ test('multi-column /2단·/3단 blocks, cover banner reposition, and /북마크 
   );
   expect(mobileFits).toBe(true);
 
-  // 4. Board container banner icon + cover add & remove
+  // 4. A board draws no banner until it has a cover, which its "…" puts on and takes off
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(boardPath(board));
   await expect(page.getByTestId('board-page')).toBeVisible();
-  await page.getByTestId('banner-add-icon').click();
-  await expect(page.getByTestId('banner-icon-chip')).toBeVisible();
-  await page.getByTestId('banner-add-cover').click();
+  await expect(page.getByTestId('page-banner-header')).toHaveCount(0);
+  await page.getByTestId('view-header').locator('[data-tool="more"]').click();
+  await page.getByRole('menuitem', { name: 'Add cover' }).click();
   await expect(page.getByTestId('page-cover-banner')).toBeVisible();
   await page.getByTestId('banner-remove-cover').click();
   await expect(page.getByTestId('page-cover-banner')).toHaveCount(0);
