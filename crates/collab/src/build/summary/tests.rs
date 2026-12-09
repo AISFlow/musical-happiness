@@ -109,32 +109,58 @@ fn int_json_len_matches_display_len() {
     }
 }
 
-#[test]
-fn prefill_rejects_every_rejected_body_vector() {
+/// Whether the prefill takes each body vector of the kind `expect` that has its
+/// document under `field`, by name.
+fn prefilled_body_vectors(expect: &str, field: &str) -> Vec<(String, bool)> {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/body-vectors.json");
     let text = std::fs::read_to_string(&path).expect("read body vectors");
     let file: Value = serde_json::from_str(&text).expect("parse body vectors");
     let cases = file["cases"].as_array().expect("cases array");
-    let mut rejected = 0_usize;
-    for case in cases {
-        if case["expect"] != "reject" {
-            continue;
-        }
-        rejected += 1;
-        let name = case["name"].as_str().expect("case name");
-        let doc = &case["input"];
-        let block_count = doc
-            .get("content")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        let fake_ids: Vec<ID> = (0..block_count)
-            .map(|i| ID::new(yrs::ClientID::new(1), u32::try_from(i).expect("idx")))
-            .collect();
-        assert!(
-            prefill_block_cache(doc, &fake_ids).is_none(),
-            "reject vector {name:?} must not prefill BlockCache"
-        );
+    cases
+        .iter()
+        .filter(|case| case["expect"] == expect)
+        .filter_map(|case| {
+            let doc = case.get(field)?;
+            let block_count = doc
+                .get("content")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let fake_ids: Vec<ID> = (0..block_count)
+                .map(|i| ID::new(yrs::ClientID::new(1), u32::try_from(i).expect("idx")))
+                .collect();
+            let name = case["name"].as_str().expect("case name").to_owned();
+            Some((name, prefill_block_cache(doc, &fake_ids).is_some()))
+        })
+        .collect()
+}
+
+#[test]
+fn prefill_rejects_every_rejected_body_vector() {
+    // An empty document is refused as a body, but the prefill only ever reads the document
+    // of a parsed `Body`, and an empty Y document (a new body's) has an empty cache.
+    let empty = [
+        "a document without content",
+        "a document with empty content",
+    ];
+    let rejected = prefilled_body_vectors("reject", "body");
+    let taken: Vec<_> = rejected
+        .iter()
+        .filter(|(name, prefilled)| *prefilled && !empty.contains(&name.as_str()))
+        .map(|(name, _)| name)
+        .collect();
+    assert!(taken.is_empty(), "reject vectors prefilled: {taken:#?}");
+    assert!(!rejected.is_empty(), "checked rejected body vectors");
+}
+
+/// The prefill's allowlist (`spec.rs`) is a copy of the model's: a body the model
+/// accepts that it refuses is opened without its caches, and its first edit is read
+/// whole (a row of one column or of four, when the copy still held rows to 2–3).
+#[test]
+fn prefill_takes_every_accepted_body_vector() {
+    let accepted = prefilled_body_vectors("accept", "body");
+    for (name, prefilled) in &accepted {
+        assert!(prefilled, "accept vector {name:?} must prefill BlockCache");
     }
-    assert!(rejected > 0, "checked rejected body vectors");
+    assert!(!accepted.is_empty(), "checked accepted body vectors");
 }

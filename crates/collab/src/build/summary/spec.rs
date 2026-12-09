@@ -190,7 +190,9 @@ pub(super) fn node_spec(kind: &str) -> Option<NodeSpec> {
             bounded_node_spec_def(&[], DETAILS_PARTS, DETAILS_PARTS.len(), DETAILS_PARTS.len())
         }
         "detailsContent" => node_spec_def(&[], DOCUMENT_BLOCKS, 1),
-        "columnList" => bounded_node_spec_def(&[], &["columnItem"], 2, 3),
+        // As many columns as the model's allowlist takes: one at least, for a row that two
+        // who each took a column off leave with one, and no most.
+        "columnList" => node_spec_def(&[], &["columnItem"], 1),
         "columnItem" => node_spec_def(&[], COLUMN_BLOCKS, 1),
         "callout" => node_spec_def(CALLOUT_ATTRS, BLOCKS, 1),
         "boardView" => node_spec_def(BOARD_VIEW_ATTRS, LEAF, 0),
