@@ -784,3 +784,68 @@ async fn an_imported_archive_acts_on_what_came_with_it_and_on_nothing_else() {
     assert_eq!(steps_in(&first_body), json!([opens_made]));
     th.teardown().await;
 }
+
+/// Makes a synced block of `source` as `client`, returning its identifier.
+async fn make_synced_as(client: &Client, source: &str) -> String {
+    client
+        .post(
+            &format!("{ROOT_WS}/synced-blocks"),
+            &json!({"sourceContainerId": source, "bodyJson": doc_with_text("Mine")}),
+        )
+        .await
+        .value()["id"]
+        .as_str()
+        .expect("sb id")
+        .to_owned()
+}
+
+#[tokio::test]
+async fn its_maker_removes_a_synced_block_that_nothing_embeds_and_makes_no_more_than_a_share() {
+    use fvoci_model::synced_block::SYNCED_BLOCKS_PER_CREATOR;
+
+    let th = Setup::native().start().await.init_basic().await;
+    let maker = th.client2.me().await;
+    let (wiki, page) = make_wiki_and_page(&th.client, ROOT_WORKSPACE_ID, "Notes", "Plan").await;
+    add_role(&th, &wiki, &maker.id, ContainerRole::Editor).await;
+    let unused = make_synced_as(&th.client2, &wiki).await;
+    let embedded = make_synced_as(&th.client2, &wiki).await;
+    let page_at = format!("{ROOT_WS}/wikis/{wiki}/pages/{page}");
+    write_body(&th.client, &page_at, &embedding(&embedded)).await;
+    for _ in 2..SYNCED_BLOCKS_PER_CREATOR {
+        make_synced_as(&th.client2, &wiki).await;
+    }
+    let refused = th
+        .client2
+        .post(
+            &format!("{ROOT_WS}/synced-blocks"),
+            &json!({"sourceContainerId": wiki, "bodyJson": doc_with_text("One more")}),
+        )
+        .await;
+    refused.check_status(StatusCode::CONFLICT);
+    assert_eq!(refused.value()["reason"], json!("synced_block_limit"));
+    assert_eq!(refused.value()["limit"], json!(SYNCED_BLOCKS_PER_CREATOR));
+    make_synced_as(&th.client, &wiki).await;
+
+    // The maker no longer edits the wiki: they remove what nothing embeds, and only that.
+    th.client
+        .delete(&format!("{ROOT_WS}/containers/{wiki}/members/{}", maker.id))
+        .await
+        .check_status(StatusCode::NO_CONTENT);
+    th.client2
+        .delete(&format!("{ROOT_WS}/synced-blocks/{embedded}"))
+        .await
+        .check_not_found();
+    th.client2
+        .delete(&format!("{ROOT_WS}/synced-blocks/{unused}"))
+        .await
+        .check_status(StatusCode::NO_CONTENT);
+    th.client
+        .get(&format!("{ROOT_WS}/synced-blocks/{unused}"))
+        .await
+        .check_not_found();
+    th.client
+        .get(&format!("{ROOT_WS}/synced-blocks/{embedded}"))
+        .await
+        .check_ok();
+    th.teardown().await;
+}

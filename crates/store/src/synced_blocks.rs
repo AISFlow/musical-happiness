@@ -12,10 +12,10 @@
 mod rows;
 mod trash;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use fvoci_model::synced_block::SYNCED_BLOCKS_PER_WORKSPACE;
-use fvoci_model::{Block, Body, BodyChange};
+use fvoci_model::synced_block::{SYNCED_BLOCKS_PER_CREATOR, SYNCED_BLOCKS_PER_WORKSPACE};
+use fvoci_model::{Block, BlockError, Body, BodyChange};
 
 pub use self::rows::{
     CreateSyncedBlockOutcome, NewSyncedBlock, StoredSyncedBlock, UpdateSyncedBlockOutcome,
@@ -31,10 +31,16 @@ use crate::error::StoreError;
 /// milliseconds: the body that is to embed one just made is written after it.
 const UNUSED_GRACE_MILLIS: i64 = 60 * 60 * 1000;
 
+/// How many files, or synced blocks, one statement of their files names.
+const FILE_BATCH: usize = 300;
+
 impl Store {
     /// Creates a synced block in `new.workspace_id`. The workspace holds at most
-    /// [`SYNCED_BLOCKS_PER_WORKSPACE`]: at that many, those that no body embeds and
-    /// that nobody wrote for an hour go first, and if none does the workspace is full.
+    /// [`SYNCED_BLOCKS_PER_WORKSPACE`], of which one creator makes at most
+    /// [`SYNCED_BLOCKS_PER_CREATOR`]: at either, those that no body embeds, live or in
+    /// the trash, and that nobody wrote for an hour go first, and if none does the
+    /// workspace, or the creator's share, is full. A restore of a container may bring
+    /// its synced blocks back past both, as it brings back what it kept.
     ///
     /// # Errors
     ///
@@ -56,11 +62,15 @@ impl Store {
                 return Ok(CreateSyncedBlockOutcome::SourceNotFound);
             }
             let now = scope.now_millis();
-            if count_in_workspace(scope, new.workspace_id).await? >= SYNCED_BLOCKS_PER_WORKSPACE {
+            let mut counts = count_in_workspace(scope, new.workspace_id, new.created_by).await?;
+            if counts.is_full() {
                 remove_unused(scope, new.workspace_id, now - UNUSED_GRACE_MILLIS).await?;
-                if count_in_workspace(scope, new.workspace_id).await? >= SYNCED_BLOCKS_PER_WORKSPACE
-                {
+                counts = count_in_workspace(scope, new.workspace_id, new.created_by).await?;
+                if counts.all >= SYNCED_BLOCKS_PER_WORKSPACE {
                     return Ok(CreateSyncedBlockOutcome::LimitReached);
+                }
+                if counts.made >= SYNCED_BLOCKS_PER_CREATOR {
+                    return Ok(CreateSyncedBlockOutcome::ShareReached);
                 }
             }
             let mut insert = scope.sql(
@@ -79,6 +89,8 @@ impl Store {
                 .push_bind(", ", Time(now))
                 .push(")");
             scope.execute(insert).await?;
+            let shown = new.body_json;
+            put_down_files(scope, new.id, new.source_container_id, shown).await?;
             Ok(CreateSyncedBlockOutcome::Created(Box::new(
                 StoredSyncedBlock {
                     id: new.id.to_owned(),
@@ -160,9 +172,12 @@ impl Store {
                 .push([" RETURNING ", SYNCED_BLOCK_COLUMNS]);
             if let Some(row) = scope.fetch_optional(sql).await? {
                 let usages = load_usages(scope, synced_block_id).await?;
-                return Ok(UpdateSyncedBlockOutcome::Updated(Box::new(
-                    decode_synced_block(&row, usages)?,
-                )));
+                let updated = decode_synced_block(&row, usages)?;
+                if !matches!(body, BodyChange::Keep) {
+                    let (id, source) = (&updated.id, &updated.source_container_id);
+                    put_down_files(scope, id, source, updated.body_json.as_ref()).await?;
+                }
+                return Ok(UpdateSyncedBlockOutcome::Updated(Box::new(updated)));
             }
             let mut check = scope.sql("SELECT version FROM synced_blocks WHERE id = ");
             check
@@ -197,10 +212,119 @@ impl Store {
             let Some(row) = scope.fetch_optional(sql).await? else {
                 return Ok(None);
             };
+            forget_files(scope, &[synced_block_id.to_owned()]).await?;
             Ok(Some(row.id(0)?))
         })
         .await
     }
+}
+
+impl Store {
+    /// Deletes a synced block that no body embeds, live or in the trash, as
+    /// [`Store::delete_synced_block`] does; `None` if it is not there, or is embedded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a query fails.
+    pub async fn delete_unused_synced_block(
+        &self,
+        workspace_id: &str,
+        synced_block_id: &str,
+    ) -> Result<Option<String>, StoreError> {
+        self.transaction(async |scope| {
+            let mut sql = scope.sql("DELETE FROM synced_blocks AS sb WHERE sb.id = ");
+            sql.bind(Id(synced_block_id))
+                .push_bind(" AND sb.workspace_id = ", Id(workspace_id))
+                .push([UNUSED, " RETURNING sb.source_container_id"]);
+            let Some(source) = scope.first::<String>(sql).await? else {
+                return Ok(None);
+            };
+            forget_files(scope, &[synced_block_id.to_owned()]).await?;
+            Ok(Some(source))
+        })
+        .await
+    }
+}
+
+/// Puts down the files the body of the synced block `id` shows, in place of those it
+/// showed, as a block's are ([`crate::file_refs`]): a file only a synced block shows is
+/// not collected. Each file it shows newly is asked of `container_id`, its source, and
+/// held until the transaction ends, as a client's write of a block holds it.
+async fn put_down_files(
+    scope: &mut Scope<'_>,
+    id: &str,
+    container_id: &str,
+    body: Option<&Body>,
+) -> Result<(), StoreError> {
+    let mut sql = scope.sql("DELETE FROM file_refs WHERE block_id = ");
+    sql.bind(Id(id))
+        .push_bind(" AND container_id = ", Id(container_id))
+        .push(" RETURNING name");
+    let mut names: Vec<String> = scope.all(sql).await?;
+    let shown: BTreeSet<&str> = body.map_or_default(|body| body.file_ids().into_iter().collect());
+    let new: Vec<&str> = shown
+        .iter()
+        .copied()
+        .filter(|name| !names.iter().any(|before| before == name))
+        .collect();
+    if !new.is_empty() {
+        let mut sql = scope.sql("SELECT name FROM files WHERE container_id = ");
+        sql.bind(Id(container_id))
+            .push(" AND name IN (")
+            .bind_list(new.iter().copied())
+            .push(")")
+            .push_lock(scope.row_lock(LockRank::Container, container_id, RowLock::KeyShare));
+        let recorded: BTreeSet<String> = scope.all(sql).await?;
+        if !new.iter().all(|name| recorded.contains(*name)) {
+            return Err(StoreError::InvalidBlock {
+                id: id.to_owned(),
+                source: BlockError::BodyFileNotOfContainer,
+            });
+        }
+    }
+    for batch in shown.iter().copied().collect::<Vec<_>>().chunks(FILE_BATCH) {
+        let mut sql =
+            scope.sql("INSERT INTO file_refs (block_id, container_id, name, in_block) VALUES ");
+        for (index, name) in batch.iter().enumerate() {
+            sql.push(if index == 0 { "(" } else { ", (" })
+                .bind(Id(id))
+                .push_bind(", ", Id(container_id))
+                .push_bind(", ", *name)
+                .push_bind(", ", true)
+                .push(")");
+        }
+        scope.execute(sql).await?;
+    }
+    names.extend(shown.into_iter().map(str::to_owned));
+    if names.is_empty() {
+        return Ok(());
+    }
+    names.sort_unstable();
+    names.dedup();
+    crate::file_refs::mark(scope, Some((container_id, &names))).await
+}
+
+/// Forgets the files the synced blocks of `ids`, removed for good, showed: one that
+/// nothing else shows is marked, to be collected after the grace period.
+async fn forget_files(scope: &mut Scope<'_>, ids: &[String]) -> Result<(), StoreError> {
+    let mut by_container: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for batch in ids.chunks(FILE_BATCH) {
+        let mut sql = scope.sql("DELETE FROM file_refs WHERE block_id IN (");
+        sql.bind_list(batch.iter().map(|id| Id(id)))
+            .push(") RETURNING container_id, name");
+        for row in scope.fetch_all(sql).await? {
+            by_container
+                .entry(row.id(0)?)
+                .or_default()
+                .push(row.text(1)?);
+        }
+    }
+    for (container_id, mut names) in by_container {
+        names.sort_unstable();
+        names.dedup();
+        crate::file_refs::mark(scope, Some((&container_id, &names))).await?;
+    }
+    Ok(())
 }
 
 /// Puts down the synced blocks the body of `block` embeds now, in place of those it
@@ -276,18 +400,47 @@ pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), Stor
     Ok(())
 }
 
+/// How many synced blocks a workspace holds, and how many of them one member made.
+struct Counts {
+    all: usize,
+    made: usize,
+}
+
+impl Counts {
+    fn is_full(&self) -> bool {
+        self.all >= SYNCED_BLOCKS_PER_WORKSPACE || self.made >= SYNCED_BLOCKS_PER_CREATOR
+    }
+}
+
 async fn count_in_workspace(
     scope: &mut Scope<'_>,
     workspace_id: &str,
-) -> Result<usize, StoreError> {
-    let mut sql = scope.sql("SELECT COUNT(*) FROM synced_blocks WHERE workspace_id = ");
-    sql.bind(Id(workspace_id));
-    let count = scope.first::<i64>(sql).await?.unwrap_or(0);
-    Ok(usize::try_from(count).unwrap_or(usize::MAX))
+    created_by: &str,
+) -> Result<Counts, StoreError> {
+    let mut sql = scope.sql("SELECT COUNT(*), COUNT(*) FILTER (WHERE created_by = ");
+    sql.bind(OptId(created_by)).push_bind(
+        ") FROM synced_blocks WHERE workspace_id = ",
+        Id(workspace_id),
+    );
+    let (all, made): (i64, i64) = scope.one(sql, "a count of synced blocks").await?;
+    let count = |n: i64| usize::try_from(n).unwrap_or(usize::MAX);
+    Ok(Counts {
+        all: count(all),
+        made: count(made),
+    })
 }
 
+/// Of the synced blocks `sb`, those that no body embeds, live or in the trash. A block
+/// in the trash keeps its row of `synced_block_usages`, but one whose synced block was
+/// away (its container in the trash) when it went has none: its body is read.
+const UNUSED: &str = " AND NOT EXISTS (SELECT 1 FROM synced_block_usages AS u \
+     WHERE u.org_id = sb.org_id AND u.synced_block_id = sb.id) \
+     AND NOT EXISTS (SELECT 1 FROM deleted_blocks AS d WHERE d.org_id = sb.org_id \
+     AND jsonb_path_exists(d.block, '$.body.** ? (@.type == \"syncedBlock\" && @.attrs.id == $id)', \
+     jsonb_build_object('id', sb.id::text)))";
+
 /// Removes the synced blocks of `workspace_id` that no body embeds, nor one in the trash,
-/// and that nobody wrote since `written_before`.
+/// and that nobody wrote since `written_before`, with the files they showed.
 async fn remove_unused(
     scope: &mut Scope<'_>,
     workspace_id: &str,
@@ -296,14 +449,12 @@ async fn remove_unused(
     let mut sql = scope.sql("DELETE FROM synced_blocks AS sb WHERE sb.workspace_id = ");
     sql.bind(Id(workspace_id))
         .push_bind(" AND sb.updated_at < ", Time(written_before))
-        .push(
-            " AND NOT EXISTS (SELECT 1 FROM synced_block_usages AS u \
-             WHERE u.org_id = sb.org_id AND u.synced_block_id = sb.id)",
-        );
-    let removed = scope.execute(sql).await?;
+        .push([UNUSED, " RETURNING sb.id"]);
+    let removed: Vec<String> = scope.all(sql).await?;
+    forget_files(scope, &removed).await?;
     tracing::debug!(
         workspace_id,
-        removed,
+        removed = removed.len(),
         "unused synced blocks removed at the cap"
     );
     Ok(())

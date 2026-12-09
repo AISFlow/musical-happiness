@@ -10598,7 +10598,8 @@ export interface paths {
         /**
          * Delete a synced block
          * @description Removes a synced block; the bodies that embed it show it as unavailable. Requires `Edit` permission on
-         *     `sourceContainerId` and broadcasts a live deletion event to authorized listeners.
+         *     `sourceContainerId`, or, for one that no body embeds (live or in the trash), to have made it or
+         *     to administer the workspace; broadcasts a live deletion event to authorized listeners.
          */
         delete: operations["deleteSyncedBlock"];
         options?: never;

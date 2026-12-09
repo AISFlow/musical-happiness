@@ -5,6 +5,7 @@
 //! `insert_blocks`, `create_card`, and `open_target`) with zero script evaluation.
 
 use std::collections::BTreeMap;
+use std::mem;
 
 use serde::{Deserialize, Serialize};
 
@@ -261,10 +262,11 @@ fn targets_mut(action: &mut ActionButtonAction) -> Vec<&mut String> {
 /// for what is no valid list of actions, which acts on nothing.
 #[must_use]
 pub fn action_targets(raw: &str) -> Vec<String> {
-    parse_action_button_actions(raw)
-        .unwrap_or_default()
+    let mut actions = parse_action_button_actions(raw).unwrap_or_default();
+    actions
         .iter_mut()
-        .flat_map(|action| targets_mut(action).into_iter().map(|id| id.clone()))
+        .flat_map(targets_mut)
+        .map(mem::take)
         .collect()
 }
 

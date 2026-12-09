@@ -54350,7 +54350,7 @@
     },
     "/api/v1/w/{workspaceId}/synced-blocks/{syncedBlockId}": {
       "delete": {
-        "description": "Removes a synced block; the bodies that embed it show it as unavailable. Requires `Edit` permission on\n`sourceContainerId` and broadcasts a live deletion event to authorized listeners.",
+        "description": "Removes a synced block; the bodies that embed it show it as unavailable. Requires `Edit` permission on\n`sourceContainerId`, or, for one that no body embeds (live or in the trash), to have made it or\nto administer the workspace; broadcasts a live deletion event to authorized listeners.",
         "operationId": "deleteSyncedBlock",
         "parameters": [
           {

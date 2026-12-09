@@ -114,7 +114,8 @@ async fn handle_update_synced_block(
 /// Delete a synced block
 ///
 /// Removes a synced block; the bodies that embed it show it as unavailable. Requires `Edit` permission on
-/// `sourceContainerId` and broadcasts a live deletion event to authorized listeners.
+/// `sourceContainerId`, or, for one that no body embeds (live or in the trash), to have made it or
+/// to administer the workspace; broadcasts a live deletion event to authorized listeners.
 #[utoipa::path(
     delete,
     path = "/w/{workspaceId}/synced-blocks/{syncedBlockId}",
@@ -128,7 +129,11 @@ async fn handle_delete_synced_block(
     Path((_, synced_block_id)): Path<(String, String)>,
 ) -> ApiResult {
     ws.app
-        .delete_synced_block(&ws.workspace_id, &ws.caller.user_id, &synced_block_id)
+        .delete_synced_block(
+            &ws.workspace_id,
+            (&ws.caller.user_id, ws.role),
+            &synced_block_id,
+        )
         .await?;
     Ok(no_content())
 }

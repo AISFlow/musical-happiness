@@ -114,7 +114,8 @@ pub(crate) async fn keep_for_trash(
 /// the trash, each as it went, by whoever made it if that account is still there. A
 /// block that embedded one embeds it again if it is among the blocks, of the container's
 /// workspace, and its body still embeds it; a block in the trash comes back to it later,
-/// through its own body. They come back past the cap of the workspace.
+/// through its own body. They come back past the cap of the workspace, and past the
+/// share of whoever made them.
 pub(crate) async fn bring_back(
     scope: &mut Scope<'_>,
     container: &Container,
