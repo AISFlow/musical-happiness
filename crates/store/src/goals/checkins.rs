@@ -28,7 +28,8 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if the workspace has no such goal,
-    /// [`StoreError::Refused`] if the goal is archived or keeps its check-ins' fill,
+    /// [`StoreError::Refused`] if the goal is archived or dropped or keeps its check-ins'
+    /// fill,
     /// and [`StoreError::Database`] if a statement fails.
     pub async fn post_goal_checkin(
         &self,
@@ -174,7 +175,8 @@ impl Store {
     }
 }
 
-/// Refuses a check-in of an archived goal, or of one that keeps its check-ins' fill.
+/// Refuses a check-in of an archived or dropped goal, or of one that keeps its check-ins'
+/// fill.
 async fn refuse_unless_open(scope: &mut Scope<'_>, goal: &Goal) -> Result<(), StoreError> {
     let mut refused = Refusals::new();
     if goal.archived_at.is_some() {
@@ -182,6 +184,16 @@ async fn refuse_unless_open(scope: &mut Scope<'_>, goal: &Goal) -> Result<(), St
             "",
             RefusalReason::Invalid,
             "an archived goal takes no check-ins",
+        );
+        return Err(StoreError::Refused(refused));
+    }
+    // A check-in's light becomes the goal's status, and no light is `dropped`: one would
+    // bring the goal back under way without anyone choosing to.
+    if goal.status == GoalStatus::Dropped {
+        refused.refuse_at(
+            "",
+            RefusalReason::Invalid,
+            "a dropped goal takes no check-ins; take it up again first",
         );
         return Err(StoreError::Refused(refused));
     }

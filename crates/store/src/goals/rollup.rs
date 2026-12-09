@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use fvoci_model::TEMPLATE_FIELD;
 use fvoci_model::goal::{Goal, KeyResult, KeyResultSource, utc_day_start};
 
 use super::GoalReader;
@@ -26,7 +27,7 @@ struct HoursSpan {
 /// What the live values of a set of key results are read from, read once.
 #[derive(Debug, Default)]
 pub(super) struct Sources {
-    /// The cards of each readable board named: done, and all.
+    /// The cards of each readable board named, its templates left out: done, and all.
     boards: HashMap<String, (i64, i64)>,
     /// The hours of each span asked for.
     hours: HashMap<HoursSpan, f64>,
@@ -124,7 +125,8 @@ fn hours_span(goal: &Goal, kr: &KeyResult, reader: &GoalReader) -> Option<HoursS
     })
 }
 
-/// The cards of each of `boards`, done and all.
+/// The cards of each of `boards`, done and all, without its card templates: a template
+/// is never done, so counting it would keep a board's share below 100%.
 async fn count_cards(
     scope: &mut Scope<'_>,
     boards: &[&str],
@@ -134,7 +136,9 @@ async fn count_cards(
          FROM blocks AS b WHERE b.org_id = ",
     );
     sql.bind(scope.org()?)
-        .push(" AND b.type = 'card' AND b.container_id IN (")
+        .push(" AND b.type = 'card' AND ")
+        .push(&scope.json_is_not_true("b.fields", TEMPLATE_FIELD))
+        .push(" AND b.container_id IN (")
         .bind_list(boards.iter().map(|board| Id(board)))
         .push(") GROUP BY b.container_id");
     let counted: Vec<(String, i64, i64)> = scope.all(sql).await?;
