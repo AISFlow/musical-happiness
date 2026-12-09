@@ -80,8 +80,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 400 for more than [`MAX_RESOLVE_KEYS`] keys or one that is no key, 404 for
-    /// a guest of the workspace, and the store's error.
+    /// Returns 400 for more than 50 keys or one that is no key, 404 for a guest of the
+    /// workspace, and the store's error.
     pub async fn resolve_citekeys(
         &self,
         reader: PaperReader<'_>,

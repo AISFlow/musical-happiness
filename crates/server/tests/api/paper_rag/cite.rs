@@ -93,7 +93,8 @@ const ATTENTION: &str = "@article{vaswani2017attention,\n  title = {Attention Is
 
 /// Alice's private paper is named for Alice only: Bob, who cites its key, is told of
 /// nothing, his own import of the paper takes the key as if hers were not there, and
-/// once she shares it, it is what the key names for him too, and his next one is `-b`.
+/// once she shares it, hers is what the key names for him too (the store's
+/// `citekeys` tests hold the suffixes).
 #[tokio::test]
 async fn a_key_names_only_what_its_reader_sees() {
     let ts = Setup::native().start().await.init_basic().await;
@@ -180,10 +181,6 @@ async fn a_key_names_only_what_its_reader_sees() {
         "{}",
         bib.text()
     );
-    // The same paper by its DOI is another item of Bob's: his own takes the key.
-    let ris = "TY  - JOUR\nTI  - Attention Is All You Need\nAU  - Vaswani, Ashish\nPY  - 2017\nDO  - 10.48550/arXiv.1706.03762\nER  -\n";
-    let made = imported(bob, ris, "ris").await;
-    assert_eq!(made[0]["citekey"], "vaswani2017attention-b");
     ts.teardown().await;
 }
 
