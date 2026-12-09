@@ -6,11 +6,14 @@
     reason = "integration tests use cross-organization helpers to set up and inspect fixtures"
 )]
 
+mod accounting_data;
+mod accounting_export;
 mod automations;
 mod automations_due;
 mod automations_told;
 mod batch_last_comments;
 mod block_insert;
+mod catalogs;
 mod common;
 
 mod account_deletion;
@@ -108,6 +111,7 @@ mod email_verification_provider;
 mod email_verification_registrant;
 mod email_verification_unseen;
 mod export;
+mod fake_accounting;
 mod fake_anthropic;
 mod fake_geo;
 mod fake_meilisearch;
@@ -164,6 +168,7 @@ mod metrics_accounts;
 mod metrics_listener;
 mod metrics_outcomes;
 mod metrics_work;
+mod migrations;
 mod notification_triage;
 mod notifications;
 mod notifications_isolation;
@@ -244,6 +249,7 @@ mod rooms_rejoin;
 mod rooms_review;
 mod rooms_snapshots;
 mod rooms_teams;
+mod routines;
 mod search;
 mod search_database;
 mod search_database_size;
@@ -287,9 +293,11 @@ mod template_stock;
 mod templates;
 mod time_entries;
 mod time_entries_isolation;
+mod trip_note_room;
 mod trips;
 mod trips_geo_xlsx;
 mod trips_guards;
+mod trips_xlsx;
 mod unit_comments;
 mod unit_notifications;
 mod unit_progress_isolation;

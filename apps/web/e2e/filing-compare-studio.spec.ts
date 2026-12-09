@@ -10,9 +10,12 @@
  * phone (390 × 844) every field is at least 16 px, every control at least
  * 44 px where the pointer is coarse, and nothing is wider than the screen
  * nor cut off; on a desktop (1280 × 800) the redline shows side by side.
+ * The studio belongs to the secret accounting data module, which the operator
+ * turns on in `/admin` first: while it is off, no body's slash menu offers it.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import { slashLacks, turnOnAccountingModule } from './secret-modules.support.ts';
 import { openApp } from './shell.support.ts';
 import { slash } from './tables.support.ts';
 import { editor, openTaskCard } from './versions.support.ts';
@@ -28,7 +31,8 @@ const studio = (page: Page): Locator => page.getByTestId('filing-studio');
 
 /** A new wiki's first page, named, its body ready to be written. */
 async function newPage(page: Page): Promise<Locator> {
-  await openApp(page);
+  await openApp(page, '/?org=1');
+  await turnOnAccountingModule(page);
   await newWiki(page, 'Audit');
   await page.getByTestId('wiki-first-page').click();
   await nameThePage(page, 'FY 2026 review');
@@ -253,11 +257,17 @@ test('two years read from files are compared, and a summary too large for the bo
   await expect(page.getByText('was too large to send')).toHaveCount(0);
 });
 
-test("a card's body opens the studio too, and takes the 10-K sample's summary", async ({
+test("a card's body opens the studio too, once the module is on, and takes the 10-K sample's summary", async ({
   page,
 }) => {
   await page.setViewportSize(PHONE);
   await openTaskCard(page);
+  await editor(page).click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.press('Enter');
+  await slashLacks(page, '감사', LABEL);
+
+  await openTaskCard(page, turnOnAccountingModule);
   const body = editor(page);
   await openStudio(page, body, '감사');
   await page.getByTestId('filing-sample-sec').click();

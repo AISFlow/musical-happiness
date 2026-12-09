@@ -90,6 +90,8 @@ impl App {
             sso_required: false,
             password_required: false,
             trash_retention_days,
+            // Only the operator turns a secret module on, and never at the start.
+            secret_accounting_enabled: false,
         })
     }
 

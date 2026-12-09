@@ -37,7 +37,7 @@ pub(super) const SCAN_CHUNK_BYTES: usize = 1024 * 1024;
 /// not mark are read, decided once for all of them ([`Unmarked`]). Cloning it copies no
 /// content.
 #[derive(Debug, Clone)]
-pub(super) struct Archive {
+pub(crate) struct Archive {
     zip: zip::ZipArchive<SharedFile>,
     unmarked: Unmarked,
 }
@@ -72,7 +72,7 @@ impl DerefMut for Archive {
 /// A file read at positions of its own: each clone has its own position over the one
 /// open file, so that the archive can be cloned into each task that reads an entry.
 #[derive(Debug, Clone)]
-pub(super) struct SharedFile {
+pub(crate) struct SharedFile {
     file: Arc<std::fs::File>,
     len: u64,
     position: u64,
@@ -141,14 +141,24 @@ impl Seek for SharedFile {
     }
 }
 
+/// Opens a staged import file from disk, mapping a concurrent removal (`NotFound`) to
+/// `404` (`upload`) instead of a 500 internal error.
+pub(crate) fn open_import_file(path: &Path, context: &str) -> Result<std::fs::File, AppError> {
+    std::fs::File::open(path).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            AppError::not_found("upload")
+        } else {
+            AppError::internal(format_args!("{context}: {error}"))
+        }
+    })
+}
+
 /// Opens the archive in the file at `path` and reads its directory, off the runtime's
 /// workers.
-pub(super) async fn open_archive(path: &Path) -> Result<Archive, AppError> {
+pub(crate) async fn open_archive(path: &Path) -> Result<Archive, AppError> {
     let path = path.to_owned();
     tokio::task::spawn_blocking(move || {
-        let file = std::fs::File::open(&path).map_err(|error| {
-            AppError::internal(format_args!("cannot open the archive: {error}"))
-        })?;
+        let file = open_import_file(&path, "cannot open the archive")?;
         let len = file
             .metadata()
             .map_err(|error| AppError::internal(format_args!("cannot read the archive: {error}")))?
@@ -278,7 +288,7 @@ pub(super) fn check_declared_eocd_entries(
 }
 
 /// The refusal of an archive of more than [`MAX_ENTRIES`] entries.
-pub(super) fn too_many_entries() -> AppError {
+pub(crate) fn too_many_entries() -> AppError {
     AppError::too_large(
         format_args!("the archive has more than {MAX_ENTRIES} entries"),
         MAX_ENTRIES,
@@ -328,13 +338,13 @@ pub(super) fn entry_limit(dir: &str, filename: &str, largest_file: u64) -> u64 {
 
 /// Returns the cleaned directory and the base file name of an archive entry, without
 /// reading its content: its name read as every archive's is ([`decoded_name`]).
-pub(super) fn entry_name(zip: &Archive, index: usize) -> Result<(String, String), AppError> {
+pub(crate) fn entry_name(zip: &Archive, index: usize) -> Result<(String, String), AppError> {
     Ok(split_entry_name(&read_name(zip, index)?.path))
 }
 
 /// The path of an archive entry, `{dir}/{filename}` of [`entry_name`], with the name it was
 /// written with: what a refusal names it by.
-pub(super) fn entry_path(zip: &Archive, index: usize) -> Result<EntryPath, AppError> {
+pub(crate) fn entry_path(zip: &Archive, index: usize) -> Result<EntryPath, AppError> {
     let name = read_name(zip, index)?;
     let (dir, filename) = split_entry_name(&name.path);
     Ok(EntryPath::default().join(format!("{dir}/{filename}"), &name))

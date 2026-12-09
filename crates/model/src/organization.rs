@@ -132,6 +132,11 @@ pub struct UserWorkspace {
     /// the organization's resolved plan retention when entitlements are on.
     #[serde(default)]
     pub trash_retention_days: Option<u32>,
+    /// Whether the server's operator turned the accounting data module on for the
+    /// workspace's organization. Said only when true: a workspace of an organization it is
+    /// off for is told nothing of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret_accounting_enabled: bool,
 }
 
 /// A member of a workspace, as its administrators list them.

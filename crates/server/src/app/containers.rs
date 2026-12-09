@@ -7,7 +7,7 @@ use fvoci_model::{
 };
 use fvoci_store::DeletedContainer;
 
-use super::{App, Former};
+use super::{App, Former, TripStart};
 use crate::collab::{AccessScope, Deletion};
 use crate::error::{AppError, OrMissing};
 use crate::metrics::CourseSource;
@@ -101,7 +101,7 @@ impl App {
         container: Container,
         user_id: &str,
     ) -> Result<Container, AppError> {
-        self.create_container_as(container, user_id, CreatorMembership::None)
+        self.create_container_as(container, user_id, CreatorMembership::None, None)
             .await
     }
 
@@ -116,15 +116,16 @@ impl App {
         container: Container,
         user_id: &str,
     ) -> Result<Container, AppError> {
-        self.create_container_as(container, user_id, CreatorMembership::Admin)
+        self.create_container_as(container, user_id, CreatorMembership::Admin, None)
             .await
     }
 
-    async fn create_container_as(
+    pub(super) async fn create_container_as(
         &self,
         mut container: Container,
         user_id: &str,
         membership: CreatorMembership,
+        trip: Option<TripStart>,
     ) -> Result<Container, AppError> {
         refuse_named_id(&container)?;
         self.require_makes(&container)?;
@@ -144,13 +145,7 @@ impl App {
             }
         };
         if container.kind == ContainerKind::Trip {
-            let external_geo = if self.store().is_own_space().await? {
-                fvoci_store::ExternalGeoDefault::Blocked
-            } else {
-                fvoci_store::ExternalGeoDefault::Allowed
-            };
-            self.store()
-                .init_trip_settings(&container.id, external_geo)
+            self.init_trip(&container, user_id, &trip.unwrap_or_default())
                 .await?;
         }
 

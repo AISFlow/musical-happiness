@@ -22,6 +22,7 @@ use crate::containers;
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
 
+pub use attachments::ExportedCardFile;
 pub use card_moves::MovedCards;
 pub use card_reverts::RevertedCardBlocks;
 pub use duplicate::PreparedCardDuplicate;

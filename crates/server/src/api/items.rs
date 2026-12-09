@@ -1,5 +1,6 @@
 //! The items of a container that have a body of their own, as a route names them: a card
-//! of a board, a page of a wiki, a unit of a course, an entry of a diary. The versions of
+//! of a board, a page of a wiki, a unit of a course, an entry of a diary, a note of a
+//! trip. The versions of
 //! their bodies and the comments on them are the same operations on each
 //! (`body_versions`, `comments`); what differs is the kind ([`ItemKind`]): the wall its
 //! routes enter by, the names of its path, and how its container and the item are read.
@@ -13,7 +14,7 @@ use std::marker::PhantomData;
 
 use axum::extract::{FromRequestParts, RawPathParams};
 use axum::http::request::Parts;
-use fvoci_model::{Block, ContainerKinds, DiaryEntry, Page, Unit};
+use fvoci_model::{Block, ContainerKind, ContainerKinds, DiaryEntry, Page, TripNote, Unit};
 
 use super::card_comments::card_on_board;
 use super::cards::card_reached;
@@ -22,7 +23,7 @@ use super::courses::content_unit_reached;
 use super::delegated::{Admits, NotAWall, Wall};
 use super::diaries::entry_reached;
 use super::wikis::page_reached;
-use super::workspace::{InCourse, InDiary, InWiki, InWorkspace};
+use super::workspace::{InCourse, InDiary, InTrip, InWiki, InWorkspace};
 use super::{ApiResult, json_response};
 use crate::app::{App, Reached};
 use crate::error::AppError;
@@ -292,6 +293,46 @@ impl CommentParentKind for PageItem {
     const COMMENTS_DENIED: &'static str = Self::READ_DENIED;
     const CREATE_DENIED: &'static str = "access denied to comment on the page";
     const CHANGES_DENIED: &'static str = "access denied to change the comments of the page";
+}
+
+/// A note of a trip: a page at the top of it.
+#[derive(Debug)]
+pub(super) struct TripNoteItem;
+
+impl ItemKind for TripNoteItem {
+    type In = InTrip;
+    const KINDS: ContainerKinds = ContainerKinds::TRIPS;
+    const CONTAINER_PARAM: &'static str = "tripId";
+    const ITEM_PARAM: &'static str = "noteId";
+    const WHAT: &'static str = "note";
+    const READ_DENIED: &'static str = "access denied to trip";
+    const KEEP_DENIED: &'static str = "access denied to keep a version of the note's body";
+    const RESTORE_DENIED: &'static str = "access denied to restore a version of the note's body";
+
+    async fn reach(
+        ws: &InWorkspace,
+        path: &ItemPath,
+        permission: ContainerPermission,
+        denial: &str,
+    ) -> Result<(Reached, Block), AppError> {
+        let trip_id = path.container_id()?;
+        let on = ws.app.reach(&ws.caller.user_id, trip_id).await?;
+        if on.require(permission, denial)?.kind != ContainerKind::Trip {
+            return Err(AppError::not_found("trip"));
+        }
+        let note = ws.app.trip_note_of(trip_id, path.item_id()).await?;
+        Ok((on, note))
+    }
+
+    fn answer(_: &App, item: Block) -> impl Future<Output = ApiResult> + Send {
+        ready(Ok(json_response(&TripNote::from(item))))
+    }
+}
+
+impl CommentParentKind for TripNoteItem {
+    const COMMENTS_DENIED: &'static str = Self::READ_DENIED;
+    const CREATE_DENIED: &'static str = "access denied to comment on the note";
+    const CHANGES_DENIED: &'static str = "access denied to change the comments of the note";
 }
 
 /// A unit of a course, not a chapter: a chapter has no body.

@@ -1,48 +1,62 @@
-//! Atomic Trip bundle import (from `.xlsx`), Trash restore, and Container copy helpers.
+//! A trip written from a workbook (`.xlsx`): made new, or written over in one
+//! transaction; and the trip tables written back from the trash and copied.
 
 use std::collections::BTreeMap;
 
 use fvoci_model::{
-    Container, ContainerKind, ContainerMember, ContainerRole, ContainerVisibility, TripBooking,
-    TripContact, TripExpense, TripExpenseSplit, TripImportCounts, TripPackingItem, TripSettings,
-    TripStop, TripTask, TripTraveler, TripWishlistItem, new_id,
+    Block, BlockPatch, BodyChange, Container, ContainerKind, ContainerMember, ContainerRole,
+    ContainerVisibility, PAGE_ORDER_FIELD, TripExpense, TripExpenseSplit, TripImportCounts,
+    TripNoteSeed, TripSettings, TripSettingsUpdate, TripTraveler, new_id, note_field_map,
+    note_fields, spread_orders,
 };
+use serde_json::Value;
 
 use super::TripRawData;
-use super::bookings::insert_booking_row;
 use super::expenses::insert_expense_with_splits;
 use super::guards::{Attach, put_record_files};
-use super::prep::{insert_contact_row, insert_packing_row, insert_task_row};
-use super::stops::insert_stop_row;
-use super::wishlist::insert_wishlist_row;
+use super::notes::{insert_notes, insert_notes_at, is_note};
 use crate::Store;
+use crate::blocks::{self, patch_block};
+use crate::body_versions::BodyWrite;
+use crate::container_membership::{Standing, standing_holds};
 use crate::containers;
 use crate::db::{Id, OptId, Param, Scope, Time};
 use crate::error::StoreError;
+use crate::notification_noting::Telling;
+use crate::trash;
 
-/// Parsed multi-tab Trip bundle ready for single-transaction import.
+/// A trip as a workbook gives it, ready to be written in one transaction.
 #[derive(Debug, Clone)]
 pub struct TripImportBundle {
     /// Trip container title.
     pub title: String,
-    /// Trip settings (currencies, dates, `allow_external_geo`, principles).
+    /// Dates, currencies, rates and budget of a new trip.
     pub settings: TripSettings,
-    /// Travelers to insert (their IDs may be referenced by expenses/tasks/packing).
+    /// What the workbook says of the dates, currencies, rates and budget, written over
+    /// a trip's own as they are under its lock ([`Store::replace_trip_from_bundle`]):
+    /// what it leaves out stays as the trip has it, and so do its privacy toggles and
+    /// `allowExternalGeo`.
+    pub settings_update: TripSettingsUpdate,
+    /// Travelers, whose identifiers the expenses' payers and splits name; each gets a
+    /// new one.
     pub travelers: Vec<TripTraveler>,
-    /// Itinerary stops.
-    pub stops: Vec<TripStop>,
-    /// Plan B wishlist items.
-    pub wishlist: Vec<TripWishlistItem>,
-    /// Dedicated bookings.
-    pub bookings: Vec<TripBooking>,
-    /// Multi-currency expenses.
+    /// The notes, in their order: the overview, the days and the Plan B.
+    pub notes: Vec<TripNoteSeed>,
+    /// The expenses, with their splits.
     pub expenses: Vec<TripExpense>,
-    /// Pre-departure tasks.
-    pub tasks: Vec<TripTask>,
-    /// Packing checklist items.
-    pub packing_items: Vec<TripPackingItem>,
-    /// Emergency contacts.
-    pub contacts: Vec<TripContact>,
+}
+
+impl TripImportBundle {
+    /// What the bundle writes.
+    #[must_use]
+    pub fn counts(&self) -> TripImportCounts {
+        TripImportCounts {
+            travelers: self.travelers.len(),
+            notes: self.notes.len(),
+            lines: 0,
+            expenses: self.expenses.len(),
+        }
+    }
 }
 
 /// Inserts `settings` verbatim for `container_id` inside an active transaction.
@@ -54,7 +68,7 @@ async fn write_settings(
 ) -> Result<(), StoreError> {
     let mut sql = scope.sql(
         "INSERT INTO trip_settings (org_id, container_id, start_date, end_date, \
-         home_currency, default_trip_currency, exchange_rates_json, principles_json, \
+         home_currency, default_trip_currency, exchange_rates_json, budget_home_minor, \
          allow_external_geo, share_hide_expenses, share_hide_sensitive_notes, updated_at) \
          VALUES (",
     );
@@ -65,7 +79,7 @@ async fn write_settings(
         .push_bind(", ", &settings.home_currency)
         .push_bind(", ", &settings.default_trip_currency)
         .push_bind(", ", Param::jsonb(&settings.exchange_rates)?)
-        .push_bind(", ", Param::jsonb(&settings.principles)?)
+        .push_bind(", ", Param::OptInt(settings.budget_home_minor))
         .push_bind(", ", settings.allow_external_geo)
         .push_bind(", ", settings.share_hide_expenses)
         .push_bind(", ", settings.share_hide_sensitive_notes)
@@ -114,8 +128,8 @@ async fn write_traveler(
     Ok(())
 }
 
-/// Restores all trip tables from `data` keeping original record IDs (for Trash restore),
-/// with the files their stops, bookings and expenses attach.
+/// Restores the trip tables from `data` keeping their identifiers (for a trip back from
+/// the trash), with the files its expenses attach.
 pub(super) async fn write_raw_data(
     scope: &mut Scope<'_>,
     container_id: &str,
@@ -126,43 +140,11 @@ pub(super) async fn write_raw_data(
     for t in &data.travelers {
         write_traveler(scope, container_id, t, now).await?;
     }
-    for s in &data.stops {
-        let mut row = s.clone();
-        row.container_id = container_id.to_owned();
-        insert_stop_row(scope, &row).await?;
-        attach_restored(scope, container_id, &row.id, &row.file_ids).await?;
-    }
-    for w in &data.wishlist {
-        let mut row = w.clone();
-        row.container_id = container_id.to_owned();
-        insert_wishlist_row(scope, &row).await?;
-    }
-    for b in &data.bookings {
-        let mut row = b.clone();
-        row.container_id = container_id.to_owned();
-        insert_booking_row(scope, &row).await?;
-        attach_restored(scope, container_id, &row.id, &row.file_ids).await?;
-    }
     for e in &data.expenses {
         let mut row = e.clone();
         row.container_id = container_id.to_owned();
         insert_expense_with_splits(scope, &row).await?;
         attach_restored(scope, container_id, &row.id, &row.file_ids).await?;
-    }
-    for task in &data.tasks {
-        let mut row = task.clone();
-        row.container_id = container_id.to_owned();
-        insert_task_row(scope, &row).await?;
-    }
-    for p in &data.packing_items {
-        let mut row = p.clone();
-        row.container_id = container_id.to_owned();
-        insert_packing_row(scope, &row).await?;
-    }
-    for c in &data.contacts {
-        let mut row = c.clone();
-        row.container_id = container_id.to_owned();
-        insert_contact_row(scope, &row).await?;
     }
     Ok(())
 }
@@ -211,76 +193,6 @@ fn rebuild_with_fresh_ids(target_id: &str, raw: &TripRawData, now: i64) -> TripR
             }
         })
         .collect();
-    let stops = raw
-        .stops
-        .iter()
-        .map(|s| TripStop {
-            id: new_id(),
-            container_id: target_id.to_owned(),
-            file_ids: Vec::new(),
-            created_at: now,
-            updated_at: now,
-            ..s.clone()
-        })
-        .collect();
-    let wishlist = raw
-        .wishlist
-        .iter()
-        .map(|w| TripWishlistItem {
-            id: new_id(),
-            container_id: target_id.to_owned(),
-            created_at: now,
-            updated_at: now,
-            ..w.clone()
-        })
-        .collect();
-    let bookings = raw
-        .bookings
-        .iter()
-        .map(|b| TripBooking {
-            id: new_id(),
-            container_id: target_id.to_owned(),
-            file_ids: Vec::new(),
-            created_at: now,
-            updated_at: now,
-            ..b.clone()
-        })
-        .collect();
-    let (expenses, tasks, packing_items, contacts) =
-        rebuild_tabs_3_and_4(target_id, raw, &traveler_map, now);
-    TripRawData {
-        settings: TripSettings {
-            container_id: target_id.to_owned(),
-            updated_at: now,
-            ..raw.settings.clone()
-        },
-        travelers,
-        stops,
-        wishlist,
-        bookings,
-        expenses,
-        tasks,
-        packing_items,
-        contacts,
-    }
-}
-
-fn rebuild_tabs_3_and_4(
-    target_id: &str,
-    raw: &TripRawData,
-    traveler_map: &BTreeMap<&str, String>,
-    now: i64,
-) -> (
-    Vec<TripExpense>,
-    Vec<TripTask>,
-    Vec<TripPackingItem>,
-    Vec<TripContact>,
-) {
-    let remap = |opt: &Option<String>| -> Option<String> {
-        opt.as_deref()
-            .and_then(|old| traveler_map.get(old))
-            .cloned()
-    };
     let expenses = raw
         .expenses
         .iter()
@@ -288,7 +200,11 @@ fn rebuild_tabs_3_and_4(
             id: new_id(),
             container_id: target_id.to_owned(),
             file_ids: Vec::new(),
-            paid_by_traveler_id: remap(&e.paid_by_traveler_id),
+            paid_by_traveler_id: e
+                .paid_by_traveler_id
+                .as_deref()
+                .and_then(|old| traveler_map.get(old))
+                .cloned(),
             splits: e
                 .splits
                 .iter()
@@ -307,46 +223,21 @@ fn rebuild_tabs_3_and_4(
             ..e.clone()
         })
         .collect();
-    let tasks = raw
-        .tasks
-        .iter()
-        .map(|task| TripTask {
-            id: new_id(),
+    TripRawData {
+        settings: TripSettings {
             container_id: target_id.to_owned(),
-            assignee_traveler_id: remap(&task.assignee_traveler_id),
-            created_at: now,
             updated_at: now,
-            ..task.clone()
-        })
-        .collect();
-    let packing_items = raw
-        .packing_items
-        .iter()
-        .map(|p| TripPackingItem {
-            id: new_id(),
-            container_id: target_id.to_owned(),
-            assignee_traveler_id: remap(&p.assignee_traveler_id),
-            created_at: now,
-            updated_at: now,
-            ..p.clone()
-        })
-        .collect();
-    let contacts = raw
-        .contacts
-        .iter()
-        .map(|c| TripContact {
-            id: new_id(),
-            container_id: target_id.to_owned(),
-            created_at: now,
-            updated_at: now,
-            ..c.clone()
-        })
-        .collect();
-    (expenses, tasks, packing_items, contacts)
+            ..raw.settings.clone()
+        },
+        travelers,
+        expenses,
+    }
 }
 
 impl Store {
-    /// Atomically creates a new `Trip` container and imports all parsed 4-tab records.
+    /// Makes a trip of `bundle` in `workspace_id`, `creator_id` its admin, in one
+    /// transaction: its settings, travelers, expenses and notes. Returns it with its
+    /// notes as stored.
     ///
     /// # Errors
     ///
@@ -356,7 +247,7 @@ impl Store {
         workspace_id: &str,
         creator_id: &str,
         bundle: &TripImportBundle,
-    ) -> Result<(Container, TripImportCounts), StoreError> {
+    ) -> Result<(Container, Vec<Block>), StoreError> {
         self.transaction(async |scope| {
             let now = scope.now_millis();
             let container_id = new_id();
@@ -376,35 +267,180 @@ impl Store {
             containers::insert_container_row(scope, &container).await?;
             let admin = ContainerMember::new(&container_id, creator_id, ContainerRole::Admin);
             containers::save_member(scope, &admin).await?;
-
-            let raw = TripRawData {
-                settings: TripSettings {
-                    container_id: container_id.clone(),
-                    updated_at: now,
-                    ..bundle.settings.clone()
-                },
-                travelers: bundle.travelers.clone(),
-                stops: bundle.stops.clone(),
-                wishlist: bundle.wishlist.clone(),
-                bookings: bundle.bookings.clone(),
-                expenses: bundle.expenses.clone(),
-                tasks: bundle.tasks.clone(),
-                packing_items: bundle.packing_items.clone(),
-                contacts: bundle.contacts.clone(),
-            };
-            clone_raw_data(scope, &container_id, &raw).await?;
-            let counts = TripImportCounts {
-                travelers: bundle.travelers.len(),
-                stops: bundle.stops.len(),
-                wishlist: bundle.wishlist.len(),
-                bookings: bundle.bookings.len(),
-                expenses: bundle.expenses.len(),
-                tasks: bundle.tasks.len(),
-                packing_items: bundle.packing_items.len(),
-                contacts: bundle.contacts.len(),
-            };
-            Ok((container, counts))
+            clone_raw_data(scope, &container_id, &raw_of(bundle)).await?;
+            let notes = insert_notes(scope, &container_id, &bundle.notes, creator_id).await?;
+            Ok((container, notes))
         })
         .await
     }
+
+    /// Writes `bundle` over the trip `trip_id` in one transaction under its lock, for
+    /// the editor `asked` says, as their permission was checked: its settings as
+    /// `bundle.settings_update` says over the trip's own; its travelers and expenses
+    /// anew; and its notes, each note of the workbook over the trip's note of the same
+    /// section and day (or, of the days without one, the same place among them), whose
+    /// body is written whole by them with its versions kept, the rest of the workbook's
+    /// added after, and the trip's notes the workbook has none for moved to the trash.
+    /// The caller writes around the documents of the notes `held`, which must be every
+    /// note the trip has. Returns the notes written or added, and the notes moved to
+    /// the trash.
+    ///
+    /// The writer is read again with the organization and the trip held, as
+    /// [`Store::add_member_asked`] reads who asks: one demoted or removed since the
+    /// check (while the workbook was read) writes nothing, and the trip is not there for
+    /// them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if `trip_id` is not a `Trip` or the writer is
+    /// no longer what `asked` says, [`StoreError::Refused`] for settings the trip's
+    /// would not take ([`TripSettingsUpdate::check_budget_currency`], dates out of
+    /// order), and [`StoreError::Stale`] for a note of the trip that is not in `held`
+    /// (added since the caller read the trip): nothing is written.
+    pub async fn replace_trip_from_bundle(
+        &self,
+        trip_id: &str,
+        bundle: &TripImportBundle,
+        held: &[String],
+        asked: Standing<'_>,
+    ) -> Result<(Vec<Block>, Vec<Block>), StoreError> {
+        bundle.settings_update.validate()?;
+        self.transaction(async |scope| {
+            standing_holds(scope, trip_id, asked).await?;
+            super::lock_trip_container(scope, trip_id).await?;
+            let current = super::read_settings(scope, trip_id).await?;
+            let settings = super::merge_settings_update(current, &bundle.settings_update)?;
+            clear_rows(scope, trip_id).await?;
+            let raw = TripRawData {
+                settings,
+                ..raw_of(bundle)
+            };
+            clone_raw_data(scope, trip_id, &raw).await?;
+            write_notes_over(scope, trip_id, &bundle.notes, held, asked.user_id).await
+        })
+        .await
+    }
+}
+
+/// The trip tables of `bundle`.
+fn raw_of(bundle: &TripImportBundle) -> TripRawData {
+    TripRawData {
+        settings: bundle.settings.clone(),
+        travelers: bundle.travelers.clone(),
+        expenses: bundle.expenses.clone(),
+    }
+}
+
+/// Deletes the settings, travelers and expenses of a trip held, and forgets the files
+/// its expenses attached.
+async fn clear_rows(scope: &mut Scope<'_>, trip_id: &str) -> Result<(), StoreError> {
+    let mut sql = scope.sql("SELECT id FROM trip_expenses WHERE container_id = ");
+    sql.bind(Id(trip_id));
+    let expense_ids: Vec<String> = scope.all(sql).await?;
+    for expense_id in &expense_ids {
+        put_record_files(scope, trip_id, expense_id, &[], Attach::Checked).await?;
+    }
+    for table in [
+        "trip_expense_splits",
+        "trip_expenses",
+        "trip_travelers",
+        "trip_settings",
+    ] {
+        let mut sql = scope.sql(["DELETE FROM ", table, " WHERE container_id = "]);
+        sql.bind(Id(trip_id));
+        scope.execute(sql).await?;
+    }
+    Ok(())
+}
+
+/// Writes `seeds` over the notes of a trip held ([`Store::replace_trip_from_bundle`]).
+async fn write_notes_over(
+    scope: &mut Scope<'_>,
+    trip_id: &str,
+    seeds: &[TripNoteSeed],
+    held: &[String],
+    user_id: &str,
+) -> Result<(Vec<Block>, Vec<Block>), StoreError> {
+    let mut sql = blocks::select_blocks(scope);
+    sql.push_bind(" WHERE container_id = ", Id(trip_id))
+        .push(" AND type = 'page' AND parent_id IS NULL");
+    let mut existing: Vec<Block> = blocks::fetch_blocks(scope, sql)
+        .await?
+        .into_iter()
+        .filter(is_note)
+        .collect();
+    // A note written or trashed outside its room would leave its editors on a body it
+    // no longer has.
+    if let Some(note) = existing.iter().find(|note| !held.contains(&note.id)) {
+        return Err(StoreError::Stale {
+            id: note.id.clone(),
+            read_at: 0,
+            updated_at: note.updated_at,
+        });
+    }
+    existing.sort_by(|a, b| order_of(a).cmp(&order_of(b)).then_with(|| a.id.cmp(&b.id)));
+    let pairs = pair_notes(&existing, seeds);
+    // Every note takes the workbook's place: a note added between two goes there.
+    let orders = spread_orders(seeds.len());
+    let mut written = Vec::new();
+    let mut added = Vec::new();
+    for ((seed, found), order) in seeds.iter().zip(&pairs).zip(orders) {
+        let Some(index) = found else {
+            added.push((seed, order));
+            continue;
+        };
+        let mut updated_fields = note_field_map(seed.section_kind, seed.day_date.as_deref());
+        updated_fields.insert(PAGE_ORDER_FIELD.to_owned(), Value::from(order));
+        let patch = BlockPatch {
+            title: Some(seed.title.clone()),
+            updated_fields,
+            deleted_fields: if seed.day_date.is_none() {
+                vec![fvoci_model::TRIP_DAY_DATE_FIELD.to_owned()]
+            } else {
+                Vec::new()
+            },
+            body: seed.body.clone().map_or(BodyChange::Clear, BodyChange::Set),
+            ..BlockPatch::default()
+        };
+        let id = existing[*index].id.clone();
+        let telling = Telling::Written;
+        written.push(patch_block(scope, &id, &patch, user_id, BodyWrite::Whole, telling).await?);
+    }
+    let mut trashed = Vec::new();
+    for (index, note) in existing.iter().enumerate() {
+        if !pairs.contains(&Some(index)) {
+            trashed.extend(trash::delete_block(scope, &note.id, user_id).await?);
+        }
+    }
+    written.extend(insert_notes_at(scope, trip_id, &added, user_id).await?);
+    Ok((written, trashed))
+}
+
+fn order_of(block: &Block) -> String {
+    block
+        .fields
+        .get(fvoci_model::PAGE_ORDER_FIELD)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// For each of `seeds`, the index of the note of `existing` it is written over: the
+/// first not yet taken of the same section and day, or for a day without a date, the
+/// first day without one not yet taken.
+fn pair_notes(existing: &[Block], seeds: &[TripNoteSeed]) -> Vec<Option<usize>> {
+    let mut taken = vec![false; existing.len()];
+    seeds
+        .iter()
+        .map(|seed| {
+            let found = existing.iter().enumerate().position(|(index, note)| {
+                let (section, day) = note_fields(&note.fields);
+                !taken[index] && section == seed.section_kind && day == seed.day_date
+            });
+            if let Some(index) = found {
+                taken[index] = true;
+            }
+            found
+        })
+        .collect()
 }
