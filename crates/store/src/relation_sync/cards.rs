@@ -167,8 +167,10 @@ async fn with_next_cards(
 
 /// Mirrors the links that the cards of `source_board` hold in `source_prop` onto the
 /// cards of `target_board` they name, in `target_prop`: a pairing made anew is two-way
-/// for the links that were there before it as well. A card the links would take past
-/// [`RELATION_LIMIT`] refuses the pairing. Returns the cards written.
+/// for the links that were there before it as well. Each card of `target_board` is
+/// written once, with every link it gets, so the pairing writes at most as many cards
+/// as a board holds. A card the links would take past [`RELATION_LIMIT`] refuses the
+/// pairing. Returns the cards written.
 ///
 /// # Errors
 ///
@@ -188,25 +190,22 @@ pub(crate) async fn backfill_pairing(
         .bind(source_prop)
         .push(") = 'array'");
     let sources = blocks::fetch_blocks(scope, sql).await?;
-    let mut updated: BTreeMap<String, Block> = BTreeMap::new();
+    let mut linking: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for source in sources.iter().filter(|card| !card.is_template()) {
         for target_card in relation_card_ids(Some(source), source_prop) {
-            if let Some(written) = apply_reciprocal_link(
-                scope,
-                target_board,
-                &target_card,
-                target_prop,
-                &source.id,
-                LinkMutation::Add,
-                user_id,
-            )
-            .await?
-            {
-                updated.insert(written.id.clone(), written);
-            }
+            linking.entry(target_card).or_default().push(&source.id);
         }
     }
-    Ok(updated.into_values().collect())
+    let mut updated = Vec::with_capacity(linking.len());
+    for (target_card, from) in &linking {
+        let target = (target_board, target_card.as_str(), target_prop);
+        if let Some(written) =
+            apply_reciprocal_link(scope, target, from, LinkMutation::Add, user_id).await?
+        {
+            updated.push(written);
+        }
+    }
+    Ok(updated)
 }
 
 /// Synchronizes reciprocal two-way relation links for every card in `written` (`(before, after)`).
@@ -262,13 +261,13 @@ pub(crate) async fn sync_cards_after_write(
             {
                 continue;
             }
+            let target = (target_board_id.as_str(), target_prop_id.as_str());
+            let diff = (&old_ids, &new_ids);
             sync_link_diff(
                 scope,
-                &target_board_id,
-                &target_prop_id,
+                target,
                 &after.id,
-                &old_ids,
-                &new_ids,
+                diff,
                 user_id,
                 &mut updated_targets,
             )
@@ -320,48 +319,28 @@ async fn reciprocal_pair_is_valid(
         }))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "applies added and removed reciprocal links for one changed relation property"
-)]
+/// Adds `source_card_id` to the cards of `target_board_id` that `old_ids` does not name and
+/// `new_ids` does, in `target_prop_id`, and takes it from those it names no more.
 async fn sync_link_diff(
     scope: &mut Scope<'_>,
-    target_board_id: &str,
-    target_prop_id: &str,
+    (target_board_id, target_prop_id): (&str, &str),
     source_card_id: &str,
-    old_ids: &BTreeSet<String>,
-    new_ids: &BTreeSet<String>,
+    (old_ids, new_ids): (&BTreeSet<String>, &BTreeSet<String>),
     user_id: &str,
     updated_targets: &mut BTreeMap<String, Block>,
 ) -> Result<(), StoreError> {
-    for target_card_id in new_ids.difference(old_ids) {
-        if let Some(updated) = apply_reciprocal_link(
-            scope,
-            target_board_id,
-            target_card_id,
-            target_prop_id,
-            source_card_id,
-            LinkMutation::Add,
-            user_id,
-        )
-        .await?
-        {
-            updated_targets.insert(updated.id.clone(), updated);
-        }
-    }
-    for target_card_id in old_ids.difference(new_ids) {
-        if let Some(updated) = apply_reciprocal_link(
-            scope,
-            target_board_id,
-            target_card_id,
-            target_prop_id,
-            source_card_id,
-            LinkMutation::Remove,
-            user_id,
-        )
-        .await?
-        {
-            updated_targets.insert(updated.id.clone(), updated);
+    let changes = [
+        (new_ids.difference(old_ids), LinkMutation::Add),
+        (old_ids.difference(new_ids), LinkMutation::Remove),
+    ];
+    for (target_cards, mutation) in changes {
+        for target_card_id in target_cards {
+            let target = (target_board_id, target_card_id.as_str(), target_prop_id);
+            if let Some(updated) =
+                apply_reciprocal_link(scope, target, &[source_card_id], mutation, user_id).await?
+            {
+                updated_targets.insert(updated.id.clone(), updated);
+            }
         }
     }
     Ok(())
@@ -373,12 +352,13 @@ enum LinkMutation {
     Remove,
 }
 
+/// Adds the cards of `sources` to, or takes them from, the links the card
+/// `(board, card, property)` of `target` holds in that property, in one write of the
+/// card; `None` where the card is none of the board's, or the links stay as they were.
 async fn apply_reciprocal_link(
     scope: &mut Scope<'_>,
-    target_board_id: &str,
-    target_card_id: &str,
-    target_prop_id: &str,
-    source_card_id: &str,
+    (target_board_id, target_card_id, target_prop_id): (&str, &str, &str),
+    sources: &[&str],
     mutation: LinkMutation,
     user_id: &str,
 ) -> Result<Option<Block>, StoreError> {
@@ -409,7 +389,7 @@ async fn apply_reciprocal_link(
         &mut links,
         target_card_id,
         target_prop_id,
-        source_card_id,
+        sources,
         mutation,
     )?;
     if !changed {
@@ -450,35 +430,35 @@ fn mutate_link_list(
     links: &mut Vec<Value>,
     target_card_id: &str,
     target_prop_id: &str,
-    source_card_id: &str,
+    sources: &[&str],
     mutation: LinkMutation,
 ) -> Result<bool, StoreError> {
+    let before_len = links.len();
     match mutation {
         LinkMutation::Add => {
-            if links
-                .iter()
-                .any(|item| relation_link_card(item) == Some(source_card_id))
-            {
-                return Ok(false);
+            for source in sources {
+                if links
+                    .iter()
+                    .any(|item| relation_link_card(item) == Some(source))
+                {
+                    continue;
+                }
+                if links.len() >= RELATION_LIMIT {
+                    return Err(StoreError::InvalidBlock {
+                        id: target_card_id.to_owned(),
+                        source: BlockError::from(RelationError::new(
+                            target_prop_id,
+                            RelationProblem::TooMany,
+                        )),
+                    });
+                }
+                links.push(RelationLink::new(*source).to_value());
             }
-            if links.len() >= RELATION_LIMIT {
-                return Err(StoreError::InvalidBlock {
-                    id: target_card_id.to_owned(),
-                    source: BlockError::from(RelationError::new(
-                        target_prop_id,
-                        RelationProblem::TooMany,
-                    )),
-                });
-            }
-            links.push(RelationLink::new(source_card_id).to_value());
-            Ok(true)
         }
-        LinkMutation::Remove => {
-            let before_len = links.len();
-            links.retain(|item| relation_link_card(item) != Some(source_card_id));
-            Ok(links.len() != before_len)
-        }
+        LinkMutation::Remove => links
+            .retain(|item| relation_link_card(item).is_none_or(|card| !sources.contains(&card))),
     }
+    Ok(links.len() != before_len)
 }
 
 async fn cached_board<'c>(
