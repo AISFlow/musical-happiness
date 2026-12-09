@@ -39,7 +39,6 @@ import type { BoardAutomations } from '../state/board-automation-types.ts';
 import type { Bookings } from '../state/booking-types.ts';
 import type { Computed } from '../state/computed-types.ts';
 import type { BoardForms } from '../state/board-form-types.ts';
-import type { SyncedBlocks } from '../state/synced-block-types.ts';
 import type { StarterTemplates, WikiRevisions } from '../state/wiki-revisions-types.ts';
 
 import { AccountRequests } from './account-requests.ts';
@@ -235,12 +234,6 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   /** Paper RAG library & citations, fetched as their own chunk on first use (`library.ts`). */
   readonly library = lazyClient<LibraryApi>(() =>
     import('./library.ts').then(({ ServerLibrary }) => new ServerLibrary(this.#http)),
-  );
-  /** Synced blocks, fetched as their own chunk on first use (`synced-blocks.ts`). */
-  readonly syncedBlocks = lazyClient<SyncedBlocks>(() =>
-    import('./synced-blocks.ts').then(
-      ({ ServerSyncedBlocks }) => new ServerSyncedBlocks(this.#http),
-    ),
   );
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;

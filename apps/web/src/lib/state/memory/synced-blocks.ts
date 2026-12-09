@@ -2,8 +2,9 @@
  * In-memory implementation of workspace-scoped Synced Blocks, refusing what the
  * Rust server refuses (`crates/server/src/app/synced_blocks.rs`): its
  * permissions, Diary isolation (404, as for nothing), no nesting, optimistic
- * concurrency (`409 version_conflict`), the cap of a workspace and live
- * broadcast. As on the server, which blocks embed one (`usages`) is read from
+ * concurrency (`409 version_conflict`), the cap of a workspace and the share
+ * of one member in it, removal of an unused one by its maker or a workspace
+ * admin, and live broadcast. As on the server, which blocks embed one (`usages`) is read from
  * the bodies of the world's blocks, those in the trash left out, and an empty
  * body is `null`.
  */
@@ -24,6 +25,8 @@ import { workspacesOf } from './spaces.ts';
 import type { StoredBlock, World } from './world.ts';
 
 const MAX_SYNCED_BLOCKS_PER_WORKSPACE = 200;
+/** How many of them one member makes (`SYNCED_BLOCKS_PER_CREATOR`). */
+const MAX_SYNCED_BLOCKS_PER_CREATOR = 50;
 const MAX_USAGES_LISTED = 200;
 const MAX_TITLE_CHARS = 120;
 /** How long one that no body embeds keeps its place in the cap (the server's hour). */
@@ -132,18 +135,43 @@ export class MemorySyncedBlocks implements SyncedBlocks {
     };
   }
 
-  /** At the cap, those no body embeds and nobody wrote for an hour give their places up. */
+  /** Whether no body embeds `record`, of a block or of one in the trash. */
+  #unused(record: StoredSyncedBlock): boolean {
+    if (this.#embedders(record).length > 0) return false;
+    return ![...this.#world.deletedBlocks.values()].some((group) =>
+      group.blocks.some((block) => embeds(block.body, record.id)),
+    );
+  }
+
+  /**
+   * At the cap, or at the caller's share of it, those no body embeds and nobody
+   * wrote for an hour give their places up.
+   */
   #makeRoom(workspaceId: string, now: number): void {
     const ofWorkspace = (): StoredSyncedBlock[] =>
       [...this.#world.syncedBlocks.values()].filter((item) => item.workspaceId === workspaceId);
-    if (ofWorkspace().length < MAX_SYNCED_BLOCKS_PER_WORKSPACE) return;
+    const made = (): number =>
+      ofWorkspace().filter((item) => item.createdBy === this.#userId).length;
+    const full = (): boolean =>
+      ofWorkspace().length >= MAX_SYNCED_BLOCKS_PER_WORKSPACE ||
+      made() >= MAX_SYNCED_BLOCKS_PER_CREATOR;
+    if (!full()) return;
     for (const item of ofWorkspace()) {
-      if (item.updatedAt < now - UNUSED_GRACE_MS && this.#embedders(item).length === 0) {
+      if (item.updatedAt < now - UNUSED_GRACE_MS && this.#unused(item)) {
         this.#world.syncedBlocks.delete(item.id);
       }
     }
     if (ofWorkspace().length >= MAX_SYNCED_BLOCKS_PER_WORKSPACE) {
-      fail(409, 'synced block limit reached', { reason: 'synced_block_limit' });
+      fail(409, 'synced block limit reached', {
+        reason: 'synced_block_limit',
+        limit: MAX_SYNCED_BLOCKS_PER_WORKSPACE,
+      });
+    }
+    if (made() >= MAX_SYNCED_BLOCKS_PER_CREATOR) {
+      fail(409, 'you made as many synced blocks of this workspace as one member makes', {
+        reason: 'synced_block_limit',
+        limit: MAX_SYNCED_BLOCKS_PER_CREATOR,
+      });
     }
   }
 
@@ -229,9 +257,18 @@ export class MemorySyncedBlocks implements SyncedBlocks {
   async remove(workspaceId: string, syncedBlockId: string): Promise<void> {
     await this.#gate();
     this.#assertWorkspace(workspaceId);
-    const record = this.#readable(workspaceId, syncedBlockId);
-    if (!canEditContainer(this.#world, this.#userId, record.sourceContainerId)) {
-      fail(403, 'cannot delete synced block');
+    const record = this.#world.syncedBlocks.get(syncedBlockId);
+    if (record?.workspaceId !== workspaceId) fail(404, 'synced block not found');
+    // Its maker, or an administrator of the workspace, removes one that nothing embeds.
+    const admin = workspacesOf(this.#world, this.#userId).some(
+      (ws) => ws.id === workspaceId && ws.role === 'admin',
+    );
+    const removesUnused = (record.createdBy === this.#userId || admin) && this.#unused(record);
+    if (!removesUnused) {
+      this.#readable(workspaceId, syncedBlockId);
+      if (!canEditContainer(this.#world, this.#userId, record.sourceContainerId)) {
+        fail(403, 'cannot delete synced block');
+      }
     }
     this.#world.syncedBlocks.delete(syncedBlockId);
     this.#world.tellSyncedBlock(record.sourceContainerId, {

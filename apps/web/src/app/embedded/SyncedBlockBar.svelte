@@ -4,12 +4,15 @@
     usages, a list of links of buttons; Escape closes it and gives the focus back
   - `"동기화 링크 복사"` clipboard button with accessible status notice
   - `"동기화 해제"` detach button (when the host editor is editable)
+  - `"삭제"` delete button (for whoever edits its source, in an editable host),
+    which asks first
 -->
 <script lang="ts">
   import CheckIcon from '@lucide/svelte/icons/check';
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
   import Link2Icon from '@lucide/svelte/icons/link-2';
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
+  import Trash2Icon from '@lucide/svelte/icons/trash-2';
   import UnlinkIcon from '@lucide/svelte/icons/unlink';
   import { on } from 'svelte/events';
 
@@ -28,6 +31,8 @@
     onShowUsages?: (() => void) | undefined;
     onCopyLink: () => void;
     onDetach: () => void;
+    /** Asks to delete the synced block; drawn only where it is given. */
+    onDelete?: (() => void) | undefined;
   }
 
   let {
@@ -41,6 +46,7 @@
     onShowUsages,
     onCopyLink,
     onDetach,
+    onDelete,
   }: Props = $props();
 
   let locationsOpen = $state(false);
@@ -169,6 +175,13 @@
       <button type="button" class="action-btn" data-testid="synced-block-detach" onclick={onDetach}>
         <UnlinkIcon class="icon-xs" aria-hidden="true" />
         <span>{m.synced_block_detach()}</span>
+      </button>
+    {/if}
+
+    {#if onDelete}
+      <button type="button" class="action-btn" data-testid="synced-block-delete" onclick={onDelete}>
+        <Trash2Icon class="icon-xs" aria-hidden="true" />
+        <span>{m.synced_block_delete()}</span>
       </button>
     {/if}
   </div>

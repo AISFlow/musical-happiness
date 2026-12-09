@@ -12,7 +12,7 @@
  */
 import type { Editor } from '@tiptap/core';
 import { Selection } from '@tiptap/pm/state';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ActionButtonBlock from '../../src/app/embedded/ActionButtonBlock.svelte';
@@ -326,7 +326,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
     again();
   });
 
-  async function shownInView(): Promise<{
+  async function shownInView(detach?: (body: DocNode) => void): Promise<{
     world: World;
     store: Awaited<ReturnType<typeof shownBlock>>['store'];
     wsId: string;
@@ -340,11 +340,87 @@ describe('Synced Blocks saves, cache and bodies', () => {
         router: fakeRouter().router,
         syncedBlockId: id,
         hostBlockId: world.newId(),
-        detachContext: { editable: true },
+        detachContext: { editable: true, ...(detach ? { detach } : {}) },
       },
     });
     return { world, store, wsId, id, api };
   }
+
+  it('detaches what it shows after another place saved, not what it saved before', async () => {
+    const detach = vi.fn();
+    const { store, wsId, id, api } = await shownInView(detach);
+    await typeInSyncedBlock(' typed here');
+    await vi.waitFor(() => {
+      expect(store.entry(id).view?.version).toBe(2);
+    });
+    await api.update(wsId, id, { expectedVersion: 2, bodyJson: docWithText('from B') });
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('synced-block-body').textContent).toContain('from B');
+    });
+    await fireEvent.click(screen.getByTestId('synced-block-detach'));
+    await vi.waitFor(() => {
+      expect(detach).toHaveBeenCalledTimes(1);
+    });
+    expect(detach).toHaveBeenCalledWith(docWithText('from B'));
+  });
+
+  it('deletes the synced block everywhere once asked, and takes it out of this body', async () => {
+    const detach = vi.fn();
+    const { wsId, id, api } = await shownInView(detach);
+    await fireEvent.click(await screen.findByTestId('synced-block-delete'));
+    const dialog = await screen.findByTestId('confirm-dialog');
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await vi.waitFor(() => {
+      expect(detach).toHaveBeenCalledWith(emptyDoc());
+    });
+    await expect(api.get(wsId, id)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('opens its list as a disclosure, says how many places, and gives the focus back on Escape', async () => {
+    const { world, id } = await shownInView();
+    const card = [...world.blocks.values()].find((block) => block.type === 'card');
+    if (!card) throw new Error('missing seeded card');
+    writeBody(world, card.id, embedding(id));
+    const toggle = await screen.findByTestId('synced-block-usages-toggle');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await fireEvent.click(toggle);
+    await vi.waitFor(() => {
+      expect(toggle.textContent).toContain('Synced in 1 place');
+    });
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const menu = screen.getByTestId('synced-block-usages-menu');
+    expect(toggle.getAttribute('aria-controls')).toBe(menu.id);
+    within(menu).getByTestId('synced-block-usage-item').focus();
+    await fireEvent.keyDown(within(menu).getByTestId('synced-block-usage-item'), {
+      key: 'Escape',
+    });
+    expect(screen.queryByTestId('synced-block-usages-menu')).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('detaches what was typed while its save is still on its way', async () => {
+    const detach = vi.fn();
+    const { store, id, api } = await shownInView(detach);
+    let land: (() => void) | undefined;
+    const update = api.update.bind(api);
+    vi.spyOn(api, 'update').mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => {
+        land = resolve;
+      });
+      return update(...args);
+    });
+    await typeInSyncedBlock(' typed here');
+    await vi.waitFor(() => {
+      expect(store.entry(id).saving).toBe(true);
+    });
+    await fireEvent.click(screen.getByTestId('synced-block-detach'));
+    await vi.waitFor(() => {
+      expect(detach).toHaveBeenCalledTimes(1);
+    });
+    expect(detach).toHaveBeenCalledWith(docWithText('v1 typed here'));
+    land?.();
+  });
 
   it('reads which blocks embed it again when its list is opened', async () => {
     const { world, id } = await shownInView();
@@ -496,6 +572,52 @@ describe('1-click declarative /button action block', () => {
     expect(createSpy).toHaveBeenCalledTimes(1);
     const cards = await backend.cards(boardId);
     expect(cards.some((card) => card.title.includes('후속 작업'))).toBe(true);
+  });
+
+  it('says before a run where its steps act, and names no place the clicker cannot open', async () => {
+    const { workspace, world, board } = await openFirstBoard();
+    const shown = workspace.containers.find((container) => container.id === board.boardId);
+    if (!shown) throw new Error('the board is listed');
+    const config: ActionButtonConfig = {
+      label: 'Add notes',
+      actions: [
+        { type: 'create_card', boardId: board.boardId, title: 'Notes' },
+        { type: 'create_card', boardId: world.newId(), title: 'Elsewhere' },
+        { type: 'open_target', targetKind: 'url', href: 'https://example.com/report' },
+      ],
+    };
+    render(ActionButtonBlock, {
+      props: { workspace, router: fakeRouter().router, config, nodeContext: { editable: false } },
+    });
+    const said = screen.getByTestId('action-button-destinations');
+    expect(said.textContent).toContain(`Makes a card in ${shown.title}`);
+    expect(said.textContent).toContain('Makes a card in a place you cannot open');
+    expect(said.textContent).toContain('Opens example.com');
+    expect(screen.getByTestId('action-button-run').getAttribute('aria-describedby')).toBe(said.id);
+  });
+
+  it('gives the focus back to the gear when its settings close', async () => {
+    const { workspace, board } = await openFirstBoard();
+    const config: ActionButtonConfig = {
+      label: 'Go',
+      actions: [{ type: 'create_card', boardId: board.boardId, title: 'Card' }],
+    };
+    render(ActionButtonBlock, {
+      props: {
+        workspace,
+        router: fakeRouter().router,
+        config,
+        nodeContext: { editable: true, updateConfig: vi.fn(), removeNode: vi.fn() },
+      },
+    });
+    const gear = screen.getByTestId('action-button-configure');
+    await fireEvent.click(gear);
+    expect(gear.getAttribute('aria-expanded')).toBe('true');
+    await fireEvent.keyDown(screen.getByTestId('action-button-label-input'), { key: 'Escape' });
+    await vi.waitFor(() => {
+      expect(document.activeElement).toBe(gear);
+    });
+    expect(gear.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('surfaces ProblemDetails error cleanly and allows editing button config via popover', async () => {

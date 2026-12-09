@@ -24,6 +24,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
 
+  import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import { viewerLinkOf } from '$lib/components/file-viewer/viewing.svelte.ts';
   import BodyView from '$lib/editor/BodyView.svelte';
   import { emptyDoc, type DocNode } from '$lib/editor/schema.ts';
@@ -63,6 +64,7 @@
   let copyNotice = $state<'' | 'copied' | 'failed'>('');
   let savedNotice = $state(false);
   let editorRevision = $state(0);
+  let deleteOpen = $state(false);
 
   let seenRevision = 0;
   // The version the editor's content was made on: what its saves expect.
@@ -175,6 +177,11 @@
     // Not saved (a conflict, a failure): the editor still holds what the server has not, and a
     // write from elsewhere must not replace it.
     if (!updated && holdsTyped()) saveState.dirty = true;
+    // Saved, and nothing typed since: the editor holds nothing of its own any more, and what a
+    // write from elsewhere shows next is what a detach takes.
+    if (updated && saveState.pendingDoc === docToSave && !saveState.dirty) {
+      saveState.pendingDoc = undefined;
+    }
     if (updated) {
       clearTimeout(savedTimer);
       savedNotice = true;
@@ -206,6 +213,15 @@
     if (!detachContext.editable || !detachContext.detach || !view) return;
     await flushSave();
     detachContext.detach(saveState.pendingDoc ?? view.bodyJson ?? emptyDoc());
+  }
+
+  /** Deletes the synced block everywhere, and takes it out of this body: what was typed goes. */
+  async function deleteBlock(): Promise<void> {
+    clearTimeout(debounceTimer);
+    saveState.dirty = false;
+    saveState.queuedAfterSave = false;
+    saveState.pendingDoc = undefined;
+    if (await store.remove(syncedBlockId)) detachContext.detach?.(emptyDoc());
   }
 
   function openUsage(usage: SyncedBlockUsage): void {
@@ -274,6 +290,21 @@
       }}
       onDetach={() => {
         void detachBlock();
+      }}
+      onDelete={canEdit
+        ? () => {
+            deleteOpen = true;
+          }
+        : undefined}
+    />
+    <ConfirmDialog
+      bind:open={deleteOpen}
+      title={m.synced_block_delete_title()}
+      description={m.synced_block_delete_description()}
+      confirmLabel={m.synced_block_delete()}
+      destructive
+      onConfirm={() => {
+        void deleteBlock();
       }}
     />
 

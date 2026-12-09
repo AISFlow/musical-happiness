@@ -32,7 +32,7 @@
 
   import type { Router } from '../router.svelte.ts';
   import ActionButtonConfigPopover from './ActionButtonConfigPopover.svelte';
-  import { executeActionButton } from './action-button-run.ts';
+  import { actionDestinations, executeActionButton } from './action-button-run.ts';
 
   interface Props {
     workspace: Workspace;
@@ -49,6 +49,9 @@
   let statusText = $state('');
   let errorText = $state('');
   let clearTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Where the steps act, said before the click: the board a card is made in, what opens. */
+  const destinations = $derived(actionDestinations(config, workspace.containers));
+  const destinationsId = $props.id();
 
   onDestroy(() => {
     clearTimeout(clearTimer);
@@ -97,6 +100,7 @@
       class="run-btn"
       disabled={running}
       aria-busy={running}
+      aria-describedby={destinations.length > 0 ? destinationsId : undefined}
       data-testid="action-button-run"
       onclick={() => {
         void run();
@@ -156,6 +160,12 @@
       </span>
     {/if}
   </div>
+
+  {#if destinations.length > 0}
+    <p class="destinations" id={destinationsId} data-testid="action-button-destinations">
+      {destinations.join(' · ')}
+    </p>
+  {/if}
 
   {#if configuring}
     <ActionButtonConfigPopover
@@ -229,6 +239,12 @@
   .cfg-btn:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
+  }
+  .destinations {
+    margin-block: 0.1875rem 0;
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+    overflow-wrap: anywhere;
   }
   .feedback {
     font-size: 0.8125rem;

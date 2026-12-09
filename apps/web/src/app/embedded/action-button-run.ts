@@ -169,6 +169,48 @@ async function runStep(
   }
 }
 
+/** The host an address of another site opens; none for a path of the app. */
+function placeOf(href: string): string | undefined {
+  let target: URL;
+  try {
+    target = new URL(href, window.location.origin);
+  } catch {
+    // What a browser does not read as an address is said as it is written.
+    return href;
+  }
+  if (target.origin === window.location.origin) return undefined;
+  return target.host || href;
+}
+
+/**
+ * Where the steps of `config` act, in words, as the clicker reads the workspace
+ * (`containers`, theirs): a board a card is made in, a board or a wiki a page of
+ * which is opened, the host of an address. A place the clicker cannot open is
+ * said to be so, never named: who made the button may have named any.
+ */
+export function actionDestinations(
+  config: ActionButtonConfig,
+  containers: readonly { readonly id: string; readonly title: string }[],
+): string[] {
+  const named = (id: string): string => {
+    const container = containers.find((one) => one.id === id);
+    if (!container) return m.action_button_unseen_target();
+    return container.title || m.editor_reference_untitled();
+  };
+  const said: string[] = [];
+  for (const action of config.actions) {
+    if (action.type === 'create_card') {
+      said.push(m.action_button_makes_card_in({ board: named(action.boardId) }));
+    } else if (action.type === 'open_target' && action.containerId) {
+      said.push(m.action_button_opens({ target: named(action.containerId) }));
+    } else if (action.type === 'open_target' && action.href && isAllowedHref(action.href)) {
+      const place = placeOf(action.href);
+      if (place) said.push(m.action_button_opens({ target: place }));
+    }
+  }
+  return said;
+}
+
 /** Runs all ordered steps of `config`, returning a localized status or error message. */
 export async function executeActionButton(
   config: ActionButtonConfig,
