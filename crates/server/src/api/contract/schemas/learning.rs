@@ -116,4 +116,12 @@ pub(in crate::api::contract) const LEARNING: &[(&str, Members)] = &[
     ),
     ("PatchReaderHighlight", Members::Only(&[])),
     ("CreateHighlightCard", Members::Only(&["cardKind"])),
+    // What the reader's imports and those of a catalog's places answer.
+    ("ColdStartWarningCode", Members::AsWritten),
+    ("ColdStartWarning", Members::All),
+    ("ReaderImported", Members::All),
+    ("ReaderSnapshotMissed", Members::All),
+    ("ReaderSnapshots", Members::All),
+    ("SnapshotReaderItems", Members::Only(&["itemIds"])),
+    ("ImportReaderFileForm", Members::Only(&["file"])),
 ];

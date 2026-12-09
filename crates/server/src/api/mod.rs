@@ -50,6 +50,7 @@ mod files;
 mod fsrs;
 pub(crate) mod geo_tiles;
 mod graph;
+mod import_form;
 mod invitation_mail;
 mod invitations;
 mod items;
@@ -278,6 +279,7 @@ fn upload_routes() -> OpenApiRouter<App> {
         .merge(board_spreadsheet::upload_routes())
         .merge(trip_xlsx::upload_routes())
         .merge(catalogs::upload_routes())
+        .merge(reader::upload_routes())
 }
 
 /// The routes before a session: what asks whether the server is there needs none either.

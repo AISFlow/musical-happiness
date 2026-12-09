@@ -1,6 +1,8 @@
 //! Positive parity for the reader: pages clipped from a site on a loopback port, its
-//! feed, the items' marks, and a highlight that makes its author an FSRS card.
+//! feed, the items' marks, and a highlight that makes its author an FSRS card; then a
+//! feed and a bookmark imported without a fetch, and the bookmark's page read later.
 
+use reqwest::multipart::{Form, Part};
 use serde_json::json;
 
 use super::Case;
@@ -87,4 +89,41 @@ pub(super) async fn exercise(case: &mut Case, site: &str) {
     )
     .await;
     case.run("deleteReaderFeed", at_feed, json!({})).await;
+    exercise_imports(case, site).await;
+}
+
+/// A feed of an OPML file and a bookmark of a CSV, kept unread; the bookmark's page read.
+async fn exercise_imports(case: &mut Case, site: &str) {
+    let label = case.label.clone();
+    let opml = format!(
+        "<opml><body><outline text=\"Parity\"><outline xmlUrl=\"{site}/feed-{label}.xml\"/>\
+         </outline></body></opml>"
+    );
+    let form = Form::new().part("file", Part::bytes(opml.into_bytes()).file_name("p.opml"));
+    let request = case.request("importReaderOpml", &[]).multipart(form);
+    let imported = case.send("importReaderOpml", request).await.value();
+    assert_eq!(imported["added"], 1, "{imported}");
+    let csv = format!("title,url\n{label} bookmark,{site}/article/{label}-bookmark\n");
+    let form = Form::new().part("file", Part::bytes(csv.into_bytes()).file_name("p.csv"));
+    let request = case.request("importReaderBookmarks", &[]).multipart(form);
+    let imported = case.send("importReaderBookmarks", request).await.value();
+    assert_eq!(imported["added"], 1, "{imported}");
+    let listed = case.run("listReaderItems", &[], json!({})).await.value();
+    let bookmark = listed["items"]
+        .as_array()
+        .and_then(|items| {
+            items.iter().find(|item| {
+                item["url"]
+                    .as_str()
+                    .is_some_and(|url| url.ends_with("-bookmark"))
+            })
+        })
+        .cloned()
+        .unwrap_or_else(|| panic!("the bookmark is listed: {listed}"));
+    let bookmark = case.remember(&bookmark, "id");
+    let read = case
+        .run("snapshotReaderItems", &[], json!({"itemIds": [bookmark]}))
+        .await
+        .value();
+    assert_ne!(read["items"][0]["canonicalUrl"], "", "{read}");
 }

@@ -437,6 +437,7 @@ pub(crate) mod archive;
 pub(crate) mod bundle;
 mod bundle_path;
 mod bundle_stream;
+pub(crate) mod coldstart;
 pub(crate) mod document;
 #[cfg(test)]
 mod external_tests;

@@ -34,7 +34,7 @@ use reqwest::Url;
 
 pub(crate) use self::fetch::ReaderClient;
 use self::fetch::{Fetch, FetchError, Fetched};
-use self::target::{TargetRefusal, first_target};
+pub(super) use self::target::{TargetRefusal, first_target};
 use super::App;
 use crate::error::{AppError, ErrorKind, Reason};
 
@@ -44,6 +44,15 @@ const PAGE_ACCEPT: &str = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1";
 const FEED_ACCEPT: &str = "application/rss+xml,application/atom+xml,application/rdf+xml;q=0.9,application/xml;q=0.8,text/xml;q=0.8,*/*;q=0.1";
 /// How many due feeds one refresh of them all takes.
 const FEEDS_A_REFRESH: i64 = 5;
+
+/// What a fetch of a page for its snapshot came to.
+#[derive(Debug)]
+pub(super) enum PageFetched {
+    /// The page was read: its article.
+    Read(NewReaderItem),
+    /// It was not fetched, or not read, for the reason of this code.
+    Missed(&'static str),
+}
 
 /// How a refresh of a feed is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +68,39 @@ impl App {
         &self.inner.reader
     }
 
+    /// The addresses the reader may fetch from.
+    pub(super) fn reader_addresses(&self) -> crate::egress::Addresses {
+        self.reader_client().addresses()
+    }
+
+    /// The article of the page at `raw`, fetched and read as a clip's is, for an item
+    /// kept without one: its address as fetched, never fetched again here.
+    ///
+    /// # Errors
+    ///
+    /// Returns 500 if the task that reads the page fails.
+    pub(super) async fn fetch_article(&self, raw: &str) -> Result<PageFetched, AppError> {
+        let url = match first_target(raw, self.reader_client().addresses()) {
+            Ok(url) => url,
+            Err(refusal) => return Ok(PageFetched::Missed(refusal.code())),
+        };
+        let fetched = match self
+            .reader_client()
+            .fetch(url.clone(), PAGE_ACCEPT, ("", ""))
+            .await
+        {
+            Ok(Fetch::Fetched(fetched)) => fetched,
+            Ok(Fetch::NotModified) => return Ok(PageFetched::Missed("status")),
+            Err(error) => return Ok(PageFetched::Missed(error.code())),
+        };
+        if !is_page(&fetched.content_type) {
+            return Ok(PageFetched::Missed("not_html"));
+        }
+        let mut item = read_page(fetched).await?;
+        item.url = url.to_string();
+        Ok(PageFetched::Read(item))
+    }
+
     /// Counts a fetch of `user_id` against what they may ask for.
     fn allow_fetch(&self, user_id: &str) -> Result<(), AppError> {
         self.reader_client()
@@ -68,7 +110,7 @@ impl App {
     }
 
     /// Counts up to `wanted` fetches of `user_id`, returning how many fit in their allowance.
-    fn allow_fetches(&self, user_id: &str, wanted: usize) -> Result<usize, AppError> {
+    pub(super) fn allow_fetches(&self, user_id: &str, wanted: usize) -> Result<usize, AppError> {
         self.reader_client()
             .allowances
             .take_up_to(user_id, wanted, tokio::time::Instant::now())
@@ -293,14 +335,7 @@ impl App {
 
 /// The item of a page fetched, read off the runtime's workers.
 async fn read_page(fetched: Fetched) -> Result<NewReaderItem, AppError> {
-    let media = fetched
-        .content_type
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    if !matches!(media.as_str(), "" | "text/html" | "application/xhtml+xml") {
+    if !is_page(&fetched.content_type) {
         return Err(fetch_failed("not_html"));
     }
     let Fetched {
@@ -316,6 +351,23 @@ async fn read_page(fetched: Fetched) -> Result<NewReaderItem, AppError> {
     .await
     .map_err(|error| AppError::internal(format_args!("the reader's page task failed: {error}")))?;
     Ok(article)
+}
+
+/// Whether an answer of `content_type` is a page the reader reads: HTML, or untyped.
+fn is_page(content_type: &str) -> bool {
+    let media = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    matches!(media.as_str(), "" | "text/html" | "application/xhtml+xml")
+}
+
+/// `text` as one paragraph of Markdown that reads as the text, its markup escaped, at
+/// most `limit` characters: what a person wrote, kept as an item's snapshot is.
+pub(super) fn plain_markdown(text: &str, limit: usize) -> String {
+    markdown::plain(text, limit)
 }
 
 /// What a feed fetched brought, read off the runtime's workers.

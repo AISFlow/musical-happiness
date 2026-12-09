@@ -1,6 +1,6 @@
 //! The taste and place catalogs of a workspace, under `/w/{workspaceId}/catalogs`: the
 //! collections, their entries ([`entries`]), the entries' cover photos ([`cover`]), and
-//! the recap of a year.
+//! the recap of a year, and saved places imported at once ([`places`]).
 //!
 //! Every route is for a session of a member who works in the workspace: a guest, and a
 //! token, are answered as for a workspace that is not there (404), before any body is
@@ -9,6 +9,7 @@
 
 mod cover;
 mod entries;
+mod places;
 
 use axum::body::Bytes;
 use axum::extract::{FromRequestParts, Path};
@@ -52,7 +53,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 
 /// The routes that take a photo, outside the limit of a JSON body.
 pub(super) fn upload_routes() -> OpenApiRouter<App> {
-    cover::upload_routes()
+    cover::upload_routes().merge(places::upload_routes())
 }
 
 /// The workspace for a member who works in it: a guest is rejected (404) during

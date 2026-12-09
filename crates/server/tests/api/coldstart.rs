@@ -1,0 +1,479 @@
+//! The cold-start imports over HTTP: an OPML file's feeds and an export's bookmarks are
+//! kept without anything being fetched, each address once and none that is not public;
+//! a bookmark's page is fetched only when its snapshot is asked for, after what the
+//! import noted of it; Google Maps' saved places land on the map once; and what an import
+//! made stays through its workspace going to the Trash and back.
+
+use reqwest::StatusCode;
+use reqwest::multipart::{Form, Part};
+use serde_json::{Value, json};
+
+use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
+use crate::fake_web::FakeWeb;
+use crate::own_space::workspaces_and_own;
+use crate::reader::with_a_site;
+
+/// Sends `bytes` named `name` to the import at `path` (under `workspace`), with `texts`.
+async fn import(
+    client: &Client,
+    (workspace, path): (&str, &str),
+    (name, bytes): (&str, Vec<u8>),
+    texts: &[(&str, &str)],
+) -> ApiResponse {
+    let mut form = Form::new().part("file", Part::bytes(bytes).file_name(name.to_owned()));
+    for (part, text) in texts {
+        form = form.text((*part).to_owned(), (*text).to_owned());
+    }
+    let request = client.request(reqwest::Method::POST, &format!("{workspace}{path}"));
+    Client::send(request.multipart(form)).await
+}
+
+fn codes(answer: &Value) -> Vec<&str> {
+    answer["warnings"]
+        .as_array()
+        .expect("warnings")
+        .iter()
+        .map(|warning| warning["code"].as_str().expect("a code"))
+        .collect()
+}
+
+fn opml(outlines: &str) -> Vec<u8> {
+    format!("<?xml version=\"1.0\"?><opml version=\"2.0\"><body>{outlines}</body></opml>")
+        .into_bytes()
+}
+
+async fn items(client: &Client, workspace: &str) -> Vec<Value> {
+    let page: Value = client
+        .get(&format!("{workspace}/reader/items?view=all&limit=100"))
+        .await
+        .ok_json();
+    page["items"].as_array().expect("items").clone()
+}
+
+#[tokio::test]
+async fn opml_feeds_are_kept_unread_each_once_and_none_that_is_not_public() {
+    let site = FakeWeb::start().await;
+    let ts = Setup::native().start().await.init_basic().await;
+    let file = opml(&format!(
+        "<outline text=\"Tech\"><outline text=\"Rust\">\
+           <outline type=\"rss\" text=\"Fake\" xmlUrl=\"{}\"/>\
+           <outline type=\"rss\" text=\"Private\" xmlUrl=\"https://10.0.0.1/rss\"/>\
+           <outline type=\"rss\" text=\"Metadata\" xmlUrl=\"http://169.254.169.254/latest\"/>\
+           <outline type=\"rss\" text=\"Public\" xmlUrl=\"http://example.com/feed.xml\"/>\
+         </outline></outline>\
+         <outline type=\"rss\" text=\"Again\" xmlUrl=\"https://example.com/feed.xml#top\"/>",
+        site.at("/feed.xml")
+    ));
+    let path = (TEST_WS, "/reader/import-opml");
+    let answer: Value = import(&ts.client, path, ("feedly.opml", file.clone()), &[])
+        .await
+        .ok_json();
+    assert_eq!(
+        (answer["added"].as_u64(), answer["skipped"].as_u64()),
+        (Some(1), Some(3)),
+        "{answer}"
+    );
+    assert_eq!(codes(&answer), ["refused_address"; 3]);
+    let list: Value = ts
+        .client
+        .get(&format!("{TEST_WS}/reader/feeds"))
+        .await
+        .ok_json();
+    let feeds = list["feeds"].as_array().expect("feeds");
+    assert_eq!(feeds.len(), 1, "{list}");
+    assert_eq!(feeds[0]["feedUrl"], "https://example.com/feed.xml");
+    assert_eq!(feeds[0]["folder"], "Tech / Rust");
+    assert_eq!(
+        feeds[0]["lastFetchedAt"],
+        Value::Null,
+        "read at its first refresh"
+    );
+    assert!(
+        site.asked().is_empty(),
+        "nothing was sent: {:?}",
+        site.asked()
+    );
+
+    let again: Value = import(&ts.client, path, ("feedly.opml", file), &[])
+        .await
+        .ok_json();
+    assert_eq!(
+        (again["added"].as_u64(), again["existing"].as_u64()),
+        (Some(0), Some(1))
+    );
+
+    let many: String = (0..205)
+        .map(|n| format!("<outline xmlUrl=\"https://feeds.example.org/{n}.xml\"/>"))
+        .collect();
+    let full: Value = import(&ts.client, path, ("many.opml", opml(&many)), &[])
+        .await
+        .ok_json();
+    assert_eq!(
+        (full["added"].as_u64(), full["overLimit"].as_u64()),
+        (Some(199), Some(6)),
+        "a workspace subscribes to at most 200: {full}"
+    );
+    let doctype = b"<!DOCTYPE opml [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><opml/>".to_vec();
+    import(&ts.client, path, ("x.opml", doctype), &[])
+        .await
+        .check_status(StatusCode::UNPROCESSABLE_ENTITY);
+    ts.teardown().await;
+}
+
+const BROWSER: &str = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p>
+<DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Bookmarks bar</H3><DL><p>
+  <DT><H3>Read Later</H3><DL><p>
+    <DT><A HREF="https://example.com/a" ADD_DATE="1700000000" TAGS="rust">Article A</A>
+    <DD>A note on A
+    <DT><A HREF="https://127.0.0.1:8000/admin">Local admin</A>
+  </DL><p>
+</DL><p></DL>"#;
+
+#[tokio::test]
+async fn bookmarks_are_kept_as_unread_clips_once_without_fetching_any_page() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let path = (TEST_WS, "/reader/import-bookmarks");
+    let html: Value = import(&ts.client, path, ("bookmarks.html", BROWSER.into()), &[])
+        .await
+        .ok_json();
+    assert_eq!(
+        (html["added"].as_u64(), html["skipped"].as_u64()),
+        (Some(1), Some(1)),
+        "{html}"
+    );
+    let pocket = "title,url,time_added,tags,status\n\
+        Article A again,https://example.com/a,1700000000,,unread\n\
+        Done,https://example.com/b,1600000000,go|tools,archive\n";
+    let csv: Value = import(&ts.client, path, ("pocket.csv", pocket.into()), &[])
+        .await
+        .ok_json();
+    assert_eq!(
+        (csv["added"].as_u64(), csv["existing"].as_u64()),
+        (Some(1), Some(1)),
+        "{csv}"
+    );
+    let kept = items(&ts.client, TEST_WS).await;
+    assert_eq!(kept.len(), 2);
+    let a = kept
+        .iter()
+        .find(|item| item["url"] == "https://example.com/a")
+        .expect("A");
+    assert_eq!(
+        a["title"], "Article A",
+        "the first import's, left as it was"
+    );
+    assert_eq!(a["tags"], json!(["rust", "Read-Later"]));
+    assert_eq!(a["excerpt"], "A note on A");
+    assert_eq!(
+        a["createdAt"], 1_700_000_000_000_i64,
+        "saved when the export says"
+    );
+    assert_eq!(
+        (a["sourceKind"].as_str(), a["canonicalUrl"].as_str()),
+        (Some("clip"), Some(""))
+    );
+    let b = kept
+        .iter()
+        .find(|item| item["url"] == "https://example.com/b")
+        .expect("B");
+    assert_eq!(
+        (b["isArchived"].as_bool(), b["isRead"].as_bool()),
+        (Some(true), Some(true))
+    );
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_snapshot_reads_the_page_after_what_the_import_noted_and_only_once() {
+    let (ts, site) = with_a_site().await;
+    let url = site.at("/article/calm");
+    let raindrop = format!(
+        "id,title,note,excerpt,url,folder,tags,created,cover,highlights,favorite\n\
+         1,Calm,my note,,{url},Reading,,2024-01-02T03:04:05Z,,a passage,true\n"
+    );
+    let path = (TEST_WS, "/reader/import-bookmarks");
+    let imported: Value = import(&ts.client, path, ("raindrop.csv", raindrop.into()), &[])
+        .await
+        .ok_json();
+    assert_eq!(imported["added"], 1, "{imported}");
+    assert!(site.asked().is_empty(), "an import fetches nothing");
+    let item = items(&ts.client, TEST_WS).await.remove(0);
+    let id = item["id"].as_str().expect("an id").to_owned();
+    assert_eq!(item["isStarred"], true);
+    let before: Value = ts
+        .client
+        .get(&format!("{TEST_WS}/reader/items/{id}"))
+        .await
+        .ok_json();
+    let noted = before["contentMarkdown"]
+        .as_str()
+        .expect("its text")
+        .to_owned();
+    assert_eq!(noted, "my note\n\n> a passage");
+
+    let snapshots = format!("{TEST_WS}/reader/import-bookmarks/snapshots");
+    let read: Value = ts
+        .client
+        .post(&snapshots, &json!({"itemIds": [id]}))
+        .await
+        .ok_json();
+    assert_eq!(read["missed"], json!([]), "{read}");
+    assert_eq!(read["items"][0]["canonicalUrl"], url.as_str());
+    assert_eq!(
+        read["items"][0]["title"], "Calm",
+        "the import's title stays"
+    );
+    let after: Value = ts
+        .client
+        .get(&format!("{TEST_WS}/reader/items/{id}"))
+        .await
+        .ok_json();
+    let text = after["contentMarkdown"].as_str().expect("its text");
+    assert!(
+        text.starts_with(&format!("{noted}\n\n---\n\n")),
+        "the note stays first: {text}"
+    );
+    assert!(text.contains("A calm paragraph about calm"), "{text}");
+
+    let again: Value = ts
+        .client
+        .post(&snapshots, &json!({"itemIds": [id]}))
+        .await
+        .ok_json();
+    assert_eq!(again["items"][0]["id"], id.as_str());
+    let fetched = site
+        .asked()
+        .iter()
+        .filter(|path| *path == "/article/calm")
+        .count();
+    assert_eq!(fetched, 1, "a page read is not fetched again");
+    let unknown = "00000000-0000-7000-8000-00000000dead";
+    let gone: Value = ts
+        .client
+        .post(&snapshots, &json!({"itemIds": [unknown]}))
+        .await
+        .ok_json();
+    assert_eq!(gone["missed"], json!([{"itemId": unknown, "code": "gone"}]));
+    let six: Vec<String> = (0..6).map(|_| id.clone()).collect();
+    ts.client
+        .post(&snapshots, &json!({"itemIds": six}))
+        .await
+        .check_status(StatusCode::BAD_REQUEST);
+    ts.teardown().await;
+}
+
+const TAKEOUT: &str = r#"{"type":"FeatureCollection","features":[
+  {"type":"Feature","geometry":{"type":"Point","coordinates":[126.9780,37.5665]},
+   "properties":{"google_maps_url":"http://maps.google.com/?cid=1",
+     "location":{"name":"Seoul City Hall","address":"110 Sejong-daero","country_code":"KR"}}},
+  {"type":"Feature","geometry":{"type":"Point","coordinates":[139.7671,35.6812]},
+   "properties":{"location":{"name":"Tokyo Station"}}},
+  {"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},
+   "properties":{"google_maps_url":"https://maps.google.com/?cid=3","location":{"name":"Unknown spot"}}}
+]}"#;
+
+#[tokio::test]
+async fn saved_places_land_on_the_map_once_whether_shared_or_personal() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let path = (TEST_WS, "/catalogs/import-places");
+    let first: Value = import(
+        &ts.client,
+        path,
+        ("Saved Places.json", TAKEOUT.into()),
+        &[("category", "dining")],
+    )
+    .await
+    .ok_json();
+    assert_eq!(first["catalog"]["title"], "Saved Places");
+    assert_eq!(first["catalog"]["category"], "dining");
+    assert_eq!(
+        (first["catalogCreated"].as_bool(), first["added"].as_u64()),
+        (Some(true), Some(3))
+    );
+    assert_eq!(
+        first["catalog"]["placedCount"], 2,
+        "two of them have a spot"
+    );
+    let again: Value = import(&ts.client, path, ("Saved Places.json", TAKEOUT.into()), &[])
+        .await
+        .ok_json();
+    assert_eq!(
+        (
+            again["catalogCreated"].as_bool(),
+            again["added"].as_u64(),
+            again["existing"].as_u64()
+        ),
+        (Some(false), Some(0), Some(3))
+    );
+    let catalog_id = first["catalog"]["id"].as_str().expect("an id");
+    let list = "Title,Note,URL,Tags,Comment\n\
+        Cafe Onion,bread,\"https://www.google.com/maps/place/Cafe+Onion/@37.5445,127.056,17z\",cafe,\n";
+    let into: Value = import(
+        &ts.client,
+        path,
+        ("가고 싶은 곳.csv", list.into()),
+        &[("catalogId", catalog_id)],
+    )
+    .await
+    .ok_json();
+    assert_eq!(
+        (into["catalog"]["id"].as_str(), into["added"].as_u64()),
+        (Some(catalog_id), Some(1))
+    );
+    let placed: Value = ts
+        .client
+        .get(&format!(
+            "{TEST_WS}/catalog-entries?hasLocation=true&limit=100"
+        ))
+        .await
+        .ok_json();
+    let mut spots: Vec<(String, f64, f64)> = placed["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|entry| {
+            (
+                entry["title"].as_str().unwrap_or_default().to_owned(),
+                entry["lat"].as_f64().unwrap_or_default(),
+                entry["lng"].as_f64().unwrap_or_default(),
+            )
+        })
+        .collect();
+    spots.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(spots.len(), 3, "{placed}");
+    assert_eq!(
+        spots[1],
+        ("Seoul City Hall".to_owned(), 37.5665, 126.978),
+        "[lng, lat] read as lat, lng"
+    );
+
+    let (_, own) = workspaces_and_own(&ts.client).await;
+    let own_path = format!("/w/{}", own.id);
+    let personal: Value = import(
+        &ts.client,
+        (&own_path, "/catalogs/import-places"),
+        ("Saved Places.json", TAKEOUT.into()),
+        &[],
+    )
+    .await
+    .ok_json();
+    assert_eq!(
+        personal["added"], 3,
+        "a personal space keeps its places too"
+    );
+    import(
+        &ts.client,
+        (&own_path, "/reader/import-opml"),
+        ("f.opml", opml("")),
+        &[],
+    )
+    .await
+    .check_status(StatusCode::NOT_FOUND);
+    let deep = format!("{{\"features\":{}{}}}", "[".repeat(64), "]".repeat(64));
+    import(&ts.client, path, ("deep.json", deep.into()), &[])
+        .await
+        .check_status(StatusCode::UNPROCESSABLE_ENTITY);
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn an_import_past_its_bounds_is_refused_before_it_is_kept() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let path = (TEST_WS, "/reader/import-opml");
+    let large = vec![b' '; 4 * 1024 * 1024 + 1];
+    import(&ts.client, path, ("big.opml", large), &[])
+        .await
+        .check_status(StatusCode::PAYLOAD_TOO_LARGE);
+    let parts: Vec<(&str, &str)> = (0..8).map(|_| ("extra", "x")).collect();
+    import(&ts.client, path, ("f.opml", opml("")), &parts)
+        .await
+        .check_status(StatusCode::BAD_REQUEST);
+    let empty = Form::new().text("note", "no file");
+    let request = ts.client.request(
+        reqwest::Method::POST,
+        &format!("{TEST_WS}/reader/import-opml"),
+    );
+    Client::send(request.multipart(empty))
+        .await
+        .check_status(StatusCode::BAD_REQUEST);
+    import(
+        &ts.client,
+        (TEST_WS, "/catalogs/import-places"),
+        ("x.csv", b"Title\nx\n".to_vec()),
+        &[("category", "nope")],
+    )
+    .await
+    .check_status(StatusCode::BAD_REQUEST);
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn what_an_import_made_stays_through_the_trash_and_back() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let feeds = opml("<outline xmlUrl=\"https://example.com/feed.xml\"/>");
+    import(
+        &ts.client,
+        (TEST_WS, "/reader/import-opml"),
+        ("f.opml", feeds),
+        &[],
+    )
+    .await
+    .check_ok();
+    import(
+        &ts.client,
+        (TEST_WS, "/reader/import-bookmarks"),
+        ("b.html", BROWSER.into()),
+        &[],
+    )
+    .await
+    .check_ok();
+    let places: Value = import(
+        &ts.client,
+        (TEST_WS, "/catalogs/import-places"),
+        ("Saved Places.json", TAKEOUT.into()),
+        &[],
+    )
+    .await
+    .ok_json();
+    let catalog_id = places["catalog"]["id"].as_str().expect("an id").to_owned();
+    let (workspaces, _) = workspaces_and_own(&ts.client).await;
+    let org = &workspaces
+        .iter()
+        .find(|workspace| workspace.id == TEST_WORKSPACE_ID)
+        .expect("the test workspace")
+        .org_id;
+    ts.client
+        .delete(&format!("/org/{org}/workspaces/{TEST_WORKSPACE_ID}"))
+        .await
+        .check_no_content();
+    ts.client
+        .get(&format!("{TEST_WS}/reader/feeds"))
+        .await
+        .check_status(StatusCode::NOT_FOUND);
+    ts.client
+        .post_empty(&format!(
+            "/org/{org}/workspaces/{TEST_WORKSPACE_ID}/restore"
+        ))
+        .await
+        .check_ok();
+    let list: Value = ts
+        .client
+        .get(&format!("{TEST_WS}/reader/feeds"))
+        .await
+        .ok_json();
+    assert_eq!(list["feeds"].as_array().map(Vec::len), Some(1), "{list}");
+    assert_eq!(items(&ts.client, TEST_WS).await.len(), 1);
+    let catalog: Value = ts
+        .client
+        .get(&format!("{TEST_WS}/catalogs/{catalog_id}"))
+        .await
+        .ok_json();
+    assert_eq!(
+        (
+            catalog["entryCount"].as_u64(),
+            catalog["placedCount"].as_u64()
+        ),
+        (Some(3), Some(2))
+    );
+    ts.teardown().await;
+}
