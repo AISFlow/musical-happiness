@@ -6,13 +6,12 @@ import { readBasePath } from '$lib/chunk-reload.svelte.ts';
 import { buildUrl, type ContainerPlace } from '$lib/logic/urls.ts';
 import { assertNeverContainerKind } from '$lib/logic/wire.ts';
 
+import { coursePath, courseRoute, type CourseRoute, type CourseTab } from './course-route.ts';
 import { tripPath, tripRoute, type TripRoute, type TripTab } from './trip-route.ts';
 import { diaryYear, workspaceRoute } from './workspace-route.ts';
 
 export { readBasePath };
-export type { TripTab };
-
-export type CourseTab = 'units' | 'meetings' | 'exams';
+export type { CourseTab, TripTab };
 
 export type Route =
   | { readonly kind: 'home' }
@@ -57,14 +56,7 @@ export type Route =
       readonly monthDay?: string;
       readonly year?: string;
     }
-  | {
-      readonly kind: 'course';
-      readonly workspaceId: string;
-      readonly courseId: string;
-      readonly unitId?: string;
-      readonly courseTab?: Exclude<CourseTab, 'units'>;
-      readonly meetingId?: string;
-    }
+  | CourseRoute
   | TripRoute
   | { readonly kind: 'learningToday'; readonly workspaceId: string }
   | { readonly kind: 'reviewsToday'; readonly workspaceId: string }
@@ -319,20 +311,7 @@ export function settled(target: RouteTarget): Route {
       ...(year ? { year } : {}),
     };
   }
-  if (route.courseId) {
-    const courseTab =
-      route.courseTab === 'meetings' || route.courseTab === 'exams' ? route.courseTab : undefined;
-    const meetingId = courseTab === 'meetings' ? route.meetingId || undefined : undefined;
-    const unitId = route.unitId || undefined;
-    return {
-      kind: 'course',
-      workspaceId,
-      courseId: route.courseId,
-      ...(unitId ? { unitId } : {}),
-      ...(courseTab ? { courseTab } : {}),
-      ...(meetingId ? { meetingId } : {}),
-    };
-  }
+  if (route.courseId) return courseRoute(workspaceId, route.courseId, route);
   if (route.tripId) return tripRoute(workspaceId, route.tripId, route.tripTab, route.tripNote);
   if (route.kind === 'reviewsToday' || route.reviewsToday) {
     return { kind: 'reviewsToday', workspaceId };
@@ -488,19 +467,8 @@ export function routePath(target: RouteTarget, basePath: string): string {
       );
       return next.monthDay && next.year ? `${url}?year=${encodeURIComponent(next.year)}` : url;
     }
-    case 'course': {
-      const rest = encodeParts([next.courseId, next.unitId]);
-      const url = buildUrl(
-        `/w/${encodeURIComponent(next.workspaceId)}/courses/${rest.join('/')}`,
-        basePath,
-      );
-      if (!next.courseTab) return url;
-      const focus =
-        next.courseTab === 'meetings' && next.meetingId
-          ? `&meeting=${encodeURIComponent(next.meetingId)}`
-          : '';
-      return `${url}?tab=${encodeURIComponent(next.courseTab)}${focus}`;
-    }
+    case 'course':
+      return coursePath(next, basePath);
   }
 }
 
