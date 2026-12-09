@@ -826,6 +826,121 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Search papers and PDF pages"
+      },
+      "description": "Search the caller's own private library items and papers explicitly shared with the workspace by page-level Korean/multilingual text and bibliographic metadata, returning page numbers and original NFC snippets with character-offset highlights.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `paper_search`.",
+        "properties": {
+          "limit": {
+            "description": "Maximum hits to return (`1..=50`, default `20`).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "query": {
+            "description": "Query text in Korean, English, or mixed scripts (1..=400 characters).",
+            "type": "string"
+          },
+          "scope": {
+            "description": "Optional visibility scope: `all` (default), `mine`, or `shared`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "query"
+        ],
+        "type": "object"
+      },
+      "name": "paper_search",
+      "title": "Search papers and PDF pages"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Read pages of a paper"
+      },
+      "description": "Read up to 10 pages (capped at 32 KiB total UTF-8) of original NFC text from a visible paper or WebDAV PDF by itemKey or davNodeId, including permission-filtered Lab Citation Backlinks from readable board cards and wiki pages.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `paper_read_pages`.",
+        "properties": {
+          "davNodeId": {
+            "description": "WebDAV file UUID (provide either `itemKey` or `davNodeId`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fromPage": {
+            "description": "Inclusive 1-based starting page number (`1..=100000`).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "itemKey": {
+            "description": "8-character uppercase Zotero item key (provide either `itemKey` or `davNodeId`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "libraryId": {
+            "description": "Optional Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerId": {
+            "description": "Optional owning member user UUID when disambiguating shared library items.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "toPage": {
+            "description": "Inclusive 1-based ending page number (at most 10 pages per call, total capped at 32 KiB).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "fromPage",
+          "toPage"
+        ],
+        "type": "object"
+      },
+      "name": "paper_read_pages",
+      "title": "Read pages of a paper"
+    },
+    {
+      "annotations": {
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": false,
@@ -1603,6 +1718,44 @@
       },
       "name": "set_automation_enabled",
       "title": "Turn an automation on or off"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Ingest a paper by DOI or arXiv"
+      },
+      "description": "Ingest an academic paper by DOI or arXiv identifier/URL from allowlisted Crossref and arXiv endpoints (fetching bibliographic metadata and Open-Access PDF when available into the caller's private library by default). Requires can_ingest_doi_arxiv when entitlements are enabled.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `paper_ingest_identifier`.",
+        "properties": {
+          "identifier": {
+            "description": "Bare DOI, `doi:` URI, `doi.org` URL, bare arXiv ID, `arXiv:` URI, or `arxiv.org` URL.",
+            "type": "string"
+          },
+          "visibility": {
+            "description": "Initial visibility: `owner` (private by default) or `workspace`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "identifier"
+        ],
+        "type": "object"
+      },
+      "name": "paper_ingest_identifier",
+      "title": "Ingest a paper by DOI or arXiv"
     }
   ]
 }

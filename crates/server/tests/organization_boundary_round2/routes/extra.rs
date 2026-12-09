@@ -14,6 +14,33 @@ use super::super::common::{
 };
 use super::{REACHED_BY_ITEM, fill_with_nothing, workspace_routes};
 
+/// The parameters that no item of a comparison stands for: each is an identifier of
+/// nothing, asked about something as about nothing.
+const OF_NOTHING: [&str; 14] = [
+    "{fsrsCardId}",
+    "{reviewId}",
+    "{noteId}",
+    "{travelerId}",
+    "{stopId}",
+    "{itemId}",
+    "{bookingId}",
+    "{expenseId}",
+    "{taskId}",
+    "{contactId}",
+    "{leaseId}",
+    "{goalId}",
+    "{keyResultId}",
+    "{checkinId}",
+];
+
+/// `path` with every parameter of [`OF_NOTHING`] filled in with an identifier of nothing.
+pub(super) fn of_nothing(mut path: String) -> String {
+    for name in OF_NOTHING {
+        path = path.replace(name, UNKNOWN_ID);
+    }
+    path
+}
+
 pub(in super::super) fn archive_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).expect("an export is a ZIP");
     let mut entries = Vec::new();
@@ -262,13 +289,14 @@ async fn the_paths_from_before_the_workspace_are_not_there() {
     // (getCardFormConsent), and 100 with a board's automations (listBoardAutomations,
     // createBoardAutomation, dryRunBoardAutomations, updateBoardAutomation,
     // deleteBoardAutomation, enableBoardAutomation, disableBoardAutomation,
-    // listBoardAutomationRuns), and 106 with FSRS flashcards under `/learning/fsrs/`
+    // listBoardAutomationRuns), 106 with FSRS flashcards under `/learning/fsrs/`
     // (listFsrsCards, createFsrsCard, patchFsrsCard, deleteFsrsCard, reviewFsrsCard,
-    // resolveFsrsCardSource, importAnkiTsv, exportAnkiTsv), and 112 with page appearances
-    // and bookmark unfurl (getAppearance, putAppearance, deleteAppearance,
-    // uploadAppearanceCover, getAppearanceCover, unfurlBookmark).
+    // resolveFsrsCardSource, importAnkiTsv, exportAnkiTsv), 112 with the six Wave 25B
+    // card/block citation operations (all `/library/**` routes answer 404 to guests), and
+    // 118 with page appearances and bookmark unfurl (getAppearance, putAppearance,
+    // deleteAppearance, uploadAppearanceCover, getAppearanceCover, unfurlBookmark).
     assert_eq!(
-        count, 112,
+        count, 118,
         "the operations that moved or came after under the workspace, and the two that went"
     );
     assert!(violations.is_empty(), "{}", violations.join("\n"));

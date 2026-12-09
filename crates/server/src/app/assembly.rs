@@ -56,10 +56,7 @@ impl App {
         let files = files.measured(metrics.clone());
         let (webhooks, oidc, reader, bookmarks) = Self::outbound_clients(config)?;
         let upload_concurrency = upload_limits::UploadConcurrency::new(config.uploads);
-        let slots =
-            |capacity: u32| slots::Slots::new(usize::try_from(capacity).unwrap_or(usize::MAX));
-        let exports = slots(config.max_concurrent_exports);
-        let imports = slots(config.max_concurrent_imports);
+        let slots = |c: u32| slots::Slots::new(usize::try_from(c).unwrap_or(usize::MAX));
         let collab = Collab::with_metrics(&config.collab, &metrics)
             .context("unable to find the executable to start the collab workers from")?;
         let search = Search::from_config(&config.search).context("unable to set up the search")?;
@@ -87,7 +84,8 @@ impl App {
                 reset_limiter: LoginLimiter::new(Limits::from_config(config)),
                 mail,
                 mail_events,
-                settings,
+                pdf_extractor: Self::build_pdf_extractor(config)?,
+                paper_http: super::paper_remote::build_paper_http_client(Addresses::PublicOnly)?,
                 auth,
                 login_limiter,
                 password_work,
@@ -108,8 +106,8 @@ impl App {
                 )),
                 readiness: readiness::Kept::default(),
                 template_stock: template_stock::TemplateStock::default(),
-                exports,
-                imports,
+                exports: slots(config.max_concurrent_exports),
+                imports: slots(config.max_concurrent_imports),
                 collab,
                 server_lock: server_lock::Holder::default(),
                 shared_reads: SharedReads::default(),
@@ -125,10 +123,26 @@ impl App {
                 bookmarks,
                 basemap,
                 dav_token_limits,
+                settings,
+                paper_upkeep: super::paper_ingest::Upkeep::default(),
+                #[cfg(feature = "test-util")]
+                paper_remote_override: std::sync::Mutex::default(),
                 #[cfg(feature = "test-util")]
                 schedule_now_millis: std::sync::Mutex::default(),
             }),
         })
+    }
+
+    fn build_pdf_extractor(config: &Configuration) -> anyhow::Result<fvoci_pdf_text::Extractor> {
+        let cmd = match &config.collab.worker_command {
+            Some(w) => fvoci_pdf_text::ChildCommand::of_executable(w.program.clone()),
+            None => fvoci_pdf_text::ChildCommand::this_executable()
+                .context("unable to find the executable to start the PDF text extractor from")?,
+        };
+        Ok(fvoci_pdf_text::Extractor::new(
+            cmd,
+            fvoci_pdf_text::Limits::default(),
+        ))
     }
 
     /// Hands the store what the configuration sets of it: how many versions of a
