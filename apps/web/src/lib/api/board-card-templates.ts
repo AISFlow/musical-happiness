@@ -1,7 +1,7 @@
 /**
  * Database card templates on the server: operations under
  * `/w/{workspaceId}/boards/{boardId}/card-templates`. Loaded on demand
- * (`ServerRequests.boardCardTemplates`) so pre-auth boot pays +0 B.
+ * (`AccountRequests.boardCardTemplates`) so pre-auth boot pays +0 B.
  */
 import type { CardSummary } from '../state/backend-model.ts';
 import type {
@@ -12,7 +12,7 @@ import type {
   NewBoardCardTemplate,
 } from '../state/board-card-template-types.ts';
 
-import { boardCardTemplateOf, cardOf, type Schemas } from './convert.ts';
+import { cardOf, type Schemas } from './convert.ts';
 import type { Http } from './http.ts';
 import { underWorkspace } from './requests.ts';
 
@@ -107,4 +107,34 @@ export class ServerBoardCardTemplates implements BoardCardTemplates {
     );
     return cardOf(card);
   }
+}
+
+/** A database card template from the server into the screen model. */
+function boardCardTemplateOf(tpl: Schemas['BoardCardTemplate']): BoardCardTemplate {
+  return {
+    id: tpl.id,
+    workspaceId: tpl.workspaceId,
+    boardId: tpl.boardId,
+    name: tpl.name,
+    icon: tpl.icon,
+    titlePattern: tpl.titlePattern,
+    defaultProperties: tpl.defaultProperties as BoardCardTemplate['defaultProperties'],
+    bodyMarkdown: tpl.bodyMarkdown,
+    isDefault: tpl.isDefault,
+    ...(tpl.recurrence
+      ? {
+          recurrence: {
+            kind: tpl.recurrence.kind,
+            ...(tpl.recurrence.day === undefined ? {} : { day: tpl.recurrence.day }),
+            time: tpl.recurrence.time,
+            tz: tpl.recurrence.tz,
+          },
+        }
+      : {}),
+    ...(tpl.nextRunAt === undefined ? {} : { nextRunAt: tpl.nextRunAt }),
+    ...(tpl.skipped ? { skipped: { at: tpl.skipped.at, reason: tpl.skipped.reason } } : {}),
+    createdBy: tpl.createdBy,
+    createdAt: tpl.createdAt,
+    updatedAt: tpl.updatedAt,
+  };
 }

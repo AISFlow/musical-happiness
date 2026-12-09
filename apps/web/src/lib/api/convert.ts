@@ -45,7 +45,6 @@ import {
   type User,
   type ViewDraft,
 } from '../state/backend.ts';
-import type { BoardCardTemplate } from '../state/board-card-template-types.ts';
 import type { BoardForm } from '../state/board-form-types.ts';
 import type { BodySummary } from '../state/body-summary.ts';
 import type { PublicSite } from '../state/public-site.ts';
@@ -490,35 +489,5 @@ export function boardFormOf(form: Schemas['BoardForm']): BoardForm {
     createdBy: form.createdBy,
     createdAt: form.createdAt,
     updatedAt: form.updatedAt,
-  };
-}
-
-/** A database card template from the server into the screen model. */
-export function boardCardTemplateOf(tpl: Schemas['BoardCardTemplate']): BoardCardTemplate {
-  return {
-    id: tpl.id,
-    workspaceId: tpl.workspaceId,
-    boardId: tpl.boardId,
-    name: tpl.name,
-    icon: tpl.icon,
-    titlePattern: tpl.titlePattern,
-    defaultProperties: tpl.defaultProperties as BoardCardTemplate['defaultProperties'],
-    bodyMarkdown: tpl.bodyMarkdown,
-    isDefault: tpl.isDefault,
-    ...(tpl.recurrence
-      ? {
-          recurrence: {
-            kind: tpl.recurrence.kind,
-            ...(tpl.recurrence.day === undefined ? {} : { day: tpl.recurrence.day }),
-            time: tpl.recurrence.time,
-            tz: tpl.recurrence.tz,
-          },
-        }
-      : {}),
-    ...(tpl.nextRunAt === undefined ? {} : { nextRunAt: tpl.nextRunAt }),
-    ...(tpl.skipped ? { skipped: { at: tpl.skipped.at, reason: tpl.skipped.reason } } : {}),
-    createdBy: tpl.createdBy,
-    createdAt: tpl.createdAt,
-    updatedAt: tpl.updatedAt,
   };
 }

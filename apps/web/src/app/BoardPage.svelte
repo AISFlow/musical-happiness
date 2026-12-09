@@ -4,21 +4,13 @@
   component keeps the store and the address in step.
 
   The parts are features of their own and meet here (src/lib/README.md):
-  `view-header`, the views (`kanban`, `table`, `gallery`, `calendar`, `gantt`, `canvas`),
-  `card`, `board-import`, `board-insights` and `automations`. All six board views, the card
-  dialog, the spreadsheet import, the insights and the automations are loaded on demand via
-  `LazyChunk`.
+  `view-header`, the views (`BoardViews.svelte`), `card`, `board-import`, `board-insights`,
+  `automations` and `card-templates`. The views, the card dialog, the spreadsheet import, the
+  insights, the automations and the card templates are loaded on demand via `LazyChunk`.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 
-  const kanbanChunk = new LazyChunk(() => import('$lib/features/views/kanban/Kanban.svelte'));
-  const tableChunk = new LazyChunk(() => import('$lib/features/views/table/Table.svelte'));
-  const galleryChunk = new LazyChunk(() => import('$lib/features/views/gallery/Gallery.svelte'));
-  const ganttChunk = new LazyChunk(() => import('$lib/features/views/gantt/Gantt.svelte'));
-  const canvasChunk = new LazyChunk(() => import('$lib/features/canvas/CanvasView.svelte'));
-  const mapChunk = new LazyChunk(() => import('$lib/features/views/map/BoardMapView.svelte'));
-  const calendarChunk = new LazyChunk(() => import('$lib/features/views/calendar/Calendar.svelte'));
   const managedContainerChunk = new LazyChunk(() => import('./ManagedContainer.svelte'));
   const boardCardDialogChunk = new LazyChunk(() => import('./BoardCardDialog.svelte'));
   const importChunk = new LazyChunk(
@@ -62,6 +54,7 @@
   import { isOwnSpace } from '$lib/state/workspace-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
+  import BoardViews from './BoardViews.svelte';
   import LazyView from './LazyView.svelte';
   import { referencePlaces } from './reference-places.ts';
   import { cardIdOf, isSharedRoute, workspaceIdOf, type Router } from './router.svelte.ts';
@@ -403,74 +396,7 @@
         : undefined}
       {templatesVersion}
     />
-    <div class="min-h-0 flex-1">
-      {#if view.fields.viewType === 'board'}
-        <LazyView chunk={kanbanChunk}>
-          {#snippet children(Kanban)}
-            <Kanban board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
-          {/snippet}
-        </LazyView>
-      {:else if view.fields.viewType === 'table'}
-        <LazyView chunk={tableChunk}>
-          {#snippet children(Table)}
-            <Table board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
-          {/snippet}
-        </LazyView>
-      {:else if view.fields.viewType === 'gallery'}
-        <LazyView chunk={galleryChunk}>
-          {#snippet children(Gallery)}
-            <Gallery board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
-          {/snippet}
-        </LazyView>
-      {:else if view.fields.viewType === 'gantt'}
-        <!-- Another Gantt view starts with today in sight: where it is scrolled to is not this one's. -->
-        <LazyView chunk={ganttChunk}>
-          {#snippet children(Gantt)}
-            {#key shownView.id}
-              <Gantt board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
-            {/key}
-          {/snippet}
-        </LazyView>
-      {:else if view.fields.viewType === 'canvas'}
-        <!-- Another canvas starts where it was last looked at; what this one moved is flushed first. -->
-        <LazyView chunk={canvasChunk}>
-          {#snippet children(Canvas)}
-            {#key shownView.id}
-              <Canvas board={shownBoard} view={shownView} {cards} onOpenCard={openCard} />
-            {/key}
-          {/snippet}
-        </LazyView>
-      {:else if view.fields.viewType === 'map'}
-        <LazyView chunk={mapChunk}>
-          {#snippet children(BoardMapView)}
-            {#key shownView.id}
-              <BoardMapView
-                board={shownBoard}
-                view={shownView}
-                {cards}
-                {cardHref}
-                onOpenCard={openCard}
-              />
-            {/key}
-          {/snippet}
-        </LazyView>
-      {:else}
-        <!-- Another calendar view starts at today: its month and day are not this one's. -->
-        <LazyView chunk={calendarChunk}>
-          {#snippet children(Calendar)}
-            {#key shownView.id}
-              <Calendar
-                board={shownBoard}
-                view={shownView}
-                {cards}
-                {cardHref}
-                onOpenCard={openCard}
-              />
-            {/key}
-          {/snippet}
-        </LazyView>
-      {/if}
-    </div>
+    <BoardViews board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
   </div>
   <LazyDialog
     chunk={boardCardDialogChunk}

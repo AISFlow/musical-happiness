@@ -62,7 +62,6 @@ import type {
   ViewDraft,
   WorkspaceToday,
 } from '../state/backend.ts';
-import type { BoardCardTemplates } from '../state/board-card-template-types.ts';
 import { openRoomLater } from '../state/doc-opener.ts';
 import type { PublicSite } from '../state/public-site.ts';
 import { BlockTurns } from '../state/write.ts';
@@ -74,7 +73,6 @@ import { ServerContainers } from './container-requests.ts';
 import { ClientConfig, mapBasemapOf, ServerContentSearch } from './content-search.ts';
 import { settingsChangeOf, settingsOf, todayCardOf, userOf, type Schemas } from './convert.ts';
 import { Http } from './http.ts';
-import { lazyClient } from './lazy-client.ts';
 import { LiveChanges } from './live.ts';
 import { JournalRequests } from './journal-requests.ts';
 import { type ServerRequests, underWorkspace } from './requests.ts';
@@ -97,12 +95,6 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
   readonly #transfers: ServerTransfers;
   /** The snapshots of the boards read last, which a `304` stands for. */
   readonly #snapshots = new KeptSnapshots();
-  /** The card templates of boards, fetched as their own chunk the first time (`board-card-templates.ts`). */
-  readonly boardCardTemplates = lazyClient<BoardCardTemplates>(() =>
-    import('./board-card-templates.ts').then(
-      ({ ServerBoardCardTemplates }) => new ServerBoardCardTemplates(this.#http),
-    ),
-  );
 
   constructor(basePath: string, http = new Http(basePath)) {
     super(http);
