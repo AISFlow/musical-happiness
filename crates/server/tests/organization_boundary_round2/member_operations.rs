@@ -192,7 +192,7 @@ impl Named {
         } else {
             &self.card
         };
-        template
+        let path = template
             .trim_start_matches("/api/v1")
             .replace("{workspaceId}", &self.workspace)
             .replace("{orgId}", &self.org)
@@ -264,22 +264,8 @@ impl Named {
             .replace("{number}", "1")
             // A lease never given: its release is the member's answer as an editor's or not.
             .replace("{leaseId}", "a-lease-never-given")
-            .replace("{emoji}", "%F0%9F%91%8D")
-            // A token never made: taking it back is the member's answer as its owner's or
-            // an administrator's.
-            .replace("{tokenId}", "a-token-never-made")
-            .replace("{token}", "a-token-never-made")
-            // A passkey never made: the member's own, which they have none of.
-            .replace("{passkeyId}", "a-passkey-never-made")
-            // The instance's suppression list of outgoing mail, which no member reads.
-            .replace("{suppressionId}", "a-suppression-never-made")
-            // An endpoint, event, and domain never made: the routes are the administrators'.
-            .replace("{webhookId}", "a-webhook-never-made")
-            .replace("{eventId}", "an-event-never-made")
-            .replace("{domainId}", "a-domain-never-made")
-            // A booking page and a slot never made: the routes are their host's.
-            .replace("{bookingPageId}", "a-page-never-made")
-            .replace("{slotId}", "a-slot-never-made")
+            .replace("{emoji}", "%F0%9F%91%8D");
+        never_made(&path)
     }
 
     fn body(&self, operation: &str) -> Value {
@@ -356,6 +342,27 @@ impl Named {
         }
         answers
     }
+}
+
+/// `path` with what no organization has made named: tokens, passkeys, the instance's
+/// mail suppressions, webhooks, booking pages and their slots.
+fn never_made(path: &str) -> String {
+    path
+        // A token never made: taking it back is the member's answer as its owner's or
+        // an administrator's.
+        .replace("{tokenId}", "a-token-never-made")
+        .replace("{token}", "a-token-never-made")
+        // A passkey never made: the member's own, which they have none of.
+        .replace("{passkeyId}", "a-passkey-never-made")
+        // The instance's suppression list of outgoing mail, which no member reads.
+        .replace("{suppressionId}", "a-suppression-never-made")
+        // An endpoint, event, and domain never made: the routes are the administrators'.
+        .replace("{webhookId}", "a-webhook-never-made")
+        .replace("{eventId}", "an-event-never-made")
+        .replace("{domainId}", "a-domain-never-made")
+        // A booking page and a slot never made: the routes are their host's.
+        .replace("{bookingPageId}", "a-page-never-made")
+        .replace("{slotId}", "a-slot-never-made")
 }
 
 /// Writes a body to the card: a version of it, which the member reads.
