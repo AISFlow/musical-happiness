@@ -11,9 +11,12 @@
   const boardFormsChunk = new LazyChunk(
     () => import('$lib/features/forms/BoardFormsSection.svelte'),
   );
+  const orgDeletionBannerChunk = new LazyChunk(
+    () => import('$lib/features/organization/OrgDeletionBanner.svelte'),
+  );
 
-  /** The address of the page asked for the privacy settings, and they were opened: once a page. */
-  let privacySettingsTaken = false;
+  /** The address of the page asked for a part of the settings, and they were opened: once a page. */
+  let settingsPartTaken = false;
 </script>
 
 <script lang="ts">
@@ -24,8 +27,9 @@
   import type { FilePlace } from '$lib/file-viewer/session.svelte.ts';
   import { daysLeft } from '$lib/features/account/account-deletion.ts';
   import {
-    asksForPrivacySettings,
-    withoutPrivacySettingsAsked,
+    settingsPartAsked,
+    withoutSettingsPartAsked,
+    type SettingsPart,
   } from '$lib/features/account/collection-sources.ts';
   import ReconsentBanner from '$lib/features/account/ReconsentBanner.svelte';
   import NextCardToast from '$lib/features/card/NextCardToast.svelte';
@@ -37,7 +41,8 @@
   import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
   import { reconsentStatusOf, type LegalPolicy } from '$lib/logic/legal-links.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
-  import { passwordChanged, recordReconsent } from '$lib/state/account.ts';
+  import { confirmPassword, passwordChanged, recordReconsent } from '$lib/state/account.ts';
+  import type { OrgDeletion } from '$lib/state/security.ts';
   import {
     isOwnSpace,
     type Account,
@@ -145,17 +150,38 @@
     if (settingsOpen && privacy) accountSettingsChunk.ensure();
   });
 
-  /** The settings were opened at their privacy part, by the yearly privacy notice's link. */
-  let privacyAsked = $state(false);
+  /** The organizations the reader administers that wait to be deleted, read as the shell starts. */
+  let deletionsWaiting = $state.raw<readonly OrgDeletion[]>([]);
+
+  onMount(() => {
+    if (!account || workspace.me?.processingSuspendedAt !== undefined) return;
+    let alive = true;
+    const currentAccount = account;
+    signedIn(() => currentAccount.orgDeletionsWaiting()).then(
+      (waiting) => {
+        if (alive) deletionsWaiting = waiting;
+      },
+      () => {
+        if (alive) deletionsWaiting = [];
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  });
+
+  /** The part the settings were opened at by name (the yearly privacy notice's link, say). */
+  let partAsked = $state<SettingsPart | undefined>(undefined);
 
   onMount(() => {
     // The shell comes again after a sign-out and in: what the address asked is done.
-    if (privacySettingsTaken || !asksForPrivacySettings(initialSearch)) return;
-    privacySettingsTaken = true;
-    privacyAsked = true;
+    const asked = settingsPartAsked(initialSearch);
+    if (settingsPartTaken || asked === undefined) return;
+    settingsPartTaken = true;
+    partAsked = asked;
     settingsOpen = true;
     // Told once: a reload does not open them again.
-    const address = withoutPrivacySettingsAsked(location.href);
+    const address = withoutSettingsPartAsked(location.href);
     if (address !== undefined) history.replaceState(history.state, '', address);
   });
 
@@ -256,7 +282,8 @@
           onUnlink={unlink}
           {justLinked}
           {linkedAsked}
-          {privacyAsked}
+          privacyAsked={partAsked === 'privacy'}
+          securityAsked={partAsked === 'security'}
           onDelete={askDeletion}
           onLeft={(orgId: string) => {
             administered.left(orgId);
@@ -277,7 +304,27 @@
   {/if}
 {/snippet}
 
-{#snippet policyBanner()}
+{#snippet banners()}
+  {#if account && deletionsWaiting.length > 0}
+    {@const accounts = account}
+    <LazyView chunk={orgDeletionBannerChunk} quiet>
+      {#snippet children(OrgDeletionBanner)}
+        <OrgDeletionBanner
+          waiting={deletionsWaiting}
+          locale={workspace.locale}
+          security={() => accounts.security()}
+          {signedIn}
+          confirmPassword={(password: string) =>
+            signedIn(() => confirmPassword(workspace, password))}
+          onCancelled={() => {
+            location.reload();
+          }}
+          {onProvider}
+          inert={paneCovered()}
+        />
+      {/snippet}
+    </LazyView>
+  {/if}
   {#if legalPolicy && privacy && reconsentStatus.required}
     <ReconsentBanner
       policy={legalPolicy}
@@ -294,7 +341,7 @@
   orgHref={administered.orgId ? router.href({ orgId: administered.orgId }) : undefined}
   adminHref={isOperatorAdmin ? router.href({ operatorAdmin: true }) : undefined}
   onOpenOperatorAdmin={isOperatorAdmin ? openOperatorAdmin : undefined}
-  banner={reconsentStatus.required ? policyBanner : undefined}
+  banner={reconsentStatus.required || deletionsWaiting.length > 0 ? banners : undefined}
   onSwitchWorkspace={(workspaceId: string) => {
     router.go({ workspaceId });
   }}
@@ -347,7 +394,7 @@
     (open: boolean) => {
       settingsOpen = open;
       // Asked for once: the next opening is the reader's own.
-      if (!open) privacyAsked = false;
+      if (!open) partAsked = undefined;
     }
   }
   bind:shortcutsOpen

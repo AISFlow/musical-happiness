@@ -1,27 +1,31 @@
 /**
  * What the account settings show of where the account's personal data came
- * from (`CollectionSources.svelte`), and the address the yearly privacy notice
- * links to, which opens them at their privacy part.
+ * from (`CollectionSources.svelte`), and the addresses that open them at one of
+ * their parts: the privacy part, which the yearly privacy notice links to, and the
+ * security part (the passkeys).
  */
 import type { CollectionSource } from '$lib/state/backend.ts';
 
 /**
- * The query of the address the yearly privacy notice links to (`/?settings=privacy`,
- * `crates/server/src/app/privacy_notice.rs`): the account settings open at their
- * privacy part.
+ * A part of the account settings an address opens them at (`/?settings=<part>`):
+ * `privacy` is where the yearly privacy notice links to
+ * (`crates/server/src/app/privacy_notice.rs`), `security` the passkeys.
  */
-const ASKED = { name: 'settings', value: 'privacy' } as const;
+export type SettingsPart = 'privacy' | 'security';
 
-/** Whether the page was opened at the address of the account settings' privacy part. */
-export function asksForPrivacySettings(search: string): boolean {
-  return new URLSearchParams(search).get(ASKED.name) === ASKED.value;
+const ASKED = 'settings';
+
+/** The part of the account settings the page's address asks for, if any. */
+export function settingsPartAsked(search: string): SettingsPart | undefined {
+  const asked = new URLSearchParams(search).get(ASKED);
+  return asked === 'privacy' || asked === 'security' ? asked : undefined;
 }
 
-/** The address without what asked for the privacy settings: told once, not on a reload. */
-export function withoutPrivacySettingsAsked(url: string): string | undefined {
+/** The address without what asked for a part of the settings: told once, not on a reload. */
+export function withoutSettingsPartAsked(url: string): string | undefined {
   const parsed = new URL(url);
-  if (parsed.searchParams.get(ASKED.name) !== ASKED.value) return undefined;
-  parsed.searchParams.delete(ASKED.name);
+  if (settingsPartAsked(parsed.search) === undefined) return undefined;
+  parsed.searchParams.delete(ASKED);
   return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 

@@ -9,6 +9,7 @@ pub mod password;
 pub mod sealed;
 pub mod secret;
 pub mod token;
+pub mod webauthn;
 
 use std::sync::Arc;
 
