@@ -276,6 +276,13 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
+              // The goals' strings, loaded with the goals' page alone.
+              name: 'i18n-goals',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]goals_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
               // The taste and place catalogs' strings, loaded lazily with their page and map.
               name: 'i18n-catalog',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]catalog_/i,
@@ -286,6 +293,13 @@ export default defineConfig(({ command }) => ({
               // The reader's strings (articles, feeds, highlights), loaded with its page.
               name: 'i18n-reader',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]reader_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // Paper RAG library & card citation strings, loaded lazily with the Library screen & dialog.
+              name: 'i18n-library',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]library_/i,
               minShareCount: 2,
               includeDependenciesRecursively: false,
             },

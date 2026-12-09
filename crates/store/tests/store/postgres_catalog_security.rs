@@ -78,6 +78,12 @@ type Function = (String, Option<Vec<String>>, bool, Vec<String>);
 /// other role has `EXECUTE`.
 #[tokio::test]
 async fn every_function_of_the_schema_keeps_its_path_and_is_its_owners_alone() {
+    const PAPER_SEARCH_HELPERS: [&str; 4] = [
+        "paper_search_items_fts",
+        "paper_search_items_trgm",
+        "paper_search_pages_fts",
+        "paper_search_pages_trgm",
+    ];
     let test = common::setup().await;
     let mut conn = common::connect_past_the_store(&test.database_connection()).await;
     let pinned: String =
@@ -103,18 +109,42 @@ async fn every_function_of_the_schema_keeps_its_path_and_is_its_owners_alone() {
         functions.len() >= 9,
         "the triggers' functions: {functions:?}"
     );
+    let app_role: String = sqlx::query_scalar("SELECT current_user::regrole::text")
+        .fetch_one(&mut conn)
+        .await
+        .expect("current_user");
+    let mut seen_helpers = Vec::new();
     for (name, settings, definer, callers) in functions {
         let settings = settings.unwrap_or_default();
         assert!(
             settings.contains(&pinned),
             "{name}: keeps {pinned}, has {settings:?}"
         );
-        assert!(!definer, "{name}: runs as whoever fired it");
         assert!(
-            callers.is_empty(),
-            "{name}: only its owner may call it, granted to {callers:?}"
+            !callers.iter().any(|r| r == "PUBLIC"),
+            "{name}: must never grant EXECUTE to PUBLIC, got {callers:?}"
         );
+        if PAPER_SEARCH_HELPERS.contains(&name.as_str()) {
+            assert!(definer, "{name}: paper search helper runs SECURITY DEFINER");
+            assert_eq!(
+                callers,
+                vec![app_role.clone()],
+                "{name}: only the application role may execute it, granted to {callers:?}"
+            );
+            seen_helpers.push(name);
+        } else {
+            assert!(!definer, "{name}: runs as whoever fired it");
+            assert!(
+                callers.is_empty(),
+                "{name}: only its owner may call it, granted to {callers:?}"
+            );
+        }
     }
+    assert_eq!(
+        seen_helpers.len(),
+        PAPER_SEARCH_HELPERS.len(),
+        "expected all four paper search helpers in catalog, saw {seen_helpers:?}"
+    );
     test.teardown().await;
 }
 
@@ -210,8 +240,9 @@ async fn every_organizations_table_holds_what_it_writes_to_what_it_reads() {
 /// mail providers' events, and the sessions),
 /// paired with whether they also keep a tenth of each page (`fillfactor = 90`) for HOT
 /// updates (`sessions`, whose `last_used_at` is updated in place).
-const CHURNED: [(&str, bool); 7] = [
+const CHURNED: [(&str, bool); 8] = [
     ("body_updates", false),
+    ("library_ingest_jobs", false),
     ("loose_objects", false),
     ("mail_events", false),
     ("mail_outbox", false),

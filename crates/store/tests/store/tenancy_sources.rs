@@ -617,7 +617,7 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 16] = [
+    const ALLOWED: [&str; 18] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
@@ -640,6 +640,10 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         "app/org_deletion.rs",
         // A site as its address opens it: in the organization the directory found it of.
         "app/public_sites.rs",
+        // Background library PDF/Zotero ingest drain: named from claimed job rows, and
+        // the reindex its upkeep queues from the stale pages' rows.
+        "app/paper_ingest.rs",
+        "app/paper_ingest/upkeep.rs",
         // The application's own `App::scoped`.
         "app/reach.rs",
         "app/templates.rs",
@@ -783,7 +787,7 @@ fn few_tests_act_as_the_owner_of_the_tables() {
     // The harnesses that hand the owner's connection out, the tests named in
     // `few_tests_connect_as_a_superuser`, and those that make a database fail or wait on
     // purpose, analyze it, or read its catalog past the wall; and this file.
-    const ALLOWED: [&str; 25] = [
+    const ALLOWED: [&str; 26] = [
         "server/tests/api/common.rs",
         "server/tests/api/email_verification_again.rs",
         "server/tests/api/metrics_work.rs",
@@ -804,6 +808,8 @@ fn few_tests_act_as_the_owner_of_the_tables() {
         "store/tests/store/diary_schema.rs",
         "store/tests/store/lock_gate.rs",
         "store/tests/store/oidc_audit.rs",
+        // 10k-paper GIN index EXPLAIN benchmark analyzes seeded tables and inspects inner plan as owner.
+        "store/tests/store/paper_rag.rs",
         "store/tests/store/postgres_catalog_security.rs",
         "store/tests/store/setup.rs",
         "store/tests/store/table_owner.rs",

@@ -2,13 +2,15 @@
 
 mod accounting;
 mod catalog;
+mod goals;
 mod learning;
+mod library;
 mod operator;
 mod passkeys;
 mod sites;
 mod tables;
+mod today;
 mod words;
-
 pub(super) use self::tables::listed_schemas;
 
 /// Which members of a schema are always there.
@@ -66,20 +68,8 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("CardPreviewEntry", Members::All),
     ("RestoredCards", Members::All),
     ("CopiedContainerResult", Members::All),
-    ("AccountToday", Members::All),
-    ("WorkspaceToday", Members::All),
     ("WorkspaceEntry", Members::All),
     ("BoardSnapshot", Members::All),
-    ("TodayWorkspaceMeta", Members::All),
-    (
-        "TodayCardItem",
-        Members::AllBut(&["cardNumber", "dueAtMillis", "recurrence"]),
-    ),
-    ("TodayUnitEntry", Members::All),
-    ("TodayReviewEntry", Members::All),
-    ("TodayMeetingItem", Members::AllBut(&["endsAt"])),
-    ("TodayTripNote", Members::All),
-    ("TodayTripItem", Members::AllBut(&["todayNote"])),
     (
         "ContainerMember",
         Members::AllBut(&["synthetic", "inheritedRole"]),
