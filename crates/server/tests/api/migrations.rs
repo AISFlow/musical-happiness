@@ -876,7 +876,6 @@ async fn a_chunked_multipart_inspection_is_cut_off_at_its_limit() {
         ts.client
             .request(Method::POST, &format!("{TEST_WS}/migrations/inspect"))
             .header("Content-Type", "multipart/form-data; boundary=cut")
-            .timeout(std::time::Duration::from_secs(600))
             .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
                 chunks,
             ))),
@@ -896,7 +895,7 @@ async fn a_native_archive_names_the_makers_of_its_blocks_among_its_authors() {
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
         .await;
-    let card = crate::cards::new_block(&board.id, &board.id, BlockType::Card);
+    let card = crate::cards::new_block(&board.id, "", BlockType::Card);
     crate::boards::insert_block(&ts, card, &importer_id).await;
     let exported = ts
         .client
