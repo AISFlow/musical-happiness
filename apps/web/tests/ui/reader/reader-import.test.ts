@@ -1,0 +1,255 @@
+/**
+ * The reader's imports and the races its store closes: a next page is of the filter
+ * whose first page was read; a list asked before a deletion never brings the item back;
+ * nothing is sent once the reader is left while its client was loading; a highlight
+ * answered twice is kept once; an import is said and read again; the pages of imported
+ * bookmarks are asked five at a time; and an article that fails to open has a way back.
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import ReaderImport from '$lib/features/reader/ReaderImport.svelte';
+import ReaderScreen from '$lib/features/reader/ReaderScreen.svelte';
+import { ReaderStore } from '$lib/features/reader/reader-store.svelte.ts';
+import { BackendError } from '$lib/state/backend.ts';
+import type {
+  ReaderApi,
+  ReaderHighlight,
+  ReaderItem,
+  ReaderItemPage,
+  ReaderItemQuery,
+} from '$lib/state/reader-types.ts';
+
+afterEach(cleanup);
+
+function item(id: string, overrides: Partial<ReaderItem> = {}): ReaderItem {
+  return {
+    id,
+    workspaceId: 'ws',
+    feedId: null,
+    savedBy: 'u',
+    sourceKind: 'clip',
+    url: `https://example.com/${id}`,
+    canonicalUrl: `https://example.com/${id}`,
+    title: id,
+    siteName: '',
+    author: '',
+    excerpt: '',
+    readingMinutes: 1,
+    publishedAt: null,
+    isRead: true,
+    isStarred: false,
+    isArchived: false,
+    tags: [],
+    highlightCount: 0,
+    createdAt: 1,
+    updatedAt: 1,
+    ...overrides,
+  };
+}
+
+/** An item an import kept with no page read. */
+function imported(id: string): ReaderItem {
+  return item(id, { canonicalUrl: '', readingMinutes: 0 });
+}
+
+function highlight(id: string): ReaderHighlight {
+  return {
+    id,
+    itemId: 'a',
+    createdBy: 'u',
+    mine: true,
+    quoteText: 'q',
+    note: '',
+    color: 'yellow',
+    startOffset: 0,
+    endOffset: 1,
+    fsrsCardId: null,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+}
+
+const NO_FEEDS = {
+  feeds: [],
+  counts: { inboxUnread: 0, inbox: 0, starred: 0, archived: 0, total: 0 },
+  feedLimit: 200,
+  itemLimit: 20000,
+};
+
+function api(overrides: Partial<ReaderApi>): ReaderApi {
+  return {
+    feeds: vi.fn(() => Promise.resolve(NO_FEEDS)),
+    items: vi.fn(() => Promise.resolve({ items: [], nextCursor: null })),
+    ...overrides,
+  } as unknown as ReaderApi;
+}
+
+describe('the reader store', () => {
+  it('reads the first page of a filter whose first page failed, not the last cursor', async () => {
+    const asked: ReaderItemQuery[] = [];
+    const items = vi.fn((_ws: string, query: ReaderItemQuery): Promise<ReaderItemPage> => {
+      asked.push(query);
+      if (query.view === 'starred' && asked.length === 2) {
+        return Promise.reject(new BackendError(500, { detail: 'down' }));
+      }
+      return Promise.resolve({ items: [item(`p${asked.length}`)], nextCursor: 'c1' });
+    });
+    const store = new ReaderStore('ws', () => Promise.resolve(api({ items })));
+    await store.list({ view: 'inbox' });
+    await store.list({ view: 'starred' });
+    expect(store.items.map((one) => one.id)).toEqual(['p1']);
+    await store.list(store.filter, true);
+    expect(asked[2]).toMatchObject({ view: 'starred', cursor: undefined });
+    expect(store.items.map((one) => one.id)).toEqual(['p3']);
+    await store.list(store.filter, true);
+    expect(asked[3]).toMatchObject({ view: 'starred', cursor: 'c1' });
+  });
+
+  it('never shows an item again from a list asked before it was deleted', async () => {
+    let answer: (page: ReaderItemPage) => void = () => undefined;
+    const items = vi.fn(
+      () =>
+        new Promise<ReaderItemPage>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const deleteItem = vi.fn(() => Promise.resolve());
+    const store = new ReaderStore('ws', () => Promise.resolve(api({ items, deleteItem })));
+    store.items = [item('a'), item('b')];
+    const listing = store.list({ view: 'inbox' });
+    await vi.waitFor(() => {
+      expect(items).toHaveBeenCalledOnce();
+    });
+    expect(await store.remove(item('a'))).toBe(true);
+    answer({ items: [item('a'), item('b')], nextCursor: null });
+    await listing;
+    expect(store.items.map((one) => one.id)).toEqual(['b']);
+    expect(store.listing).toBe(false);
+  });
+
+  it('sends nothing once the reader is left while its client was loading', async () => {
+    const patchItem = vi.fn(() => Promise.resolve(item('a')));
+    const clip = vi.fn(() => Promise.reject(new Error('not sent')));
+    let ready: (value: ReaderApi) => void = () => undefined;
+    const loading = new Promise<ReaderApi>((resolve) => {
+      ready = resolve;
+    });
+    const store = new ReaderStore('ws', () => loading);
+    const change = store.change(item('a'), { isStarred: true });
+    const clipping = store.clip('https://example.com/new');
+    store.dispose();
+    ready(api({ patchItem, clip }));
+    await Promise.all([change, clipping]);
+    expect(patchItem).not.toHaveBeenCalled();
+    expect(clip).not.toHaveBeenCalled();
+  });
+
+  it('keeps a highlight answered by its detail and by its making once', async () => {
+    const made = highlight('h1');
+    const createHighlight = vi.fn(() => Promise.resolve(made));
+    const store = new ReaderStore('ws', () => Promise.resolve(api({ highlight: createHighlight })));
+    store.open = { item: item('a'), contentMarkdown: 'q', highlights: [made] };
+    await store.highlight({ start: 0, end: 1, text: 'q' }, '', 'yellow');
+    expect(store.open.highlights.map((one) => one.id)).toEqual(['h1']);
+  });
+
+  it('says what an import did and reads the feeds and the inbox again', async () => {
+    const importOpml = vi.fn(() =>
+      Promise.resolve({
+        added: 2,
+        existing: 1,
+        skipped: 1,
+        overLimit: 0,
+        warnings: [{ code: 'refused_address' as const, entry: 'https://10.0.0.1/rss' }],
+        warningsLeftOut: 0,
+      }),
+    );
+    const feeds = vi.fn(() => Promise.resolve(NO_FEEDS));
+    const items = vi.fn(() => Promise.resolve({ items: [imported('x')], nextCursor: null }));
+    const store = new ReaderStore('ws', () => Promise.resolve(api({ importOpml, feeds, items })));
+    const file = new File(['<opml/>'], 'feedly.opml');
+    const done = await store.importFile('opml', file);
+    expect(importOpml).toHaveBeenCalledWith('ws', file);
+    expect(done?.added).toBe(2);
+    expect(store.notice).toContain('2');
+    expect(feeds).toHaveBeenCalled();
+    expect(store.items.map((one) => one.id)).toEqual(['x']);
+  });
+
+  it('asks for the pages of at most five imported items and shows them read', async () => {
+    const snapshot = vi.fn((_ws: string, ids: string[]) =>
+      Promise.resolve({ items: ids.map((id) => item(id)), missed: [] }),
+    );
+    const store = new ReaderStore('ws', () => Promise.resolve(api({ snapshot })));
+    store.items = [item('read'), ...['1', '2', '3', '4', '5', '6'].map(imported)];
+    expect(store.withoutPages.map((one) => one.id)).toEqual(['1', '2', '3', '4', '5']);
+    expect(await store.snapshot(store.withoutPages)).toBe(true);
+    expect(snapshot).toHaveBeenCalledWith('ws', ['1', '2', '3', '4', '5']);
+    expect(store.withoutPages.map((one) => one.id)).toEqual(['6']);
+    expect(await store.snapshot([item('read')])).toBe(false);
+    expect(snapshot).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the reader import panel', () => {
+  it('imports the file chosen, says the outcome and lists what it skipped', async () => {
+    const importBookmarks = vi.fn(() =>
+      Promise.resolve({
+        added: 1,
+        existing: 0,
+        skipped: 1,
+        overLimit: 0,
+        warnings: [{ code: 'refused_address' as const, entry: 'https://127.0.0.1/admin' }],
+        warningsLeftOut: 0,
+      }),
+    );
+    const store = new ReaderStore('ws', () => Promise.resolve(api({ importBookmarks })));
+    render(ReaderImport, { props: { store } });
+    const input = screen.getByTestId<HTMLInputElement>('reader-import-bookmarks');
+    const file = new File(['<DT><A HREF="https://example.com">x</A>'], 'bookmarks.html');
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await fireEvent.change(input);
+    await waitFor(() => {
+      expect(screen.getByTestId('reader-import-result').textContent).toContain('1');
+    });
+    expect(importBookmarks).toHaveBeenCalledWith('ws', file);
+    expect(screen.getByTestId('reader-import-warnings').textContent).toContain(
+      'https://127.0.0.1/admin',
+    );
+  });
+});
+
+describe('the reader screen', () => {
+  it('offers the way back to the list when the article asked for cannot be read', async () => {
+    const hadResizeObserver = 'ResizeObserver' in globalThis;
+    const before = globalThis.ResizeObserver;
+    if (!hadResizeObserver) {
+      globalThis.ResizeObserver = class {
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      };
+    }
+    try {
+      const reading = api({
+        item: vi.fn(() => Promise.reject(new BackendError(404, { detail: 'gone' }))),
+      });
+      const onOpen = vi.fn();
+      render(ReaderScreen, {
+        props: {
+          reader: () => Promise.resolve(reading),
+          workspaceId: 'ws',
+          itemId: 'missing',
+          hrefOf: () => '/reader',
+          onOpen,
+        },
+      });
+      const back = await screen.findByTestId('reader-failed-back');
+      await fireEvent.click(back);
+      expect(onOpen).toHaveBeenCalledWith(undefined);
+    } finally {
+      if (!hadResizeObserver) globalThis.ResizeObserver = before;
+    }
+  });
+});

@@ -12,7 +12,8 @@
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { ReaderApi } from '$lib/state/reader-types.ts';
+  import { wantsSnapshot, type ReaderApi } from '$lib/state/reader-types.ts';
+  import { Button } from '$lib/ui/button/index.js';
 
   import ReaderArticle from './ReaderArticle.svelte';
   import ReaderList from './ReaderList.svelte';
@@ -74,6 +75,20 @@
       <ReaderList {store} openId={itemId} {hrefOf} {onOpen} />
     </section>
     <section class="reader-pane" aria-label={store.open?.item.title ?? m.reader_title()}>
+      {#if store.open && wantsSnapshot(store.open.item)}
+        {@const item = store.open.item}
+        <div class="snapshot-pending" data-testid="reader-snapshot-pending">
+          <p>{m.reader_snapshot_pending()}</p>
+          <Button
+            size="sm"
+            disabled={store.busy}
+            onclick={() => void store.snapshot([item])}
+            data-testid="reader-snapshot-fetch"
+          >
+            {m.reader_snapshot_fetch()}
+          </Button>
+        </div>
+      {/if}
       {#if store.open}
         <!-- One article a time: a passage chosen in one is never kept in the next. -->
         {#key store.open.item.id}
@@ -89,6 +104,22 @@
         <p class="article-empty" role={store.opening ? 'status' : undefined}>
           {store.opening ? m.app_loading() : m.reader_open_empty()}
         </p>
+        {#if itemId && !store.opening}
+          <!-- An article that could not be read covers the list on a phone: the way back. -->
+          <div class="reader-back">
+            <div class="failed-back">
+              <Button
+                variant="outline"
+                onclick={() => {
+                  onOpen(undefined);
+                }}
+                data-testid="reader-failed-back"
+              >
+                {m.reader_back()}
+              </Button>
+            </div>
+          </div>
+        {/if}
       {/if}
     </section>
   </div>
@@ -112,6 +143,30 @@
     padding: 1.5rem;
     color: var(--muted-foreground);
     text-align: center;
+  }
+
+  .snapshot-pending {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin: 0.75rem;
+    padding: 0.625rem 0.875rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--muted);
+    font-size: 0.875rem;
+  }
+
+  .snapshot-pending p {
+    flex: 1 1 16rem;
+    margin: 0;
+  }
+
+  .failed-back {
+    display: flex;
+    justify-content: center;
+    padding-bottom: 1.5rem;
   }
 
   .notice {

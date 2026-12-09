@@ -14,6 +14,8 @@ import { createServer, type Server } from 'node:http';
 
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
+import { clipboardPermissions, engineOf } from '../e2e/keyboard.support.ts';
+
 import { person, register, signedIn, signInOnPage, watchErrors, type Schemas } from './support.ts';
 
 test.use({ locale: 'en-US', timezoneId: 'UTC' });
@@ -193,7 +195,10 @@ test('the reader: clip, read, highlight, card, quote, feed, and its panes', asyn
   const api = await signedIn(base, reader);
   const workspaceId = await sharedWorkspace(api);
   const errors = watchErrors(page);
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+  // WebKit grants no `clipboard-write`: asked for, it refuses every permission of the call.
+  await context.grantPermissions(clipboardPermissions(engineOf(page) ?? 'chromium'), {
+    origin: base,
+  });
 
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('/');

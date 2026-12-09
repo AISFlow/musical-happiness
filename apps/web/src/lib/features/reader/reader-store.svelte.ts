@@ -18,8 +18,10 @@ import type {
   ReaderItem,
   ReaderItemChange,
   ReaderItemDetail,
+  ReaderImported,
   ReaderView,
 } from '$lib/state/reader-types.ts';
+import { SNAPSHOTS_AT_ONCE, wantsSnapshot } from '$lib/state/reader-types.ts';
 
 export interface ReaderFilter {
   view: ReaderView;
@@ -66,6 +68,10 @@ export class ReaderStore {
   notice = $state('');
 
   #doingCount = $state(0);
+  /** The filter `items` and `nextCursor` are of: the last whose first page was read. */
+  #shown: ReaderFilter | undefined;
+  /** The items deleted here: a list asked for before a deletion never shows one again. */
+  readonly #removed: Partial<Record<string, true>> = {};
   #listAsked = 0;
   #itemAsked = 0;
   #feedsAsked = 0;
@@ -138,7 +144,11 @@ export class ReaderStore {
     }
   }
 
-  /** Lists the items of `filter` from the first page, or the next page of the list shown. */
+  /**
+   * Lists the items of `filter` from the first page, or the next page of the list shown.
+   * A next page is of the filter whose first page was read: asked of another (one whose
+   * first page failed), it reads that filter's first page.
+   */
   async list(filter: ReaderFilter = this.filter, more = false): Promise<void> {
     if (this.#isLeft()) return;
     const asked = ++this.#listAsked;
@@ -147,15 +157,18 @@ export class ReaderStore {
     this.#listing = listing;
     this.filter = filter;
     this.listing = true;
+    const paging = more && this.#shown === filter;
     try {
       const api = await this.#api();
       if (this.#isLeft() || asked !== this.#listAsked) return;
-      const cursor = more ? (this.nextCursor ?? undefined) : undefined;
+      const cursor = paging ? (this.nextCursor ?? undefined) : undefined;
       const query = { ...filter, cursor, limit: 30 };
       const page = await api.items(this.workspaceId, query, listing.signal);
       if (this.#isLeft() || asked !== this.#listAsked) return;
-      this.items = more ? [...this.items, ...page.items] : page.items;
+      const kept = page.items.filter((item) => !this.#removed[item.id]);
+      this.items = paging ? [...this.items, ...kept] : kept;
       this.nextCursor = page.nextCursor;
+      this.#shown = filter;
     } catch (error) {
       if (!this.#isLeft() && asked === this.#listAsked && !listing.signal.aborted) {
         this.say(readerProblem(error));
@@ -212,7 +225,9 @@ export class ReaderStore {
     const asked = ++this.#changes;
     this.#changeAsked[item.id] = asked;
     try {
-      const changed = await (await this.#api()).patchItem(this.workspaceId, item.id, change);
+      const api = await this.#api();
+      if (this.#isLeft()) return;
+      const changed = await api.patchItem(this.workspaceId, item.id, change);
       if (this.#isLeft() || this.#changeAsked[item.id] !== asked) return;
       this.#replace(changed);
       void this.loadFeeds();
@@ -227,6 +242,7 @@ export class ReaderStore {
       () => m.reader_notice_deleted(),
     );
     if (!done || this.#isLeft()) return false;
+    this.#removed[item.id] = true;
     this.items = this.items.filter((one) => one.id !== item.id);
     if (this.open?.item.id === item.id) this.open = undefined;
     void this.loadFeeds();
@@ -242,7 +258,9 @@ export class ReaderStore {
     this.#doingCount += 1;
     this.say('');
     try {
-      const value = await action(await this.#api());
+      const api = await this.#api();
+      if (this.#isLeft()) return undefined;
+      const value = await action(api);
       if (this.#isLeft()) return undefined;
       this.say(done(value));
       return value;
@@ -343,7 +361,7 @@ export class ReaderStore {
       () => m.reader_notice_highlighted(),
     );
     if (!made || this.#isLeft()) return undefined;
-    this.#withHighlights(itemId, (all) => [...all, made]);
+    this.#withHighlights(itemId, (all) => [...all.filter((one) => one.id !== made.id), made]);
     return made;
   }
 
@@ -367,5 +385,61 @@ export class ReaderStore {
     this.#withHighlights(highlight.itemId, (all) =>
       all.map((one) => (one.id === made.highlight.id ? made.highlight : one)),
     );
+  }
+
+  /**
+   * Imports the feeds of an OPML file, or the bookmarks of an export, nothing of them
+   * fetched: what it did is said, and the feeds and the inbox are read again.
+   */
+  async importFile(kind: 'opml' | 'bookmarks', file: File): Promise<ReaderImported | undefined> {
+    const done = await this.#doing(
+      (api) =>
+        kind === 'opml'
+          ? api.importOpml(this.workspaceId, file)
+          : api.importBookmarks(this.workspaceId, file),
+      (imported) =>
+        m.reader_notice_imported({
+          added: imported.added,
+          existing: imported.existing,
+          skipped: imported.skipped + imported.overLimit,
+        }),
+    );
+    if (!done || this.#isLeft()) return undefined;
+    await this.loadFeeds();
+    if (this.#isLeft()) return done;
+    await this.list({ view: 'inbox' });
+    return done;
+  }
+
+  /** The items listed that an import kept with no page read yet, as many as one request reads. */
+  get withoutPages(): ReaderItem[] {
+    return this.items.filter(wantsSnapshot).slice(0, SNAPSHOTS_AT_ONCE);
+  }
+
+  /**
+   * Fetches the pages of `items` an import kept without one (at most five), each kept
+   * after what the import noted of it. Whether every page was read.
+   */
+  async snapshot(items: readonly ReaderItem[]): Promise<boolean> {
+    const ids = items
+      .filter(wantsSnapshot)
+      .slice(0, SNAPSHOTS_AT_ONCE)
+      .map((item) => item.id);
+    if (ids.length === 0) return false;
+    const done = await this.#doing(
+      (api) => api.snapshot(this.workspaceId, ids),
+      (read) =>
+        read.missed.length === 0
+          ? m.reader_notice_snapshots({ count: read.items.length })
+          : m.reader_notice_snapshots_missed({ count: read.missed.length }),
+    );
+    if (!done || this.#isLeft()) return false;
+    for (const item of done.items) this.#replace(item);
+    const openId = this.open?.item.id;
+    if (openId && ids.includes(openId)) {
+      this.open = undefined;
+      await this.show(openId);
+    }
+    return done.missed.length === 0;
   }
 }
