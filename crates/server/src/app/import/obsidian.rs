@@ -175,6 +175,8 @@ pub(super) async fn convert_vault(
             files: converted.files,
         }],
         summary,
+        // A vault names no accounts: its notes are the importer's own.
+        authors: super::staged_authors::StagedAuthors::default(),
     })
 }
 

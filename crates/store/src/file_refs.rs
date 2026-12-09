@@ -338,10 +338,9 @@ pub(crate) async fn show_body_files(
 }
 
 /// Forgets what the blocks that are gone for good showed: neither on a board nor in the
-/// trash of the organization of the row. The rows of a trip's stops, bookings and
-/// expenses, which put down what they attach under their own ids
-/// (`crate::trips::guards`), are kept while the record is: a trip in the trash has none,
-/// and puts them down again when it comes back.
+/// trash of the organization of the row. The rows of a trip's expenses, which put down
+/// what they attach under their own ids (`crate::trips::guards`), are kept while the
+/// expense is: a trip in the trash has none, and puts them down again when it comes back.
 pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), StoreError> {
     let mut statement = SqlFragment::of(&[
         "DELETE FROM file_refs WHERE NOT EXISTS (SELECT 1 FROM blocks b WHERE b.id = file_refs.block_id",
@@ -351,14 +350,13 @@ pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), Stor
         .push(") AND NOT EXISTS (SELECT 1 FROM deleted_blocks d WHERE d.id = file_refs.block_id")
         .push_fragment(&scope.same_organization(&[("d", "file_refs")]))
         .push(")");
-    for table in ["trip_stops", "trip_bookings", "trip_expenses"] {
-        statement
-            .push(" AND NOT EXISTS (SELECT 1 FROM ")
-            .push(table)
-            .push(" t WHERE t.id = file_refs.block_id AND t.container_id = file_refs.container_id")
-            .push_fragment(&scope.same_organization(&[("t", "file_refs")]))
-            .push(")");
-    }
+    statement
+        .push(
+            " AND NOT EXISTS (SELECT 1 FROM trip_expenses t WHERE t.id = file_refs.block_id \
+             AND t.container_id = file_refs.container_id",
+        )
+        .push_fragment(&scope.same_organization(&[("t", "file_refs")]))
+        .push(")");
     let sql = scope.sql(&statement);
     scope.execute(sql).await?;
     Ok(())

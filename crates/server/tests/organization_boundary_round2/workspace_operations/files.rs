@@ -229,22 +229,7 @@ async fn archives(case: &mut Case, board: &str) {
         "a board's Markdown is a ZIP"
     );
     check_archive(case, &markdown.body);
-    let meta = format!(
-        "purpose {},filename {}",
-        STANDARD.encode("import"),
-        STANDARD.encode("parity.fvoci"),
-    );
-    let create = case
-        .request("tusCreate", &[])
-        .header("Tus-Resumable", "1.0.0")
-        .header("Upload-Length", archive.body.len().to_string())
-        .header("Upload-Metadata", meta);
-    let upload = case
-        .send("tusCreate", create)
-        .await
-        .header("fvoci-upload-id");
-    case.identifiers.push(upload.clone());
-    part(case, &upload, &archive.body).await;
+    let upload = stage_import_upload(case, &archive.body).await;
     case.run("importArchive", &[], json!({"uploadId": upload}))
         .await;
     let boards = case.run("getWorkspaceBoards", &[], json!({})).await.value();
@@ -255,6 +240,42 @@ async fn archives(case: &mut Case, board: &str) {
         .filter(|candidate| candidate["title"] == format!("secret {} renamed", case.label))
         .count();
     assert_eq!(copies, 2, "import makes a second copy in this workspace");
+
+    let mig_upload = stage_import_upload(case, &archive.body).await;
+    let inspected = case
+        .run("inspectMigration", &[], json!({"uploadId": mig_upload}))
+        .await
+        .value();
+    assert_eq!(
+        inspected["detectedFormat"], "fvoci",
+        "migration inspect sniffs the exported .fvoci archive"
+    );
+    case.run(
+        "commitMigration",
+        &[],
+        json!({"uploadId": mig_upload, "skipDuplicates": true}),
+    )
+    .await;
+}
+
+async fn stage_import_upload(case: &mut Case, bytes: &[u8]) -> String {
+    let meta = format!(
+        "purpose {},filename {}",
+        STANDARD.encode("import"),
+        STANDARD.encode("parity.fvoci"),
+    );
+    let create = case
+        .request("tusCreate", &[])
+        .header("Tus-Resumable", "1.0.0")
+        .header("Upload-Length", bytes.len().to_string())
+        .header("Upload-Metadata", meta);
+    let upload = case
+        .send("tusCreate", create)
+        .await
+        .header("fvoci-upload-id");
+    case.identifiers.push(upload.clone());
+    part(case, &upload, bytes).await;
+    upload
 }
 
 fn check_archive(case: &Case, bytes: &[u8]) {

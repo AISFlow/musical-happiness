@@ -364,3 +364,44 @@ fn nets_beyond_i64_neither_panic_nor_lose_the_transfer() {
         "clamped where written out"
     );
 }
+
+#[test]
+fn exact_amounts_foreign_currency_uses_largest_remainder_with_zero_drift() {
+    let settings = TripSettings {
+        home_currency: "KRW".to_owned(),
+        exchange_rates: BTreeMap::from([("USD".to_owned(), 1333.0)]),
+        ..TripSettings::default()
+    };
+    let travelers: Vec<TripTraveler> = (0_i32..)
+        .zip(["A", "B", "C"])
+        .map(|(sort_order, id)| TripTraveler {
+            id: id.to_owned(),
+            sort_order,
+            name: id.to_owned(),
+            ..TripTraveler::default()
+        })
+        .collect();
+    let split = |traveler: &str, share_minor| TripExpenseSplit {
+        traveler_id: traveler.to_owned(),
+        share_minor,
+        weight: 1,
+    };
+    let expense = TripExpense {
+        id: "e1".to_owned(),
+        expense_date: "2026-07-01".to_owned(),
+        paid_by_traveler_id: Some("A".to_owned()),
+        amount_minor: 100, // $1.00 = 1333 KRW
+        currency: "USD".to_owned(),
+        split_mode: TripExpenseSplitMode::ExactAmounts,
+        splits: vec![split("A", 33), split("B", 33), split("C", 34)],
+        ..TripExpense::default()
+    };
+    let summary = compute_trip_settlement(&settings, &travelers, &[expense]);
+    assert_eq!(summary.total_home_minor, 1333, "home total");
+    let owed_sum: i64 = summary
+        .traveler_balances
+        .iter()
+        .map(|b| b.owed_home_minor)
+        .sum();
+    assert_eq!(owed_sum, 1333, "exact sum preserved");
+}

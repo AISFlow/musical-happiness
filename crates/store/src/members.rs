@@ -3,9 +3,14 @@
 //! Every statement here names the organization itself: the handle's
 //! ([`Tenant::Org`](crate::Tenant::Org)).
 
+use std::collections::BTreeSet;
+
 use fvoci_model::{
-    ContainerKinds, ContainerRole, ContainerVisibility, InstanceRole, OrgRole, WorkspaceRole,
+    Block, Container, ContainerKinds, ContainerRole, ContainerVisibility, InstanceRole, OrgRole,
+    RefusalReason, Refusals, WorkspaceMember, WorkspaceRole,
 };
+
+use super::workspace_membership::SELECT_MEMBERS;
 
 use crate::audit::AuditActor;
 use crate::db::{Id, LockRank, RowLock, Scope, Sql, Time};
@@ -84,6 +89,29 @@ impl Store {
             sql.bind(Id(workspace_id))
                 .push_bind(" AND role <> ", WorkspaceRole::Guest.as_str())
                 .push(" ORDER BY user_id");
+            scope.all(sql).await
+        })
+        .await
+    }
+
+    /// Active, non-guest members of a workspace in use of the handle's organization
+    /// (`users.deleted_at IS NULL`), ordered by oldest membership first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] if the handle names none, and
+    /// [`StoreError::Database`] if the query fails.
+    pub async fn get_active_workspace_workers(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<WorkspaceMember>, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql(SELECT_MEMBERS);
+            sql.bind(Id(workspace_id))
+                .push_bind(" AND t.org_id = ", scope.org()?)
+                .push(" AND t.deleted_at IS NULL AND u.deleted_at IS NULL")
+                .push_bind(" AND wm.role <> ", WorkspaceRole::Guest.as_str())
+                .push(" ORDER BY wm.created_at, wm.user_id");
             scope.all(sql).await
         })
         .await
@@ -234,6 +262,112 @@ pub(crate) async fn hold_creator(
         Some(row) if row.text(0)? != WorkspaceRole::Guest.as_str() => Ok(()),
         _ => Err(StoreError::not_found("workspace")),
     }
+}
+
+/// Collects distinct `(workspace_id, created_by)` pairs from `blocks` whose creator differs
+/// from `user_id`, so [`hold_mapped_authors`] can re-verify them inside the write transaction.
+pub(crate) fn collect_mapped_authors(
+    containers: &[Container],
+    blocks: &[Block],
+    user_id: &str,
+    out: &mut BTreeSet<(String, String)>,
+) {
+    for block in blocks {
+        if !block.created_by.is_empty()
+            && block.created_by != user_id
+            && let Some(ws) = containers
+                .iter()
+                .find(|c| c.id == block.container_id)
+                .map(|c| c.workspace_id.as_str())
+        {
+            out.insert((ws.to_owned(), block.created_by.clone()));
+        }
+    }
+}
+
+/// Pre-checks inside an active transaction (without locking, before `INSERT INTO blocks`)
+/// that every preserved block creator is an active non-guest member of its target workspace,
+/// ensuring missing/deleted/guest authors return `StoreError::Refused` (400) rather than
+/// tripping `blocks_created_by_fkey` (500).
+pub(crate) async fn check_mapped_authors(
+    scope: &mut Scope<'_>,
+    authors: &BTreeSet<(String, String)>,
+) -> Result<(), StoreError> {
+    for (workspace_id, user_id) in authors {
+        check_mapped_author(scope, workspace_id, user_id).await?;
+    }
+    Ok(())
+}
+
+/// Pre-checks a single `(workspace_id, user_id)` pair without taking a row lock.
+pub(crate) async fn check_mapped_author(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    user_id: &str,
+) -> Result<(), StoreError> {
+    if !fvoci_model::is_id(user_id) {
+        return Err(invalid_mapped_author());
+    }
+    let sql = mapped_author_sql(scope, workspace_id, user_id);
+    match scope.fetch_optional(sql).await? {
+        Some(row) if row.text(0)? != WorkspaceRole::Guest.as_str() => Ok(()),
+        _ => Err(invalid_mapped_author()),
+    }
+}
+
+/// Re-verifies inside an active transaction (behind `org_wall`, under `FOR SHARE` on
+/// `workspace_members`) that every preserved block creator is still an active non-guest
+/// member of the target workspace, closing the TOCTOU window after pre-import validation.
+pub(crate) async fn hold_mapped_authors(
+    scope: &mut Scope<'_>,
+    authors: &BTreeSet<(String, String)>,
+) -> Result<(), StoreError> {
+    for (workspace_id, user_id) in authors {
+        hold_mapped_author(scope, workspace_id, user_id).await?;
+    }
+    Ok(())
+}
+
+async fn hold_mapped_author(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    user_id: &str,
+) -> Result<(), StoreError> {
+    if !fvoci_model::is_id(user_id) {
+        return Err(invalid_mapped_author());
+    }
+    let mut sql = mapped_author_sql(scope, workspace_id, user_id);
+    sql.push_lock(scope.row_lock(
+        LockRank::WorkspaceMembers,
+        &format!("{workspace_id}:{user_id}"),
+        RowLock::Share.of("wm"),
+    ));
+    match scope.fetch_optional(sql).await? {
+        Some(row) if row.text(0)? != WorkspaceRole::Guest.as_str() => Ok(()),
+        _ => Err(invalid_mapped_author()),
+    }
+}
+
+fn mapped_author_sql(scope: &Scope<'_>, workspace_id: &str, user_id: &str) -> crate::db::Sql {
+    let mut sql = scope.sql(
+        "SELECT wm.role FROM workspace_members AS wm \
+         JOIN users AS u ON u.id = wm.user_id \
+         WHERE wm.workspace_id = ",
+    );
+    sql.bind(Id(workspace_id))
+        .push_bind(" AND wm.user_id = ", Id(user_id))
+        .push(" AND u.deleted_at IS NULL");
+    sql
+}
+
+fn invalid_mapped_author() -> StoreError {
+    let mut refused = Refusals::new();
+    refused.refuse(
+        "authorMap",
+        RefusalReason::Invalid,
+        "mapped author is not an active member of this workspace",
+    );
+    StoreError::Refused(refused)
 }
 
 /// Whether a member of the board, other than `except` if one is named, is an admin of

@@ -1,7 +1,7 @@
 /**
  * A trip's offline files in memory, shaped as the server writes them
- * (`trip_exports.rs`): the placed stops as GPX waypoints or GeoJSON points, and
- * every timed stop and booking as a floating-time calendar event.
+ * (`trip_exports.rs`): the places the notes name as GPX waypoints or GeoJSON
+ * points, and every timed place of a day as a floating-time calendar event.
  */
 import type { TripExportFormat, TripSnapshot } from '../trip-types.ts';
 
@@ -16,20 +16,19 @@ const ics = (text: string): string =>
 const stamp = (date: string, clock?: string | null): string =>
   `${date.replaceAll('-', '')}T${(clock ?? '00:00').replace(':', '')}00`;
 
-export function exportText(trip: TripSnapshot, format: TripExportFormat): string {
-  const placed = trip.stops.filter(
-    (stop) => typeof stop.lat === 'number' && typeof stop.lng === 'number',
-  );
+export function exportText(trip: TripSnapshot, format: Exclude<TripExportFormat, 'xlsx'>): string {
+  const placed = trip.extractedPlaces;
   if (format === 'geojson') {
     return JSON.stringify({
       type: 'FeatureCollection',
-      features: placed.map((stop) => ({
+      features: placed.map((place) => ({
         type: 'Feature',
-        geometry: { type: 'Point', coordinates: [stop.lng, stop.lat] },
+        geometry: { type: 'Point', coordinates: [place.lng, place.lat] },
         properties: {
-          title: stop.title,
-          dayDate: stop.dayDate,
-          arriveTime: stop.arriveTime ?? null,
+          title: place.label,
+          dayDate: place.dayDate ?? null,
+          time: place.time ?? null,
+          noteId: place.noteId,
         },
       })),
     });
@@ -37,46 +36,27 @@ export function exportText(trip: TripSnapshot, format: TripExportFormat): string
   if (format === 'gpx') {
     const points = placed
       .map(
-        (s) =>
-          `<wpt lat="${String(s.lat)}" lon="${String(s.lng)}"><name>${xml(s.title)}</name></wpt>`,
+        (place) =>
+          `<wpt lat="${String(place.lat)}" lon="${String(place.lng)}"><name>${xml(place.label)}</name></wpt>`,
       )
       .join('');
     return `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="fvoci" xmlns="http://www.topografix.com/GPX/1/1">${points}</gpx>`;
   }
-  const events = [
-    ...trip.stops
-      .filter((stop) => stop.arriveTime)
-      .map((s) => [
-        s.id,
-        stamp(s.dayDate, s.arriveTime),
-        stamp(s.dayDate, s.departTime ?? s.arriveTime),
-        s.title,
-      ]),
-    ...trip.bookings
-      .filter((b) => /^\d{4}-\d\d-\d\d/.test(b.startAt))
-      .map((b) => [
-        b.id,
-        stamp(b.startAt.slice(0, 10), b.startAt.slice(11, 16) || null),
-        stamp((b.endAt || b.startAt).slice(0, 10), (b.endAt || b.startAt).slice(11, 16) || null),
-        b.provider,
-      ]),
-  ];
-  // RFC 5545: every event has its stamp (UTC), and an end only after its start.
+  // RFC 5545: every event has its stamp (UTC); a place has a time to start, and no end.
   const now = `${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`;
-  const body = events
-    .map(([id = '', start = '', end = '', title = '']) =>
+  const events = placed
+    .filter((place) => place.dayDate && place.time)
+    .map((place, at) =>
       [
         'BEGIN:VEVENT',
-        `UID:${id}@fvoci`,
+        `UID:${place.noteId}-${String(at)}@fvoci`,
         `DTSTAMP:${now}`,
-        `DTSTART:${start}`,
-        ...(end > start ? [`DTEND:${end}`] : []),
-        `SUMMARY:${ics(title)}`,
+        `DTSTART:${stamp(place.dayDate ?? '', place.time)}`,
+        `SUMMARY:${ics(place.label)}`,
         'END:VEVENT',
       ].join('\r\n'),
-    )
-    .join('\r\n');
-  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//fvoci//trip//EN', body, 'END:VCALENDAR']
-    .filter(Boolean)
-    .join('\r\n');
+    );
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//fvoci//trip//EN', ...events, 'END:VCALENDAR']
+    .join('\r\n')
+    .concat('\r\n');
 }

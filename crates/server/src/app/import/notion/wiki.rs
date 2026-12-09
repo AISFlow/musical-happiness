@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::super::bundle_stream::check_parse_deadline;
 use super::super::staged::StagedContainer;
+use super::super::staged_authors::extract_frontmatter_author;
 use super::super::summary::{ImportSummary, ImportWarningCode};
 use super::bodies::convert_markdown_off_thread;
 use super::{
@@ -163,6 +164,9 @@ pub(super) async fn build_wiki_container(
                     conversion.deadline,
                 )
                 .await?;
+            if let Some(author) = extract_frontmatter_author(&md_text) {
+                conversion.authors.record_block(&page.id, [author]);
+            }
             let base_dir = source
                 .logical_path
                 .rsplit_once('/')
