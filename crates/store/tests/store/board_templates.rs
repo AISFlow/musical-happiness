@@ -525,11 +525,8 @@ async fn a_run_a_deadlock_rolls_back_stays_due() {
         daily_template(&test, &own, &user_id, ("Daily", "08:00"), 1_775_433_600_000).await;
     let due = template.next_run_at.expect("due");
 
-    let mut admin = common::connect_past_the_store(&test.owner_database_connection()).await;
-    let held = format!(
-        "BEGIN; SET LOCAL deadlock_timeout = '30s'; \
-         SELECT id FROM containers WHERE id = '{own}' FOR NO KEY UPDATE"
-    );
+    let mut admin = common::connect_past_the_store(&test.database_connection()).await;
+    let held = format!("BEGIN; SELECT id FROM containers WHERE id = '{own}' FOR NO KEY UPDATE");
     sqlx::raw_sql(sqlx::AssertSqlSafe(held))
         .execute(&mut admin)
         .await
@@ -541,8 +538,10 @@ async fn a_run_a_deadlock_rolls_back_stays_due() {
             .await
     });
     waits_for_a_lock(&test).await;
-    // Asked for the board the run holds, the admin closes the circle: PostgreSQL ends the
-    // run's transaction, whose `deadlock_timeout` (a second) runs out first.
+    // Asked for the board the run holds, the admin closes the circle. Each looks for a
+    // deadlock once it has waited `deadlock_timeout` (a second): the run, which has
+    // waited 200 ms longer, finds it first, and PostgreSQL ends its transaction.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     let circle = format!("SELECT id FROM containers WHERE id = '{paired}' FOR NO KEY UPDATE");
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!("{circle}; COMMIT")))
         .execute(&mut admin)
