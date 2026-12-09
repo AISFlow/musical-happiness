@@ -51,9 +51,8 @@ pub(super) fn check_read(text: &str) {
     );
 }
 
-/// Why a lock has no place in the order of [`LockRank`]: as two orders of the store take
-/// it on either side of another lock, no rank fits it. A new one is a new variant, with
-/// its reason.
+/// Why a lock has no place in the order of [`LockRank`]: as two orders of the store take it on
+/// either side of another lock, no rank fits it. A new one is a new variant, with its reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unranked {
     /// The marks of a board's files (`file_refs::hold_marks`), taken only under the
@@ -101,9 +100,8 @@ pub(crate) enum RowLock {
 }
 
 impl RowLock {
-    /// Where the lock stands by what it waits for: each waits for all
-    /// that those weaker than it wait for, and more (`KEY SHARE` for an `UPDATE` alone,
-    /// `UPDATE` for any).
+    /// Where the lock stands by what it waits for: each waits for all that those weaker than it
+    /// wait for, and more (`KEY SHARE` for an `UPDATE` alone, `UPDATE` for any).
     #[cfg(debug_assertions)]
     const fn strength(self) -> u8 {
         match self {
