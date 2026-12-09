@@ -155,6 +155,7 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/render.ts',
         'src/lib/editor/schema-rules.ts',
         'src/lib/editor/schema.ts',
+        'src/lib/editor/stored-form.ts',
         'src/lib/editor/table-grid.ts',
         // The place of a transclusion, drawn into by the app.
         'src/lib/editor/transclusion-read.ts',
@@ -205,6 +206,7 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/safe-svg.ts',
         'src/lib/editor/schema-rules.ts',
         'src/lib/editor/schema.ts',
+        'src/lib/editor/stored-form.ts',
         'src/lib/editor/table-grid.ts',
         // What a finger's press on a file's name does in a body being written; nothing it imports.
         'src/lib/editor/touch-press.ts',

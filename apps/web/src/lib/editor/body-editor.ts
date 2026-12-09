@@ -5,6 +5,7 @@
  */
 import type { Editor } from '@tiptap/core';
 import type { Snippet } from 'svelte';
+import { on } from 'svelte/events';
 import type { Awareness } from 'y-protocols/awareness';
 import type { Doc } from 'yjs';
 
@@ -26,21 +27,27 @@ export interface InlineCommentSelection {
   held?: HeldRange | undefined;
 }
 
-/** Dispatches editor clicks on inline comment highlight marks or tracked suggestion marks. */
-export function dispatchReviewMarkClick(
-  event: MouseEvent,
-  onThread?: (threadId: string, anchor: HTMLElement) => void,
-  onSuggestion?: (suggestionId: string, anchor: HTMLElement) => void,
-): void {
+/** Who is told of a press on a mark of review: on a thread's highlight, on a suggestion. */
+type ReviewMarkHandlers = Pick<BodyEditorProps, 'onClickInlineThread' | 'onClickSuggestion'>;
+
+/** Tells presses on the marks of review in an element to the handlers `told` gives then. */
+export const reviewMarkClicks =
+  (told: () => ReviewMarkHandlers) =>
+  (element: HTMLElement): (() => void) =>
+    on(element, 'click', (event) => {
+      reviewMarkClicked(event, told());
+    });
+
+function reviewMarkClicked(event: MouseEvent, handlers: ReviewMarkHandlers): void {
   if (!(event.target instanceof Element)) return;
   const sug = event.target.closest<HTMLElement>('[data-suggestion-id]');
   if (sug?.dataset.suggestionId) {
-    onSuggestion?.(sug.dataset.suggestionId, sug);
+    handlers.onClickSuggestion?.(sug.dataset.suggestionId, sug);
     return;
   }
   const thread = event.target.closest<HTMLElement>('[data-inline-comment-thread]');
   if (thread?.dataset.inlineCommentThread) {
-    onThread?.(thread.dataset.inlineCommentThread, thread);
+    handlers.onClickInlineThread?.(thread.dataset.inlineCommentThread, thread);
   }
 }
 

@@ -5,8 +5,8 @@
  */
 import { Editor, getSchema } from '@tiptap/core';
 import { prosemirrorJSONToYXmlFragment } from '@tiptap/y-tiptap';
-import { render } from '@testing-library/svelte';
-import { afterEach, describe, expect, it } from 'vitest';
+import { fireEvent, render } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
 import { BODY_FIELD } from '$lib/editor/body-editor.ts';
@@ -189,5 +189,37 @@ describe('a paste', () => {
       for (const mark of node.marks) names.add(mark.type.name);
     });
     expect([...names]).toEqual([]);
+  });
+});
+
+describe('a press on a mark of review', () => {
+  it('is told with the thread or the suggestion pressed', async () => {
+    const thread = '01930000-0000-7000-8000-00000000a0a2';
+    const suggestion = '01930000-0000-7000-8000-00000000d002';
+    const meta = `${suggestion}|01930000-0000-7000-8000-00000000c001|2026-12-09T00:00:00.000Z`;
+    const onClickInlineThread = vi.fn();
+    const onClickSuggestion = vi.fn();
+    const { container } = render(BodyEditor, {
+      doc: doc(
+        paragraph(
+          text('talked over', { type: 'inlineComment', attrs: { threadId: thread } }),
+          text(' and '),
+          text('offered', { type: 'suggestionInsert', attrs: { meta } }),
+        ),
+      ),
+      editable: true,
+      onClickInlineThread,
+      onClickSuggestion,
+    });
+    const highlight = container.querySelector<HTMLElement>(
+      `[data-inline-comment-thread="${thread}"]`,
+    );
+    const offered = container.querySelector<HTMLElement>(`[data-suggestion-id="${suggestion}"]`);
+    if (!highlight || !offered) throw new Error('both marks drawn');
+    await fireEvent.click(highlight);
+    expect(onClickInlineThread).toHaveBeenCalledWith(thread, highlight);
+    await fireEvent.click(offered);
+    expect(onClickSuggestion).toHaveBeenCalledWith(suggestion, offered);
+    expect(onClickInlineThread).toHaveBeenCalledTimes(1);
   });
 });

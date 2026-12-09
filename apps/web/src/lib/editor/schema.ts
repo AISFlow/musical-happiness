@@ -42,18 +42,34 @@ export {
   MAX_TRANSCLUSIONS,
   type CalloutTone,
 } from './schema-rules.ts';
+export { storedSize, toStoredDoc } from './stored-form.ts';
 
 /**
- * Stored body schema version (v8 adds transclusion; inline comments & suggestion marks extend v8).
+ * The version of this list. A stored body carries the version it was written
+ * under. Version 2 added the two formula nodes, `inlineMath` and `blockMath`;
+ * version 3 the `reference` to a card or a page; version 4 the `file` block;
+ * version 5 the table and its rows and cells; version 6 the toggle (`details`,
+ * its `detailsSummary` and `detailsContent`) and the `callout`; version 7 the
+ * board view (`boardView`), a view of a board shown live in the body; version 8
+ * the `transclusion`, a card, a page or a unit (or its part below one heading)
+ * shown whole in the body. The marks of review (`inlineComment`, `suggestionInsert`,
+ * `suggestionDelete`) came within version 8: a body written before has none.
  */
 export const BODY_VERSION = 8;
 /** The largest body, as the bytes of its JSON in UTF-8 (`storedSize`). */
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 export const MAX_DEPTH = 60;
 export const MAX_NODES = 100_000;
-/** Most board views a body may show. */
+/**
+ * The most board views a body shows: each is a board to load and follow
+ * for whoever reads it (board-view.ts).
+ */
 export const MAX_BOARD_VIEWS = 10;
-/** Longest LaTeX formula source in UTF-16 code units. */
+/**
+ * The longest source of a formula, in UTF-16 code units like every other
+ * limit on text here. A formula is drawn on the main thread of whoever opens
+ * the body, so its source is kept short enough to be drawn quickly.
+ */
 export const MAX_LATEX = 4000;
 
 export interface DocMark {
@@ -227,8 +243,6 @@ function checkAttributes(
   }
 }
 
-const CELLS = new Set(['tableCell', 'tableHeader']);
-
 /**
  * Whether any text or member name of a value holds U+0000, which the
  * server's store cannot keep (PostgreSQL's `jsonb`) and so refuses.
@@ -244,20 +258,34 @@ function holdsNul(value: unknown): boolean {
   return false;
 }
 
-/** Attributes relaxed for read-only rendering of shared links (empty IDs, never written back). */
+/**
+ * The attributes a node of a body that is only shown may have, where they are
+ * not those it is written with. Whoever reads a shared board with its read
+ * token alone gets every mention with an empty `userId` (an unknown user), a
+ * reference or a transclusion of anything outside the board with an empty
+ * `id` and no heading, and every board view with an empty `viewId`: each is
+ * drawn as what cannot be seen, and never written back.
+ */
 const SHOWN_ATTRS: Record<string, Record<string, AttributeSpec>> = {
   mention: { userId: required(isText(100)) },
   reference: { id: required(isText(100)) },
   boardView: { viewId: required(isText(100)) },
   transclusion: { id: required(isText(100)), heading: optional(isTransclusionHeading) },
 };
+/** So too a suggestion's mark, its author the empty name of an unknown user. */
 const SHOWN_MARK_ATTRS: Record<string, Record<string, AttributeSpec>> = {
   suggestionInsert: { meta: required(isShownSuggestionMeta) },
   suggestionDelete: { meta: required(isShownSuggestionMeta) },
 };
 
 export interface ValidateOptions {
-  /** Allow read-only cleared IDs and U+0000 when rendering shared bodies. */
+  /**
+   * The document is only shown, not written: a mention may name nobody
+   * (an empty `userId`), a reference nothing (an empty `id`), a board
+   * view no view (an empty `viewId`) and a suggestion no author, and
+   * U+0000, which only the server's store cannot
+   * keep, is drawn as the letter it is.
+   */
   shown?: boolean;
 }
 
@@ -431,48 +459,6 @@ export function isEmptyDoc(doc: DocNode): boolean {
   if ((only as DocNode).type !== 'paragraph') return false;
   const inner: unknown = (only as DocNode).content;
   return inner === undefined || (Array.isArray(inner) && inner.length === 0);
-}
-
-/**
- * A document in the form that is stored: attributes without a value are left
- * out, and so is an attribute list that became empty. The editor gives every
- * attribute it knows a slot, `null` when unset; the stored form has no nulls.
- * The start of an ordered list at 1 is left out too, and so is a cell's span
- * of 1: a list without a start starts at 1, a cell without a span spans one,
- * and the server stores a body that way (its projection of a document edited
- * together leaves them out), so a body has one form.
- * Marks stay on text alone: the editor lets a line break or a mention inside
- * bold text carry the mark too (`<strong>a<br>b</strong>`), which means
- * nothing for a node without text and is not on the list.
- */
-export function toStoredDoc(node: DocNode): DocNode {
-  const stored: DocNode = { type: node.type };
-  const attrs = Object.entries(node.attrs ?? {}).filter(
-    ([name, value]) =>
-      value !== null &&
-      value !== undefined &&
-      !(node.type === 'orderedList' && name === 'start' && value === 1) &&
-      !(CELLS.has(node.type) && (name === 'colspan' || name === 'rowspan') && value === 1),
-  );
-  if (attrs.length > 0) stored.attrs = Object.fromEntries(attrs);
-  if (node.content) stored.content = node.content.map(toStoredDoc);
-  if (node.marks && node.type === 'text') {
-    stored.marks = node.marks.map((mark) => {
-      const markAttrs = Object.entries(mark.attrs ?? {}).filter(
-        ([, value]) => value !== null && value !== undefined,
-      );
-      return markAttrs.length > 0
-        ? { type: mark.type, attrs: Object.fromEntries(markAttrs) }
-        : { type: mark.type };
-    });
-  }
-  if (node.text !== undefined) stored.text = node.text;
-  return stored;
-}
-
-/** The size of a document as it travels: the bytes of its JSON in UTF-8. */
-export function storedSize(doc: DocNode): number {
-  return new TextEncoder().encode(JSON.stringify(doc)).length;
 }
 
 /** The language a code block has to name for it to be drawn as a diagram. */

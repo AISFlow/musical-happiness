@@ -1,9 +1,26 @@
 <!--
-  The editor of a document body: card, wiki page, course unit, or comment.
-  Loaded lazily (`await import('$lib/editor/BodyEditor.svelte')`) so editing
-  libraries stay out of the pre-auth and first-screen chunks.
-  Supports collaborative Yjs binding (`collab`), caret presence (`carets`),
-  read-only validation, slash menu, selection bubble, and tracked review marks.
+  The editor of a document body: the description of a card, a page or a unit, a comment.
+  Everything comes in as values and callbacks; nothing here knows the server
+  or the app's state. The caller fetches this component when a body is first
+  edited (`await import('$lib/editor/BodyEditor.svelte')`): the editing
+  library is large and no part of the first screen.
+  Bound to a shared document (`collab`, a card's body in its room), the
+  editor shows what the document holds and writes into it: `doc`,
+  `revision`, `onLoad` and `onChange` are not read. With `carets` it shows
+  where the others who edit it are (carets.ts). What the editor cannot
+  draw is kept, the editor says so and stops editing until it fits again.
+  Without one (the stories, and the editor's own tests), the document is
+  read when the component is made and again whenever `revision` goes up,
+  and at no other time: a change of `doc` alone never overwrites what is
+  being written. Every edit is reported through `onChange` in the stored
+  form, `null` for an empty body. A body the validator refuses is not
+  loaded: editing it would mean saving the editor's guess at what it meant
+  over the original. The editor then stays empty and read-only and says so.
+  Around the text: `/` offers the kinds of block (block-menu.ts); chosen
+  text gets a bubble of marks, and on a phone a bar over the keyboard does
+  what the bubble and the menu do (EditorTools.svelte). An image opens
+  larger from its bubble, or on a press while the editor is read-only. The
+  marks of review (threads, suggestions) are told when pressed (`onClick*`).
 -->
 <script lang="ts">
   import { Editor } from '@tiptap/core';
@@ -20,7 +37,7 @@
   import EditorTools from './EditorTools.svelte';
   import {
     BODY_FIELD,
-    dispatchReviewMarkClick,
+    reviewMarkClicks,
     type BodyEditorProps,
     type BodyReferences,
   } from './body-editor.ts';
@@ -381,18 +398,11 @@
   /** A syllable is being composed in the body: said to whoever holds what comes from outside. */
   let composing = false;
   const saveKey = new SaveKey(() => onSave);
-  const saveKeys = (element: HTMLElement): (() => void) => {
-    const offKey = on(element, 'keydown', (event) => {
+  /** The keys of the editor's own text, as they come up from it (the field is the editor inside). */
+  const saveKeys = (element: HTMLElement): (() => void) =>
+    on(element, 'keydown', (event) => {
       saveKey.down(event, composing);
     });
-    const offClick = on(element, 'click', (event) => {
-      dispatchReviewMarkClick(event, onClickInlineThread, onClickSuggestion);
-    });
-    return () => {
-      offKey();
-      offClick();
-    };
-  };
 
   /** The editor goes away: a formula's field with it, and the syllable it was in the middle of. */
   function leaveFields(leaving: Editor): void {
@@ -470,6 +480,7 @@
     oncompositionupdate={composes}
     oncompositionend={composed}
     {@attach saveKeys}
+    {@attach reviewMarkClicks(() => ({ onClickInlineThread, onClickSuggestion }))}
   ></div>
   <!-- Said aloud when it changes: an upload under way, an upload that failed, a body that cannot be edited. -->
   <p class="doc-editor-status" role="status" data-shown={status === '' ? undefined : ''}>
