@@ -9,7 +9,9 @@ use {goals::GOALS, learning::LEARNING, passkeys::PASSKEYS, today::TODAY, words::
 
 /// Every schema table combined for [`super::document`].
 pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
-    [SCHEMAS, WORDS, LEARNING, PASSKEYS, TODAY, GOALS].into_iter().flatten()
+    [SCHEMAS, WORDS, LEARNING, PASSKEYS, TODAY, GOALS]
+        .into_iter()
+        .flatten()
 }
 
 /// Which members of a schema are always there.
