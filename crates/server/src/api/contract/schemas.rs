@@ -1,17 +1,13 @@
 //! The schema member-presence table for the OpenAPI contract document.
 
+mod catalog;
 mod knowledge;
 mod learning;
+mod passkeys;
+mod tables;
 mod words;
 
-/// Every schema table combined for [`super::document`].
-pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
-    SCHEMAS
-        .iter()
-        .chain(words::WORDS)
-        .chain(learning::LEARNING)
-        .chain(knowledge::KNOWLEDGE)
-}
+pub(super) use self::tables::listed_schemas;
 
 /// Which members of a schema are always there.
 #[derive(Debug, Clone, Copy)]
@@ -28,10 +24,8 @@ pub(super) enum Members {
 
 /// Every schema of the document, with the members that are always there.
 ///
-/// The types the server answers with are decoded leniently where they are read, so
-/// their derived schemas call every member optional. In an answer every member is
-/// there, and that is what the contract says. A schema that is not listed here fails
-/// [`super::document`], so that a new type is looked at once.
+/// The types the server answers with decode leniently, so their derived schemas call every
+/// member optional; an answer has every one. A schema listed nowhere fails [`super::document`].
 pub(super) const SCHEMAS: &[(&str, Members)] = &[
     // What the server answers with.
     (

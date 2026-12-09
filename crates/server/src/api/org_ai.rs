@@ -74,6 +74,7 @@ async fn handle_get_org_ai(org: OrgAdmin) -> ApiResult {
 )]
 async fn handle_put_org_ai(org: OrgAdmin, body: Bytes) -> ApiResult {
     let change: OrgAiSettingsChange = decode_keyed(&body)?;
+    org.app.require_org_passkey_step_up(&org.session).await?;
     let settings = org
         .app
         .put_org_ai_settings(&org.org_id, &org.session.user_id, &change)

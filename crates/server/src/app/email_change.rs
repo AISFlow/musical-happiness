@@ -281,18 +281,13 @@ impl App {
         Ok(Some(Notice { id, payload }))
     }
 
-    /// Gives the account of the link `token` the address the link was mailed to back,
-    /// for whoever holds it: nobody is signed in by it. The account's sessions end and
-    /// their connections close, and its password is taken nowhere until it is set
-    /// anew ([`fvoci_store::Store::revert_email_change`] says what else goes). The
-    /// address it had until then is told. Returns the address the account has again,
-    /// or none where somebody else had it by now and the account's address was cleared.
+    /// Reverts an email change using `token`: ends sessions and locks the password
+    /// ([`fvoci_store::Store::revert_email_change`]), notifies the replaced address, and
+    /// returns the restored address (or none if it was held and cleared).
     ///
     /// # Errors
     ///
-    /// Returns 429 for too many requests from `address`, and 400 naming `token` for a
-    /// link that changes nothing: unknown, used, ended, or of an account whose erasing
-    /// began. Which of them it was is not said.
+    /// Returns 429 on rate limit, or 400 naming `token` for an invalid or expired link.
     pub async fn revert_email_change(
         &self,
         token: &str,
@@ -316,6 +311,7 @@ impl App {
             user_id = %reverted.user_id,
             restored = reverted.restored.is_some(),
             unlinked_identities = reverted.unlinked_identities,
+            removed_passkeys = reverted.removed_passkeys,
             "a link gave an account the address it had back"
         );
         self.broadcast_person_change_in_background(reverted.user_id.clone());
@@ -325,9 +321,12 @@ impl App {
         Ok(reverted.restored)
     }
 
-    /// The language of a mail to the account: the one of its settings if the mail is
-    /// written in it, or else `requested`, or else English.
-    async fn mail_language(&self, user_id: &str, requested: Option<Language>) -> Language {
+    /// The language of a mail to the account: its settings, or `requested`, or English.
+    pub(super) async fn mail_language(
+        &self,
+        user_id: &str,
+        requested: Option<Language>,
+    ) -> Language {
         let own = match self.user_settings(user_id).await {
             Ok(settings) => Language::written_in(settings.language.as_str()),
             Err(error) => {

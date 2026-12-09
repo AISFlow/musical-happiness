@@ -8,6 +8,8 @@
 //! reach every kind. [`REACHED`] says which is which; the test asks every operation of the
 //! contract that names a container or something of one, and one without a row fails it.
 
+mod reached;
+
 use std::collections::BTreeSet;
 
 use fvoci_model::{ContainerKind, ContainerKinds};
@@ -19,69 +21,7 @@ use crate::common::{
     ApiResponse, Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer, UNKNOWN_ID,
 };
 
-mod reached;
-
-use reached::REACHED;
-
-/// The set of container kinds an operation reaches by what it names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Reaches(ContainerKinds);
-
-impl Reaches {
-    const BOARDS: Self = Self(ContainerKinds::BOARDS);
-    const WIKIS: Self = Self(ContainerKinds::WIKIS);
-    const DIARIES: Self = Self(ContainerKinds::DIARIES);
-    const COURSES: Self = Self(ContainerKinds::COURSES);
-    const TRIPS: Self = Self(ContainerKinds::TRIPS);
-    /// Boards, wikis and courses: containers that hold blocks (cards, pages, units).
-    const WITH_BLOCKS: Self = Self(
-        ContainerKinds::BOARDS
-            .union(ContainerKinds::WIKIS)
-            .union(ContainerKinds::COURSES),
-    );
-    /// Boards, wikis, courses and trips alike; a diary named there is not there.
-    const SHARED: Self = Self(ContainerKinds::SHARED);
-    /// Boards, wikis and courses alike; a diary named there is not there.
-    const LINKED: Self = Self(ContainerKinds::LINKED);
-    /// Boards, wikis and courses alike; a diary named there is not there.
-    const COPIED: Self = Self(ContainerKinds::COPIED);
-    /// Boards, wikis, diaries and courses alike.
-    const EVERY: Self = Self(ContainerKinds::EVERY);
-
-    /// Whether `kind` is reached by an operation with this set.
-    fn holds(self, kind: ContainerKind) -> bool {
-        self.0.holds(kind)
-    }
-}
-
-/// The parameters of a path that name a container or something that is of one.
-const NAMING: [&str; 25] = [
-    "{diaryId}",
-    "{entryId}",
-    "{courseId}",
-    "{unitId}",
-    "{meetingId}",
-    "{examId}",
-    "{reviewId}",
-    "{noteId}",
-    "{tripId}",
-    "{travelerId}",
-    "{stopId}",
-    "{itemId}",
-    "{bookingId}",
-    "{expenseId}",
-    "{taskId}",
-    "{contactId}",
-    "{containerId}",
-    "{boardId}",
-    "{wikiId}",
-    "{cardId}",
-    "{blockId}",
-    "{pageId}",
-    "{commentId}",
-    "{uploadId}",
-    "{fileId}",
-];
+use reached::{NAMING, REACHED, Reaches};
 
 #[derive(Debug, Clone)]
 struct TripIds {
@@ -892,10 +832,10 @@ fn operations_that_name_one() -> Vec<(Method, String, String)> {
     .expect("the contract is JSON");
     let mut found = Vec::new();
     for (path, methods) in contract["paths"].as_object().expect("paths") {
-        // Personal time entry routes use `{entryId}` for a time entry, not a diary entry.
-        if path.starts_with("/api/v1/users/me/time/")
-            || !NAMING.iter().any(|parameter| path.contains(parameter))
-        {
+        // There `{entryId}` is a time entry, or a workspace catalog's entry: no diary entry.
+        let rest = path.strip_prefix("/api/v1").unwrap_or(path);
+        let skip = ["/users/me/time/", "/w/{workspaceId}/catalogs/"];
+        if skip.iter().any(|p| rest.starts_with(p)) || !NAMING.iter().any(|n| path.contains(n)) {
             continue;
         }
         for (method, operation) in methods.as_object().expect("operations") {

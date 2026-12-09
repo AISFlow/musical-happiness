@@ -1,10 +1,44 @@
-//! What each operation that names a container or something of one reaches, which
-//! [`super`] asks of it.
+//! The table of [`super`]: the kinds every operation that names a container reaches, and
+//! the parameters of a path that name one. A wave that adds such an operation adds its
+//! row here, beside the rows of its neighbours.
 
-use super::Reaches;
+use fvoci_model::{ContainerKind, ContainerKinds};
+
+/// The set of container kinds an operation reaches by what it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Reaches(ContainerKinds);
+
+impl Reaches {
+    pub(super) const BOARDS: Self = Self(ContainerKinds::BOARDS);
+    pub(super) const WIKIS: Self = Self(ContainerKinds::WIKIS);
+    pub(super) const DIARIES: Self = Self(ContainerKinds::DIARIES);
+    pub(super) const COURSES: Self = Self(ContainerKinds::COURSES);
+    pub(super) const TRIPS: Self = Self(ContainerKinds::TRIPS);
+    /// Boards, wikis and courses: containers that hold blocks (cards, pages, units).
+    pub(super) const WITH_BLOCKS: Self = Self(
+        ContainerKinds::BOARDS
+            .union(ContainerKinds::WIKIS)
+            .union(ContainerKinds::COURSES),
+    );
+    /// Boards, wikis, courses and trips alike; a diary named there is not there.
+    pub(super) const SHARED: Self = Self(ContainerKinds::SHARED);
+    /// Boards, wikis and courses alike; a diary named there is not there.
+    pub(super) const LINKED: Self = Self(ContainerKinds::LINKED);
+    /// Boards, wikis and courses alike; a diary named there is not there.
+    pub(super) const COPIED: Self = Self(ContainerKinds::COPIED);
+    /// Boards, wikis, diaries and courses alike.
+    pub(super) const EVERY: Self = Self(ContainerKinds::EVERY);
+
+    /// Whether `kind` is reached by an operation with this set.
+    pub(super) fn holds(self, kind: ContainerKind) -> bool {
+        self.0.holds(kind)
+    }
+}
 
 /// Every operation whose path names a board, a wiki, a diary, a course, or something that
-/// is of one (a block, a file, an upload), and the set of kinds it reaches.
+/// is of one (a block, a file, an upload), and the set of kinds it reaches. What names one
+/// in its body or its query is asked in
+/// [`super::what_names_a_wiki_in_a_body_or_a_query_is_refused_as_what_names_nothing`].
 pub(super) const REACHED: &[(&str, Reaches)] = &[
     // The container itself, in the trash too.
     ("getContainer", Reaches::EVERY),
@@ -275,4 +309,33 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("getSharedUnitTree", Reaches::COURSES),
     ("getSharedUnit", Reaches::COURSES),
     ("getSharedTrip", Reaches::TRIPS),
+];
+
+/// The parameters of a path that name a container or something that is of one.
+pub(super) const NAMING: [&str; 25] = [
+    "{diaryId}",
+    "{entryId}",
+    "{courseId}",
+    "{unitId}",
+    "{meetingId}",
+    "{examId}",
+    "{reviewId}",
+    "{noteId}",
+    "{tripId}",
+    "{travelerId}",
+    "{stopId}",
+    "{itemId}",
+    "{bookingId}",
+    "{expenseId}",
+    "{taskId}",
+    "{contactId}",
+    "{containerId}",
+    "{boardId}",
+    "{wikiId}",
+    "{cardId}",
+    "{blockId}",
+    "{pageId}",
+    "{commentId}",
+    "{uploadId}",
+    "{fileId}",
 ];
