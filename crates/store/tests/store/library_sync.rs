@@ -186,7 +186,7 @@ async fn a_file_deleted_through_zotero_waits_in_the_trash_and_a_purge_is_final()
     );
     assert_eq!(
         live_copies(&test, &zotero).await,
-        [file.clone()],
+        std::slice::from_ref(&file),
         "no second copy"
     );
 
@@ -207,7 +207,7 @@ async fn a_file_deleted_through_zotero_waits_in_the_trash_and_a_purge_is_final()
     );
     assert_eq!(
         live_copies(&test, &zotero).await,
-        [copy.clone()],
+        std::slice::from_ref(&copy),
         "one live copy"
     );
 
