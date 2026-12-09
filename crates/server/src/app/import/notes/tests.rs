@@ -371,6 +371,19 @@ fn roam_marks_leave_code_and_addresses_as_written() {
 }
 
 #[test]
+fn a_block_dense_with_backticks_keeps_its_code_as_written() {
+    let dense = "`__a__` __b__ ".repeat(50_000);
+    let out = inline(&dense, Dialect::Roam, &References::new(), &mut unbounded());
+    assert_eq!(out, "`__a__` *b* ".repeat(50_000));
+    let open = "`a".repeat(50_000);
+    let out = inline(&open, Dialect::Roam, &References::new(), &mut unbounded());
+    assert_eq!(
+        out, open,
+        "spans of code, and a backtick left open at the end"
+    );
+}
+
+#[test]
 fn roam_daily_titles_are_days() {
     let day = daily_date("January 31st, 2024").expect("a day");
     assert_eq!(day.to_string(), "2024-01-31");

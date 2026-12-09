@@ -19,19 +19,39 @@ pub(in super::super) fn inline(
     references: &References,
     room: &mut usize,
 ) -> String {
+    // Code is copied and prose rewritten as they are found, nothing listed first: a
+    // block may be one long run of backticks.
     let mut out = String::with_capacity(text.len());
-    for (part, code) in code_parts(text) {
-        if code {
-            out.push_str(part);
-        } else {
-            out.push_str(&prose(part, dialect, references, room));
+    let mut fenced = false;
+    for line in text.split_inclusive('\n') {
+        // A fence (```` ``` ````) may close at the end of a line, as Roam writes one.
+        let ticks = line.matches("```").count();
+        if fenced || ticks > 0 {
+            out.push_str(line);
+            fenced ^= ticks % 2 == 1;
+            continue;
         }
+        let mut rest = line;
+        // A span between backticks is code; a backtick with none after it opens none.
+        while let Some(open) = rest.find('`') {
+            let Some(close) = rest[open + 1..].find('`') else {
+                break;
+            };
+            let end = open + 1 + close + 1;
+            out.push_str(&prose(&rest[..open], dialect, references, room));
+            out.push_str(&rest[open..end]);
+            rest = &rest[end..];
+        }
+        out.push_str(&prose(rest, dialect, references, room));
     }
     out
 }
 
 /// [`inline`] for text that holds no code.
 fn prose(text: &str, dialect: Dialect, references: &References, room: &mut usize) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
     let mut out = text
         .replace("{{embed: ((", "((")
         .replace("{{embed ((", "((")
@@ -45,35 +65,6 @@ fn prose(text: &str, dialect: Dialect, references: &References, room: &mut usize
         out = pairs(&out, "^^", "");
     }
     out
-}
-
-/// The parts of `text`, in order, each with whether it is code: the lines of a fenced
-/// block (```` ``` ````, which Roam may close at the end of a line), and a span between
-/// backticks. A backtick with none after it on its line opens no span.
-fn code_parts(text: &str) -> Vec<(&str, bool)> {
-    let mut parts = Vec::new();
-    let mut fenced = false;
-    for line in text.split_inclusive('\n') {
-        let ticks = line.matches("```").count();
-        if fenced || ticks > 0 {
-            parts.push((line, true));
-            fenced ^= ticks % 2 == 1;
-            continue;
-        }
-        let mut rest = line;
-        while let Some(open) = rest.find('`') {
-            let Some(close) = rest[open + 1..].find('`') else {
-                break;
-            };
-            let end = open + 1 + close + 1;
-            parts.push((&rest[..open], false));
-            parts.push((&rest[open..end], true));
-            rest = &rest[end..];
-        }
-        parts.push((rest, false));
-    }
-    parts.retain(|(part, _)| !part.is_empty());
-    parts
 }
 
 /// `((uid))` as the text of the block it names and a reference to its page, while that
