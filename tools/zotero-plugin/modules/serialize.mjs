@@ -82,6 +82,36 @@ function extractCitekey(item) {
   return undefined;
 }
 
+// Zotero stores an ink stroke as one flat `[x1, y1, x2, y2, …]` list (`zotero/reader`
+// `src/common/types.ts:77`, drawn two numbers at a time in `src/pdf/lib/render.js:153-157`);
+// the wire wants `[x, y]` points, at most 2048 to a path. A longer stroke goes on in the next
+// path from its last point, so the line stays joined. The stroke `width` has no wire field.
+const coord = (v) => (typeof v === "number" || (typeof v === "string" && v.trim()) ? Number(v) : Number.NaN);
+
+function strokePoints(stroke) {
+  const flat = Array.isArray(stroke) ? stroke.flat() : [];
+  const points = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) {
+    const x = coord(flat[i]);
+    const y = coord(flat[i + 1]);
+    if (Number.isFinite(x) && Number.isFinite(y)) points.push([x, y]);
+  }
+  return points;
+}
+
+function parseInkPaths(strokes) {
+  const paths = [];
+  for (const stroke of strokes) {
+    const points = strokePoints(stroke);
+    for (let start = 0; start < points.length && paths.length < MAX_PATHS; start += MAX_PATH_POINTS - 1) {
+      paths.push(points.slice(start, start + MAX_PATH_POINTS));
+      if (start + MAX_PATH_POINTS >= points.length) break;
+    }
+    if (paths.length >= MAX_PATHS) break;
+  }
+  return paths;
+}
+
 function parsePosition(raw) {
   const p = typeof raw === "string" ? JSON.parse(raw) : raw;
   const pageIndex = Number(p?.pageIndex);
@@ -95,16 +125,7 @@ function parsePosition(raw) {
       .map((r) => r.map(Number))
     : [];
   const out = { pageIndex, rects };
-  if (Array.isArray(p.paths)) {
-    out.paths = p.paths
-      .slice(0, MAX_PATHS)
-      .map((st) => (Array.isArray(st)
-        ? st
-          .filter((pt) => Array.isArray(pt) && pt.length === 2 && pt.every((n) => Number.isFinite(Number(n))))
-          .slice(0, MAX_PATH_POINTS)
-          .map((pt) => pt.map(Number))
-        : []));
-  }
+  if (Array.isArray(p.paths)) out.paths = parseInkPaths(p.paths);
   if (p.rotation !== undefined && p.rotation !== null) {
     const rot = Number(p.rotation);
     if (VALID_ROTATIONS.has(rot)) out.rotation = rot;
