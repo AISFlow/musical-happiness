@@ -9,8 +9,8 @@ use fvoci_model::dav::library_sync::{
 };
 use fvoci_model::{ContainerKinds, SearchKind, WorkspaceRole};
 
-use super::App;
-use super::dav::VerifiedDavToken;
+use super::VerifiedDavToken;
+use crate::app::App;
 use crate::error::AppError;
 use crate::search::{Asked, AskedError};
 

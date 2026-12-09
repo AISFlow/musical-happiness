@@ -65,7 +65,6 @@ mod import;
 mod invitations;
 mod knowledge;
 mod language;
-pub(crate) mod library_sync;
 mod limits;
 mod list_page;
 mod loose_objects;

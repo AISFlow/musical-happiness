@@ -8,8 +8,6 @@ mod clause;
 
 use std::marker::PhantomData;
 
-use clause::holds_locking_clause;
-
 use super::{FromRow, Scope, Sql, SqlFragment, is_sql_ident};
 use crate::error::StoreError;
 
@@ -30,12 +28,12 @@ impl Sql {
     }
 }
 
-/// Fails, in a debug build, if `sql` holds a locking clause ([`holds_locking_clause`])
+/// Fails, in a debug build, if `sql` holds a locking clause ([`clause::holds_locking_clause`])
 /// and no [`Sql::push_lock`] ended it: a lock no rank records, written however its
 /// text was put together. A statement of raw text, which only tests write, is let be.
 pub(super) fn check_clause(sql: &Sql) {
     debug_assert!(
-        sql.may_lock || !holds_locking_clause(&sql.text),
+        sql.may_lock || !clause::holds_locking_clause(&sql.text),
         "a locking clause that no Scope::row_lock wrote: {}",
         sql.text
     );
@@ -46,7 +44,7 @@ pub(super) fn check_clause(sql: &Sql) {
 /// [`Sql::push_lock`] ended, whose rank is recorded.
 pub(super) fn check_read(text: &str) {
     debug_assert!(
-        !holds_locking_clause(text),
+        !clause::holds_locking_clause(text),
         "a locking clause in a checked read: {text}"
     );
 }
@@ -337,11 +335,9 @@ pub(crate) enum LockRank {
     DavNode,
     /// WebDAV write lock (`dav_locks`), locked after its `dav_nodes` anchor and before `Blob`.
     DavLock,
-    /// Library item (`library_items`), sorted by `item_key`, after the tree of its file, as
-    /// `PUT` holds them, and before [`Self::LibraryAnnotation`].
+    /// Library item (`library_items`), sorted, after the tree of its file, as `PUT` holds them.
     LibraryItem,
-    /// Synced PDF annotation (`library_annotations`), locked in sorted `annotation_key` order
-    /// after [`Self::LibraryItem`].
+    /// Annotation (`library_annotations`), sorted, after the [`Self::LibraryItem`] it is of.
     LibraryAnnotation,
     /// Content-addressed blob (`blobs`), held under `FOR UPDATE` on `(org_id, sha256)` or `blob_id`.
     Blob,
