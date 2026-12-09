@@ -1,0 +1,191 @@
+<!--
+  One note of a trip: its title and day, the way between the places it names,
+  and its body: edited together in its room where the page gives it (`body`,
+  the reader's trip), else shown as it was read (a trip read by its link). An
+  editor renames the note, sets its day, and deletes it once that is confirmed.
+-->
+<script lang="ts">
+  import Trash2Icon from '@lucide/svelte/icons/trash-2';
+  import type { Snippet } from 'svelte';
+
+  import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
+  import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import BodyView from '$lib/editor/BodyView.svelte';
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import type { TripDaySummary, TripNote } from '$lib/state/trip-types.ts';
+  import type { TripStore } from '$lib/state/trip.svelte.ts';
+
+  import { circled, duration, km, MODE_MARK } from './trip-format.ts';
+
+  interface Props {
+    note: TripNote;
+    day?: TripDaySummary | undefined;
+    edit?: TripStore | undefined;
+    /** The body open in the note's room; none where it is shown as read. */
+    body?: Snippet | undefined;
+    /** Deletes the note; none where it may not be (the last note, a reader). */
+    onDelete?: (() => void) | undefined;
+  }
+
+  let { note, day, edit, body, onDelete }: Props = $props();
+
+  let deleting = $state(false);
+
+  const canEdit = $derived(edit?.canEdit ?? false);
+
+  function rename(input: HTMLInputElement): void {
+    const next = input.value.trim();
+    if (!edit || !next) {
+      input.value = note.title;
+      return;
+    }
+    if (next === note.title) {
+      input.value = note.title;
+      return;
+    }
+    void edit.patchNote(note.id, { title: next }).catch(() => undefined);
+  }
+
+  function redate(date: string): void {
+    if (!edit || (note.dayDate ?? '') === date) return;
+    void edit.patchNote(note.id, { dayDate: date || null }).catch(() => undefined);
+  }
+</script>
+
+<article class="note-pane" data-testid="trip-note" data-note={note.id}>
+  <header class="note-head">
+    {#if canEdit}
+      <input
+        class="note-title-input"
+        aria-label={m.trip_note_title()}
+        data-testid="trip-note-title"
+        value={note.title}
+        onchange={(event) => {
+          rename(event.currentTarget);
+        }}
+        onkeydown={(event) => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+        }}
+      />
+    {:else}
+      <h2 class="note-title" data-testid="trip-note-title">{note.title}</h2>
+    {/if}
+    {#if note.sectionKind === 'day'}
+      {#if canEdit}
+        <input
+          type="date"
+          class="note-date"
+          aria-label={m.trip_note_day()}
+          data-testid="trip-note-day"
+          value={note.dayDate ?? ''}
+          onchange={(event) => {
+            redate(event.currentTarget.value);
+          }}
+        />
+      {:else if note.dayDate}
+        <span class="note-date">{note.dayDate}</span>
+      {/if}
+    {/if}
+    {#if canEdit && onDelete}
+      <IconButton
+        label={m.trip_note_delete()}
+        data-testid="trip-note-delete"
+        onclick={() => (deleting = true)}
+      >
+        <Trash2Icon />
+      </IconButton>
+      <ConfirmDialog
+        bind:open={deleting}
+        title={m.trip_note_delete()}
+        description={m.trip_note_delete_info({ title: note.title })}
+        confirmLabel={m['DeleteBoardDialog.confirm-delete']()}
+        destructive
+        onConfirm={onDelete}
+      />
+    {/if}
+  </header>
+  {#if day && day.legs.length > 0}
+    <p class="note-route" data-testid="trip-note-route">
+      {#each day.legs as leg (leg.toOrdinal)}
+        <span class="note-leg">
+          {circled(leg.fromOrdinal)}→{circled(leg.toOrdinal)}
+          <span aria-hidden="true">{MODE_MARK[leg.mode]}</span>
+          {km(leg.distanceKm)} · {duration(leg.minutes)}
+        </span>
+      {/each}
+      <span class="note-leg note-sum">Σ {km(day.distanceKm)} · {duration(day.minutes)}</span>
+    </p>
+  {/if}
+  {#if body}
+    {@render body()}
+  {:else}
+    <div class="note-body" data-testid="trip-note-body">
+      <BodyView doc={note.body} />
+    </div>
+  {/if}
+</article>
+
+<style>
+  .note-pane {
+    display: grid;
+    gap: 0.75rem;
+    align-content: start;
+    min-width: 0;
+    max-width: 52rem;
+    margin-inline: auto;
+    padding: 1rem;
+  }
+  .note-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+  .note-title,
+  .note-title-input {
+    flex: 1 1 12rem;
+    min-width: 0;
+    min-height: 2.75rem;
+    font-size: var(--text-xl);
+    font-weight: 600;
+  }
+  .note-title-input {
+    padding: 0 0.25rem;
+    border-radius: var(--radius-md);
+    background: transparent;
+  }
+  .note-title-input:hover {
+    background: var(--muted);
+  }
+  .note-title-input:focus-visible,
+  .note-date:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+  .note-date {
+    min-height: 2.75rem;
+    padding: 0 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    color: var(--muted-foreground);
+    font-size: var(--text-base);
+    font-variant-numeric: tabular-nums;
+  }
+  @media (pointer: fine) and (min-width: 48rem) {
+    .note-date {
+      font-size: var(--text-sm);
+    }
+  }
+  .note-route {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    color: var(--muted-foreground);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+  }
+  .note-sum {
+    color: var(--foreground);
+    font-weight: 500;
+  }
+</style>
