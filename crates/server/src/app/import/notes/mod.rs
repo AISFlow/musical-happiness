@@ -15,18 +15,23 @@ mod enex_data;
 mod enex_note;
 mod evernote_enex;
 mod google_keep;
+mod held;
 mod html;
 mod html_parts;
 mod markdown_text;
 mod outline;
 mod outliners;
 mod pages;
+#[cfg(test)]
+mod reader_tests;
 mod resolve;
 mod roam;
+mod roam_json;
 #[cfg(test)]
 mod tests;
 
 use std::io::Read as _;
+use std::mem::size_of;
 use std::path::Path;
 use std::time::Instant;
 
@@ -41,6 +46,7 @@ use super::staged::FileOrigin;
 use super::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, NoteGrouping};
 use crate::app::{App, Device};
 use crate::error::AppError;
+use held::Held;
 use pages::Grouping;
 use resolve::Assets;
 
@@ -102,6 +108,8 @@ struct Exported {
     /// How many more bytes its pages may grow by as they are written
     /// ([`MOST_GROWTH_BYTES`] at first).
     growth: usize,
+    /// What its notes, and the outlines read on the way to them, hold.
+    held: Held,
 }
 
 impl Exported {
@@ -112,7 +120,20 @@ impl Exported {
             assets: Assets::default(),
             summary: ImportSummary::new(format),
             growth: MOST_GROWTH_BYTES,
+            held: Held::default(),
         }
+    }
+
+    /// Adds `note`, what it holds taken from [`Exported::held`].
+    ///
+    /// # Errors
+    ///
+    /// 413 once the notes of the export hold more than an import may.
+    fn push(&mut self, note: Note) -> Result<(), AppError> {
+        let bytes = size_of::<Note>() + note.title.len() + note.markdown.len();
+        self.held.take(bytes)?;
+        self.notes.push(note);
+        Ok(())
     }
 }
 

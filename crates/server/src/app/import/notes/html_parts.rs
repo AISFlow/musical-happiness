@@ -64,12 +64,28 @@ pub(super) fn pipe_table(table: Vec<Vec<String>>) -> String {
     let mut lines = Vec::with_capacity(table.len() + 1);
     for (index, mut cells) in table.into_iter().enumerate() {
         cells.resize(columns, String::new());
+        let cells: Vec<String> = cells.iter().map(|cell| piped(cell)).collect();
         lines.push(format!("| {} |", cells.join(" | ")));
         if index == 0 {
             lines.push(format!("|{}", " --- |".repeat(columns)));
         }
     }
     lines.join("\n")
+}
+
+/// `cell` with each `|` not written `\|` yet written so: a table is split into its cells
+/// at each bare `|` before anything else in it is read, in code and addresses too.
+fn piped(cell: &str) -> String {
+    let mut out = String::with_capacity(cell.len());
+    let mut backslashes = 0_usize;
+    for c in cell.chars() {
+        if c == '|' && backslashes.is_multiple_of(2) {
+            out.push('\\');
+        }
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+        out.push(c);
+    }
+    out
 }
 
 /// The text of `node` of `page` as it stands, a line for each block and `<br>` in it.
@@ -188,9 +204,10 @@ pub(super) fn one_line(text: &str) -> String {
         .join(" ")
 }
 
-/// `mark` before the first line of `text` and as many spaces before each line after.
+/// `mark` before the first line of `text`, and each line after indented to where the
+/// item's text stands ([`item_pad`]).
 pub(super) fn indent_after_first(mark: &str, text: &str) -> String {
-    let pad = " ".repeat(mark.chars().count());
+    let pad = " ".repeat(item_pad(mark));
     let mut out = String::with_capacity(text.len() + mark.len());
     out.push_str(mark);
     for (index, line) in text.lines().enumerate() {
@@ -203,6 +220,17 @@ pub(super) fn indent_after_first(mark: &str, text: &str) -> String {
         out.push_str(line);
     }
     out.trim_end().to_owned()
+}
+
+/// How many columns past an item's `mark` what it holds after its first line stands: the
+/// width of the mark, but that of the bullet alone for a task (`- [ ] `), whose box is
+/// part of its text. A list indented past that would be read as text of the item.
+pub(super) fn item_pad(mark: &str) -> usize {
+    let bullet = ["[ ] ", "[x] "]
+        .iter()
+        .find_map(|task| mark.strip_suffix(task))
+        .unwrap_or(mark);
+    bullet.chars().count()
 }
 
 /// The blocks joined: lists beside lists on the next line, everything else apart.

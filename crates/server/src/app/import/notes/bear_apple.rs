@@ -50,8 +50,14 @@ pub(super) async fn read_notes(
 ) -> Result<Exported, AppError> {
     let mut exported = Exported::new(format);
     let mut notes: Vec<(&BundleEntry, Kind)> = Vec::new();
+    // A TextPack unpacked at the top of the bundle: its `assets/` are files its note shows.
+    let pack_at_top = bundle
+        .entries()
+        .iter()
+        .any(|entry| !entry.path.contains('/') && note_kind(&entry.path) == Some(Kind::Bundle));
     for entry in bundle.entries() {
-        match note_kind(&entry.path) {
+        let pack_asset = pack_at_top && entry.path.starts_with("assets/");
+        match note_kind(&entry.path).filter(|_| !pack_asset) {
             Some(kind) => notes.push((entry, kind)),
             None => exported.assets.offer(entry),
         }
@@ -89,10 +95,10 @@ pub(super) async fn read_notes(
         let (entry, root, depth) = (entry.clone(), root.clone(), limits.max_json_nesting_depth);
         exported = off_runtime(limits, deadline, move || {
             let bear = match info {
-                Some((path, text)) => bundle_info(&path, &text, depth, &mut exported)?,
+                Some((path, text)) => bundle_info(&path, &text, depth, &mut exported),
                 None => BearInfo::default(),
             };
-            add_note(&mut exported, &entry, kind, &text, &bear, &root, deadline);
+            add_note(&mut exported, &entry, kind, &text, &bear, &root, deadline)?;
             Ok(exported)
         })
         .await?;
@@ -173,27 +179,22 @@ fn flag<'de, D: Deserializer<'de>>(input: D) -> Result<bool, D::Error> {
 }
 
 /// Bear's part of the `info.json` at `path` of a `TextBundle`, `text`, nesting at most
-/// `depth` deep. One that is not of the shape Bear writes is told in the summary, and its
-/// note is imported without its flags and dates.
-fn bundle_info(
-    path: &str,
-    text: &str,
-    depth: usize,
-    exported: &mut Exported,
-) -> Result<BearInfo, AppError> {
-    check_json_safety(text.as_bytes(), depth)?;
-    match serde_json::from_str::<BundleInfo>(text) {
-        Ok(info) => Ok(info.bear),
-        Err(error) => {
-            let reason = format!(
-                "not an info.json Bear writes ({error}): its note is imported without its dates and flags"
-            );
-            exported
-                .summary
-                .push_warning(ImportWarningCode::UnsupportedEntrySkipped, path, reason);
-            Ok(BearInfo::default())
-        }
-    }
+/// `depth` deep. One that is unsafe or not of the shape Bear writes is told in the
+/// summary, and its note is imported without its flags and dates.
+fn bundle_info(path: &str, text: &str, depth: usize, exported: &mut Exported) -> BearInfo {
+    let info = check_json_safety(text.as_bytes(), depth)
+        .map_err(|error| error.to_string())
+        .and_then(|()| serde_json::from_str::<BundleInfo>(text).map_err(|error| error.to_string()));
+    info.unwrap_or_else(|error| {
+        let reason = format!(
+            "not an info.json Bear writes ({error}): its note is imported without its dates and flags"
+        );
+        exported
+            .summary
+            .push_warning(ImportWarningCode::UnsupportedEntrySkipped, path, reason);
+        BundleInfo::default()
+    })
+    .bear
 }
 
 fn add_note(
@@ -204,7 +205,7 @@ fn add_note(
     bear: &BearInfo,
     root: &str,
     deadline: Instant,
-) {
+) -> Result<(), AppError> {
     let path = entry.path.as_str();
     let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
     let (title, markdown) = match kind {
@@ -240,7 +241,7 @@ fn add_note(
         exported
             .summary
             .push_skipped(ImportWarningCode::ClosedItemSkipped, &title, reason);
-        return;
+        return Ok(());
     }
     let mut folders = if kind == Kind::Bundle {
         Vec::new()
@@ -255,7 +256,7 @@ fn add_note(
     } else {
         hashtags(&markdown)
     };
-    exported.notes.push(Note {
+    exported.push(Note {
         id: new_id(),
         title,
         markdown,
@@ -267,7 +268,7 @@ fn add_note(
         tags,
         icon: bear.pinned.then_some("📌"),
         ..Note::default()
-    });
+    })
 }
 
 /// The folders of a note at `dir`, below the folder every note of the export is in.

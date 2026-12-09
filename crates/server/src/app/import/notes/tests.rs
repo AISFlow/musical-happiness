@@ -2,25 +2,39 @@
 //! at a time, Bear's tags, and the outlines of Logseq and Roam.
 
 use std::collections::HashMap;
+use std::mem::size_of;
 use std::time::{Duration, Instant};
 
 use fvoci_model::{BODY_MAX_BYTES, new_id};
 
+use super::super::markdown::{BodyContext, markdown_to_blocks_with_wikilinks};
+use super::super::markdown_nodes::ExternalOnlyResolver;
 use super::super::summary::{BundleLimits, ImportFormat, ImportWarningCode};
 use super::Exported;
 use super::bear_apple::{hashtags, split_front_matter};
 use super::enex_data::Decoder;
 use super::enex_note::enex_time;
 use super::evernote_enex::read_enex;
+use super::google_keep::read_note;
+use super::held::Held;
 use super::html::{MediaRef, note_markdown};
 use super::markdown_text::plain_text;
-use super::outline::{Dialect, References, Referred, inline, parse_outline, plain_bytes, render};
+use super::outline::{
+    Dialect, Outline, OutlineBlock, References, Referred, inline, parse_outline, plain_bytes,
+    render,
+};
 use super::outliners::{OutlinePage, add_pages};
-use super::roam::{daily_date, day_names, read_roam_file};
+use super::roam::{add_roam_json, daily_date, day_names, read_roam_file};
+use super::roam_json::Unread;
 
 /// Room enough for every block reference.
 const fn unbounded() -> usize {
     usize::MAX
+}
+
+/// The outline of `text`, within what an import holds.
+fn outline_of(text: &str) -> Outline {
+    parse_outline(text, &mut Held::default()).expect("within what an import holds")
 }
 
 fn markdown_of(html: &str) -> String {
@@ -140,7 +154,7 @@ fn front_matter_is_only_what_reads_as_one() {
 
 #[test]
 fn properties_past_the_first_block_and_in_code_stay_as_text() {
-    let outline = parse_outline(
+    let outline = outline_of(
         "- first\n- Read paper\n  tags:: research, ml\n  id:: 650000aa\n- ```\n  id:: kept\n  ```",
     );
     assert_eq!(outline.blocks[1].text, "Read paper\ntags:: research, ml");
@@ -300,7 +314,7 @@ fn plain_text_is_escaped_with_its_line_breaks() {
 #[test]
 fn logseq_outline_nests_and_marks_tasks() {
     let page = "title:: My Page\nalias:: Mine, [[Other]]\n\n- # Heading\n\t- TODO write\n\t  id:: 650000aa-0000-4000-8000-000000000001\n\t\t- DONE child\n- plain\n  second line";
-    let outline = parse_outline(page);
+    let outline = outline_of(page);
     assert_eq!(outline.property("title"), Some("My Page"));
     assert_eq!(outline.blocks.len(), 4);
     assert_eq!(
@@ -320,7 +334,7 @@ fn block_references_become_text_and_a_reference() {
     references.insert(
         "abc123def".to_owned(),
         Referred {
-            page_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+            page_id: "00000000-0000-4000-8000-000000000001".into(),
             text: "the *answer*".to_owned(),
         },
     );
@@ -400,7 +414,7 @@ fn referring_to_emoji() -> References {
     references.insert(
         "a".to_owned(),
         Referred {
-            page_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+            page_id: "00000000-0000-4000-8000-000000000001".into(),
             text: "😀".repeat(80),
         },
     );
@@ -410,7 +424,7 @@ fn referring_to_emoji() -> References {
 #[test]
 fn block_references_past_the_room_of_a_page_are_left_as_written() {
     let page = format!("- {}", "((a))".repeat(100_000));
-    let outline = parse_outline(&page);
+    let outline = outline_of(&page);
     let most = page.len() + 64 * 1024;
     let rendered = render(&outline, Dialect::Logseq, &referring_to_emoji(), most);
     let markdown = &rendered.markdown;
@@ -431,7 +445,7 @@ fn deep_blocks_of_many_lines_are_cut_at_the_most_a_page_is() {
         .collect();
     let nested = nested.concat();
     let page = format!("{nested}{}", "x\n".repeat(200_000));
-    let outline = parse_outline(&page);
+    let outline = outline_of(&page);
     let most = 256 * 1024;
     let rendered = render(&outline, Dialect::Logseq, &References::new(), most);
     assert!(rendered.cut, "said to be cut");
@@ -448,7 +462,7 @@ fn the_pages_of_an_export_grow_by_no_more_than_its_room() {
     let pages: Vec<OutlinePage> = (0..2)
         .map(|n| OutlinePage {
             title: format!("Page {n}"),
-            outline: parse_outline(&format!("- block\n  id:: a\n- {}", "((a))".repeat(10_000))),
+            outline: outline_of(&format!("- block\n  id:: a\n- {}", "((a))".repeat(10_000))),
             ..OutlinePage::default()
         })
         .collect();
@@ -456,7 +470,7 @@ fn the_pages_of_an_export_grow_by_no_more_than_its_room() {
     let room = 100 * 1024;
     let mut exported = Exported::new(ImportFormat::Logseq);
     exported.growth = room;
-    add_pages(&mut exported, pages, Dialect::Logseq);
+    add_pages(&mut exported, pages, Dialect::Logseq).expect("within what an import holds");
     let written: usize = exported.notes.iter().map(|note| note.markdown.len()).sum();
     assert!(
         written <= plain + room,
@@ -481,4 +495,182 @@ async fn a_roam_file_is_read_within_the_deadline() {
     std::fs::remove_file(&path).expect("remove the export");
     assert!(late.is_err(), "past the deadline it is refused");
     assert_eq!(read.expect("within it, read").notes.len(), 1);
+}
+
+/// The nodes of `kind` in the body `markdown` makes, as the import converts it.
+fn converted(markdown: &str, kind: &str) -> Vec<serde_json::Value> {
+    let made = markdown_to_blocks_with_wikilinks(
+        markdown,
+        BodyContext::Document,
+        32,
+        &mut ExternalOnlyResolver,
+    )
+    .expect("converted");
+    let mut found = Vec::new();
+    let mut stack: Vec<&serde_json::Value> = made.nodes.iter().collect();
+    while let Some(node) = stack.pop() {
+        if node["type"] == kind {
+            found.push(node.clone());
+        }
+        if let Some(children) = node["content"].as_array() {
+            stack.extend(children);
+        }
+    }
+    found
+}
+
+#[test]
+fn a_list_under_a_task_is_its_child_where_the_converter_reads_it() {
+    let html = r#"<ul style="--en-todo:true;"><li style="--en-checked:false;">a</li>
+<ul style="--en-todo:true;"><li style="--en-checked:true;">b</li></ul></ul>"#;
+    let markdown = markdown_of(html);
+    assert_eq!(markdown, "- [ ] a\n  - [x] b");
+    let items = converted(&markdown, "taskItem");
+    assert_eq!(items.len(), 2, "two tasks, not one: {items:?}");
+    let checked: Vec<bool> = items
+        .iter()
+        .map(|i| i["attrs"]["checked"] == true)
+        .collect();
+    assert!(checked.contains(&true), "b keeps its done state: {items:?}");
+    let nested = items.iter().find(|item| item["attrs"]["checked"] == false);
+    let nested = nested
+        .and_then(|item| item["content"].as_array())
+        .expect("a");
+    assert!(
+        nested.iter().any(|node| node["type"] == "taskList"),
+        "b is under a: {nested:?}"
+    );
+    // What follows a task's first line stands where its text does, not as code.
+    let markdown = markdown_of(r#"<ul style="--en-todo:true;"><li><p>a</p><p>more</p></li></ul>"#);
+    assert_eq!(markdown, "- [ ] a\n\n  more");
+    assert!(converted(&markdown, "codeBlock").is_empty(), "{markdown:?}");
+}
+
+#[test]
+fn what_the_reader_read_before_it_stopped_is_written() {
+    // Elements open past what the reader keeps: it stops there.
+    let html = format!("<p>first</p>{}", "<div>".repeat(1_000));
+    let note = note_markdown(&html, Duration::from_secs(5), &mut |_| None);
+    assert!(note.cut, "said to be cut");
+    assert_eq!(note.markdown, "first", "what was read is kept");
+}
+
+#[test]
+fn a_bar_in_the_code_or_address_of_a_cell_stays_in_its_cell() {
+    let html = r#"<table><tr><th>h</th></tr><tr><td><code>a|b</code> <a href="https://e.com/?q=a|b">x|y</a></td></tr></table>"#;
+    let markdown = markdown_of(html);
+    assert_eq!(
+        markdown,
+        "| h |\n| --- |\n| `a\\|b` [x\\|y](https://e.com/?q=a\\|b) |"
+    );
+    let cells = converted(&markdown, "tableCell");
+    assert_eq!(cells.len(), 1, "one cell under the one head: {cells:?}");
+    let text: String = cells[0]["content"][0]["content"]
+        .as_array()
+        .expect("the cell's text")
+        .iter()
+        .filter_map(|node| node["text"].as_str())
+        .collect();
+    assert_eq!(text, "a|b x|y", "{cells:?}");
+}
+
+#[test]
+fn a_fence_is_closed_by_its_own_letter_at_least_as_long() {
+    let outline = outline_of("- ````\n  ```\n  id:: kept\n  ````\n- ~~~\n  - not a block\n  ~~~");
+    assert_eq!(outline.blocks.len(), 2, "{:?}", outline.blocks);
+    assert_eq!(outline.blocks[0].text, "````\n```\nid:: kept\n````");
+    assert_eq!(outline.blocks[0].uid, None, "a line of code is no property");
+    assert_eq!(outline.blocks[1].text, "~~~\n- not a block\n~~~");
+    let out = inline(
+        "````\n```\n__a__\n````\n__b__",
+        Dialect::Roam,
+        &References::new(),
+        &mut unbounded(),
+    );
+    assert_eq!(out, "````\n```\n__a__\n````\n*b*");
+}
+
+#[test]
+fn an_outline_is_refused_once_its_blocks_and_lines_hold_more_than_its_room() {
+    // Each block takes its own size and its text: a hundred fit a room of that, not 101.
+    let most = 100 * (size_of::<OutlineBlock>() + 1);
+    let outline = parse_outline(&"- a\n".repeat(100), &mut Held::new(most));
+    assert_eq!(outline.expect("within the room").blocks.len(), 100);
+    let refused = parse_outline(&"- a\n".repeat(101), &mut Held::new(most));
+    assert_eq!(refused.expect_err("past the room").status(), 413);
+    // Empty blocks, bare lines and the lines of one block are each taken as read.
+    let one_block = format!("- a\n{}", "  b\n".repeat(100_000));
+    let lines = ["-\n", "\n"].map(|line| line.repeat(100_000));
+    for page in lines.iter().chain([&one_block]) {
+        let refused = parse_outline(page, &mut Held::new(64 * 1024));
+        let refused = refused.expect_err("past the room");
+        assert_eq!(refused.status(), 413, "{refused}");
+    }
+}
+
+#[test]
+fn a_roam_export_is_refused_as_it_is_read_once_it_holds_more_than_its_room() {
+    // Past the room after a few blocks; what follows is not even JSON, and is not read.
+    let json = format!(
+        r#"[{{"title":"p","children":[{}{{}}]}}] not JSON"#,
+        "{},".repeat(1_000)
+    );
+    let mut exported = Exported::new(ImportFormat::Roam);
+    exported.held = Held::new(16 * size_of::<OutlineBlock>());
+    let read = add_roam_json(&mut exported, json.as_bytes(), 120, 10_000);
+    assert!(
+        matches!(&read, Err(Unread::Refused(error)) if error.status() == 413),
+        "{read:?}"
+    );
+    assert!(exported.notes.is_empty(), "nothing added");
+    // Past the pages an import makes, before they are held.
+    let pages = format!("[{}{{}}] not JSON", "{},".repeat(20));
+    let mut exported = Exported::new(ImportFormat::Roam);
+    let read = add_roam_json(&mut exported, pages.as_bytes(), 120, 10);
+    assert!(matches!(read, Err(Unread::Refused(_))), "{read:?}");
+    // A JSON that is not Roam's is told apart from one too large.
+    let mut exported = Exported::new(ImportFormat::Roam);
+    let read = add_roam_json(&mut exported, br#"{"pages": 1}"#, 120, 10);
+    assert!(matches!(read, Err(Unread::NotRoam(_))), "{read:?}");
+}
+
+#[test]
+fn a_keep_note_keeps_the_first_of_what_it_lists_and_says_so() {
+    let attachments = vec![serde_json::json!({}); 2_000];
+    let labels: Vec<serde_json::Value> = (0..100)
+        .map(|n| serde_json::json!({ "name": format!("l{n}") }))
+        .collect();
+    let note = serde_json::json!({
+        "title": "Many", "textContent": "x", "attachments": attachments, "labels": labels,
+    });
+    let mut exported = Exported::new(ImportFormat::Keep);
+    read_note(&mut exported, "Keep/many.json", &note.to_string(), 64).expect("read");
+    let [note] = exported.notes.as_slice() else {
+        panic!("one note: {:?}", exported.notes);
+    };
+    assert_eq!(note.markdown.matches("[📎 ").count(), 1_000, "files kept");
+    assert_eq!(note.tags.len(), 64, "labels kept");
+    let warnings = &exported.summary.warnings;
+    let cut = warnings
+        .iter()
+        .filter(|w| w.code == ImportWarningCode::ContentTruncated);
+    assert_eq!(cut.count(), 1, "{warnings:?}");
+    // Its text is written to the most a note is, and the notes of an export to what an
+    // import holds.
+    let long = serde_json::json!({ "textContent": "*".repeat(BODY_MAX_BYTES + 1) });
+    let mut exported = Exported::new(ImportFormat::Keep);
+    read_note(&mut exported, "Keep/long.json", &long.to_string(), 64).expect("read");
+    assert!(
+        exported.notes[0].markdown.len() <= 2 * BODY_MAX_BYTES,
+        "written to the most"
+    );
+    let warnings = &exported.summary.warnings;
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.code == ImportWarningCode::ContentTruncated)
+    );
+    exported.held = Held::new(1024);
+    let refused = read_note(&mut exported, "Keep/long.json", &long.to_string(), 64);
+    assert_eq!(refused.expect_err("past what is held").status(), 413);
 }

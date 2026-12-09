@@ -5,9 +5,15 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::mem::size_of;
+use std::rc::Rc;
+
+use super::held::Held;
+use crate::error::AppError;
 
 mod syntax;
 
+use syntax::Fence;
 pub(super) use syntax::inline;
 
 /// The deepest blocks nest on a page: one deeper is written at this depth.
@@ -57,18 +63,26 @@ impl Outline {
     }
 }
 
+/// What a block holds beside its text.
+const BLOCK_BYTES: usize = size_of::<OutlineBlock>();
+
 /// The outline of a page written in Markdown (Logseq's pages, Roam's Markdown export).
-pub(super) fn parse_outline(text: &str) -> Outline {
+/// Each block, and each line it holds, is taken from `held` as it is read.
+///
+/// # Errors
+///
+/// 413 once `held` is spent.
+pub(super) fn parse_outline(text: &str, held: &mut Held) -> Result<Outline, AppError> {
     let mut outline = Outline::default();
-    let mut preamble: Vec<&str> = Vec::new();
+    let mut preamble = String::new();
     let mut widths: Vec<usize> = Vec::new();
     let mut last_width = 0;
-    let mut fenced = false;
-    for line in text.lines() {
+    let mut fence = Fence::default();
+    for (index, line) in text.lines().enumerate() {
         let line = line.trim_end_matches('\r');
         let rest = line.trim_start_matches([' ', '\t']);
         let width = columns(&line[..line.len() - rest.len()]);
-        let bullet = !fenced
+        let bullet = !fence.is_open()
             && (rest == "-" || rest.starts_with("- ") || rest == "*" || rest.starts_with("* "));
         if bullet {
             while widths.last().is_some_and(|&open| open >= width) {
@@ -78,7 +92,8 @@ pub(super) fn parse_outline(text: &str) -> Outline {
             widths.push(width);
             last_width = width;
             let content = rest[1..].trim_start();
-            fenced ^= content.starts_with("```");
+            fence.code(content);
+            held.take(BLOCK_BYTES + content.len())?;
             outline.blocks.push(OutlineBlock {
                 depth,
                 text: content.to_owned(),
@@ -86,14 +101,21 @@ pub(super) fn parse_outline(text: &str) -> Outline {
             });
         } else if let Some(block) = outline.blocks.last_mut() {
             let continued = strip_columns(line, last_width + 2);
-            fenced ^= continued.trim_start().starts_with("```");
+            fence.code(continued);
+            held.take(continued.len() + 1)?;
             block.text.push('\n');
             block.text.push_str(continued);
         } else {
-            preamble.push(line);
+            fence.code(line);
+            held.take(line.len() + 1)?;
+            if index > 0 {
+                preamble.push('\n');
+            }
+            preamble.push_str(line);
         }
     }
-    let (properties, rest) = split_properties(&preamble.join("\n"), &PAGE_PROPERTIES);
+    outline.blocks.shrink_to_fit();
+    let (properties, rest) = split_properties(&preamble, &PAGE_PROPERTIES);
     outline.properties = properties;
     rest.trim().clone_into(&mut outline.preamble);
     // The page properties of a page without a preamble are those of its first block.
@@ -119,7 +141,14 @@ pub(super) fn parse_outline(text: &str) -> Outline {
         }
     }
     outline.properties.extend(page);
-    outline
+    Ok(outline)
+}
+
+/// What `outline` holds, as [`parse_outline`] took it.
+pub(super) fn outline_bytes(outline: &Outline) -> usize {
+    let blocks = outline.blocks.iter();
+    let blocks: usize = blocks.map(|block| BLOCK_BYTES + block.text.len()).sum();
+    blocks.saturating_add(outline.preamble.len())
 }
 
 /// The properties of a block the import reads.
@@ -132,18 +161,25 @@ const PAGE_PROPERTIES: [&str; 6] = ["id", "collapsed", "heading", "title", "alia
 /// property, and any line of fenced code, stays as text.
 fn split_properties(text: &str, read: &[&str]) -> (Vec<(String, String)>, String) {
     let mut properties = Vec::new();
-    let mut rest: Vec<&str> = Vec::new();
-    let mut fenced = false;
+    let mut rest = String::with_capacity(text.len());
+    let mut kept = 0_usize;
+    let mut fence = Fence::default();
     for line in text.lines() {
-        fenced ^= line.matches("```").count() % 2 == 1;
+        let code = fence.code(line);
         match property(line) {
-            Some((key, value)) if !fenced && read.contains(&key.as_str()) => {
+            Some((key, value)) if !code && read.contains(&key.as_str()) => {
                 properties.push((key, value));
             }
-            _ => rest.push(line),
+            _ => {
+                if kept > 0 {
+                    rest.push('\n');
+                }
+                kept += 1;
+                rest.push_str(line);
+            }
         }
     }
-    (properties, rest.join("\n"))
+    (properties, rest)
 }
 
 /// The key, in small letters, and value of a property line (`key:: value`).
@@ -177,7 +213,8 @@ fn strip_columns(line: &str, most: usize) -> &str {
 /// What a block reference (`((uid))`) reaches: the page and the block's text.
 #[derive(Debug, Clone)]
 pub(super) struct Referred {
-    pub(super) page_id: String,
+    /// The page's identifier, shared by every block of the page.
+    pub(super) page_id: Rc<str>,
     pub(super) text: String,
 }
 

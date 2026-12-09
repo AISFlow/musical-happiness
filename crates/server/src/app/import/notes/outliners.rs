@@ -5,6 +5,8 @@
 //! `일간 노트 / Journals` by year and month. `[[links]]`, `#[[tags]]` and `((block
 //! references))` are resolved across the pages, by title, alias and identifier.
 
+use std::mem::size_of;
+use std::rc::Rc;
 use std::time::Instant;
 
 use fvoci_model::{BODY_MAX_BYTES, new_id};
@@ -14,10 +16,13 @@ use super::super::bundle::{SafeBundle, percent_decode_utf8};
 use super::super::summary::{BundleLimits, ImportFormat, ImportWarningCode};
 use super::bear_apple::common_root;
 use super::google_keep::has_extension;
+use super::held::Held;
 use super::outline::{
-    Dialect, Outline, References, Referred, parse_outline, plain_bytes, reference_text, render,
+    Dialect, Outline, References, Referred, outline_bytes, parse_outline, plain_bytes,
+    reference_text, render,
 };
 use super::roam::{MOST_ROAM_JSON_BYTES, add_roam_json, daily_date, day_names};
+use super::roam_json::Unread;
 use super::{Exported, Note, note_text, off_runtime};
 use crate::error::AppError;
 
@@ -27,6 +32,9 @@ const NOT_PAGES: [&str; 4] = ["logseq/", ".recycle/", "bak/", "version-files/"];
 const MOST_ROAM_JSON_DEPTH: usize = 120;
 /// The most bytes one page is written to: a body holds at most [`BODY_MAX_BYTES`].
 const MOST_PAGE_BYTES: usize = 2 * BODY_MAX_BYTES;
+/// What a block reference holds beside its identifier and text: its entry in the
+/// [`References`] of an export, with room for the table to grow.
+const REFERENCE_BYTES: usize = 2 * size_of::<(String, Referred)>();
 
 /// A page of an outliner, before it is a note.
 #[derive(Debug, Default)]
@@ -78,11 +86,14 @@ pub(super) async fn read_outliner(
                 exported.assets.offer(entry);
                 continue;
             };
-            let (path, below) = (entry.path.clone(), below.to_owned());
-            let page = off_runtime(limits, deadline, move || {
-                Ok(page_of(&path, &below, &text, dialect))
+            let (path, below, mut held) = (entry.path.clone(), below.to_owned(), exported.held);
+            let read = off_runtime(limits, deadline, move || {
+                let page = page_of(&path, &below, &text, dialect, &mut held)?;
+                Ok((page, held))
             });
-            pages.push(page.await?);
+            let page;
+            (page, exported.held) = read.await?;
+            pages.push(page);
         } else if dialect == Dialect::Roam && has_extension(below, "json") {
             let summary = &mut exported.summary;
             let read = note_text(bundle, entry, MOST_ROAM_JSON_BYTES, deadline, summary);
@@ -90,8 +101,19 @@ pub(super) async fn read_outliner(
                 continue;
             };
             let depth = limits.max_json_nesting_depth.max(MOST_ROAM_JSON_DEPTH);
+            let (path, most_pages) = (entry.path.clone(), limits.max_entries);
             exported = off_runtime(limits, deadline, move || {
-                add_roam_json(&mut exported, text.as_bytes(), depth)?;
+                let most_pages = usize::try_from(most_pages).unwrap_or(usize::MAX);
+                match add_roam_json(&mut exported, text.as_bytes(), depth, most_pages) {
+                    Ok(()) => {}
+                    Err(Unread::Refused(error)) => return Err(error),
+                    // One JSON of a Roam export that is not Roam's is passed over.
+                    Err(Unread::NotRoam(reason)) => exported.summary.push_skipped(
+                        ImportWarningCode::UnsupportedEntrySkipped,
+                        &path,
+                        format!("not a Roam JSON export: {reason}"),
+                    ),
+                }
                 Ok(exported)
             })
             .await?;
@@ -107,7 +129,7 @@ pub(super) async fn read_outliner(
         }
     }
     exported = off_runtime(limits, deadline, move || {
-        add_pages(&mut exported, pages, dialect);
+        add_pages(&mut exported, pages, dialect)?;
         Ok(exported)
     })
     .await?;
@@ -122,11 +144,18 @@ pub(super) async fn read_outliner(
     Ok(exported)
 }
 
-/// The page of the Markdown `text` at `path` (`below` the graph's folder).
-fn page_of(path: &str, below: &str, text: &str, dialect: Dialect) -> OutlinePage {
+/// The page of the Markdown `text` at `path` (`below` the graph's folder), what it holds
+/// taken from `held` as it is read.
+fn page_of(
+    path: &str,
+    below: &str,
+    text: &str,
+    dialect: Dialect,
+    held: &mut Held,
+) -> Result<OutlinePage, AppError> {
     let name = below.rsplit('/').next().unwrap_or(below);
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    let outline = parse_outline(text);
+    let outline = parse_outline(text, held)?;
     let decoded = match dialect {
         Dialect::Logseq => {
             let joined = stem.replace("___", "/");
@@ -155,7 +184,7 @@ fn page_of(path: &str, below: &str, text: &str, dialect: Dialect) -> OutlinePage
             (*last).clone_into(&mut shown);
         }
     }
-    OutlinePage {
+    Ok(OutlinePage {
         title: shown,
         outline,
         day,
@@ -164,23 +193,36 @@ fn page_of(path: &str, below: &str, text: &str, dialect: Dialect) -> OutlinePage
         base_dir: path.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned(),
         path: Some(path.to_owned()),
         ..OutlinePage::default()
-    }
+    })
 }
 
 /// Adds `pages` to `exported` as notes, their block references resolved across them. Each
 /// is written to at most [`MOST_PAGE_BYTES`], and all of them grow past what they were
 /// read from by no more than the export's room ([`Exported::growth`]); a page cut there
-/// is said so.
-pub(super) fn add_pages(exported: &mut Exported, pages: Vec<OutlinePage>, dialect: Dialect) {
-    let ids: Vec<String> = pages.iter().map(|_| new_id()).collect();
+/// is said so. What a page's outline held is given back as it is written.
+///
+/// # Errors
+///
+/// 413 once what the notes and their references hold is past [`Exported::held`].
+pub(super) fn add_pages(
+    exported: &mut Exported,
+    mut pages: Vec<OutlinePage>,
+    dialect: Dialect,
+) -> Result<(), AppError> {
+    let ids: Vec<Rc<str>> = pages.iter().map(|_| Rc::from(new_id())).collect();
     let mut references = References::new();
-    for (page, id) in pages.iter().zip(&ids) {
-        for block in &page.outline.blocks {
-            if let Some(uid) = &block.uid {
-                references.entry(uid.clone()).or_insert_with(|| Referred {
-                    page_id: id.clone(),
-                    text: reference_text(&block.text, dialect),
-                });
+    // What the references hold, their identifiers taken when their blocks were read.
+    let mut referred = 0;
+    for (page, id) in pages.iter_mut().zip(&ids) {
+        for block in &mut page.outline.blocks {
+            if let Some(uid) = block.uid.take()
+                && !references.contains_key(&uid)
+            {
+                let text = reference_text(&block.text, dialect);
+                exported.held.take(REFERENCE_BYTES + text.len())?;
+                referred += REFERENCE_BYTES + text.len() + uid.len();
+                let page_id = Rc::clone(id);
+                references.insert(uid, Referred { page_id, text });
             }
         }
     }
@@ -188,6 +230,7 @@ pub(super) fn add_pages(exported: &mut Exported, pages: Vec<OutlinePage>, dialec
         let plain = plain_bytes(&page.outline);
         let most = plain.saturating_add(exported.growth).min(MOST_PAGE_BYTES);
         let rendered = render(&page.outline, dialect, &references, most);
+        exported.held.give_back(outline_bytes(&page.outline));
         let grown = rendered.markdown.len().saturating_sub(plain);
         exported.growth = exported.growth.saturating_sub(grown);
         if rendered.cut {
@@ -208,8 +251,8 @@ pub(super) fn add_pages(exported: &mut Exported, pages: Vec<OutlinePage>, dialec
             }
             None => page.title,
         };
-        exported.notes.push(Note {
-            id,
+        exported.push(Note {
+            id: id.to_string(),
             title,
             markdown,
             base_dir: page.base_dir,
@@ -221,8 +264,11 @@ pub(super) fn add_pages(exported: &mut Exported, pages: Vec<OutlinePage>, dialec
             tags,
             aliases,
             ..Note::default()
-        });
+        })?;
     }
+    drop(references);
+    exported.held.give_back(referred);
+    Ok(())
 }
 
 /// The day a Logseq journal's file is named for (`2024_01_31`, `2024-01-31`).

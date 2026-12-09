@@ -2,6 +2,7 @@
 //! references, embeds and tags, and Roam's aliases, italics and highlights. Code (a
 //! fenced block, a span in backticks) is left as it is written.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use super::super::markdown_text::escaped;
@@ -22,13 +23,10 @@ pub(in super::super) fn inline(
     // Code is copied and prose rewritten as they are found, nothing listed first: a
     // block may be one long run of backticks.
     let mut out = String::with_capacity(text.len());
-    let mut fenced = false;
+    let mut fence = Fence::default();
     for line in text.split_inclusive('\n') {
-        // A fence (```` ``` ````) may close at the end of a line, as Roam writes one.
-        let ticks = line.matches("```").count();
-        if fenced || ticks > 0 {
+        if fence.code(line) {
             out.push_str(line);
-            fenced ^= ticks % 2 == 1;
             continue;
         }
         let mut rest = line;
@@ -38,33 +36,51 @@ pub(in super::super) fn inline(
                 break;
             };
             let end = open + 1 + close + 1;
-            out.push_str(&prose(&rest[..open], dialect, references, room));
+            prose(&mut out, &rest[..open], dialect, references, room);
             out.push_str(&rest[open..end]);
             rest = &rest[end..];
         }
-        out.push_str(&prose(rest, dialect, references, room));
+        prose(&mut out, rest, dialect, references, room);
     }
     out
 }
 
-/// [`inline`] for text that holds no code.
-fn prose(text: &str, dialect: Dialect, references: &References, room: &mut usize) -> String {
-    if text.is_empty() {
-        return String::new();
+/// [`inline`] for text that holds no code, written onto `out`. Each step copies the text
+/// only where it has something to change, so no more than two copies are held at once.
+fn prose(
+    out: &mut String,
+    text: &str,
+    dialect: Dialect,
+    references: &References,
+    room: &mut usize,
+) {
+    const EMBEDS: [(&str, &str); 5] = [
+        ("{{embed: ((", "(("),
+        ("{{embed ((", "(("),
+        ("{{[[embed]]: ((", "(("),
+        ("))}}", "))"),
+        ("#[[", "[["),
+    ];
+    let mut text = Cow::Borrowed(text);
+    for (from, to) in EMBEDS {
+        if text.contains(from) {
+            text = Cow::Owned(text.replace(from, to));
+        }
     }
-    let mut out = text
-        .replace("{{embed: ((", "((")
-        .replace("{{embed ((", "((")
-        .replace("{{[[embed]]: ((", "((")
-        .replace("))}}", "))")
-        .replace("#[[", "[[");
-    out = replace_block_refs(&out, references, room);
+    if text.contains("((") {
+        text = Cow::Owned(replace_block_refs(&text, references, room));
+    }
     if dialect == Dialect::Roam {
-        out = roam_aliases(&out);
-        out = pairs(&out, "__", "*");
-        out = pairs(&out, "^^", "");
+        if text.contains("]([[") {
+            text = Cow::Owned(roam_aliases(&text));
+        }
+        for (mark, with) in [("__", "*"), ("^^", "")] {
+            if text.contains(mark) {
+                text = Cow::Owned(pairs(&text, mark, with));
+            }
+        }
     }
-    out
+    out.push_str(&text);
 }
 
 /// `((uid))` as the text of the block it names and a reference to its page, while that
@@ -133,41 +149,88 @@ fn roam_aliases(text: &str) -> String {
 
 /// Each pair of `mark` on a line as `with` on both sides; one left alone stays, and so
 /// does one in an address (a word with `://` in it, or a link's destination after `](`),
-/// where it is part of it.
+/// where it is part of it. A line is read once from start to end, each pair written as
+/// its closing mark is found.
 fn pairs(text: &str, mark: &str, with: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
-        let marks = marks_outside_addresses(line, mark);
-        let paired = marks.len() / 2 * 2;
+        // Where the line is written up to, and the mark that opened a pair, if one did.
         let mut from = 0;
-        for &at in &marks[..paired] {
-            out.push_str(&line[from..at]);
-            out.push_str(with);
-            from = at + mark.len();
+        let mut opened: Option<usize> = None;
+        let mut address = false;
+        let mut at = 0;
+        while let Some(ch) = line[at..].chars().next() {
+            let rest = &line[at..];
+            if !address && rest.starts_with(mark) {
+                if let Some(open) = opened.take() {
+                    out.push_str(&line[from..open]);
+                    out.push_str(with);
+                    out.push_str(&line[open + mark.len()..at]);
+                    out.push_str(with);
+                    from = at + mark.len();
+                } else {
+                    opened = Some(at);
+                }
+                at += mark.len();
+                continue;
+            }
+            if ch.is_whitespace() {
+                address = false;
+            } else if rest.starts_with("://") || rest.starts_with("](") {
+                address = true;
+            }
+            at += ch.len_utf8();
         }
         out.push_str(&line[from..]);
     }
     out
 }
 
-/// Where `mark` begins in `line` outside an address, read once from start to end.
-fn marks_outside_addresses(line: &str, mark: &str) -> Vec<usize> {
-    let mut marks = Vec::new();
-    let mut address = false;
-    let mut at = 0;
-    while let Some(ch) = line[at..].chars().next() {
-        let rest = &line[at..];
-        if !address && rest.starts_with(mark) {
-            marks.push(at);
-            at += mark.len();
-            continue;
-        }
-        if ch.is_whitespace() {
-            address = false;
-        } else if rest.starts_with("://") || rest.starts_with("](") {
-            address = true;
-        }
-        at += ch.len_utf8();
+/// Where a fenced block of code opens and closes, a line at a time. A fence is a run of
+/// three or more backticks or tildes at the start of a line; it is closed by a run of the
+/// same letter at least as long, alone on its line or, for backticks, at the end of a
+/// line of code, as Roam writes one (```` ```clojure … (code)``` ````).
+#[derive(Debug, Default, Clone, Copy)]
+pub(in super::super) struct Fence {
+    /// The letter of the open fence and how many of it it is.
+    open: Option<(char, usize)>,
+}
+
+impl Fence {
+    /// Whether a fence is open: what follows is code until it closes.
+    pub(in super::super) const fn is_open(&self) -> bool {
+        self.open.is_some()
     }
-    marks
+
+    /// Whether `line`, the next of the text, is code: inside a fence, or one that opens or
+    /// closes it.
+    pub(in super::super) fn code(&mut self, line: &str) -> bool {
+        let line = line.trim();
+        if let Some((letter, length)) = self.open {
+            let closes = run_at_end(line, letter) >= length
+                && (letter == '`' || line.chars().all(|c| c == letter));
+            if closes {
+                self.open = None;
+            }
+            return true;
+        }
+        let Some(letter) = line.chars().next().filter(|c| matches!(c, '`' | '~')) else {
+            return false;
+        };
+        let length = line.chars().take_while(|&c| c == letter).count();
+        if length < 3 {
+            return false;
+        }
+        // Opened and closed on one line, as Roam writes a line of code.
+        let closed = letter == '`' && run_at_end(&line[length..], letter) >= length;
+        if !closed {
+            self.open = Some((letter, length));
+        }
+        true
+    }
+}
+
+/// How many of `letter` `text` ends with.
+fn run_at_end(text: &str, letter: char) -> usize {
+    text.chars().rev().take_while(|&c| c == letter).count()
 }

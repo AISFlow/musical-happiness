@@ -1,6 +1,8 @@
 //! Writing Markdown that reads back as what was meant: text escaped, code fenced longer
 //! than any run of backticks in it, and destinations that hold no space or parenthesis.
 
+use std::borrow::Cow;
+
 /// The ASCII letters Markdown (`CommonMark` with GitHub's tables, strikethrough and task
 /// lists, and `[[wikilinks]]`) may read as markup, each written after a `\`.
 const MARKUP: &[char] = &[
@@ -27,23 +29,26 @@ pub(super) fn escaped(text: &str) -> String {
 }
 
 /// The plain text of a note (a Keep note, a `.txt`) as Markdown: its lines as they were,
-/// a blank line between paragraphs, every letter escaped.
+/// a blank line between paragraphs, every letter escaped. Each line is written as it is
+/// read, so a text of many short lines costs no more than one of few.
 pub(super) fn plain_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + text.len() / 8);
-    for (index, paragraph) in text.replace("\r\n", "\n").split("\n\n").enumerate() {
-        let lines: Vec<String> = paragraph
-            .lines()
-            .map(|line| escaped(line.trim_end()))
-            .filter(|line| !line.is_empty())
-            .collect();
-        if lines.is_empty() {
-            continue;
+    let text = if text.contains('\r') {
+        Cow::Owned(text.replace("\r\n", "\n"))
+    } else {
+        Cow::Borrowed(text)
+    };
+    for paragraph in text.split("\n\n") {
+        let lines = paragraph.lines().map(str::trim_end);
+        for (index, line) in lines.filter(|line| !line.is_empty()).enumerate() {
+            if index > 0 {
+                // A line break of the note is a line break of the paragraph.
+                out.push_str("\\\n");
+            } else if !out.is_empty() {
+                out.push_str("\n\n");
+            }
+            escape_into(&mut out, line);
         }
-        if index > 0 && !out.is_empty() {
-            out.push_str("\n\n");
-        }
-        // A line break of the note is a line break of the paragraph.
-        out.push_str(&lines.join("\\\n"));
     }
     out
 }

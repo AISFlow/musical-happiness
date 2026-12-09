@@ -156,7 +156,7 @@ pub(super) fn add_note(
         .filter(|tag| !tag.is_empty() && seen.insert(*tag))
         .map(str::to_owned)
         .collect();
-    exported.notes.push(Note {
+    exported.push(Note {
         id: new_id(),
         title,
         markdown,
@@ -164,8 +164,7 @@ pub(super) fn add_note(
         updated: enex_time(&parts.updated),
         tags,
         ..Note::default()
-    });
-    Ok(())
+    })
 }
 
 /// Stages the attachments of a note, each once, by the MD5 `<en-media>` names it by. One

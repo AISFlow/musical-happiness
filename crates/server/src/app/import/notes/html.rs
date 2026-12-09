@@ -110,13 +110,12 @@ pub(super) fn note_markdown(
         quotes: 0,
         tables: 0,
         room: MOST_WRITTEN_BYTES,
-        note: HtmlNote {
-            cut: page.is_cut(),
-            ..HtmlNote::default()
-        },
+        note: HtmlNote::default(),
     };
     let chunks = writer.blocks(root);
     let mut note = writer.note;
+    // What the reader read is written whole even where it stopped before the end.
+    note.cut |= page.is_cut();
     note.markdown = join(&chunks);
     note.title = title.or_else(|| first_heading(&page));
     note

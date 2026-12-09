@@ -2,7 +2,7 @@
 //! tasks, nested as the items that hold them are, or as a list right inside a list is.
 
 use super::super::html_parts::{
-    Chunk, Line, flush, has_style, indent_after_first, join, join_item,
+    Chunk, Line, flush, has_style, indent_after_first, item_pad, join, join_item,
 };
 use super::{Kind, MOST_LISTS, Writer};
 
@@ -81,7 +81,7 @@ impl Writer<'_, '_> {
             if !self.spend(item.len()) {
                 break;
             }
-            pad = mark.chars().count();
+            pad = item_pad(&mark);
             written.push(item);
         }
         self.lists -= 1;
@@ -95,7 +95,7 @@ impl Writer<'_, '_> {
 
     /// A list right inside a list, not in an item of it (`ul > ul`, as the editors of
     /// Evernote and Apple Notes nest one): under the item before it, indented by `pad` as
-    /// that item's text is, or on its own where no item came before it.
+    /// what that item holds is, or on its own where no item came before it.
     fn nested_list(&mut self, node: usize, pad: usize, written: &mut Vec<String>) {
         let mut nested = Vec::new();
         self.list(node, &mut nested);
