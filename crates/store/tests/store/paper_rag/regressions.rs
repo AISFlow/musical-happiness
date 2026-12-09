@@ -118,11 +118,25 @@ async fn the_items_of_users_1_and_users_12_are_held_in_one_order() {
             citekey: None,
         })
         .into();
-    let imported = test
+    let private = test
         .batch_import_bibliography_items(
             &alice,
             &test.workspace_id,
             PaperVisibilityKind::Owner,
+            &entries,
+        )
+        .await
+        .expect("a private import");
+    assert_eq!(
+        (private.updated, private.left_shared),
+        (0, 2),
+        "a private import leaves the shared items as they are: {private:?}"
+    );
+    let imported = test
+        .batch_import_bibliography_items(
+            &alice,
+            &test.workspace_id,
+            PaperVisibilityKind::Workspace,
             &entries,
         )
         .await

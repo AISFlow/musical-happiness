@@ -5148,7 +5148,7 @@
   "migrate_spreadsheet_s3": "Header column",
   "migrate_spreadsheet_t3": "Card property (status, date, number, text)",
   "migrate_spreadsheet_export": "Upload an .xlsx workbook or a UTF-8 / legacy-encoded .csv or .tsv file directly.",
-  "migrate_academic_s1": "Anki decks, notes & review history (.apkg)",
+  "migrate_academic_s1": "Anki decks, notes & review state (.apkg)",
   "migrate_academic_t1": "Your own FSRS flashcards, intervals kept",
   "migrate_academic_s2": "EndNote library (.xml / .enw), BibTeX & RIS",
   "migrate_academic_t2": "Paper library, matched by DOI or citekey",

@@ -24,6 +24,9 @@ pub(super) fn parse_enw(text: &str) -> Result<Vec<ParsedBibEntry>, BibliographyP
         let line = line.trim_end_matches('\r');
         if line.trim().is_empty() {
             finish(&mut current, &mut out);
+            if out.len() > MAX_BIBLIOGRAPHY_ENTRIES {
+                return Err(BibliographyParseError::TooManyEntries);
+            }
             continue;
         }
         if !is_enw_line(line) {

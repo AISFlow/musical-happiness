@@ -2,8 +2,9 @@
 //! `/w/{workspaceId}/migrations/{inspect,commit}` (the wire types are in `wire.rs`).
 //!
 //! An importer plugs into this hub by adding a [`MigrationFormat`] variant, one row in
-//! [`MIGRATION_REGISTRY`], its place in the one content sniffer (`sniff.rs`), and a
-//! match arm in `inspect.rs` and `commit.rs`. The academic formats of `29V` (Anki
+//! [`MIGRATION_REGISTRY`], its place in the two content sniffers
+//! (`inspect::dispatch_inspection` and `commit::sniff_commit_format`), and a match arm
+//! in `inspect.rs` and `commit.rs`. The academic formats of `29V` (Anki
 //! `.apkg`, EndNote XML / `.enw` / BibTeX / RIS, Common Cartridge `.imscc`) are
 //! inspected and committed in `academic.rs`.
 

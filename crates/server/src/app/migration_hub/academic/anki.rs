@@ -1,12 +1,12 @@
 //! An Anki deck (`.apkg`) through the hub. Its dry run counts the cards and the media
 //! they show. Its commit makes the importer's own FSRS cards, under their plan's
 //! `can_use_fsrs` and cap of cards, both asked before anything is stored. When the cards
-//! show media, a private course of the deck is made first with the media in one unit:
-//! it is the cards' deck, and a card's first medium is its source, opened in one click
-//! from a review. If the cards then cannot be stored, that course goes to the trash and
-//! the import fails as a whole. Asked to skip duplicates, a card whose kind, sides and
-//! cloze the importer has in the workspace already is skipped, so a deck imported twice
-//! adds only what is new.
+//! show media, a private course of the deck is made first with every medium they show in
+//! one unit: a card's first medium stored is its source, opened in one click from a
+//! review, and its deck is a tag. If the cards then cannot be stored, that course is
+//! deleted and purged and the import fails as a whole. Asked to skip duplicates, a card
+//! whose kind, sides and cloze the importer has in the workspace already is skipped, so a
+//! deck imported twice adds only what is new, and its course holds only their media.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -17,25 +17,28 @@ use fvoci_model::fsrs::{
 };
 use fvoci_model::{
     Block, BlockType, Container, ContainerKind, ContainerVisibility, JsonMap, PAGE_ORDER_FIELD,
-    WorkspaceRole, new_id, order_between,
+    new_id, order_between,
 };
 use serde_json::{Value, json};
+use unicode_normalization::UnicodeNormalization as _;
 
-use super::super::commit::{CommitJob, filter_duplicate_staged};
+use super::super::commit::CommitJob;
 use super::super::inspect::RawInspection;
 use super::super::registry::{MigrationFormat, MigrationTargetModule};
 use super::super::wire::MigrationSummary;
 use super::scan_limits;
 use crate::app::App;
 use crate::app::import::ImportOptions;
-use crate::app::import::anki::{AnkiDeck, AnkiDraft, MAX_APKG_BYTES, Scheduling, convert_anki};
+use crate::app::import::anki::{
+    AnkiDeck, AnkiDraft, Scheduling, check_package_size, convert_anki, keep_media_shown,
+};
 use crate::app::import::bundle::SafeBundle;
 use crate::app::import::cartridge::is_image;
 use crate::app::import::markdown::blocks_to_body;
 use crate::app::import::staged::{StagedArchive, StagedContainer};
 use crate::app::import::summary::{BundleLimits, ImportWarningCode, MAX_REPORTED_WARNINGS};
 use crate::auth::now_millis;
-use crate::error::{AppError, Reason};
+use crate::error::AppError;
 
 const PRODUCT: &str = "Anki";
 
@@ -53,13 +56,7 @@ async fn open_deck(
     limits: &BundleLimits,
     scheduling: Scheduling,
 ) -> Result<(SafeBundle, AnkiDeck), AppError> {
-    let size = tokio::fs::metadata(path)
-        .await
-        .map_err(|e| AppError::internal(format_args!("cannot stat the deck: {e}")))?
-        .len();
-    if size > MAX_APKG_BYTES {
-        return Err(AppError::payload_too_large(MAX_APKG_BYTES).with_reason(Reason::FileTooLarge));
-    }
+    check_package_size(path).await?;
     let tmp = app.config().tmp_dir();
     let bundle = SafeBundle::open(path, &tmp, scan_limits(limits)).await?;
     let deck = convert_anki(&bundle, &tmp, limits, scheduling, now_millis()).await?;
@@ -100,7 +97,6 @@ pub(in super::super) async fn inspect_anki(
 pub(in super::super) async fn commit_anki(
     app: &App,
     job: &CommitJob,
-    existing: &HashSet<(ContainerKind, String)>,
 ) -> Result<(MigrationSummary, String), AppError> {
     app.require_import_workspace(&job.workspace_id, &job.user_id)
         .await?;
@@ -112,13 +108,14 @@ pub(in super::super) async fn commit_anki(
         MigrationSummary::from_import(MigrationFormat::Anki, std::mem::take(&mut deck.summary));
     if job.skip_duplicates {
         skip_cards_held(app, job, &mut deck, &mut summary).await?;
+        keep_media_shown(&mut deck);
     }
     if deck.drafts.is_empty() {
         return Ok((summary, PRODUCT.to_owned()));
     }
     check_room(app, job, deck.drafts.len()).await?;
     let (course, files) =
-        store_media_course(app, job, &bundle, &deck, &limits, existing, &mut summary).await?;
+        store_media_course(app, job, &bundle, &deck, &limits, &mut summary).await?;
     let seeded: Vec<SeededFsrsCard> = deck
         .drafts
         .into_iter()
@@ -147,13 +144,8 @@ pub(in super::super) async fn commit_anki(
 async fn discard_course(app: &App, job: &CommitJob, course: &str) {
     let removed = match app.delete_container(course, &job.user_id).await {
         Ok(()) => {
-            app.purge_deleted_container(
-                &job.workspace_id,
-                course,
-                &job.user_id,
-                WorkspaceRole::Member,
-            )
-            .await
+            app.purge_deleted_container(&job.workspace_id, course, &job.user_id, job.role)
+                .await
         }
         Err(error) => Err(error),
     };
@@ -220,27 +212,20 @@ async fn skip_cards_held(
 }
 
 /// Makes the private course of the deck's media, when its cards show any, and the stored
-/// name of each medium in it.
+/// name of each medium in it. It is never skipped as a duplicate by its title: it is the
+/// source of the cards this import adds, whatever course has the deck's name.
 async fn store_media_course(
     app: &App,
     job: &CommitJob,
     bundle: &SafeBundle,
     deck: &AnkiDeck,
     limits: &BundleLimits,
-    existing: &HashSet<(ContainerKind, String)>,
     summary: &mut MigrationSummary,
 ) -> Result<(Option<String>, HashMap<String, String>), AppError> {
     if deck.media.is_empty() {
         return Ok((None, HashMap::new()));
     }
-    let mut staged = media_course(deck)?;
-    filter_duplicate_staged(&mut staged.containers, &mut staged.summary, existing);
-    for skipped in std::mem::take(&mut staged.summary.skipped) {
-        summary.push_skipped(skipped.code, skipped.item, skipped.reason);
-    }
-    if staged.containers.is_empty() {
-        return Ok((None, HashMap::new()));
-    }
+    let staged = media_course(deck)?;
     let options = ImportOptions {
         workspace_id: job.workspace_id.clone(),
         modified_by: job.user_id.clone(),
@@ -259,10 +244,15 @@ async fn store_media_course(
     let Some(course) = made.container_ids.into_iter().next() else {
         return Ok((None, HashMap::new()));
     };
-    let files = app
-        .store()
-        .get_files_of_container(&course)
-        .await?
+    let records = match app.store().get_files_of_container(&course).await {
+        Ok(records) => records,
+        Err(error) => {
+            discard_course(app, job, &course).await;
+            return Err(error.into());
+        }
+    };
+    // Stored under their names in NFC, as every file's name is (`CleanFilename`).
+    let files = records
         .into_iter()
         .map(|record| (record.name, record.stored_name))
         .collect();
@@ -315,7 +305,7 @@ fn media_course(deck: &AnkiDeck) -> Result<StagedArchive, AppError> {
     })
 }
 
-/// A draft as the card stored, its source its first medium. Its deck is its tag, not the
+/// A draft as the card stored, its source its first medium stored. Its deck is its tag, not the
 /// media course: a deck's course is the containers' (`ON DELETE SET NULL`), and the
 /// course going to the Trash and back would leave every card of it without one. The
 /// source is checked as it is followed, so it is the course's while the course is.
@@ -323,10 +313,14 @@ fn seed(draft: AnkiDraft, course: Option<&str>, files: &HashMap<String, String>)
     let AnkiDraft {
         mut card,
         schedule,
-        medium,
+        media,
     } = draft;
     card.source = course
-        .zip(medium.and_then(|name| files.get(&name).cloned()))
+        .zip(
+            media
+                .iter()
+                .find_map(|name| files.get(&name.nfc().collect::<String>()).cloned()),
+        )
         .map(|(course, stored)| FsrsSourceAnchor {
             kind: FsrsSourceKind::File,
             container_id: Some(course.to_owned()),

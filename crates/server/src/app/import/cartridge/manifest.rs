@@ -67,9 +67,11 @@ pub(super) fn read_manifest(bytes: &[u8]) -> Result<Manifest, ManifestError> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let mut walk = XmlWalk::new(bytes, MAX_DEPTH);
     let mut reading = Reading::default();
+    let mut rooted = false;
     loop {
         match walk.next_step()? {
             XmlStep::Open(element) => {
+                rooted = true;
                 if reading.path.is_empty() && element.name != "manifest" {
                     return Err(ManifestError::NotManifest);
                 }
@@ -82,7 +84,8 @@ pub(super) fn read_manifest(bytes: &[u8]) -> Result<Manifest, ManifestError> {
             }
             XmlStep::Close => reading.close(),
             XmlStep::Text(_) => {}
-            XmlStep::End => return Ok(reading.manifest),
+            XmlStep::End if rooted => return Ok(reading.manifest),
+            XmlStep::End => return Err(ManifestError::NotManifest),
         }
     }
 }
@@ -276,6 +279,12 @@ mod tests {
             read_manifest(b"<xml><records/></xml>"),
             Err(ManifestError::NotManifest)
         ));
+        for rootless in [&b""[..], b"<?xml version=\"1.0\"?>", b"<!-- no root -->"] {
+            assert!(
+                matches!(read_manifest(rootless), Err(ManifestError::NotManifest)),
+                "{rootless:?}"
+            );
+        }
         let deep = format!(
             "<manifest><organizations><organization>{}{}</organization></organizations></manifest>",
             "<item>".repeat(5_000),

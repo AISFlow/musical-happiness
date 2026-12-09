@@ -13,6 +13,7 @@ mod outline;
 mod qti;
 mod sources;
 
+use std::collections::HashSet;
 use std::time::Instant;
 
 use self::course::build_course;
@@ -21,6 +22,7 @@ use self::outline::plan_outline;
 pub(crate) use self::sources::is_image;
 use self::sources::{Entries, name_of};
 use super::bundle::SafeBundle;
+use super::bundle_stream::check_parse_deadline;
 use super::staged::StagedArchive;
 use super::summary::{BundleLimits, ImportSummary, ImportWarningCode};
 use crate::error::AppError;
@@ -82,14 +84,20 @@ pub(crate) async fn convert_cartridge(
     let manifest_text = bundle
         .read_text_before(&entries.list[manifest_entry], MAX_MANIFEST_BYTES, deadline)
         .await?;
-    let manifest = tokio::task::spawn_blocking(move || read_manifest(manifest_text.as_bytes()))
-        .await
-        .map_err(|e| AppError::internal(format_args!("manifest worker failed: {e}")))?
-        .map_err(|error| AppError::bad_request(error.to_string()))?;
-    let mut summary = ImportSummary::default();
-    let plan = plan_outline(&manifest, &entries, &mut summary);
+    // The manifest read and the outline planned off the runtime.
+    let (entries, plan, manifest_title, mut summary) = tokio::task::spawn_blocking(move || {
+        let manifest = read_manifest(manifest_text.as_bytes())
+            .map_err(|error| AppError::bad_request(error.to_string()))?;
+        let mut summary = ImportSummary::default();
+        let plan = plan_outline(&manifest, &entries, &mut summary);
+        Ok::<_, AppError>((entries, plan, manifest.title, summary))
+    })
+    .await
+    .map_err(|e| AppError::internal(format_args!("manifest worker failed: {e}")))??;
+    check_parse_deadline(deadline, limits.parse_timeout)?;
     let texts = read_sources(bundle, &entries, &plan, deadline, &mut summary).await?;
-    let title = course_title(manifest.title.as_deref(), upload_name);
+    let plan = without_empty(plan, &texts);
+    let title = course_title(manifest_title.as_deref(), upload_name);
     let bounds = (
         limits.max_file_bytes,
         limits.max_markdown_depth,
@@ -117,9 +125,8 @@ pub(crate) async fn convert_cartridge(
 
 /// The course's title: the manifest's, or the upload's name without its extension.
 fn course_title(manifest_title: Option<&str>, upload_name: &str) -> String {
-    let stem = name_of(upload_name)
-        .rsplit_once('.')
-        .map_or(upload_name, |(stem, _)| stem);
+    let name = name_of(upload_name);
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     let title = manifest_title
         .map(str::trim)
         .filter(|t| !t.is_empty())
@@ -133,9 +140,10 @@ fn course_title(manifest_title: Option<&str>, upload_name: &str) -> String {
     }
 }
 
-/// The text of each page, quiz, link and discussion of the plan, by entry: one that is
-/// too large, not UTF-8 or holds U+0000 is left out and counted, and so is every one
-/// past [`MAX_SOURCES_BYTES`] together.
+/// The text of each page, quiz, link and discussion of the plan, by entry, each read
+/// once and its bytes counted before it is: one that is too large, not UTF-8 or holds
+/// U+0000 is left out and counted, and so is every one past [`MAX_SOURCES_BYTES`]
+/// together.
 async fn read_sources(
     bundle: &SafeBundle,
     entries: &Entries,
@@ -144,6 +152,7 @@ async fn read_sources(
     summary: &mut ImportSummary,
 ) -> Result<Vec<Option<String>>, AppError> {
     let mut texts = vec![None; entries.list.len()];
+    let mut tried = HashSet::new();
     let mut spent = 0_u64;
     for planned in plan {
         let Planned::Unit {
@@ -154,7 +163,7 @@ async fn read_sources(
             continue;
         };
         let entry = &entries.list[*e];
-        if texts[*e].is_some() {
+        if !tried.insert(*e) {
             continue;
         }
         if spent.saturating_add(entry.unpacked_bytes) > MAX_SOURCES_BYTES {
@@ -165,14 +174,12 @@ async fn read_sources(
             );
             continue;
         }
+        spent = spent.saturating_add(entry.unpacked_bytes);
         match bundle
             .read_text_before(entry, MAX_SOURCE_BYTES, deadline)
             .await
         {
-            Ok(text) => {
-                spent = spent.saturating_add(entry.unpacked_bytes);
-                texts[*e] = Some(text);
-            }
+            Ok(text) => texts[*e] = Some(text),
             Err(error) if Instant::now() >= deadline => return Err(error),
             Err(error) => summary.push_skipped(
                 ImportWarningCode::UnsupportedEntrySkipped,
@@ -182,6 +189,34 @@ async fn read_sources(
         }
     }
     Ok(texts)
+}
+
+/// The plan without the units whose text could not be read (each counted already) and
+/// the chapters left without a unit, so that the course has neither empty.
+fn without_empty(plan: Vec<Planned>, texts: &[Option<String>]) -> Vec<Planned> {
+    let readable = |planned: &Planned| match planned {
+        Planned::Unit {
+            source: Source::Page(e) | Source::Quiz(e) | Source::LinkOrTopic(e),
+            ..
+        } => texts.get(*e).is_some_and(Option::is_some),
+        _ => true,
+    };
+    let mut units = plan.into_iter().filter(readable).peekable();
+    let mut kept = Vec::new();
+    while let Some(planned) = units.next() {
+        let empty_chapter = matches!(planned, Planned::Chapter(_))
+            && !matches!(
+                units.peek(),
+                Some(Planned::Unit {
+                    in_chapter: true,
+                    ..
+                })
+            );
+        if !empty_chapter {
+            kept.push(planned);
+        }
+    }
+    kept
 }
 
 #[cfg(test)]

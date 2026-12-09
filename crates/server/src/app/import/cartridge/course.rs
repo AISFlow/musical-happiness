@@ -148,6 +148,10 @@ pub(super) fn build_course(
             }
         }
     }
+    // The last unit's page may have been cut short by the deadline: no course of it.
+    if Instant::now() >= deadline {
+        return Err(parse_timeout_error(parse_timeout));
+    }
     for (path, reason) in std::mem::take(&mut writer.assets.left_out) {
         summary.push_skipped(ImportWarningCode::UnsupportedEntrySkipped, path, reason);
     }
