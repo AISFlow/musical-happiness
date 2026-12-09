@@ -12,8 +12,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::TaskPriority;
-use super::ics_rrule::parse_rrule;
+use super::ics_rrule::{count_until, parse_rrule};
 use super::ics_time::{parse_ics_date, resolve_iana_tz};
+use super::tasks_wire::{Kept, Loose, Shape};
 
 /// Parses task start/due date strings (with optional IANA/Windows `tz_hint` and `all_day`
 /// flag) into a validated fvoci `Date` property [`JsonMap`].
@@ -166,6 +167,33 @@ pub(super) fn parse_flexible_date(raw: &str) -> Option<Date> {
         }
     }
     None
+}
+
+/// Parses the repeat rule of a task that begins on `start`: an `RRULE` (its `COUNT`
+/// counted from `start`) or a Todoist phrase. What of it a card cannot keep is answered
+/// beside it, to be said.
+pub(crate) fn parse_task_recurrence(
+    raw: &str,
+    start: Option<Date>,
+) -> (Option<Recurrence>, Option<String>) {
+    let trimmed = raw.trim();
+    let upper = trimmed.to_ascii_uppercase();
+    if upper.starts_with("RRULE:") || upper.contains("FREQ=") {
+        return parse_rrule(trimmed, &TimeZone::UTC, start);
+    }
+    (parse_task_recurrence_str(trimmed), None)
+}
+
+/// The day a task's date value begins on: its `from` day, or the UTC day of its instant.
+pub(super) fn start_day(date_value: Option<&JsonMap>) -> Option<Date> {
+    match date_value?.get("from")? {
+        Value::String(day) => day.parse::<Date>().ok(),
+        Value::Number(millis) => {
+            let instant = Timestamp::from_millisecond(millis.as_i64()?).ok()?;
+            Some(instant.to_zoned_datetime(TimeZone::UTC).date())
+        }
+        _ => None,
+    }
 }
 
 /// Parses a Todoist / `TickTick` / MS To Do recurring string or `RRULE:...` into a [`Recurrence`].
@@ -321,71 +349,91 @@ pub(super) fn parse_weekday_name(tok: &str) -> Option<RecurrenceWeekday> {
     }
 }
 
-/// Microsoft Graph `todoTask.recurrence` JSON wire structure.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// Microsoft Graph `todoTask.recurrence` (`patternedRecurrence`), read leniently: a
+/// value of another kind than Graph writes is read past.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 pub(super) struct MsTodoRecurrence {
-    pub(super) pattern: Option<MsTodoPattern>,
-    pub(super) range: Option<MsTodoRange>,
+    pattern: Shape<MsTodoPattern>,
+    range: Shape<MsTodoRange>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct MsTodoPattern {
-    #[serde(rename = "type", default)]
-    pub(super) kind: String,
-    #[serde(default = "default_one")]
-    pub(super) interval: u32,
-    #[serde(default)]
-    pub(super) days_of_week: Vec<String>,
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct MsTodoPattern {
+    #[serde(rename = "type")]
+    kind: Loose,
+    interval: Loose,
+    days_of_week: Kept<Loose, 7>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct MsTodoRange {
-    #[serde(rename = "type", default)]
-    pub(super) kind: String,
-    #[serde(default)]
-    pub(super) end_date: Option<String>,
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct MsTodoRange {
+    #[serde(rename = "type")]
+    kind: Loose,
+    start_date: Loose,
+    end_date: Loose,
+    number_of_occurrences: Loose,
 }
 
-const fn default_one() -> u32 {
-    1
-}
-
-/// Converts a structured Microsoft To Do `patternedRecurrence` object into [`Recurrence`].
-pub(super) fn convert_ms_todo_recurrence(raw: &MsTodoRecurrence) -> Option<Recurrence> {
-    let pat = raw.pattern.as_ref()?;
-    let unit = match pat.kind.trim().to_ascii_lowercase().as_str() {
+/// Converts a structured Microsoft To Do `patternedRecurrence` into a [`Recurrence`] that
+/// ends as its range does: on its `endDate`, or after its `numberOfOccurrences` counted
+/// from the range's `startDate` (else `start`, the task's day). What a card cannot keep is
+/// answered beside it.
+pub(super) fn convert_ms_todo_recurrence(
+    raw: &MsTodoRecurrence,
+    start: Option<Date>,
+) -> (Option<Recurrence>, Option<String>) {
+    let Some(pat) = raw.pattern.object() else {
+        return (None, None);
+    };
+    let kind = pat.kind.text().unwrap_or_default().to_ascii_lowercase();
+    let unit = match kind.as_str() {
         "daily" => RecurrenceUnit::Day,
         "weekly" => RecurrenceUnit::Week,
         "absolutemonthly" | "relativemonthly" | "monthly" => RecurrenceUnit::Month,
         "absoluteyearly" | "relativeyearly" | "yearly" => RecurrenceUnit::Year,
-        _ => return None,
+        _ => return (None, None),
     };
-    let every = if pat.interval == 0 {
-        1
-    } else {
-        u16::try_from(pat.interval.min(u32::from(MOST_PERIODS))).unwrap_or(MOST_PERIODS)
-    };
+    let interval = pat.interval.int().filter(|n| *n > 0).unwrap_or(1);
+    let every = u16::try_from(interval.min(i64::from(MOST_PERIODS))).unwrap_or(MOST_PERIODS);
     let mut by_weekday = Vec::new();
     if unit == RecurrenceUnit::Week {
-        for day in &pat.days_of_week {
-            if let Some(wd) = parse_weekday_name(day) {
-                by_weekday.push(wd);
-            }
-        }
+        by_weekday.extend(
+            pat.days_of_week
+                .items
+                .iter()
+                .filter_map(|day| day.text().and_then(parse_weekday_name)),
+        );
         by_weekday.sort_unstable();
         by_weekday.dedup();
     }
-    let until = raw.range.as_ref().and_then(|r| {
-        if r.kind.eq_ignore_ascii_case("endDate") || r.end_date.is_some() {
-            r.end_date.as_deref().and_then(parse_flexible_date)
-        } else {
-            None
+    let mut note = None;
+    let range = raw.range.object();
+    let range_kind = range.and_then(|r| r.kind.text()).unwrap_or_default();
+    let end_date = range.and_then(|r| r.end_date.text());
+    let until = if range_kind.eq_ignore_ascii_case("numbered") {
+        let count = range.and_then(|r| r.number_of_occurrences.int());
+        let from = range
+            .and_then(|r| r.start_date.text())
+            .and_then(parse_flexible_date)
+            .or(start);
+        let until =
+            count.and_then(|count| count_until(&count.to_string(), from, unit, every, &by_weekday));
+        if until.is_none() {
+            note = Some(format!(
+                "repeats {} times in To Do: imported without the cap",
+                count.map_or_else(|| "a number of".to_owned(), |count| count.to_string())
+            ));
         }
-    });
-    Some(Recurrence {
+        until
+    } else if range_kind.eq_ignore_ascii_case("endDate") || end_date.is_some() {
+        end_date.and_then(parse_flexible_date)
+    } else {
+        None
+    };
+    let recurrence = Recurrence {
         every,
         unit,
         anchor: RecurrenceAnchor::Due,
@@ -393,7 +441,8 @@ pub(super) fn convert_ms_todo_recurrence(raw: &MsTodoRecurrence) -> Option<Recur
         by_weekday,
         until,
         mode: RecurrenceMode::SpawnNext,
-    })
+    };
+    (Some(recurrence), note)
 }
 
 pub(super) fn is_truthy_done(raw: &str) -> bool {

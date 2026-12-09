@@ -321,3 +321,76 @@ fn a_utf16_ms_todo_export_is_read_and_its_due_dates_are_days() {
     assert_eq!(due(0), Some(&Value::from("2026-06-01")), "a day");
     assert_eq!(due(1), Some(&millis("2026-06-01T15:00:00Z")), "an instant");
 }
+
+#[test]
+fn a_task_repeating_a_number_of_times_ends_on_its_last_occurrence_or_says_why_not() {
+    // TickTick's `COUNT` counted from the task's day; with no day it is said, not dropped.
+    let ticktick = |due: &str| {
+        let csv = format!(
+            "\"Folder Name\",\"List Name\",\"Title\",\"Due Date\",\"Repeat\",\"Status\"\n\
+             \"Work\",\"Sprint\",\"Water\",\"{due}\",\"RRULE:FREQ=DAILY;COUNT=3\",\"0\"\n"
+        );
+        convert_tasks_bytes(
+            csv.as_bytes(),
+            "ticktick.csv",
+            ImportFormat::Ticktick,
+            &BundleLimits::default(),
+        )
+        .expect("TickTick CSV")
+    };
+    let dated = ticktick("2026-06-01");
+    let until = dated.cards[0]
+        .recurrence
+        .as_ref()
+        .and_then(|rule| rule.until);
+    assert_eq!(
+        until,
+        Some(jiff::civil::date(2026, 6, 3)),
+        "three days from the 1st"
+    );
+    let undated = ticktick("");
+    assert!(
+        undated
+            .summary
+            .warnings
+            .iter()
+            .any(|w| w.reason.contains("COUNT=3")),
+        "{:?}",
+        undated.summary.warnings
+    );
+
+    // To Do's `numbered` range: three occurrences from its `startDate`.
+    let json = r#"{"value": [{"title": "Stretch", "status": "notStarted",
+        "recurrence": {"pattern": {"type": "daily", "interval": 1},
+                       "range": {"type": "numbered", "numberOfOccurrences": 3,
+                                 "startDate": "2026-06-01"}}},
+        {"title": "Gym", "status": "notStarted",
+        "recurrence": {"pattern": {"type": "weekly", "interval": 1, "daysOfWeek": ["monday", "friday"]},
+                       "range": {"type": "numbered", "numberOfOccurrences": 6,
+                                 "startDate": "2026-06-01"}}}]}"#;
+    let draft = convert_tasks_bytes(
+        json.as_bytes(),
+        "todo.json",
+        ImportFormat::MsTodo,
+        &BundleLimits::default(),
+    )
+    .expect("To Do JSON");
+    let until = draft.cards[0]
+        .recurrence
+        .as_ref()
+        .and_then(|rule| rule.until);
+    assert_eq!(
+        until,
+        Some(jiff::civil::date(2026, 6, 3)),
+        "three days from the 1st"
+    );
+    assert!(
+        draft
+            .summary
+            .warnings
+            .iter()
+            .any(|w| w.item == "Gym" && w.reason.contains("6 times")),
+        "a count of weekdays is said: {:?}",
+        draft.summary.warnings
+    );
+}

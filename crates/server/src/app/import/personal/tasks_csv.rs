@@ -5,7 +5,9 @@ use super::tasks::{
     MAX_TASKS, ParsedTaskSet, RawTaskItem, RawTaskNote, is_truthy_done, parse_ms_todo_priority,
     parse_ticktick_priority, parse_todoist_csv_priority, split_tag_list, too_many_tasks,
 };
-use super::tasks_recurrence::{build_task_date_value, parse_task_recurrence_str};
+use super::tasks_recurrence::{
+    build_task_date_value, parse_task_recurrence, parse_task_recurrence_str, start_day,
+};
 use crate::app::import::summary::{ImportFormat, ImportSummary, ImportWarningCode};
 use crate::error::AppError;
 
@@ -126,9 +128,8 @@ fn parse_todoist_csv(
             continue;
         }
         if kind == "section" {
-            if !content.is_empty() {
-                set.push_column(content);
-                current_section = Some(content.to_owned());
+            if let Some(section) = set.push_column(content) {
+                current_section = Some(section);
                 indent_stack.clear();
             }
             continue;
@@ -137,7 +138,7 @@ fn parse_todoist_csv(
             if !content.is_empty()
                 && let Some(ref parent_key) = last_task_key
             {
-                set.notes.push(RawTaskNote {
+                set.push_note(RawTaskNote {
                     parent_key: parent_key.clone(),
                     author: r.opt(&["author"]),
                     text: content.to_owned(),
@@ -157,10 +158,9 @@ fn parse_todoist_csv(
         let parent_key = resolve_indent_parent(indent, &mut indent_stack, &key);
         last_task_key = Some(key.clone());
 
-        let explicit_col = r.opt(&["section", "project", "column", "list"]);
-        if let Some(ref col) = explicit_col {
-            set.push_column(col);
-        }
+        let explicit_col = r
+            .opt(&["section", "project", "column", "list"])
+            .and_then(|col| set.push_column(&col));
         let tz = r.opt(&["timezone"]);
         let (date_value, recurrence) = split_date_and_recurrence(
             r.get(&["date", "due date", "due"]),
@@ -178,6 +178,7 @@ fn parse_todoist_csv(
             priority: parse_todoist_csv_priority(r.get(&["priority"])),
             date_value,
             recurrence,
+            recurrence_note: None,
             tags: split_tag_list(r.get(&["labels", "tags"])),
         });
     }
@@ -244,9 +245,7 @@ fn parse_ticktick_csv(
             r.get(&["list name", "list", "project"]),
             r.get(&["folder name", "folder"]),
         );
-        if let Some(ref c) = col_name {
-            set.push_column(c);
-        }
+        let col_name = col_name.and_then(|col| set.push_column(&col));
         let date_value = build_task_date_value(
             r.opt(&["start date", "startdate"]).as_deref(),
             r.opt(&["due date", "duedate", "date"]).as_deref(),
@@ -258,6 +257,10 @@ fn parse_ticktick_csv(
             _ => "",
         };
         let (description, checklist) = split_ticktick_content(raw_desc);
+        let (recurrence, recurrence_note) = parse_task_recurrence(
+            r.get(&["repeat", "recurrence"]),
+            start_day(date_value.as_ref()),
+        );
         set.tasks.push(RawTaskItem {
             key,
             parent_key: r.opt(&["parentid", "parent id"]),
@@ -268,7 +271,8 @@ fn parse_ticktick_csv(
             is_done: status == "1" || is_truthy_done(status),
             priority: parse_ticktick_priority(r.get(&["priority"])),
             date_value,
-            recurrence: parse_task_recurrence_str(r.get(&["repeat", "recurrence"])),
+            recurrence,
+            recurrence_note,
             tags: split_tag_list(r.get(&["tags", "labels"])),
         });
     }
@@ -307,10 +311,20 @@ fn parse_ms_todo_csv(
         let key = r
             .opt(&["id", "taskid", "task id"])
             .unwrap_or_else(|| format!("ms-{seq}"));
-        let list_col = r.opt(&["list", "list name", "folder", "folder name", "project"]);
-        if let Some(ref c) = list_col {
-            set.push_column(c);
-        }
+        let list_col = r
+            .opt(&["list", "list name", "folder", "folder name", "project"])
+            .and_then(|col| set.push_column(&col));
+        let date_value = build_task_date_value(
+            r.opt(&["start date", "startdate"]).as_deref(),
+            r.opt(&["due date", "duedate", "due", "due date time"])
+                .as_deref(),
+            None,
+            None,
+        );
+        let (recurrence, recurrence_note) = parse_task_recurrence(
+            r.get(&["recurrence", "repeat"]),
+            start_day(date_value.as_ref()),
+        );
         set.tasks.push(RawTaskItem {
             key: key.clone(),
             parent_key: r.opt(&["parentid", "parent id"]),
@@ -320,14 +334,9 @@ fn parse_ms_todo_csv(
             column: list_col.clone(),
             is_done: is_truthy_done(r.get(&["status", "completed", "is completed"])),
             priority: parse_ms_todo_priority(r.get(&["importance", "priority"])),
-            date_value: build_task_date_value(
-                r.opt(&["start date", "startdate"]).as_deref(),
-                r.opt(&["due date", "duedate", "due", "due date time"])
-                    .as_deref(),
-                None,
-                None,
-            ),
-            recurrence: parse_task_recurrence_str(r.get(&["recurrence", "repeat"])),
+            date_value,
+            recurrence,
+            recurrence_note,
             tags: split_tag_list(r.get(&["categories", "tags", "labels"])),
         });
         push_ms_todo_steps(
@@ -368,6 +377,7 @@ fn push_ms_todo_steps(
             priority: None,
             date_value: None,
             recurrence: None,
+            recurrence_note: None,
             tags: Vec::new(),
         });
     }

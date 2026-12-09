@@ -111,7 +111,7 @@ pub(crate) fn parse_rrule(
 /// at: a series of so many is one that ends on that day. None for a count that is no
 /// number above 0, one past year 9999, and a weekly series on days of the week, whose
 /// count is not a number of steps.
-fn count_until(
+pub(super) fn count_until(
     count: &str,
     start: Option<Date>,
     unit: RecurrenceUnit,

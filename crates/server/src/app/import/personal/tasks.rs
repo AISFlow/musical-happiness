@@ -18,7 +18,7 @@ use crate::app::import::bundle::read_bounded_file;
 use crate::app::import::markdown::{
     BodyContext, ExternalOnlyResolver, blocks_to_body, markdown_to_blocks, text_paragraph,
 };
-use crate::app::import::markdown_nodes::BodyBudget;
+use crate::app::import::markdown_nodes::{BodyBudget, node_count};
 use crate::app::import::summary::{
     BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, truncate_chars,
 };
@@ -28,6 +28,12 @@ use crate::error::{AppError, Reason};
 pub(crate) const MAX_TASK_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// Maximum tasks imported into a single board (`10,000`, matching `CARDS_PER_BOARD`).
 pub(super) const MAX_TASKS: usize = 10_000;
+/// Notes of an export that are kept, one for each task it may hold: the rest are counted
+/// and said.
+pub(super) const MAX_NOTES: usize = MAX_TASKS;
+/// The characters of a column (a project, section or list) name that are kept: a name is
+/// copied to each of its tasks.
+const COLUMN_NAME_MAX_CHARS: usize = 200;
 const DEFAULT_OPEN_COL: &str = "To Do";
 const DEFAULT_DONE_COL: &str = "Done";
 
@@ -37,16 +43,30 @@ pub(super) struct ParsedTaskSet {
     pub(super) columns: Vec<String>,
     pub(super) tasks: Vec<RawTaskItem>,
     pub(super) notes: Vec<RawTaskNote>,
+    /// Notes past [`MAX_NOTES`], read past and not kept.
+    pub(super) notes_past: usize,
 }
 
 impl ParsedTaskSet {
-    pub(super) fn push_column(&mut self, name: &str) {
-        let trimmed = name.trim();
-        if !trimmed.is_empty()
-            && self.columns.len() < 200
-            && !self.columns.iter().any(|c| c.eq_ignore_ascii_case(trimmed))
-        {
-            self.columns.push(trimmed.to_owned());
+    /// Adds the column named `name` and answers its name as a task holds it, cut to
+    /// [`COLUMN_NAME_MAX_CHARS`]: `None` for a blank one.
+    pub(super) fn push_column(&mut self, name: &str) -> Option<String> {
+        let name = truncate_chars(name.trim(), COLUMN_NAME_MAX_CHARS);
+        if name.is_empty() {
+            return None;
+        }
+        if self.columns.len() < 200 && !self.columns.iter().any(|c| c.eq_ignore_ascii_case(&name)) {
+            self.columns.push(name.clone());
+        }
+        Some(name)
+    }
+
+    /// Keeps `note` if there is room for it, else counts it as past.
+    pub(super) fn push_note(&mut self, note: RawTaskNote) {
+        if self.notes.len() < MAX_NOTES {
+            self.notes.push(note);
+        } else {
+            self.notes_past += 1;
         }
     }
 }
@@ -63,6 +83,8 @@ pub(super) struct RawTaskItem {
     pub(super) priority: Option<TaskPriority>,
     pub(super) date_value: Option<JsonMap>,
     pub(super) recurrence: Option<Recurrence>,
+    /// What of its repeat rule a card cannot keep, to be said.
+    pub(super) recurrence_note: Option<String>,
     pub(super) tags: Vec<String>,
 }
 
@@ -173,6 +195,16 @@ fn assemble_task_board(
         &mut body_budget,
         &mut summary,
     )?;
+    if parsed.notes_past > 0 {
+        summary.push_warning(
+            ImportWarningCode::ContentTruncated,
+            "notes",
+            format!(
+                "{} notes past the first {MAX_NOTES} were not imported",
+                parsed.notes_past
+            ),
+        );
+    }
 
     Ok(BoardDraft {
         format,
@@ -236,6 +268,9 @@ fn build_draft_cards(
             if seen_tags.insert(tag.to_lowercase()) {
                 all_tags.push(tag.clone());
             }
+        }
+        if let Some(note) = item.recurrence_note.as_deref().filter(|_| !item.is_done) {
+            summary.push_warning(ImportWarningCode::MarkdownDegraded, &title, note);
         }
         let assigned_col = if item.is_done {
             done_column.to_owned()
@@ -363,7 +398,21 @@ fn build_task_body(
         nodes.extend(converted.nodes);
     }
     if !checklist.is_empty() {
-        let max_items = BODY_MAX_NODES.saturating_sub(nodes.len().saturating_add(4)) / 3;
+        // The room the description leaves, all its nodes counted, for a `taskList` and
+        // items of a `taskItem`, a paragraph and its text each, in a `doc`.
+        let room = BODY_MAX_NODES.saturating_sub(node_count(&nodes).saturating_add(2));
+        let max_items = room / 3;
+        if checklist.len() > max_items {
+            summary.push_warning(
+                ImportWarningCode::ContentTruncated,
+                title,
+                format!(
+                    "{} checklist items past the first {max_items} were not imported: the \
+                     card holds no more",
+                    checklist.len() - max_items
+                ),
+            );
+        }
         let items: Vec<Value> = checklist
             .iter()
             .take(max_items)
@@ -392,7 +441,7 @@ fn build_task_comments(
     summary: &mut ImportSummary,
 ) -> Result<Vec<DraftComment>, AppError> {
     let mut out = Vec::new();
-    for note in notes.iter().take(MAX_TASKS) {
+    for note in notes {
         let Some(card_temp_id) = key_to_temp_id.get(&note.parent_key) else {
             continue;
         };
