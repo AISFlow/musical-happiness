@@ -167,18 +167,16 @@ impl<'c> Scope<'c> {
         self.held_changes.take().unwrap_or_default()
     }
 
-    /// The same scope, which notes changes for the search server while `kept` says so.
-    pub(crate) fn noting_for_search(self, kept: &'c AtomicBool) -> Self {
-        Self {
-            search_outbox: Some(kept),
-            ..self
-        }
-    }
-
-    /// Whether the changes of this scope are noted for the search server.
-    pub(crate) fn keeps_search_outbox(&self) -> bool {
-        self.search_outbox
-            .is_some_and(|kept| kept.load(Ordering::Relaxed))
+    /// Whether this transaction may analyze `bytes` more for the search itself, and
+    /// takes them from what it may if so: a transaction analyzes at most
+    /// [`crate::search_index::INLINE_BYTES`], and leaves what is past them to the index
+    /// job.
+    pub(crate) fn take_search_inline(&mut self, bytes: usize) -> bool {
+        let Some(left) = self.search_inline_left.checked_sub(bytes) else {
+            return false;
+        };
+        self.search_inline_left = left;
+        true
     }
 
     /// The same scope, whose growth the plans bound while `on` says so.

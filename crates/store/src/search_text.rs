@@ -1,13 +1,18 @@
-//! The search of the cards and pages of a workspace by the letters of their title and
-//! body (`blocks.body_text`), for a server without a search server: every word asked
-//! for is in the title or in the body, as it is written there, ASCII letters in either
-//! case. A word is looked for as text, by position, never as a pattern of `LIKE`: `LIKE`
-//! of a long word that almost matches everywhere in a large body takes many times
-//! longer than `strpos`.
-//! It reads the blocks that have a document ([`crate::search_docs`]), the same
-//! ones a search server holds, and answers their identifiers alone, the best first:
-//! the caller checks each against what the user reads, as it checks what a search
-//! server answers.
+//! The search of the cards, pages, entries and units of a workspace in PostgreSQL, and
+//! of cards by their number (`#12`).
+//!
+//! What was typed is asked of the analyzed index first (`workspace_search_fts`, see
+//! [`crate::search_index`]), its lexemes as the analyzer reads them: Korean by its
+//! morphemes, so that `환불 규정` finds `환불규정을`; the title above the body, the
+//! files a block shows below both. Where that finds fewer than were asked for, what was
+//! typed, of three characters or more, is looked for by its letters
+//! (`workspace_search_trgm`): a part of a word in a title or a body (`port` finds
+//! `report`), and a file's name by a part or a typo. Both are bounded before they rank
+//! and stopped at the search's time; what they answer is identifiers alone, the best
+//! first, which the caller checks against what the user reads.
+//!
+//! [`push_holds`] looks for a word by its letters, by position (`strpos`), for the
+//! catalogs' entries.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -16,21 +21,24 @@ use fvoci_model::{BlockType, SearchKind};
 use unicode_normalization::UnicodeNormalization as _;
 
 use crate::Store;
-use crate::db::{Id, Scope, Sql};
+use crate::db::{Id, Ids, Scope, Sql};
 use crate::error::StoreError;
 use crate::search_docs::select_documents;
 
-/// What a search by the letters asks for.
+/// What a search of a workspace's text asks for.
 #[derive(Debug, Clone, Copy)]
 pub struct TextSearch<'a> {
     /// The workspace searched.
     pub workspace_id: &'a str,
-    /// The boards and wikis of the workspace searched; `None` for all of them.
+    /// The boards, wikis, diaries and courses of the workspace searched; `None` for all
+    /// of them.
     pub containers: Option<&'a [String]>,
     /// The one kind asked for, if one is.
     pub kind: Option<SearchKind>,
-    /// The words, none empty: each is in the title or the body of what is found.
-    pub words: &'a [String],
+    /// What was typed, analyzed; `None` where the analysis leaves no lexeme of it.
+    pub query: Option<&'a fvoci_analyzer::Query>,
+    /// What was typed, for the search by letters.
+    pub typed: &'a str,
     /// Set once the statement is sent with time left: a search late after that was
     /// late in the database, and one late before it, for a connection.
     pub begun: &'a AtomicBool,
@@ -95,70 +103,10 @@ fn push_holds_needle(sql: &mut Sql, column: &'static str, needle: String) {
         .push(") > 0");
 }
 
-/// The body of `b`, empty where it has none.
-const BODY: &str = "COALESCE(b.body_text, '')";
-/// The bracketed original filename of an attached file `f`.
-const ATTACHMENT_NAME: &str = "('[' || f.original_name || ']')";
-/// The extracted searchable text of an attached file `f`.
-const ATTACHMENT_TEXT: &str = "f.search_text";
-
-/// Adds the condition that an attached file `f` holds `word` in its filename or extracted text.
-fn push_attachment_holds(sql: &mut Sql, word: &str) {
-    sql.push("(");
-    push_holds(sql, ATTACHMENT_NAME, word);
-    sql.push(" OR ");
-    push_holds(sql, ATTACHMENT_TEXT, word);
-    sql.push(")");
-}
-
-/// Adds the condition that every word is in the title, body, or an active (`in_block = true`)
-/// attachment of `b` (either directly referenced in `b` or via a live child `attachment` block).
-fn push_every_word(sql: &mut Sql, scope: &Scope<'_>, words: &[String]) {
-    let same_f_r = scope.same_organization(&[("f", "r")]);
-    let same_r_b = scope.same_organization(&[("r", "b")]);
-    let same_r_att = scope.same_organization(&[("r", "att")]);
-    let same_att_b = scope.same_organization(&[("att", "b")]);
-    for (index, word) in words.iter().enumerate() {
-        if index > 0 {
-            sql.push(" AND ");
-        }
-        sql.push("(");
-        push_holds(sql, "b.title", word);
-        sql.push(" OR ");
-        push_holds(sql, BODY, word);
-        sql.push(
-            " OR EXISTS (SELECT 1 FROM file_refs AS r \
-             JOIN files AS f ON f.container_id = r.container_id AND f.name = r.name",
-        );
-        sql.push(&same_f_r)
-            .push(" WHERE r.block_id = b.id AND r.container_id = b.container_id")
-            .push_bind(" AND r.in_block = ", true)
-            .push(&same_r_b)
-            .push(" AND ");
-        push_attachment_holds(sql, word);
-        sql.push(
-            ") OR EXISTS (SELECT 1 FROM blocks AS att \
-             JOIN file_refs AS r ON r.block_id = att.id AND r.container_id = att.container_id",
-        );
-        sql.push(&same_r_att)
-            .push(" JOIN files AS f ON f.container_id = r.container_id AND f.name = r.name")
-            .push(&same_f_r)
-            .push(" WHERE att.parent_id = b.id AND att.container_id = b.container_id")
-            .push_bind(" AND att.type = ", BlockType::Attachment.as_str())
-            .push_bind(" AND r.in_block = ", true)
-            .push(&same_att_b)
-            .push(" AND ");
-        push_attachment_holds(sql, word);
-        sql.push("))");
-    }
-}
-
 impl Store {
-    /// Up to `limit` cards and pages that `search` finds, past the `offset` best: the
-    /// ones whose title holds every word first, then the most recently changed, and
-    /// then by identifier, so that a page follows the one before. Stopped at `by`.
-    /// Words of which one holds a NUL character find nothing: no text stored holds one.
-    /// Words that are empty are none: every text holds one.
+    /// Up to `limit` of the blocks that `search` finds, the best first: those of the
+    /// analyzed index, then those of the search by letters that it did not find.
+    /// Stopped at `by`.
     ///
     /// # Errors
     ///
@@ -166,29 +114,40 @@ impl Store {
     pub async fn search_text(
         &self,
         search: &TextSearch<'_>,
-        offset: i64,
         limit: i64,
         by: Instant,
     ) -> Result<TextFound, StoreError> {
-        let words: Vec<String> = search
-            .words
-            .iter()
-            .filter(|word| !word.is_empty())
-            .cloned()
-            .collect();
-        if words.is_empty() || words.iter().any(|word| word.contains('\0')) {
+        let types = block_types(search.kind);
+        let typed = search.typed.trim();
+        let by_letters = typed.chars().count() >= MIN_LETTERS && !typed.contains('\0');
+        if types.is_empty() || (search.query.is_none() && !by_letters) {
             return Ok(TextFound::Ids(Vec::new()));
         }
-        if search.kind.is_some_and(|kind| kind.block_type().is_none()) {
-            return Ok(TextFound::Ids(Vec::new()));
-        }
-        let search = TextSearch {
-            words: &words,
-            ..*search
-        };
+        let wanted = usize::try_from(limit).unwrap_or(0);
         self.with_conn(async |scope| {
-            let sql = statement(scope, &search, offset, limit);
-            fetch_ids_by(scope, sql, search.begun, by).await
+            let mut ids = Vec::new();
+            if let Some(query) = search.query {
+                let sql = analyzed_statement(scope, search, &types, query, limit);
+                match fetch_ids_by(scope, sql, search.begun, by).await? {
+                    TextFound::Ids(found) => ids = found,
+                    TextFound::OutOfTime => return Ok(TextFound::OutOfTime),
+                }
+            }
+            if ids.len() < wanted && by_letters {
+                let sql = letters_statement(scope, search, &types, typed, limit);
+                match fetch_ids_by(scope, sql, search.begun, by).await? {
+                    TextFound::Ids(found) => {
+                        for id in found {
+                            if !ids.contains(&id) {
+                                ids.push(id);
+                            }
+                        }
+                    }
+                    TextFound::OutOfTime => return Ok(TextFound::OutOfTime),
+                }
+            }
+            ids.truncate(wanted);
+            Ok(TextFound::Ids(ids))
         })
         .await
     }
@@ -255,36 +214,66 @@ fn number_statement(scope: &Scope<'_>, search: &NumberSearch<'_>, offset: i64, l
     sql
 }
 
-/// The statement of [`Store::search_text`].
-fn statement(scope: &Scope<'_>, search: &TextSearch<'_>, offset: i64, limit: i64) -> Sql {
-    let mut sql = select_documents(scope, "b.id");
-    sql.push_bind(" AND bo.workspace_id = ", Id(search.workspace_id));
-    if let Some(containers) = search.containers {
-        sql.push(" AND b.container_id IN (")
-            .bind_list(containers.iter().map(|id| Id(id)))
-            .push(")");
-    }
-    if let Some(block_type) = search.kind.and_then(SearchKind::block_type) {
-        sql.push_bind(" AND b.type = ", block_type.as_str().to_owned());
-    }
-    sql.push(" AND ");
-    push_every_word(&mut sql, scope, search.words);
-    sql.push(" ORDER BY CASE WHEN ");
-    push_title_holds_every_word(&mut sql, search.words);
-    sql.push(" THEN 0 ELSE 1 END, b.updated_at DESC, b.id")
-        .push_bind(" LIMIT ", limit)
-        .push_bind(" OFFSET ", offset);
+/// The fewest characters the search by letters looks for: fewer make no trigram.
+const MIN_LETTERS: usize = 3;
+
+/// The block types `kind` asks for: every kind's where it is `None`.
+fn block_types(kind: Option<SearchKind>) -> Vec<String> {
+    let kinds = match kind {
+        Some(kind) => vec![kind],
+        None => SearchKind::BLOCK_KINDS.to_vec(),
+    };
+    kinds
+        .into_iter()
+        .filter_map(SearchKind::block_type)
+        .map(|ty| ty.as_str().to_owned())
+        .collect()
+}
+
+/// Adds the workspace, the containers (`NULL` for all of them) and the types, the first
+/// three arguments of both helpers.
+fn push_where(sql: &mut Sql, search: &TextSearch<'_>, types: &[String]) {
+    sql.bind(Id(search.workspace_id)).push(", ");
+    match search.containers {
+        Some(containers) => sql.bind(Ids(containers)),
+        None => sql.push("NULL"),
+    };
+    sql.push(", ARRAY[")
+        .bind_list(types.iter().cloned())
+        .push("]::text[]");
+}
+
+/// The statement that asks the analyzed index (`workspace_search_fts`).
+fn analyzed_statement(
+    scope: &Scope<'_>,
+    search: &TextSearch<'_>,
+    types: &[String],
+    query: &fvoci_analyzer::Query,
+    limit: i64,
+) -> Sql {
+    let mut sql = scope.sql("SELECT block_id FROM workspace_search_fts(");
+    push_where(&mut sql, search, types);
+    sql.push_bind(", ", query.tsquery())
+        .push_bind("::tsquery, ", query.rank_tsquery())
+        .push_bind("::tsquery, ", limit)
+        .push("::integer)");
     sql
 }
 
-/// Adds the condition that the title holds every word.
-fn push_title_holds_every_word(sql: &mut Sql, words: &[String]) {
-    for (index, word) in words.iter().enumerate() {
-        if index > 0 {
-            sql.push(" AND ");
-        }
-        push_holds(sql, "b.title", word);
-    }
+/// The statement that looks for what was typed by its letters (`workspace_search_trgm`).
+fn letters_statement(
+    scope: &Scope<'_>,
+    search: &TextSearch<'_>,
+    types: &[String],
+    typed: &str,
+    limit: i64,
+) -> Sql {
+    let mut sql = scope.sql("SELECT block_id FROM workspace_search_trgm(");
+    push_where(&mut sql, search, types);
+    sql.push_bind(", ", typed.nfc().collect::<String>())
+        .push_bind(", ", limit)
+        .push("::integer)");
+    sql
 }
 
 #[cfg(test)]

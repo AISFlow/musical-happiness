@@ -118,7 +118,7 @@ mod reactions;
 mod revisions;
 mod schema;
 mod search_docs;
-mod search_outbox;
+mod search_index;
 mod search_text;
 mod server_lock;
 mod sessions;
@@ -266,7 +266,6 @@ pub use revisions::HeldWrite;
 pub use revisions::{Fence, ReadSet, Stamp};
 pub use schema::SchemaCheck;
 pub use search_docs::{SearchAttachmentRange, SearchDocument};
-pub use search_outbox::{SearchChange, SearchIndexMark, SearchOutboxCounts, SearchTarget};
 pub use search_text::{NumberSearch, TextFound, TextSearch};
 pub use server_lock::{ServerFence, ServerLock};
 pub use sessions::{ConfirmedPassword, EndedSessionScope, PasswordSet, ProviderPut, SessionsEnded};
@@ -448,8 +447,6 @@ struct Inner {
     pool: PgPool,
     /// See [`Store::set_comment_versions_kept`].
     comment_versions_kept: std::sync::atomic::AtomicUsize,
-    /// Whether changes are noted for the search server ([`Store::keep_search_outbox`]).
-    search_outbox: std::sync::atomic::AtomicBool,
     /// See [`Store::set_body_versions_kept`].
     body_versions_kept: std::sync::atomic::AtomicU32,
     /// See [`Store::set_body_versions_max_bytes`].
@@ -720,7 +717,6 @@ impl Store {
     ) -> Scope<'c> {
         Scope::new(conn, self.tenant, self.versions_kept())
             .with_clock(&self.inner.clock)
-            .noting_for_search(&self.inner.search_outbox)
             .bounded_by_plans(&self.inner.entitlements_on)
             .noting(self.noting)
             .acting(self.agent.clone())

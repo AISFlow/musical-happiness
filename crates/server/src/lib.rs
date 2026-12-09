@@ -364,6 +364,7 @@ impl Server {
         let stop = CancellationToken::new();
         let posting = app::start_webhook_upkeep(&self.app, &stop);
         let papers = app::start_paper_ingest_upkeep(self.app.clone(), stop.clone());
+        let indexing = search::start_upkeep(&self.app);
         let mail_upkeep = app::start_mail_upkeep(&self.app);
 
         let service = self
@@ -433,7 +434,7 @@ impl Server {
         purge.cancel().await;
         uploads.cancel().await;
         restock.cancel().await;
-        for upkeep in [telling, posting, Some(papers)].into_iter().flatten() {
+        for upkeep in [telling, posting, Some(papers), Some(indexing)].into_iter().flatten() {
             upkeep.cancel().await;
         }
         mail_upkeep.cancel().await;

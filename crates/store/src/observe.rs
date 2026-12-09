@@ -95,7 +95,8 @@ impl Outcome {
             | StoreError::InvalidPath(_)
             | StoreError::UploadGivenUp(_)
             | StoreError::InvalidInput(_)
-            | StoreError::NoOrganization => Self::Failed,
+            | StoreError::NoOrganization
+            | StoreError::AnalysisStopped => Self::Failed,
             StoreError::TeamSelfJoining
             | StoreError::GuestCannotJoinTeam
             | StoreError::CopyOutDisabled

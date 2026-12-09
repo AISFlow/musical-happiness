@@ -4,10 +4,12 @@
 //! The database answers the identifiers of what matches (`database`), and every card
 //! and page it answers is then asked of the database as the user reaches it
 //! (`App::check_hits`): what the user does not read now is left out. A search that
-//! takes longer than its time is stopped in the database and answered with a 503.
+//! takes longer than its time is stopped in the database and answered with a 503. The
+//! index job (`index`) analyzes what a write left to it.
 
 mod database;
 mod find;
+mod index;
 mod limit;
 mod query;
 mod snippet;
@@ -19,6 +21,8 @@ use tokio::time::Instant;
 
 pub(crate) use find::unavailable;
 pub use find::{Asked, AskedError, MAX_LIMIT, MAX_TEXT_CHARS};
+pub(crate) use index::start_upkeep;
+pub use index::tend;
 
 use limit::Limiter;
 

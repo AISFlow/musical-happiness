@@ -75,9 +75,10 @@ pub(crate) struct Scope<'c> {
     revisions: Option<&'c crate::revisions::Writing<'c>>,
     /// How many versions are kept of a comment and of a card's body.
     versions_kept: VersionsKept,
-    /// Whether the store notes changes for the search server
-    /// ([`crate::Store::keep_search_outbox`]); `None` for a scope that notes none.
-    search_outbox: Option<&'c AtomicBool>,
+    /// How many bytes of titles and bodies this transaction may still analyze for the
+    /// search itself ([`crate::search_index::INLINE_BYTES`]); past them a row is left to
+    /// the index job.
+    search_inline_left: usize,
     /// Whether the plans bound the organizations ([`crate::Store::set_entitlement_mode`]);
     /// `None` for a scope they do not.
     plans: Option<&'c AtomicBool>,
@@ -154,7 +155,7 @@ impl<'c> Scope<'c> {
             visibility: None,
             revisions: None,
             versions_kept,
-            search_outbox: None,
+            search_inline_left: crate::search_index::INLINE_BYTES,
             plans: None,
             noting: Noting::Named,
             agent: None,

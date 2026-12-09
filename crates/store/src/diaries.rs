@@ -430,7 +430,6 @@ impl Store {
             if is_empty_entry(&block)
                 && !crate::body_docs::has_unwritten_body(scope, entry_id).await?
             {
-                block_derived::trashed(scope, std::slice::from_ref(&block)).await?;
                 let mut sql = scope.sql("DELETE FROM blocks WHERE id = ");
                 sql.bind(Id(entry_id))
                     .push_bind(" AND container_id = ", Id(diary_id));

@@ -24,8 +24,6 @@ pub const MAX_TEXT_CHARS: usize = 200;
 const ASKED_FOR_LISTED: usize = 2;
 /// See [`ASKED_FOR_LISTED`].
 const ASKED_FOR_ALL: usize = 5;
-/// How far into what matches a search reads, a page after another.
-pub(super) const DEEPEST: usize = 10_000;
 
 /// What a search asks for: words, and at most so many of a kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -317,7 +315,7 @@ pub(super) fn found_hit(document: SearchDocument, snippet: Vec<SnippetPart>) -> 
     }
 }
 
-/// How a search is asked for a page after another.
+/// How a search asks the database.
 pub(super) struct Pages<'a> {
     /// Which containers of the workspace are asked about.
     pub(super) containers: Containers<'a>,

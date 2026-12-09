@@ -28,10 +28,13 @@ pub(crate) enum Job {
     PostWebhooks,
     /// Extracting text and indexing pages for uploaded PDFs and Zotero archives.
     IngestPapers,
+    /// Analyzing the rows of the search a write left stale, and the files whose name
+    /// or text changed, every two seconds.
+    IndexSearch,
 }
 
 impl Job {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::PurgeTrash,
         Self::CleanUpUploads,
         Self::CleanUpSessions,
@@ -39,6 +42,7 @@ impl Job {
         Self::TellPeople,
         Self::PostWebhooks,
         Self::IngestPapers,
+        Self::IndexSearch,
     ];
 
     /// The value of the `job` label.
@@ -51,6 +55,7 @@ impl Job {
             Self::TellPeople => "tell_people",
             Self::PostWebhooks => "post_webhooks",
             Self::IngestPapers => "ingest_papers",
+            Self::IndexSearch => "index_search",
         }
     }
 }
