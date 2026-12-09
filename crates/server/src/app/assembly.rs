@@ -108,6 +108,8 @@ impl App {
                 server_lock: server_lock::Holder::default(),
                 shared_reads: SharedReads::default(),
                 form_submissions: FormSubmissions::default(),
+                personal_exports: super::personal_export::PersonalExportLimiter::default(),
+                feedback_limiter: super::feedback::FeedbackLimiter::default(),
                 plans: super::plans::PlanCache::default(),
                 request_wall,
                 file_leases: file_leases::FileLeases::default(),

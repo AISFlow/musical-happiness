@@ -269,12 +269,12 @@ impl Store {
         self.with_conn(async |scope| {
             let child = crate::dav::nodes::find_child_in_tx(scope, parent_id, name).await?;
             let mut sql = scope.sql(["WITH RECURSIVE anc(id, parent_id) AS (\
-                     SELECT id, parent_id FROM dav_nodes WHERE id = "]);
+                     SELECT id, parent_id FROM dav_nodes WHERE deleted_at IS NULL AND id = "]);
             sql.bind(Id(parent_id))
                 .push(
                     " UNION ALL \
                       SELECT n.id, n.parent_id FROM dav_nodes AS n \
-                      JOIN anc AS a ON n.id = a.parent_id\
+                      JOIN anc AS a ON n.id = a.parent_id WHERE n.deleted_at IS NULL\
                  ) CYCLE id SET in_cycle USING walked SELECT ",
                 )
                 .push(LOCK_COLUMNS)

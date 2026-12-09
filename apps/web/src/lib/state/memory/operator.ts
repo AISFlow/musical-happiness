@@ -4,28 +4,32 @@
  * reasons, immutable audit/privilege/destruction logs, and cursor pagination.
  */
 import { isGone } from '../../logic/users.ts';
-import {
-  BackendError,
-  type AdminPrivilegePage,
-  type MailSuppression,
-  type MailSuppressionLookup,
-  type MailSuppressionPage,
-  type OperatorAdminApi,
-  type OperatorAuditEntry,
-  type OperatorAuditInspectResult,
-  type OperatorAuditPage,
-  type OperatorAuditQuery,
-  type OperatorOverview,
-  type OperatorPolicies,
-  type OperatorPoliciesRequest,
-  type OperatorRegisterQuery,
-  type OperatorSuspensionResult,
-  type OperatorUserSearchResponse,
-  type OperatorUserSummary,
-  type PersonalDataPackage,
-  type PrivacyDestructionPage,
-  type User,
+import type {
+  AdminPrivilegePage,
+  FeedbackPage,
+  MailSuppression,
+  MailSuppressionLookup,
+  MailSuppressionPage,
+  OperatorAdminApi,
+  OperatorAuditEntry,
+  OperatorAuditInspectResult,
+  OperatorAuditPage,
+  OperatorAuditQuery,
+  OperatorOverview,
+  OperatorPolicies,
+  OperatorPoliciesRequest,
+  OperatorRegisterQuery,
+  OperatorSuspensionResult,
+  OperatorUserSearchResponse,
+  OperatorUserSummary,
+  PersonalDataPackage,
+  PrivacyDestructionPage,
+  SignupValve,
+  SignupValveState,
+  User,
+  WaitlistPage,
 } from '../backend.ts';
+import { BackendError } from '../backend.ts';
 import type {
   EntitlementGrantRequest,
   OperatorOrgEntitlements,
@@ -33,7 +37,6 @@ import type {
   OperatorSecretModules,
   OperatorSecretModulesRequest,
 } from '../plan-types.ts';
-
 import {
   liftSuppression,
   lookUpSuppression,
@@ -43,8 +46,12 @@ import {
 import {
   checkTextField,
   digestRef,
+  eraseMemoryWaitlistEntry,
+  overviewOf,
   paginateByCursor,
   REASON_MAX_CHARS,
+  recordMemoryAudit,
+  type MemoryAuditOptions,
 } from './operator-shared.ts';
 import { secretModulesOf, switchSecretModules } from './secret-modules.ts';
 import { buildPersonalDataPackage, sharedOrgsOf } from './privacy.ts';
@@ -97,31 +104,9 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   #recordAudit(
     action: string,
     reason: string,
-    options: {
-      subjectUserId?: string;
-      targetOrgId?: string;
-      outcome?: OperatorAuditEntry['outcome'];
-      detail?: unknown;
-    } = {},
+    options: MemoryAuditOptions = {},
   ): OperatorAuditEntry {
-    const entry: OperatorAuditEntry = {
-      id: this.#world.newId(),
-      actorUserId: this.#userId,
-      actorChannel: 'web_admin',
-      clientIp: '127.0.0.1',
-      userAgent: typeof navigator === 'undefined' ? 'memory-test' : navigator.userAgent,
-      action,
-      subjectUserId: options.subjectUserId ?? null,
-      targetOrgId: options.targetOrgId ?? null,
-      reason,
-      outcome: options.outcome ?? 'succeeded',
-      detail: options.detail ?? {},
-      createdAt: this.#world.now(),
-      inspectedAt: null,
-      inspectedBy: null,
-    };
-    this.#world.operatorAuditLog.push(entry);
-    return entry;
+    return recordMemoryAudit(this.#world, this.#userId, action, reason, options);
   }
 
   #summaryOf(user: User): OperatorUserSummary {
@@ -149,37 +134,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
 
   async overview(): Promise<OperatorOverview> {
     this.#requireStepUp();
-    const liveUsers = [...this.#world.users.values()].filter((user) => !isGone(user));
-    const activeUserCount = liveUsers.filter((user) => user.deletedAt === undefined).length;
-    const suspendedUserCount = liveUsers.filter(
-      (user) => user.deletedAt === undefined && user.processingSuspendedAt !== undefined,
-    ).length;
-    const pendingDeletionUserCount = liveUsers.filter(
-      (user) => user.deletedAt !== undefined,
-    ).length;
-    const sharedOrgIds = new Set<string>();
-    for (const user of liveUsers) {
-      for (const org of sharedOrgsOf(this.#world, user.id)) sharedOrgIds.add(org.id);
-    }
-    const uninspectedAuditCount = this.#world.operatorAuditLog.filter(
-      (entry) => entry.inspectedAt === null || entry.inspectedAt === undefined,
-    ).length;
-    const inspectedTimes = this.#world.operatorAuditLog
-      .map((entry) => entry.inspectedAt)
-      .filter((t): t is number => typeof t === 'number');
-    const lastAuditInspectedAt = inspectedTimes.length > 0 ? Math.max(...inspectedTimes) : null;
-    const { termsVersion, privacyVersion, policyUpdatedAt = null } = this.#world.policies;
-    return Promise.resolve({
-      activeUserCount,
-      suspendedUserCount,
-      pendingDeletionUserCount,
-      sharedOrganizationCount: sharedOrgIds.size,
-      uninspectedAuditCount,
-      lastAuditInspectedAt,
-      termsVersion,
-      privacyVersion,
-      policyUpdatedAt,
-    });
+    return Promise.resolve(overviewOf(this.#world));
   }
 
   async updatePolicies(request: OperatorPoliciesRequest): Promise<OperatorPolicies> {
@@ -481,5 +436,47 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     };
     this.#recordAudit('lift_mail_suppression', validReason, { detail });
     return Promise.resolve(lifted);
+  }
+
+  async signupValve(): Promise<SignupValveState> {
+    this.#requireStepUp();
+    return Promise.resolve({ ...this.#world.signupValve });
+  }
+
+  async updateSignupValve(valve: SignupValve, reason: string): Promise<SignupValveState> {
+    this.#requireStepUp();
+    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    this.#world.signupValve = { valve, updatedAt: this.#world.now() };
+    this.#recordAudit('update_signup_valve', validReason, { detail: { valve } });
+    return Promise.resolve({ ...this.#world.signupValve });
+  }
+
+  async listWaitlist(query: OperatorRegisterQuery = {}): Promise<WaitlistPage> {
+    this.#requireStepUp();
+    const page = paginateByCursor(this.#world.signupWaitlist, query);
+    return Promise.resolve({ ...page, total: this.#world.signupWaitlist.length });
+  }
+
+  async eraseWaitlistEntry(entryId: string, reason: string): Promise<void> {
+    this.#requireStepUp();
+    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    if (!(await eraseMemoryWaitlistEntry(this.#world, this.#userId, entryId)))
+      fail(404, 'no such waitlist entry');
+    this.#recordAudit('erase_waitlist_entry', validReason, { detail: { entryId } });
+  }
+
+  async listFeedback(query: OperatorRegisterQuery = {}): Promise<FeedbackPage> {
+    this.#requireStepUp();
+    return Promise.resolve(paginateByCursor(this.#world.feedbackSubmissions, query));
+  }
+
+  async deleteFeedbackEntry(feedbackId: string, reason: string): Promise<void> {
+    this.#requireStepUp();
+    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    const idx = this.#world.feedbackSubmissions.findIndex((e) => e.id === feedbackId);
+    if (idx < 0) fail(404, 'no such feedback');
+    this.#world.feedbackSubmissions.splice(idx, 1);
+    this.#recordAudit('delete_feedback', validReason, { detail: { feedbackId } });
+    return Promise.resolve();
   }
 }

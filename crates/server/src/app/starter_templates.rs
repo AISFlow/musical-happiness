@@ -109,25 +109,21 @@ pub(super) fn prose(heading: &str, paragraphs: &[&str]) -> Body {
 
 pub(super) fn select_prop(name: &str, opts: &[(&str, PropertyColor)]) -> CardPropertyDefinition {
     CardPropertyDefinition {
-        id: new_id(),
-        name: name.to_owned(),
-        property_type: PropertyType::Select,
         options: opts
             .iter()
             .map(|(label, color)| PropertyOption::new(new_id(), *label, *color))
             .collect(),
+        ..CardPropertyDefinition::new(new_id(), name, PropertyType::Select)
     }
 }
 
 pub(super) fn multi_prop(name: &str, opts: &[(&str, PropertyColor)]) -> CardPropertyDefinition {
     CardPropertyDefinition {
-        id: new_id(),
-        name: name.to_owned(),
-        property_type: PropertyType::MultiSelect,
         options: opts
             .iter()
             .map(|(label, color)| PropertyOption::new(new_id(), *label, *color))
             .collect(),
+        ..CardPropertyDefinition::new(new_id(), name, PropertyType::MultiSelect)
     }
 }
 

@@ -190,7 +190,11 @@ async fn lease(case: &mut Case, file_at: Parameters<'_>) {
     case.run("releaseFileLease", lease_at, json!({})).await;
 }
 
-async fn part(case: &mut Case, upload: &str, bytes: &[u8]) -> crate::common::ApiResponse {
+pub(super) async fn part(
+    case: &mut Case,
+    upload: &str,
+    bytes: &[u8],
+) -> crate::common::ApiResponse {
     let checksum = format!("sha256 {}", STANDARD.encode(Sha256::digest(bytes)));
     let request = case
         .request("tusPatch", &[("uploadId", upload)])

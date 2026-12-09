@@ -24,10 +24,70 @@ export type AdminPrivilegeChannel = 'bootstrap' | 'web_admin' | 'unix_socket' | 
 export type PrivacyDestructionKind =
   | 'account_erased_grace'
   | 'account_erased_operator'
+  | 'account_erased_self'
+  | 'organization_erased'
+  | 'waitlist_erased'
   | 'expired_signup_purged'
   | 'org_purged_grace'
   | 'org_purged_operator';
-export type PrivacyDestructionChannel = 'housekeeping' | 'web_admin' | 'unix_socket';
+export type PrivacyDestructionChannel =
+  'housekeeping' | 'web_admin' | 'unix_socket' | 'self_service' | 'org_admin';
+export type SignupValve = 'open' | 'edu_and_invite' | 'waitlist';
+export type FeedbackCategory = 'bug' | 'feature' | 'usability' | 'other';
+
+export interface SignupValveState {
+  valve: SignupValve;
+  updatedAt?: number | null | undefined;
+}
+
+export interface JoinWaitlistRequest {
+  email: string;
+  note?: string | undefined;
+  language?: string | undefined;
+  acceptedPrivacy: boolean;
+}
+
+export interface WaitlistEntry {
+  id: string;
+  email: string;
+  note: string;
+  language: string;
+  pipaConsentedAt: number;
+  createdAt: number;
+}
+
+export interface WaitlistPage {
+  entries: WaitlistEntry[];
+  total: number;
+  nextBefore?: string | null | undefined;
+}
+
+export interface FeedbackSubmissionRequest {
+  category: FeedbackCategory;
+  summary: string;
+  message: string;
+  contactEmail?: string | undefined;
+}
+
+export interface FeedbackSubmitted {
+  id: string;
+  createdAt: number;
+}
+
+export interface FeedbackEntry {
+  id: string;
+  userId?: string | null | undefined;
+  category: FeedbackCategory;
+  summary: string;
+  message: string;
+  contactEmail: string;
+  createdAt: number;
+}
+
+export interface FeedbackPage {
+  entries: FeedbackEntry[];
+  nextBefore?: string | null | undefined;
+}
 
 export interface ReconsentRequest {
   acceptedTerms: boolean;
@@ -157,6 +217,8 @@ export interface PersonalDataPackage {
 export interface PersonalPrivacy {
   /** Exports the caller's PIPA Article 35 personal data package (`GET /users/me/personal-data`). */
   personalData(): Promise<PersonalDataPackage>;
+  /** Streams the caller's PIPA Article 35 portable ZIP archive (`GET /users/me/personal-data/export`). */
+  exportPersonalArchive?(): Promise<Blob>;
   /** Records explicit re-consent (`POST /users/me/consent`) and returns the updated `Me`. */
   reconsent(request: ReconsentRequest): Promise<User>;
   /** Active terms/privacy links and version tags (`getClientConfig`). */
@@ -177,12 +239,16 @@ export interface OperatorOverview {
   termsVersion: string;
   privacyVersion: string;
   policyUpdatedAt?: number | null | undefined;
+  signupValve?: SignupValve | undefined;
+  waitlistCount?: number | undefined;
 }
 
 export interface OperatorPolicies {
   termsVersion: string;
   privacyVersion: string;
   policyUpdatedAt?: number | null | undefined;
+  signupValve?: SignupValve | undefined;
+  waitlistCount?: number | undefined;
 }
 
 export interface OperatorPoliciesRequest {
@@ -364,4 +430,16 @@ export interface OperatorAdminApi {
   ): Promise<OperatorSecretModules>;
   /** De-identified daily aggregate statistics for the last `days` UTC days (default 30). */
   productStats(days?: number): Promise<OperatorProductStats>;
+  /** Current instance signup valve configuration. */
+  signupValve?(): Promise<SignupValveState>;
+  /** Updates the instance signup valve behind step-up + audit reason. */
+  updateSignupValve?(valve: SignupValve, reason: string): Promise<SignupValveState>;
+  /** Lists recorded waitlist entries newest-first. */
+  listWaitlist?(query?: OperatorRegisterQuery): Promise<WaitlistPage>;
+  /** Erases a waitlist entry and records PIPA destruction log. */
+  eraseWaitlistEntry?(entryId: string, reason: string): Promise<void>;
+  /** Lists stored native feedback submissions newest-first. */
+  listFeedback?(query?: OperatorRegisterQuery): Promise<FeedbackPage>;
+  /** Deletes a stored feedback submission behind step-up + audit reason. */
+  deleteFeedbackEntry?(feedbackId: string, reason: string): Promise<void>;
 }

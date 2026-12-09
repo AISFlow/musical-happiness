@@ -300,6 +300,8 @@ pub enum Taken {
     TeamName,
     /// The last use of a link of an invitation: it was used as often as it may be.
     LinkUse,
+    /// A slot of a booking page, or one overlapping it: it was booked first.
+    Slot,
 }
 
 impl std::fmt::Display for Taken {
@@ -311,6 +313,7 @@ impl std::fmt::Display for Taken {
             Self::WorkspaceName => "the name of the workspace",
             Self::TeamName => "the name of the team",
             Self::LinkUse => "the last use of the invitation",
+            Self::Slot => "the slot",
         })
     }
 }

@@ -15,6 +15,7 @@ use super::arguments::{
     ListCommentsArguments, ListFilesArguments, SearchArguments, WorkspaceArguments,
 };
 use super::tools::{ToolError, enter};
+use crate::api::board_snapshot::computed_of_cards;
 use crate::api::card_activity::card_activity_of;
 use crate::api::cards::{
     BodyFormatValue, CardsListQuery, card_by_number_read, card_read, cards_of_board,
@@ -227,12 +228,10 @@ pub(super) async fn list_cards(
         sort: text(arguments.sort.map(CardOrder::as_str)),
         ..CardsListQuery::default()
     };
-    let cards: Vec<CompactCard> = cards_of_board(&ws, &arguments.board_id, &query)
-        .await?
-        .into_iter()
-        .map(CompactCard::from)
-        .collect();
-    Ok(json!({ "cards": cards }))
+    let cards = cards_of_board(&ws, &arguments.board_id, &query).await?;
+    let computed = computed_of_cards(&ws, &arguments.board_id, &cards).await?;
+    let cards: Vec<CompactCard> = cards.into_iter().map(CompactCard::from).collect();
+    Ok(json!({ "cards": cards, "computed": computed }))
 }
 
 /// `item`, a card, page or unit as JSON, with its body in Markdown in place of it.
