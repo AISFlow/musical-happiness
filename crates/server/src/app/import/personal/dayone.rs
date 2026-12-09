@@ -12,6 +12,7 @@ use super::dayone_days::{BuiltDays, build_day_imports};
 use super::dayone_journal::read_dayone_json_entries;
 use super::dayone_photos::PhotoCatalog;
 use crate::app::import::bundle::SafeBundle;
+use crate::app::import::markdown_nodes::BodyBudget;
 use crate::app::import::staged_blobs::StagedBlobs;
 use crate::app::import::summary::{BundleLimits, ImportFormat, ImportSummary};
 use crate::app::{App, Changes};
@@ -58,7 +59,14 @@ pub(super) async fn import_dayone_zip(
         files: mut prepared_files,
         mut summary,
     } = tokio::task::spawn_blocking(move || {
-        build_day_imports(raw_entries, catalog, &flat_limits, now, summary)
+        build_day_imports(
+            raw_entries,
+            catalog,
+            &flat_limits,
+            now,
+            summary,
+            BodyBudget::default(),
+        )
     })
     .await
     .map_err(|error| {

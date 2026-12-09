@@ -7,18 +7,23 @@ use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use fvoci_model::new_id;
+use fvoci_model::{BODY_MAX_NODES, new_id};
+use serde_json::json;
 use zip::write::SimpleFileOptions;
 
-use super::dayone_days::build_day_imports_for_test;
-use super::dayone_journal::{MAX_DAYONE_ENTRIES, PHOTOS_PER_ENTRY, read_dayone_json_entries};
+use super::dayone_days::{build_day_imports, build_day_imports_for_test};
+use super::dayone_journal::{
+    MAX_DAYONE_ENTRIES, PHOTOS_PER_ENTRY, parse_journal, read_dayone_json_entries,
+};
+use super::dayone_photos::PhotoCatalog;
 use super::ics::{MAX_ICS_EVENTS, convert_ics_bytes};
 use super::ics_lines::UnfoldedLines;
 use super::ics_time::resolve_iana_tz;
 use super::tasks::convert_tasks_bytes;
 use crate::app::import::bundle::SafeBundle;
-use crate::app::import::summary::{BundleLimits, ImportFormat};
-use crate::error::Reason;
+use crate::app::import::markdown_nodes::BodyBudget;
+use crate::app::import::summary::{BundleLimits, ImportFormat, ImportSummary};
+use crate::error::{AppError, Reason};
 
 struct TempDir(PathBuf);
 
@@ -105,6 +110,56 @@ async fn the_journals_of_an_export_hold_four_text_entries_of_json_together() {
         .expect_err("five files of 900 bytes pass 4,000");
     assert_eq!(error.status(), 413, "{error}");
     assert!(error.to_string().contains("4000 bytes"), "{error}");
+}
+
+/// The days of a Day One journal of these entries' texts (a day each), built within a
+/// budget of `nodes`: how many days, or why not.
+fn day_one_days_within(texts: &[String], nodes: usize) -> Result<usize, AppError> {
+    let entries: Vec<_> = texts
+        .iter()
+        .enumerate()
+        .map(|(day, text)| {
+            json!({"uuid": format!("e{day}"), "creationDate": format!("2025-04-{:02}T08:00:00Z", day + 1), "text": text})
+        })
+        .collect();
+    let journal = json!({ "entries": entries }).to_string();
+    let limits = BundleLimits::default();
+    let entries = parse_journal(
+        &journal,
+        limits.max_json_nesting_depth,
+        MAX_DAYONE_ENTRIES,
+        "Journal.json",
+    )?
+    .unwrap_or_default();
+    let built = build_day_imports(
+        entries,
+        PhotoCatalog::empty_for_test(),
+        &limits,
+        1_780_000_000_000,
+        ImportSummary::new(ImportFormat::Dayone),
+        BodyBudget::new(nodes),
+    )?;
+    Ok(built.days.len())
+}
+
+#[test]
+fn day_one_entries_are_charged_to_the_node_budget_as_each_is_converted() {
+    // Ten paragraphs (a paragraph and its text each) and the rule and `HH:MM` heading
+    // of their day: 23 nodes, held within a budget of 23 and refused by one of 22.
+    let ten = "a\n\n".repeat(10);
+    assert_eq!(
+        day_one_days_within(std::slice::from_ref(&ten), 23).expect("within"),
+        1
+    );
+    let error = day_one_days_within(std::slice::from_ref(&ten), 22).expect_err("one past");
+    assert_eq!(error.status(), 413, "{error}");
+
+    // Refused at the entry that passes the budget, before the next is read: the next is
+    // more than one body may hold, which converted would be refused as such (400).
+    let too_big = "a\n\n".repeat(BODY_MAX_NODES);
+    let error = day_one_days_within(&[ten, too_big], 22).expect_err("past the budget");
+    assert_eq!(error.status(), 413, "{error}");
+    assert!(error.to_string().contains("cumulative"), "{error}");
 }
 
 #[test]

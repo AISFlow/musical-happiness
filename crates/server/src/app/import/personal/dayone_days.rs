@@ -32,6 +32,10 @@ pub(super) struct BuiltDays {
     pub(super) summary: ImportSummary,
 }
 
+/// The nodes a day puts before each of its entries: a horizontal rule and an `HH:MM`
+/// heading holding its text.
+const ENTRY_FRAMING_NODES: usize = 3;
+
 struct DayEntryPiece {
     timestamp_ms: i64,
     seq: usize,
@@ -70,6 +74,7 @@ pub(crate) fn build_day_imports_for_test(
         &limits,
         now_ms,
         summary,
+        BodyBudget::default(),
     )?;
     let triples = built
         .days
@@ -86,15 +91,19 @@ pub(crate) fn build_day_imports_for_test(
 }
 
 /// Builds the days of `raw_entries`. CPU-bound: run it off the async workers.
+///
+/// Each entry's nodes are charged to `body_budget` as soon as they are converted, with
+/// the rule and `HH:MM` heading its day puts before them: an export whose entries pass it
+/// is refused at the entry that does, before the next is read.
 pub(super) fn build_day_imports(
     raw_entries: Vec<DayOneEntry>,
     mut catalog: PhotoCatalog,
     limits: &BundleLimits,
     now_ms: i64,
     mut summary: ImportSummary,
+    mut body_budget: BodyBudget,
 ) -> Result<BuiltDays, AppError> {
     let mut by_day: BTreeMap<DiaryDate, Vec<DayEntryPiece>> = BTreeMap::new();
-    let mut body_budget = BodyBudget::default();
     let mut imported_count = 0_usize;
 
     for (seq, entry) in raw_entries.into_iter().enumerate() {
@@ -112,6 +121,7 @@ pub(super) fn build_day_imports(
         if nodes.is_empty() {
             continue;
         }
+        body_budget.charge_nodes(&nodes, ENTRY_FRAMING_NODES)?;
         let weather = clean_diary_note(
             &entry
                 .weather
@@ -138,7 +148,7 @@ pub(super) fn build_day_imports(
     let mut days = Vec::with_capacity(by_day.len());
     for (date, mut pieces) in by_day {
         pieces.sort_by_key(|p| (p.timestamp_ms, p.seq));
-        let day_import = assemble_single_day(date, pieces, &mut body_budget)?;
+        let day_import = assemble_single_day(date, pieces)?;
         days.push(day_import);
     }
     Ok(BuiltDays {
@@ -316,7 +326,6 @@ fn format_entry_meta(entry: &DayOneEntry) -> Option<String> {
 fn assemble_single_day(
     date: DiaryDate,
     pieces: Vec<DayEntryPiece>,
-    body_budget: &mut BodyBudget,
 ) -> Result<DiaryDayImport, AppError> {
     let weather = pieces
         .iter()
@@ -348,7 +357,6 @@ fn assemble_single_day(
         .ok_or_else(|| AppError::bad_request("Day One entry produced an empty body"))?;
     let append_body = blocks_to_body(append_nodes)?
         .ok_or_else(|| AppError::bad_request("Day One append entry produced an empty body"))?;
-    body_budget.charge(Some(&fresh_body))?;
     Ok(DiaryDayImport {
         date,
         fresh_body,
