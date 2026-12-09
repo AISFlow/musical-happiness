@@ -92,6 +92,7 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "restoreCardComment",
     "restoreUnit",
     "restoreUnitComment",
+    "restoreJournalEntry",
     // The member's subscription is to the card, by its own identifier.
     "deleteSubscription",
     // The sweep may take a star off the card before it puts one on.
