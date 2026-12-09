@@ -445,7 +445,8 @@ pub(super) fn split_date_and_recurrence(
     Option<fvoci_model::Recurrence>,
 ) {
     let explicit_rec = parse_task_recurrence_str(raw_rec);
-    let lower = raw_date.to_lowercase();
+    // ASCII lowercase keeps every byte where it was, so `idx` is a char boundary of `raw_date`.
+    let lower = raw_date.to_ascii_lowercase();
     if let Some(idx) = lower.find("every") {
         let (head, tail) = raw_date.split_at(idx);
         let d = build_task_date_value(None, non_empty(head).as_deref(), tz, None);

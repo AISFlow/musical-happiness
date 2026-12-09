@@ -6,6 +6,9 @@ use std::path::Path;
 
 use jiff::tz::TimeZone;
 
+use super::ics_lines::{
+    UnfoldedLines, split_content_line, split_unescaped_commas, unescape_ics_text,
+};
 use super::ics_time::{RawIcsTime, build_ics_date_value, parse_rrule, resolve_iana_tz};
 use super::{BoardDraft, DraftCard, PrimaryView, decode_utf8_input, file_stem_or, normalize_title};
 use crate::app::import::bundle::read_bounded_file;
@@ -21,8 +24,6 @@ use fvoci_model::new_id;
 pub(crate) const MAX_ICS_BYTES: u64 = 16 * 1024 * 1024;
 /// Hard ceiling on total `VEVENT` blocks in a single `.ics` file (`5,000`).
 pub(crate) const MAX_ICS_EVENTS: usize = 5_000;
-/// Hard ceiling on a single unfolded RFC 5545 logical content line (`1 MiB`).
-const MAX_UNFOLDED_LINE_BYTES: usize = 1024 * 1024;
 /// Maximum nested component stack depth inside `VCALENDAR`.
 const MAX_COMPONENT_DEPTH: usize = 16;
 const COL_SCHEDULED: &str = "Scheduled";
@@ -272,13 +273,13 @@ impl RawVEvent {
 }
 
 fn parse_vcalendar(text: &str) -> Result<ParsedCalendar, AppError> {
-    let lines = unfold_ics_lines(text)?;
     let mut saw_vcalendar = false;
     let mut stack: Vec<String> = Vec::new();
     let mut out = ParsedCalendar::default();
     let mut current_event: Option<RawVEvent> = None;
 
-    for line in lines {
+    for line in UnfoldedLines::new(text) {
+        let line = line?;
         if line.is_empty() {
             continue;
         }
@@ -390,109 +391,4 @@ fn raw_ics_time_of(params: &[(String, String)], value: &str) -> RawIcsTime {
         tzid: p("TZID"),
         value_kind: p("VALUE"),
     }
-}
-
-/// Unfolds RFC 5545 Section 3.1 `CRLF` and `LF` line continuations (leading space or tab).
-pub(crate) fn unfold_ics_lines(text: &str) -> Result<Vec<String>, AppError> {
-    let mut out: Vec<String> = Vec::new();
-    for raw_line in text.split('\n') {
-        let physical = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-        if let Some(rest) = physical.strip_prefix([' ', '\t'])
-            && let Some(prev) = out.last_mut()
-        {
-            if prev.len().saturating_add(rest.len()) > MAX_UNFOLDED_LINE_BYTES {
-                return Err(AppError::bad_request(
-                    "unfolded iCalendar line exceeds 1 MiB limit",
-                ));
-            }
-            prev.push_str(rest);
-            continue;
-        }
-        if physical.len() > MAX_UNFOLDED_LINE_BYTES {
-            return Err(AppError::bad_request(
-                "iCalendar content line exceeds 1 MiB limit",
-            ));
-        }
-        out.push(physical.to_owned());
-    }
-    Ok(out)
-}
-
-type IcsParams = Vec<(String, String)>;
-type SplitContentLine<'a> = (&'a str, IcsParams, &'a str);
-
-fn split_content_line(line: &str) -> Option<SplitContentLine<'_>> {
-    let mut in_quotes = false;
-    let colon = line.bytes().position(|b| {
-        if b == b'"' {
-            in_quotes = !in_quotes;
-        }
-        b == b':' && !in_quotes
-    })?;
-    let (head, rest) = line.split_at(colon);
-    let segments = split_outside_quotes(head, b';');
-    let name = segments.first().copied()?.trim();
-    if name.is_empty() {
-        return None;
-    }
-    let params = segments[1..]
-        .iter()
-        .filter_map(|seg| seg.split_once('='))
-        .map(|(k, v)| (k.trim().to_owned(), v.trim().trim_matches('"').to_owned()))
-        .collect();
-    Some((name, params, &rest[1..]))
-}
-
-fn split_outside_quotes(input: &str, sep: u8) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0_usize;
-    let mut in_quotes = false;
-    for (idx, byte) in input.bytes().enumerate() {
-        if byte == b'"' {
-            in_quotes = !in_quotes;
-        } else if byte == sep && !in_quotes {
-            parts.push(&input[start..idx]);
-            start = idx + 1;
-        }
-    }
-    parts.push(&input[start..]);
-    parts
-}
-
-fn split_unescaped_commas(input: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0_usize;
-    let mut escaped = false;
-    for (idx, ch) in input.char_indices() {
-        if escaped {
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == ',' {
-            parts.push(&input[start..idx]);
-            start = idx + 1;
-        }
-    }
-    parts.push(&input[start..]);
-    parts
-}
-
-/// Unescapes RFC 5545 `TEXT` escape sequences (`\\`, `\n`, `\N`, `\;`, `\,`).
-pub(crate) fn unescape_ics_text(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            match chars.next() {
-                Some('n' | 'N') => out.push('\n'),
-                Some('\\') | None => out.push('\\'),
-                Some(';') => out.push(';'),
-                Some(',') => out.push(','),
-                Some(other) => out.push(other),
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
 }

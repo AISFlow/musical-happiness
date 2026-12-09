@@ -121,12 +121,15 @@ fn parse_single_task_point(raw: &str, tz: &TimeZone, kind: DateKind) -> Option<T
 fn normalize_offset_timestamp(raw: &str) -> String {
     let s = raw.trim().replace(' ', "T");
     // TickTick exports `+0000` / `+0900` without a colon before minutes; RFC 3339 requires `+09:00`.
-    if s.len() >= 24 {
-        let tail = &s[s.len() - 5..];
-        let bytes = tail.as_bytes();
-        if matches!(bytes[0], b'+' | b'-') && bytes[1..].iter().all(u8::is_ascii_digit) {
-            return format!("{}:{}{}", &s[..s.len() - 2], &tail[3..4], &tail[4..5]);
-        }
+    // `get`, not indexing: the last five bytes of non-ASCII text need not start on a char.
+    let offset_at = s.len().saturating_sub(5);
+    if s.len() >= 24
+        && let Some(tail) = s.get(offset_at..)
+        && let [b'+' | b'-', digits @ ..] = tail.as_bytes()
+        && digits.iter().all(u8::is_ascii_digit)
+    {
+        let (head, minutes) = s.split_at(s.len() - 2);
+        return format!("{head}:{minutes}");
     }
     s
 }

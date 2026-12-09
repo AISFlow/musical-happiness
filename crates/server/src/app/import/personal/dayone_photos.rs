@@ -1,119 +1,15 @@
-//! Day One `.zip` JSON wire structs, `photos/` bundle indexing, and inline
-//! `dayone-moment://` asset resolution.
+//! Day One `photos/` bundle indexing, and inline `dayone-moment://` asset resolution.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::time::Instant;
 
 use fvoci_model::CleanFilename;
-use serde::Deserialize;
-use serde_json::Value;
 
-use super::dayone::MAX_DAYONE_ENTRIES;
 use crate::app::files::{FilePlace, file_record};
-use crate::app::import::bundle::{BundleEntry, SafeBundle, check_json_safety, has_url_scheme};
+use crate::app::import::bundle::{BundleEntry, SafeBundle, has_url_scheme};
 use crate::app::import::markdown::{AssetResolver, ResolvedTarget};
 use crate::app::import::staged::PreparedFile;
-use crate::app::import::summary::BundleLimits;
 use crate::error::{AppError, Reason};
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub(super) struct DayOneEntry {
-    pub(super) uuid: String,
-    pub(super) creation_date: String,
-    pub(super) time_zone: String,
-    pub(super) text: String,
-    pub(super) starred: bool,
-    pub(super) tags: Vec<String>,
-    pub(super) photos: Vec<DayOnePhoto>,
-    pub(super) weather: Option<DayOneWeather>,
-    pub(super) location: Option<DayOneLocation>,
-}
-
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub(super) struct DayOnePhoto {
-    pub(super) identifier: String,
-    pub(super) md5: String,
-    #[serde(rename = "type")]
-    pub(super) _ext: String,
-    pub(super) order_in_entry: i32,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub(super) struct DayOneWeather {
-    pub(super) conditions_description: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub(super) struct DayOneLocation {
-    pub(super) place_name: String,
-    pub(super) locality_name: String,
-}
-
-/// Reads all Day One journal `.json` files inside `bundle` that contain an `entries` array.
-pub(super) async fn read_dayone_json_entries(
-    bundle: &SafeBundle,
-    limits: &BundleLimits,
-    deadline: Instant,
-) -> Result<Vec<DayOneEntry>, AppError> {
-    let json_entries: Vec<BundleEntry> = bundle
-        .entries()
-        .iter()
-        .filter(|e| {
-            Path::new(&e.path)
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-        })
-        .cloned()
-        .collect();
-    if json_entries.is_empty() {
-        return Err(AppError::bad_request(
-            "Day One archive contains no journal `.json` file",
-        ));
-    }
-    let mut all_entries = Vec::new();
-    let mut saw_journal = false;
-    for entry in &json_entries {
-        let text = bundle
-            .read_text_before(entry, limits.max_text_entry_bytes, deadline)
-            .await?;
-        let trimmed = text.trim_start_matches('\u{FEFF}');
-        check_json_safety(trimmed.as_bytes(), limits.max_json_nesting_depth)?;
-        let val: Value = serde_json::from_str(trimmed).map_err(|e| {
-            AppError::bad_request(format_args!("invalid JSON in `{}`: {e}", entry.path))
-        })?;
-        let Some(entries_val) = val.get("entries") else {
-            continue;
-        };
-        saw_journal = true;
-        let parsed: Vec<DayOneEntry> =
-            serde_json::from_value(entries_val.clone()).map_err(|e| {
-                AppError::bad_request(format_args!(
-                    "invalid Day One `entries` in `{}`: {e}",
-                    entry.path
-                ))
-            })?;
-        if all_entries.len().saturating_add(parsed.len()) > MAX_DAYONE_ENTRIES {
-            return Err(AppError::too_large(
-                format_args!("Day One archive exceeds maximum of {MAX_DAYONE_ENTRIES} entries"),
-                u64::try_from(MAX_DAYONE_ENTRIES).unwrap_or(20_000),
-            )
-            .with_reason(Reason::ArchiveTooLarge));
-        }
-        all_entries.extend(parsed);
-    }
-    if !saw_journal {
-        return Err(AppError::bad_request(
-            "Day One `.json` file does not contain an `entries` array",
-        ));
-    }
-    Ok(all_entries)
-}
 
 pub(super) struct PhotoCatalog {
     org_id: String,

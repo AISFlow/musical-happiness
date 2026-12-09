@@ -5,9 +5,14 @@
 
 mod board_append;
 mod board_plan;
+#[cfg(test)]
+mod bounds_tests;
 pub(crate) mod dayone;
+mod dayone_days;
+mod dayone_journal;
 mod dayone_photos;
 pub(crate) mod ics;
+mod ics_lines;
 pub(crate) mod ics_time;
 pub(crate) mod tasks;
 mod tasks_csv;

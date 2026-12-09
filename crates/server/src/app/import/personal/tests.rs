@@ -5,7 +5,7 @@ use fvoci_model::{RecurrenceAnchor, RecurrenceUnit, RecurrenceWeekday};
 use serde_json::Value;
 
 use super::TaskPriority;
-use super::dayone::build_day_imports_for_test;
+use super::dayone_days::build_day_imports_for_test;
 use super::ics::convert_ics_bytes;
 use super::ics_time::{RawIcsTime, build_ics_date_value, parse_rrule, resolve_iana_tz};
 use super::tasks::convert_tasks_bytes;

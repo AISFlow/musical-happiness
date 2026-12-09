@@ -108,6 +108,10 @@ fn parse_fixed_offset_tz(raw: &str) -> Option<TimeZone> {
         (-1_i32, rest.strip_prefix('-')?)
     };
     let clean = digits.replace(':', "");
+    // Checked before `split_at`: a byte length of 4 does not make byte 2 a char boundary.
+    if !clean.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     let (hours_str, mins_str) = match clean.len() {
         1 | 2 => (clean.as_str(), "00"),
         4 => clean.split_at(2),
