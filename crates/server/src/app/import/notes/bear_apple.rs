@@ -19,7 +19,7 @@ use super::google_keep::has_extension;
 use super::html::note_markdown;
 use super::markdown_text::plain_text;
 use super::pages::page_title;
-use super::{Exported, Note, off_runtime};
+use super::{Exported, Note, note_text, off_runtime};
 use crate::error::AppError;
 
 /// The folder of the notes archived in Bear.
@@ -64,9 +64,13 @@ pub(super) async fn read_notes(
         .map(|entry| (entry.path.as_str(), entry))
         .collect();
     for (entry, kind) in notes {
-        let text = bundle
-            .read_text_before(entry, limits.max_text_entry_bytes, deadline)
-            .await?;
+        let limit = limits.max_text_entry_bytes;
+        let Some(text) = note_text(bundle, entry, limit, deadline, &mut exported.summary).await?
+        else {
+            // Passed over as a note, it may still be a file a note shows.
+            exported.assets.offer(entry);
+            continue;
+        };
         let mut info = None;
         if kind == Kind::Bundle {
             let dir = entry.path.rsplit_once('/').map_or("", |(dir, _)| dir);
@@ -77,8 +81,9 @@ pub(super) async fn read_notes(
             };
             if let Some(&found) = infos.get(info_path.as_str()) {
                 let most = limits.max_text_entry_bytes.min(1024 * 1024);
-                let read = bundle.read_text_before(found, most, deadline).await?;
-                info = Some((found.path.clone(), read));
+                let summary = &mut exported.summary;
+                let read = note_text(bundle, found, most, deadline, summary).await?;
+                info = read.map(|read| (found.path.clone(), read));
             }
         }
         let (entry, root, depth) = (entry.clone(), root.clone(), limits.max_json_nesting_depth);
@@ -306,26 +311,49 @@ fn file_title(path: &str, kind: Kind) -> String {
         .to_owned()
 }
 
-/// A YAML front matter's `title`, and the text after the front matter.
-fn split_front_matter(text: &str) -> (Option<String>, &str) {
+/// A YAML front matter's `title`, and the text after the front matter. One is opened and
+/// closed by a line of its own (`---`, or `...` to close it), and each of its lines is a
+/// `key:`, what goes on from one (indented, or a list's `- `), a comment or blank: a note
+/// that opens otherwise (a rule, then its text) is its own text, kept whole.
+pub(super) fn split_front_matter(text: &str) -> (Option<String>, &str) {
     let Some(rest) = text
         .strip_prefix("---\n")
         .or_else(|| text.strip_prefix("---\r\n"))
     else {
         return (None, text);
     };
-    let Some(end) = rest.find("\n---") else {
-        return (None, text);
-    };
-    let body = rest[end + 4..].trim_start_matches(['\r', '\n']);
-    let title = rest[..end].lines().find_map(|line| {
-        let value = line
-            .strip_prefix("title:")?
-            .trim()
-            .trim_matches(['"', '\'']);
-        (!value.is_empty()).then(|| value.to_owned())
-    });
-    (title, body)
+    let mut keyed = false;
+    let mut at = 0;
+    for line in rest.split_inclusive('\n') {
+        let bare = line.trim_end_matches(['\r', '\n']);
+        if bare == "---" || bare == "..." {
+            if !keyed {
+                break;
+            }
+            let body = rest[at + line.len()..].trim_start_matches(['\r', '\n']);
+            let title = rest[..at].lines().find_map(|line| {
+                let value = line
+                    .strip_prefix("title:")?
+                    .trim()
+                    .trim_matches(['"', '\'']);
+                (!value.is_empty()).then(|| value.to_owned())
+            });
+            return (title, body);
+        }
+        let fits = if bare.trim().is_empty() || bare.starts_with('#') {
+            true
+        } else if bare.starts_with([' ', '\t', '-']) {
+            keyed
+        } else {
+            keyed = bare.contains(':');
+            keyed
+        };
+        if !fits {
+            break;
+        }
+        at += line.len();
+    }
+    (None, text)
 }
 
 /// The text of a note's first line if it is a heading, and the text after it.

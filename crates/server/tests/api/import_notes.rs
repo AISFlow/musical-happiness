@@ -554,6 +554,49 @@ async fn apple_notes_html_keeps_folders_and_attachments() {
     ts.teardown().await;
 }
 
+/// A file that can be no note (not UTF-8, holding U+0000) is passed over and said so;
+/// the import goes on with the rest. A Takeout's other products are not read as notes.
+#[tokio::test]
+async fn a_file_that_can_be_no_note_is_passed_over_not_the_import_failed() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let dir = TestDir::new();
+    let kept = json!({"title": "Kept", "textContent": "x", "userEditedTimestampUsec": 1_690_000_000_000_000_i64});
+    let bytes = zip_of(&[
+        ("Takeout/Keep/Kept.json", kept.to_string().as_bytes()),
+        ("Takeout/Keep/Broken.json", b"{\"title\": \"\xff\xfe\"}"),
+        ("Takeout/Keep/Nul.json", b"{\"title\": \"a\x00b\"}"),
+        ("Takeout/Chrome/History.json", b"\xff not even JSON"),
+    ]);
+    let path = dir.write("takeout.zip", &bytes);
+    let summary = import(&ts, &path, ImportFormat::Keep, &NoteImport::default())
+        .await
+        .expect("keep imported without the two files");
+    let skipped: Vec<&str> = summary
+        .skipped
+        .iter()
+        .map(|one| one.item.as_str())
+        .collect();
+    assert_eq!(
+        skipped,
+        ["Takeout/Keep/Broken.json", "Takeout/Keep/Nul.json"],
+        "{summary:?}"
+    );
+    let (_, pages) = the_wiki(&ts).await;
+    assert_eq!(titles(&pages), ["Kept"]);
+
+    // An Apple Notes export with a text file in EUC-KR beside its notes.
+    let bytes = zip_of(&[
+        ("Notes/Home/List.md", b"# List\n- [ ] milk".as_slice()),
+        ("Notes/Home/memo-euc-kr.txt", b"\xb8\xde\xb8\xf0"),
+    ]);
+    let path = dir.write("apple.zip", &bytes);
+    let summary = import(&ts, &path, ImportFormat::AppleNotes, &NoteImport::default())
+        .await
+        .expect("apple notes imported without the file");
+    assert_eq!(summary.skipped.len(), 1, "{summary:?}");
+    ts.teardown().await;
+}
+
 #[tokio::test]
 async fn logseq_graph_resolves_links_block_refs_namespaces_and_journals() {
     let ts = Setup::native().start().await.init_basic().await;

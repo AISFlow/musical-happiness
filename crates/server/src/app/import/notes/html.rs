@@ -13,12 +13,13 @@ use std::time::Duration;
 use fvoci_model::BODY_MAX_BYTES;
 
 use super::html_parts::{
-    Chunk, Line, first_heading, flush, has_style, indent_after_first, join, join_item,
-    link_destination, one_line, pipe_table, preformatted, push_code, push_spaced, push_text,
-    rows_of,
+    Chunk, Line, first_heading, flush, has_style, join, link_destination, one_line, pipe_table,
+    preformatted, push_code, push_spaced, push_text, rows_of, without_end_breaks,
 };
 use super::markdown_text::{code_span, escape_into};
 use crate::app::reader::dom::{Kind, Page, parse_within};
+
+mod lists;
 
 /// The elements that stand as blocks of their own.
 const BLOCKS: [&str; 30] = [
@@ -109,7 +110,10 @@ pub(super) fn note_markdown(
         quotes: 0,
         tables: 0,
         room: MOST_WRITTEN_BYTES,
-        note: HtmlNote::default(),
+        note: HtmlNote {
+            cut: page.is_cut(),
+            ..HtmlNote::default()
+        },
     };
     let chunks = writer.blocks(root);
     let mut note = writer.note;
@@ -147,13 +151,26 @@ impl Writer<'_, '_> {
     fn blocks(&mut self, node: usize) -> Vec<Chunk> {
         let mut chunks = Vec::new();
         let mut line = Line::default();
-        for &child in &self.page.item(node).children {
+        let mut next: Vec<usize> = self
+            .page
+            .item(node)
+            .children
+            .iter()
+            .rev()
+            .copied()
+            .collect();
+        while let Some(child) = next.pop() {
             if self.note.cut {
                 break;
             }
             if self.is_block(child) {
                 flush(&mut line, &mut chunks);
                 self.block(child, &mut chunks);
+            } else if matches!(self.page.tag(child), "en-media" | "en-todo") {
+                // Empty in ENML, but an HTML reader puts what follows `<en-media/>` inside
+                // it: that is written as what follows it, its blocks as blocks.
+                self.mark(child, &mut line);
+                next.extend(self.page.item(child).children.iter().rev());
             } else {
                 self.inline(child, &mut line);
             }
@@ -203,7 +220,9 @@ impl Writer<'_, '_> {
                     });
                 }
             }
-            "li" => self.list_items(&[node], None, chunks),
+            // An item outside a list: a task where Evernote marks it one, else a bullet.
+            "li" if has_style(style, "en-checked:") => self.list_items(&[node], None, chunks),
+            "li" => self.list_items(&[node], Some(0), chunks),
             _ => chunks.extend(self.blocks(node)),
         }
     }
@@ -238,23 +257,9 @@ impl Writer<'_, '_> {
         let style = self.page.attr(node, "style").unwrap_or_default();
         match tag {
             "br" => line.text.push_str("\\\n"),
-            "en-todo" => {
-                let done = self.page.attr(node, "checked") == Some("true");
-                if line.text.trim().is_empty() && line.todo.is_none() {
-                    line.todo = Some(done);
-                } else {
-                    push_spaced(&mut line.text, if done { "☑" } else { "☐" });
-                }
-                self.inline_children(node, line);
-            }
-            "en-media" => {
-                let hash = self.page.attr(node, "hash").unwrap_or_default();
-                if let Some(markdown) = (self.media)(MediaRef { hash })
-                    && self.spend(markdown.len())
-                {
-                    push_spaced(&mut line.text, &markdown);
-                }
-                // A media element is empty; what an HTML reader put inside it follows it.
+            "en-todo" | "en-media" => {
+                self.mark(node, line);
+                // Both are empty; what an HTML reader put inside one follows it.
                 self.inline_children(node, line);
             }
             "img" => self.image(node, line),
@@ -294,6 +299,26 @@ impl Writer<'_, '_> {
         }
     }
 
+    /// What an `<en-todo>` (a checkbox) or an `<en-media>` (a file) stands for, without
+    /// what an HTML reader put inside it.
+    fn mark(&mut self, node: usize, line: &mut Line) {
+        if self.page.tag(node) == "en-todo" {
+            let done = self.page.attr(node, "checked") == Some("true");
+            if line.text.trim().is_empty() && line.todo.is_none() {
+                line.todo = Some(done);
+            } else {
+                push_spaced(&mut line.text, if done { "☑" } else { "☐" });
+            }
+            return;
+        }
+        let hash = self.page.attr(node, "hash").unwrap_or_default();
+        if let Some(markdown) = (self.media)(MediaRef { hash })
+            && self.spend(markdown.len())
+        {
+            push_spaced(&mut line.text, &markdown);
+        }
+    }
+
     /// The children of `node` between `mark` on both sides, the spaces around them outside.
     fn wrapped(&mut self, node: usize, line: &mut Line, mark: &str) {
         let mut inner = Line::default();
@@ -310,7 +335,7 @@ impl Writer<'_, '_> {
             line.text.push(' ');
         }
         line.text.push_str(mark);
-        line.text.push_str(core.trim_end_matches(['\\', '\n']));
+        line.text.push_str(without_end_breaks(core));
         line.text.push_str(mark);
         if inner.text.ends_with(' ') {
             line.text.push(' ');
@@ -354,77 +379,6 @@ impl Writer<'_, '_> {
         );
         if self.spend(alt.len() + dest.len()) {
             push_spaced(&mut line.text, &format!("![{alt}]({dest})"));
-        }
-    }
-
-    fn list(&mut self, node: usize, chunks: &mut Vec<Chunk>) {
-        let ordered = self.page.tag(node) == "ol";
-        let todo = has_style(
-            self.page.attr(node, "style").unwrap_or_default(),
-            "en-todo:true",
-        );
-        let start = self
-            .page
-            .attr(node, "start")
-            .and_then(|start| start.trim().parse::<u32>().ok())
-            .unwrap_or(1);
-        let items: Vec<usize> = self.page.item(node).children.clone();
-        let marker = match (ordered, todo) {
-            (_, true) => None,
-            (true, false) => Some(start),
-            (false, false) => Some(0),
-        };
-        self.list_items(&items, marker, chunks);
-    }
-
-    /// The items of a list: numbered from `marker` when it is above 0, bulleted at 0, and
-    /// checkboxes as each item's `--en-checked` says when it is `None`.
-    fn list_items(&mut self, items: &[usize], marker: Option<u32>, chunks: &mut Vec<Chunk>) {
-        let flat = self.lists >= MOST_LISTS;
-        self.lists += 1;
-        let mut written = Vec::new();
-        let mut number = marker.unwrap_or(0);
-        for &item in items {
-            if matches!(self.page.item(item).kind, Kind::Text(ref text) if text.trim().is_empty()) {
-                continue;
-            }
-            let inner = if self.page.tag(item) == "li" {
-                self.blocks(item)
-            } else {
-                let mut text = Line::default();
-                self.inline(item, &mut text);
-                let mut lone = Vec::new();
-                flush(&mut text, &mut lone);
-                lone
-            };
-            if flat {
-                chunks.extend(inner);
-                continue;
-            }
-            let style = self.page.attr(item, "style").unwrap_or_default();
-            let mark = match marker {
-                None if has_style(style, "en-checked:true") => "- [x] ".to_owned(),
-                None => "- [ ] ".to_owned(),
-                // Bulleted otherwise than tasks, so that a list of tasks beside stays one.
-                Some(0) => "* ".to_owned(),
-                Some(_) => {
-                    let mark = format!("{number}. ");
-                    number = number.saturating_add(1);
-                    mark
-                }
-            };
-            let item = indent_after_first(&mark, &join_item(&inner));
-            if !self.spend(item.len()) {
-                break;
-            }
-            written.push(item);
-        }
-        self.lists -= 1;
-        if !written.is_empty() {
-            chunks.push(Chunk {
-                text: written.join("\n"),
-                list: true,
-            });
         }
     }
 

@@ -38,6 +38,8 @@ const LEFT_OUT: [&str; 25] = [
 #[derive(Debug, Default)]
 pub(in crate::app) struct Page {
     nodes: Vec<Item>,
+    /// Whether the reading stopped before the end of the HTML ([`parse_within`]).
+    cut: bool,
 }
 
 /// One node of a [`Page`].
@@ -64,6 +66,11 @@ pub(in crate::app) enum Kind {
 }
 
 impl Page {
+    /// Whether only the first part of the HTML was read: its time or its bounds ran out.
+    pub(in crate::app) const fn is_cut(&self) -> bool {
+        self.cut
+    }
+
     /// How many nodes the page holds.
     pub(in crate::app) fn len(&self) -> usize {
         self.nodes.len()
@@ -194,7 +201,9 @@ pub(in crate::app) fn parse_within(html: &str, time: Duration) -> Page {
         parser.process(StrTendril::from_slice(piece));
         rest = after;
     }
-    copy(&parser.finish())
+    let mut page = copy(&parser.finish());
+    page.cut = !rest.is_empty() || spent.over();
+    page
 }
 
 /// Copies the parser's tree under `document` into a [`Page`].

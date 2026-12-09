@@ -14,7 +14,7 @@ use super::super::summary::{BundleLimits, ImportFormat, ImportWarningCode};
 use super::markdown_text::{Destination, destination, escaped, plain_text};
 use super::pages::page_title;
 use super::resolve::is_image_path;
-use super::{Exported, Note, off_runtime};
+use super::{Exported, Note, note_text, off_runtime};
 use crate::error::AppError;
 
 /// The folder of the notes archived in Keep.
@@ -82,21 +82,25 @@ pub(super) async fn read_keep(
     deadline: Instant,
 ) -> Result<Exported, AppError> {
     let mut exported = Exported::new(ImportFormat::Keep);
+    // A Takeout holds other products' files beside Keep's: only Keep's are read as notes.
+    let keeps = bundle.entries().iter().any(|entry| in_keep(&entry.path));
     let mut notes: Vec<&BundleEntry> = Vec::new();
     for entry in bundle.entries() {
-        if has_extension(&entry.path, "json") {
+        if has_extension(&entry.path, "json") && (!keeps || in_keep(&entry.path)) {
             notes.push(entry);
         } else {
             exported.assets.offer(entry);
         }
     }
     for entry in notes {
-        let text = bundle
-            .read_text_before(entry, limits.max_text_entry_bytes, deadline)
-            .await?;
+        let limit = limits.max_text_entry_bytes;
+        let Some(text) = note_text(bundle, entry, limit, deadline, &mut exported.summary).await?
+        else {
+            continue;
+        };
         let (path, depth) = (entry.path.clone(), limits.max_json_nesting_depth);
         exported = off_runtime(limits, deadline, move || {
-            read_note(&mut exported, &path, &text, depth)?;
+            read_note(&mut exported, &path, &text, depth);
             Ok(exported)
         })
         .await?;
@@ -109,26 +113,27 @@ pub(super) async fn read_keep(
     Ok(exported)
 }
 
+/// Whether `path` is in a folder named `Keep`, where a Takeout puts Keep's notes.
+fn in_keep(path: &str) -> bool {
+    path.rsplit('/').skip(1).any(|folder| folder == "Keep")
+}
+
 /// Reads the JSON `text` at `path`, nesting at most `depth` deep, as a note of Keep: a
 /// file that is not one is passed over, said so where it is no JSON of a note.
-fn read_note(
-    exported: &mut Exported,
-    path: &str,
-    text: &str,
-    depth: usize,
-) -> Result<(), AppError> {
-    check_json_safety(text.as_bytes(), depth)?;
-    let Ok(note) = serde_json::from_str::<KeepNote>(text) else {
-        let reason = "not a note of Google Keep";
-        exported
-            .summary
-            .push_skipped(ImportWarningCode::UnsupportedEntrySkipped, path, reason);
-        return Ok(());
-    };
-    if note.is_note() {
-        add_note(exported, path, &note);
+fn read_note(exported: &mut Exported, path: &str, text: &str, depth: usize) {
+    let note = check_json_safety(text.as_bytes(), depth)
+        .map_err(|error| error.to_string())
+        .and_then(|()| serde_json::from_str::<KeepNote>(text).map_err(|error| error.to_string()));
+    match note {
+        Ok(note) if note.is_note() => add_note(exported, path, &note),
+        Ok(_) => {}
+        Err(error) => {
+            let reason = format!("not a note of Google Keep ({error})");
+            exported
+                .summary
+                .push_skipped(ImportWarningCode::UnsupportedEntrySkipped, path, reason);
+        }
     }
-    Ok(())
 }
 
 fn add_note(exported: &mut Exported, path: &str, note: &KeepNote) {

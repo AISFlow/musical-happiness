@@ -98,12 +98,23 @@ pub(super) fn add_note(
     let time = deadline
         .saturating_duration_since(Instant::now())
         .min(MOST_NOTE_TIME);
+    let mut missing = 0_usize;
     let mut media = |media: MediaRef<'_>| -> Option<String> {
-        let file = attached.get_mut(&media.hash.to_ascii_lowercase())?;
+        let Some(file) = attached.get_mut(&media.hash.to_ascii_lowercase()) else {
+            missing += 1;
+            return None;
+        };
         file.used = true;
         Some(file_markdown(file))
     };
     let html = note_markdown(&parts.content, time, &mut media);
+    if missing > 0 {
+        let reason = format!(
+            "{missing} files the note shows are not imported (missing, empty or too large)"
+        );
+        let summary = &mut exported.summary;
+        summary.push_warning(ImportWarningCode::MissingLocalAsset, &title, reason);
+    }
     let mut markdown = html.markdown;
     let mut rest: Vec<&Attached> = attached.values().filter(|file| !file.used).collect();
     rest.sort_by(|a, b| a.placeholder.cmp(&b.placeholder));

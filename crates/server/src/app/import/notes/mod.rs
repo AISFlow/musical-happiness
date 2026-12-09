@@ -35,10 +35,10 @@ use jiff::civil::Date;
 pub(crate) use enex_data::Base64Span;
 
 use super::ImportOptions;
-use super::bundle::SafeBundle;
+use super::bundle::{BundleEntry, SafeBundle};
 use super::bundle_stream::{parse_timeout_error, remaining_timeout};
 use super::staged::FileOrigin;
-use super::summary::{BundleLimits, ImportFormat, ImportSummary, NoteGrouping};
+use super::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, NoteGrouping};
 use crate::app::{App, Device};
 use crate::error::AppError;
 use pages::Grouping;
@@ -129,6 +129,53 @@ async fn off_runtime<T: Send + 'static>(
         .await
         .map_err(|_| parse_timeout_error(limits.parse_timeout))?
         .map_err(|error| AppError::internal(format_args!("note import task failed: {error}")))?
+}
+
+/// The text of `entry`, a file of the export that may be a note, read within the import's
+/// `deadline`; `None` where it can be no note: larger than `limit` bytes, not UTF-8, or
+/// holding U+0000. Such a file is passed over, and said so in `summary`, rather than the
+/// whole import failed for it.
+///
+/// # Errors
+///
+/// Past the deadline, and where the bundle itself cannot be read (a broken entry, one
+/// that unpacks past what it said or the bundle's bounds).
+async fn note_text(
+    bundle: &SafeBundle,
+    entry: &BundleEntry,
+    limit: u64,
+    deadline: Instant,
+    summary: &mut ImportSummary,
+) -> Result<Option<String>, AppError> {
+    let reason = if entry.unpacked_bytes > limit {
+        let most = limit.div_ceil(1024 * 1024);
+        format!("larger than the {most} MiB a note is read to")
+    } else {
+        let timeout = bundle.limits().parse_timeout;
+        let mut stream = bundle.stream_entry(entry, limit);
+        let read = async move {
+            let mut bytes = Vec::new();
+            while let Some(chunk) = stream.next().await {
+                bytes.extend_from_slice(&chunk);
+            }
+            stream.finish().await.map(|_| bytes)
+        };
+        let bytes = tokio::time::timeout_at(deadline.into(), read)
+            .await
+            .map_err(|_| parse_timeout_error(timeout))??;
+        match String::from_utf8(bytes) {
+            Ok(text) if !text.contains('\0') => return Ok(Some(text)),
+            Ok(_) => "it holds the character U+0000".to_owned(),
+            Err(_) => "it is not text in UTF-8".to_owned(),
+        }
+    };
+    let reason = format!("not read as a note: {reason}");
+    summary.push_skipped(
+        ImportWarningCode::UnsupportedEntrySkipped,
+        &entry.path,
+        reason,
+    );
+    Ok(None)
 }
 
 impl App {

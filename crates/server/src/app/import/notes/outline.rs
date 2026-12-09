@@ -6,7 +6,9 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use super::markdown_text::escaped;
+mod syntax;
+
+pub(super) use syntax::inline;
 
 /// The deepest blocks nest on a page: one deeper is written at this depth.
 const MOST_DEPTH: usize = 12;
@@ -91,14 +93,19 @@ pub(super) fn parse_outline(text: &str) -> Outline {
             preamble.push(line);
         }
     }
-    let (properties, rest) = split_properties(&preamble.join("\n"));
+    let (properties, rest) = split_properties(&preamble.join("\n"), &PAGE_PROPERTIES);
     outline.properties = properties;
     rest.trim().clone_into(&mut outline.preamble);
     // The page properties of a page without a preamble are those of its first block.
     let page_first = outline.properties.is_empty();
     let mut page = Vec::new();
     for (index, block) in outline.blocks.iter_mut().enumerate() {
-        let (properties, rest) = split_properties(&block.text);
+        let read: &[&str] = if index == 0 && page_first {
+            &PAGE_PROPERTIES
+        } else {
+            &BLOCK_PROPERTIES
+        };
+        let (properties, rest) = split_properties(&block.text, read);
         block.text = rest;
         for (key, value) in properties {
             match key.as_str() {
@@ -115,20 +122,22 @@ pub(super) fn parse_outline(text: &str) -> Outline {
     outline
 }
 
-/// The lines of `text` that are properties the import reads (`id`, `collapsed`,
-/// `heading`, and the page's `title`, `alias` and `tags`), and the rest of it: any other
-/// property stays as text.
-fn split_properties(text: &str) -> (Vec<(String, String)>, String) {
+/// The properties of a block the import reads.
+const BLOCK_PROPERTIES: [&str; 3] = ["id", "collapsed", "heading"];
+/// Those, and the page's own, where the page's properties are written (its preamble, or
+/// else its first block).
+const PAGE_PROPERTIES: [&str; 6] = ["id", "collapsed", "heading", "title", "alias", "tags"];
+
+/// The lines of `text` that are properties of `read`, and the rest of it: any other
+/// property, and any line of fenced code, stays as text.
+fn split_properties(text: &str, read: &[&str]) -> (Vec<(String, String)>, String) {
     let mut properties = Vec::new();
     let mut rest: Vec<&str> = Vec::new();
+    let mut fenced = false;
     for line in text.lines() {
+        fenced ^= line.matches("```").count() % 2 == 1;
         match property(line) {
-            Some((key, value))
-                if matches!(
-                    key.as_str(),
-                    "id" | "collapsed" | "heading" | "title" | "alias" | "tags"
-                ) =>
-            {
+            Some((key, value)) if !fenced && read.contains(&key.as_str()) => {
                 properties.push((key, value));
             }
             _ => rest.push(line),
@@ -336,120 +345,6 @@ pub(super) fn task_marker(text: &str, dialect: Dialect) -> (Option<bool>, &str) 
         return (Some(true), rest);
     }
     (None, text)
-}
-
-/// The text of a block with the syntax of its outliner written as Markdown: block
-/// references and embeds as the block's text and a reference to its page, `#[[tags]]`
-/// and Roam's aliases as `[[links]]`, and Roam's `__italic__` and `^^highlight^^`.
-///
-/// The references add at most `room` bytes, which they take from it: one that does not
-/// fit is left as written, and `room` is 0 from then on.
-pub(super) fn inline(
-    text: &str,
-    dialect: Dialect,
-    references: &References,
-    room: &mut usize,
-) -> String {
-    let mut out = text
-        .replace("{{embed: ((", "((")
-        .replace("{{embed ((", "((")
-        .replace("{{[[embed]]: ((", "((")
-        .replace("))}}", "))")
-        .replace("#[[", "[[");
-    out = replace_block_refs(&out, references, room);
-    if dialect == Dialect::Roam {
-        out = roam_aliases(&out);
-        out = pairs(&out, "__", "*");
-        out = pairs(&out, "^^", "");
-    }
-    out
-}
-
-/// `((uid))` as the text of the block it names and a reference to its page, while that
-/// adds no more than `room` bytes (taken from it); left as it is where no block of the
-/// export has that identifier, or past the room.
-fn replace_block_refs(text: &str, references: &References, room: &mut usize) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(open) = rest.find("((") {
-        out.push_str(&rest[..open]);
-        let after = &rest[open + 2..];
-        let Some(close) = after.find("))") else {
-            out.push_str(&rest[open..]);
-            return out;
-        };
-        let written = &rest[open..open + 2 + close + 2];
-        let uid = after[..close].trim();
-        match references.get(uid) {
-            Some(referred) if !uid.is_empty() && *room > 0 => {
-                let shown = format!("“{}” [↗]({})", escaped(&referred.text), referred.page_id);
-                // A reference that would fill the room is left as written, so that a room
-                // of 0 always says one was.
-                match room.checked_sub(shown.len().saturating_sub(written.len())) {
-                    Some(left) if left > 0 => {
-                        *room = left;
-                        out.push_str(&shown);
-                    }
-                    _ => {
-                        *room = 0;
-                        out.push_str(written);
-                    }
-                }
-            }
-            _ => out.push_str(written),
-        }
-        rest = &after[close + 2..];
-    }
-    out.push_str(rest);
-    out
-}
-
-/// Roam's `[label]([[Page]])` as `[[Page|label]]`.
-fn roam_aliases(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("]([[") {
-        let (head, tail) = rest.split_at(at);
-        let Some(open) = head.rfind('[') else {
-            out.push_str(&rest[..at + 4]);
-            rest = &rest[at + 4..];
-            continue;
-        };
-        let Some(close) = tail[4..].find("]])") else {
-            out.push_str(rest);
-            return out;
-        };
-        let label = &head[open + 1..];
-        let page = &tail[4..4 + close];
-        out.push_str(&head[..open]);
-        let _ = write!(out, "[[{page}|{label}]]");
-        rest = &tail[4 + close + 3..];
-    }
-    out.push_str(rest);
-    out
-}
-
-/// Each pair of `mark` on a line as `with` on both sides; one left alone stays.
-fn pairs(text: &str, mark: &str, with: &str) -> String {
-    let lines: Vec<String> = text
-        .lines()
-        .map(|line| {
-            let parts: Vec<&str> = line.split(mark).collect();
-            if parts.len() < 3 || line.contains('`') {
-                return line.to_owned();
-            }
-            let mut out = String::with_capacity(line.len());
-            let paired = (parts.len() - 1) / 2 * 2;
-            for (index, part) in parts.iter().enumerate() {
-                if index > 0 {
-                    out.push_str(if index <= paired { with } else { mark });
-                }
-                out.push_str(part);
-            }
-            out
-        })
-        .collect();
-    lines.join("\n")
 }
 
 fn one_line(text: &str) -> String {

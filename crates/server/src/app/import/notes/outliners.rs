@@ -18,7 +18,7 @@ use super::outline::{
     Dialect, Outline, References, Referred, parse_outline, plain_bytes, reference_text, render,
 };
 use super::roam::{MOST_ROAM_JSON_BYTES, add_roam_json, daily_date, day_names};
-use super::{Exported, Note, off_runtime};
+use super::{Exported, Note, note_text, off_runtime};
 use crate::error::AppError;
 
 /// The folders of a Logseq graph that hold no pages of it.
@@ -72,18 +72,23 @@ pub(super) async fn read_outliner(
             continue;
         }
         if has_extension(below, "md") || has_extension(below, "markdown") {
-            let text = bundle
-                .read_text_before(entry, limits.max_text_entry_bytes, deadline)
-                .await?;
+            let limit = limits.max_text_entry_bytes;
+            let summary = &mut exported.summary;
+            let Some(text) = note_text(bundle, entry, limit, deadline, summary).await? else {
+                exported.assets.offer(entry);
+                continue;
+            };
             let (path, below) = (entry.path.clone(), below.to_owned());
             let page = off_runtime(limits, deadline, move || {
                 Ok(page_of(&path, &below, &text, dialect))
             });
             pages.push(page.await?);
         } else if dialect == Dialect::Roam && has_extension(below, "json") {
-            let text = bundle
-                .read_text_before(entry, MOST_ROAM_JSON_BYTES, deadline)
-                .await?;
+            let summary = &mut exported.summary;
+            let read = note_text(bundle, entry, MOST_ROAM_JSON_BYTES, deadline, summary);
+            let Some(text) = read.await? else {
+                continue;
+            };
             let depth = limits.max_json_nesting_depth.max(MOST_ROAM_JSON_DEPTH);
             exported = off_runtime(limits, deadline, move || {
                 add_roam_json(&mut exported, text.as_bytes(), depth)?;

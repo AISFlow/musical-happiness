@@ -167,11 +167,17 @@ pub(super) fn push_spaced(out: &mut String, markdown: &str) {
 pub(super) fn trim_lines(text: &str) -> String {
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     let joined = lines.join("\n");
-    let mut trimmed = joined.trim_matches('\n').to_owned();
-    while let Some(rest) = trimmed.strip_suffix('\\') {
-        trimmed = rest.trim_end().to_owned();
+    without_end_breaks(joined.trim_matches('\n')).to_owned()
+}
+
+/// `text` without the line breaks it ends with: a `\` at the end of a line is one, but a
+/// backslash written out is two (`\\`) and stays.
+pub(super) fn without_end_breaks(text: &str) -> &str {
+    let mut text = text.trim_end();
+    while (text.len() - text.trim_end_matches('\\').len()) % 2 == 1 {
+        text = text[..text.len() - 1].trim_end();
     }
-    trimmed
+    text
 }
 
 /// `text` on one line: its line breaks and runs of spaces one space.

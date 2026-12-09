@@ -8,7 +8,7 @@ use fvoci_model::{BODY_MAX_BYTES, new_id};
 
 use super::super::summary::{BundleLimits, ImportFormat, ImportWarningCode};
 use super::Exported;
-use super::bear_apple::hashtags;
+use super::bear_apple::{hashtags, split_front_matter};
 use super::enex_data::Decoder;
 use super::enex_note::enex_time;
 use super::evernote_enex::read_enex;
@@ -81,6 +81,72 @@ fn html_drops_script_and_unsafe_links() {
         "{markdown}"
     );
     assert!(!markdown.contains("data:"), "{markdown}");
+}
+
+#[test]
+fn a_list_right_inside_a_list_nests_under_the_item_before_it() {
+    // WebKit's editors (Evernote's, Apple Notes') nest a list in a list, not in an item.
+    let markdown = markdown_of("<ul><li>a</li><ul><li>b</li><li>c</li></ul><li>d</li></ul>");
+    assert_eq!(markdown, "* a\n  * b\n  * c\n* d");
+    let markdown = markdown_of("<ol><li>one</li><ol><li>deep</li></ol><li>two</li></ol>");
+    assert_eq!(markdown, "1. one\n   1. deep\n2. two");
+    assert_eq!(markdown_of("<ul><ul><li>first</li></ul></ul>"), "* first");
+    // An item outside any list is a bullet; a task only where Evernote marks it one.
+    assert_eq!(markdown_of("<li>stray</li>"), "* stray");
+    let task = markdown_of(r#"<li style="--en-checked:true;">done</li>"#);
+    assert_eq!(task, "- [x] done");
+}
+
+#[test]
+fn what_follows_an_empty_enml_element_keeps_its_blocks() {
+    // HTML does not close `<en-media/>`: what follows is read as inside it.
+    let enml = r#"<en-note><en-media hash="a" type="application/pdf"/><h2>Notes</h2><ul><li>a</li></ul></en-note>"#;
+    let shown = "[📎 x.pdf](enex-a)".to_owned();
+    let note = note_markdown(enml, Duration::from_secs(5), &mut |_| Some(shown.clone()));
+    assert_eq!(note.markdown, "[📎 x.pdf](enex-a)\n\n## Notes\n\n* a");
+}
+
+#[test]
+fn a_note_the_reader_stopped_in_is_said_to_be_cut() {
+    let note = note_markdown("<p>text</p>", Duration::ZERO, &mut |_| None);
+    assert!(note.cut, "read for no time: {:?}", note.markdown);
+    assert!(!note_markdown("<p>text</p>", Duration::from_secs(5), &mut |_| None).cut);
+}
+
+#[test]
+fn a_backslash_written_out_at_the_end_stays() {
+    assert_eq!(markdown_of("<p>C:\\</p>"), "C:\\\\");
+    assert_eq!(markdown_of("<p><b>path\\</b></p>"), "**path\\\\**");
+    assert_eq!(
+        markdown_of("<p>line<br></p>"),
+        "line",
+        "a break at the end goes"
+    );
+}
+
+#[test]
+fn front_matter_is_only_what_reads_as_one() {
+    let note = "---\nAgenda\n- item\n\n---\nNotes";
+    assert_eq!(
+        split_front_matter(note),
+        (None, note),
+        "a rule, not front matter"
+    );
+    let yaml = "---\ntitle: \"Real\"\ntags:\n  - a\n- b\n# note\n...\nBody";
+    assert_eq!(split_front_matter(yaml), (Some("Real".to_owned()), "Body"));
+    let unclosed = "---\ntitle: X\n----\nrest";
+    assert_eq!(split_front_matter(unclosed), (None, unclosed));
+}
+
+#[test]
+fn properties_past_the_first_block_and_in_code_stay_as_text() {
+    let outline = parse_outline(
+        "- first\n- Read paper\n  tags:: research, ml\n  id:: 650000aa\n- ```\n  id:: kept\n  ```",
+    );
+    assert_eq!(outline.blocks[1].text, "Read paper\ntags:: research, ml");
+    assert_eq!(outline.blocks[1].uid.as_deref(), Some("650000aa"));
+    assert_eq!(outline.blocks[2].text, "```\nid:: kept\n```");
+    assert!(outline.property("tags").is_none(), "no page tags");
 }
 
 #[test]
@@ -195,6 +261,23 @@ async fn enex_tags_past_the_most_a_note_has_are_counted_not_kept() {
     );
 }
 
+#[tokio::test]
+async fn a_file_an_enex_note_shows_and_lacks_is_said_so() {
+    let enex = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<en-export><note><title>Lacking</title>\
+         <content><![CDATA[<en-note>x<en-media hash=\"0123\" type=\"image/png\"/></en-note>]]></content>\
+         </note></en-export>";
+    let path = std::env::temp_dir().join(format!("fvoci-enex-missing-{}.enex", new_id()));
+    std::fs::write(&path, enex).expect("write the .enex");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let read = read_enex(&path, &BundleLimits::default(), deadline).await;
+    std::fs::remove_file(&path).expect("remove the .enex");
+    let warnings = read.expect("the .enex is read").summary.warnings;
+    let missing = warnings
+        .iter()
+        .filter(|warning| warning.code == ImportWarningCode::MissingLocalAsset);
+    assert_eq!(missing.count(), 1, "{warnings:?}");
+}
+
 #[test]
 fn enex_dates_are_utc_milliseconds() {
     assert_eq!(enex_time("20240131T235959Z"), Some(1_706_745_599_000));
@@ -260,6 +343,30 @@ fn block_references_become_text_and_a_reference() {
             &mut unbounded(),
         ),
         "an *italic* [[Page|alias]]"
+    );
+}
+
+#[test]
+fn roam_marks_leave_code_and_addresses_as_written() {
+    let text = "```python\ndef __init__(self):\n    return a ^^ b ^^ c```\n\
+                an __italic__ word, `a __b__ c` and ((x)) at https://example.com/a__b__c \
+                or [x](https://e.com/__y__)";
+    let out = inline(text, Dialect::Roam, &References::new(), &mut unbounded());
+    assert_eq!(
+        out,
+        "```python\ndef __init__(self):\n    return a ^^ b ^^ c```\n\
+         an *italic* word, `a __b__ c` and ((x)) at https://example.com/a__b__c \
+         or [x](https://e.com/__y__)"
+    );
+    let after = inline(
+        "```js x```\n__after__ ((x))",
+        Dialect::Roam,
+        &References::new(),
+        &mut unbounded(),
+    );
+    assert_eq!(
+        after, "```js x```\n*after* ((x))",
+        "a fence closed on its line"
     );
 }
 
