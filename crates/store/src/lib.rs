@@ -7,7 +7,7 @@
 //!
 //! No `unsafe` here: what reaches the database as SQL text is held to `&'static str` by
 //! the types of `db.rs`, and `clippy.toml` refuses `leak`s that would make one at run
-//! time (`LazyLock`/`OnceLock` strings are kept out by review).
+//! time (`db.rs` says what door stays open, and why review keeps it shut).
 #![forbid(unsafe_code)]
 
 mod account_deletion;
@@ -161,7 +161,7 @@ pub use account_erasure::{
 };
 pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
-pub use appearances::{AppearanceMutation, ResolvedAppearanceTarget, StoredCoverBlob};
+pub use appearances::{AppearanceMutation, CommitCover, ResolvedAppearanceTarget, StoredCoverBlob};
 pub use audit::{AuditEntry, AuditPlace};
 pub use audit_export::AuditExportCutoff;
 pub use blobs::{BlobCommitOutcome, CommitBlobFile, CompleteTusUpload, SettleReservation};

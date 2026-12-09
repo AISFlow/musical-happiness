@@ -1,12 +1,11 @@
 //! Application methods for page & container appearances (`icon`, gradient presets, and
 //! refcounted cover image blobs).
 
-use fvoci_model::appearance::{
-    AppearanceTargetKind, CoverMime, PageAppearance, PutAppearanceRequest,
-};
+use fvoci_model::appearance::{AppearanceTargetKind, PageAppearance, PutAppearanceRequest};
 use fvoci_store::StoredCoverBlob;
 
 use super::App;
+use super::{CoverPlace, StreamingBlobSink};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
@@ -79,38 +78,23 @@ impl App {
         Ok(outcome.appearance)
     }
 
-    /// Attaches a committed cover blob to `(workspace_id, target_kind, target_id)`. If the
-    /// target was concurrently removed during upload streaming, releases the committed blob
-    /// reference and quota immediately so zero leaked objects remain.
-    pub(crate) async fn attach_appearance_cover(
+    /// Commits a streamed cover image with the cover of `place` that names it, in one
+    /// transaction with its blob and the release of the cover it replaces
+    /// ([`StreamingBlobSink::finish_cover`]), and deletes the objects left with no
+    /// reference.
+    ///
+    /// # Errors
+    ///
+    /// Returns `404` if the target was removed while the image streamed in, `507`, or
+    /// storage/database errors; nothing is counted then.
+    pub(crate) async fn finish_appearance_cover(
         &self,
-        workspace_id: &str,
-        target_kind: AppearanceTargetKind,
-        target_id: &str,
-        blob_id: &str,
-        size: i64,
-        mime: CoverMime,
+        sink: StreamingBlobSink,
+        place: CoverPlace<'_>,
     ) -> Result<PageAppearance, AppError> {
-        match self
-            .store()
-            .attach_appearance_cover(workspace_id, target_kind, target_id, blob_id, size, mime)
-            .await
-        {
-            Ok(outcome) => {
-                self.sweep_doomed_now(&outcome.doomed_paths).await;
-                Ok(outcome.appearance)
-            }
-            Err(error) => {
-                if let Ok(zeroed) = self
-                    .store()
-                    .release_staged_blobs(&[(blob_id.to_owned(), size)])
-                    .await
-                {
-                    self.sweep_doomed_now(&zeroed).await;
-                }
-                Err(error.into())
-            }
-        }
+        let outcome = sink.finish_cover(place).await?;
+        self.sweep_doomed_now(&outcome.doomed_paths).await;
+        Ok(outcome.appearance)
     }
 
     /// Clears any custom appearance on an authorized target and deletes any zeroed cover
@@ -131,7 +115,9 @@ impl App {
 
     async fn sweep_doomed_now(&self, paths: &[String]) {
         for path in paths {
-            let _ = self.remove_doomed_now(path).await;
+            if !self.remove_doomed_now(path).await {
+                tracing::warn!(path, "post-commit delete of a cover blob deferred to sweep");
+            }
         }
     }
 }

@@ -176,6 +176,7 @@ mod workspaces;
 pub use access::{ContainerAccess, DeletedContainerAccess, as_managed};
 pub use ai::{Assisting, Suggesting, ai_key_context};
 pub use audience::{Audience, Former, UnsaidByLink};
+pub(crate) use blob_sink::CoverPlace;
 pub use blob_sink::{BlobCapture, DavPutTarget, SinkOutcome, StreamingBlobSink};
 pub use blocks::ChangeNotification;
 pub use board_forms::OpenBoardForm;

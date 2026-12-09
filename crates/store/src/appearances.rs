@@ -1,13 +1,15 @@
 //! Storage and refcounted cover-blob lifecycle for [`PageAppearance`] (`page_appearances`).
 
+mod cover;
 mod row;
 
 use fvoci_model::appearance::{
     AppearanceTargetKind, CoverKind, CoverMime, DEFAULT_COVER_POSITION, ExistingCoverBlob,
-    PageAppearance, PutAppearanceRequest, ResolvedAppearancePut,
+    PageAppearance, PutAppearanceRequest,
 };
 use fvoci_model::{ContainerKind, Refusals};
 
+pub use self::cover::CommitCover;
 pub(crate) use self::row::{
     delete_appearance_in_tx, forget_block_in_tx, take_orphaned_in_tx,
     take_workspace_appearances_in_tx,
@@ -230,74 +232,6 @@ impl Store {
                 appearance,
                 doomed_paths,
             }))
-        })
-        .await
-    }
-
-    /// Attaches a freshly committed cover blob (`ref_count` and quota already settled by
-    /// `StreamingBlobSink`) to `(workspace_id, target_kind, target_id)`, releasing any
-    /// previous cover blob atomically.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NotFound`] if the target or `blob_id` does not exist, or
-    /// [`StoreError::Database`] on query failure.
-    pub async fn attach_appearance_cover(
-        &self,
-        workspace_id: &str,
-        target_kind: AppearanceTargetKind,
-        target_id: &str,
-        blob_id: &str,
-        size: i64,
-        mime: CoverMime,
-    ) -> Result<AppearanceMutation, StoreError> {
-        self.transaction(async |scope| {
-            lock_target_in_tx(scope, workspace_id, target_kind, target_id).await?;
-            let current = read_stored_in_tx(scope, workspace_id, target_kind, target_id).await?;
-            let (icon, pos, old_blob) = match current {
-                Some(row) => (
-                    row.appearance.icon,
-                    row.appearance.cover_position,
-                    row.blob_id.map(|id| (id, row.blob_size)),
-                ),
-                None => (None, DEFAULT_COVER_POSITION, None),
-            };
-            let mut to_lock = vec![blob_id];
-            if let Some((ref old_id, _)) = old_blob {
-                to_lock.push(old_id.as_str());
-            }
-            let locked = blobs::lock_blobs_in_tx(scope, &to_lock).await?;
-            if !locked.iter().any(|(id, _, _, _)| id == blob_id) {
-                return Err(StoreError::not_found("blob"));
-            }
-            let appearance = upsert_resolved_in_tx(
-                scope,
-                workspace_id,
-                target_kind,
-                target_id,
-                ResolvedAppearancePut {
-                    icon,
-                    cover_kind: CoverKind::Blob,
-                    cover_preset: None,
-                    cover_position: pos,
-                },
-                Some((blob_id, size, mime)),
-            )
-            .await?;
-            let mut doomed_paths = Vec::new();
-            if let Some((old_id, old_size)) = old_blob {
-                doomed_paths =
-                    blobs::apply_locked_deltas_in_tx(scope, &locked, &[(old_id, None, -1)])
-                        .await?
-                        .unwrap_or_default();
-                if old_size > 0 {
-                    storage_quota::adjust_used_bytes_in_tx(scope, None, -old_size).await?;
-                }
-            }
-            Ok(AppearanceMutation {
-                appearance,
-                doomed_paths,
-            })
         })
         .await
     }

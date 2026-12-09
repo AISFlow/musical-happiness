@@ -22,7 +22,7 @@ use super::etag::if_none_match_matches;
 use super::files::NOT_MULTIPART;
 use super::workspace::InContainer;
 use super::{ApiResult, decode_object, json_response, limits, no_content};
-use crate::app::{App, BlobCapture, FILE, StreamingBlobSink};
+use crate::app::{App, BlobCapture, CoverPlace, FILE, StreamingBlobSink};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 use crate::storage::StorageError;
@@ -287,16 +287,13 @@ async fn ingest_cover_field(
             "cover image must be PNG, JPEG, WebP, GIF, or AVIF",
         ));
     };
-    let outcome = sink.finish().await?;
-    app.attach_appearance_cover(
+    let place = CoverPlace {
         workspace_id,
         target_kind,
         target_id,
-        &outcome.blob.blob_id,
-        outcome.blob.size,
         mime,
-    )
-    .await
+    };
+    app.finish_appearance_cover(sink, place).await
 }
 
 /// Stream the uploaded cover image of a container or block (`nosniff`, sandboxed CSP, strong `ETag`).

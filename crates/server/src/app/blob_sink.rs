@@ -11,9 +11,11 @@
 //! - Reservation lives inside the sink; dropping an unfinished sink immediately aborts
 //!   multipart, removes temp files, releases the reservation, and counts the abort metric.
 
+mod cover;
 mod dav;
 mod finalize;
 
+pub(crate) use self::cover::CoverPlace;
 pub use self::dav::DavPutTarget;
 pub(crate) use self::dav::cleanup_dav_outcome;
 

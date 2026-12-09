@@ -12,7 +12,7 @@ use crate::blobs::{self, CommitBlobFile, CompleteTusUpload};
 use crate::dav::DAV_NODE_COLUMNS;
 use crate::dav::nodes::{find_child_in_tx, lock_dav_nodes_in_tx};
 use crate::dav::{guard, tree};
-use crate::db::{Id, OptId, Param, Scope, Time};
+use crate::db::{Id, OptId, Scope, Time};
 use crate::error::StoreError;
 use crate::loose_objects::{self, LooseState};
 use crate::storage_quota;
@@ -220,38 +220,6 @@ async fn upsert_dav_resource_row_in_tx(
     Ok((node, existing.is_none()))
 }
 
-async fn peek_blob_id_by_sha256(
-    scope: &mut Scope<'_>,
-    sha256: Sha256Digest,
-) -> Result<Option<String>, StoreError> {
-    let mut sql = scope.sql("SELECT blob_id FROM blobs WHERE sha256 = ");
-    sql.bind(Param::Bytes(sha256.as_slice().to_vec()));
-    scope.first(sql).await
-}
-
-/// Records the blob `blob_id` of `sha256` with one reference, or, if another write
-/// recorded that content since it was looked for, adds a reference to that one. Returns
-/// the blob that holds the content.
-async fn insert_blob_in_tx(
-    scope: &mut Scope<'_>,
-    blob_id: &str,
-    sha256: Sha256Digest,
-    size: i64,
-) -> Result<String, StoreError> {
-    let now = scope.now_millis();
-    let mut ins =
-        scope.sql("INSERT INTO blobs (blob_id, sha256, size, ref_count, created_at) VALUES (");
-    ins.bind(Id(blob_id))
-        .push_bind(", ", Param::Bytes(sha256.as_slice().to_vec()))
-        .push_bind(", ", size)
-        .push_bind(", 1, ", Time(now))
-        .push(
-            ") ON CONFLICT (org_id, sha256) DO UPDATE SET ref_count = blobs.ref_count + 1 \
-             RETURNING blob_id",
-        );
-    scope.first(ins).await?.ok_or(StoreError::NoRows)
-}
-
 /// Points the node `(parent_id, name)` at the blob of its content, in place of what it
 /// named, with the tree held. The blob of the content, if the organization has one, and
 /// the blob the node named are held in one pass in the order of their identifiers, so
@@ -268,7 +236,7 @@ async fn swap_in_blob_in_tx(
     guard::check_in_tx(scope, &input.guard).await?;
     let old_blob_id = existing.as_ref().and_then(|n| n.blob_id.clone());
     let old_size = existing.as_ref().map_or(0, |n| n.size);
-    let peeked = peek_blob_id_by_sha256(scope, input.sha256).await?;
+    let peeked = blobs::peek_blob_id_by_sha256(scope, input.sha256).await?;
     let ids: Vec<&str> = peeked
         .as_deref()
         .into_iter()
@@ -278,7 +246,7 @@ async fn swap_in_blob_in_tx(
     let hit = peeked.filter(|id| locked.iter().any(|(held, ..)| held == id));
     let blob_id = match (&hit, input.new_blob_id) {
         (Some(id), _) => id.clone(),
-        (None, Some(new)) => insert_blob_in_tx(scope, new, input.sha256, input.size).await?,
+        (None, Some(new)) => blobs::insert_blob_in_tx(scope, new, input.sha256, input.size).await?,
         (None, None) => return Ok(None),
     };
     let (node, created) =
