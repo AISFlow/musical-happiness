@@ -130,3 +130,50 @@ export function findInlineCommentRange(
   });
   return from !== undefined && to !== undefined ? { from, to } : undefined;
 }
+
+/**
+ * The parts of `from`–`to` that no thread is anchored to yet: a thread's mark takes the
+ * place of another's (`excludes`), so a new thread is anchored around the threads there.
+ */
+export function uncommentedRanges(
+  doc: ProseMirrorNode,
+  from: number,
+  to: number,
+): { from: number; to: number }[] {
+  const ranges: { from: number; to: number }[] = [];
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (!node.isText) return;
+    const start = Math.max(from, pos);
+    const end = Math.min(to, pos + node.nodeSize);
+    if (start >= end || node.marks.some((mark) => mark.type.name === 'inlineComment')) return;
+    const last = ranges.at(-1);
+    if (last?.to === start) last.to = end;
+    else ranges.push({ from: start, to: end });
+  });
+  return ranges;
+}
+
+/**
+ * Anchors the thread `threadId` to what was chosen for it, `picked`, as it is in the
+ * document now (followed through every change since: `InlineReviewBridge.follow`), if
+ * that still says the quote and some of it is no other thread's. Whether it did.
+ */
+export function anchorThread(
+  editor: Editor,
+  threadId: string,
+  picked: InlineCommentSelection,
+): boolean {
+  const { doc } = editor.state;
+  const type = editor.schema.marks.inlineComment;
+  if (!type || !isBlockId(threadId) || picked.from >= picked.to) return false;
+  if (picked.to > doc.content.size) return false;
+  const said = doc.textBetween(picked.from, picked.to, ' ').trim().slice(0, QUOTE_MAX);
+  if (said !== picked.quote) return false;
+  const ranges = uncommentedRanges(doc, picked.from, picked.to);
+  if (ranges.length === 0) return false;
+  const mark = type.create({ threadId });
+  const tr = editor.state.tr;
+  for (const range of ranges) tr.addMark(range.from, range.to, mark);
+  editor.view.dispatch(tr);
+  return true;
+}

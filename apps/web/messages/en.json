@@ -4466,6 +4466,7 @@
   "inline_review_jump_to_quote": "Jump to quote",
   "inline_review_error_load": "Could not load inline comments.",
   "inline_review_error_action": "Could not complete that action. Please try again.",
+  "inline_review_unanchored": "Your comment is saved without a highlight: the text changed meanwhile, is quoted by another comment already, or can only be read here.",
   "inline_review_suggestion_insert": "Suggested insertion",
   "inline_review_suggestion_delete": "Suggested deletion",
   "inline_review_suggestion_replace": "Suggested edit",

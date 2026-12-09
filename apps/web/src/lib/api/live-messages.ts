@@ -59,6 +59,7 @@ type Message = { workspaceId?: string } & (
       blockId: string;
       reactions: Schemas['Reaction'][];
     }
+  | { type: 'inlineThreadsChanged'; containerId: string; blockId: string }
   | { type: string }
 );
 
@@ -132,6 +133,9 @@ export async function dispatchLiveMessage(
     const { containerId, blockId } = message;
     const reactions = reactionsOf(message.reactions);
     sink.tellContainer(containerId, { kind: 'reactions', containerId, blockId, reactions }, false);
+  } else if (message.type === 'inlineThreadsChanged' && 'blockId' in message) {
+    const { containerId, blockId } = message;
+    sink.tellContainer(containerId, { kind: 'inlineThreads', containerId, blockId }, false);
   } else if (
     (message.type === 'containerMemberChanged' || message.type === 'containerMemberRemoved') &&
     'member' in message

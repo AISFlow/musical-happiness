@@ -4466,6 +4466,7 @@
   "inline_review_jump_to_quote": "본문 위치로 이동",
   "inline_review_error_load": "코멘트를 불러오지 못했습니다.",
   "inline_review_error_action": "요청을 처리하지 못했습니다. 다시 시도해 주세요.",
+  "inline_review_unanchored": "코멘트는 저장했지만 강조 표시는 하지 못했습니다. 그사이 글이 바뀌었거나, 이미 다른 코멘트가 단 곳이거나, 여기서는 읽기만 할 수 있습니다.",
   "inline_review_suggestion_insert": "추가 제안",
   "inline_review_suggestion_delete": "삭제 제안",
   "inline_review_suggestion_replace": "변경 제안",

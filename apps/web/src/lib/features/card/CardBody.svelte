@@ -1,19 +1,48 @@
 <!--
-  Collaborative body host for cards (`of="card"`), wiki pages (`of="page"`),
-  course units (`of="unit"`), and diary entries (`of="entry"`).
-  Lazily loads `BodyEditor.svelte` (`editorChunk`) and, for non-diary bodies,
-  `InlineReviewHost.svelte` (`inlineReviewChunk`).
+  The body of a card, edited together with whoever else has it open.
+
+  The body is opened in its room (`CardStore.openBody`) and left when this
+  goes away. The editor is bound to the room's document: what the reader
+  types goes to the others as it is typed, and theirs comes in; where each of
+  them is shows as a caret with their name. The document
+  is the server's; until it has arrived (and the editor, which is not part
+  of what the app loads first: editor-chunk.svelte.ts) the body is shown as
+  the card was read, with the read-only view, so that a card can be read at
+  once. Where there is no room (a reader by a public link) that view stays.
+
+  The editor is read-only, with a line that says why, while the reader may
+  only read the board, while the connection is away (it comes back by
+  itself), while the document is being sent again, and when the room cannot
+  be joined. When changes of the reader were dropped with their document,
+  a notice says so until it is dismissed. Another document (the server made
+  it anew) is another editor: the caret is put back where it was.
+
+  A wiki's page has a body of the same kind, in a room of its own: it is
+  shown by this too (`of="page"`), with the wiki in place of the board and
+  the page in place of the card, and says so in its own words; an empty page
+  says it is empty to whoever may only read it, also in the editor. So is the
+  entry of a day of a diary (`of="entry"`), whose page may show, in place of
+  the body as it was read, an editor of its own (`waiting`: the draft of an
+  entry still being made) until the room's editor may take over (`holding`).
+
+  ⌘S or Ctrl+S in the body keeps a version of it now (`keep`), and a line
+  says what came of it for a while, aloud too. The browser's dialog to save
+  the page never opens there, also in a body that only reads (which takes no
+  focus: the keys count when what is selected is in it). Who only reads is
+  told nothing; who edits a body that cannot be written for now is told that
+  no version can be kept then.
+
+  A card's, a page's or a unit's body is reviewed too (ReviewedBody.svelte: its
+  inline comments and suggested edits, fetched apart from the editor).
 -->
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
   import { tick, untrack, type Snippet } from 'svelte';
-  import { on } from 'svelte/events';
 
   import { avatarColor } from '$lib/components/avatar/avatar.ts';
   import BodyView from '$lib/editor/BodyView.svelte';
   import type { InlineCommentSelection } from '$lib/editor/body-editor.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { isSaveKey } from '$lib/keys.ts';
   import { searchedNames } from '$lib/logic/person-names.ts';
   import type { BodyReferences } from '$lib/editor/body-editor.ts';
   import type { BoardViewHost } from '$lib/editor/board-view-read.ts';
@@ -37,10 +66,12 @@
     type BodyWords,
   } from './body-notes.ts';
   import type { KeepOutcome } from './body-versions.svelte.ts';
+  import { joinOnPress, keysOutside } from './body-presses.ts';
   import { keepCaret } from './caret-keeper.ts';
   import { editorChunk } from './editor-chunk.svelte.ts';
-  import { InlineReviewBridge, inlineReviewChunk } from './inline-review-bridge.svelte.ts';
+  import { InlineReviewBridge, type ReviewHostProps } from './inline-review-bridge.svelte.ts';
   import MarkdownSourceEditor from './MarkdownSourceEditor.svelte';
+  import ReviewedBody from './ReviewedBody.svelte';
 
   interface Props {
     /**
@@ -49,6 +80,8 @@
      * write.
      */
     container: Pick<BoardStore, 'workspace' | 'canEdit' | 'orderedMembers'> & {
+      /** The board, wiki or course, whose changes say when the body's threads changed. */
+      containerId?: string;
       canComment?: boolean;
       canManageOthersComments?: boolean;
       writeJoined?: <T>(write: () => Promise<T>) => Promise<T>;
@@ -150,6 +183,7 @@
     }),
   );
 
+  /** The workspace the room is asked for in; the room opens once it is known. */
   const workspaceId = $derived(workspace.info?.id);
   const inlineCommentsApi = $derived(workspace.backend.inlineComments);
   const reviewEnabled = $derived(
@@ -159,8 +193,26 @@
       inlineCommentsApi !== undefined,
   );
   const canComment = $derived(container.canComment ?? container.canEdit);
-  const canAdminComments = $derived(container.canManageOthersComments ?? false);
   const review = new InlineReviewBridge();
+  const reviewHost = $derived.by<ReviewHostProps | undefined>(() => {
+    const { containerId } = container;
+    if (!reviewEnabled || !blockId || !workspaceId || !inlineCommentsApi || of === 'entry') return;
+    return {
+      workspaceId,
+      blockId,
+      loadApi: inlineCommentsApi,
+      editor: currentEditor,
+      of,
+      canEdit: writable,
+      canComment,
+      canAdmin: container.canManageOthersComments ?? false,
+      currentUserId: workspace.me?.id,
+      resolveUser,
+      watch: containerId
+        ? (heard) => workspace.backend.watchContainer(containerId, heard)
+        : undefined,
+    };
+  });
 
   $effect(() => {
     review.syncEnabled(reviewEnabled);
@@ -257,32 +309,6 @@
     clearTimeout(keptTimer);
   });
 
-  /** Keys pressed in the body outside the editor (`⌘S` / `Ctrl+S` keeps a version). */
-  const keysOutside = (body: HTMLElement): (() => void) =>
-    on(document, 'keydown', (event) => {
-      const target = event.target;
-      if (event.defaultPrevented || !isSaveKey(event) || !(target instanceof Node)) return;
-      const selected = document.getSelection()?.focusNode ?? null;
-      const inBody =
-        body.contains(target) ||
-        (target.contains(body) && selected !== null && body.contains(selected));
-      if (!inBody) return;
-      event.preventDefault();
-      if (!event.repeat) void keepNow();
-    });
-
-  /** Click inside a read-mode editor joins write access when permitted. */
-  const joinOnPress = (body: HTMLElement): (() => void) =>
-    on(body, 'click', (event) => {
-      const target = event.target;
-      if (!(target instanceof Element) || !target.closest('[data-body-editor]')) return;
-      if (target.closest('a[href], button, input, select, textarea, [role="button"]')) return;
-      if (document.getSelection()?.isCollapsed === false) return;
-      if (container.canEdit && room?.status === 'joined' && room.mode === 'read') {
-        void container.writeJoined?.(() => Promise.resolve());
-      }
-    });
-
   $effect(() => {
     if (!late) return;
     const timer = setTimeout(() => {
@@ -296,8 +322,13 @@
 </script>
 
 <section
-  {@attach keysOutside}
-  {@attach joinOnPress}
+  {@attach (body: HTMLElement) => keysOutside(body, () => void keepNow())}
+  {@attach (body: HTMLElement) =>
+    joinOnPress(body, () => {
+      if (container.canEdit && room?.status === 'joined' && room.mode === 'read') {
+        void container.writeJoined?.(() => Promise.resolve());
+      }
+    })}
   aria-label={words.label()}
   class="flex flex-col gap-3 border-t pt-5"
   data-testid={testId}
@@ -335,128 +366,101 @@
       </Button>
     </div>
   {/if}
-  <div
-    class={review.layout.docked ? 'grid items-start gap-5' : 'flex flex-col gap-3'}
-    style:grid-template-columns={review.layout.docked ? 'minmax(0, 1fr) 19rem' : undefined}
-  >
-    <div
-      class="min-w-0"
-      style:grid-column={review.layout.docked ? '1' : undefined}
-      style:grid-row={review.layout.docked ? '1' : undefined}
-      inert={review.layout.overlayOpen || undefined}
-    >
-      {#if Editor && doc && !holding}
-        <MarkdownSourceEditor
-          editor={currentEditor}
-          {references}
-          enabled={writable && of !== 'entry'}
-          leaving={(flush: () => void, hasDraft?: () => boolean) =>
-            card.beforeBodyCloses?.(flush, hasDraft)}
-        >
-          {#key made}
-            {#key doc}
-              <Editor
-                doc={card.body}
-                collab={doc}
-                {carets}
-                onComposing={room?.composing}
-                readsFirst={room?.readsFirst}
-                editable={writable}
-                canWrite={container.canEdit && room?.mode === 'write'}
-                reviewMode={reviewEnabled ? review.mode : 'edit'}
-                authorId={workspace.me?.id}
-                onRequestInlineComment={reviewEnabled && canComment
-                  ? (picked: InlineCommentSelection) => {
-                      review.requestComment(picked);
-                    }
-                  : undefined}
-                onClickInlineThread={reviewEnabled
-                  ? (id: string) => {
-                      review.openThread(id);
-                    }
-                  : undefined}
-                onClickSuggestion={reviewEnabled
-                  ? (id: string, anchor: HTMLElement) => {
-                      review.openSuggestion(id, anchor);
-                    }
-                  : undefined}
-                onEditorDocChange={() => {
-                  review.bumpEditor();
-                }}
-                onFitsAgain={() => {
-                  made += 1;
-                }}
-                onUploadDropped={(kind) => {
-                  card.sayLost(kind === 'file' ? FILE_DROPPED : IMAGE_DROPPED);
-                }}
-                onDraftDropped={() => {
-                  card.sayLost(FORMULA_DROPPED);
-                }}
-                onSave={() => void keepNow()}
-                users={people}
-                {resolveUser}
-                {references}
-                boardViews={of === 'entry' ? undefined : boardViews}
-                transclusions={of === 'entry' ? undefined : transclusions}
-                {academic}
-                {filing}
-                label={words.label()}
-                placeholder={words.placeholder()}
-                readPlaceholder={words.readEmpty?.() ?? ''}
-                class="min-h-24 text-base outline-none"
-                uploadFile={(file: File) => card.uploadFile(file)}
-                onEditor={(editor: TiptapEditor) => {
-                  currentEditor = editor;
-                  review.bumpEditor();
-                  caret.take(editor, writable);
-                  onEditor?.(editor);
-                }}
-              />
-            {/key}
-          {/key}
-        </MarkdownSourceEditor>
-      {:else if waiting}
-        {@render waiting(() => void keepNow())}
-      {:else}
-        <div {@attach caret.watch}>
-          <BodyView
-            doc={card.body}
-            {resolveUser}
-            {references}
-            boardViews={of === 'entry' ? undefined : boardViews}
-            transclusions={of === 'entry' ? undefined : transclusions}
-            class="text-base"
-          >
-            {#snippet empty()}
-              <p class="text-base text-muted-foreground">
-                {container.canEdit ? words.placeholder() : words.empty()}
-              </p>
-            {/snippet}
-            {#snippet invalid()}
-              <p class="text-muted-foreground" role="alert">{words.invalid()}</p>
-            {/snippet}
-          </BodyView>
-        </div>
-      {/if}
-    </div>
-    <!-- Under the body, which it does not push down: the caret and the scroll stay where they were. -->
-    {#if reviewEnabled && inlineReviewChunk.value && blockId && workspaceId && inlineCommentsApi && of !== 'entry'}
-      {@const InlineReviewHost = inlineReviewChunk.value}
-      <InlineReviewHost
-        {workspaceId}
-        {blockId}
-        loadApi={inlineCommentsApi}
+  <ReviewedBody {review} host={reviewHost}>
+    {#if Editor && doc && !holding}
+      <MarkdownSourceEditor
         editor={currentEditor}
-        bridge={review}
-        {of}
-        canEdit={writable}
-        {canComment}
-        canAdmin={canAdminComments}
-        currentUserId={workspace.me?.id}
-        {resolveUser}
-      />
+        {references}
+        enabled={writable && of !== 'entry'}
+        leaving={(flush: () => void, hasDraft?: () => boolean) =>
+          card.beforeBodyCloses?.(flush, hasDraft)}
+      >
+        {#key made}
+          {#key doc}
+            <Editor
+              doc={card.body}
+              collab={doc}
+              {carets}
+              onComposing={room?.composing}
+              readsFirst={room?.readsFirst}
+              editable={writable}
+              canWrite={container.canEdit && room?.mode === 'write'}
+              reviewMode={reviewEnabled ? review.mode : 'edit'}
+              authorId={workspace.me?.id}
+              onRequestInlineComment={reviewEnabled && canComment
+                ? (picked: InlineCommentSelection) => {
+                    review.requestComment(picked);
+                  }
+                : undefined}
+              onClickInlineThread={reviewEnabled
+                ? (id: string) => {
+                    review.openThread(id);
+                  }
+                : undefined}
+              onClickSuggestion={reviewEnabled
+                ? (id: string, anchor: HTMLElement) => {
+                    review.openSuggestion(id, anchor);
+                  }
+                : undefined}
+              onEditorDocChange={() => {
+                review.bumpEditor();
+              }}
+              onFitsAgain={() => {
+                made += 1;
+              }}
+              onUploadDropped={(kind) => {
+                card.sayLost(kind === 'file' ? FILE_DROPPED : IMAGE_DROPPED);
+              }}
+              onDraftDropped={() => {
+                card.sayLost(FORMULA_DROPPED);
+              }}
+              onSave={() => void keepNow()}
+              users={people}
+              {resolveUser}
+              {references}
+              boardViews={of === 'entry' ? undefined : boardViews}
+              transclusions={of === 'entry' ? undefined : transclusions}
+              {academic}
+              {filing}
+              label={words.label()}
+              placeholder={words.placeholder()}
+              readPlaceholder={words.readEmpty?.() ?? ''}
+              class="min-h-24 text-base outline-none"
+              uploadFile={(file: File) => card.uploadFile(file)}
+              onEditor={(editor: TiptapEditor) => {
+                currentEditor = editor;
+                review.bumpEditor();
+                caret.take(editor, writable);
+                onEditor?.(editor);
+              }}
+            />
+          {/key}
+        {/key}
+      </MarkdownSourceEditor>
+    {:else if waiting}
+      {@render waiting(() => void keepNow())}
+    {:else}
+      <div {@attach caret.watch}>
+        <BodyView
+          doc={card.body}
+          {resolveUser}
+          {references}
+          boardViews={of === 'entry' ? undefined : boardViews}
+          transclusions={of === 'entry' ? undefined : transclusions}
+          class="text-base"
+        >
+          {#snippet empty()}
+            <p class="text-base text-muted-foreground">
+              {container.canEdit ? words.placeholder() : words.empty()}
+            </p>
+          {/snippet}
+          {#snippet invalid()}
+            <p class="text-muted-foreground" role="alert">{words.invalid()}</p>
+          {/snippet}
+        </BodyView>
+      </div>
     {/if}
-  </div>
+  </ReviewedBody>
   {#if room && editorChunk.failed}
     <p class="flex flex-wrap items-center gap-2 text-muted-foreground" role="alert">
       {m.card_body_editor_failed()}

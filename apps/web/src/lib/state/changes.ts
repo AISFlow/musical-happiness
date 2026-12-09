@@ -38,6 +38,8 @@ export type Change =
   | { kind: 'trip'; containerId: string; area: string }
   /** All the reactions to a block of the container as they are now (`reactionsChanged`). */
   | { kind: 'reactions'; containerId: string; blockId: string; reactions: readonly Reaction[] }
+  /** The inline comment threads of a block changed (`inlineThreadsChanged`): read them again. */
+  | { kind: 'inlineThreads'; containerId: string; blockId: string }
   | { kind: 'categories'; categories: Category[] }
   | { kind: 'settings'; settings: AccountSettings }
   /** Somebody's name changed: whoever holds them reads them again. */

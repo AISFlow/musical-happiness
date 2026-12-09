@@ -1,8 +1,9 @@
 /**
  * Reactive Svelte 5 state store for one block's inline comment threads.
  *
- * Uses a monotonic load generation guard so stale HTTP responses arriving after
- * a block switch or newer mutation are silently discarded without clobbering state.
+ * The latest load wins: an older load's answer is dropped (`#loads`), and a load that
+ * a write of this store finished during is read again (`#writes`), as its answer may
+ * not hold the write. Each write puts its answer into the list at once.
  */
 import type {
   InlineCommentMessage,
@@ -24,7 +25,10 @@ export class InlineCommentsStore {
   readonly #workspaceId: string;
   readonly #blockId: string;
   readonly #loadApi: () => Promise<InlineCommentsApi>;
-  #generation = 0;
+  /** Goes up with each load: only the latest load's answer is taken. */
+  #loads = 0;
+  /** Goes up with each write this store finished. */
+  #writes = 0;
   #disposed = false;
 
   constructor(workspaceId: string, blockId: string, loadApi: () => Promise<InlineCommentsApi>) {
@@ -44,24 +48,30 @@ export class InlineCommentsStore {
 
   dispose(): void {
     this.#disposed = true;
-    this.#generation += 1;
+    this.#loads += 1;
   }
 
+  /** Reads the block's threads; `loading` holds until the latest load is answered. */
   async load(): Promise<void> {
-    const gen = ++this.#generation;
+    const load = ++this.#loads;
+    const writes = this.#writes;
     this.loading = true;
     this.failed = false;
-    this.error = undefined;
     try {
       const api = await this.#loadApi();
       const loaded = await api.list(this.#workspaceId, this.#blockId, 'all');
-      if (this.#isDisposed() || gen !== this.#generation) return;
+      if (this.#isDisposed() || load !== this.#loads) return;
+      if (writes !== this.#writes) {
+        // A write finished meanwhile, which the answer may not hold: read again.
+        void this.load();
+        return;
+      }
       this.threads = loaded;
     } catch {
-      if (this.#isDisposed() || gen !== this.#generation) return;
+      if (this.#isDisposed() || load !== this.#loads) return;
       this.failed = true;
     } finally {
-      if (!this.#isDisposed() && gen === this.#generation) {
+      if (!this.#isDisposed() && load === this.#loads) {
         this.loading = false;
       }
     }
@@ -77,7 +87,7 @@ export class InlineCommentsStore {
       const api = await this.#loadApi();
       const created = await api.createThread(this.#workspaceId, this.#blockId, request);
       if (this.#isDisposed()) return undefined;
-      this.#generation += 1;
+      this.#writes += 1;
       this.threads = [...this.threads, created];
       return created;
     } catch {
@@ -103,7 +113,7 @@ export class InlineCommentsStore {
         ...(mentions && mentions.length > 0 ? { mentions } : {}),
       });
       if (this.#isDisposed()) return undefined;
-      this.#generation += 1;
+      this.#writes += 1;
       this.threads = this.threads.map((thread) =>
         thread.id === threadId
           ? { ...thread, updatedAt: added.createdAt, messages: [...thread.messages, added] }
@@ -140,7 +150,7 @@ export class InlineCommentsStore {
         },
       );
       if (this.#isDisposed()) return undefined;
-      this.#generation += 1;
+      this.#writes += 1;
       this.threads = this.threads.map((thread) =>
         thread.id === threadId
           ? {
@@ -167,7 +177,7 @@ export class InlineCommentsStore {
       const api = await this.#loadApi();
       await api.deleteMessage(this.#workspaceId, this.#blockId, threadId, messageId);
       if (this.#isDisposed()) return false;
-      this.#generation += 1;
+      this.#writes += 1;
       this.threads = this.threads
         .map((thread) =>
           thread.id === threadId
@@ -192,7 +202,7 @@ export class InlineCommentsStore {
       const api = await this.#loadApi();
       const updated = await api.resolveThread(this.#workspaceId, this.#blockId, threadId);
       if (this.#isDisposed()) return undefined;
-      this.#generation += 1;
+      this.#writes += 1;
       this.threads = this.threads.map((thread) => (thread.id === threadId ? updated : thread));
       return updated;
     } catch {
@@ -211,7 +221,7 @@ export class InlineCommentsStore {
       const api = await this.#loadApi();
       const updated = await api.reopenThread(this.#workspaceId, this.#blockId, threadId);
       if (this.#isDisposed()) return undefined;
-      this.#generation += 1;
+      this.#writes += 1;
       this.threads = this.threads.map((thread) => (thread.id === threadId ? updated : thread));
       return updated;
     } catch {

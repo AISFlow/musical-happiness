@@ -316,7 +316,7 @@
 
     {#if error}
       <p class="ir-empty" role="alert" data-testid="inline-review-error">
-        {m.inline_review_error_action()}
+        {error === 'unanchored' ? m.inline_review_unanchored() : m.inline_review_error_action()}
       </p>
     {/if}
 

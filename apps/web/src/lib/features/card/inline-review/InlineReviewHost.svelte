@@ -8,10 +8,11 @@
   import PenLineIcon from '@lucide/svelte/icons/pen-line';
   import PencilIcon from '@lucide/svelte/icons/pencil';
   import type { Editor as TiptapEditor } from '@tiptap/core';
+  import type { Transaction } from '@tiptap/pm/state';
   import { tick, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
 
-  import { findInlineCommentRange } from '$lib/editor/inline-comment-mark.ts';
+  import { anchorThread, findInlineCommentRange } from '$lib/editor/inline-comment-mark.ts';
   import { focusRevealed } from '$lib/focus.ts';
   import {
     acceptAllSuggestions,
@@ -21,7 +22,7 @@
     rejectSuggestion,
     type DocumentSuggestion,
   } from '$lib/editor/suggestion-actions.ts';
-  import type { InlineReviewBridge } from '../inline-review-bridge.svelte.ts';
+  import type { InlineReviewBridge, ReviewHostProps } from '../inline-review-bridge.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { overlayPresentation } from '$lib/layout/presentation.ts';
   import { page } from '$lib/layout/room.svelte.ts';
@@ -36,18 +37,8 @@
   } from './store.svelte.ts';
   import './inline-review.css';
 
-  interface Props {
-    workspaceId: string;
-    blockId: string;
-    loadApi: () => Promise<InlineCommentsApi>;
-    editor: TiptapEditor | undefined;
+  interface Props extends ReviewHostProps {
     bridge: InlineReviewBridge;
-    of: 'card' | 'page' | 'unit';
-    canEdit: boolean;
-    canComment: boolean;
-    canAdmin: boolean;
-    currentUserId: string | undefined;
-    resolveUser: (userId: string) => string;
   }
 
   let {
@@ -62,6 +53,7 @@
     canAdmin,
     currentUserId,
     resolveUser,
+    watch,
   }: Props = $props();
 
   const wideDesktop = new MediaQuery('(min-width: 1440px)', false);
@@ -84,6 +76,34 @@
     void created.load();
     return () => {
       created.dispose();
+    };
+  });
+
+  // Read again when the block's threads change elsewhere (another's thread, reply or
+  // resolution: `inlineThreadsChanged`), and when changes may have been missed.
+  $effect(() => {
+    const current = store;
+    if (!current || !watch) return;
+    return watch((change) => {
+      if (
+        (change.kind === 'inlineThreads' && change.blockId === blockId) ||
+        change.kind === 'resync'
+      ) {
+        void current.load();
+      }
+    });
+  });
+
+  // What was chosen for a comment follows the document while the comment is written.
+  $effect(() => {
+    const current = editor;
+    if (!current || current.isDestroyed) return;
+    const follow = ({ transaction }: { transaction: Transaction }): void => {
+      if (transaction.docChanged) bridge.follow(transaction.mapping);
+    };
+    current.on('transaction', follow);
+    return () => {
+      current.off('transaction', follow);
     };
   });
 
@@ -193,13 +213,11 @@
     if (!currentStore || !picked) return false;
     const created = await currentStore.createThread({ anchorQuote: picked.quote, body });
     if (!created) return false;
-    if (editor && !editor.isDestroyed && canEdit && picked.from < picked.to) {
-      editor
-        .chain()
-        .setTextSelection({ from: picked.from, to: picked.to })
-        .setInlineComment(created.id)
-        .run();
-    }
+    // Where the quote is now: the document may have changed while the comment was written.
+    const now = bridge.pendingSelection ?? picked;
+    const anchored =
+      editor && !editor.isDestroyed && canEdit && anchorThread(editor, created.id, now);
+    if (!anchored) currentStore.error = 'unanchored';
     activeThreadId = created.id;
     bridge.clearPending();
     return true;

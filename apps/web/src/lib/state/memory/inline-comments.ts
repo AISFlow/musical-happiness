@@ -41,6 +41,15 @@ export class MemoryInlineComments implements InlineCommentsApi {
     this.#userId = userId;
   }
 
+  /** Tells the readers of the block's container that its threads changed, as the server does. */
+  #told<T>(blockId: string, done: T): Promise<T> {
+    const containerId = this.#world.blocks.get(blockId)?.containerId;
+    if (containerId) {
+      this.#world.tellReaders(containerId, { kind: 'inlineThreads', containerId, blockId });
+    }
+    return Promise.resolve(done);
+  }
+
   list(
     _workspaceId: string,
     blockId: string,
@@ -94,7 +103,7 @@ export class MemoryInlineComments implements InlineCommentsApi {
       messages: [message],
     };
     list.push(thread);
-    return Promise.resolve(structuredClone(thread));
+    return this.#told(blockId, structuredClone(thread));
   }
 
   addMessage(
@@ -123,7 +132,7 @@ export class MemoryInlineComments implements InlineCommentsApi {
     };
     thread.messages.push(message);
     thread.updatedAt = now;
-    return Promise.resolve(structuredClone(message));
+    return this.#told(blockId, structuredClone(message));
   }
 
   patchMessage(
@@ -149,7 +158,7 @@ export class MemoryInlineComments implements InlineCommentsApi {
     message.body = body;
     message.editedAt = now;
     thread.updatedAt = now;
-    return Promise.resolve(structuredClone(message));
+    return this.#told(blockId, structuredClone(message));
   }
 
   deleteMessage(
@@ -170,7 +179,7 @@ export class MemoryInlineComments implements InlineCommentsApi {
     } else {
       thread.updatedAt = Date.now();
     }
-    return Promise.resolve();
+    return this.#told(blockId, undefined);
   }
 
   resolveThread(
@@ -185,7 +194,7 @@ export class MemoryInlineComments implements InlineCommentsApi {
     thread.resolvedBy = this.#userId;
     thread.resolvedAt = now;
     thread.updatedAt = now;
-    return Promise.resolve(structuredClone(thread));
+    return this.#told(blockId, structuredClone(thread));
   }
 
   reopenThread(
@@ -200,6 +209,6 @@ export class MemoryInlineComments implements InlineCommentsApi {
     thread.resolvedBy = null;
     thread.resolvedAt = null;
     thread.updatedAt = now;
-    return Promise.resolve(structuredClone(thread));
+    return this.#told(blockId, structuredClone(thread));
   }
 }
