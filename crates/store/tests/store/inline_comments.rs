@@ -668,11 +668,15 @@ async fn inline_comment_threads_of_a_block_hold_a_bounded_budget() {
     test.execute_unchecked(&format!(
         "INSERT INTO inline_comment_threads (id, org_id, workspace_id, container_id, \
          block_id, anchor_quote, status, created_by, created_at, updated_at) \
-         VALUES ('{other}', '{org}', '{ws}', '{}', '{}', 'q', 'open', '{alice}', now(), now()); \
-         INSERT INTO inline_comment_messages (id, org_id, thread_id, author_id, body, created_at) \
-         SELECT gen_random_uuid(), '{org}', '{other}', '{alice}', repeat('a', {long}), now() \
-         FROM generate_series(1, {held_long})",
+         VALUES ('{other}', '{org}', '{ws}', '{}', '{}', 'q', 'open', '{alice}', now(), now())",
         wiki.id, page.id
+    ))
+    .await
+    .expect("another thread seeded");
+    test.execute_unchecked(&format!(
+        "INSERT INTO inline_comment_messages (id, org_id, thread_id, author_id, body, created_at) \
+         SELECT gen_random_uuid(), '{org}', '{other}', '{alice}', repeat('a', {long}), now() \
+         FROM generate_series(1, {held_long})"
     ))
     .await
     .expect("long messages seeded");
@@ -700,8 +704,12 @@ async fn inline_comment_threads_of_a_block_hold_a_bounded_budget() {
 
     // Short messages up to the count, three of them the first thread's: no thread more.
     test.execute_unchecked(&format!(
-        "DELETE FROM inline_comment_messages WHERE thread_id = '{other}'; \
-         INSERT INTO inline_comment_messages (id, org_id, thread_id, author_id, body, created_at) \
+        "DELETE FROM inline_comment_messages WHERE thread_id = '{other}'"
+    ))
+    .await
+    .expect("the long messages removed");
+    test.execute_unchecked(&format!(
+        "INSERT INTO inline_comment_messages (id, org_id, thread_id, author_id, body, created_at) \
          SELECT gen_random_uuid(), '{org}', '{other}', '{alice}', 'c', now() \
          FROM generate_series(1, {})",
         INLINE_COMMENT_MESSAGES_PER_BLOCK_MAX - 3

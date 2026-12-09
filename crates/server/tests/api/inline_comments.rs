@@ -576,5 +576,31 @@ async fn a_commenters_thread_is_marked_in_the_body_by_the_server() {
         .await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
 
+/// A board's card template takes no inline thread (it would note mentions for a card
+/// nobody reads): its threads answer as a block that is not there.
+#[tokio::test]
+async fn a_card_template_takes_no_inline_thread() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let board = th
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let mut template = Block {
+        id: new_id(),
+        container_id: board.id.clone(),
+        block_type: BlockType::Card,
+        title: "Template".to_owned(),
+        ..Block::default()
+    };
+    template.mark_template();
+    let cards = crate::blocks::insert(&th.client, &board.id, &[template]).await;
+    let base = format!("{TEST_WS}/blocks/{}/inline-threads", cards[0].id);
+
+    let started = th
+        .client
+        .post(&base, &json!({"anchorQuote": "q", "body": "@alice look"}))
+        .await;
+    assert_eq!(started.status, StatusCode::NOT_FOUND);
+    assert_eq!(th.client.get(&base).await.status, StatusCode::NOT_FOUND);
+
     th.teardown().await;
 }
