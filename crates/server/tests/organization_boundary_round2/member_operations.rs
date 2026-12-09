@@ -192,6 +192,8 @@ impl Named {
             .replace("{automationId}", &self.automation)
             .replace("{cardId}", &self.card)
             .replace("{fsrsCardId}", &self.fsrs_card)
+            // A card template never made: the board's, as an editor's or not.
+            .replace("{templateId}", "a-template-never-made")
             .replace("{readerFeedId}", &self.reader.feed)
             .replace("{readerItemId}", self.reader.item_of(&template))
             .replace("{highlightId}", &self.reader.highlight)

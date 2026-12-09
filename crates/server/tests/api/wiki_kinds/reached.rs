@@ -111,6 +111,13 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("disableBoardAutomation", Reaches::BOARDS),
     ("listBoardAutomationRuns", Reaches::BOARDS),
     ("dryRunBoardAutomations", Reaches::BOARDS),
+    // Its card templates.
+    ("listBoardCardTemplates", Reaches::BOARDS),
+    ("createBoardCardTemplate", Reaches::BOARDS),
+    ("getBoardCardTemplate", Reaches::BOARDS),
+    ("updateBoardCardTemplate", Reaches::BOARDS),
+    ("deleteBoardCardTemplate", Reaches::BOARDS),
+    ("instantiateBoardCardTemplate", Reaches::BOARDS),
     ("getCardFormConsent", Reaches::BOARDS),
     ("moveBoardView", Reaches::BOARDS),
     ("duplicateBoardView", Reaches::BOARDS),
