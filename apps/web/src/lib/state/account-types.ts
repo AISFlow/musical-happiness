@@ -14,6 +14,7 @@ import type {
 } from './compliance-types.ts';
 import type { DavTokens } from './dav-tokens.ts';
 import type { EmailChange } from './email-change.ts';
+import type { OrgDeletion, Security } from './security.ts';
 import type { OrgKind } from './workspace-types.ts';
 
 /** What an account is made with. */
@@ -88,6 +89,8 @@ export interface LoginOptions {
   organizationRequired?: boolean;
   /** Operator-configured signup valve mode (`open | edu_and_invite | waitlist`). */
   signupValve?: SignupValve;
+  /** Whether accounts sign in with passkeys here (a server browsers make them for). */
+  passkeys?: boolean;
 }
 
 /**
@@ -172,6 +175,12 @@ export interface AccountDeletion {
 export interface Account {
   /** Signs in at the account's email address, in any letter case. */
   signIn(email: string, password: string): Promise<void>;
+  /** Signs in with a passkey of this device, naming no account (`Security.signInWithPasskey`). */
+  signInWithPasskey(): Promise<void>;
+  /** Passkeys, the session's step-up and organizations' deletion, fetched as their own chunk. */
+  security(): Promise<Security>;
+  /** The organizations the reader administers that wait to be deleted, the soonest first. */
+  orgDeletionsWaiting(): Promise<OrgDeletion[]>;
   /**
    * Makes an account and the organization it starts. It does not sign in.
    * Where the server confirms addresses it makes nothing yet (`waiting`): the

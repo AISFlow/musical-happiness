@@ -147,7 +147,7 @@ async fn handle_list_waitlist(
 /// Permanently erase a waitlist entry under PIPA
 #[utoipa::path(
     delete,
-    path = "/operator/waitlist/{entryId}",
+    path = "/operator/waitlist/{waitlistEntryId}",
     operation_id = "operatorEraseWaitlistEntry",
     tag = tag::OPERATOR,
     params(WaitlistEntryId),

@@ -218,6 +218,7 @@ impl App {
             mail_enabled: self.config().mail_enabled(),
             email_verification: self.verifies_email(),
             signup_valve,
+            passkeys: self.relying_party().is_some(),
         })
     }
 

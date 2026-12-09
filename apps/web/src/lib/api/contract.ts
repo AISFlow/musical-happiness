@@ -689,6 +689,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/login/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in with a passkey
+         * @description Starts a session for the account of the passkey that answered
+         *     `startPasskeyLogin`, stepped up as it is made; it comes in the `Set-Cookie` header.
+         *     An answer that does not hold, for whatever reason (an unknown passkey among them),
+         *     is 400 with the reason `passkey_refused`, and counted with the failed logins from
+         *     where it comes.
+         */
+        post: operations["loginWithPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/login/passkey/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start signing in with a passkey
+         * @description The options of `navigator.credentials.get()` to sign in with whichever passkey the
+         *     authenticator has for the server: they name no account, and are the same for all
+         *     but their challenge. Counted by where the request comes from, as a login is: too
+         *     many are 429. 409 with the reason `passkeys_unavailable` where `passkeys` of
+         *     `getLoginOptions` is false.
+         */
+        post: operations["startPasskeyLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/logout": {
         parameters: {
             query?: never;
@@ -1117,6 +1165,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/organizations/{orgId}/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove an organization that waits to be deleted
+         * @description Removes for good, now, an organization whose administrators asked to delete it,
+         *     as the server does when its 30 days end: everything in it and its files, with a
+         *     record in `privacy_destruction_log` that names it by a digest alone, and in
+         *     `operator_audit_log`. 404 for one that does not wait to be deleted. Asked as the
+         *     other operations of the operator are: by an administrator of the server whose
+         *     session stepped up, with a reason (a blank one is 400, and recorded refused).
+         */
+        post: operations["operatorPurgeOrganization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/orgs/{orgId}/entitlements": {
         parameters: {
             query?: never;
@@ -1479,7 +1552,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/operator/waitlist/{entryId}": {
+    "/api/v1/operator/waitlist/{waitlistEntryId}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1707,6 +1780,43 @@ export interface paths {
         get: operations["exportOrgAudit"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/deletion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What deleting the organization comes to
+         * @description Whether the organization can be asked to be deleted (`refusal` says why not: the
+         *     server's first organization, or an own space), how many days it waits
+         *     (`graceDays`), and whether its administrators step up with a passkey for it
+         *     (`requirePasskey`).
+         */
+        get: operations["getOrgDeletion"];
+        put?: never;
+        /**
+         * Ask to delete the organization
+         * @description Puts the organization out of use for 30 days, then the server removes it for good,
+         *     with everything in it and its files; an administrator takes the asking back until
+         *     then (`cancelOrgDeletion`). Nobody enters it meanwhile, and it is in no list.
+         *     `organizationName` is the organization's name, typed out: another is 400 naming it.
+         *     A member who does not administer it is 403 with the reason `admin_required`. Asked
+         *     of a session that stepped up in the last 15 minutes (403, `step_up_required`),
+         *     with a passkey where the organization requires passkeys (403,
+         *     `passkey_step_up_required`). The server's first organization is 409 with the reason
+         *     `org_deletion_refused`; an own space is 404, as nobody administers it, and so is one
+         *     asked to be deleted already, which is out of use (409 for one asked meanwhile).
+         *     Recorded in the organization's audit log and the operator's.
+         */
+        post: operations["scheduleOrgDeletion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2149,6 +2259,35 @@ export interface paths {
          *     many sign-ins of late.
          */
         post: operations["startOidcTrial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/passkey-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The organization's passkey policy
+         * @description Whether the organization requires passkeys: then its administrators step up with a
+         *     passkey, and no password, for its deletion, the keys of its single sign-on, AI and
+         *     maps, and this policy. `canRequire` says whether its plan lets it.
+         */
+        get: operations["getOrgPasskeyPolicy"];
+        /**
+         * Change the organization's passkey policy
+         * @description Requires passkeys of the organization's administrators, or not, from a session that
+         *     stepped up with a passkey in the last 15 minutes (403,
+         *     `passkey_step_up_required`). Turning it on where the plan does not let it is 403
+         *     with the reason `plan_limit`. Recorded in the organization's audit log.
+         */
+        put: operations["putOrgPasskeyPolicy"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3394,6 +3533,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/me/organization-deletions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Organizations that wait to be deleted
+         * @description The organizations asked to be deleted that the session's account administers, the
+         *     soonest to go first: each with when it goes (`scheduled.purgeAfter`).
+         */
+        get: operations["getMyOrgDeletions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/organization-deletions/{orgId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Keep the organization
+         * @description Takes back the asking to delete the organization: it is in use again as it was.
+         *     Asked of a session that stepped up as `scheduleOrgDeletion` is, and, where the
+         *     organization takes no password, one made through its provider (401, `sso_required`):
+         *     its administrators sign in through it while it waits. 404 for an organization that
+         *     does not wait to be deleted, whose 30 days are over, or that the account does not
+         *     administer.
+         */
+        delete: operations["cancelOrgDeletion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/me/organizations": {
         parameters: {
             query?: never;
@@ -3417,6 +3602,88 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The account's passkeys
+         * @description The passkeys of the session's account, oldest first: their names, when they were
+         *     made and last used, and whether they are synced to the person's other devices.
+         */
+        get: operations["getMyPasskeys"];
+        put?: never;
+        /**
+         * Keep a passkey
+         * @description Keeps the passkey the browser made in answer to `startPasskeyRegistration`, under
+         *     `label`. An answer that does not hold (its challenge not given to this session or
+         *     used, another origin, an unverified person, a credential kept already) is 400 with
+         *     the reason `passkey_refused`, whatever is wrong with it.
+         */
+        post: operations["registerPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/passkeys/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start making a passkey
+         * @description The options of `navigator.credentials.create()`, with a challenge for five minutes,
+         *     for the session's account. Asked of a session that stepped up (`confirmPassword` or
+         *     `stepUpWithPasskey`) in the last 15 minutes: otherwise 403 with the reason
+         *     `step_up_required`. An account that has no password and no passkey yet asks from a
+         *     session made through its provider in the last five minutes instead: otherwise 403
+         *     with the reason `sign_in_again`. 400 with the reason `too_many_passkeys` for an
+         *     account that has 20; 409 with the reason `passkeys_unavailable` on a server at an
+         *     address browsers make no passkeys for.
+         */
+        post: operations["startPasskeyRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/passkeys/{passkeyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a passkey
+         * @description Removes a passkey of the account, from a session that stepped up in the last 15
+         *     minutes (otherwise 403, `step_up_required`), and ends the sessions signed in with
+         *     it. The account's last way in (no password, no provider's identity, no other
+         *     passkey) stays: 409 with the reason `last_sign_in`.
+         */
+        delete: operations["removePasskey"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a passkey
+         * @description Gives a passkey of the account another name: 1 to 64 characters.
+         */
+        patch: operations["renamePasskey"];
         trace?: never;
     };
     "/api/v1/users/me/password": {
@@ -3593,6 +3860,72 @@ export interface paths {
          *     refused and changes nothing.
          */
         patch: operations["patchUserSettings"];
+        trace?: never;
+    };
+    "/api/v1/users/me/step-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The session's step-up
+         * @description What the session can step up with (the account's password, a passkey), and when it
+         *     last did, if that stands: a step-up stands for 15 minutes (`windowMillis`).
+         */
+        get: operations["getStepUp"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/step-up/passkey": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step up with a passkey
+         * @description Steps the session up with a passkey's answer to `startPasskeyStepUp`: for 15
+         *     minutes it does what asks a recent step-up (the operator's console, making or
+         *     removing a passkey, deleting an organization). The session goes on under a new token,
+         *     in the cookie in place of the old one, as after `confirmPassword`. An answer that
+         *     does not hold is 400 with the reason `passkey_refused`.
+         */
+        post: operations["stepUpWithPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/step-up/passkey/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start stepping up with a passkey
+         * @description The options of `navigator.credentials.get()` that step the session up with one of
+         *     its account's passkeys, which they name. 404 for an account that has none.
+         */
+        post: operations["startPasskeyStepUp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/users/me/time/active": {
@@ -10874,7 +11207,7 @@ export interface components {
          * @description What a record of the audit log says was done.
          * @enum {string}
          */
-        AuditAction: "self_added_to_container" | "added_to_container" | "org_admin_joined" | "org_admin_left" | "org_admin_revoked" | "org_admin_granted" | "org_admin_removed" | "org_member_removed" | "workspace_created" | "workspace_renamed" | "workspace_deleted" | "workspace_restored" | "public_links_disabled" | "public_links_enabled" | "oidc_provider_configured" | "oidc_provider_removed" | "sso_required" | "sso_released" | "oidc_provider_pending_saved" | "oidc_provider_pending_applied" | "oidc_provider_pending_discarded" | "password_reset_link_made" | "password_set_by_operator" | "oidc_former_provider_kept" | "oidc_former_provider_ended" | "oidc_former_provider_lapsed" | "oidc_identity_bound" | "oidc_identity_carried_over" | "email_verified_by_operator" | "container_copied_out" | "copy_out_disabled" | "copy_out_enabled" | "api_tokens_enabled" | "api_tokens_disabled" | "api_token_revoked" | "org_ai_updated" | "org_geo_updated" | "org_audit_exported" | "edu_verified" | "form_badge_hidden" | "form_badge_shown";
+        AuditAction: "self_added_to_container" | "added_to_container" | "org_admin_joined" | "org_admin_left" | "org_admin_revoked" | "org_admin_granted" | "org_admin_removed" | "org_member_removed" | "workspace_created" | "workspace_renamed" | "workspace_deleted" | "workspace_restored" | "public_links_disabled" | "public_links_enabled" | "oidc_provider_configured" | "oidc_provider_removed" | "sso_required" | "sso_released" | "oidc_provider_pending_saved" | "oidc_provider_pending_applied" | "oidc_provider_pending_discarded" | "password_reset_link_made" | "password_set_by_operator" | "oidc_former_provider_kept" | "oidc_former_provider_ended" | "oidc_former_provider_lapsed" | "oidc_identity_bound" | "oidc_identity_carried_over" | "email_verified_by_operator" | "container_copied_out" | "copy_out_disabled" | "copy_out_enabled" | "api_tokens_enabled" | "api_tokens_disabled" | "api_token_revoked" | "org_ai_updated" | "org_geo_updated" | "org_audit_exported" | "edu_verified" | "form_badge_hidden" | "form_badge_shown" | "org_deletion_scheduled" | "org_deletion_cancelled" | "passkey_required" | "passkey_released";
         /** @description A user as a record of the audit log names them. */
         AuditPerson: {
             /** @description The name the user shows; empty for none. */
@@ -14733,6 +15066,11 @@ export interface components {
              */
             organizationRequired: boolean;
             /**
+             * @description Whether accounts sign in with passkeys here: on a server whose `server_url` is
+             *     `https`, or `http` on `localhost`, which browsers make passkeys for.
+             */
+            passkeys: boolean;
+            /**
              * @description Whether somebody without an invitation may register and start an organization: on a
              *     server where everybody may, and on any server until its first user did. Where it
              *     is `false`, the link of an invitation is the way in.
@@ -15440,6 +15778,13 @@ export interface components {
             /** @description The comment's text, as a page's body is written; neither empty nor `null`. */
             body: components["schemas"]["Body"];
         };
+        /** @description A request to keep a passkey the browser made. */
+        NewPasskey: {
+            /** @description What the browser made. */
+            credential: components["schemas"]["PasskeyRegistration"];
+            /** @description The name to give it: 1 to 64 characters, no control character. */
+            label: string;
+        };
         /** @description A subscription to make. */
         NewSubscription: {
             /** @description The identifier of the block subscribed to. */
@@ -16061,10 +16406,10 @@ export interface components {
             linkPassword?: string;
         };
         /**
-         * @description Channel through which an operator action was invoked.
+         * @description Channel through which an action recorded in `operator_audit_log` was invoked.
          * @enum {string}
          */
-        OperatorAuditChannel: "web_admin" | "unix_socket";
+        OperatorAuditChannel: "web_admin" | "unix_socket" | "org_admin" | "housekeeping";
         /** @description Entry from the `operator_audit_log` legal register (2-year retention). */
         OperatorAuditEntry: {
             /** @description Action name. */
@@ -16428,6 +16773,30 @@ export interface components {
              */
             source: components["schemas"]["AiKeySource"];
         };
+        /** @description Where an organization stands as to its deletion, for its administrators. */
+        OrgDeletion: {
+            /**
+             * Format: int64
+             * @description How many days the organization waits (`ORG_DELETION_GRACE_DAYS`).
+             */
+            graceDays: number;
+            /** @description Its name, which the asking types out. */
+            name: string;
+            /** @description The organization's identifier. */
+            orgId: string;
+            refusal?: components["schemas"]["OrgDeletionRefusal"] | null;
+            /**
+             * @description Whether its administrators step up with a passkey alone for this
+             *     (`putOrgPasskeyPolicy`).
+             */
+            requirePasskey: boolean;
+            scheduled?: components["schemas"]["ScheduledOrgDeletion"] | null;
+        };
+        /**
+         * @description Why an organization cannot be asked to be deleted.
+         * @enum {string}
+         */
+        OrgDeletionRefusal: "server_organization" | "own_space";
         /** @description Request payload for `PUT /api/v1/org/{orgId}/geo-settings`. */
         OrgGeoSettingsChange: {
             /** @description Optional new Google Maps API key to seal and store; omit to keep the current key. */
@@ -16470,6 +16839,25 @@ export interface components {
             userId: string;
             /** @description The user's handle. */
             username: string;
+        };
+        /**
+         * @description Whether an organization's administrators show a passkey for what changes its
+         *     security: its deletion, the keys of its single sign-on, AI and maps, and this.
+         */
+        OrgPasskeyPolicy: {
+            /**
+             * @description Whether the organization's plan lets it be turned on
+             *     (`canManageEnterprisePolicies`). Where it does not, a policy turned on before is
+             *     kept but asks nothing, and may only be turned off.
+             */
+            canRequire: boolean;
+            /** @description Whether they do. */
+            required: boolean;
+        };
+        /** @description A request to turn the passkey policy on or off. */
+        OrgPasskeyPolicyChange: {
+            /** @description Whether to require it. */
+            required: boolean;
         };
         /**
          * @description What a member of an organization is in it.
@@ -16833,6 +17221,185 @@ export interface components {
              */
             reactions?: components["schemas"]["Reaction"][];
         };
+        /** @description A passkey of the account, as its person sees it in their settings. */
+        Passkey: {
+            /** @description Whether it was copied so when it was last used. */
+            backedUp: boolean;
+            /**
+             * @description Whether the authenticator may copy it to the person's other devices (a synced
+             *     passkey); `false` for one bound to its device, as a security key's is.
+             */
+            backupEligible: boolean;
+            /**
+             * Format: int64
+             * @description When it was registered, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description The passkey's identifier (not the credential's). */
+            id: string;
+            /** @description The name its person gave it: `MacBook Touch ID`, `YubiKey 5C`. */
+            label: string;
+            /**
+             * Format: int64
+             * @description When it last signed in or stepped up, in milliseconds since the Unix epoch.
+             */
+            lastUsedAt?: number | null;
+            /**
+             * @description How the browser said it reaches the authenticator (`internal`, `usb`, `nfc`,
+             *     `ble`, `hybrid`), as hints for the next ceremony.
+             */
+            transports: string[];
+        };
+        /** @description An algorithm the server takes, as COSE numbers it. */
+        PasskeyAlgorithm: {
+            /**
+             * Format: int32
+             * @description `-7` (ES256), `-8` (`EdDSA`) or `-257` (RS256).
+             */
+            alg: number;
+            /** @description Always `public-key`. */
+            type: string;
+        };
+        /**
+         * @description A passkey's answer to a challenge (`AuthenticationResponseJSON`): to sign in, or to
+         *     step up.
+         */
+        PasskeyAssertion: {
+            /** @description The credential's identifier, base64url. */
+            id: string;
+            /** @description The same, base64url. */
+            rawId: string;
+            /** @description The authenticator's answer. */
+            response: components["schemas"]["PasskeyAssertionResponse"];
+            /** @description Always `public-key`. */
+            type: string;
+        };
+        /** @description The authenticator's answer to `get()` (`AuthenticatorAssertionResponseJSON`). */
+        PasskeyAssertionResponse: {
+            /** @description The authenticator data, base64url. */
+            authenticatorData: string;
+            /** @description The client data the browser signed for, base64url. */
+            clientDataJSON: string;
+            /**
+             * @description The signature over the authenticator data and the client data's digest,
+             *     base64url.
+             */
+            signature: string;
+            /** @description The user handle the passkey was made with, base64url; required to sign in. */
+            userHandle?: string | null;
+        };
+        /** @description The authenticator's answer to `create()` (`AuthenticatorAttestationResponseJSON`). */
+        PasskeyAttestationResponse: {
+            /** @description The attestation object (CBOR), base64url. */
+            attestationObject: string;
+            /** @description The client data the browser signed for, base64url. */
+            clientDataJSON: string;
+            /** @description `getTransports()`. */
+            transports?: string[];
+        };
+        /** @description What the authenticator is asked to be. */
+        PasskeyAuthenticatorSelection: {
+            /** @description Always `true`, for browsers that read no `residentKey`. */
+            requireResidentKey: boolean;
+            /** @description Always `required`: a passkey is found by the authenticator, without a name typed. */
+            residentKey: string;
+            /**
+             * @description Always `required`: the authenticator checks its person (a fingerprint, a face, a
+             *     PIN), not only that somebody is there.
+             */
+            userVerification: string;
+        };
+        /**
+         * @description The options of `navigator.credentials.create()` that make a passkey
+         *     (`PublicKeyCredentialCreationOptionsJSON`).
+         */
+        PasskeyCreationOptions: {
+            /** @description Always `none`: the server does not ask who made the authenticator. */
+            attestation: string;
+            /** @description What the authenticator is asked to be. */
+            authenticatorSelection: components["schemas"]["PasskeyAuthenticatorSelection"];
+            /** @description The one-time challenge, base64url. */
+            challenge: string;
+            /** @description The account's passkeys, which the authenticator does not make again. */
+            excludeCredentials: components["schemas"]["PasskeyDescriptor"][];
+            /** @description The algorithms the server takes, the one it prefers first. */
+            pubKeyCredParams: components["schemas"]["PasskeyAlgorithm"][];
+            /** @description The server. */
+            rp: components["schemas"]["PasskeyRelyingParty"];
+            /**
+             * Format: int32
+             * @description How long the browser waits for its person, in milliseconds.
+             */
+            timeout: number;
+            /** @description The account. */
+            user: components["schemas"]["PasskeyUser"];
+        };
+        /**
+         * @description A credential the ceremony names: one the account has, not to be made again, or one
+         *     that may answer.
+         */
+        PasskeyDescriptor: {
+            /** @description The credential's identifier, base64url. */
+            id: string;
+            /** @description The transports the browser said the authenticator has. */
+            transports: string[];
+            /** @description Always `public-key`. */
+            type: string;
+        };
+        /** @description A passkey the browser made (`RegistrationResponseJSON`). */
+        PasskeyRegistration: {
+            /** @description The credential's identifier, base64url. */
+            id: string;
+            /** @description The same, base64url. */
+            rawId: string;
+            /** @description The authenticator's answer. */
+            response: components["schemas"]["PasskeyAttestationResponse"];
+            /** @description Always `public-key`. */
+            type: string;
+        };
+        /** @description The relying party of a ceremony: the server, by the host of its `server_url`. */
+        PasskeyRelyingParty: {
+            /** @description The host of the server's `server_url`. */
+            id: string;
+            /** @description What the browser shows of the server. */
+            name: string;
+        };
+        /** @description A request to rename a passkey. */
+        PasskeyRename: {
+            /** @description The new name: 1 to 64 characters, no control character. */
+            label: string;
+        };
+        /**
+         * @description The options of `navigator.credentials.get()` that ask for a passkey
+         *     (`PublicKeyCredentialRequestOptionsJSON`).
+         */
+        PasskeyRequestOptions: {
+            /**
+             * @description The passkeys that may answer: the account's for a step-up; none to sign in,
+             *     where the authenticator offers what it has for the server.
+             */
+            allowCredentials: components["schemas"]["PasskeyDescriptor"][];
+            /** @description The one-time challenge, base64url. */
+            challenge: string;
+            /** @description The host of the server's `server_url`. */
+            rpId: string;
+            /**
+             * Format: int32
+             * @description How long the browser waits for its person, in milliseconds.
+             */
+            timeout: number;
+            /** @description Always `required`. */
+            userVerification: string;
+        };
+        /** @description The account a passkey is made for, as the authenticator keeps it. */
+        PasskeyUser: {
+            /** @description The account's name as people see it. */
+            displayName: string;
+            /** @description The account's user handle: its identifier's 16 bytes, base64url. */
+            id: string;
+            /** @description The account's email address, or its handle where it has none. */
+            name: string;
+        };
         /** @description Request body for editing an existing personal FSRS flashcard. */
         PatchFsrsCard: {
             /** @description Replacement back text. */
@@ -17138,7 +17705,7 @@ export interface components {
          * @description Kind of personal data destruction event recorded in `privacy_destruction_log`.
          * @enum {string}
          */
-        PrivacyDestructionKind: "account_erased_grace" | "account_erased_operator" | "account_erased_self" | "organization_erased" | "waitlist_erased" | "expired_signup_purged";
+        PrivacyDestructionKind: "account_erased_grace" | "account_erased_operator" | "account_erased_self" | "organization_erased" | "waitlist_erased" | "expired_signup_purged" | "org_purged_grace" | "org_purged_operator";
         /** @description One page of `privacy_destruction_log` entries, newest first. */
         PrivacyDestructionPage: {
             /** @description Entries in descending `(createdAt, id)` order. */
@@ -17899,6 +18466,11 @@ export interface components {
             /** @description Persisted review log entry. */
             log: components["schemas"]["FsrsReviewLog"];
         };
+        /** @description A request to delete an organization: its name, typed out. */
+        ScheduleOrgDeletionRequest: {
+            /** @description The organization's name, as it is (white space around it aside). */
+            organizationName: string;
+        };
         /**
          * @description Request body for scheduling a personal review on a course unit.
          *
@@ -17915,6 +18487,22 @@ export interface components {
             intervalDays?: number;
             /** @description Target calendar date (`YYYY-MM-DD`). */
             scheduledDate?: string;
+        };
+        /** @description An asking that waits: when it was made, by whom, and when the organization goes. */
+        ScheduledOrgDeletion: {
+            /**
+             * Format: int64
+             * @description When the organization is removed for good, at the earliest, in milliseconds
+             *     since the Unix epoch: the hourly housekeeping does it after that.
+             */
+            purgeAfter: number;
+            /**
+             * Format: int64
+             * @description When it was asked, in milliseconds since the Unix epoch.
+             */
+            requestedAt: number;
+            /** @description Who asked; absent once their account is gone. */
+            requestedBy?: string | null;
         };
         /**
          * @description One live unit of a course with its shared schedule, caller's personal override,
@@ -18355,6 +18943,29 @@ export interface components {
          * @enum {string}
          */
         StarterTemplatePreset: "edu_lab_seminar" | "irb_recruitment" | "team_project";
+        /**
+         * @description What a session showed of its account to step up: its password, or a passkey.
+         * @enum {string}
+         */
+        StepUpMethod: "password" | "passkey";
+        /** @description What the session can step up with, and its last step-up (`getStepUp`). */
+        StepUpState: {
+            method?: components["schemas"]["StepUpMethod"] | null;
+            /** @description Whether it has a passkey to step up with, on a server that takes passkeys. */
+            passkey: boolean;
+            /** @description Whether the account has a password to step up with. */
+            password: boolean;
+            /**
+             * Format: int64
+             * @description When the session last stepped up, if it did within the window.
+             */
+            steppedUpAt?: number | null;
+            /**
+             * Format: int64
+             * @description How long a step-up stands, in milliseconds.
+             */
+            windowMillis: number;
+        };
         /** @description A subscription to the changes of a block. */
         Subscription: {
             /** @description The identifier of the block subscribed to. */
@@ -21807,6 +22418,90 @@ export interface operations {
             };
         };
     };
+    loginWithPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyAssertion"];
+            };
+        };
+        responses: {
+            /** @description The user is signed in. */
+            204: {
+                headers: {
+                    /** @description The session cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many attempts from where the request comes from. */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    startPasskeyLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The options of the ceremony. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRequestOptions"];
+                };
+            };
+            /** @description Too many attempts from where the request comes from. */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     logout: {
         parameters: {
             query?: never;
@@ -22402,6 +23097,40 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MailSuppression"];
                 };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorPurgeOrganization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a shared organization asked to be deleted that waits. 404 for any other. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The organization was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
@@ -23022,7 +23751,7 @@ export interface operations {
             header?: never;
             path: {
                 /** @description The identifier of a signup waitlist entry. */
-                entryId: string;
+                waitlistEntryId: string;
             };
             cookie?: never;
         };
@@ -23425,6 +24154,74 @@ export interface operations {
                 };
                 content: {
                     "application/x-ndjson": string;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getOrgDeletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What deleting the organization comes to. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgDeletion"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    scheduleOrgDeletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of an organization that people work in together. 404 unless the user of the session is a member of it (a guest of its workspaces is none); and 404 for the user's own space, which nobody is a member of. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleOrgDeletionRequest"];
+            };
+        };
+        responses: {
+            /** @description The organization waits to be removed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgDeletion"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -24057,6 +24854,74 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getOrgPasskeyPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's passkey policy. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgPasskeyPolicy"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putOrgPasskeyPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgPasskeyPolicyChange"];
+            };
+        };
+        responses: {
+            /** @description The organization's passkey policy. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgPasskeyPolicy"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -26003,6 +26868,65 @@ export interface operations {
             };
         };
     };
+    getMyOrgDeletions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organizations that wait to be deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgDeletion"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelOrgDeletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of an organization asked to be deleted. 404 unless the user of the session administers it and it waits to be deleted. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization is in use again. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getMyOrganizations: {
         parameters: {
             query?: never;
@@ -26020,6 +26944,161 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["UserOrganization"][];
                 };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getMyPasskeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account's passkeys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Passkey"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    registerPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPasskey"];
+            };
+        };
+        responses: {
+            /** @description The passkey that was kept. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Passkey"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    startPasskeyRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The options of the ceremony. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyCreationOptions"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removePasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a passkey of the session's account (`id` of `getMyPasskeys`). 404 for one of another account. */
+                passkeyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The passkey was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    renamePasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a passkey of the session's account (`id` of `getMyPasskeys`). 404 for one of another account. */
+                passkeyId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyRename"];
+            };
+        };
+        responses: {
+            /** @description The passkey was renamed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
@@ -26286,6 +27365,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserSettings"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getStepUp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's step-up. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpState"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    stepUpWithPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyAssertion"];
+            };
+        };
+        responses: {
+            /** @description The session stepped up. */
+            204: {
+                headers: {
+                    /** @description The session cookie, with its new value. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    startPasskeyStepUp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The options of the ceremony. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRequestOptions"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

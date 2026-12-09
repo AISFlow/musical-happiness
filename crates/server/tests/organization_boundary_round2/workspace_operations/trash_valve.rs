@@ -160,7 +160,7 @@ pub(super) async fn exercise_valve_and_export(case: &mut Case, server: &TestServ
     service::send_operator_case(
         case,
         "operatorEraseWaitlistEntry",
-        &[("entryId", &entry_id)],
+        &[("waitlistEntryId", &entry_id)],
         &json!({"reason": "parity waitlist erase"}),
     )
     .await;

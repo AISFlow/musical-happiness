@@ -16,7 +16,7 @@ import type { WorkspaceRole } from './people-types.ts';
 import type { OrgRole } from './workspace-types.ts';
 
 export type ConsentSource = 'signup' | 'invite_accept' | 'reconsent';
-export type OperatorAuditChannel = 'web_admin' | 'unix_socket';
+export type OperatorAuditChannel = 'web_admin' | 'unix_socket' | 'org_admin' | 'housekeeping';
 export type OperatorAuditOutcome = 'succeeded' | 'refused' | 'failed';
 export type AdminPrivilegeChannel = 'bootstrap' | 'web_admin' | 'unix_socket' | 'erasure';
 export type PrivacyDestructionKind =
@@ -25,7 +25,9 @@ export type PrivacyDestructionKind =
   | 'account_erased_self'
   | 'organization_erased'
   | 'waitlist_erased'
-  | 'expired_signup_purged';
+  | 'expired_signup_purged'
+  | 'org_purged_grace'
+  | 'org_purged_operator';
 export type PrivacyDestructionChannel =
   'housekeeping' | 'web_admin' | 'unix_socket' | 'self_service' | 'org_admin';
 export type SignupValve = 'open' | 'edu_and_invite' | 'waitlist';

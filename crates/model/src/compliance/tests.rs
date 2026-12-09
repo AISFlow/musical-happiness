@@ -39,6 +39,8 @@ fn compliance_enums_round_trip() {
     for c in [
         OperatorAuditChannel::WebAdmin,
         OperatorAuditChannel::UnixSocket,
+        OperatorAuditChannel::OrgAdmin,
+        OperatorAuditChannel::Housekeeping,
     ] {
         assert_eq!(c.as_str().parse::<OperatorAuditChannel>(), Ok(c));
     }
@@ -64,6 +66,8 @@ fn compliance_enums_round_trip() {
         PrivacyDestructionKind::OrganizationErased,
         PrivacyDestructionKind::WaitlistErased,
         PrivacyDestructionKind::ExpiredSignupPurged,
+        PrivacyDestructionKind::OrgPurgedGrace,
+        PrivacyDestructionKind::OrgPurgedOperator,
     ] {
         assert_eq!(k.as_str().parse::<PrivacyDestructionKind>(), Ok(k));
     }

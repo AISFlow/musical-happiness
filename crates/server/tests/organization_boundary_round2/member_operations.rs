@@ -257,6 +257,8 @@ impl Named {
             // an administrator's.
             .replace("{tokenId}", "a-token-never-made")
             .replace("{token}", "a-token-never-made")
+            // A passkey never made: the member's own, which they have none of.
+            .replace("{passkeyId}", "a-passkey-never-made")
             // The instance's suppression list of outgoing mail, which no member reads.
             .replace("{suppressionId}", "a-suppression-never-made")
             // An endpoint, event, and domain never made: the routes are the administrators'.
@@ -265,6 +267,7 @@ impl Named {
             .replace("{domainId}", "a-domain-never-made")
             .replace("{nodeId}", "a-node-never-made")
             .replace("{feedbackId}", "a-feedback-never-made")
+            .replace("{waitlistEntryId}", "a-waitlist-entry-never-made")
     }
 
     fn body(&self, operation: &str) -> Value {

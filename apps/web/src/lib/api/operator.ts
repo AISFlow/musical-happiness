@@ -241,8 +241,8 @@ export class ServerOperatorAdmin implements OperatorAdminApi {
   async eraseWaitlistEntry(entryId: string, reason: string): Promise<void> {
     const json: Schemas['OperatorReasonRequest'] = { reason };
     await this.#http.request(
-      '/api/v1/operator/waitlist/{entryId}',
-      { entryId },
+      '/api/v1/operator/waitlist/{waitlistEntryId}',
+      { waitlistEntryId: entryId },
       { method: 'DELETE', json },
     );
   }
