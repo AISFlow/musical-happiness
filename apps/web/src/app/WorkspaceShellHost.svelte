@@ -58,6 +58,7 @@
   import type { Organizations } from '$lib/state/organization.ts';
 
   import type { Administered } from './administered.svelte.ts';
+  import BookingShareSection from './BookingShareSection.svelte';
   import { forgetUser } from './last-workspace.ts';
   import LazyView from './LazyView.svelte';
   import { browserLocale, followAccountLanguage, locales, shownLanguage } from './locale.ts';
@@ -111,7 +112,7 @@
   }: Props = $props();
 
   const privacy = $derived(account ?? workspace.backend.privacy);
-  // A board's share dialog draws its intake forms, fetched the first time one opens.
+  // A board's share dialog draws its intake forms and booking pages, fetched the first time one opens.
   provideBoardShareSection(boardForms);
   provideMigrationOpener({
     href: () => {
@@ -312,13 +313,16 @@
   {/if}
 {/snippet}
 
-{#snippet boardForms({ workspace: shown, board }: BoardShareSection)}
-  {#if shown.backend.boardForms}
+{#snippet boardForms({ workspace: shown, board, forms, bookings }: BoardShareSection)}
+  {#if forms && shown.backend.boardForms}
     <LazyView chunk={boardFormsChunk} quiet>
       {#snippet children(BoardFormsSection)}
         <BoardFormsSection workspace={shown} {board} {formUrl} />
       {/snippet}
     </LazyView>
+  {/if}
+  {#if bookings && shown.backend.bookings}
+    <BookingShareSection workspace={shown} {board} {router} />
   {/if}
 {/snippet}
 

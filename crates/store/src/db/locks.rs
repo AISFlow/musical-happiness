@@ -206,10 +206,9 @@ impl Scope<'_> {
         lock.lock_clause()
     }
 
-    /// The clause by which the statement it ends holds, under `lock`, the rows it reads
-    /// that no other transaction holds, and leaves out those one does (`SKIP LOCKED`).
-    /// Such a statement waits for nobody, so the lock
-    /// has no place in the order of [`LockRank`] and is not recorded.
+    /// The clause by which the statement it ends holds, under `lock`, the rows it reads that no
+    /// other transaction holds, and leaves out those one does (`SKIP LOCKED`). Such a statement
+    /// waits for nobody, so the lock has no place in the order of [`LockRank`] and is not recorded.
     #[expect(
         clippy::unused_self,
         reason = "a statement is written in the scope that runs it"
@@ -302,6 +301,9 @@ pub(crate) enum LockRank {
     /// its place, keyed by it, so that a write that spans boards takes each with its
     /// files in the order of the boards.
     Container,
+    /// The turn of a host's office hours (`board_forms::booking_claim`), under the page's
+    /// board and before its card: a host's pages on two boards book no overlapping slots.
+    BookingHost,
     /// A link into a workspace or a board, under the board it is of, before the trash
     /// and the membership of the workspace an acceptance reads.
     Invitation,

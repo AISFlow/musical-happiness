@@ -117,6 +117,8 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     // session; a token that opens no form answers as nothing (`board_form_submissions`).
     "getPublicForm",
     "submitPublicForm",
+    "getPublicBookingPage",
+    "claimBookingSlot",
     "getUserSettings",
     "hello",
     // Asking to be told when sign-up opens comes before there is an account.

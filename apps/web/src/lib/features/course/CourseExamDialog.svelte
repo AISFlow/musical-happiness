@@ -17,6 +17,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { page } from '$lib/layout/room.svelte.ts';
   import { parseCalendarDate } from '$lib/logic/dates.ts';
+  import type { DeadlineTzMode } from '$lib/logic/wire.ts';
   import {
     COURSE_EXAM_DESCRIPTION_MAX_CHARS,
     COURSE_EXAM_MAX_SCORE_LIMIT,
@@ -48,6 +49,7 @@
 
   let title = $state('');
   let examDate = $state('');
+  let deadlineTzMode = $state<DeadlineTzMode>('local');
   let maxScoreText = $state<string | number | null>('100');
   let description = $state('');
   let errors = $state.raw<ExamFormErrors>({});
@@ -55,7 +57,7 @@
   /** The fields as the dialog opened with them. */
   let opened = '';
   const formNow = (): string =>
-    JSON.stringify([title, examDate, String(maxScoreText), description]);
+    JSON.stringify([title, examDate, deadlineTzMode, String(maxScoreText), description]);
   const close = (): void => {
     open = false;
   };
@@ -70,6 +72,7 @@
     untrack(() => {
       title = exam?.title ?? '';
       examDate = exam?.examDate ?? '';
+      deadlineTzMode = exam?.deadlineTzMode ?? 'local';
       maxScoreText = exam ? String(exam.maxScore) : '100';
       description = exam?.description ?? '';
       errors = {};
@@ -121,6 +124,7 @@
     const payload = {
       title: valid.trimmedTitle,
       examDate: valid.parsedDate,
+      deadlineTzMode,
       maxScore: valid.maxScore,
       description,
     };
@@ -217,6 +221,21 @@
             </div>
             {#if errors.examDate}
               <p class="text-xs text-destructive" role="alert">{errors.examDate}</p>
+            {/if}
+            {#if examDate}
+              <label class="grid min-w-0 gap-1 text-sm">
+                {m.course_exam_deadline()}
+                <select
+                  class="min-h-touch w-full min-w-0 rounded-lg border border-input-border bg-transparent px-2.5 text-base fine:md:text-sm"
+                  bind:value={deadlineTzMode}
+                  disabled={busy}
+                  data-testid="exam-deadline-mode"
+                >
+                  <option value="local">{m.deadline_mode_local()}</option>
+                  <option value="utc">{m.deadline_mode_utc()}</option>
+                  <option value="aoe">{m.deadline_mode_aoe()}</option>
+                </select>
+              </label>
             {/if}
           </div>
 

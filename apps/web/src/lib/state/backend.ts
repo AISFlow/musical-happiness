@@ -75,6 +75,8 @@ import type { TrashReads } from './trash-reads.ts';
 import type { TripsOfBackend } from './trip-types.ts';
 import type { BoardAutomationsOfBackend } from './board-automation-types.ts';
 import type { BoardFormsOfBackend } from './board-form-types.ts';
+import type { BookingsOfBackend } from './booking-types.ts';
+import type { ComputedOfBackend } from './computed-types.ts';
 import type { WatchesOfBackend } from './watch-types.ts';
 import type { StarterTemplatesOfBackend, WikiRevisionsOfBackend } from './wiki-revisions-types.ts';
 import type { WikisOfBackend } from './wiki-types.ts';
@@ -161,6 +163,8 @@ export interface Backend
     TripsOfBackend,
     BoardFormsOfBackend,
     BoardAutomationsOfBackend,
+    ComputedOfBackend,
+    BookingsOfBackend,
     WikiRevisionsOfBackend,
     StarterTemplatesOfBackend,
     MigrationsOfBackend,

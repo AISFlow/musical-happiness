@@ -11,6 +11,7 @@ import {
   deleteProperty,
   optionCallbacks,
   renameProperty,
+  setPropertySettings,
 } from '$lib/features/card/property-actions.ts';
 import { planTypeChange } from '$lib/features/card/property-change.ts';
 import type { PropertyTemplate } from '$lib/logic/wire.ts';
@@ -372,5 +373,23 @@ describe('the options of a select, as its editor reports them', () => {
     expect(definition(STATUS)?.options.map((option) => option.id)).toEqual(['doing', 'done']);
     await workspace.undoLast();
     expect(definition(STATUS)?.options.map((option) => option.id)).toContain('todo');
+  });
+});
+
+describe('changing computed and deadline property settings', () => {
+  it('reports whether the change stuck, including clearing a formula and rolling back refusals', async () => {
+    const { board, backend, view, definition } = await open();
+    const id = await addProperty(board, view, 'formula', 'Calc');
+    if (!id) throw new Error('expected formula property');
+
+    expect(await setPropertySettings(board, id, { formula: '1 + 2' })).toBe(true);
+    expect(definition(id)?.formula).toBe('1 + 2');
+
+    expect(await setPropertySettings(board, id, { formula: undefined })).toBe(true);
+    expect(definition(id)?.formula).toBeUndefined();
+
+    backend.failNext('patchContainer', new BackendError(400));
+    expect(await setPropertySettings(board, id, { formula: 'prop("Missing")' })).toBe(false);
+    expect(definition(id)?.formula).toBeUndefined();
   });
 });

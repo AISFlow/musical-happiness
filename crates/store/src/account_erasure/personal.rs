@@ -15,13 +15,15 @@ use crate::operator_compliance::{self, ErasedCounts};
 /// excluded: shared study meeting history stays under the erased user's tombstone identifier.
 /// So are `goals` (`owner_user_id`, `created_by`) and `goal_checkins` (`author_id`): a goal and
 /// its weekly check-ins are the workspace's record, kept under the tombstone like comments.
-const PERSONAL_DELETES: [&str; 32] = [
+const PERSONAL_DELETES: [&str; 34] = [
     "DELETE FROM notifications WHERE recipient_id = ",
     "DELETE FROM mail_outbox WHERE user_id = ",
     "DELETE FROM notification_outbox WHERE recipient_id = ",
     "DELETE FROM due_reminder_sent WHERE user_id = ",
     "DELETE FROM card_assignees WHERE user_id = ",
     "DELETE FROM time_entries WHERE user_id = ",
+    "DELETE FROM booking_slots WHERE host_id = ",
+    "DELETE FROM booking_pages WHERE host_id = ",
     "DELETE FROM user_identities WHERE user_id = ",
     "DELETE FROM user_consent_log WHERE user_id = ",
     "DELETE FROM email_changes WHERE user_id = ",
@@ -70,6 +72,26 @@ pub(super) async fn delete_personal_rows(
         }
     }
     Ok(counts)
+}
+
+/// Removes per-user rows scoped to the current organization when a user leaves it:
+/// due-reminder markers, personal time entries, and hosted office-hours booking pages
+/// along with their booked slots (including guest PII).
+pub(super) async fn forget_org_personal_rows(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+) -> Result<(), StoreError> {
+    let org = scope.org()?;
+    for prefix in [
+        "DELETE FROM due_reminder_sent WHERE user_id = ",
+        "DELETE FROM time_entries WHERE user_id = ",
+    ] {
+        let mut sql = scope.sql(prefix);
+        sql.bind(Id(user_id))
+            .push_bind(" AND org_id = ", org.clone());
+        scope.execute(sql).await?;
+    }
+    crate::board_forms::forget_booking_host_in_organization(scope, user_id).await
 }
 
 /// Takes the account out of the record of the yearly notices it was sent (PIPA Article

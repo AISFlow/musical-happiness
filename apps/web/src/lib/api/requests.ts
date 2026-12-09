@@ -36,6 +36,8 @@ import type { References } from '../state/references.ts';
 import type { Security } from '../state/security.ts';
 import type { Trips } from '../state/trip-types.ts';
 import type { BoardAutomations } from '../state/board-automation-types.ts';
+import type { Bookings } from '../state/booking-types.ts';
+import type { Computed } from '../state/computed-types.ts';
 import type { BoardForms } from '../state/board-form-types.ts';
 import type { StarterTemplates, WikiRevisions } from '../state/wiki-revisions-types.ts';
 
@@ -160,6 +162,14 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     import('./board-automations.ts').then(
       ({ ServerBoardAutomations }) => new ServerBoardAutomations(this.#http),
     ),
+  );
+  /** What boards compute, fetched as its own chunk the first time one is open (`computed.ts`). */
+  readonly computed = lazyClient<Computed>(() =>
+    import('./computed.ts').then(({ ServerComputed }) => new ServerComputed(this.#http)),
+  );
+  /** Booking pages of office hours, fetched as their own chunk the first time they are shown (`booking-pages.ts`). */
+  readonly bookings = lazyClient<Bookings>(() =>
+    import('./booking-pages.ts').then(({ ServerBookings }) => new ServerBookings(this.#http)),
   );
   /** WebDAV device tokens, fetched as their own chunk when account settings open (`dav-tokens.ts`). */
   readonly davTokens = lazyClient<DavTokens>(() =>

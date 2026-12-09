@@ -2622,6 +2622,141 @@ CREATE POLICY org_wall ON time_entries USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
+-- Office hours. A member's booking page offers slots of their week to whoever holds its
+-- address (`/book/{token}`), and each slot booked through it becomes a card on the
+-- page's board, the host's calendar, due when the slot starts. A page is of a board of
+-- an organization that people work in together: never of an account's own space, nor
+-- of a diary, so nothing of a space or a diary is ever offered or written to. The
+-- token is the server's secret, as a form's is: the host reads it again to copy the
+-- address, and takes the address back by giving the page a new one.
+CREATE FUNCTION booking_pages_of_shared_boards() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM containers AS c
+                   JOIN organizations AS o ON o.id = c.org_id
+                   WHERE c.id = NEW.container_id AND c.org_id = NEW.org_id
+                     AND c.kind = 'board' AND o.kind = 'shared') THEN
+        RAISE EXCEPTION 'a booking page is of a board of a shared organization'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION booking_pages_of_shared_boards() FROM PUBLIC;
+
+CREATE TABLE booking_pages (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    host_id uuid NOT NULL,
+    token text NOT NULL,
+    title text NOT NULL,
+    description text NOT NULL DEFAULT '',
+    time_zone text NOT NULL,
+    -- `[{weekday, start, end}]`, Monday 1 to Sunday 7, `HH:MM` in `time_zone`.
+    windows jsonb NOT NULL DEFAULT '[]',
+    slot_minutes integer NOT NULL,
+    days_ahead integer NOT NULL,
+    enabled boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT booking_pages_pkey PRIMARY KEY (id),
+    CONSTRAINT booking_pages_org_id_id_key UNIQUE (org_id, id),
+    CONSTRAINT booking_pages_token_key UNIQUE (token),
+    CONSTRAINT booking_pages_token_check CHECK (char_length(token) >= 32),
+    CONSTRAINT booking_pages_title_check CHECK (char_length(title) BETWEEN 1 AND 200),
+    CONSTRAINT booking_pages_description_check CHECK (char_length(description) <= 2000),
+    CONSTRAINT booking_pages_time_zone_check CHECK (char_length(time_zone) BETWEEN 1 AND 64),
+    CONSTRAINT booking_pages_windows_check CHECK (jsonb_typeof(windows) = 'array'),
+    CONSTRAINT booking_pages_slot_minutes_check CHECK (slot_minutes BETWEEN 10 AND 240),
+    CONSTRAINT booking_pages_days_ahead_check CHECK (days_ahead BETWEEN 1 AND 60),
+    CONSTRAINT booking_pages_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT booking_pages_host_id_fkey
+        FOREIGN KEY (host_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE INDEX booking_pages_container_idx ON booking_pages (org_id, container_id);
+CREATE INDEX booking_pages_host_idx ON booking_pages (host_id, created_at, id);
+CREATE TRIGGER booking_pages_of_shared_boards
+    BEFORE INSERT OR UPDATE OF org_id, container_id ON booking_pages
+    FOR EACH ROW EXECUTE FUNCTION booking_pages_of_shared_boards();
+ALTER TABLE booking_pages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE booking_pages FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON booking_pages USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- A slot booked through a page. Its host is kept with it, so that a slot overlapping
+-- another booked of any of the host's pages is found by one index. One slot of a page
+-- is booked once (`booking_slots_one_booking_idx`), whatever the transactions that
+-- race for it: the claim's own check of overlaps runs with the page's board held, and
+-- the index stands behind it. A cancelled slot keeps its row and frees its time.
+CREATE TABLE booking_slots (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    page_id uuid NOT NULL,
+    host_id uuid NOT NULL,
+    slot_start timestamptz NOT NULL,
+    slot_end timestamptz NOT NULL,
+    guest_name text NOT NULL,
+    guest_email text NOT NULL,
+    note text NOT NULL DEFAULT '',
+    card_id uuid,
+    status text NOT NULL DEFAULT 'booked',
+    created_at timestamptz NOT NULL,
+    cancelled_at timestamptz,
+    CONSTRAINT booking_slots_pkey PRIMARY KEY (id),
+    CONSTRAINT booking_slots_org_id_id_key UNIQUE (org_id, id),
+    CONSTRAINT booking_slots_status_check CHECK (status IN ('booked', 'cancelled')),
+    CONSTRAINT booking_slots_cancelled_check
+        CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL)),
+    CONSTRAINT booking_slots_span_check CHECK (slot_end > slot_start),
+    CONSTRAINT booking_slots_guest_name_check CHECK (char_length(guest_name) BETWEEN 1 AND 100),
+    CONSTRAINT booking_slots_guest_email_check
+        CHECK (char_length(guest_email) BETWEEN 3 AND 254),
+    CONSTRAINT booking_slots_note_check CHECK (char_length(note) <= 1000),
+    CONSTRAINT booking_slots_page_fkey
+        FOREIGN KEY (org_id, page_id) REFERENCES booking_pages (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT booking_slots_host_id_fkey
+        FOREIGN KEY (host_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX booking_slots_one_booking_idx
+    ON booking_slots (org_id, page_id, slot_start) WHERE status = 'booked';
+CREATE INDEX booking_slots_page_idx ON booking_slots (org_id, page_id, slot_start);
+CREATE INDEX booking_slots_host_idx ON booking_slots (host_id, slot_start);
+CREATE INDEX booking_slots_card_idx ON booking_slots (org_id, card_id) WHERE card_id IS NOT NULL;
+ALTER TABLE booking_slots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE booking_slots FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON booking_slots USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The confirmation of a booked slot goes to the address its guest gave, queued with the
+-- slot in the claim's transaction, in the lane of invitations and of the organization.
+ALTER TABLE mail_outbox
+    DROP CONSTRAINT mail_outbox_kind_check,
+    DROP CONSTRAINT mail_outbox_lane_check,
+    DROP CONSTRAINT mail_outbox_org_check,
+    ADD CONSTRAINT mail_outbox_kind_check CHECK (kind IN (
+        'password_reset', 'email_verification', 'email_change', 'email_changed',
+        'email_reverted', 'passkey_added', 'invitation', 'due_reminder', 'privacy_notice',
+        'form_quota', 'edu_verification', 'booking_confirmation')),
+    ADD CONSTRAINT mail_outbox_lane_check CHECK (lane = CASE
+        WHEN kind IN ('invitation', 'due_reminder', 'form_quota', 'booking_confirmation')
+            THEN 1
+        WHEN kind = 'privacy_notice' THEN 2
+        ELSE 0 END),
+    ADD CONSTRAINT mail_outbox_org_check
+        CHECK ((kind IN ('invitation', 'due_reminder', 'form_quota', 'edu_verification',
+                         'booking_confirmation')) = (org_id IS NOT NULL));
+
+-- The day of a course's exam ends where its course says (`local`: wherever one is;
+-- `utc`; `aoe`: Anywhere on Earth, UTC-12), as a board's due property's days do.
+ALTER TABLE course_exams ADD COLUMN deadline_tz_mode text NOT NULL DEFAULT 'local'
+    CONSTRAINT course_exams_deadline_tz_mode_check
+        CHECK (deadline_tz_mode IN ('local', 'utc', 'aoe'));
+
 CREATE TABLE trip_settings (
     container_id uuid NOT NULL,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,

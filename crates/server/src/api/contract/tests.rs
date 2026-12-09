@@ -111,7 +111,8 @@ fn the_contract_says_when_each_reason_comes() {
 
 /// The operations that need no session at all. The providers' events of mail
 /// (`take*MailEvent`) are signed instead.
-const NO_SESSION: [&str; 26] = [
+const NO_SESSION: [&str; 28] = [
+    "claimBookingSlot",
     "completeEduVerification",
     "completeEmailVerification",
     "completePasswordReset",
@@ -121,6 +122,7 @@ const NO_SESSION: [&str; 26] = [
     "getCalendarFeedIcs",
     "getClientConfig",
     "getLoginOptions",
+    "getPublicBookingPage",
     "getPublicForm",
     "joinWaitlist",
     "login",
@@ -718,6 +720,8 @@ const ORDERS: &[(&str, &str)] = &[
     ("listBoardAutomationRuns", "the newest first"),
     ("listBoardAutomations", "the oldest first"),
     ("listBoardForms", "the oldest first"),
+    ("listBookedSlots", "the latest first"),
+    ("listBookingPages", "the oldest first"),
     ("listCardCitations", "oldest first"),
     ("listCardFiles", "oldest first"),
     ("listCatalogs", "by `sortOrder`, then the oldest first"),

@@ -6,9 +6,10 @@
 //! block changes.
 
 use fvoci_model::BlockFields;
+use fvoci_model::scheduling::deadline::{deadline_point, due_mode_of};
 use fvoci_model::{
-    Block, BlockType, Container, ContainerKind, JsonMap, SearchKind, assigned_users,
-    extract_card_due_point, is_card_done, is_id,
+    Block, BlockType, Container, ContainerKind, JsonMap, SearchKind, assigned_users, is_card_done,
+    is_id,
 };
 use serde_json::Value;
 
@@ -200,10 +201,17 @@ pub(crate) async fn forget_block(
     }
     let mut events = scope.sql("DELETE FROM card_events WHERE card_id = ");
     events.changing_no_access().bind(Id(block_id));
-    if let Some(org) = org {
+    if let Some(org) = org.clone() {
         events.push_bind(" AND org_id = ", org);
     }
     scope.execute(events).await?;
+
+    let mut slots = scope.sql("UPDATE booking_slots SET card_id = NULL WHERE card_id = ");
+    slots.changing_no_access().bind(Id(block_id));
+    if let Some(org) = org {
+        slots.push_bind(" AND org_id = ", org);
+    }
+    scope.execute(slots).await?;
 
     let mut refs = scope.sql("DELETE FROM file_refs WHERE block_id = ");
     refs.bind(Id(block_id)).push(" RETURNING name");
@@ -231,6 +239,7 @@ pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), Stor
     crate::favorites::forget_gone_targets(scope).await?;
     crate::card_events::forget_gone_cards(scope).await?;
     crate::board_forms::forget_consents_of_gone_cards(scope).await?;
+    crate::board_forms::forget_booking_cards(scope).await?;
     file_refs::forget_gone_blocks(scope).await?;
     file_refs::mark(scope, None).await
 }
@@ -343,7 +352,13 @@ pub(crate) fn card_derived<'a>(board: &Container, fields: &'a JsonMap) -> CardDe
     let values = fields.get("properties").and_then(Value::as_object);
     let empty = JsonMap::new();
     let read = values.unwrap_or(&empty);
-    let due = extract_card_due_point(read, board.effective_due_date_property_id());
+    // A whole day due in UTC or AoE is due at the moment it ends there (`deadline_point`).
+    let due_property = board.effective_due_date_property_id();
+    let mode = due_mode_of(
+        &board.card_properties,
+        board.due_date_property_id.as_deref(),
+    );
+    let due = deadline_point(read, due_property, mode);
     CardDerived {
         due_date: due.as_ref().map(|d| d.due_date.clone()),
         due_millis: due.and_then(|d| d.due_millis),

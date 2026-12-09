@@ -80,6 +80,14 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     // An intake form's address the member was never given.
     "getPublicForm",
     "submitPublicForm",
+    // A booking page the member does not host, and an address of one never given.
+    "updateBookingPage",
+    "deleteBookingPage",
+    "rotateBookingPageToken",
+    "listBookedSlots",
+    "cancelBookedSlot",
+    "getPublicBookingPage",
+    "claimBookingSlot",
     // A link the member did not make, and the empty body of the sweep.
     "acceptInvitation",
     "revokeInvitation",
@@ -125,6 +133,7 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "getContainer",
     "getCards",
     "getBoardSnapshot",
+    "getBoardComputed",
     "getCard",
     "getCardByNumber",
     "getWikis",
@@ -250,4 +259,7 @@ pub(super) fn fill_static_placeholders(path: &str) -> String {
         .replace("{nodeId}", "a-node-never-made")
         .replace("{feedbackId}", "a-feedback-never-made")
         .replace("{waitlistEntryId}", "a-waitlist-entry-never-made")
+        // A booking page and a slot never made: the routes are their host's.
+        .replace("{bookingPageId}", "a-page-never-made")
+        .replace("{slotId}", "a-slot-never-made")
 }

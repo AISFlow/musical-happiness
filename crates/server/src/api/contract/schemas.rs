@@ -1,6 +1,7 @@
 //! The schema member-presence table for the OpenAPI contract document.
 
 mod accounting;
+mod boards;
 mod catalog;
 mod goals;
 mod knowledge;
@@ -110,8 +111,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("CompactCard", Members::All),
     ("ComplexBlock", Members::All),
     ("ComplexBlockReason", Members::AsWritten),
-    ("CardPropertyDefinition", Members::All),
-    ("PropertyOption", Members::All),
     ("Category", Members::AllBut(&["deletedAt"])),
     ("CategoryContainerMetadata", Members::All),
     ("CategoryContainers", Members::All),

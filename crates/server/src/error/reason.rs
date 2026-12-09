@@ -370,6 +370,16 @@ reasons! {
     GeoRateLimited => "geo_rate_limited", "Too many geo proxy requests";
     /// Google Maps Platform did not answer or returned an invalid response.
     GeoUnavailable => "geo_unavailable", "Geo proxy unavailable";
+    /// A formula of a board's card properties is refused.
+    InvalidFormula => "invalid_formula", "Formula refused";
+    /// A rollup of a board's card properties gathers what it cannot.
+    InvalidRollup => "invalid_rollup", "Rollup refused";
+    /// Formulas and rollups of a board would read each other in a circle.
+    ComputedCycle => "computed_cycle", "Computed properties read each other in a circle";
+    /// The slot of a booking page was booked first by someone else.
+    SlotTaken => "slot_taken", "Slot taken";
+    /// The booking page offers no slot at the time asked for.
+    SlotNotOffered => "slot_not_offered", "Slot not offered";
     /// Only free shared organizations can self-verify for the EDU plan.
     EduNotEligible => "edu_not_eligible", "Organization not eligible for EDU";
     /// The verified account or academic email address has reached the active EDU organization cap.

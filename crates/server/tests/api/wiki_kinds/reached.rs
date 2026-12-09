@@ -114,7 +114,7 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("updateBoardForm", Reaches::BOARDS),
     ("deleteBoardForm", Reaches::BOARDS),
     ("rotateBoardFormToken", Reaches::BOARDS),
-    // Its automations.
+    // Its automations, what its formulas and rollups compute, and its booking pages.
     ("listBoardAutomations", Reaches::BOARDS),
     ("createBoardAutomation", Reaches::BOARDS),
     ("updateBoardAutomation", Reaches::BOARDS),
@@ -123,6 +123,9 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("disableBoardAutomation", Reaches::BOARDS),
     ("listBoardAutomationRuns", Reaches::BOARDS),
     ("dryRunBoardAutomations", Reaches::BOARDS),
+    ("getBoardComputed", Reaches::BOARDS),
+    ("previewBoardFormula", Reaches::BOARDS),
+    ("createBookingPage", Reaches::BOARDS),
     ("getCardFormConsent", Reaches::BOARDS),
     ("moveBoardView", Reaches::BOARDS),
     ("duplicateBoardView", Reaches::BOARDS),

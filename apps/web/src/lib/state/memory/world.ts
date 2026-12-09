@@ -6,7 +6,14 @@
  * "somebody else" change a card while the reader has it open.
  */
 import type { DocNode } from '../../editor/schema.ts';
-import type { Block, Container, ContainerMember, BoardView, Card } from '../../logic/wire.ts';
+import type {
+  Block,
+  Container,
+  ContainerMember,
+  BoardView,
+  Card,
+  DeadlineTzMode,
+} from '../../logic/wire.ts';
 import type {
   AccountSettings,
   AdminPrivilegeEntry,
@@ -52,6 +59,7 @@ export interface StoredCourseExam {
   containerId: string;
   title: string;
   examDate: string | null;
+  deadlineTzMode: DeadlineTzMode;
   maxScore: number;
   description: string;
   createdAt: number;

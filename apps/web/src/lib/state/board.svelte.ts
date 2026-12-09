@@ -59,6 +59,7 @@ import { deleteBoardCards } from './board-sync.ts';
 import { dropCardsOn } from './card-drop.ts';
 import type { CardPreviews } from './card-previews.svelte.ts';
 import type { CardStore } from './card.svelte.ts';
+import type { ComputedValues } from './computed-values.svelte.ts';
 import { joinsOnWrite } from './join-on-write.ts';
 import { noteMembership } from './memberships.svelte.ts';
 import { orderMembers, orderViews } from './order.ts';
@@ -159,6 +160,10 @@ export class BoardStore {
 
   get previews(): CardPreviews {
     return this.#runtime.previews;
+  }
+  /** The values of its formulas and rollups, read while something holds them (`retain`). */
+  get computed(): ComputedValues {
+    return this.#runtime.computed;
   }
   load(): Promise<void> {
     return this.#runtime.load();

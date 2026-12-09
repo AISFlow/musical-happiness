@@ -26,7 +26,7 @@ use crate::error::AppError;
 /// server (`postMcp`), which a token of either scope is sent to and whose tools each ask
 /// for their own; as a test of the sources holds it. The contract says it of each of
 /// them.
-pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 95] = [
+pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 97] = [
     ("addReaction", ApiTokenScope::Write),
     ("appendCardMarkdown", ApiTokenScope::Write),
     ("batchPatchCards", ApiTokenScope::Write),
@@ -44,6 +44,7 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 95] = [
     ("downloadPageRevisionSealReceipt", ApiTokenScope::Read),
     ("exportCanvas", ApiTokenScope::Read),
     ("getBoardCardPreviews", ApiTokenScope::Read),
+    ("getBoardComputed", ApiTokenScope::Read),
     ("getBoardView", ApiTokenScope::Read),
     ("getBoardViews", ApiTokenScope::Read),
     ("getCard", ApiTokenScope::Read),
@@ -108,6 +109,7 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 95] = [
     ("patchUnitComment", ApiTokenScope::Write),
     ("postMcp", ApiTokenScope::Read),
     ("putPageProperties", ApiTokenScope::Write),
+    ("previewBoardFormula", ApiTokenScope::Read),
     ("putUnitProgress", ApiTokenScope::Write),
     ("queryNotes", ApiTokenScope::Read),
     ("removeReaction", ApiTokenScope::Write),

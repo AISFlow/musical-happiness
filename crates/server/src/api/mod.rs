@@ -16,6 +16,7 @@ mod board_snapshot;
 mod board_spreadsheet;
 mod body;
 mod body_versions;
+mod booking_pages;
 mod calendar_feed;
 mod card_activity;
 mod card_comments;
@@ -145,10 +146,9 @@ use limits::{
 use crate::app::{App, Device};
 use crate::error::{AppError, Reason};
 
-/// The header that shows a request was sent by a script of the server's own pages, and
-/// its value. A browser does not let another site's page set it, which is one half of
-/// the API's protection against cross-site request forgery; see
-/// [`guard_against_forgery`].
+/// The header that shows a request was sent by a script of the server's own pages, and its value. A
+/// browser does not let another site's page set it, which is one half of the API's protection
+/// against cross-site request forgery; see [`guard_against_forgery`].
 const HEADER_REQUESTED_WITH: &str = "X-Requested-With";
 const HEADER_REQUESTED_WITH_XML: &str = "XMLHttpRequest";
 
@@ -258,6 +258,7 @@ fn routes() -> Routes {
         .merge(content_search::routes())
         .merge(public_links::routes())
         .merge(board_forms::routes())
+        .merge(booking_pages::routes())
         .merge(automations::routes())
         .merge(reactions::routes())
         .merge(subscriptions::routes())
@@ -272,7 +273,8 @@ fn routes() -> Routes {
         uploads: upload_routes(),
         shared: shared::routes()
             .merge(calendar_feed::feed_routes())
-            .merge(board_forms::public_routes()),
+            .merge(board_forms::public_routes())
+            .merge(booking_pages::public_routes()),
         mail_events: mail_events::routes(),
     }
 }

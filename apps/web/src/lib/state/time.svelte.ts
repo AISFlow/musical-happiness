@@ -57,6 +57,8 @@ export class TimeTracker {
   #channel: BroadcastChannel | undefined;
   #started = false;
   #refreshSeq = 0;
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- listeners, never shown
+  readonly #listeners = new Set<() => void>();
 
   constructor(api: TimeTracking, workspace: Workspace) {
     this.#api = api;
@@ -71,6 +73,14 @@ export class TimeTracker {
   /** True if the active timer is tracking the given card or unit `blockId`. */
   isRunningFor(blockId: string): boolean {
     return this.active !== null && this.active.endedAt === null && this.active.blockId === blockId;
+  }
+
+  /** Subscribes `listener` to time-entry mutations and cross-tab sync; returns unsubscribe. */
+  onChange(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
   }
 
   /**
@@ -117,7 +127,7 @@ export class TimeTracker {
       const prev = this.active;
       this.#setActive(entry);
       if (entry?.id !== prev?.id || entry?.updatedAt !== prev?.updatedAt) {
-        this.version += 1;
+        this.#changed();
       }
       return entry;
     } catch {
@@ -135,7 +145,7 @@ export class TimeTracker {
       const result = await this.#api.startTimeEntry(request);
       this.#refreshSeq += 1;
       this.#setActive(result.entry);
-      this.version += 1;
+      this.#changed();
       if (result.stopped) {
         this.#switchSeq += 1;
         this.lastSwitched = {
@@ -163,14 +173,14 @@ export class TimeTracker {
       const stopped = await this.#api.stopTimeEntry();
       this.#refreshSeq += 1;
       this.#setActive(null);
-      this.version += 1;
+      this.#changed();
       this.#broadcast();
       return stopped;
     } catch (error) {
       if (isBackendError(error) && error.status === 404) {
         this.#refreshSeq += 1;
         this.#setActive(null);
-        this.version += 1;
+        this.#changed();
         this.#broadcast();
         return undefined;
       }
@@ -195,7 +205,7 @@ export class TimeTracker {
   async createEntry(request: CreateTimeEntryRequest): Promise<TimeEntry> {
     try {
       const created = await this.#api.createTimeEntry(request);
-      this.version += 1;
+      this.#changed();
       this.#broadcast();
       return created;
     } catch (error) {
@@ -212,7 +222,7 @@ export class TimeTracker {
         this.#refreshSeq += 1;
         this.#setActive(updated.endedAt === null ? updated : null);
       }
-      this.version += 1;
+      this.#changed();
       this.#broadcast();
       return updated;
     } catch (error) {
@@ -229,7 +239,7 @@ export class TimeTracker {
         this.#refreshSeq += 1;
         this.#setActive(null);
       }
-      this.version += 1;
+      this.#changed();
       this.#broadcast();
       return true;
     } catch (error) {
@@ -241,7 +251,7 @@ export class TimeTracker {
   /** Called after unlocking a session wall (e.g. password confirmation) to reload visible entries. */
   async refreshAfterUnlock(): Promise<void> {
     this.wall = null;
-    this.version += 1;
+    this.#changed();
     await this.refreshActive();
     this.#broadcast();
   }
@@ -296,7 +306,7 @@ export class TimeTracker {
         const data = event.data as Partial<SyncMessage> | null;
         if (data?.type !== 'sync') return;
         this.#setActive(data.active ?? null);
-        this.version += 1;
+        this.#changed();
         void this.refreshActive();
       };
       this.#channel = channel;
@@ -309,6 +319,11 @@ export class TimeTracker {
   #closeChannel(): void {
     this.#channel?.close();
     this.#channel = undefined;
+  }
+
+  #changed(): void {
+    this.version += 1;
+    for (const listener of this.#listeners) listener();
   }
 
   #broadcast(): void {
