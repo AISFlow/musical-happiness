@@ -63,7 +63,7 @@ pub enum OfficeText {
     /// It is locked (a password, a distribution copy, DRM): there is no text to read.
     Locked,
     /// It is larger than is read: more bytes than [`MAX_EXTRACT_INPUT_BYTES`], more
-    /// entries than [`MAX_ZIP_ENTRIES`], or a part past [`MAX_PART_RATIO`].
+    /// entries than an archive is read with (4,096), or a part past [`MAX_PART_RATIO`].
     TooLarge,
 }
 
