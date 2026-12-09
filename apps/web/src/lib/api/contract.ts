@@ -17815,7 +17815,10 @@ export interface components {
             quote: string | null;
             /** @description `card` or `wiki_page`. */
             targetKind: components["schemas"]["CitationTargetKind"];
-            /** @description Citation title visible to every reader of the card/wiki page. */
+            /**
+             * @description Citation title, for every reader of the card or wiki page; a file cited alone
+             *     has none for a reader who may not open the file (its title is its name).
+             */
             title: string | null;
             /** @description Venue visible to every reader of the card/wiki page. */
             venue: string | null;
