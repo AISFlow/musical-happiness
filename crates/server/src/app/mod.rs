@@ -259,11 +259,8 @@ use fvoci_store::Store;
 use tokio_util::task::TaskTracker;
 
 use self::reach::Reach;
-use crate::auth::Authenticator;
-use crate::auth::hash_queue::HashQueue;
-use crate::auth::limiter::LoginLimiter;
-use crate::auth::oidc::dns_txt::TxtResolver;
-use crate::auth::oidc::fetch::Fetcher;
+use crate::auth::oidc::{dns_txt::TxtResolver, fetch::Fetcher};
+use crate::auth::{Authenticator, hash_queue::HashQueue, limiter::LoginLimiter};
 use crate::collab::Collab;
 use crate::config::{Configuration, Settings};
 use crate::metrics::Metrics;
