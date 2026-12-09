@@ -35653,9 +35653,9 @@ export interface operations {
     };
     exportBlockBibliography: {
         parameters: {
-            query: {
-                /** @description Bibliography format: `bibtex` or `ris`. */
-                format: string;
+            query?: {
+                /** @description Bibliography format: `bibtex` (the default) or `ris`. */
+                format?: string;
             };
             header?: never;
             path: {
@@ -40788,9 +40788,9 @@ export interface operations {
     };
     exportLibraryBibliography: {
         parameters: {
-            query: {
-                /** @description Bibliography format: `bibtex` or `ris`. */
-                format: string;
+            query?: {
+                /** @description Bibliography format: `bibtex` (the default) or `ris`. */
+                format?: string;
                 /** @description Visibility filter: `all` (default), `mine`, or `shared`. */
                 scope?: string;
                 /** @description 8-character uppercase Zotero item key. */

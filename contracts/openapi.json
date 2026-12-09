@@ -42951,10 +42951,10 @@
             }
           },
           {
-            "description": "Bibliography format: `bibtex` or `ris`.",
+            "description": "Bibliography format: `bibtex` (the default) or `ris`.",
             "in": "query",
             "name": "format",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -51475,10 +51475,10 @@
             }
           },
           {
-            "description": "Bibliography format: `bibtex` or `ris`.",
+            "description": "Bibliography format: `bibtex` (the default) or `ris`.",
             "in": "query",
             "name": "format",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }

@@ -16,8 +16,8 @@ use fvoci_model::paper::inline_citation::{CitekeyResolution, cited_keys};
 use fvoci_model::paper::{PaperBacklinkView, PaperScope};
 use fvoci_store::paper::VisibleLibraryItemRow;
 
-use super::App;
-use super::paper_library::{PaperReader, require_non_guest, to_item_view};
+use super::{PaperReader, require_non_guest, to_item_view};
+use crate::app::App;
 use crate::error::AppError;
 
 /// The most keys one question resolves.
