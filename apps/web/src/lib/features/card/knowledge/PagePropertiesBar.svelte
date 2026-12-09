@@ -86,8 +86,9 @@
     url: m.knowledge_kind_url,
   };
 
-  const fieldClass =
-    'h-8 max-w-full min-w-0 rounded-lg border border-input-border bg-transparent px-1.5 text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30 fine:md:text-sm';
+  const fieldLook =
+    'max-w-full min-w-0 rounded-lg border border-input-border bg-transparent px-1.5 text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30 fine:md:text-sm';
+  const fieldClass = `h-8 ${fieldLook}`;
 
   function detailOf(error: unknown): string {
     return isBackendError(error) ? error.message : String(error);
@@ -102,7 +103,8 @@
 
   function edit(): void {
     const now = kept ?? { aliases: [], tags: [], properties: [] };
-    aliases = now.aliases.join(', ');
+    // One a line: a name may hold a comma ("Doe, Jane"), never a line break.
+    aliases = now.aliases.join('\n');
     tags = now.tags.join(' ');
     rows = now.properties.map((property) => ({
       id: (made += 1),
@@ -145,7 +147,7 @@
       }
     }
     return {
-      aliases: aliases.split(',').map((name) => name.trim()),
+      aliases: aliases.split(/\r?\n/).map((name) => name.trim()),
       tags: tags.split(/[\s,]+/).map((tag) => tag.trim()),
       properties,
     };
@@ -238,12 +240,12 @@
       <form class="flex flex-col gap-2" data-print-hide onsubmit={(event) => void save(event)}>
         <label class="flex flex-col gap-1">
           <span class="text-muted-foreground">{m.knowledge_aliases()}</span>
-          <input
-            class={fieldClass}
+          <textarea
+            class="{fieldLook} py-1"
+            rows="2"
             bind:value={aliases}
             placeholder={m.knowledge_aliases_hint()}
-            data-testid="page-aliases-input"
-          />
+            data-testid="page-aliases-input"></textarea>
         </label>
         <label class="flex flex-col gap-1">
           <span class="text-muted-foreground">{m.knowledge_tags()}</span>

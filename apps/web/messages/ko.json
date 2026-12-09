@@ -4446,7 +4446,7 @@
   "editor_slash_note_query": "노트 쿼리",
   "editor_stub_hint": "아직 없는 페이지: 눌러서 만들기",
   "knowledge_aliases": "별칭",
-  "knowledge_aliases_hint": "쉼표로 구분합니다.",
+  "knowledge_aliases_hint": "한 줄에 하나씩 적습니다.",
   "knowledge_cancel": "취소",
   "knowledge_kind_checkbox": "예/아니요",
   "knowledge_kind_date": "날짜",

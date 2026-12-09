@@ -321,6 +321,39 @@ describe('knowledge components and stub handlers', () => {
     ]);
   });
 
+  it('PagePropertiesBar saves the other names as they were, a comma inside one', async () => {
+    const putProperties = vi.fn((_w: string, _p: string, front: PageFrontmatter) =>
+      Promise.resolve(front),
+    );
+    const workspace = fakeWorkspace({
+      properties: vi.fn(() =>
+        Promise.resolve({ aliases: ['Doe, Jane', 'J. Doe'], tags: ['person'], properties: [] }),
+      ),
+      putProperties,
+    });
+    render(PagePropertiesBar, {
+      props: { workspace, wikiId: 'wiki-1', pageId: 'page-1', canEdit: true },
+    });
+    await vi.waitFor(() => {
+      expect(screen.getByRole('button', { name: /edit properties/i })).toBeTruthy();
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /edit properties/i }));
+    const names = screen.getByTestId('page-aliases-input');
+    expect((names as HTMLTextAreaElement).value).toBe('Doe, Jane\nJ. Doe');
+    const form = names.closest('form');
+    if (!form) throw new Error('missing properties form');
+    await fireEvent.submit(form);
+
+    await vi.waitFor(() => {
+      expect(putProperties).toHaveBeenCalledTimes(1);
+    });
+    expect(putProperties.mock.calls[0]?.[2]).toEqual({
+      aliases: ['Doe, Jane', 'J. Doe'],
+      tags: ['person'],
+      properties: [],
+    });
+  });
+
   it('NoteQueryBlock shows property:<key> in the Sort select and allows switching back', async () => {
     const rewrite = vi.fn();
     const { asked: questioned } = questions();

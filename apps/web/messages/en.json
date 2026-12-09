@@ -4446,7 +4446,7 @@
   "editor_slash_note_query": "Note query",
   "editor_stub_hint": "No page yet: press to make it",
   "knowledge_aliases": "Other names",
-  "knowledge_aliases_hint": "Separate names with commas.",
+  "knowledge_aliases_hint": "One name a line.",
   "knowledge_cancel": "Cancel",
   "knowledge_kind_checkbox": "Yes or no",
   "knowledge_kind_date": "Date",
