@@ -5657,6 +5657,246 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/catalog-entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the entries of every catalog of a workspace
+         * @description A page of the entries of every catalog of the workspace together, or of the one
+         *     `catalogId` names, as `listCatalogEntries` lists them: what the map of every place
+         *     and a search of the catalogs read.
+         */
+        get: operations["listWorkspaceCatalogEntries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/catalog-location/parse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a place from a map link or coordinates (offline)
+         * @description Reads `(lat, lng)` and a label from a Google Maps or Apple Maps link, decimal
+         *     coordinates, or degrees, minutes and seconds, without asking any map service: a short
+         *     link that only a redirect would resolve names no place (400 at `text`).
+         */
+        post: operations["parseCatalogLocation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/catalog-recap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Recap every catalog of a workspace
+         * @description The recap of `getCatalogRecap` for the entries of every catalog of the workspace
+         *     together, or of the one `catalogId` names.
+         */
+        get: operations["getWorkspaceCatalogRecap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/catalogs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the catalogs of a workspace
+         * @description The catalogs of the workspace by `sortOrder`, then the oldest first, each with how
+         *     many entries it has and how many of them are on the map.
+         */
+        get: operations["listCatalogs"];
+        put?: never;
+        /**
+         * Make a catalog
+         * @description Makes a catalog in the workspace, last in its order: a title (1 to 100 characters), a
+         *     category (`dining`, `cafe_drink`, `book`, `film`, `exhibition` or `other`), an icon
+         *     (an emoji, at most 16 characters) and a description (at most 1,000). A workspace has
+         *     at most 50 catalogs: one more is refused (400 at `title`).
+         */
+        post: operations["createCatalog"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a catalog */
+        get: operations["getCatalog"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a catalog
+         * @description Deletes a catalog and every entry of it, for good; their cover photos are given back
+         *     to the organization's storage. Its maker or an administrator of the workspace may; for
+         *     anybody else the catalog is not there (404).
+         */
+        delete: operations["deleteCatalog"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a catalog
+         * @description Changes what the body names of a catalog: its title, category, icon, description and
+         *     place in the order (`sortOrder`). Any member who works in the workspace may.
+         */
+        patch: operations["updateCatalog"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the entries of a catalog
+         * @description A page of the entries of the catalog, the newest day first (an entry without a day
+         *     after those with one, the newest recorded first), narrowed by every filter given: the
+         *     lowest rating, a tag, a year, whether on the map, and words (`q`) each in the title,
+         *     subtitle, one-line review, place name or region. `nextCursor` asks for the next page.
+         */
+        get: operations["listCatalogEntries"];
+        put?: never;
+        /**
+         * Record an entry in a catalog
+         * @description Records an entry: a title (1 to 200 characters), and as the body gives them a
+         *     subtitle, a rating in half stars (`1` to `10`), a one-line review (at most 300
+         *     characters), notes (at most 10,000), the day it was experienced (`YYYY-MM-DD`), tags
+         *     (at most 10), and its place: `lat` and `lng`, or `locationText` (a Google or Apple
+         *     Maps link or coordinates, read offline), or else the coordinates of `mapsUrl`. A
+         *     catalog has at most 10,000 entries.
+         */
+        post: operations["createCatalogEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}/entries/{entryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read an entry of a catalog */
+        get: operations["getCatalogEntry"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an entry of a catalog
+         * @description Deletes an entry for good, and gives its cover photo back to the organization's
+         *     storage. Who recorded it or an administrator of the workspace may; for anybody else
+         *     the entry is not there (404).
+         */
+        delete: operations["deleteCatalogEntry"];
+        options?: never;
+        head?: never;
+        /**
+         * Change an entry of a catalog
+         * @description Changes what the body names of an entry; `null` takes a rating away, and `lat` and
+         *     `lng` both `null`, or `locationText` empty, take the place off the map. A new
+         *     `mapsUrl` with nothing else of the place moves it to the link's coordinates, where the
+         *     link has some. Any member who works in the workspace may.
+         */
+        patch: operations["updateCatalogEntry"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}/entries/{entryId}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the cover photo of an entry
+         * @description The photo as it was stored, with its format's `Content-Type` and an `ETag` that
+         *     changes with it; 404 for an entry without one.
+         */
+        get: operations["getCatalogEntryCover"];
+        /**
+         * Put a cover photo on an entry
+         * @description The body is the photo: a JPEG, PNG, WebP, GIF or AVIF image of at most 10 MiB (413
+         *     past it), known by its leading bytes whatever `Content-Type` says; anything else,
+         *     SVG included, is refused (422). Its bytes count against the organization's storage
+         *     (507 `storage_full`). The cover the entry had is replaced and given back. Any member
+         *     who works in the workspace may.
+         */
+        put: operations["putCatalogEntryCover"];
+        post?: never;
+        /**
+         * Take the cover photo off an entry
+         * @description Takes the cover off and gives it back to the organization's storage; an entry without
+         *     one is answered as it is. Any member who works in the workspace may.
+         */
+        delete: operations["deleteCatalogEntryCover"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}/recap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Recap a catalog
+         * @description What a catalog holds for a year (`year`) or for all time, counted by the server: how
+         *     many entries, on the map, rated and with a photo; the mean rating and how many have
+         *     each; the five best rated; the countries and regions most are in; and how many fall in
+         *     each month.
+         */
+        get: operations["getCatalogRecap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/categories": {
         parameters: {
             query?: never;
@@ -12189,6 +12429,192 @@ export interface components {
         };
         /** @description The cards of a page of a board, whole or in short (`compact=true`). */
         CardsOfPage: components["schemas"]["Card"][] | components["schemas"]["CompactCard"][];
+        /** @description A catalog of a workspace, as a member reads it. */
+        Catalog: {
+            /** @description What it collects. */
+            category: components["schemas"]["CatalogCategory"];
+            /**
+             * Format: int64
+             * @description When it was made, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Who made it. */
+            createdBy: string;
+            /** @description What it is about (at most 1,000 characters). */
+            description: string;
+            /**
+             * Format: int64
+             * @description How many entries it has.
+             */
+            entryCount: number;
+            /** @description An emoji or two shown beside the title; empty for the category's own. */
+            icon: string;
+            /** @description Its identifier. */
+            id: string;
+            /**
+             * Format: int64
+             * @description How many of them have a place on the map.
+             */
+            placedCount: number;
+            /**
+             * Format: int64
+             * @description Where it stands in the workspace's list of catalogs, the smallest first.
+             */
+            sortOrder: number;
+            /** @description Its title (1..=100 characters). */
+            title: string;
+            /**
+             * Format: int64
+             * @description When it last changed, in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+            /** @description The workspace it is in. */
+            workspaceId: string;
+        };
+        /**
+         * @description What a catalog collects: it picks the words and the icons a client shows.
+         * @enum {string}
+         */
+        CatalogCategory: "dining" | "cafe_drink" | "book" | "film" | "exhibition" | "other";
+        /** @description The cover photo of an entry, served by `getCatalogEntryCover`. */
+        CatalogCover: {
+            /** @description Its format. */
+            contentType: components["schemas"]["CoverImageType"];
+            /**
+             * @description What changes whenever another photo takes its place: a client adds it to the
+             *     photo's address so that a cache never shows the old one.
+             */
+            version: string;
+        };
+        /** @description One entry of a catalog: a place, a dish, a book, a film or a show, as it was liked. */
+        CatalogEntry: {
+            /** @description The catalog it is in. */
+            catalogId: string;
+            /** @description The ISO 3166-1 alpha-2 country of its place, upper case. */
+            countryCode: string | null;
+            cover: components["schemas"]["CatalogCover"] | null;
+            /**
+             * Format: int64
+             * @description When it was recorded, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Who recorded it. */
+            createdBy: string;
+            /** @description The day it was experienced (`YYYY-MM-DD`); empty if not known. */
+            experiencedOn: string;
+            /** @description The address of its place. */
+            formattedAddress: string;
+            /** @description Its identifier. */
+            id: string;
+            /**
+             * Format: double
+             * @description Latitude of its place in WGS84 degrees; with `lng`, or neither.
+             */
+            lat: number | null;
+            /**
+             * Format: double
+             * @description Longitude of its place in WGS84 degrees; with `lat`, or neither.
+             */
+            lng: number | null;
+            /** @description A link to its place on a map (`https` only); empty if none. */
+            mapsUrl: string;
+            /** @description Longer notes (at most 10,000 characters). */
+            notes: string;
+            /** @description The one-line review (at most 300 characters). */
+            oneLiner: string;
+            /** @description The name of its place. */
+            placeName: string;
+            /**
+             * Format: int32
+             * @description Its rating in half stars, `1` (0.5) to `10` (5.0); `None` if not rated.
+             */
+            ratingHalf: number | null;
+            /** @description The city or neighborhood of its place, which the recap counts. */
+            region: string;
+            /** @description Who or where it is of: a neighborhood, a chef, an author, a director, a winery. */
+            subtitle: string;
+            /** @description Its tags (at most 10). */
+            tags: string[];
+            /** @description Its title (1..=200 characters). */
+            title: string;
+            /**
+             * Format: int64
+             * @description When it last changed, in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+            /** @description The workspace of its catalog. */
+            workspaceId: string;
+        };
+        /** @description A page of entries, newest day first. */
+        CatalogEntryPage: {
+            /** @description The entries of the page. */
+            entries: components["schemas"]["CatalogEntry"][];
+            /** @description What the next page asks for as `cursor`; `None` on the last page. */
+            nextCursor: string | null;
+        };
+        /**
+         * @description What a catalog, or every catalog of a workspace, holds for a year or for all time,
+         *     counted by the server.
+         */
+        CatalogRecap: {
+            /**
+             * Format: double
+             * @description The mean rating in half stars (`1.0..=10.0`); `None` with nothing rated.
+             */
+            averageRatingHalf: number | null;
+            /** @description The first day an entry was experienced, or empty. */
+            firstDay: string;
+            /** @description The last day an entry was experienced, or empty. */
+            lastDay: string;
+            /**
+             * @description How many entries were experienced in each month, January first: of the year, or,
+             *     for all time, of every year together.
+             */
+            monthlyCounts: number[];
+            /**
+             * Format: int64
+             * @description How many of them have a cover photo.
+             */
+            photoCount: number;
+            /**
+             * Format: int64
+             * @description How many of them have a place on the map.
+             */
+            placedCount: number;
+            /**
+             * Format: int64
+             * @description How many of them are rated.
+             */
+            ratedCount: number;
+            /** @description How many entries have each rating: index 0 is half a star, index 9 five stars. */
+            ratingHistogram: number[];
+            /** @description The countries most entries are in, at most ten. */
+            topCountries: components["schemas"]["CatalogTally"][];
+            /** @description The five best rated entries, the newest first among equals. */
+            topEntries: components["schemas"]["CatalogEntry"][];
+            /** @description The regions most entries are in, at most ten. */
+            topRegions: components["schemas"]["CatalogTally"][];
+            /**
+             * Format: int64
+             * @description How many entries there are.
+             */
+            totalCount: number;
+            /**
+             * Format: int32
+             * @description The year counted; `None` for all time.
+             */
+            year: number | null;
+        };
+        /** @description A name and how many entries have it, for the recap. */
+        CatalogTally: {
+            /**
+             * Format: int64
+             * @description How many entries have it.
+             */
+            count: number;
+            /** @description The country code or the region. */
+            name: string;
+        };
         /** @description A sidebar category of one user in one workspace. */
         Category: {
             /** @description Whether the category is collapsed in the sidebar. */
@@ -13037,6 +13463,71 @@ export interface components {
             todayCount: number;
             /** @description Live units of the course in outline tree order (chapters and trashed units excluded). */
             units: components["schemas"]["ScheduledUnit"][];
+        };
+        /**
+         * @description The formats a cover photo may have: raster images a browser shows, never SVG, whose
+         *     scripts would run where the photo is opened.
+         * @enum {string}
+         */
+        CoverImageType: "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif";
+        /** @description The body that makes a catalog. */
+        CreateCatalog: {
+            /** @description What it collects. */
+            category: components["schemas"]["CatalogCategory"];
+            /** @description What it is about (at most 1,000 characters). */
+            description?: string;
+            /** @description An emoji or two shown beside the title. */
+            icon?: string;
+            /** @description Its title (1..=100 characters). */
+            title: string;
+        };
+        /** @description The body that records an entry in a catalog. */
+        CreateCatalogEntry: {
+            /** @description The ISO 3166-1 alpha-2 country of its place. */
+            countryCode?: string;
+            /** @description The day it was experienced (`YYYY-MM-DD`), or empty. */
+            experiencedOn?: string;
+            /** @description The address of its place. */
+            formattedAddress?: string;
+            /**
+             * Format: double
+             * @description Latitude of its place; with `lng`.
+             */
+            lat?: number | null;
+            /**
+             * Format: double
+             * @description Longitude of its place; with `lat`.
+             */
+            lng?: number | null;
+            /**
+             * @description A Google or Apple Maps link or coordinates (decimal or DMS) pasted as they are:
+             *     read offline for the place. Not with `lat` and `lng`.
+             */
+            locationText?: string;
+            /**
+             * @description A link to its place on a map (`https`); its coordinates are read from it, offline,
+             *     when the body gives none.
+             */
+            mapsUrl?: string;
+            /** @description Longer notes (at most 10,000 characters). */
+            notes?: string;
+            /** @description The one-line review (at most 300 characters). */
+            oneLiner?: string;
+            /** @description The name of its place; taken from a map link's label when left empty. */
+            placeName?: string;
+            /**
+             * Format: int32
+             * @description Its rating in half stars, `1` (0.5) to `10` (5.0).
+             */
+            ratingHalf?: number | null;
+            /** @description The city or neighborhood of its place. */
+            region?: string;
+            /** @description A neighborhood, a chef, an author, a director or a winery. */
+            subtitle?: string;
+            /** @description Its tags (at most 10, each at most 40 characters without spaces). */
+            tags?: string[];
+            /** @description Its title (1..=200 characters). */
+            title: string;
         };
         /** @description Request body for creating a personal FSRS flashcard. */
         CreateFsrsCard: {
@@ -16991,6 +17482,11 @@ export interface components {
              */
             reactions?: components["schemas"]["Reaction"][];
         };
+        /** @description The body that asks the server to read a place offline from a map link or coordinates. */
+        ParseCatalogLocation: {
+            /** @description A Google or Apple Maps link, decimal coordinates, or DMS coordinates (at most 2,048 characters). */
+            text: string;
+        };
         /** @description A passkey of the account, as its person sees it in their settings. */
         Passkey: {
             /** @description Whether it was copied so when it was last used. */
@@ -17169,6 +17665,69 @@ export interface components {
             id: string;
             /** @description The account's email address, or its handle where it has none. */
             name: string;
+        };
+        /** @description The body that changes a catalog: what it leaves out stays as it is. */
+        PatchCatalog: {
+            category?: components["schemas"]["CatalogCategory"] | null;
+            /** @description Its new description. */
+            description?: string | null;
+            /** @description Its new icon; empty for none. */
+            icon?: string | null;
+            /**
+             * Format: int64
+             * @description Where it stands now in the workspace's list of catalogs.
+             */
+            sortOrder?: number | null;
+            /** @description Its new title. */
+            title?: string | null;
+        };
+        /** @description The body that changes an entry: what it leaves out stays as it is. */
+        PatchCatalogEntry: {
+            /** @description Its place's new country; empty takes it away. */
+            countryCode?: string | null;
+            /** @description The day it was experienced now, or empty. */
+            experiencedOn?: string | null;
+            /** @description Its place's new address. */
+            formattedAddress?: string | null;
+            /**
+             * Format: double
+             * @description Its place's new latitude, with `lng`; `null` with `null` takes it off the map.
+             */
+            lat?: number | null;
+            /**
+             * Format: double
+             * @description Its place's new longitude, with `lat`.
+             */
+            lng?: number | null;
+            /**
+             * @description A map link or coordinates read offline for its new place; empty takes the place
+             *     off the map. Not with `lat` and `lng`.
+             */
+            locationText?: string | null;
+            /**
+             * @description Its new map link; its coordinates are read from it, offline, when the body says
+             *     nothing else of the place.
+             */
+            mapsUrl?: string | null;
+            /** @description Its new notes. */
+            notes?: string | null;
+            /** @description Its new one-line review. */
+            oneLiner?: string | null;
+            /** @description Its place's new name. */
+            placeName?: string | null;
+            /**
+             * Format: int32
+             * @description Its new rating in half stars; `null` takes the rating away.
+             */
+            ratingHalf?: number | null;
+            /** @description Its place's new region. */
+            region?: string | null;
+            /** @description Its new subtitle. */
+            subtitle?: string | null;
+            /** @description Its new tags. */
+            tags?: string[] | null;
+            /** @description Its new title. */
+            title?: string | null;
         };
         /** @description Request body for editing an existing personal FSRS flashcard. */
         PatchFsrsCard: {
@@ -29848,6 +30407,649 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Card"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listWorkspaceCatalogEntries: {
+        parameters: {
+            query?: {
+                /** @description The one catalog whose entries are listed or counted; every catalog of the workspace when left out. */
+                catalogId?: string;
+                /** @description The lowest rating in stars, in halves (`0.5` to `5`, as `3` or `3.5`); unrated entries are left out. */
+                minRating?: string;
+                /** @description A tag every entry listed has (a leading `#` is dropped). */
+                tag?: string;
+                /** @description The year (`YYYY`) the entries were experienced in. */
+                year?: string;
+                /** @description `true` lists the entries on the map alone, `false` those off it. */
+                hasLocation?: boolean;
+                /** @description Words each in the title, subtitle, one-line review, place name or region of every entry listed (at most 10 words). */
+                q?: string;
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description How many entries a page has at most (1-500, default 60). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the workspace's entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogEntryPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    parseCatalogLocation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ParseCatalogLocation"];
+            };
+        };
+        responses: {
+            /** @description The place read. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripParsedLocation"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getWorkspaceCatalogRecap: {
+        parameters: {
+            query?: {
+                /** @description The year (`YYYY`) the entries were experienced in. */
+                year?: string;
+                /** @description The one catalog whose entries are listed or counted; every catalog of the workspace when left out. */
+                catalogId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The recap. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogRecap"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listCatalogs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalogs of the workspace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Catalog"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCatalog"];
+            };
+        };
+        responses: {
+            /** @description The catalog made. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Catalog"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a taste and place catalog of the workspace. */
+                catalogId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalog. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Catalog"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a taste and place catalog of the workspace. */
+                catalogId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalog was deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a taste and place catalog of the workspace. */
+                catalogId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchCatalog"];
+            };
+        };
+        responses: {
+            /** @description The catalog as changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Catalog"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listCatalogEntries: {
+        parameters: {
+            query?: {
+                /** @description The lowest rating in stars, in halves (`0.5` to `5`, as `3` or `3.5`); unrated entries are left out. */
+                minRating?: string;
+                /** @description A tag every entry listed has (a leading `#` is dropped). */
+                tag?: string;
+                /** @description The year (`YYYY`) the entries were experienced in. */
+                year?: string;
+                /** @description `true` lists the entries on the map alone, `false` those off it. */
+                hasLocation?: boolean;
+                /** @description Words each in the title, subtitle, one-line review, place name or region of every entry listed (at most 10 words). */
+                q?: string;
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description How many entries a page has at most (1-500, default 60). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a taste and place catalog of the workspace. */
+                catalogId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the catalog's entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogEntryPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createCatalogEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a taste and place catalog of the workspace. */
+                catalogId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCatalogEntry"];
+            };
+        };
+        responses: {
+            /** @description The entry recorded. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogEntry"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getCatalogEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a taste and place catalog of the workspace. */
+                catalogId: string;
+                /** @description The identifier of an entry of the catalog of the path. */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogEntry"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteCatalogEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a taste and place catalog of the workspace. */
+                catalogId: string;
+                /** @description The identifier of an entry of the catalog of the path. */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entry was deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateCatalogEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a taste and place catalog of the workspace. */
+                catalogId: string;
+                /** @description The identifier of an entry of the catalog of the path. */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchCatalogEntry"];
+            };
+        };
+        responses: {
+            /** @description The entry as changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogEntry"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getCatalogEntryCover: {
+        parameters: {
+            query?: {
+                /** @description The `version` of the cover, which a client puts in its address so that a new photo is not read from a cache; not read by the server. */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a taste and place catalog of the workspace. */
+                catalogId: string;
+                /** @description The identifier of an entry of the catalog of the path. */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The photo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putCatalogEntryCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a taste and place catalog of the workspace. */
+                catalogId: string;
+                /** @description The identifier of an entry of the catalog of the path. */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The entry with its new cover. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogEntry"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteCatalogEntryCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a taste and place catalog of the workspace. */
+                catalogId: string;
+                /** @description The identifier of an entry of the catalog of the path. */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entry without a cover. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogEntry"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getCatalogRecap: {
+        parameters: {
+            query?: {
+                /** @description The year (`YYYY`) the entries were experienced in. */
+                year?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+                /** @description The identifier of a taste and place catalog of the workspace. */
+                catalogId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The recap. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogRecap"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

@@ -23,6 +23,8 @@
 //! Bytes counted here are **logical** bytes (what the organization sees across live files,
 //! version history, and trashed containers), never physical deduplicated object bytes.
 
+mod reconcile;
+
 use std::collections::BTreeMap;
 
 use fvoci_model::new_id;
@@ -171,7 +173,23 @@ pub(crate) async fn settle_in_tx(
     actual_used_bytes: i64,
     cap: i64,
 ) -> Result<(), StoreError> {
+    settle_replacing_in_tx(scope, reservation_id, actual_used_bytes, 0, cap).await
+}
+
+/// Converts reservation `reservation_id` into `actual_used_bytes` while simultaneously
+/// freeing `freed_bytes` (e.g., a replaced cover) in one `storage_reservations -> org_storage`
+/// lock sequence, matching `reap_expired_reservations`, `grow_storage_reservation`, and
+/// `release_in_tx`.
+pub(crate) async fn settle_replacing_in_tx(
+    scope: &mut Scope<'_>,
+    reservation_id: &str,
+    actual_used_bytes: i64,
+    freed_bytes: i64,
+    cap: i64,
+) -> Result<(), StoreError> {
     let actual = actual_used_bytes.max(0);
+    let freed = freed_bytes.max(0);
+    let net_used = actual.saturating_sub(freed);
     let org = scope.org()?;
     let mut del = scope.sql("DELETE FROM storage_reservations WHERE id = ");
     del.bind(Id(reservation_id)).push(" RETURNING bytes");
@@ -182,15 +200,15 @@ pub(crate) async fn settle_in_tx(
     let mut upd =
         scope.sql("UPDATE org_storage SET reserved_bytes = GREATEST(0, reserved_bytes - ");
     upd.bind(held)
-        .push_bind("), used_bytes = used_bytes + ", actual)
-        .push_bind(", updated_at = ", Time(scope.now_millis()))
+        .push_bind("), used_bytes = GREATEST(0, used_bytes + ", net_used)
+        .push_bind("), updated_at = ", Time(scope.now_millis()))
         .push_bind(" WHERE org_id = ", org);
-    if actual > held {
+    if net_used > held {
         upd.push_bind(
             " AND used_bytes::numeric + GREATEST(0, reserved_bytes - ",
             held,
         )
-        .push_bind(")::numeric + ", actual)
+        .push_bind(")::numeric + ", net_used)
         .push_bind("::numeric <= ", cap)
         .push("::numeric");
     }
@@ -427,7 +445,7 @@ impl Store {
             report.orgs_checked += 1;
             let (used_drift, reserved_drift) = self
                 .system()
-                .transaction(async |scope| reconcile_one_org(scope, &org_id).await)
+                .transaction(async |scope| reconcile::reconcile_one_org(scope, &org_id).await)
                 .await?;
             if used_drift != 0 || reserved_drift != 0 {
                 report.orgs_fixed += 1;
@@ -442,48 +460,4 @@ impl Store {
         }
         Ok(report)
     }
-}
-
-/// Recomputes one organization's `org_storage` counters in one snapshot query and applies the delta.
-async fn reconcile_one_org(scope: &mut Scope<'_>, org_id: &str) -> Result<(i64, i64), StoreError> {
-    init_org_storage(scope, Id(org_id).into()).await?;
-    let mut sql = scope.sql(
-        "SELECT s.used_bytes, s.reserved_bytes, \
-         CAST(COALESCE((SELECT SUM(f.size) FROM files AS f WHERE f.org_id = s.org_id \
-           AND NOT EXISTS (SELECT 1 FROM file_versions AS fv \
-             WHERE fv.org_id = f.org_id AND fv.file_id = f.id AND fv.version = f.version)), 0) + \
-           COALESCE((SELECT SUM(fv.size) FROM file_versions AS fv WHERE fv.org_id = s.org_id), 0) + \
-           COALESCE((SELECT SUM(dn.size) FROM dav_nodes AS dn \
-             WHERE dn.org_id = s.org_id AND dn.kind = 'resource'), 0) + \
-           COALESCE((SELECT SUM(COALESCE((tf->>'size')::bigint, 0)) \
-             FROM deleted_containers AS d, jsonb_array_elements(d.files) AS tf \
-             WHERE d.org_id = s.org_id AND NOT EXISTS (SELECT 1 FROM file_versions AS fv \
-               WHERE fv.org_id = d.org_id AND fv.file_id = NULLIF(tf->>'id', '')::uuid \
-                 AND fv.version = COALESCE((tf->>'version')::bigint, 1))), 0) AS BIGINT), \
-         CAST(COALESCE((SELECT SUM(r.bytes) FROM storage_reservations AS r \
-           WHERE r.org_id = s.org_id), 0) AS BIGINT) \
-         FROM org_storage AS s WHERE s.org_id = ",
-    );
-    sql.bind(Id(org_id));
-    let Some(row) = scope.fetch_optional(sql).await? else {
-        return Ok((0, 0));
-    };
-    let (snap_used, snap_reserved) = (row.int(0)?, row.int(1)?);
-    let (exp_used, exp_reserved) = (row.int(2)?, row.int(3)?);
-    let (used_drift, reserved_drift) = (
-        exp_used.saturating_sub(snap_used),
-        exp_reserved.saturating_sub(snap_reserved),
-    );
-    if used_drift != 0 || reserved_drift != 0 {
-        let mut upd = scope.sql("UPDATE org_storage SET used_bytes = GREATEST(0, used_bytes + ");
-        upd.bind(used_drift)
-            .push_bind(
-                "), reserved_bytes = GREATEST(0, reserved_bytes + ",
-                reserved_drift,
-            )
-            .push_bind("), updated_at = ", Time(scope.now_millis()))
-            .push_bind(" WHERE org_id = ", Id(org_id));
-        scope.execute(upd).await?;
-    }
-    Ok((used_drift, reserved_drift))
 }
