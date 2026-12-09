@@ -24,6 +24,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import type { PackFolderError } from './folder-zip.ts';
+  import { ACCEPT_BY_FORMAT, FORMAT_LABELS, importHint } from './import-formats.ts';
   import { migrationOpener } from './migration-opener.ts';
   import SettingChoice from './SettingChoice.svelte';
 
@@ -69,44 +70,7 @@
     };
   }
 
-  const ACCEPT_BY_FORMAT: Record<WorkspaceImportFormat, string> = {
-    fvoci: '.fvoci,.zip,application/zip',
-    trello: '.json,application/json',
-    notion: '.zip,application/zip',
-    ics: '.ics,.ical,text/calendar',
-    todoist: '.csv,.json,text/csv,application/json',
-    ticktick: '.csv,.json,text/csv,application/json',
-    mstodo: '.csv,.json,text/csv,application/json',
-  };
-
-  const FORMAT_LABELS: Record<WorkspaceImportFormat, () => string> = {
-    fvoci: m.shell_import_format_fvoci,
-    trello: m.shell_import_format_trello,
-    notion: m.shell_import_format_notion,
-    ics: m.shell_import_format_ics,
-    todoist: m.shell_import_format_todoist,
-    ticktick: m.shell_import_format_ticktick,
-    mstodo: m.shell_import_format_mstodo,
-  };
-
-  const hintText = $derived.by(() => {
-    switch (format) {
-      case 'trello':
-        return m.shell_import_hint_trello({ workspace: workspaceName });
-      case 'notion':
-        return m.shell_import_hint_notion({ workspace: workspaceName });
-      case 'ics':
-        return m.shell_import_hint_ics({ workspace: workspaceName });
-      case 'todoist':
-        return m.shell_import_hint_todoist({ workspace: workspaceName });
-      case 'ticktick':
-        return m.shell_import_hint_ticktick({ workspace: workspaceName });
-      case 'mstodo':
-        return m.shell_import_hint_mstodo({ workspace: workspaceName });
-      default:
-        return m.shell_import_hint({ workspace: workspaceName });
-    }
-  });
+  const hintText = $derived(importHint(format, workspaceName));
 
   const activeImport = $derived(
     workspace.transfers
