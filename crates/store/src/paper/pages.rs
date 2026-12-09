@@ -1,6 +1,6 @@
 //! Page-level NFC text and `tsvector` persistence (`library_pages`) and bounded page reads.
 
-use fvoci_model::dav::{DavNode, DavRootKind};
+use fvoci_model::dav::{DavNode, DavNodeKind, DavRootKind};
 use fvoci_model::new_id;
 use fvoci_model::paper::{PAPER_READ_MAX_BYTES, PageRange, PaperPageView};
 use unicode_normalization::UnicodeNormalization as _;
@@ -432,7 +432,13 @@ pub(super) async fn ensure_managed_collection_in_tx(
     actor_id: &str,
 ) -> Result<DavNode, StoreError> {
     if let Some(existing) = find_child_in_tx(scope, &root.id, name).await? {
-        return Ok(existing);
+        return if existing.kind == DavNodeKind::Collection {
+            Ok(existing)
+        } else {
+            Err(StoreError::InvalidInput(
+                "a file has the name of the library's folder",
+            ))
+        };
     }
     insert_collection_in_tx(
         scope,

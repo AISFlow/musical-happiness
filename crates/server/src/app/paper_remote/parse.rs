@@ -140,7 +140,7 @@ struct CrossrefAuthor {
 #[derive(serde::Deserialize)]
 struct CrossrefDate {
     #[serde(rename = "date-parts", default)]
-    date_parts: Vec<Vec<i32>>,
+    date_parts: Vec<Vec<Option<i32>>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -195,7 +195,7 @@ pub(crate) fn parse_crossref_json(
         .issued
         .or(w.published)
         .and_then(|d| d.date_parts.into_iter().next())
-        .and_then(|parts| parts.into_iter().next())
+        .and_then(|parts| parts.into_iter().next().flatten())
         .filter(|y| (1000..=9999).contains(y));
     let venue = w
         .container_title
@@ -256,6 +256,8 @@ struct ArxivEntryAcc {
     year: Option<i32>,
     doi: Option<String>,
     venue: Option<String>,
+    /// The feed's answer for an identifier it does not have: an entry titled `Error`.
+    error: bool,
 }
 
 impl ArxivEntryAcc {
@@ -269,6 +271,7 @@ impl ArxivEntryAcc {
 
     fn apply_entry_tag(&mut self, tag: &[u8], cleaned: &str) {
         match tag {
+            b"id" => self.error = cleaned.contains("arxiv.org/api/errors"),
             b"title" => self.title = sanitize_remote_text(cleaned, LIBRARY_TITLE_MAX_CHARS),
             b"published" => {
                 self.year = cleaned
@@ -360,7 +363,7 @@ pub(crate) fn parse_arxiv_atom(
             _ => {}
         }
     }
-    if !in_entry {
+    if !in_entry || acc.error {
         return Err(AppError::not_found("arxiv_paper"));
     }
     let authors_opt = (!acc.authors.is_empty()).then_some(acc.authors);
