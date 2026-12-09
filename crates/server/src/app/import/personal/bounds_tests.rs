@@ -38,13 +38,17 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         // A test's directory left behind is harmless: the next run makes its own.
         if let Err(error) = std::fs::remove_dir_all(&self.0) {
-            eprintln!("left {}: {error}", self.0.display());
+            tracing::warn!(dir = %self.0.display(), %error, "test directory left behind");
         }
     }
 }
 
 /// A Day One export of these journal files, opened as an import opens it.
-async fn day_one_bundle(dir: &TempDir, files: &[(&str, &[u8])], limits: BundleLimits) -> SafeBundle {
+async fn day_one_bundle(
+    dir: &TempDir,
+    files: &[(&str, &[u8])],
+    limits: BundleLimits,
+) -> SafeBundle {
     let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in files {
@@ -107,8 +111,12 @@ async fn the_journals_of_an_export_hold_four_text_entries_of_json_together() {
 fn photos_past_the_cap_of_an_entry_are_counted_and_warned_of_not_kept() {
     let mut photos = String::new();
     for idx in 0..=PHOTOS_PER_ENTRY {
-        write!(photos, "{}{{\"identifier\":\"p{idx}\"}}", if idx == 0 { "" } else { "," })
-            .expect("write to a string");
+        write!(
+            photos,
+            "{}{{\"identifier\":\"p{idx}\"}}",
+            if idx == 0 { "" } else { "," }
+        )
+        .expect("write to a string");
     }
     let json = format!(
         "{{\"entries\":[{{\"uuid\":\"A\",\"creationDate\":\"2025-04-12T08:00:00Z\",\
@@ -122,12 +130,19 @@ fn photos_past_the_cap_of_an_entry_are_counted_and_warned_of_not_kept() {
         .iter()
         .filter(|warning| warning.reason.contains("past the first"))
         .count();
-    assert_eq!(past, 1, "one warning of the photo past the cap: {:?}", summary.warnings);
+    assert_eq!(
+        past, 1,
+        "one warning of the photo past the cap: {:?}",
+        summary.warnings
+    );
 }
 
 #[test]
 fn non_ascii_offsets_and_dates_are_refused_or_kept_never_sliced() {
-    assert!(resolve_iana_tz("+가a").is_none(), "a fixed offset of non-digits");
+    assert!(
+        resolve_iana_tz("+가a").is_none(),
+        "a fixed offset of non-digits"
+    );
 
     let ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nSUMMARY:Lunch\n\
                DTSTART;TZID=+가a:20260501T090000\nEND:VEVENT\nEND:VCALENDAR\n";
@@ -141,7 +156,10 @@ fn non_ascii_offsets_and_dates_are_refused_or_kept_never_sliced() {
         build_day_imports_for_test(day_one.as_bytes(), 1_780_000_000_000).expect("Day One");
     assert_eq!(days.len(), 1, "the entry is kept in UTC");
     assert!(
-        summary.warnings.iter().any(|w| w.reason.contains("timeZone")),
+        summary
+            .warnings
+            .iter()
+            .any(|w| w.reason.contains("timeZone")),
         "{:?}",
         summary.warnings
     );
@@ -185,10 +203,18 @@ fn unfolding_copies_only_the_lines_that_are_folded() {
         .collect::<Result<_, _>>()
         .expect("short lines");
     let texts: Vec<&str> = lines.iter().map(AsRef::as_ref).collect();
-    assert_eq!(texts, ["BEGIN:VEVENT", "SUMMARY:Foldedmore", "UID:x", ""], "{texts:?}");
+    assert_eq!(
+        texts,
+        ["BEGIN:VEVENT", "SUMMARY:Foldedmore", "UID:x", ""],
+        "{texts:?}"
+    );
     let borrowed: Vec<bool> = lines
         .iter()
         .map(|line| matches!(line, Cow::Borrowed(_)))
         .collect();
-    assert_eq!(borrowed, [true, false, true, true], "only the folded line is owned");
+    assert_eq!(
+        borrowed,
+        [true, false, true, true],
+        "only the folded line is owned"
+    );
 }

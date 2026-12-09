@@ -12,7 +12,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::TaskPriority;
-use super::ics_time::{parse_ics_date, parse_rrule, resolve_iana_tz};
+use super::ics_rrule::parse_rrule;
+use super::ics_time::{parse_ics_date, resolve_iana_tz};
 
 /// Parses task start/due date strings (with optional IANA/Windows `tz_hint` and `all_day`
 /// flag) into a validated fvoci `Date` property [`JsonMap`].
@@ -22,7 +23,8 @@ pub(super) fn build_task_date_value(
     tz_hint: Option<&str>,
     all_day: Option<bool>,
 ) -> Option<JsonMap> {
-    let tz = tz_hint.and_then(resolve_iana_tz).unwrap_or(TimeZone::UTC);
+    let row_tz = tz_hint.and_then(resolve_iana_tz);
+    let tz = row_tz.clone().unwrap_or(TimeZone::UTC);
     let primary = due_raw.map(str::trim).filter(|s| !s.is_empty());
     let secondary = start_raw.map(str::trim).filter(|s| !s.is_empty());
     let (first, second) = match (secondary, primary) {
@@ -32,7 +34,7 @@ pub(super) fn build_task_date_value(
     };
 
     let kind = if all_day == Some(true) {
-        DateKind::AllDayOnly
+        DateKind::AllDayIn(row_tz.as_ref())
     } else {
         DateKind::Flexible
     };
@@ -86,15 +88,23 @@ enum TaskPoint {
     Millis(i64),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DateKind {
+#[derive(Debug, Clone, Copy)]
+enum DateKind<'zone> {
     Flexible,
-    AllDayOnly,
+    /// A day, not a time: in the time zone the row names, when it names one.
+    AllDayIn(Option<&'zone TimeZone>),
 }
 
-fn parse_single_task_point(raw: &str, tz: &TimeZone, kind: DateKind) -> Option<TaskPoint> {
+fn parse_single_task_point(raw: &str, tz: &TimeZone, kind: DateKind<'_>) -> Option<TaskPoint> {
     let trimmed = raw.trim();
-    if kind == DateKind::AllDayOnly {
+    if let DateKind::AllDayIn(row_tz) = kind {
+        // An instant with its offset, as TickTick writes in UTC (`+0000`), is the start of
+        // the day where the task is: its date there, not the date written before `T`.
+        if let Some(zone) = row_tz
+            && let Ok(ts) = normalize_offset_timestamp(trimmed).parse::<Timestamp>()
+        {
+            return Some(TaskPoint::Day(zone.to_datetime(ts).date()));
+        }
         return parse_flexible_date(trimmed).map(TaskPoint::Day);
     }
     if !trimmed.contains(['T', 't', ':']) {
@@ -166,7 +176,7 @@ pub(crate) fn parse_task_recurrence_str(raw: &str) -> Option<Recurrence> {
     }
     let upper = trimmed.to_ascii_uppercase();
     if upper.starts_with("RRULE:") || upper.contains("FREQ=") {
-        return parse_rrule(trimmed, &TimeZone::UTC).0;
+        return parse_rrule(trimmed, &TimeZone::UTC, None).0;
     }
     let lower = trimmed.to_lowercase();
     let (anchor, body) = if let Some(rest) = lower.strip_prefix("every!") {

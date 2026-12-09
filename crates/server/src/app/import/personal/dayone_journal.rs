@@ -8,8 +8,8 @@ use std::marker::PhantomData;
 use std::path::Path;
 use std::time::Instant;
 
-use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
+use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::app::import::bundle::{BundleEntry, SafeBundle, check_json_safety};
 use crate::app::import::summary::BundleLimits;

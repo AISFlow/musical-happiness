@@ -4,12 +4,17 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use fvoci_model::JsonMap;
+use jiff::Timestamp;
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use serde_json::Value;
 
 use super::ics_lines::{
     UnfoldedLines, split_content_line, split_unescaped_commas, unescape_ics_text,
 };
-use super::ics_time::{RawIcsTime, build_ics_date_value, parse_rrule, resolve_iana_tz};
+use super::ics_rrule::parse_rrule;
+use super::ics_time::{RawIcsTime, build_ics_date_value, parse_ics_date, resolve_iana_tz};
 use super::{BoardDraft, DraftCard, PrimaryView, decode_utf8_input, file_stem_or, normalize_title};
 use crate::app::import::bundle::read_bounded_file;
 use crate::app::import::markdown::{
@@ -82,11 +87,15 @@ pub(crate) fn convert_ics_bytes(
             .is_some_and(|s| s.eq_ignore_ascii_case("CANCELLED"))
         {
             let label = raw_ev.summary.as_deref().unwrap_or("Cancelled event");
-            summary.push_skipped(
-                ImportWarningCode::ClosedItemSkipped,
-                label,
-                "cancelled VEVENT skipped",
-            );
+            // A cancelled occurrence of a series takes nothing off the series' card.
+            let reason = match raw_ev.recurrence_id.as_deref().map(str::trim) {
+                Some(day) if !day.is_empty() => format!(
+                    "cancelled occurrence {day} of a repeating event skipped; \
+                     the card of the series still repeats on it"
+                ),
+                _ => "cancelled VEVENT skipped".to_owned(),
+            };
+            summary.push_skipped(ImportWarningCode::ClosedItemSkipped, label, reason);
             continue;
         }
         let effective_uid = raw_ev.effective_uid();
@@ -178,9 +187,19 @@ fn build_event_card(
     };
 
     let recurrence = if let Some(ref rrule) = ev.rrule {
-        let (parsed_rec, warn) = parse_rrule(rrule, &event_tz);
+        let start = date_value
+            .as_ref()
+            .and_then(|map| start_day(map, &event_tz));
+        let (parsed_rec, warn) = parse_rrule(rrule, &event_tz, start);
         if let Some(reason) = warn {
             summary.push_warning(ImportWarningCode::MarkdownDegraded, &title, reason);
+        }
+        if parsed_rec.is_some() && ev.has_exdate {
+            summary.push_warning(
+                ImportWarningCode::MarkdownDegraded,
+                &title,
+                "EXDATE skipped: the card repeats on the days the series left out",
+            );
         }
         parsed_rec
     } else {
@@ -220,7 +239,6 @@ fn build_event_card(
         parent_temp_id: None,
         title,
         column: Some(COL_SCHEDULED.to_owned()),
-        is_done: false,
         priority: None,
         date_value,
         location,
@@ -250,6 +268,8 @@ struct RawVEvent {
     dtend: Option<RawIcsTime>,
     duration: Option<String>,
     rrule: Option<String>,
+    /// Whether the series leaves days out (`EXDATE`), which a card's recurrence cannot.
+    has_exdate: bool,
     categories: Vec<String>,
 }
 
@@ -367,6 +387,7 @@ fn apply_vevent_prop(ev: &mut RawVEvent, name: &str, params: &[(String, String)]
         "DTEND" => ev.dtend = Some(raw_ics_time_of(params, value)),
         "DURATION" => ev.duration = Some(value.trim().to_owned()),
         "RRULE" if ev.rrule.is_none() => ev.rrule = Some(value.trim().to_owned()),
+        "EXDATE" => ev.has_exdate = true,
         "CATEGORIES" => {
             for raw_cat in split_unescaped_commas(value) {
                 let cat = unescape_ics_text(raw_cat).trim().to_owned();
@@ -390,5 +411,17 @@ fn raw_ics_time_of(params: &[(String, String)], value: &str) -> RawIcsTime {
         value: value.trim().to_owned(),
         tzid: p("TZID"),
         value_kind: p("VALUE"),
+    }
+}
+
+/// The day an event's date `from` falls on where the event is: its first occurrence.
+fn start_day(date_value: &JsonMap, tz: &TimeZone) -> Option<Date> {
+    match date_value.get("from")? {
+        Value::String(day) => parse_ics_date(day),
+        Value::Number(ms) => {
+            let instant = Timestamp::from_millisecond(ms.as_i64()?).ok()?;
+            Some(tz.to_datetime(instant).date())
+        }
+        _ => None,
     }
 }

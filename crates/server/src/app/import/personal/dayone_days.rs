@@ -56,9 +56,13 @@ pub(crate) fn build_day_imports_for_test(
     let limits = BundleLimits::default();
     let text = std::str::from_utf8(json_bytes)
         .map_err(|e| AppError::bad_request(format_args!("not UTF-8: {e}")))?;
-    let raw_entries =
-        parse_journal(text, limits.max_json_nesting_depth, MAX_DAYONE_ENTRIES, "test.json")?
-            .unwrap_or_default();
+    let raw_entries = parse_journal(
+        text,
+        limits.max_json_nesting_depth,
+        MAX_DAYONE_ENTRIES,
+        "test.json",
+    )?
+    .unwrap_or_default();
     let summary = ImportSummary::new(ImportFormat::Dayone);
     let built = build_day_imports(
         raw_entries,

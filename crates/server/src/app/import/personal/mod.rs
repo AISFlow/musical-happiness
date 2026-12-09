@@ -11,8 +11,11 @@ pub(crate) mod dayone;
 mod dayone_days;
 mod dayone_journal;
 mod dayone_photos;
+#[cfg(test)]
+mod fidelity_tests;
 pub(crate) mod ics;
 mod ics_lines;
+mod ics_rrule;
 pub(crate) mod ics_time;
 pub(crate) mod tasks;
 mod tasks_csv;
@@ -105,7 +108,6 @@ pub(crate) struct DraftCard {
     pub(crate) parent_temp_id: Option<String>,
     pub(crate) title: String,
     pub(crate) column: Option<String>,
-    pub(crate) is_done: bool,
     pub(crate) priority: Option<TaskPriority>,
     pub(crate) date_value: Option<JsonMap>,
     pub(crate) location: Option<String>,
@@ -264,7 +266,6 @@ impl App {
             ..ImportCounts::default()
         };
         draft.summary.container_ids = vec![board_id];
-        let _ = draft.cards.iter().filter(|c| c.is_done).count();
         Ok(draft.summary)
     }
 

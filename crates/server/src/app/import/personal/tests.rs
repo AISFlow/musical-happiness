@@ -7,7 +7,8 @@ use serde_json::Value;
 use super::TaskPriority;
 use super::dayone_days::build_day_imports_for_test;
 use super::ics::convert_ics_bytes;
-use super::ics_time::{RawIcsTime, build_ics_date_value, parse_rrule, resolve_iana_tz};
+use super::ics_rrule::parse_rrule;
+use super::ics_time::{RawIcsTime, build_ics_date_value, resolve_iana_tz};
 use super::tasks::convert_tasks_bytes;
 use super::tasks_recurrence::parse_task_recurrence_str;
 use crate::app::import::summary::{BundleLimits, ImportFormat};
@@ -83,7 +84,11 @@ fn converts_all_day_and_tzid_events_and_rrules() {
     assert_eq!(kst_map, utc_map, "Asia/Seoul 09:00 equals UTC 00:00");
 
     let tz = resolve_iana_tz("Asia/Seoul").expect("tz");
-    let (rec, warn) = parse_rrule("FREQ=WEEKLY;INTERVAL=2;BYDAY=FR,MO,WE;UNTIL=20261231", &tz);
+    let (rec, warn) = parse_rrule(
+        "FREQ=WEEKLY;INTERVAL=2;BYDAY=FR,MO,WE;UNTIL=20261231",
+        &tz,
+        None,
+    );
     assert!(warn.is_none(), "no warning expected: {warn:?}");
     let rec = rec.expect("parsed recurrence");
     assert_eq!(rec.unit, RecurrenceUnit::Week, "weekly");

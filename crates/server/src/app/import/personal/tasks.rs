@@ -254,7 +254,6 @@ fn build_draft_cards(
             parent_temp_id,
             title,
             column: Some(assigned_col),
-            is_done: item.is_done,
             priority: item.priority,
             date_value: item.date_value.clone(),
             location: None,
@@ -437,9 +436,16 @@ fn build_task_comments(
             continue;
         };
         let mut blocks = Vec::new();
-        if let Some(author) = note.author.as_deref().filter(|s| !s.is_empty()) {
+        // Said in no language, as a reader of any reads it. A number is Todoist's
+        // `posted_uid`, the poster's id there, which names no one here.
+        if let Some(author) = note
+            .author
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.bytes().all(|b| b.is_ascii_digit()))
+        {
             let safe = truncate_chars(author, 100);
-            blocks.push(text_paragraph(&format!("가져옴: {safe}")));
+            blocks.push(text_paragraph(&format!("— {safe}")));
         }
         let mut resolver = ExternalOnlyResolver;
         let converted = markdown_to_blocks(

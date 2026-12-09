@@ -14,7 +14,7 @@ use super::board_plan::{
     make_tags_property, materialize_blocks,
 };
 use super::{BoardDraft, TaskPriority};
-use crate::app::import::summary::{ImportSummary, ImportWarning};
+use crate::app::import::summary::{ImportSummary, ImportWarning, ImportWarningCode};
 use crate::error::AppError;
 
 /// Whether the caller may add or extend property definitions on the target board.
@@ -93,6 +93,7 @@ pub(super) fn plan_for_existing_board(
     };
 
     let mut plan_summary = ImportSummary::new(draft.format);
+    warn_of_unbound_values(draft, &binding, &mut plan_summary);
     let blocks = materialize_blocks(
         &board.id,
         &draft.cards,
@@ -112,6 +113,55 @@ pub(super) fn plan_for_existing_board(
         blocks,
     };
     Ok((plan, plan_summary.warnings))
+}
+
+/// Warns, once for each kind, of the values of the cards that the board has no property or
+/// option for: a caller who may not add one to the board's schema imports cards without
+/// them, and is told so.
+fn warn_of_unbound_values(
+    draft: &BoardDraft,
+    binding: &PropertyBinding,
+    summary: &mut ImportSummary,
+) {
+    let mut lost = [
+        ("status", 0_usize),
+        ("priority", 0),
+        ("date", 0),
+        ("location", 0),
+        ("tags", 0),
+    ];
+    for card in &draft.cards {
+        let kept = [
+            card.column.as_ref().is_none_or(|column| {
+                binding.status_prop_id.is_some()
+                    && binding
+                        .status_opts_lower
+                        .contains_key(&column.to_lowercase())
+            }),
+            card.priority.is_none_or(|priority| {
+                binding.priority_prop_id.is_some() && binding.priority_opts.contains_key(&priority)
+            }),
+            card.date_value.is_none() || binding.date_prop_id.is_some(),
+            card.location.is_none() || binding.location_prop_id.is_some(),
+            card.tags.iter().all(|tag| {
+                binding.tags_prop_id.is_some()
+                    && binding.tag_opts_lower.contains_key(&tag.to_lowercase())
+            }),
+        ];
+        for ((_, count), kept) in lost.iter_mut().zip(kept) {
+            *count += usize::from(!kept);
+        }
+    }
+    for (kind, cards) in lost.into_iter().filter(|(_, cards)| *cards > 0) {
+        summary.push_warning(
+            ImportWarningCode::ContentTruncated,
+            kind,
+            format!(
+                "the {kind} of {cards} cards was not imported: the board has no property \
+                 or option for it, and adding one needs the right to manage its properties"
+            ),
+        );
+    }
 }
 
 fn ensure_recurrence_rules(
@@ -218,18 +268,14 @@ fn find_status_prop_index(
             .position(|p| p.id == rule.property_id && p.property_type == PropertyType::Select)
     })
     .or_else(|| {
+        // Only a select named for it: any other (a `Category`) would be given the
+        // columns of the import as options, and could become what marks a card done.
         props.iter().position(|p| {
             p.property_type == PropertyType::Select
                 && matches!(
                     p.name.to_lowercase().as_str(),
                     "status" | "section" | "column" | "상태"
                 )
-        })
-    })
-    .or_else(|| {
-        props.iter().position(|p| {
-            p.property_type == PropertyType::Select
-                && !matches!(p.name.to_lowercase().as_str(), "priority" | "우선순위")
         })
     })
 }

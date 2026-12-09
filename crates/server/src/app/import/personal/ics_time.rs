@@ -1,12 +1,9 @@
-//! RFC 5545 iCalendar date-time, IANA/Windows `TZID`, `DURATION`, and `RRULE` parsing.
+//! RFC 5545 iCalendar date-time, IANA/Windows `TZID`, and `DURATION` parsing.
 
-use fvoci_model::{
-    JsonMap, MOST_PERIODS, Recurrence, RecurrenceAnchor, RecurrenceMode, RecurrenceUnit,
-    RecurrenceWeekday, check_date_value,
-};
-use jiff::Span;
+use fvoci_model::{JsonMap, check_date_value};
 use jiff::civil::{Date, DateTime};
 use jiff::tz::{Offset, TimeZone, TimeZoneDatabase};
+use jiff::{Span, Timestamp};
 use serde_json::Value;
 
 /// Parsed raw `DTSTART` or `DTEND` value with its optional `TZID` and `VALUE` parameters.
@@ -149,7 +146,7 @@ pub(super) fn build_ics_date_value(
         let end_exclusive = dtend
             .and_then(|end| parse_ics_date(&end.value))
             .or_else(|| {
-                let days = duration.and_then(parse_duration_days)?;
+                let days = duration.and_then(IcsDuration::parse)?.whole_days()?;
                 start.checked_add(Span::new().try_days(days).ok()?).ok()
             });
         if let Some(end_ex) = end_exclusive
@@ -179,8 +176,8 @@ pub(super) fn build_ics_date_value(
         }
     } else {
         duration
-            .and_then(parse_duration_millis)
-            .and_then(|delta| start_ms.checked_add(delta))
+            .and_then(IcsDuration::parse)
+            .and_then(|lasting| lasting.end_after(start_ms, &event_tz))
     };
     if let Some(end_val) = end_ms
         && end_val > start_ms
@@ -245,7 +242,7 @@ pub(crate) fn parse_ics_date(raw: &str) -> Option<Date> {
     Date::new(year, month, day).ok()
 }
 
-fn parse_ics_datetime(core: &str) -> Option<DateTime> {
+pub(super) fn parse_ics_datetime(core: &str) -> Option<DateTime> {
     let (date_part, time_part) = core.split_once(['T', 't'])?;
     let date = parse_ics_date(date_part)?;
     let clean_time: String = time_part.chars().filter(|c| *c != ':').collect();
@@ -274,193 +271,67 @@ fn format_date(d: Date) -> String {
     format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())
 }
 
-fn parse_duration_days(raw: &str) -> Option<i64> {
-    let text = raw.trim().strip_prefix('+')?;
-    parse_duration_days_inner(text)
+/// An RFC 5545 `DURATION` (3.3.6): its days, a week counted as seven, are days of the
+/// calendar where the event is; its hours, minutes and seconds are exact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct IcsDuration {
+    days: i64,
+    seconds: i64,
 }
 
-fn parse_duration_days_inner(text: &str) -> Option<i64> {
-    let body = text.strip_prefix(['P', 'p'])?;
-    if body.contains(['T', 't']) {
-        return None;
-    }
-    if let Some(weeks) = body.strip_suffix(['W', 'w']) {
-        return weeks.parse::<i64>().ok()?.checked_mul(7);
-    }
-    if let Some(days) = body.strip_suffix(['D', 'd']) {
-        return days.parse::<i64>().ok();
-    }
-    None
-}
-
-fn parse_duration_millis(raw: &str) -> Option<i64> {
-    let trimmed = raw.trim();
-    if trimmed.starts_with('-') {
-        return None;
-    }
-    let trimmed = trimmed.strip_prefix('+').unwrap_or(trimmed);
-    if let Some(days) = parse_duration_days_inner(trimmed) {
-        return days.checked_mul(86_400_000);
-    }
-    let body = trimmed.strip_prefix(['P', 'p'])?;
-    let (date_part, time_part) = match body.split_once(['T', 't']) {
-        Some((d, t)) => (d, Some(t)),
-        None => (body, None),
-    };
-    let mut total_secs: i64 = 0;
-    if !date_part.is_empty() {
-        let days = date_part
-            .strip_suffix(['D', 'd'])
-            .and_then(|d| d.parse::<i64>().ok())?;
-        total_secs = total_secs.checked_add(days.checked_mul(86_400)?)?;
-    }
-    if let Some(mut rem) = time_part {
-        for (unit, factor) in [(['H', 'h'], 3600_i64), (['M', 'm'], 60), (['S', 's'], 1)] {
-            if let Some(pos) = rem.find(unit) {
-                let val: i64 = rem[..pos].parse().ok()?;
-                total_secs = total_secs.checked_add(val.checked_mul(factor)?)?;
-                rem = &rem[pos + 1..];
-            }
+impl IcsDuration {
+    /// Reads `[+]P…`, its sign optional as RFC 5545 has it. A negative one, one of no
+    /// time, or one with text past its units is none: an end before the start is none.
+    fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        let body = trimmed
+            .strip_prefix('+')
+            .unwrap_or(trimmed)
+            .strip_prefix(['P', 'p'])?;
+        let count = |digits: &str| digits.parse::<u32>().ok().map(i64::from);
+        if let Some(weeks) = body.strip_suffix(['W', 'w']) {
+            let days = count(weeks)?.checked_mul(7)?;
+            return (days > 0).then_some(Self { days, seconds: 0 });
         }
-    }
-    (total_secs > 0)
-        .then(|| total_secs.checked_mul(1_000))
-        .flatten()
-}
-
-/// Parses an RFC 5545 `RRULE` string (`FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`, `INTERVAL`,
-/// `BYDAY`, `UNTIL`) into a [`Recurrence`] and an optional degradation warning.
-pub(crate) fn parse_rrule(raw: &str, event_tz: &TimeZone) -> (Option<Recurrence>, Option<String>) {
-    let trimmed = raw.trim();
-    let body = trimmed
-        .strip_prefix("RRULE:")
-        .or_else(|| trimmed.strip_prefix("rrule:"))
-        .unwrap_or(trimmed);
-    let mut unit: Option<RecurrenceUnit> = None;
-    let mut every: u16 = 1;
-    let mut raw_byday: Option<&str> = None;
-    let mut until: Option<Date> = None;
-    let mut notes: Vec<String> = Vec::new();
-
-    for part in body.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-        let Some((key, val)) = part.split_once('=') else {
-            continue;
+        let (date_part, time_part) = match body.split_once(['T', 't']) {
+            Some((date, time)) => (date, Some(time)),
+            None => (body, None),
         };
-        let val = val.trim();
-        if key.eq_ignore_ascii_case("FREQ") {
-            unit = match val.to_ascii_uppercase().as_str() {
-                "DAILY" => Some(RecurrenceUnit::Day),
-                "WEEKLY" => Some(RecurrenceUnit::Week),
-                "MONTHLY" => Some(RecurrenceUnit::Month),
-                "YEARLY" => Some(RecurrenceUnit::Year),
-                other => {
-                    return (
-                        None,
-                        Some(format!("unsupported RRULE frequency `{other}` skipped")),
-                    );
-                }
-            };
-        } else if key.eq_ignore_ascii_case("INTERVAL") {
-            match val.parse::<u32>() {
-                Ok(0) | Err(_) => {
-                    return (
-                        None,
-                        Some(format!("invalid RRULE INTERVAL `{val}` skipped")),
-                    );
-                }
-                Ok(n) if n > u32::from(MOST_PERIODS) => {
-                    every = MOST_PERIODS;
-                    notes.push(format!("RRULE INTERVAL clamped to {MOST_PERIODS}"));
-                }
-                Ok(n) => {
-                    every = u16::try_from(n).unwrap_or(MOST_PERIODS);
+        let days = match date_part {
+            "" => 0,
+            part => count(part.strip_suffix(['D', 'd'])?)?,
+        };
+        let mut seconds = 0_i64;
+        if let Some(mut rest) = time_part {
+            for (unit, factor) in [(['H', 'h'], 3600_i64), (['M', 'm'], 60), (['S', 's'], 1)] {
+                if let Some(pos) = rest.find(unit) {
+                    seconds = seconds.checked_add(count(&rest[..pos])?.checked_mul(factor)?)?;
+                    rest = &rest[pos + 1..];
                 }
             }
-        } else if key.eq_ignore_ascii_case("BYDAY") {
-            raw_byday = Some(val);
-        } else if key.eq_ignore_ascii_case("UNTIL") {
-            until = parse_rrule_until(val, event_tz);
-            if until.is_none() {
-                notes.push(format!("unrecognized RRULE UNTIL `{val}` ignored"));
+            if !rest.is_empty() {
+                return None;
             }
-        } else if key.eq_ignore_ascii_case("COUNT") {
-            notes.push(format!("RRULE COUNT={val} imported without occurrence cap"));
         }
+        (days > 0 || seconds > 0).then_some(Self { days, seconds })
     }
 
-    let Some(unit) = unit else {
-        return (None, Some("RRULE missing FREQ".to_owned()));
-    };
-    let by_weekday = extract_by_weekday(unit, raw_byday, &mut notes);
-    let warning = (!notes.is_empty()).then(|| notes.join("; "));
-    (
-        Some(Recurrence {
-            every,
-            unit,
-            anchor: RecurrenceAnchor::Due,
-            from: None,
-            by_weekday,
-            until,
-            mode: RecurrenceMode::SpawnNext,
-        }),
-        warning,
-    )
-}
+    /// The days of an all-day event: none when it lasts part of a day.
+    fn whole_days(self) -> Option<i64> {
+        (self.seconds == 0).then_some(self.days)
+    }
 
-fn extract_by_weekday(
-    unit: RecurrenceUnit,
-    raw_byday: Option<&str>,
-    notes: &mut Vec<String>,
-) -> Vec<RecurrenceWeekday> {
-    let Some(byday) = raw_byday.filter(|s| !s.is_empty()) else {
-        return Vec::new();
-    };
-    if unit != RecurrenceUnit::Week {
-        notes.push(format!("RRULE BYDAY={byday} on non-weekly rule simplified"));
-        return Vec::new();
-    }
-    let mut days = Vec::new();
-    let mut had_ordinal = false;
-    for token in byday.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(wd) = parse_ics_weekday(token) {
-            days.push(wd);
-        } else {
-            had_ordinal = true;
-        }
-    }
-    if had_ordinal {
-        notes.push(format!("ordinal BYDAY token in `{byday}` simplified"));
-    }
-    days.sort_unstable();
-    days.dedup();
-    days
-}
-
-fn parse_ics_weekday(token: &str) -> Option<RecurrenceWeekday> {
-    match token.to_ascii_uppercase().as_str() {
-        "MO" => Some(RecurrenceWeekday::Mon),
-        "TU" => Some(RecurrenceWeekday::Tue),
-        "WE" => Some(RecurrenceWeekday::Wed),
-        "TH" => Some(RecurrenceWeekday::Thu),
-        "FR" => Some(RecurrenceWeekday::Fri),
-        "SA" => Some(RecurrenceWeekday::Sat),
-        "SU" => Some(RecurrenceWeekday::Sun),
-        _ => None,
-    }
-}
-
-fn parse_rrule_until(val: &str, event_tz: &TimeZone) -> Option<Date> {
-    if !val.contains(['T', 't']) {
-        return parse_ics_date(val);
-    }
-    let is_utc = val.ends_with(['Z', 'z']);
-    let core = val.trim_end_matches(['Z', 'z']);
-    let dt = parse_ics_datetime(core)?;
-    if is_utc {
-        let ts = TimeZone::UTC.to_timestamp(dt).ok()?;
-        let local = event_tz.to_datetime(ts).date();
-        (1..=9999).contains(&local.year()).then_some(local)
-    } else {
-        (1..=9999).contains(&dt.year()).then(|| dt.date())
+    /// The end of an event that lasts this long from `start_ms` in `tz`: a day across a
+    /// change of offset ends at the time of day it began, not 24 hours on.
+    fn end_after(self, start_ms: i64, tz: &TimeZone) -> Option<i64> {
+        let start = Timestamp::from_millisecond(start_ms)
+            .ok()?
+            .to_zoned_datetime(tz.clone());
+        let end = start
+            .checked_add(Span::new().try_days(self.days).ok()?)
+            .ok()?
+            .checked_add(Span::new().try_seconds(self.seconds).ok()?)
+            .ok()?;
+        Some(end.timestamp().as_millisecond())
     }
 }
