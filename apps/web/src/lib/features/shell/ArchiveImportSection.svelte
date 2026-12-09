@@ -6,6 +6,7 @@
   details, members left out, and direct links to newly created boards or wikis.
 -->
 <script lang="ts">
+  import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
   import DownloadIcon from '@lucide/svelte/icons/download';
   import FolderUpIcon from '@lucide/svelte/icons/folder-up';
   import UploadIcon from '@lucide/svelte/icons/upload';
@@ -25,6 +26,7 @@
 
   import type { PackFolderError } from './folder-zip.ts';
   import { ACCEPT_BY_FORMAT, FORMAT_LABELS, importHint } from './import-formats.ts';
+  import { migrationOpener } from './migration-opener.ts';
   import SettingChoice from './SettingChoice.svelte';
 
   interface Props {
@@ -49,6 +51,8 @@
   }: Props = $props();
 
   const uid = $props.id();
+  const migrate = migrationOpener();
+  const migrateHref = $derived(migrate?.href());
   let format = $state<ImportFormat>('fvoci');
   let packingFolder = $state(false);
   let folderError = $state<string | undefined>(undefined);
@@ -282,6 +286,31 @@
     <p id="{uid}-import-hint" class="text-xs text-muted-foreground" data-testid="import-hint">
       {hintText}
     </p>
+    {#if migrate && migrateHref}
+      <div>
+        <a
+          href={migrateHref}
+          class="inline-flex min-h-touch items-center gap-1.5 text-xs font-medium text-primary underline-offset-2 hover:underline"
+          data-testid="open-migration-hub"
+          onclick={(event) => {
+            if (
+              event.button !== 0 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey
+            ) {
+              return;
+            }
+            event.preventDefault();
+            migrate.open();
+          }}
+        >
+          <span>{m.shell_migrate_from_service()}</span>
+          <ArrowRightIcon class="size-3.5" aria-hidden="true" />
+        </a>
+      </div>
+    {/if}
     {#if folderError}
       <p class="text-xs text-destructive" role="alert" data-testid="import-folder-error">
         {folderError}

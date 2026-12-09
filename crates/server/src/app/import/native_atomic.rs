@@ -114,6 +114,7 @@ impl App {
                 file_map: Arc::clone(&staged.file_map),
                 all_copies,
                 modified_by: options.modified_by.clone(),
+                author_map: Arc::clone(&options.author_map),
                 collect_ids,
             },
         );
@@ -166,7 +167,8 @@ impl App {
             NewContainers::streamed(&mut prepared.containers, rx)
                 .recording(&records)
                 .with_members(&prepared.extra_members)
-                .with_schedules(&prepared.schedules),
+                .with_schedules(&prepared.schedules)
+                .preserving_block_creators(),
             modified_by,
         );
         let Ok(write_result) = tokio::time::timeout(IMPORT_STREAM_TIMEOUT, write_future).await
@@ -225,7 +227,10 @@ impl App {
             files.insert(plan.dir, plan.files);
             let mut kept_members = Vec::new();
             let mut seen_in_plan: HashSet<String> = HashSet::new();
-            for member in plan.members {
+            for mut member in plan.members {
+                if let Some(mapped) = options.author_map.get(&member.user_id) {
+                    mapped.clone_into(&mut member.user_id);
+                }
                 if !seen_in_plan.insert(member.user_id.clone()) {
                     continue;
                 }
@@ -233,23 +238,20 @@ impl App {
                     left_out.insert(member.user_id);
                     continue;
                 }
-                let workspace_role = if let Some(cached) = actor_cache.get(&member.user_id) {
-                    *cached
+                let workspace_role = if let Some(&cached) = actor_cache.get(&member.user_id) {
+                    cached
                 } else {
-                    let resolved = self
+                    let r = self
                         .actor(&member.user_id, &options.workspace_id)
                         .await?
                         .workspace;
-                    actor_cache.insert(member.user_id.clone(), resolved);
-                    resolved
+                    actor_cache.insert(member.user_id.clone(), r);
+                    r
                 };
-                match workspace_role {
-                    Some(workspace_role) => {
-                        kept_members.push(no_more_than_holdable(member, workspace_role));
-                    }
-                    None => {
-                        left_out.insert(member.user_id);
-                    }
+                if let Some(workspace_role) = workspace_role {
+                    kept_members.push(no_more_than_holdable(member, workspace_role));
+                } else {
+                    left_out.insert(member.user_id);
                 }
             }
             let added_memberships = kept_members.len().saturating_mul(plan.containers.len());

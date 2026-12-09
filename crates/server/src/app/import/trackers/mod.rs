@@ -34,6 +34,7 @@ use std::path::Path;
 
 use super::bundle::{check_json_safety, read_bounded_file};
 use super::staged::StagedArchive;
+use super::staged_authors::StagedAuthors;
 use super::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode};
 use super::{App, ImportOptions};
 use crate::error::{AppError, Reason};
@@ -215,6 +216,7 @@ pub(crate) fn convert_export(
     Ok(StagedArchive {
         containers: vec![container],
         summary,
+        authors: StagedAuthors::default(),
     })
 }
 

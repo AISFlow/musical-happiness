@@ -75,7 +75,15 @@ export type Route =
       readonly containerId: string;
       readonly fileId: string;
     }
-  | { readonly kind: 'graph'; readonly workspaceId: string };
+  | { readonly kind: 'graph'; readonly workspaceId: string }
+  /** The routines of a workspace: habits and metrics, their grass and the team's. */
+  | { readonly kind: 'routines'; readonly workspaceId: string }
+  | { readonly kind: 'migrate'; readonly workspaceId: string }
+  /** The taste and place catalogs of the workspace. */
+  | { readonly kind: 'catalog'; readonly workspaceId: string }
+  | { readonly kind: 'workspaceModule'; readonly workspaceId: string; readonly slug: string }
+  /** The reader of a shared workspace, with an item open (`?item=`). */
+  | { readonly kind: 'reader'; readonly workspaceId: string; readonly readerItemId?: string };
 
 /**
  * Shorthand accepted by `settled`, `routePath`, and `Router` navigation methods
@@ -107,6 +115,7 @@ export interface RouteFields {
   readonly meetingId?: string | undefined;
   readonly tripId?: string | undefined;
   readonly tripTab?: TripTab | undefined;
+  readonly tripNote?: string | undefined;
   readonly reviewsToday?: boolean | undefined;
   readonly learningToday?: boolean | undefined;
   readonly invitation?: string | undefined;
@@ -116,6 +125,9 @@ export interface RouteFields {
   /** With `fileId`, the container of a file open in the document studio. */
   readonly containerId?: string | undefined;
   readonly fileId?: string | undefined;
+  readonly slug?: string | undefined;
+  /** With `kind: 'reader'`, the item open in the reader. */
+  readonly readerItemId?: string | undefined;
 }
 
 export type RouteTarget = Route | RouteFields;
@@ -147,6 +159,11 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'reviewsToday':
     case 'studio':
     case 'graph':
+    case 'routines':
+    case 'migrate':
+    case 'catalog':
+    case 'workspaceModule':
+    case 'reader':
       return route.workspaceId;
     default:
       return undefined;
@@ -308,14 +325,28 @@ export function settled(target: RouteTarget): Route {
       ...(meetingId ? { meetingId } : {}),
     };
   }
-  if (route.tripId) return tripRoute(workspaceId, route.tripId, route.tripTab);
+  if (route.tripId) return tripRoute(workspaceId, route.tripId, route.tripTab, route.tripNote);
   if (route.kind === 'reviewsToday' || route.reviewsToday) {
     return { kind: 'reviewsToday', workspaceId };
   }
   if (route.kind === 'learningToday' || route.learningToday) {
     return { kind: 'learningToday', workspaceId };
   }
-  if (route.kind === 'graph') return { kind: 'graph', workspaceId };
+  if (
+    route.kind === 'graph' ||
+    route.kind === 'catalog' ||
+    route.kind === 'routines' ||
+    route.kind === 'migrate'
+  ) {
+    return { kind: route.kind, workspaceId };
+  }
+  if (route.kind === 'workspaceModule' && route.slug) {
+    return { kind: 'workspaceModule', workspaceId, slug: route.slug };
+  }
+  if (route.kind === 'reader') {
+    const readerItemId = route.readerItemId || undefined;
+    return { kind: 'reader', workspaceId, ...(readerItemId ? { readerItemId } : {}) };
+  }
   if (route.boardId) {
     const viewId = route.viewId || undefined;
     const cardId = viewId ? route.cardId || undefined : undefined;
@@ -406,7 +437,17 @@ export function routePath(target: RouteTarget, basePath: string): string {
       return buildUrl(`${container}/files/${fileId}/studio`, basePath);
     }
     case 'graph':
-      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/graph`, basePath);
+    case 'catalog':
+    case 'routines':
+    case 'migrate':
+    case 'workspaceModule': {
+      const section = next.kind === 'workspaceModule' ? encodeURIComponent(next.slug) : next.kind;
+      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/${section}`, basePath);
+    }
+    case 'reader': {
+      const item = next.readerItemId ? `?item=${encodeURIComponent(next.readerItemId)}` : '';
+      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/reader`, basePath) + item;
+    }
     case 'board': {
       const rest = encodeParts([next.boardId, next.viewId, next.cardId]);
       return buildUrl(

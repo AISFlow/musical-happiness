@@ -345,3 +345,26 @@ fn notion_csv_reuses_spreadsheet_korean_dates_checkboxes_and_email() {
     assert_eq!(parsed.rows[0].properties[date_id]["from"], "2026-05-01");
     assert_eq!(parsed.rows[1].properties[date_id]["from"], "2026-05-08");
 }
+
+#[test]
+fn a_csv_author_comes_from_a_column_after_the_title_and_is_keyed_by_email() {
+    let limits = BundleLimits::default();
+    let owner_first = parse_notion_csv("Owner,Status\nAlice,Open\n", &limits).expect("parses");
+    assert!(
+        owner_first.rows[0].authors.is_empty(),
+        "the title column is no author: {:?}",
+        owner_first.rows[0].authors
+    );
+    let raw = "Name,Created by\nPlan,Alex <alex@a.test>\nShip,Alex <Alex@B.test>\nDocs,Alex\n";
+    let keys: Vec<String> = parse_notion_csv(raw, &limits)
+        .expect("parses")
+        .rows
+        .into_iter()
+        .map(|row| row.authors[0].external_key.clone())
+        .collect();
+    assert_eq!(
+        keys,
+        ["author:alex@a.test", "author:alex@b.test", "author:alex"],
+        "two people of one name stay apart"
+    );
+}

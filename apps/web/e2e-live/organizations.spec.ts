@@ -391,3 +391,52 @@ test('an organization administrator removes a member and a zero-workspace member
   expect(errors).toEqual([]);
   await Promise.all([api.dispose(), memberCtx.close()]);
 });
+
+test('an administrator deletes an organization after a step-up, and takes it back from the banner', async ({
+  page,
+  baseURL,
+}) => {
+  const base = baseURL ?? '';
+  const owner = person('doomed-owner');
+  await founded(base, owner, 'Doomed studio');
+  const api = await signedIn(base, owner);
+  const listed = async () =>
+    (await (await api.get('/api/v1/users/me/workspaces')).json()) as Schemas['UserWorkspace'][];
+  const orgId = (await listed()).find((one) => one.kind !== 'personal')?.orgId ?? '';
+  expect(orgId).not.toBe('');
+
+  const errors = watchErrors(page);
+  await openedAt(page, owner, '/');
+  await page.goto(`/org/${orgId}`);
+  const danger = page.getByTestId('org-danger-zone');
+  await expect(danger).toBeVisible();
+  // Requiring passkeys is turned on with a passkey, and this administrator has none.
+  const policy = danger.getByTestId('org-passkey-policy');
+  await policy.click();
+  const stepUp = page.getByTestId('step-up-dialog');
+  await expect(stepUp.getByTestId('step-up-none')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(stepUp).toBeHidden();
+  await expect(policy).not.toBeChecked();
+  const typed = danger.getByTestId('org-delete-name');
+  const remove = danger.getByTestId('org-delete');
+  await typed.fill('Doomed');
+  await expect(remove).toBeDisabled();
+  await typed.fill('Doomed studio');
+  await remove.click();
+  // Deleting asks the session to step up first.
+  await stepUp.getByTestId('step-up-password').fill(owner.password);
+  await stepUp.getByTestId('step-up-submit').click();
+
+  // The app starts again at home: the organization is closed, and the banner says until when.
+  const banner = page.getByTestId('org-deletion-banner');
+  await expect(banner).toContainText('Doomed studio will be removed for good on');
+  expect((await listed()).some((one) => one.orgId === orgId)).toBe(false);
+
+  // Still stepped up: taking it back is one press, and its workspace is there again.
+  await banner.getByTestId('org-deletion-cancel').click();
+  await expect(banner).toBeHidden();
+  await expect.poll(async () => (await listed()).some((one) => one.orgId === orgId)).toBe(true);
+  expect(errors).toEqual([]);
+  await api.dispose();
+});

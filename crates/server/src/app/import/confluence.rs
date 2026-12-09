@@ -38,6 +38,7 @@ use super::bundle::{BundleEntry, SafeBundle};
 use super::bundle_stream::check_parse_deadline;
 use super::markdown_nodes::BodyBudget;
 use super::staged::{StagedArchive, StagedContainer};
+use super::staged_authors::StagedAuthors;
 use super::summary::{
     BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, truncate_chars,
 };
@@ -127,6 +128,7 @@ pub(crate) async fn convert_confluence_bundle(
     Ok(StagedArchive {
         containers: vec![container],
         summary,
+        authors: StagedAuthors::default(),
     })
 }
 

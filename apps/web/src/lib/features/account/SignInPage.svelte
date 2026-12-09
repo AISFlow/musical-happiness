@@ -32,6 +32,9 @@
   While that organization moves to another provider, a sign-in of somebody the
   new provider does not know yet comes back with `oidc_held`: the page then asks
   whether they had an account before it shows any form (`SignInChoice.svelte`).
+
+  Where the server takes passkeys, a button under the form signs in with one of
+  this device (`PasskeySignIn.svelte`).
 -->
 <script lang="ts">
   import { tick } from 'svelte';
@@ -54,6 +57,7 @@
   import AccountFields from './AccountFields.svelte';
   import CheckMailPage from './CheckMailPage.svelte';
   import LegalLinks from './LegalLinks.svelte';
+  import PasskeySignIn from './PasskeySignIn.svelte';
   import RegisterUse from './RegisterUse.svelte';
   import ResendLink from './ResendLink.svelte';
   import SignInChoice from './SignInChoice.svelte';
@@ -70,6 +74,8 @@
   interface Props {
     /** Signs in at the email address. */
     onSignIn: (email: string, password: string) => Promise<void>;
+    /** Signs in with a passkey of this device, where the server takes them. */
+    onPasskeySignIn?: () => Promise<void>;
     /** Makes the account, or nothing yet where its address is to be confirmed (`waiting`). */
     onRegister: (registration: Registration) => Promise<Registered>;
     /** Mails a registration that waits for its address a new link (`EmailVerification.resend`). */
@@ -104,6 +110,7 @@
 
   let {
     onSignIn,
+    onPasskeySignIn,
     onRegister,
     onResend,
     optionsOf,
@@ -433,6 +440,9 @@
           {mode === 'signIn' ? m.account_sign_in() : m.account_register()}
         {/if}
       </SubmitButton>
+      {#if mode === 'signIn' && onPasskeySignIn}
+        <PasskeySignIn {options} disabled={working} onSignIn={onPasskeySignIn} />
+      {/if}
 
       {#if mode === 'signIn' && forgotHref}
         {#await options then read}
