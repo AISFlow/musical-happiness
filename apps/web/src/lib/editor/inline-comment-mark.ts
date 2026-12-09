@@ -6,8 +6,13 @@
  * `anchorQuote` so discussion stays readable in the right-margin rail.
  */
 import { Mark, mergeAttributes, type Editor } from '@tiptap/core';
-import type { Mark as ProseMirrorMark, Node as ProseMirrorNode } from '@tiptap/pm/model';
-import { TextSelection } from '@tiptap/pm/state';
+import {
+  Fragment,
+  Slice,
+  type Mark as ProseMirrorMark,
+  type Node as ProseMirrorNode,
+} from '@tiptap/pm/model';
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 
 import type { InlineCommentSelection } from './body-editor.ts';
 import { isBlockId } from './schema-rules.ts';
@@ -58,6 +63,22 @@ function chosenOnPage(editor: Editor): { from: number; to: number } | undefined 
   }
 }
 
+/** The marks of review: each names a thread or a suggestion of the block it was written in. */
+const REVIEW_MARKS = new Set(['inlineComment', 'suggestionInsert', 'suggestionDelete']);
+
+/** `fragment` with no mark of review left on its text. */
+function unreviewed(fragment: Fragment): Fragment {
+  const nodes: ProseMirrorNode[] = [];
+  fragment.forEach((node) => {
+    nodes.push(
+      node.isText
+        ? node.mark(node.marks.filter((mark) => !REVIEW_MARKS.has(mark.type.name)))
+        : node.copy(unreviewed(node.content)),
+    );
+  });
+  return Fragment.fromArray(nodes);
+}
+
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
     inlineComment: {
@@ -99,6 +120,25 @@ export const InlineComment = Mark.create({
 
   renderHTML({ HTMLAttributes }) {
     return ['span', mergeAttributes(HTMLAttributes, { class: 'inline-comment-mark' }), 0];
+  },
+
+  /**
+   * What is pasted or dropped from elsewhere comes without the marks of review: a thread
+   * or a suggestion of another block (or of this one, copied) would open nothing here, or
+   * show the text as someone's pending suggestion. Text dragged within this editor keeps them.
+   */
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('inlineReviewPaste'),
+        props: {
+          transformPasted: (slice, view) =>
+            view.dragging
+              ? slice
+              : new Slice(unreviewed(slice.content), slice.openStart, slice.openEnd),
+        },
+      }),
+    ];
   },
 
   addCommands() {

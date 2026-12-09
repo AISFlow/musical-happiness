@@ -161,3 +161,33 @@ describe('a new thread’s anchor', () => {
     expect([start?.index, end?.index]).toEqual([15, 29]);
   });
 });
+
+describe('a paste', () => {
+  it('comes without the threads and suggestions it was copied with', () => {
+    const ed = writing('Here: ');
+    ed.commands.focus('end');
+    const thread = '01930000-0000-7000-8000-00000000a0a1';
+    const meta = [
+      'data-suggestion-insert',
+      'data-suggestion-id="01930000-0000-7000-8000-00000000d001"',
+      'data-author-id="01930000-0000-7000-8000-00000000c001"',
+      'data-created-at="2026-12-09T00:00:00.000Z"',
+    ].join(' ');
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    const html = `<p><span data-inline-comment-thread="${thread}">quoted</span> and <ins ${meta}>offered</ins></p>`;
+    const clipboardData = {
+      getData: (type: string) => (type === 'text/html' ? html : ''),
+      types: ['text/html'],
+      files: [],
+      items: [],
+    };
+    Object.defineProperty(event, 'clipboardData', { value: clipboardData });
+    ed.view.dom.dispatchEvent(event);
+    expect(ed.state.doc.textContent).toBe('Here: quoted and offered');
+    const names = new Set<string>();
+    ed.state.doc.descendants((node) => {
+      for (const mark of node.marks) names.add(mark.type.name);
+    });
+    expect([...names]).toEqual([]);
+  });
+});
