@@ -9,7 +9,6 @@
  * `data-suggestion-id`, `data-author-id`, and `data-created-at` DOM attributes.
  */
 import { Extension, Mark, mergeAttributes } from '@tiptap/core';
-import type { Slice } from '@tiptap/pm/model';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Mapping } from '@tiptap/pm/transform';
 import type { EditorView } from '@tiptap/pm/view';
@@ -225,14 +224,6 @@ function handleSuggestDeleteKey(
   return true;
 }
 
-function slicePlainText(slice: Slice): string {
-  const parts: string[] = [];
-  slice.content.descendants((node) => {
-    if (node.isText && node.text) parts.push(node.text);
-  });
-  return parts.join('');
-}
-
 /** ProseMirror plugin extension that tracks insertions & deletions while `getMode() === 'suggest'`. */
 export const SuggestEdits = Extension.create<SuggestEditsOptions>({
   name: 'suggestEdits',
@@ -288,13 +279,6 @@ export const SuggestEdits = Extension.create<SuggestEditsOptions>({
               return handleSuggestDeleteKey(view, 'forward', opts);
             }
             return false;
-          },
-          handlePaste: (view, _event, slice) => {
-            if (opts.getMode() !== 'suggest' || view.composing) return false;
-            const text = slicePlainText(slice);
-            if (!text) return false;
-            const { from, to } = view.state.selection;
-            return insertTrackedText(view, from, to, text, opts);
           },
         },
         // A code block takes no suggestion mark: its text stays as it is while suggesting.

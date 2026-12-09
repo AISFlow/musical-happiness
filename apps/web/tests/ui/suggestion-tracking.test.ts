@@ -110,6 +110,23 @@ describe('edits 제안 mode does not handle itself', () => {
     expect(listSuggestions(ed.state.doc)).toHaveLength(1);
   });
 
+  it('a paste keeps its paragraphs, and what it brings is marked', () => {
+    const ed = suggesting('Hello');
+    caretAt(ed, 6);
+    const html = '<p>one</p><p>two</p>';
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    const clipboardData = {
+      getData: (type: string) => (type === 'text/html' ? html : ''),
+      types: ['text/html'],
+      files: [],
+      items: [],
+    };
+    Object.defineProperty(event, 'clipboardData', { value: clipboardData });
+    ed.view.dom.dispatchEvent(event);
+    expect(ed.state.doc.childCount).toBe(2);
+    expect(runs(ed)).toEqual(['Hello', 'suggestionInsert(one)', 'suggestionInsert(two)']);
+  });
+
   it('a word deleted with a modifier is struck, and the next goes on before it', () => {
     const ed = suggesting('one two three');
     caretAt(ed, 14);
