@@ -52,7 +52,7 @@ fn check_planned_wiki_pages(
 /// Builds the Wiki page hierarchy from unclaimed Markdown entries, synthesizing folder
 /// pages when a subfolder has no matching `<folder>.md` sibling, and enforcing item and
 /// wiki page count limits before any Markdown body is parsed.
-pub(super) fn build_wiki_plan<'a>(
+pub(in crate::app::import) fn build_wiki_plan<'a>(
     wiki_mds: &[&'a LogicalEntry<'a>],
     md_to_block_id: &mut HashMap<String, String>,
     summary: &mut ImportSummary,

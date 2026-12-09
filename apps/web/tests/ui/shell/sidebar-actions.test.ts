@@ -65,6 +65,8 @@ describe('the menu of a container of the sidebar', () => {
     expect(menuOf('wiki').map((line) => line.split(':')[0])).toEqual([
       'export',
       'export-markdown',
+      // A vault brought in as a wiki of its own; the backend in memory saves none.
+      'import-vault',
       'duplicate',
       'hide',
       'delete',

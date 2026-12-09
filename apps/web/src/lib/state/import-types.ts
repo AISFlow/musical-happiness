@@ -1,14 +1,14 @@
 /**
- * Types for importing archives and external exports (`fvoci`, `trello`, `notion`)
- * through the backend boundary.
+ * Types for importing archives and external exports (`fvoci`, `trello`, `notion`, `obsidian`)
+ * through the backend boundary; `obsidian` is a vault as a ZIP.
  */
 import type { UploadOptions } from './backend.ts';
 
 /** Source format accepted by `importArchive`. */
-export type ImportFormat = 'fvoci' | 'trello' | 'notion';
+export type ImportFormat = 'fvoci' | 'trello' | 'notion' | 'obsidian';
 
 /** Supported import formats in display order. */
-export const IMPORT_FORMATS: readonly ImportFormat[] = ['fvoci', 'trello', 'notion'];
+export const IMPORT_FORMATS: readonly ImportFormat[] = ['fvoci', 'trello', 'notion', 'obsidian'];
 
 /** Counts of entities created by an import. */
 export interface ImportCounts {

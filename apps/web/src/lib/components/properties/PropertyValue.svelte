@@ -6,7 +6,8 @@
   PROPERTY_BEHAVIORS; a kind whose value comes from the card itself (created
   and updated time and person) is never editable. Everything the component
   needs is an argument: the people to choose from, the reader's language and
-  regional settings, how pickers open.
+  regional settings, how pickers open. A formula or a rollup shows what the
+  server computed for the card (`computed.svelte.ts`), read only.
 -->
 <script lang="ts" module>
   import type { Card } from '$lib/logic/wire.ts';
@@ -150,6 +151,7 @@
     startOpen={open}
     onChange={change}
     extra={dateExtra}
+    deadlineTzMode={template.deadlineTzMode}
   />
 {:else if type === 'person' || type === 'multiPerson'}
   <PersonProperty
@@ -193,7 +195,7 @@
     editable={false}
     placeholder=""
   />
-{:else if type === 'createdTime' || type === 'updatedTime'}
+{:else if type === 'createdTime' || type === 'updatedTime' || behavior.isReadOnly}
   <TextProperty
     kind="text"
     name={template.name}

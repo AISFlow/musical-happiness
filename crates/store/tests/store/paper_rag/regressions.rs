@@ -2,7 +2,8 @@
 //! - `F4`: sharing an item holds the tree of its file before the item, as its upsert does;
 //! - `F6`: the items of `users/1` and `users/12` are held in one order;
 //! - a job is ended only by its latest claim, and a file cited alone keeps its name to
-//!   who may open it (the line review's Minors).
+//!   who may open it (the line review's Minors);
+//! - a file in the Trash of 27A is out of the papers until it is restored (merge train 3).
 //!
 //! `F5`, the owner of the search functions held by the policies, is in `table_owner.rs`.
 
@@ -11,9 +12,10 @@ use fvoci_model::dav::library_item::{
 };
 use fvoci_model::paper::{PaperVisibilityKind, ParsedBibEntry};
 use fvoci_model::{Block, BlockType, WorkspaceRole, new_id};
-use fvoci_store::paper::NewPaperCitation;
+use fvoci_store::dav::{DavRestoreOutcome, DavTrashTarget};
+use fvoci_store::paper::{NewPaperCitation, prepare_pages_for_storage};
 
-use super::upload_dav_file;
+use super::{FREE, read_pages_1_to_5, search_hits, upload_dav_file};
 use crate::common;
 
 const CAP: i64 = 100 * 1024 * 1024;
@@ -204,5 +206,56 @@ async fn a_file_cited_alone_keeps_its_name_to_who_may_open_it() {
             .expect("the citations");
         assert_eq!(read[0].title.as_deref(), title, "read by {reader}");
     }
+    test.teardown().await;
+}
+
+/// A file deleted is in the Trash (27A), no longer gone: its pages leave the papers'
+/// search, its pages and the library's file are not read while it is there, a restore
+/// brings them back, and a purge takes them for good.
+#[tokio::test]
+async fn a_trashed_file_leaves_the_papers_until_it_is_restored() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_trashed").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    let root = test.ensure_personal_root(&alice).await.expect("a root");
+    let file = upload_dav_file(&test, &root.id, "trashed.pdf", &alice, 93).await;
+    let pages = prepare_pages_for_storage(&[(1, "휴지통 감마 단어".to_owned())]);
+    assert!(
+        test.replace_library_pages(&file.id, &file.etag, &pages)
+            .await
+            .expect("pages")
+    );
+    let ws = test.workspace_id.clone();
+    let found = async || search_hits(&test, &alice, &ws, "감마").await.len();
+    assert_eq!(found().await, 1, "a live file is found");
+
+    test.delete_dav_node(&file.id, &alice, &FREE)
+        .await
+        .expect("delete");
+    assert_eq!(found().await, 0, "a trashed file is not searched");
+    let read = read_pages_1_to_5(&test, &alice, &ws, &file.id).await;
+    assert!(read.is_none(), "a trashed file's pages are not read");
+    let fetched = test
+        .get_visible_library_dav_node(&alice, &ws, &file.id)
+        .await
+        .expect("fetch");
+    assert!(fetched.is_none(), "a trashed file is not fetched");
+
+    let trash = DavTrashTarget::Personal(&alice);
+    let restored = test.restore_deleted_dav_node(trash, &file.id).await;
+    assert!(
+        matches!(restored, Ok(DavRestoreOutcome::Restored(_))),
+        "{restored:?}"
+    );
+    assert_eq!(found().await, 1, "a restored file is found again");
+    let read = read_pages_1_to_5(&test, &alice, &ws, &file.id).await;
+    assert!(read.is_some(), "a restored file's pages are read");
+
+    test.delete_dav_node(&file.id, &alice, &FREE)
+        .await
+        .expect("delete again");
+    let purged = test.purge_deleted_dav_node(trash, &file.id).await;
+    assert!(matches!(purged, Ok(Some(_))), "{purged:?}");
+    assert_eq!(found().await, 0, "a purged file is gone");
     test.teardown().await;
 }

@@ -20,7 +20,7 @@ use super::{
 use crate::app::files::stored_extension;
 use crate::error::AppError;
 
-pub(super) async fn convert_markdown_off_thread(
+pub(in crate::app::import) async fn convert_markdown_off_thread(
     md_text: String,
     base_dir: String,
     max_markdown_depth: usize,
