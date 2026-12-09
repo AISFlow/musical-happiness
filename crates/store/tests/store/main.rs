@@ -110,6 +110,7 @@ mod pages;
 mod paper_rag;
 mod password_reset;
 mod person_names;
+mod personal_board_imports;
 mod postgres_catalog_security;
 mod privacy_notice_races;
 mod privacy_notice_sources;

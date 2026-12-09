@@ -238,6 +238,17 @@ impl App {
                 .summary
                 .push_warning(warn.code, warn.item, warn.reason);
         }
+        // Set only where a repeating card was stored, not where each was a duplicate.
+        if appended.board.due_date_property_id != board.due_date_property_id
+            || appended.board.done_when != board.done_when
+        {
+            draft.summary.push_warning(
+                ImportWarningCode::MarkdownDegraded,
+                &board.title,
+                "the board had no due date or done rule, which repeating cards need: the \
+                 import set them, and they hold for every card of the board",
+            );
+        }
         for (uid, title) in appended.skipped_duplicates {
             let item = if title.is_empty() { uid.clone() } else { title };
             draft.summary.push_skipped(

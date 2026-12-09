@@ -97,14 +97,6 @@ pub(super) fn plan_for_existing_board(
 
     let mut plan_summary = ImportSummary::new(draft.format);
     warn_of_unbound_values(draft, &binding, &mut plan_summary);
-    if updated_due != board.due_date_property_id || updated_done != board.done_when {
-        plan_summary.push_warning(
-            ImportWarningCode::MarkdownDegraded,
-            &board.title,
-            "the board had no due date or done rule, which repeating cards need: the import \
-             set them, and they hold for every card of the board",
-        );
-    }
     let blocks = materialize_blocks(
         &board.id,
         &draft.cards,

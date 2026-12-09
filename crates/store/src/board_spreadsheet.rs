@@ -17,6 +17,7 @@ use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::Telling;
 
+mod ics_uids;
 mod personal_imports;
 pub use personal_imports::{
     DiaryDayImport, DiaryImport, DiaryImportOutcome, ICS_UID_FIELD, PersonalBoardAppend,

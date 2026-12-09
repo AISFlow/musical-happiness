@@ -1,7 +1,7 @@
 //! Atomic board card appending (with iCalendar `UID` deduplication) and personal-space
 //! diary entry + photo batch commits for external personal-productivity migrations.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use fvoci_model::{
     Block, BlockError, BlockPatch, BlockType, Body, BodyChange, CardPropertyDefinition, Container,
@@ -10,6 +10,7 @@ use fvoci_model::{
 };
 use serde_json::Value;
 
+use super::ics_uids::{filter_duplicate_ics_blocks, read_existing_ics_uids, repeats};
 use crate::Store;
 use crate::blocks::{self, Written, insert_new_cards};
 use crate::body_versions::BodyWrite;
@@ -37,9 +38,9 @@ pub struct PersonalBoardPlan {
     pub expected_done_when: Option<DoneWhen>,
     /// Updated `card_properties` after adding any missing properties/options.
     pub updated_properties: Vec<CardPropertyDefinition>,
-    /// Updated `due_date_property_id` (set when recurring cards need board rules).
+    /// Updated `due_date_property_id`, set for repeating cards: kept only if one is stored.
     pub updated_due_date_property_id: Option<String>,
-    /// Updated `done_when` (set when recurring cards need board rules).
+    /// Updated `done_when`, set for repeating cards: kept only if one is stored.
     pub updated_done_when: Option<DoneWhen>,
     /// Blocks to append (root cards, nested sub-cards, and card comments).
     pub blocks: Vec<Block>,
@@ -135,6 +136,13 @@ impl Store {
             let existing_uids = read_existing_ics_uids(scope, board_id).await?;
             let (kept_blocks, skipped_duplicates) =
                 filter_duplicate_ics_blocks(plan.blocks, &existing_uids);
+            // The rules a plan sets are for its repeating cards: with none of them left
+            // after the duplicates, the board keeps its own.
+            let (due, done) = if kept_blocks.iter().any(repeats) {
+                (plan.updated_due_date_property_id, plan.updated_done_when)
+            } else {
+                (board.due_date_property_id.clone(), board.done_when.clone())
+            };
             let card_count = kept_blocks
                 .iter()
                 .filter(|b| b.block_type == BlockType::Card)
@@ -153,12 +161,12 @@ impl Store {
             };
             card_room::check_room(scope, board_id, card_count, &first_card.id).await?;
             let board_changed = plan.updated_properties != board.card_properties
-                || plan.updated_due_date_property_id != board.due_date_property_id
-                || plan.updated_done_when != board.done_when;
+                || due != board.due_date_property_id
+                || done != board.done_when;
             if board_changed {
                 board.card_properties = plan.updated_properties;
-                board.due_date_property_id = plan.updated_due_date_property_id;
-                board.done_when = plan.updated_done_when;
+                board.due_date_property_id = due;
+                board.done_when = done;
                 containers::insert_container(scope, &mut board, user_id).await?;
             }
             let written = write_appended_board_blocks(scope, &board, kept_blocks, user_id).await?;
@@ -280,65 +288,6 @@ impl Store {
         })
         .await
     }
-}
-
-async fn read_existing_ics_uids(
-    scope: &mut Scope<'_>,
-    board_id: &str,
-) -> Result<HashSet<String>, StoreError> {
-    let mut sql = scope.sql("SELECT fields->>'icsUid' FROM blocks WHERE container_id = ");
-    sql.bind(Id(board_id))
-        .push_bind(" AND type = ", BlockType::Card.as_str())
-        .push(" AND fields->>'icsUid' IS NOT NULL");
-    let mut uids = HashSet::new();
-    for row in scope.fetch_all(sql).await? {
-        if let Some(uid) = row.opt_text(0)?.filter(|u| !u.is_empty()) {
-            uids.insert(uid);
-        }
-    }
-    Ok(uids)
-}
-
-fn filter_duplicate_ics_blocks(
-    blocks: Vec<Block>,
-    existing_uids: &HashSet<String>,
-) -> (Vec<Block>, Vec<(String, String)>) {
-    let mut skipped_ids = HashSet::new();
-    let mut skipped_duplicates = Vec::new();
-    let mut seen_in_batch = HashSet::new();
-    let mut kept = Vec::with_capacity(blocks.len());
-    for block in blocks {
-        if block.block_type == BlockType::Card
-            && let Some(uid) = block
-                .fields
-                .get(ICS_UID_FIELD)
-                .and_then(Value::as_str)
-                .filter(|u| !u.is_empty())
-            && (existing_uids.contains(uid) || !seen_in_batch.insert(uid.to_owned()))
-        {
-            skipped_ids.insert(block.id);
-            skipped_duplicates.push((uid.to_owned(), block.title));
-            continue;
-        }
-        kept.push(block);
-    }
-    if !skipped_ids.is_empty() {
-        loop {
-            let before = kept.len();
-            kept.retain(|block| {
-                if !block.parent_id.is_empty() && skipped_ids.contains(&block.parent_id) {
-                    skipped_ids.insert(block.id.clone());
-                    false
-                } else {
-                    true
-                }
-            });
-            if kept.len() == before {
-                break;
-            }
-        }
-    }
-    (kept, skipped_duplicates)
 }
 
 async fn write_appended_board_blocks(
