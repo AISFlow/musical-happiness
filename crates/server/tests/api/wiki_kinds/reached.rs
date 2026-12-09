@@ -4,6 +4,14 @@
 
 use fvoci_model::{ContainerKind, ContainerKinds};
 
+/// `path` with the parameters of what no test makes, a paper's citation and a board's
+/// card template, filled with an identifier that names nothing.
+pub(super) fn never_made(path: &str) -> String {
+    const NOTHING: &str = "0190c0de-0000-7000-8000-000000000000";
+    path.replace("{citationId}", NOTHING)
+        .replace("{templateId}", NOTHING)
+}
+
 /// The set of container kinds an operation reaches by what it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Reaches(ContainerKinds);
@@ -21,6 +29,8 @@ impl Reaches {
             .union(ContainerKinds::COURSES),
     );
     /// Boards, wikis, courses and trips alike; a diary named there is not there.
+    /// Boards and wikis: whose cards and pages cite papers.
+    pub(super) const CITING: Self = Self(ContainerKinds::BOARDS.union(ContainerKinds::WIKIS));
     pub(super) const SHARED: Self = Self(ContainerKinds::SHARED);
     /// Boards, wikis and courses alike; a diary named there is not there.
     pub(super) const LINKED: Self = Self(ContainerKinds::LINKED);
@@ -81,6 +91,14 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     // diary's entries are their owner's, and a trip holds no blocks.
     ("addReaction", Reaches::WITH_BLOCKS),
     ("removeReaction", Reaches::WITH_BLOCKS),
+    // The papers a card cites, by the card alone, and those a board's card or a wiki's
+    // page cites, by its container; a course, a trip or a diary cites none.
+    ("listCardCitations", Reaches::BOARDS),
+    ("createCardCitation", Reaches::BOARDS),
+    ("deleteCardCitation", Reaches::BOARDS),
+    ("listBlockCitations", Reaches::CITING),
+    ("createBlockCitation", Reaches::CITING),
+    ("deleteBlockCitation", Reaches::CITING),
     // Its place in the sidebar.
     ("setContainerCategory", Reaches::EVERY),
     ("putCategoryContainer", Reaches::EVERY),

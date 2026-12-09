@@ -29,10 +29,10 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns [`REVERT_CARDS_DENIED`] as [`Reached::require`] does, what
-    /// [`App::check_card_relation_permissions`] refuses of the values set back, and what
-    /// the store refuses: a card that is no live card of the board nor in its trash, a
-    /// template, a next card the card does not name, or a value that is refused (400).
+    /// Returns [`REVERT_CARDS_DENIED`] as [`Reached::require`] does, 403 or 404 for a
+    /// paired board the values set back write to, as for a patch, and what the store
+    /// refuses: a card that is no live card of the board nor in its trash, a template, a
+    /// next card the card does not name, or a value that is refused (400).
     pub async fn revert_cards(
         &self,
         on: &Reached,

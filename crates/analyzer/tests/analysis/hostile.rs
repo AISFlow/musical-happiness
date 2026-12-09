@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use fvoci_analyzer::{analyze, analyze_query};
+use fvoci_analyzer::{analyze, analyze_query, count_steps_during};
 
 use super::{finds, tsquery};
 
@@ -171,6 +171,18 @@ unsafe impl GlobalAlloc for Counting {
         unsafe { System.alloc(layout) }
     }
 
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        ASKED.with(|asked| asked.set(asked.get().saturating_add(layout.size())));
+        // SAFETY: the caller keeps the contract of `alloc_zeroed` for this layout.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        ASKED.with(|asked| asked.set(asked.get().saturating_add(new_size)));
+        // SAFETY: the caller gives a block this allocator gave it with this layout.
+        unsafe { System.realloc(pointer, layout, new_size) }
+    }
+
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         // SAFETY: the caller gives a block this allocator gave it with this layout.
         unsafe { System.dealloc(pointer, layout) }
@@ -180,22 +192,23 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
-/// The bytes this thread asks to allocate while `run` runs: its work, counted. Nearly
-/// every step of the analysis makes something as it goes (the text made uniform, the
-/// lattice of each span of Korean, every token and lexeme), so the count grows as the
-/// work does. A pass that went back over the text and made nothing is not counted:
-/// that is what the measurement of time is for.
-fn asked_during<T>(run: impl FnOnce() -> T) -> usize {
+/// Measures `(allocated_bytes, work_steps)` on this thread while `run` runs.
+fn work_during<T>(run: impl FnOnce() -> T) -> (usize, u64) {
     let before = ASKED.with(Cell::get);
-    drop(black_box(run()));
-    ASKED.with(Cell::get) - before
+    let (steps, out) = count_steps_during(run);
+    drop(black_box(out));
+    (ASKED.with(Cell::get) - before, steps)
 }
 
 /// How many times the work of the text of eight times the pieces may be that of the
-/// shorter. A linear analysis asks for eight times the bytes (less, for what it asks
-/// once whatever the length), and its growing buffers too, since eight is a power of
+/// shorter. A linear analysis asks for eight times the bytes and steps (less, for what it
+/// does once whatever the length), and its growing buffers too, since eight is a power of
 /// two; a square asks for sixty-four.
 const MOST_GROWTH: usize = 16;
+
+/// Shorter query length below `MAX_QUERY_CHARS` (`1_024`) so `8 * QUERY_SHORT <= 1_024`
+/// exercises `Query::new` and `Query::tsquery` across an 8x input growth without clipping.
+const QUERY_SHORT: usize = 64;
 
 /// What an analysis that went back over the rest of the text at every character would
 /// ask for: the square of the text, which the count must tell from a line.
@@ -205,33 +218,76 @@ fn copies_every_rest(text: &str) {
     }
 }
 
+/// Non-allocating quadratic loop: proves a step counter catches O(n^2) CPU work that
+/// allocates zero bytes.
+fn scans_every_pair(text: &str) -> u64 {
+    let bytes = text.as_bytes();
+    let mut steps = 0_u64;
+    for i in 0..bytes.len() {
+        for j in i..bytes.len() {
+            black_box(bytes[i] ^ bytes[j]);
+            steps += 1;
+        }
+    }
+    steps
+}
+
 #[test]
 fn the_work_of_a_long_hostile_text_grows_with_its_length() {
     fvoci_analyzer::load();
     let (short, long) = ("a".repeat(SHORT), "a".repeat(8 * SHORT));
-    let (short_square, long_square) = (
-        asked_during(|| copies_every_rest(&short)),
-        asked_during(|| copies_every_rest(&long)),
+    let ((short_square, _), (long_square, _)) = (
+        work_during(|| copies_every_rest(&short)),
+        work_during(|| copies_every_rest(&long)),
     );
     assert!(
         long_square > MOST_GROWTH * short_square,
-        "the count tells a square from a line: {short_square} B, then {long_square} B"
+        "the byte count tells a square from a line: {short_square} B, then {long_square} B"
     );
+    let (short_noalloc_bytes, _) = work_during(|| scans_every_pair(&short[..128]));
+    assert_eq!(short_noalloc_bytes, 0, "control loop allocates zero bytes");
+    let (short_noalloc_steps, long_noalloc_steps) = (
+        scans_every_pair(&short[..128]),
+        scans_every_pair(&long[..1024]),
+    );
+    assert!(
+        long_noalloc_steps > u64::try_from(MOST_GROWTH).expect("fits") * short_noalloc_steps,
+        "step counter distinguishes non-allocating quadratic work"
+    );
+
+    let max_step_growth = u64::try_from(MOST_GROWTH).expect("fits");
     for (name, make) in HOSTILE {
         let (short, long) = (make(SHORT), make(8 * SHORT));
         let index = [
-            asked_during(|| analyze(&short)),
-            asked_during(|| analyze(&long)),
+            work_during(|| analyze(&short)),
+            work_during(|| analyze(&long)),
         ];
-        let query = [
-            asked_during(|| analyze_query(&short)),
-            asked_during(|| analyze_query(&long)),
+        let query_cut = [
+            work_during(|| analyze_query(&short)),
+            work_during(|| analyze_query(&long)),
         ];
-        for (kind, [short_work, long_work]) in [("for the index", index), ("as a query", query)] {
+        // Query-only work below the 1,024-char cap (exercises Query::new + tsquery).
+        let (q_short, q_long) = (make(QUERY_SHORT), make(8 * QUERY_SHORT));
+        let query_full = [
+            work_during(|| analyze_query(&q_short).map(|q| q.tsquery())),
+            work_during(|| analyze_query(&q_long).map(|q| q.tsquery())),
+        ];
+        for (kind, [(short_bytes, short_steps), (long_bytes, long_steps)]) in [
+            ("for the index", index),
+            ("as a bounded query", query_cut),
+            ("as an unclipped query+tsquery", query_full),
+        ] {
             assert!(
-                long_work <= MOST_GROWTH * short_work,
-                "{name}, {kind}: {short_work} B for {SHORT} pieces, {long_work} B for \
-                 eight times as many"
+                long_bytes <= MOST_GROWTH * short_bytes.max(1),
+                "{name}, {kind}: {short_bytes} B -> {long_bytes} B"
+            );
+            assert!(
+                short_steps > 0,
+                "{name}, {kind}: work steps must be non-zero"
+            );
+            assert!(
+                long_steps <= max_step_growth * short_steps,
+                "{name}, {kind}: {short_steps} steps -> {long_steps} steps"
             );
         }
     }
