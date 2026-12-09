@@ -13722,7 +13722,7 @@
             "description": "`card` or `wiki_page`."
           },
           "title": {
-            "description": "Citation title visible to every reader of the card/wiki page.",
+            "description": "Citation title, for every reader of the card or wiki page; a file cited alone\nhas none for a reader who may not open the file (its title is its name).",
             "type": [
               "string",
               "null"

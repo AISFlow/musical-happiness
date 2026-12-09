@@ -185,7 +185,7 @@
             >
               <div class="min-w-0 flex-1">
                 <p class="text-sm font-medium text-foreground">
-                  {cite.title || cite.citekey || cite.id}
+                  {cite.title || cite.citekey || m.library_untitled()}
                 </p>
                 <p class="text-xs text-muted-foreground">
                   {[
