@@ -84,6 +84,7 @@ describe('the import formats', () => {
       'fvoci',
       'trello',
       'notion',
+      'obsidian',
       'confluence',
       'jira',
       'linear',

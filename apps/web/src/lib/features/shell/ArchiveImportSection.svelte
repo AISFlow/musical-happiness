@@ -25,12 +25,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import type { PackFolderError } from './folder-zip.ts';
-  import {
-    ACCEPT_BY_FORMAT,
-    FOLDER_FORMATS,
-    FORMAT_LABELS,
-    importHint,
-  } from './import-formats.ts';
+  import { ACCEPT_BY_FORMAT, FOLDER_FORMATS, FORMAT_LABELS, importHint } from './import-formats.ts';
   import { migrationOpener } from './migration-opener.ts';
   import SettingChoice from './SettingChoice.svelte';
 
