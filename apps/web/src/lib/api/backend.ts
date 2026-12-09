@@ -10,7 +10,6 @@ import {
   type LegalLinks,
   type LegalPolicy,
 } from '../logic/legal-links.ts';
-import { readRecurrence } from '../logic/recurrence.ts';
 import type {
   BlockPatch,
   BoardView,
@@ -57,7 +56,6 @@ import type {
   PersonalPrivacy,
   PublicLink,
   PublicLinkChange,
-  TodayCardItem,
   UploadedFile,
   UploadOptions,
   User,
@@ -73,7 +71,7 @@ import { ServerBlocks } from './block-requests.ts';
 import { ServerBulk } from './bulk-requests.ts';
 import { ServerContainers } from './container-requests.ts';
 import { ClientConfig, mapBasemapOf, ServerContentSearch } from './content-search.ts';
-import { settingsChangeOf, settingsOf, userOf, type Schemas } from './convert.ts';
+import { settingsChangeOf, settingsOf, todayCardOf, userOf, type Schemas } from './convert.ts';
 import { Http } from './http.ts';
 import { LiveChanges } from './live.ts';
 import { JournalRequests } from './journal-requests.ts';
@@ -492,10 +490,4 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
     super.enter(workspaceId);
     this.#live.enter(workspaceId);
   }
-}
-
-function todayCardOf(card: Schemas['TodayCardItem']): TodayCardItem {
-  const { recurrence: raw, ...rest } = card;
-  const recurrence = readRecurrence(raw);
-  return recurrence ? { ...rest, recurrence } : rest;
 }

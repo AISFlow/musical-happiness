@@ -51,7 +51,7 @@ import type {
 
 import { changeName, keepSettings, settingsOf } from './account.ts';
 import { MemoryAssistant } from './assistant.ts';
-import { MemoryBoardBackend } from './backend-board.ts';
+import { MemoryBoardBackend, type MemoryMethodName } from './backend-board.ts';
 import * as boardAuth from './board-authority.ts';
 import { openMemoryRoom } from './bodies.ts';
 import { MemoryBodyVersions } from './body-versions.ts';
@@ -264,23 +264,21 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     storeScreenState(this.world, this.userId, updated, deleted);
   }
   async boards(workspaceId: string): Promise<Container[]> {
-    await this.gate('boards');
-    this.#checkNotSuspended();
-    spaces.checkWorkspace(this.world, this.userId, workspaceId);
-    return containerOps.boardsOfMemoryWorkspace(this, workspaceId);
+    return this.#listed('boards', workspaceId);
   }
   /** The trips the reader reads, with the boards: none of the code of a trip (`trips.ts`) for it. */
   async tripList(workspaceId: string): Promise<Container[]> {
-    await this.gate('tripList');
-    this.#checkNotSuspended();
-    spaces.checkWorkspace(this.world, this.userId, workspaceId);
-    return containerOps.boardsOfMemoryWorkspace(this, workspaceId, 'trip');
+    return this.#listed('tripList', workspaceId, 'trip');
   }
   async journalList(workspaceId: string): Promise<Container[]> {
-    await this.gate('journalList');
+    return this.#listed('journalList', workspaceId, 'journal');
+  }
+  /** The containers of `kind` (boards unless said) of the workspace the reader reads. */
+  async #listed(method: MemoryMethodName, workspaceId: string, kind?: 'trip' | 'journal') {
+    await this.gate(method);
     this.#checkNotSuspended();
     spaces.checkWorkspace(this.world, this.userId, workspaceId);
-    return containerOps.boardsOfMemoryWorkspace(this, workspaceId, 'journal');
+    return containerOps.boardsOfMemoryWorkspace(this, workspaceId, kind);
   }
   async trashRetentionDays(): Promise<number> {
     await this.gate('trashRetentionDays');

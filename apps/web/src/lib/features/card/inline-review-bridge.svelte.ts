@@ -82,4 +82,29 @@ export class InlineReviewBridge {
   openSuggestion(id: string, anchor: HTMLElement): void {
     this.clickedSuggestion = { id, rect: anchor.getBoundingClientRect(), seq: ++this.#seq };
   }
+
+  /**
+   * What the editor of a body tells the review: nothing while the body is not reviewed,
+   * and a range chosen for a comment only by who may comment.
+   */
+  editorHooks(enabled: boolean, canComment: boolean) {
+    return {
+      onRequestInlineComment:
+        enabled && canComment
+          ? (picked: InlineCommentSelection) => {
+              this.requestComment(picked);
+            }
+          : undefined,
+      onClickInlineThread: enabled
+        ? (id: string) => {
+            this.openThread(id);
+          }
+        : undefined,
+      onClickSuggestion: enabled
+        ? (id: string, anchor: HTMLElement) => {
+            this.openSuggestion(id, anchor);
+          }
+        : undefined,
+    };
+  }
 }
