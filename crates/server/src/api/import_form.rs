@@ -6,10 +6,10 @@
 //! is left of a refused request is read and thrown away so that the client reads the
 //! refusal, unless it waits to be told it may send it (`Expect: 100-continue`).
 
-use axum::extract::multipart::{Field, MultipartRejection};
+use axum::extract::multipart::{Field, MultipartError, MultipartRejection};
 use axum::extract::{DefaultBodyLimit, Multipart};
-use axum::http::HeaderMap;
 use axum::http::header::CONTENT_LENGTH;
+use axum::http::{HeaderMap, StatusCode};
 use fvoci_model::CleanFilename;
 
 use super::file_part::file_name_of;
@@ -73,8 +73,9 @@ pub(super) async fn refuse_unread(
 /// # Errors
 ///
 /// Returns 413 for a file past `max_bytes` (before the body is read, when the request
-/// says its length), 400 for a body that is no form, a form of more than 8 parts or with
-/// two files, no file, a text that is not UTF-8, and a part that sends nothing for a
+/// says its length, and for a body past the route's limit), 400 for a body that is no
+/// form, a form of more than 8 parts or with two files, no file, a text that is not
+/// UTF-8 or longer than 1 KiB (naming its part), and a part that sends nothing for a
 /// minute.
 pub(super) async fn read(
     headers: &HeaderMap,
@@ -117,7 +118,7 @@ async fn read_parts(
         tokio::time::timeout(crate::app::PART_IDLE_TIMEOUT, multipart.next_field())
             .await
             .map_err(|_| AppError::bad_request("the upload timed out waiting for data"))?
-            .map_err(|error| AppError::bad_request(error.to_string()))?
+            .map_err(|error| unreadable(&error, max_bytes, &error))?
     {
         parts += 1;
         if parts > MOST_PARTS {
@@ -136,16 +137,21 @@ async fn read_parts(
                     AppError::bad_request("missing `file` upload part").with_parameter(FILE_PART)
                 );
             };
-            file = Some((file_name, bounded(field, max_bytes).await?));
+            let too_large =
+                || AppError::payload_too_large(max_bytes).with_reason(Reason::FileTooLarge);
+            file = Some((
+                file_name,
+                bounded(field, (max_bytes, too_large), max_bytes).await?,
+            ));
         } else if let Some(text) = texts.iter().find(|text| **text == name) {
-            let bytes = bounded(field, TEXT_PART_BYTES).await?;
+            let bytes = bounded(field, text_bound(text), max_bytes).await?;
             let value = String::from_utf8(bytes).map_err(|_| {
                 AppError::bad_request(format_args!("`{text}` must be valid UTF-8"))
                     .with_parameter(text)
             })?;
             read_texts.push((*text, value));
         } else {
-            bounded(field, TEXT_PART_BYTES).await?;
+            bounded(field, text_bound(&name), max_bytes).await?;
         }
     }
     let Some((file_name, bytes)) = file else {
@@ -161,18 +167,45 @@ async fn read_parts(
     })
 }
 
-/// The bytes of a part, refused once they pass `max_bytes`.
-async fn bounded(mut field: Field<'_>, max_bytes: u64) -> Result<Vec<u8>, AppError> {
+/// The bound of the text part `name`: 1 KiB, past which it is refused as a request
+/// that names it (400), never as a file too large.
+fn text_bound(name: &str) -> (u64, impl Fn() -> AppError + '_) {
+    let refused = move || {
+        AppError::bad_request(format_args!(
+            "`{name}` is longer than {TEXT_PART_BYTES} bytes"
+        ))
+        .with_parameter(name)
+    };
+    (TEXT_PART_BYTES, refused)
+}
+
+/// A form that could not be read: 413 of the file's `max_bytes` where its body passed
+/// the route's limit (a body that says no length is stopped there), else 400.
+fn unreadable(error: &MultipartError, max_bytes: u64, why: impl std::fmt::Display) -> AppError {
+    if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        AppError::payload_too_large(max_bytes).with_reason(Reason::FileTooLarge)
+    } else {
+        AppError::bad_request(why)
+    }
+}
+
+/// The bytes of a part, refused by `refused` once they pass `most`; `max_bytes` is the
+/// file's, which a body past the route's limit is refused by.
+async fn bounded(
+    mut field: Field<'_>,
+    (most, refused): (u64, impl Fn() -> AppError),
+    max_bytes: u64,
+) -> Result<Vec<u8>, AppError> {
     let mut out = Vec::new();
     let mut received = 0_u64;
     while let Some(chunk) = tokio::time::timeout(crate::app::PART_IDLE_TIMEOUT, field.chunk())
         .await
         .map_err(|_| AppError::bad_request("the upload timed out waiting for data"))?
-        .map_err(|_| AppError::bad_request("the upload field could not be read"))?
+        .map_err(|error| unreadable(&error, max_bytes, "the upload field could not be read"))?
     {
         received = received.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
-        if received > max_bytes {
-            return Err(AppError::payload_too_large(max_bytes).with_reason(Reason::FileTooLarge));
+        if received > most {
+            return Err(refused());
         }
         out.extend_from_slice(&chunk);
     }

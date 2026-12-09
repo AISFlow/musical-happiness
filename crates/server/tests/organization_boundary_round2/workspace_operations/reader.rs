@@ -125,5 +125,12 @@ async fn exercise_imports(case: &mut Case, site: &str) {
         .run("snapshotReaderItems", &[], json!({"itemIds": [bookmark]}))
         .await
         .value();
-    assert_ne!(read["items"][0]["canonicalUrl"], "", "{read}");
+    let read_items = read["items"].as_array().expect("the items");
+    assert_eq!(read_items.len(), 1, "{read}");
+    assert!(
+        read_items[0]["canonicalUrl"]
+            .as_str()
+            .is_some_and(|url| !url.is_empty()),
+        "its page was read: {read}"
+    );
 }

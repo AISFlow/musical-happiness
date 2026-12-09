@@ -69,9 +69,13 @@ async fn opml_feeds_are_kept_unread_each_once_and_none_that_is_not_public() {
         .await
         .ok_json();
     assert_eq!(
-        (answer["added"].as_u64(), answer["skipped"].as_u64()),
-        (Some(1), Some(3)),
-        "{answer}"
+        (
+            answer["added"].as_u64(),
+            answer["existing"].as_u64(),
+            answer["skipped"].as_u64()
+        ),
+        (Some(1), Some(1), Some(3)),
+        "the address the file names again is counted as there: {answer}"
     );
     assert_eq!(codes(&answer), ["refused_address"; 3]);
     let list: Value = ts
@@ -90,7 +94,7 @@ async fn opml_feeds_are_kept_unread_each_once_and_none_that_is_not_public() {
     );
     assert!(
         site.asked().is_empty(),
-        "nothing was sent: {:?}",
+        "nothing was sent to the address refused: {:?}",
         site.asked()
     );
 
@@ -99,7 +103,7 @@ async fn opml_feeds_are_kept_unread_each_once_and_none_that_is_not_public() {
         .ok_json();
     assert_eq!(
         (again["added"].as_u64(), again["existing"].as_u64()),
-        (Some(0), Some(1))
+        (Some(0), Some(2))
     );
 
     let many = (0..205).fold(String::new(), |mut all, n| {
@@ -385,6 +389,35 @@ async fn an_import_past_its_bounds_is_refused_before_it_is_kept() {
     import(&ts.client, path, ("big.opml", large), &[])
         .await
         .check_status(StatusCode::PAYLOAD_TOO_LARGE);
+    for (to, name) in [
+        ("/reader/import-bookmarks", "big.html"),
+        ("/catalogs/import-places", "big.json"),
+    ] {
+        let large = vec![b' '; 16 * 1024 * 1024 + 1];
+        let refused = import(&ts.client, (TEST_WS, to), (name, large), &[]).await;
+        refused.check_status(StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(refused.error_reason(), "file_too_large", "{to}");
+    }
+    let long = "x".repeat(1025);
+    import(
+        &ts.client,
+        (TEST_WS, "/catalogs/import-places"),
+        ("x.csv", b"Title\nx\n".to_vec()),
+        &[("catalogId", long.as_str())],
+    )
+    .await
+    .check_status(StatusCode::BAD_REQUEST);
+    import(
+        &ts.client,
+        (TEST_WS, "/reader/import-bookmarks"),
+        (
+            "feeds.html",
+            opml("<outline xmlUrl=\"https://example.com/f\"/>"),
+        ),
+        &[],
+    )
+    .await
+    .check_status(StatusCode::UNPROCESSABLE_ENTITY);
     let parts: Vec<(&str, &str)> = (0..8).map(|_| ("extra", "x")).collect();
     import(&ts.client, path, ("f.opml", opml("")), &parts)
         .await
@@ -484,6 +517,149 @@ async fn what_an_import_made_stays_through_the_trash_and_back() {
             catalog["placedCount"].as_u64()
         ),
         (Some(3), Some(2))
+    );
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn an_imported_feed_is_sent_nothing_until_its_first_refresh() {
+    let (ts, site) = with_a_site().await;
+    let file = opml(&format!(
+        "<outline text=\"Site\" xmlUrl=\"{}\"/>",
+        site.at("/feed.xml")
+    ));
+    let answer: Value = import(
+        &ts.client,
+        (TEST_WS, "/reader/import-opml"),
+        ("f.opml", file),
+        &[],
+    )
+    .await
+    .ok_json();
+    assert_eq!(answer["added"], 1, "a feed that would answer: {answer}");
+    assert!(site.asked().is_empty(), "{:?}", site.asked());
+    ts.client
+        .post(&format!("{TEST_WS}/reader/refresh"), &json!({}))
+        .await
+        .check_ok();
+    assert_eq!(site.asked(), ["/feed.xml"], "read at its first refresh");
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn an_import_of_a_user_running_one_is_refused_before_its_file_is_read() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let me = ts.client.me().await;
+    let running = ts.app.start_import(&me.id).expect("a place");
+    for (to, name, bytes) in [
+        ("/reader/import-opml", "f.opml", opml("")),
+        ("/reader/import-bookmarks", "b.html", BROWSER.into()),
+        ("/catalogs/import-places", "p.json", TAKEOUT.into()),
+    ] {
+        let refused = import(&ts.client, (TEST_WS, to), (name, bytes), &[]).await;
+        refused.check_status(StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(refused.error_reason(), "import_running", "{to}");
+    }
+    drop(running);
+    import(
+        &ts.client,
+        (TEST_WS, "/reader/import-opml"),
+        ("f.opml", opml("")),
+        &[],
+    )
+    .await
+    .check_ok();
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn snapshots_past_the_fetches_a_user_may_ask_for_are_not_tried() {
+    let (ts, site) = with_a_site().await;
+    let rows = (0..14).fold(String::from("url\n"), |mut all, n| {
+        all.push_str(&site.at(&format!("/missing/{n}")));
+        all.push('\n');
+        all
+    });
+    let path = (TEST_WS, "/reader/import-bookmarks");
+    let imported: Value = import(&ts.client, path, ("gone.csv", rows.into()), &[])
+        .await
+        .ok_json();
+    assert_eq!(imported["added"], 14, "{imported}");
+    let ids: Vec<String> = items(&ts.client, TEST_WS)
+        .await
+        .iter()
+        .map(|item| item["id"].as_str().expect("an id").to_owned())
+        .collect();
+    let snapshots = format!("{TEST_WS}/reader/import-bookmarks/snapshots");
+    // The allowance is ten at once, and one more each two seconds.
+    for some in [&ids[0..5], &ids[5..9]] {
+        let read: Value = ts
+            .client
+            .post(&snapshots, &json!({"itemIds": some}))
+            .await
+            .ok_json();
+        assert_eq!(read["missed"].as_array().map(Vec::len), Some(some.len()));
+    }
+    let late: Value = ts
+        .client
+        .post(&snapshots, &json!({"itemIds": &ids[9..14]}))
+        .await
+        .ok_json();
+    let busy: Vec<&str> = late["missed"]
+        .as_array()
+        .expect("missed")
+        .iter()
+        .filter(|one| one["code"] == "busy")
+        .map(|one| one["itemId"].as_str().expect("an id"))
+        .collect();
+    assert!((1..=4).contains(&busy.len()), "{late}");
+    let tried = site.asked().len();
+    assert_eq!(
+        tried,
+        14 - busy.len(),
+        "a page past the allowance is not fetched"
+    );
+    for item in late["items"].as_array().expect("items") {
+        assert_eq!(item["canonicalUrl"], "", "answered as it was: {item}");
+    }
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_place_past_a_full_catalog_named_twice_is_past_it_twice() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let path = (TEST_WS, "/catalogs/import-places");
+    let list = |from: usize| {
+        (from..from + 5_000).fold(String::from("Title,URL\n"), |mut all, n| {
+            all.push_str(&format!("Place {n},\n"));
+            all
+        })
+    };
+    let first: Value = import(&ts.client, path, ("Full.csv", list(0).into()), &[])
+        .await
+        .ok_json();
+    let catalog = first["catalog"]["id"].as_str().expect("its id").to_owned();
+    let into = [("catalogId", catalog.as_str())];
+    let second: Value = import(&ts.client, path, ("Full.csv", list(5_000).into()), &into)
+        .await
+        .ok_json();
+    assert_eq!(
+        second["added"], 5_000,
+        "the catalog is full: {}",
+        second["catalog"]
+    );
+    let twice = b"Title,URL\nOne more,\nOne more,\n".to_vec();
+    let past: Value = import(&ts.client, path, ("Full.csv", twice), &into)
+        .await
+        .ok_json();
+    assert_eq!(
+        (
+            past["added"].as_u64(),
+            past["existing"].as_u64(),
+            past["overLimit"].as_u64()
+        ),
+        (Some(0), Some(0), Some(2)),
+        "never there, so never already there: {past}"
     );
     ts.teardown().await;
 }
