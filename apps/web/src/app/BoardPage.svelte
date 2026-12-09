@@ -39,6 +39,7 @@
   import { pageBannerChunk } from '$lib/components/page-banner/banner-chunk.ts';
   import type { CoverMenu } from '$lib/components/page-banner/cover-menu.ts';
   import AcademicRnrStudioHost from '$lib/features/academic-rnr/AcademicRnrStudioHost.svelte';
+  import CardAiAutofillAction from '$lib/features/ai/CardAiAutofillAction.svelte';
   import ViewHeader from '$lib/features/view-header/ViewHeader.svelte';
   import { boardAppearanceMenu } from '$lib/features/view-header/view-export.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
@@ -47,6 +48,7 @@
   import { pane } from '$lib/layout/room.svelte.ts';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { propertiesThatMeetFilterGroup } from '$lib/logic/filter.ts';
+  import { provideBoardAutofillOpener } from '$lib/state/board-autofill.svelte.ts';
   import { boardPresence } from '$lib/state/board-presence.svelte.ts';
   import { newCardDraft } from '$lib/state/card-drafts.ts';
   import { whileHere } from '$lib/state/here.ts';
@@ -61,6 +63,8 @@
   import { cardIdOf, isSharedRoute, workspaceIdOf, type Router } from './router.svelte.ts';
 
   let { workspace, router }: { workspace: Workspace; router: Router } = $props();
+
+  const autofillOpener = provideBoardAutofillOpener();
 
   $effect.pre(() => {
     referenceTitles(workspace).places = referencePlaces(router);
@@ -469,6 +473,7 @@
     {/snippet}
   </LazyDialog>
   <AcademicRnrStudioHost bind:open={rnrOpen} {board} />
+  <CardAiAutofillAction board={shownBoard} opener={autofillOpener} />
   <LazyDialog chunk={insightsChunk} bind:open={insightsOpen}>
     {#snippet children(BoardInsightsDialog)}
       <BoardInsightsDialog

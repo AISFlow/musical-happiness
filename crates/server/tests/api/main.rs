@@ -22,6 +22,8 @@ mod admin;
 mod admins;
 mod ai;
 mod ai_attachments;
+mod ai_autofill;
+mod ai_workspace;
 mod alone;
 mod api_tokens;
 mod api_tokens_append;

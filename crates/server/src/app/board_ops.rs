@@ -359,7 +359,7 @@ impl App {
     /// The cards of the board with these identifiers, in their order: one that is not
     /// there, of another board or a block of another type is not found, as the path
     /// names the board; so is text that is no identifier.
-    async fn cards_of_board(
+    pub(super) async fn cards_of_board(
         &self,
         board_id: &str,
         card_ids: &[String],

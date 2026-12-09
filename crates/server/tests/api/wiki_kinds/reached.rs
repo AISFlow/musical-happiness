@@ -176,6 +176,7 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("deleteCardAttachment", Reaches::BOARDS),
     ("restoreCardAttachment", Reaches::BOARDS),
     ("batchPatchCards", Reaches::BOARDS),
+    ("aiAutofillBoard", Reaches::BOARDS),
     ("revertCards", Reaches::BOARDS),
     ("getBoardCardPreviews", Reaches::BOARDS),
     ("getBoardViews", Reaches::BOARDS),

@@ -98,6 +98,8 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
     ("GET", "/entry", "getWorkspaceEntry"),
     ("GET", "/ai", "getAiStatus"),
     ("POST", "/ai/assist", "aiAssist"),
+    ("POST", "/ai/ask", "aiAskWorkspace"),
+    ("POST", "/boards/{boardId}/ai-autofill", "aiAutofillBoard"),
     (
         "GET",
         "/containers/{containerId}/files",

@@ -2353,6 +2353,150 @@
         ],
         "type": "string"
       },
+      "BoardAiAutofillItem": {
+        "description": "Per-card result entry returned by board AI property autofill.",
+        "properties": {
+          "cardId": {
+            "description": "Target card identifier.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Machine-readable reason when `status` is `skipped` or `failed`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/BoardAiAutofillStatus",
+            "description": "Whether the card's property was updated, skipped, or failed."
+          },
+          "value": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BoardAiAutofillValue",
+                "description": "Written value when `status` is `updated`; `None` otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "cardId",
+          "status",
+          "value"
+        ],
+        "type": "object"
+      },
+      "BoardAiAutofillPreset": {
+        "description": "Preset instructions for board AI property autofill.",
+        "enum": [
+          "summary",
+          "keywords",
+          "action_items",
+          "custom"
+        ],
+        "type": "string"
+      },
+      "BoardAiAutofillRequest": {
+        "additionalProperties": false,
+        "description": "Request payload for board AI property autofill (`POST /w/{workspaceId}/boards/{boardId}/ai-autofill`).",
+        "properties": {
+          "cardIds": {
+            "description": "Target card UUIDs on the board (`1..=20`, unique).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          "customInstruction": {
+            "description": "Custom instruction required when `preset` is `custom` (`<= 300` chars).",
+            "maxLength": 300,
+            "type": "string"
+          },
+          "language": {
+            "description": "Optional BCP 47 language tag for generated text (`ko`, `en-US`).",
+            "maxLength": 35,
+            "type": "string"
+          },
+          "preset": {
+            "$ref": "#/components/schemas/BoardAiAutofillPreset",
+            "description": "Autofill instruction preset."
+          },
+          "propertyId": {
+            "description": "Writable `text` or `multiSelect` property ID defined on the board.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "cardIds",
+          "propertyId",
+          "preset"
+        ],
+        "type": "object"
+      },
+      "BoardAiAutofillResult": {
+        "description": "Result returned by board AI property autofill (`POST /w/{workspaceId}/boards/{boardId}/ai-autofill`).",
+        "properties": {
+          "items": {
+            "description": "Per-card autofill outcomes in the request's `cardIds` order.",
+            "items": {
+              "$ref": "#/components/schemas/BoardAiAutofillItem"
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "Model name that generated the values.",
+            "type": "string"
+          },
+          "propertyId": {
+            "description": "Board property identifier that was filled.",
+            "type": "string"
+          },
+          "provider": {
+            "description": "Provider name (`anthropic`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "model",
+          "propertyId",
+          "provider"
+        ],
+        "type": "object"
+      },
+      "BoardAiAutofillStatus": {
+        "description": "Outcome for one card in a board AI property autofill response.",
+        "enum": [
+          "updated",
+          "skipped",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "BoardAiAutofillValue": {
+        "description": "Typed property value written by board AI autofill (`text` string or `multiSelect` option IDs).",
+        "oneOf": [
+          {
+            "description": "Generated plain-text value for a `text` property.",
+            "type": "string"
+          },
+          {
+            "description": "Matched option IDs for a `multiSelect` property.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        ]
+      },
       "BoardComputed": {
         "description": "The values a board's server computes for its cards: by card, by property, each card's\nformulas and rollups that come to something (a property that comes to nothing for a\ncard is left out of it, and a card without any is left out).",
         "properties": {
@@ -27237,6 +27381,144 @@
         ],
         "type": "object"
       },
+      "WorkspaceAiAskRequest": {
+        "additionalProperties": false,
+        "description": "Request payload for workspace-wide cited AI Q&A (`POST /w/{workspaceId}/ai/ask`).",
+        "properties": {
+          "includeKinds": {
+            "description": "Optional container kinds restricting retrieval (`board`, `wiki`, `course`; empty means all).",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceAiKind"
+            },
+            "type": "array"
+          },
+          "language": {
+            "description": "Optional BCP 47 language tag for the answer (`ko`, `en-US`).",
+            "maxLength": 35,
+            "type": "string"
+          },
+          "question": {
+            "description": "Natural-language question asked across readable workspace documents (1..=1000 chars).",
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "scopeContainerIds": {
+            "description": "Optional container UUIDs restricting retrieval to specific readable containers (`<= 10`).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "type": "object"
+      },
+      "WorkspaceAiAskResult": {
+        "description": "Grounded answer returned by workspace-wide AI Q&A (`POST /w/{workspaceId}/ai/ask`).",
+        "properties": {
+          "answerMarkdown": {
+            "description": "Grounded Markdown answer with inline `[1]`, `[2]` citations; empty, with no\ncitation, when nothing readable matched (the reader says so in its own words).",
+            "type": "string"
+          },
+          "citations": {
+            "description": "Numbered source documents provided as context, in citation order.",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceAiCitation"
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "Model name that answered (or configured model when no snippets matched).",
+            "type": "string"
+          },
+          "provider": {
+            "description": "Provider name (`anthropic`).",
+            "type": "string"
+          },
+          "truncated": {
+            "description": "True when the answer stopped at its output length ceiling.",
+            "type": "boolean"
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiUsage",
+                "description": "Token usage when the provider was called; `None` when short-circuited on zero matches."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "answerMarkdown",
+          "citations",
+          "model",
+          "provider",
+          "truncated",
+          "usage"
+        ],
+        "type": "object"
+      },
+      "WorkspaceAiCitation": {
+        "description": "One numbered source document cited by a workspace AI Q&A response.",
+        "properties": {
+          "blockId": {
+            "description": "Identifier of the source card, wiki page, or course unit.",
+            "type": "string"
+          },
+          "containerId": {
+            "description": "Identifier of the source board, wiki, or course container.",
+            "type": "string"
+          },
+          "containerKind": {
+            "$ref": "#/components/schemas/WorkspaceAiKind",
+            "description": "Kind of the source container (`board`, `wiki`, or `course`)."
+          },
+          "containerTitle": {
+            "description": "Display title of the source container (empty when untitled).",
+            "type": "string"
+          },
+          "excerpt": {
+            "description": "Short bounded excerpt from the source document around the matched context.",
+            "type": "string"
+          },
+          "index": {
+            "description": "One-based citation marker matching `[index]` in `answerMarkdown`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "description": "Display title of the source block.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "blockId",
+          "containerId",
+          "containerKind",
+          "containerTitle",
+          "excerpt",
+          "index",
+          "title"
+        ],
+        "type": "object"
+      },
+      "WorkspaceAiKind": {
+        "description": "Container kinds eligible for workspace-wide AI Q&A (`diary`, `trip`, `journal` cannot be).",
+        "enum": [
+          "board",
+          "wiki",
+          "course"
+        ],
+        "type": "string"
+      },
       "WorkspaceEntry": {
         "description": "A workspace as its member enters it: what `getWorkspaceUsers` (without a search),\n`getCategories` and the list of each kind of container answer, read together.",
         "properties": {
@@ -37413,6 +37695,59 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/ai/ask": {
+      "post": {
+        "description": "Retrieves up to 8 highest-relevance snippets (each <= 1,500 chars, <= 12,000 chars total)\nin SQL from readable non-diary, non-template boards, wikis, and courses in the workspace,\nand returns a grounded Markdown answer with clickable `[1]..[N]` citations. Diaries and\nprivate containers the caller cannot read are excluded in SQL and rejected (404) if named\nin `scopeContainerIds`. Every ask counts against the caller's search allowance and the\nhourly AI limits before anything is read; the sources are read within the time of a\nsearch (503 `search_unavailable` otherwise). Returns an empty answer without citations,\nand without calling the external provider, when zero readable snippets match.",
+        "operationId": "aiAskWorkspace",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceAiAskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceAiAskResult"
+                }
+              }
+            },
+            "description": "Grounded Markdown answer with numbered source citations."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Ask the AI assistant across readable workspace documents",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/ai/assist": {
       "post": {
         "description": "Sends the title and the plain text of the body (mentions and references left out, up\nto 60,000 characters together) of a card of a board, a page of a wiki, or a unit of a\ncourse that the user reads, together with the extracted text of files currently\nattached to the block (up to 24 KiB UTF-8, unless `includeAttachments` is `false`),\nand what is asked (`action`, and `prompt`, the user's own words), to the provider of\nthe organization's assistant, and answers with its suggestion. The `quiz` action is\navailable for course units alone (400 at `action` for a card or a page). Nothing of\nthe block is changed: the user takes the suggestion, or leaves it. A guest of the\nworkspace is not answered, as the workspace is not there for them (404). A block of\nanother container, a block that is no card, page, or course unit, and anything of a\ndiary (including its attachments) are not found (404), and nothing is sent; who may\nsee a container but not read it is refused (403). Then the organization's settings are\nasked: the assistant turned off is 403 (`ai_disabled`), no key to use 503\n(`ai_not_configured`), a key that does not open 503 (`ai_key_unreadable`). Then a\nblock to be rewritten whole (`improve`) whose title and body together run past the\n60,000 characters the assistant is given is refused (400, at `blockId`, `too_long`):\nthe title takes its share first, so a long title leaves the body less, and a body that\ndoes not fit in what is left is cut, and the rewrite of a cut document could not\nreplace the body. A summary, checklist, or quiz of it is answered. Then the hourly\nlimits, 429 (`ai_rate_limited`) with `Retry-After`. A provider that does not take the\nrequest is 503 (`ai_unavailable`), a model that declines is 409 (`ai_refused`).\n\nWith `Accept: text/event-stream` the answer streams as server-sent events: `delta`\nevents whose data is `{\"text\": …}`, the text that follows, then one `done` event\nwhose data is the `AiAssistResult` (`truncated` true for an answer that stopped at its\nlength limit: a beginning, and no rewrite to put in place of the body). A comment\n(`: ping`) comes whenever nothing else did for 15 seconds, as while the model thinks.\nA stream that breaks off ends with an `error`\nevent whose data is `{\"status\": …, \"reason\": …}` (`ai_unavailable`, `ai_refused`),\nand what came before it is not to be used. Otherwise the answer is the\n`AiAssistResult` as JSON, once it is whole.",
@@ -39015,6 +39350,68 @@
           "boards"
         ],
         "x-fvoci-api-token": "read"
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/ai-autofill": {
+      "post": {
+        "description": "Generates bounded values for one writable `text` or `multiSelect` property across 1..=20\ncards on `boardId` using each card's body and recent comments, then commits updated values\natomically. Requires board edit permission (`ManageCards`), rejects guests, diaries,\ntemplates, and non-board containers (404), and reuses the organization's AI key and limits.\nA request given up (its connection closed) before the commit begins writes nothing and\nbegins no further card; a commit that has begun is completed.",
+        "operationId": "aiAutofillBoard",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoardAiAutofillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardAiAutofillResult"
+                }
+              }
+            },
+            "description": "Per-card autofill statuses and atomically written property values."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Autofill a writable text or multi-select board property with AI",
+        "tags": [
+          "ai"
+        ]
       }
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/automations": {

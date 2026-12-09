@@ -557,7 +557,11 @@ async fn ask_the_assistant(case: &mut Case) {
         .run(
             "createBoard",
             &[],
-            json!({"title": title, "visibility": "private"}),
+            json!({
+                "title": title,
+                "visibility": "private",
+                "cardProperties": [{"id": "prop-summary", "name": "Summary", "type": "text"}],
+            }),
         )
         .await
         .value();
@@ -566,7 +570,7 @@ async fn ask_the_assistant(case: &mut Case) {
         .run(
             "createCard",
             &[("boardId", &board)],
-            json!({"title": title}),
+            json!({"title": title, "bodyMarkdown": format!("{} roadmap details", case.label)}),
         )
         .await
         .value();
@@ -578,6 +582,43 @@ async fn ask_the_assistant(case: &mut Case) {
     case.run("getAiStatus", &[], json!({})).await;
     let asked = json!({"containerId": board, "blockId": card, "action": "summarize"});
     case.run("aiAssist", &[], asked).await;
+    let qa = case
+        .run(
+            "aiAskWorkspace",
+            &[],
+            json!({"question": format!("{} roadmap details", case.label)}),
+        )
+        .await
+        .value();
+    let ours: Vec<Value> = case
+        .client
+        .get(&format!("/w/{}/containers", case.workspace))
+        .await
+        .ok_json();
+    let ours: BTreeSet<&str> = ours.iter().filter_map(|c| c["id"].as_str()).collect();
+    let cited = qa["citations"].as_array().expect("citations");
+    assert!(
+        cited.iter().any(|c| c["blockId"] == card),
+        "workspace AI Q&A cites this organization's card: {qa}"
+    );
+    assert!(
+        cited.iter().all(|c| c["containerId"]
+            .as_str()
+            .is_some_and(|id| ours.contains(id))),
+        "workspace AI Q&A cites nothing of another organization: {qa}"
+    );
+    let autofill = case
+        .run(
+            "aiAutofillBoard",
+            &[("boardId", &board)],
+            json!({"cardIds": [card], "propertyId": "prop-summary", "preset": "summary"}),
+        )
+        .await
+        .value();
+    assert_eq!(
+        autofill["items"][0]["status"], "updated",
+        "board AI autofill must update the target card property"
+    );
 }
 
 /// The founder keeps a diary in the space of their own, which alone has diaries: every
