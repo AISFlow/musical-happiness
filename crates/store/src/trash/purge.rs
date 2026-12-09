@@ -81,13 +81,18 @@ pub(crate) async fn remove_containers(
         .collect();
     let mut freed_by_org: std::collections::BTreeMap<Option<String>, i64> =
         std::collections::BTreeMap::new();
-    // A workspace that goes takes its WebDAV drive along: its files let go of their
-    // blobs in the same pass as the boards' files, and of their bytes.
+    // A workspace that goes takes its catalog covers and WebDAV drive along in the same
+    // pass as its boards' files, releasing blobs and bytes together.
     if let Trashed::OfWorkspace(workspace_id) = which {
+        let covers = crate::catalogs::release_workspace_covers(scope, workspace_id).await?;
+        for (blob, org_id, bytes) in covers {
+            deltas.push((blob, org_id.clone(), -1));
+            *freed_by_org.entry(org_id).or_default() += bytes;
+        }
         let (of_drive, bytes) =
             crate::dav::tree::take_workspace_tree_in_tx(scope, workspace_id).await?;
         deltas.extend(of_drive);
-        freed_by_org.insert(None, bytes);
+        *freed_by_org.entry(None).or_default() += bytes;
     }
     crate::blobs::adjust_refs_in_tx(scope, &deltas).await?;
     for (file, org_id) in files.iter().zip(file_orgs) {

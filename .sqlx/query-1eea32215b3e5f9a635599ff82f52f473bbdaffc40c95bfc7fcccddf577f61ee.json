@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, user_id, created_at, last_used_at, expires_at, user_agent, login_provider_id, login_org_id, login_issuer, login_subject, login_revision, password_confirmed_at, (SELECT users.processing_suspended_at FROM users WHERE users.id = sessions.user_id) AS processing_suspended_at FROM sessions WHERE token_hash = $1 AND expires_at > $2 AND last_used_at > $3 AND EXISTS (SELECT 1 FROM users WHERE users.id = sessions.user_id AND users.deleted_at IS NULL)",
+  "query": "SELECT id, user_id, created_at, last_used_at, expires_at, user_agent, login_provider_id, login_org_id, login_issuer, login_subject, login_revision, stepped_up_at, step_up_method, step_up_passkey_id, password_confirmed_at, (SELECT users.processing_suspended_at FROM users WHERE users.id = sessions.user_id) AS processing_suspended_at FROM sessions WHERE token_hash = $1 AND expires_at > $2 AND last_used_at > $3 AND EXISTS (SELECT 1 FROM users WHERE users.id = sessions.user_id AND users.deleted_at IS NULL)",
   "describe": {
     "columns": [
       {
@@ -126,6 +126,39 @@
       },
       {
         "ordinal": 11,
+        "name": "stepped_up_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "stepped_up_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "step_up_method",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "step_up_method"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "step_up_passkey_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "step_up_passkey_id"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
         "name": "password_confirmed_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -136,7 +169,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 15,
         "name": "processing_suspended_at",
         "type_info": "Timestamptz",
         "origin": "Expression"
@@ -162,8 +195,11 @@
       true,
       true,
       true,
+      true,
+      true,
+      true,
       null
     ]
   },
-  "hash": "076395216c093e53330ca972ef383de569ad6246450f47723d4617b42531f2c8"
+  "hash": "1eea32215b3e5f9a635599ff82f52f473bbdaffc40c95bfc7fcccddf577f61ee"
 }

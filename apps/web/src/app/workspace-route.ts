@@ -1,4 +1,4 @@
-/** What follows `/w/{workspace}` in an address: a board, wiki, diary, course, trip, graph or studio (`route-path.ts`). */
+/** What follows `/w/{workspace}` in an address: a board, wiki, diary, course, trip, graph, reader or studio (`route-path.ts`). */
 import type { Route } from './route-path.ts';
 import { tripAddress } from './trip-route.ts';
 
@@ -67,7 +67,13 @@ export function workspaceRoute(segments: readonly string[], search: string): Rou
     return { kind: 'learningToday', workspaceId };
   }
   if (section === 'containers') return studioRoute(workspaceId, segments.slice(3));
-  if (section === 'graph' && boardId === undefined) return { kind: 'graph', workspaceId };
+  if ((section === 'graph' || section === 'catalog') && boardId === undefined) {
+    return { kind: section, workspaceId };
+  }
+  if (section === 'reader' && boardId === undefined) {
+    const readerItemId = new URLSearchParams(search).get('item');
+    return { kind: 'reader', workspaceId, ...(readerItemId ? { readerItemId } : {}) };
+  }
   if (
     section === 'learning' &&
     boardId === 'reviews' &&

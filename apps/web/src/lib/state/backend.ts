@@ -47,7 +47,9 @@ import type { ContentSearchOfBackend } from './content-search.ts';
 import type { CoursesOfBackend } from './course-types.ts';
 import type { DiariesOfBackend } from './diary-types.ts';
 import type { FavoritesOfBackend } from './favorite-types.ts';
+import type { CatalogsOfBackend } from './catalog-types.ts';
 import type { FsrsOfBackend } from './fsrs-types.ts';
+import type { ReaderOfBackend } from './reader-types.ts';
 import type { GraphOfBackend } from './graph-types.ts';
 import type { VersionsOfFiles } from './file-versions.ts';
 import type { ImportOptions, ImportSummary } from './import-types.ts';
@@ -123,6 +125,8 @@ export interface Backend
     JournalsOfBackend,
     CoursesOfBackend,
     FsrsOfBackend,
+    CatalogsOfBackend,
+    ReaderOfBackend,
     ContentSearchOfBackend,
     NotificationsOfBackend,
     WatchesOfBackend,

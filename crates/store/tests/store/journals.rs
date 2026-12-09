@@ -2,7 +2,8 @@
 //! `journal_entry_tags` under `org_wall` RLS.
 
 use fvoci_model::journal::{
-    ENTRIES_PER_JOURNAL, JOURNAL_TAGS_SUMMARY_MAX, JournalEntry, JournalEntryPatch, NewJournalEntry,
+    ENTRIES_PER_JOURNAL, JOURNAL_ENTRIES_DEFAULT_LIMIT, JOURNAL_TAGS_SUMMARY_MAX, JournalEntry,
+    JournalEntryPatch, NewJournalEntry,
 };
 use fvoci_model::{
     Body, BodyChange, BodyVersionCause, Container, ContainerKind, ContainerVisibility,
@@ -251,6 +252,13 @@ async fn journal_tag_patch_and_trash_restore_roundtrip() {
         .expect("trash");
     assert_eq!(deleted.len(), 1);
     assert_eq!(deleted[0].id, e1.id);
+    let (live, tags) = timeline_and_tags(&test, &journal.id).await;
+    assert_eq!(
+        live,
+        [e2.id.clone()],
+        "the deleted entry leaves the timeline"
+    );
+    assert!(!tags.contains(&"pcr".to_owned()), "and its tags: {tags:?}");
 
     let restored = JournalEntry::from(
         test.undelete_journal_entry(&journal.id, &e1.id, ENTRIES_PER_JOURNAL, &user_id)
@@ -259,8 +267,40 @@ async fn journal_tag_patch_and_trash_restore_roundtrip() {
     );
     assert_eq!(restored.id, e1.id);
     assert_eq!(restored.tags, vec!["pcr", "run 1"]);
+    let (live, tags) = timeline_and_tags(&test, &journal.id).await;
+    assert_eq!(
+        live,
+        [e2.id.clone(), e1.id.clone()],
+        "restored on the timeline"
+    );
+    assert!(tags.contains(&"pcr".to_owned()), "with its tags: {tags:?}");
 
     test.teardown().await;
+}
+
+/// The ids of a journal's timeline, newest first, and the tags it lists.
+async fn timeline_and_tags(
+    test: &common::TestStore,
+    journal_id: &str,
+) -> (Vec<String>, Vec<String>) {
+    let page = test
+        .list_journal_entries(
+            journal_id,
+            &JournalEntryFilter {
+                limit: JOURNAL_ENTRIES_DEFAULT_LIMIT,
+                ..JournalEntryFilter::default()
+            },
+        )
+        .await
+        .expect("timeline");
+    let tags = test
+        .list_journal_tags(journal_id, JOURNAL_TAGS_SUMMARY_MAX)
+        .await
+        .expect("tags");
+    (
+        page.entries.into_iter().map(|entry| entry.id).collect(),
+        tags.into_iter().map(|count| count.tag).collect(),
+    )
 }
 
 fn mention_doc(user_id: &str, text: &str) -> Body {

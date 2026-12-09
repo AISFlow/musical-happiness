@@ -29,10 +29,11 @@ use super::contract::tag;
 use super::query::{PagingQuery, QueryParams};
 use super::workspace::{InJournal, InWorkspace};
 use super::{ApiResult, Delegated, Read, Write, created, decode_object, json_response, no_content};
-use crate::app::{
-    App, CREATE_JOURNAL_ENTRY_DENIED, ChangeNotification, DELETE_JOURNAL_ENTRY_DENIED,
-    JOURNAL_TRASH_DENIED, PATCH_JOURNAL_ENTRY_DENIED, Reached,
+use crate::app::journals::{
+    CREATE_JOURNAL_ENTRY_DENIED, DELETE_JOURNAL_ENTRY_DENIED, JOURNAL_TRASH_DENIED,
+    PATCH_JOURNAL_ENTRY_DENIED,
 };
+use crate::app::{App, ChangeNotification, Reached};
 use crate::auth::now_millis;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;

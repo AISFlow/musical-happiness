@@ -48,6 +48,83 @@ fn journal_tags_are_normalized_deduplicated_and_bounded() {
 }
 
 #[test]
+fn a_list_of_tags_too_long_to_read_is_refused_unread() {
+    // A list of a million distinct tags is refused as one refusal, before any is
+    // normalized or compared; deduplicating it first took time of the square of it.
+    let flood = NewJournalEntry {
+        tags: (0..1_000_000).map(|i| format!("t{i}")).collect(),
+        ..NewJournalEntry::default()
+    };
+    let err = flood
+        .check_request(1_765_000_000_000)
+        .expect_err("a million tags refused");
+    let pointers: Vec<&str> = err.iter().map(|r| r.pointer.as_str()).collect();
+    assert_eq!(pointers, ["/tags"], "{err}");
+
+    // Within what may be sent, duplicates still collapse to one tag.
+    let repeated = NewJournalEntry {
+        tags: vec!["#Lab".to_owned(); 4 * JOURNAL_ENTRY_MAX_TAGS],
+        ..NewJournalEntry::default()
+    };
+    let checked = repeated
+        .check_request(1_765_000_000_000)
+        .expect("duplicates collapse");
+    assert_eq!(checked.tags, ["lab"]);
+    let one_more = NewJournalEntry {
+        tags: vec!["lab".to_owned(); 4 * JOURNAL_ENTRY_MAX_TAGS + 1],
+        ..NewJournalEntry::default()
+    };
+    assert!(one_more.check_request(1_765_000_000_000).is_err());
+
+    // A sent tag of megabytes is refused at its place, unnormalized.
+    let huge = NewJournalEntry {
+        tags: vec!["lab".to_owned(), "a".repeat(12 << 20)],
+        ..NewJournalEntry::default()
+    };
+    let err = huge
+        .check_request(1_765_000_000_000)
+        .expect_err("a huge tag refused");
+    let pointers: Vec<&str> = err.iter().map(|r| r.pointer.as_str()).collect();
+    assert_eq!(pointers, ["/tags/1"], "{err}");
+
+    // A tag of 40 syllables sent decomposed (NFD, 360 bytes) is 40 characters once
+    // composed, and is taken.
+    let syllables = "한".repeat(JOURNAL_ENTRY_TAG_MAX_CHARS);
+    let decomposed = NewJournalEntry {
+        tags: vec![format!("#  {}", syllables.nfd().collect::<String>())],
+        ..NewJournalEntry::default()
+    };
+    let checked = decomposed
+        .check_request(1_765_000_000_000)
+        .expect("a decomposed tag of 40 syllables is taken");
+    assert_eq!(checked.tags, [syllables]);
+}
+
+#[test]
+fn a_normalized_tag_is_its_own_normal_form_and_is_stored() {
+    for (raw, want) in [
+        ("# #foo", "foo"),
+        ("#\u{3000}#\tFoo  Bar ", "foo bar"),
+        ("  ## # RNA   Seq", "rna seq"),
+        ("e\u{301}", "\u{e9}"),
+        ("\u{130}stanbul", "i\u{307}stanbul"),
+        ("c#", "c#"),
+    ] {
+        let once = normalize_tag(raw);
+        assert_eq!(once, want, "{raw:?}");
+        assert_eq!(normalize_tag(&once), once, "normalizing {raw:?} twice");
+    }
+    // What `check_request` keeps of `# #foo` is a tag a stored entry may hold.
+    let new = NewJournalEntry {
+        tags: vec!["# #foo".to_owned()],
+        ..NewJournalEntry::default()
+    };
+    let checked = new.check_request(1_765_000_000_000).expect("valid tag");
+    assert_eq!(checked.tags, ["foo"]);
+    assert!(is_tags_value(&json!(checked.tags)));
+}
+
+#[test]
 fn journal_title_and_recorded_at_are_bounded() {
     let long_title = NewJournalEntry {
         title: "a".repeat(JOURNAL_ENTRY_TITLE_MAX_CHARS + 1),

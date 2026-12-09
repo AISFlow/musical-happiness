@@ -2,8 +2,8 @@
 //! still reaches, for the sweep of `nothing_of_the_organization_is_reached_around_the_wall`.
 
 /// The operations of the contract that are the account's own, come before there is a
-/// session, or read a board or wiki by its public link, which asks for none: what a session
-/// that does not open the organization still does.
+/// session, or read a board, wiki, course, trip or journal by its public link, which asks
+/// for none: what a session that does not open the organization still does.
 pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     // Deleting the account is the account's own, and so is leaving an organization by
     // it. An organization that would go with the account is asked for
@@ -71,6 +71,20 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     // organization content, matching `getMyOrganizations` and `getMyWorkspaces`).
     "getMyPersonalData",
     "getMyWorkspaces",
+    // The account's passkeys are its own, as its password is, and so is the step-up of
+    // its session; a session a passkey signs in with is made without the provider, and
+    // opens no organization that takes only sessions made through it (`passkeys`).
+    "getMyPasskeys",
+    "getStepUp",
+    "registerPasskey",
+    "removePasskey",
+    "renamePasskey",
+    "startPasskeyRegistration",
+    "startPasskeyStepUp",
+    "stepUpWithPasskey",
+    // The organizations the account administers that wait to be deleted, as
+    // `getMyOrganizations` lists them: taking one back asks for a session it opens.
+    "getMyOrgDeletions",
     // What the account was told, in every organization its session opens: those of
     // one it does not open are left out of the list and of the count, and are not
     // marked as read
@@ -83,6 +97,9 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "getSharedCards",
     "getSharedFile",
     "getSharedFileRecord",
+    "getSharedJournalEntries",
+    "getSharedJournalEntry",
+    "getSharedJournalTags",
     "getSharedPage",
     "getSharedPageTree",
     "getSharedTrip",
@@ -99,10 +116,14 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "leaveOrganization",
     "listTimeEntries",
     "login",
+    // A sign-in with a passkey comes before there is a session, as one with a password.
+    "loginWithPasskey",
+    "startPasskeyLogin",
     "logout",
     // The server's operator (`users.is_admin` and a recent `confirmPassword`): account
     // metadata, the PIPA registers, SSO recovery, the mail suppression list (digests) and
-    // the organizations' plans, never an organization's content or a personal space.
+    // the organizations' plans, and removing at once one that waits to be deleted,
+    // never an organization's content or a personal space.
     "operatorEraseUser",
     "operatorGetOrgEntitlements",
     "operatorGetPersonalDataPackage",
@@ -115,6 +136,7 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "operatorLookupMailSuppression",
     "operatorOverview",
     "operatorProductStats",
+    "operatorPurgeOrganization",
     "operatorReleaseOrgSso",
     "operatorSearchUsers",
     "operatorSetOrgEntitlements",

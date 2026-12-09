@@ -23,10 +23,13 @@ import type { CardActivity } from '../state/activity-types.ts';
 import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
+import type { CatalogsApi } from '../state/catalog-types.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
 import type { Journals } from '../state/journal-types.ts';
+import type { ReaderApi } from '../state/reader-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
+import type { Security } from '../state/security.ts';
 import type { Trips } from '../state/trip-types.ts';
 import type { BoardAutomations } from '../state/board-automation-types.ts';
 import type { BoardForms } from '../state/board-form-types.ts';
@@ -195,6 +198,18 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   /** Personal FSRS flashcards, fetched as their own chunk on first use (`fsrs.ts`). */
   readonly fsrs = lazyChunk<FsrsApi>(() =>
     import('./fsrs.ts').then(({ ServerFsrs }) => new ServerFsrs(this.#http)),
+  );
+  /** The taste and place catalogs, fetched as their own chunk on first use (`catalogs.ts`). */
+  readonly catalogs = lazyChunk<CatalogsApi>(() =>
+    import('./catalogs.ts').then(({ ServerCatalogs }) => new ServerCatalogs(this.#http)),
+  );
+  /** Passkeys, the step-up and organizations' deletion, fetched as their own chunk (`security.ts`). */
+  readonly security = lazyChunk<Security>(() =>
+    import('./security.ts').then(({ ServerSecurity }) => new ServerSecurity(this.#http)),
+  );
+  /** The reader of a shared workspace, fetched as its own chunk on first use (`reader.ts`). */
+  readonly reader = lazyChunk<ReaderApi>(() =>
+    import('./reader.ts').then(({ ServerReader }) => new ServerReader(this.#http)),
   );
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;

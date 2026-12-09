@@ -2,14 +2,19 @@
 //! workspace or of the organization) of the first organization and of one made later by
 //! signing up: each is answered with the same status in both.
 
+#[path = "member_operations/catalog.rs"]
+mod catalog;
 #[path = "member_operations/lists.rs"]
 mod lists;
 #[path = "member_operations/reader.rs"]
 mod reader;
+#[path = "member_operations/sharing.rs"]
+mod sharing;
 
 use std::collections::BTreeMap;
 
 use lists::{MEMBER_READ_OPERATIONS, NOT_THERE_FOR_A_MEMBER, journal_with_entry};
+use sharing::share_and_join;
 
 use reqwest::Method;
 use reqwest::multipart::{Form, Part};
@@ -51,6 +56,9 @@ struct Named {
     review: String,
     note: String,
     fsrs_card: String,
+    /// A catalog the member made, and an entry of it with a cover photo.
+    catalog: String,
+    catalog_entry: String,
     /// A trip for everybody in the workspace, which the member joined, with seeded items.
     trip: TripFixtures,
     journal: String,
@@ -124,12 +132,15 @@ fn operations() -> Vec<(String, String, String)> {
             }
         }
     }
-    // What takes the member off the board, or a thing away, goes after the rest, then
-    // the member's leaving the organization, whose session stays, and what ends the
-    // member's session last, so that everything else is asked first.
+    // What takes the member off the board, or a thing away, goes after the rest (a
+    // catalog entry's cover before the entry, the entry before its catalog), then the
+    // member's leaving the organization, whose session stays, and what ends the member's
+    // session last, so that everything else is asked first.
     let rank = |id: &str| match id {
-        "logout" => 3,
-        "changePassword" | "leaveOrganization" => 2,
+        "logout" => 5,
+        "changePassword" | "leaveOrganization" => 4,
+        "deleteCatalog" => 3,
+        "deleteCatalogEntry" => 2,
         "leaveContainer"
         | "deleteContainer"
         | "deleteBoardView"
@@ -142,6 +153,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteUnitReview"
         | "deleteUnitNote"
         | "deleteFsrsCard"
+        | "deleteCatalogEntryCover"
         | "deleteReaderFeed"
         | "deleteReaderItem"
         | "deleteReaderHighlight"
@@ -169,20 +181,26 @@ fn operations() -> Vec<(String, String, String)> {
 }
 
 impl Named {
-    fn path(&self, template: &str) -> String {
-        // The pages of a link are read by the wiki's link, the units by the course's link,
-        // and its other routes by the board's.
-        let template = if template.starts_with("/api/v1/shared/{containerId}/pages") {
-            template.replacen("{containerId}", &self.wiki, 1)
+    /// `template` with the container a link reads in it: the pages of a link are read by
+    /// the wiki's link, the units by the course's, a trip's and a journal's routes by their
+    /// own links, and its other routes by the board's (named later, as every board is).
+    fn linked(&self, template: &str) -> String {
+        let container = if template.starts_with("/api/v1/shared/{containerId}/pages") {
+            &self.wiki
         } else if template.starts_with("/api/v1/shared/{containerId}/units") {
-            template.replacen("{containerId}", &self.course, 1)
+            &self.course
         } else if template.starts_with("/api/v1/shared/{containerId}/trip") {
-            template.replacen("{containerId}", &self.trip.trip, 1)
+            &self.trip.trip
         } else if template.starts_with("/api/v1/shared/{containerId}/journal") {
-            template.replacen("{containerId}", &self.journal, 1)
+            &self.journal
         } else {
-            template.to_owned()
+            return template.to_owned();
         };
+        template.replacen("{containerId}", container, 1)
+    }
+
+    fn path(&self, template: &str) -> String {
+        let template = self.linked(template);
         let comment = if template.contains("/courses/") {
             &self.course_comment
         } else if template.contains("/cards/") {
@@ -194,6 +212,8 @@ impl Named {
             &self.time_entry
         } else if template.contains("/journals/") || template.contains("/journal/entries/") {
             &self.journal_entry
+        } else if template.contains("/catalogs/") {
+            &self.catalog_entry
         } else {
             &self.card
         };
@@ -208,6 +228,7 @@ impl Named {
             .replace("{automationId}", &self.automation)
             .replace("{cardId}", &self.card)
             .replace("{fsrsCardId}", &self.fsrs_card)
+            .replace("{catalogId}", &self.catalog)
             .replace("{readerFeedId}", &self.reader.feed)
             .replace("{readerItemId}", self.reader.item_of(&template))
             .replace("{highlightId}", &self.reader.highlight)
@@ -274,6 +295,8 @@ impl Named {
             // an administrator's.
             .replace("{tokenId}", "a-token-never-made")
             .replace("{token}", "a-token-never-made")
+            // A passkey never made: the member's own, which they have none of.
+            .replace("{passkeyId}", "a-passkey-never-made")
             // The instance's suppression list of outgoing mail, which no member reads.
             .replace("{suppressionId}", "a-suppression-never-made")
             // An endpoint, event, and domain never made: the routes are the administrators'.
@@ -372,18 +395,6 @@ async fn write_a_body(founder: &Client, at: &str, card: &Value) {
         .check_ok();
 }
 
-/// Shares `container` under workspace path `at` and returns its read token.
-async fn share_token(founder: &Client, at: &str, container: &str) -> String {
-    let sharing = founder
-        .post(
-            &format!("{at}/containers/{container}/public-link"),
-            &json!({"enabled": true}),
-        )
-        .await
-        .value();
-    text(&sharing, "token")
-}
-
 /// A view of the board, an intake form of it that takes no cards, and a rule of it, by
 /// the founder.
 async fn view_form_and_rule(
@@ -419,23 +430,6 @@ async fn view_form_and_rule(
         text(&form, "id"),
         text(&rule, "id"),
     )
-}
-
-async fn share_and_join(
-    founder: &Client,
-    member: &Client,
-    at: &str,
-    ids: [&str; 5],
-) -> [String; 5] {
-    let mut tokens = Vec::with_capacity(5);
-    for id in ids {
-        tokens.push(share_token(founder, at, id).await);
-        member
-            .post(&format!("{at}/containers/{id}/join"), &json!({}))
-            .await
-            .check_ok();
-    }
-    tokens.try_into().expect("five share tokens")
 }
 
 /// Signs up `name` with an organization of that name, and makes, as its founder, what the sweep
@@ -484,6 +478,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     )
     .await;
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
+    let (catalog, catalog_entry) = catalog::member_catalog(&member, &at).await;
     let reader = reader::ReaderFixtures::kept_by(&member, &at, site, name).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
@@ -527,6 +522,8 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         review,
         note,
         fsrs_card,
+        catalog,
+        catalog_entry,
         team,
         notification,
         time_entry,
