@@ -67,9 +67,8 @@ impl Store {
                 return Ok(TiedTo::DeletedAccount);
             }
             let user_id = row.id(0)?;
-            users::account_by_id(scope, &user_id)
-                .await
-                .map(TiedTo::Account)
+            let user = users::account_by_id(scope, &user_id).await?;
+            Ok(TiedTo::Account(Box::new(user)))
         })
         .await
     }
@@ -338,7 +337,7 @@ pub enum TiedTo {
     /// No account.
     Nobody,
     /// An account somebody can sign in to: in use, or waiting to be deleted.
-    Account(User),
+    Account(Box<User>),
     /// An account that is deleted, or being erased: nobody signs in to it, and no
     /// account is made anew for the identity.
     DeletedAccount,

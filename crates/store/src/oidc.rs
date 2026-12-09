@@ -304,7 +304,7 @@ impl Store {
         identity: Identity<'_>,
     ) -> Result<Option<User>, StoreError> {
         Ok(match self.account_of_identity(identity).await? {
-            TiedTo::Account(user) => Some(user),
+            TiedTo::Account(user) => Some(*user),
             TiedTo::Nobody | TiedTo::DeletedAccount => None,
         })
     }
