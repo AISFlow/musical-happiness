@@ -274,6 +274,71 @@ async fn backlinks_follow_the_body_through_saves_the_trash_and_editing_together(
     ts.teardown().await;
 }
 
+/// The rows of what a body cites go with its board to the trash and come back with it,
+/// stay while the card alone is in the trash, and go when the trash is emptied.
+#[tokio::test]
+async fn citations_follow_the_board_to_the_trash_and_go_with_a_purge() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let alice = &ts.client;
+    let items = imported(alice, ATTENTION, "bibtex").await;
+    let item = items[0]["itemKey"].as_str().expect("key").to_owned();
+    let board = open_board_with(&ts, &ts.client2).await;
+    let card = card_citing(alice, &board, "[@vaswani2017attention]").await;
+    let card_id = card["id"].as_str().expect("id").to_owned();
+    let (alice_id, org_id) = super::resolve_test_org_id(&ts).await;
+    let store = ts.app.store().for_org(&org_id).expect("org store");
+    let rows = async || store.count_rows("body_citations").await.expect("count");
+
+    alice
+        .delete(&format!("{TEST_WS}/containers/{board}"))
+        .await
+        .check_no_content();
+    assert!(
+        backlinks(alice, &item).await.is_empty(),
+        "a board in the trash cites nothing"
+    );
+    assert_eq!(rows().await, 0, "its rows went with it");
+    alice
+        .post_empty(&format!("{TEST_WS}/containers/{board}/restore"))
+        .await
+        .check_ok();
+    assert_eq!(
+        blocks_of(&backlinks(alice, &item).await),
+        [card_id.as_str()],
+        "the board that came back cites again"
+    );
+
+    alice
+        .post(
+            &format!("{TEST_WS}/boards/{board}/cards/batch-delete"),
+            &json!({"cardIds": [card_id]}),
+        )
+        .await
+        .check_no_content();
+    assert_eq!(
+        rows().await,
+        1,
+        "the trash keeps the card's rows for a restore"
+    );
+    // Only an administrator's Empty Trash takes the cards in it.
+    ts.app
+        .store()
+        .execute_unchecked(&format!(
+            "UPDATE workspace_members SET role = 'admin' WHERE user_id = '{alice_id}' \
+             AND workspace_id = '{TEST_WORKSPACE_ID}'"
+        ))
+        .await
+        .expect("Alice administers the test workspace");
+    let emptied: Value = alice.delete(&format!("{TEST_WS}/trash")).await.ok_json();
+    assert_eq!(emptied["purgedBlocks"], 1, "{emptied}");
+    assert_eq!(rows().await, 0, "a purge takes them");
+    assert!(
+        backlinks(alice, &item).await.is_empty(),
+        "nothing cites it any more"
+    );
+    ts.teardown().await;
+}
+
 /// The general purpose flags of each local header of `zip`, by the entry's name.
 fn local_flags(zip: &[u8]) -> Vec<(String, u16)> {
     let mut found = Vec::new();
