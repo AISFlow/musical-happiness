@@ -57,6 +57,7 @@ import {
 } from '$lib/logic/drop-target.ts';
 
 import { AutoScroller, type ScrollBox } from './auto-scroll.ts';
+import { DropFocus } from './drop-focus.ts';
 import { pointerDrag, type PointerDragHandle, type PointerDragSession } from './pointer-drag.ts';
 import { DRAG_SETTINGS } from './settings.ts';
 
@@ -90,6 +91,7 @@ export class Sortable {
   readonly #options: SortableOptions;
   readonly #scroller: AutoScroller;
   readonly #page: SortableDom;
+  readonly #dropFocus: DropFocus;
   #pointer: PointerDragHandle | undefined;
   /** The size of the window when nothing was being dragged: the size a drag began in. */
   #window: WindowSize = { width: 0, height: 0 };
@@ -109,6 +111,7 @@ export class Sortable {
   constructor(options: SortableOptions) {
     this.#options = options;
     this.#page = new SortableDom(options);
+    this.#dropFocus = new DropFocus(this.#page);
     this.#scroller = new AutoScroller(options.scroll);
   }
 
@@ -150,6 +153,8 @@ export class Sortable {
     window.addEventListener('resize', this.#onResize);
     return () => {
       this.cancel();
+      // After the cancel, which may begin to give the focus back to what it carried.
+      this.#dropFocus.stop();
       pointer.destroy();
       root.removeEventListener('keydown', this.#onKeyDown);
       window.removeEventListener('resize', this.#onResize);
@@ -235,6 +240,7 @@ export class Sortable {
       start: (point) => {
         const active = this.#pickUp(itemId, 'pointer', item);
         if (!active) return;
+        this.#dropFocus.stop();
         this.#focused = this.#page.focusOn(item);
         this.#grab = grab;
         this.#point = point;
@@ -348,6 +354,7 @@ export class Sortable {
     if (!active) return;
 
     event.preventDefault();
+    this.#dropFocus.stop();
     this.#focused = onHandle ? 'handle' : 'item';
     this.#active = active;
     // On the window and capturing: the focus sits on the stand-in, which the
@@ -457,20 +464,8 @@ export class Sortable {
     }
     const focused = this.#focused;
     this.#focused = undefined;
-    if (active.mode === 'keyboard') void this.#focusItem(active.itemId, focused, false);
-    else if (focused) void this.#focusItem(active.itemId, focused, true);
-  }
-
-  async #focusItem(
-    itemId: string,
-    part: 'item' | 'handle' | undefined,
-    preventScroll: boolean,
-  ): Promise<void> {
-    await tick();
-    const item = this.#page.first(ITEM, itemId);
-    if (!item) return;
-    const target = part === 'handle' ? (this.#page.handlesOf(item)[0] ?? item) : item;
-    target.focus({ preventScroll });
+    if (active.mode === 'keyboard') void this.#dropFocus.give(active.itemId, focused, false);
+    else if (focused) void this.#dropFocus.give(active.itemId, focused, true);
   }
 
   /** The words for what just happened to the drag. */

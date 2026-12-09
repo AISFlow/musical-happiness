@@ -149,7 +149,7 @@ pub enum LibraryVisibility {
 }
 
 /// A typed bibliographic author entry stored inside `library_items.authors`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LibraryAuthor {
     /// Family / last name (or single-field name when `given` is absent).

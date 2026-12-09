@@ -19,7 +19,12 @@ thiserror.workspace = true
 unicode-normalization.workspace = true
 zip.workspace = true
 
+[features]
+# Exposes a thread-local work-step counter for linearity tests alongside allocation counting.
+test-util = []
+
 [dev-dependencies]
+fvoci-analyzer = { path = ".", features = ["test-util"] }
 icu_properties_data.workspace = true
 sha2.workspace = true
 sqlx.workspace = true

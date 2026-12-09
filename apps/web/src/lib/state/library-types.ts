@@ -1,0 +1,272 @@
+/**
+ * Wave 25B Paper RAG library, page-level search, visibility, DOI/arXiv ingest,
+ * bibliography import, card/wiki citations, and Lab Citation Backlinks types at
+ * the data boundary (`Backend.library`). Loaded lazily on first use so pre-auth,
+ * shell, board, wiki, and file-viewer chunks carry zero bytes of library code.
+ */
+import type { DownloadedFile } from './backend-model.ts';
+
+export type PaperScope = 'all' | 'mine' | 'shared';
+export type PaperVisibilityKind = 'owner' | 'workspace';
+export type IngestStatus = 'none' | 'pending' | 'running' | 'done' | 'skipped' | 'dead_letter';
+export type SkipReason =
+  | 'encrypted'
+  | 'scanned_no_text'
+  | 'over_size'
+  | 'unsupported_format'
+  | 'os_junk'
+  | 'empty_file'
+  | 'not_a_pdf';
+export type CitationTargetKind = 'card' | 'wiki_page';
+export type BibliographyFormat = 'bibtex' | 'ris';
+
+export interface LibraryAuthor {
+  family?: string | null;
+  given?: string | null;
+  literal?: string | null;
+}
+
+export interface LibraryItemView {
+  ownerId: string;
+  libraryId: string;
+  itemKey: string;
+  visibility: PaperVisibilityKind;
+  workspaceId?: string | null;
+  isOwner: boolean;
+  canOpenFile: boolean;
+  title?: string | null;
+  authors?: LibraryAuthor[] | null;
+  year?: number | null;
+  doi?: string | null;
+  venue?: string | null;
+  citekey?: string | null;
+  davNodeId?: string | null;
+  fileName?: string | null;
+  pageCount: number;
+  ingestStatus: IngestStatus;
+  skipReason?: SkipReason | null;
+  backlinkCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface LibraryItemListResponse {
+  items: LibraryItemView[];
+  total: number;
+}
+
+export interface PaperBacklinkView {
+  citationId: string;
+  workspaceId: string;
+  containerId: string;
+  containerTitle: string;
+  blockId: string;
+  blockTitle: string;
+  targetKind: CitationTargetKind;
+  pageNumber?: number | null;
+  quote?: string | null;
+  createdAt: number;
+}
+
+export interface LibraryItemDetailView {
+  item: LibraryItemView;
+  backlinks: PaperBacklinkView[];
+}
+
+export interface SnippetHighlight {
+  start: number;
+  end: number;
+}
+
+export interface PaperSearchHit {
+  ownerId?: string | null;
+  libraryId?: string | null;
+  itemKey?: string | null;
+  davNodeId?: string | null;
+  visibility: PaperVisibilityKind;
+  title: string;
+  authors?: LibraryAuthor[] | null;
+  year?: number | null;
+  doi?: string | null;
+  venue?: string | null;
+  citekey?: string | null;
+  pageNumber?: number | null;
+  snippet: string;
+  highlights: SnippetHighlight[];
+  score: number;
+  canOpenFile: boolean;
+}
+
+export interface PaperSearchResponse {
+  hits: PaperSearchHit[];
+  queryCut: boolean;
+}
+
+export interface PaperPageView {
+  pageNumber: number;
+  text: string;
+}
+
+export interface PaperPagesResponse {
+  davNodeId: string;
+  item?: LibraryItemView | null;
+  pages: PaperPageView[];
+  totalPages: number;
+  truncated: boolean;
+  backlinks?: PaperBacklinkView[];
+}
+
+export interface VisibilityItemRef {
+  libraryId?: string | null;
+  itemKey: string;
+}
+
+export interface BatchVisibilityRequest {
+  items: VisibilityItemRef[];
+  visibility: PaperVisibilityKind;
+}
+
+export interface BatchVisibilityResponse {
+  updated: number;
+}
+
+export interface IngestIdentifierRequest {
+  identifier: string;
+  visibility?: PaperVisibilityKind;
+}
+
+export interface IngestIdentifierResponse {
+  item: LibraryItemView;
+  pdfQueued: boolean;
+}
+
+export interface ImportBibliographyResponse {
+  imported: number;
+  updated: number;
+  skipped: number;
+  items: LibraryItemView[];
+}
+
+export interface CreateCitationRequest {
+  ownerId?: string | null;
+  libraryId?: string | null;
+  itemKey?: string | null;
+  davNodeId?: string | null;
+  page?: number | null;
+  quote?: string | null;
+}
+
+export interface PaperCitationView {
+  id: string;
+  cardId: string | null;
+  containerId: string;
+  blockId: string;
+  targetKind: CitationTargetKind;
+  ownerId: string | null;
+  libraryId: string | null;
+  itemKey: string | null;
+  davNodeId: string | null;
+  title: string | null;
+  authors: LibraryAuthor[] | null;
+  year: number | null;
+  doi: string | null;
+  venue: string | null;
+  citekey: string | null;
+  page: number | null;
+  quote: string | null;
+  canOpenFile: boolean;
+  createdAt: number;
+}
+
+export interface PaperBacklinksResponse {
+  backlinks: PaperBacklinkView[];
+}
+
+export interface ListLibraryItemsQuery {
+  scope?: PaperScope | undefined;
+  limit?: number | undefined;
+  offset?: number | undefined;
+}
+
+export interface SearchLibraryPapersQuery {
+  q: string;
+  scope?: PaperScope | undefined;
+  limit?: number | undefined;
+}
+
+export interface ReadLibraryPagesQuery {
+  davNodeId?: string | undefined;
+  ownerId?: string | undefined;
+  libraryId?: string | undefined;
+  itemKey?: string | undefined;
+  fromPage?: number | undefined;
+  toPage?: number | undefined;
+}
+
+export interface LibraryApi {
+  listItems(
+    workspaceId: string,
+    query?: ListLibraryItemsQuery,
+    signal?: AbortSignal,
+  ): Promise<LibraryItemListResponse>;
+  getItemDetail(
+    workspaceId: string,
+    itemKey: string,
+    options?: { ownerId?: string | undefined; libraryId?: string | undefined },
+    signal?: AbortSignal,
+  ): Promise<LibraryItemDetailView>;
+  batchUpdateVisibility(
+    workspaceId: string,
+    request: BatchVisibilityRequest,
+  ): Promise<BatchVisibilityResponse>;
+  searchPapers(
+    workspaceId: string,
+    query: SearchLibraryPapersQuery,
+    signal?: AbortSignal,
+  ): Promise<PaperSearchResponse>;
+  readPages(
+    workspaceId: string,
+    query: ReadLibraryPagesQuery,
+    signal?: AbortSignal,
+  ): Promise<PaperPagesResponse>;
+  downloadFile(
+    workspaceId: string,
+    davNodeId: string,
+    signal?: AbortSignal,
+  ): Promise<DownloadedFile>;
+  ingestIdentifier(
+    workspaceId: string,
+    request: IngestIdentifierRequest,
+  ): Promise<IngestIdentifierResponse>;
+  importBibliography(
+    workspaceId: string,
+    content: string,
+    format?: BibliographyFormat,
+  ): Promise<ImportBibliographyResponse>;
+  listBacklinks(
+    workspaceId: string,
+    query: {
+      ownerId?: string | undefined;
+      libraryId?: string | undefined;
+      itemKey?: string | undefined;
+      davNodeId?: string | undefined;
+    },
+    signal?: AbortSignal,
+  ): Promise<PaperBacklinksResponse>;
+  listCardCitations(
+    workspaceId: string,
+    cardId: string,
+    signal?: AbortSignal,
+  ): Promise<PaperCitationView[]>;
+  createCardCitation(
+    workspaceId: string,
+    cardId: string,
+    request: CreateCitationRequest,
+  ): Promise<PaperCitationView>;
+  deleteCardCitation(workspaceId: string, cardId: string, citationId: string): Promise<void>;
+}
+
+export interface LibraryOfBackend {
+  /** Paper RAG library & citations API, dynamically imported on first use. */
+  readonly library?: () => Promise<LibraryApi>;
+}

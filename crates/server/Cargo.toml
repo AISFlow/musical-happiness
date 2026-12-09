@@ -19,6 +19,7 @@ path = "tests/bin/fvoci-test-worker.rs"
 required-features = ["test-util"]
 
 [dependencies]
+fvoci-analyzer.workspace = true
 fvoci-collab.workspace = true
 fvoci-model.workspace = true
 fvoci-pdf-text.workspace = true
