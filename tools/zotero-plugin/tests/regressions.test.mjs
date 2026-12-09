@@ -22,7 +22,14 @@ function createMockEnv({ items = [], collections = {}, userID = 42, fetchImpl } 
     debug: () => {},
     logError: (err) => errors.push(err),
     Prefs: { get: (n) => prefs.get(n), set: (n, v) => prefs.set(n, v) },
-    Sync: { Storage: { WebDAV: { setPassword: async (pw) => { webdavPasswords.push(pw); } } } },
+    // Zotero 10 hands out the WebDAV controller from the sync runner (`syncRunner.js:840`).
+    Sync: {
+      Runner: {
+        getStorageController: () => ({ clearCachedCredentials() {}, setPassword: async (pw) => { webdavPasswords.push(pw); } }),
+        resetStorageController() {},
+      },
+      Storage: { Local: { resetAllSyncStates: async () => {} } },
+    },
     Libraries: { userLibraryID: 1, get: (id) => ({ id, libraryType: "user" }) },
     Users: { getCurrentUserID: () => userID },
     Items: {
@@ -43,11 +50,12 @@ function createMockEnv({ items = [], collections = {}, userID = 42, fetchImpl } 
       searchLoginsAsync: async ({ origin, httpRealm }) =>
         logins.filter((l) => l.origin === origin && l.httpRealm === httpRealm),
       addLoginAsync: async (info) => { logins.push({ ...info }); },
-      modifyLoginAsync: async (oldInfo, newInfo) => {
+      // Gecko 140 ESR: only the synchronous remove and modify (`nsILoginManager.idl@esr140:83,104`).
+      modifyLogin: (oldInfo, newInfo) => {
         const idx = logins.indexOf(oldInfo);
         if (idx >= 0) logins[idx] = { ...newInfo };
       },
-      removeLoginAsync: async (entry) => {
+      removeLogin: (entry) => {
         const idx = logins.indexOf(entry);
         if (idx >= 0) logins.splice(idx, 1);
       },

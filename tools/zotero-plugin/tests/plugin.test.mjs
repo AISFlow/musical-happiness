@@ -50,13 +50,17 @@ function createMockEnv({ items = [], collections = {}, userID = 42, fetchImpl } 
       set: (name, val) => prefs.set(name, val),
     },
     Sync: {
-      Storage: {
-        WebDAV: {
+      // Zotero 10 hands out the WebDAV controller from the sync runner (`syncRunner.js:840`).
+      Runner: {
+        getStorageController: () => ({
+          clearCachedCredentials() {},
           setPassword: async (pw) => {
             webdavPasswords.push(pw);
           },
-        },
+        }),
+        resetStorageController() {},
       },
+      Storage: { Local: { resetAllSyncStates: async () => {} } },
     },
     Libraries: {
       userLibraryID: 1,
@@ -125,11 +129,12 @@ function createMockEnv({ items = [], collections = {}, userID = 42, fetchImpl } 
       addLoginAsync: async (info) => {
         logins.push({ ...info });
       },
-      modifyLoginAsync: async (oldInfo, newInfo) => {
+      // Gecko 140 ESR: only the synchronous remove and modify (`nsILoginManager.idl@esr140:83,104`).
+      modifyLogin: (oldInfo, newInfo) => {
         const idx = logins.indexOf(oldInfo);
         if (idx >= 0) logins[idx] = { ...newInfo };
       },
-      removeLoginAsync: async (entry) => {
+      removeLogin: (entry) => {
         const idx = logins.indexOf(entry);
         if (idx >= 0) logins.splice(idx, 1);
       },
@@ -216,7 +221,7 @@ describe("fvoci Zotero plugin", () => {
     assert.equal(loaded, "fvoci_dav_secret_token_value");
     assert.equal(mock.logins.length, 1);
 
-    // Updating replaces in place via modifyLoginAsync; a target workspace leaves WebDAV
+    // Updating replaces in place via modifyLogin; a target workspace leaves WebDAV
     // on /dav/personal, and only the token's own pin moves it.
     await credentialsMod.saveConnection(mock.env, {
       serverUrl: "https://fvoci.example.com/app",

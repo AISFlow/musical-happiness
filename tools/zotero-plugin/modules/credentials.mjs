@@ -42,46 +42,99 @@ export function buildWebDavPrefUrl(parsed, workspaceId) {
 export const getSavedServerUrl = (env) => String(env.Zotero.Prefs.get(PREF_SERVER_URL, true) ?? "").trim();
 export const getSavedWorkspaceId = (env) => String(env.Zotero.Prefs.get(PREF_WORKSPACE_ID, true) ?? "").trim();
 
+const searchLogins = (env) => env.Services.logins.searchLoginsAsync({ origin: LOGIN_ORIGIN, httpRealm: LOGIN_REALM });
+
+// Gecko 140 ESR, which Zotero 10 runs on, has only the synchronous `removeLogin` and
+// `modifyLogin` (`nsILoginManager.idl@esr140:83,104`); later Gecko has only the async pair.
+async function removeLogin(env, login) {
+  const lm = env.Services.logins;
+  if (typeof lm.removeLoginAsync === "function") await lm.removeLoginAsync(login);
+  else lm.removeLogin(login);
+}
+
+async function modifyLogin(env, oldLogin, newLogin) {
+  const lm = env.Services.logins;
+  if (typeof lm.modifyLoginAsync === "function") await lm.modifyLoginAsync(oldLogin, newLogin);
+  else lm.modifyLogin(oldLogin, newLogin);
+}
+
 export async function loadStoredToken(env, serverUrl) {
   const url = serverUrl || getSavedServerUrl(env);
   if (!url) return null;
-  const logins = await env.Services.logins.searchLoginsAsync({ origin: LOGIN_ORIGIN, httpRealm: LOGIN_REALM });
+  const logins = await searchLogins(env);
   return logins.find((e) => e.username === url)?.password ?? null;
 }
 
 export async function storeTokenInLoginManager(env, serverUrl, token) {
-  const logins = await env.Services.logins.searchLoginsAsync({ origin: LOGIN_ORIGIN, httpRealm: LOGIN_REALM });
+  const logins = await searchLogins(env);
   const info = env.Cc["@mozilla.org/login-manager/loginInfo;1"].createInstance(env.Ci.nsILoginInfo);
   info.init(LOGIN_ORIGIN, null, LOGIN_REALM, serverUrl, token, "", "");
   const existing = logins.find((e) => e.username === serverUrl);
-  for (const stale of logins) if (stale !== existing) await env.Services.logins.removeLoginAsync(stale);
-  if (existing) await env.Services.logins.modifyLoginAsync(existing, info);
+  if (existing) await modifyLogin(env, existing, info);
   else await env.Services.logins.addLoginAsync(info);
+}
+
+async function removeLoginsExcept(env, serverUrl) {
+  for (const stale of await searchLogins(env)) {
+    if (stale.username !== serverUrl) await removeLogin(env, stale);
+  }
+}
+
+const WEBDAV_PREFS = ["enabled", "protocol", "scheme", "url", "username", "verified"].map((k) => `sync.storage.${k}`);
+
+function snapshotPrefs(env, names) {
+  const saved = names.map((n) => [n, env.Zotero.Prefs.get(n)]);
+  return () => {
+    for (const [n, v] of saved) if (v !== undefined) env.Zotero.Prefs.set(n, v);
+  };
+}
+
+// Zotero 10 has no `Zotero.Sync.Storage.WebDAV`: the instance is the controller the sync runner
+// hands out (`syncRunner.js:840`). Like Zotero's own pane (`preferences_account.jsx:771-787`),
+// a new storage server re-checks every attachment, and the cached controller is replaced so it
+// forgets the old root and credentials before it stores the password.
+async function setWebDavPassword(env, password) {
+  const runner = env.Zotero.Sync.Runner;
+  runner.getStorageController("webdav").clearCachedCredentials();
+  runner.resetStorageController("webdav");
+  await runner.getStorageController("webdav").setPassword(password);
 }
 
 export async function configureZoteroWebDav(env, parsed, token, pinnedWsId) {
   const p = env.Zotero.Prefs;
+  const url = buildWebDavPrefUrl(parsed, pinnedWsId);
+  const moved = p.get("sync.storage.protocol") !== "webdav" || p.get("sync.storage.url") !== url;
   p.set("sync.storage.enabled", true);
   p.set("sync.storage.protocol", "webdav");
   p.set("sync.storage.scheme", parsed.scheme);
-  p.set("sync.storage.url", buildWebDavPrefUrl(parsed, pinnedWsId));
+  p.set("sync.storage.url", url);
   p.set("sync.storage.username", "fvoci");
   p.set("sync.storage.verified", false);
-  await env.Zotero.Sync.Storage.WebDAV.setPassword(token);
+  if (moved) await env.Zotero.Sync.Storage.Local.resetAllSyncStates(env.Zotero.Libraries.userLibraryID);
+  await setWebDavPassword(env, token);
 }
 
 // The WebDAV root follows the token alone: a workspace-pinned token reaches only
 // `/dav/w/{pin}`, and an unpinned one keeps every attachment in the owner's `/dav/personal`,
 // where synced library items link to their files. The target workspace never moves it.
+// Nothing of the saved connection changes until Zotero has taken the WebDAV password: a
+// failure puts the storage prefs back and leaves the old server's login in place.
 export async function saveConnection(env, { serverUrl, token, workspaceId = "", pinnedWorkspaceId = null }) {
   const parsed = parseServerUrl(serverUrl);
   const validToken = parseDeviceToken(token);
   const pin = pinnedWorkspaceId || null;
   const target = pin ?? (workspaceId || "");
   await storeTokenInLoginManager(env, parsed.serverUrl, validToken);
+  const restore = snapshotPrefs(env, WEBDAV_PREFS);
+  try {
+    await configureZoteroWebDav(env, parsed, validToken, pin);
+  } catch (err) {
+    restore();
+    throw err;
+  }
   env.Zotero.Prefs.set(PREF_SERVER_URL, parsed.serverUrl, true);
   env.Zotero.Prefs.set(PREF_WORKSPACE_ID, target, true);
-  await configureZoteroWebDav(env, parsed, validToken, pin);
+  await removeLoginsExcept(env, parsed.serverUrl);
   return { serverUrl: parsed.serverUrl, token: validToken, workspaceId: target, pinnedWorkspaceId: pin };
 }
 
@@ -105,8 +158,7 @@ function webDavUrlMatchesServer(currentDavUrl, savedServerUrl) {
 
 export async function clearConnection(env) {
   const prevServerUrl = getSavedServerUrl(env);
-  const logins = await env.Services.logins.searchLoginsAsync({ origin: LOGIN_ORIGIN, httpRealm: LOGIN_REALM });
-  for (const entry of logins) await env.Services.logins.removeLoginAsync(entry);
+  for (const entry of await searchLogins(env)) await removeLogin(env, entry);
   env.Zotero.Prefs.set(PREF_SERVER_URL, "", true);
   env.Zotero.Prefs.set(PREF_WORKSPACE_ID, "", true);
   env.Zotero.Prefs.set(PREF_SHARED_COLLECTIONS, "", true);
@@ -116,6 +168,6 @@ export async function clearConnection(env) {
     env.Zotero.Prefs.set("sync.storage.verified", false);
     env.Zotero.Prefs.set("sync.storage.enabled", false);
     env.Zotero.Prefs.set("sync.storage.url", "");
-    await env.Zotero.Sync?.Storage?.WebDAV?.setPassword?.("");
+    await setWebDavPassword(env, "");
   }
 }

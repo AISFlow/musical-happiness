@@ -24,15 +24,24 @@ function createServerEnv(state) {
     logError: () => {},
     getMainWindows: () => [],
     Prefs: { get: (n) => prefs.get(n), set: (n, v) => { prefWrites.push(n); prefs.set(n, v); } },
-    Sync: { Storage: { WebDAV: { setPassword: async (pw) => { webdavPasswords.push(pw); } } } },
+    // Zotero 10 hands out the WebDAV controller from the sync runner (`syncRunner.js:840`).
+    Sync: {
+      Runner: {
+        getStorageController: () => ({ clearCachedCredentials() {}, setPassword: async (pw) => { webdavPasswords.push(pw); } }),
+        resetStorageController() {},
+      },
+      Storage: { Local: { resetAllSyncStates: async () => {} } },
+    },
+    Libraries: { userLibraryID: 1 },
   };
   const Services = {
     logins: {
       searchLoginsAsync: async ({ origin, httpRealm }) =>
         logins.filter((l) => l.origin === origin && l.httpRealm === httpRealm),
       addLoginAsync: async (info) => { logins.push({ ...info }); },
-      modifyLoginAsync: async (oldInfo, newInfo) => { logins[logins.indexOf(oldInfo)] = { ...newInfo }; },
-      removeLoginAsync: async (entry) => { logins.splice(logins.indexOf(entry), 1); },
+      // Gecko 140 ESR: only the synchronous remove and modify (`nsILoginManager.idl@esr140:83,104`).
+      modifyLogin: (oldInfo, newInfo) => { logins[logins.indexOf(oldInfo)] = { ...newInfo }; },
+      removeLogin: (entry) => { logins.splice(logins.indexOf(entry), 1); },
     },
   };
   const Cc = {
