@@ -191,7 +191,7 @@
     let packed: File | PackFolderError;
     try {
       const { packFolderAsZip } = await import('./folder-zip.ts');
-      packed = await packFolderAsZip(files);
+      packed = await packFolderAsZip(files, packedAs === 'obsidian' ? 'leave-out' : 'keep');
     } catch {
       // The packer did not load, or a file of the folder could not be read.
       folderError = m.shell_import_folder_failed();
