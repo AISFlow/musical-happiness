@@ -14,16 +14,11 @@
   the graph, or the focus coming to it, fetches its page ahead (`onWarm`).
 -->
 <script lang="ts">
-  import BookHeartIcon from '@lucide/svelte/icons/book-heart';
   import type { Snippet } from 'svelte';
   import LockIcon from '@lucide/svelte/icons/lock';
   import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
   import PlusIcon from '@lucide/svelte/icons/plus';
   import SearchIcon from '@lucide/svelte/icons/search';
-  import SproutIcon from '@lucide/svelte/icons/sprout';
-  import SunIcon from '@lucide/svelte/icons/sun';
-  import WaypointsIcon from '@lucide/svelte/icons/waypoints';
-  import BookOpenTextIcon from '@lucide/svelte/icons/book-open-text';
   import XIcon from '@lucide/svelte/icons/x';
 
   import Avatar from '$lib/components/avatar/Avatar.svelte';
@@ -32,7 +27,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { shortcutKeys, shortcutLabel } from '$lib/keys.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
-  import type { Container, ContainerKind } from '$lib/logic/wire.ts';
+  import type { Container } from '$lib/logic/wire.ts';
   import { isOwnSpace, type Category } from '$lib/state/backend.ts';
   import { firstDiary } from '$lib/state/diary.svelte.ts';
   import { whileHere } from '$lib/state/here.ts';
@@ -48,7 +43,7 @@
   import SidebarDialogs from './SidebarDialogs.svelte';
   import type { FavoritePlaces } from './favorite-places.ts';
   import SidebarList from './SidebarList.svelte';
-  import SidebarNavButton from './SidebarNavButton.svelte';
+  import SidebarPages, { type NavPage } from './SidebarPages.svelte';
   import SidebarTools from './SidebarTools.svelte';
   import { spaceName } from './space-names.ts';
   import WorkspaceSwitcher from './WorkspaceSwitcher.svelte';
@@ -64,6 +59,8 @@
     graph?: { active: boolean; onOpen: () => void } | undefined;
     /** The routines of the workspace, own space included. */
     routines?: { active: boolean; onOpen: () => void } | undefined;
+    /** The goals of the workspace; none for a guest. */
+    goals?: { active: boolean; onOpen: () => void } | undefined;
     /** The taste and place catalogs of the workspace, the own space's too. */
     catalog?: { active: boolean; onOpen: () => void } | undefined;
     /** Optional lazy navigation entry for operator-enabled workspace modules. */
@@ -71,6 +68,8 @@
     onSecretNavOpened?: (() => void) | undefined;
     /** The reader of the workspace; none of an own space, none for a guest. */
     reader?: { active: boolean; onOpen: () => void } | undefined;
+    /** The paper library of the workspace. */
+    library?: { active: boolean; onOpen: () => void } | undefined;
     containerHref: (container: ContainerPlace) => string;
     /** Where the reader's stars lead; none, no stars. */
     favoritePlaces?: FavoritePlaces | undefined;
@@ -88,8 +87,7 @@
     /** Fetches ahead what the search needs to open. */
     onWarmSearch?: (() => void) | undefined;
     /** Fetches ahead the page of a kind of container, of Today or of the graph. */
-    onWarm?:
-      ((page: ContainerKind | 'today' | 'graph' | 'routines' | 'reader') => void) | undefined;
+    onWarm?: ((page: NavPage) => void) | undefined;
   }
 
   let {
@@ -101,10 +99,12 @@
     todayHub,
     graph,
     routines,
+    goals,
     catalog,
     secretNav,
     onSecretNavOpened,
     reader,
+    library,
     containerHref,
     favoritePlaces,
     beside,
@@ -155,12 +155,6 @@
 
   /** What the store of the container on the page says the reader may do with it. */
   const opened = $derived(openContainerOf(workspace, containerId));
-  /** Today and the graph, each where the reader has it: side by side in a drawer with both. */
-  const hubShown = $derived(Boolean(todayHub && workspace.me?.id));
-  const graphShown = $derived(Boolean(graph && !ownSpace && workspace.me?.id));
-  const routinesShown = $derived(Boolean(routines && workspace.me?.id && !isGuest(workspace)));
-  const readerShown = $derived(Boolean(reader && !ownSpace && workspace.me?.id));
-
   const firstDiaryOffered = $derived(
     ownSpace &&
       workspace.backend.diary !== undefined &&
@@ -294,81 +288,21 @@
   </div>
 {/if}
 
-{#snippet hub()}
-  {#if todayHub}
-    <SidebarNavButton
-      testId="open-today-hub"
-      active={todayHub.active}
-      label={m.today_hub_title()}
-      onclick={todayHub.onOpen}
-      onWarm={() => onWarm?.('today')}
-      icon={SunIcon}
-    />
-  {/if}
-{/snippet}
-{#snippet graphButton()}
-  {#if graph}
-    <SidebarNavButton
-      testId="open-graph"
-      active={graph.active}
-      label={m.shell_graph()}
-      onclick={graph.onOpen}
-      onWarm={() => onWarm?.('graph')}
-      icon={WaypointsIcon}
-    />
-  {/if}
-{/snippet}
-{#snippet routinesButton()}
-  {#if routines}
-    <SidebarNavButton
-      testId="open-routines"
-      active={routines.active}
-      label={m.shell_routines()}
-      onclick={routines.onOpen}
-      onWarm={() => onWarm?.('routines')}
-      icon={SproutIcon}
-    />
-  {/if}
-{/snippet}
-{#if !beside && hubShown && graphShown}
-  <div class="grid shrink-0 grid-cols-2 gap-1 px-2 pb-1">
-    {@render hub()}
-    {@render graphButton()}
-    {#if routinesShown}{@render routinesButton()}{/if}
-  </div>
-{:else}
-  {#if hubShown}<div class="shrink-0 px-2 pb-1">{@render hub()}</div>{/if}
-  {#if graphShown}<div class="shrink-0 px-2 pb-1">{@render graphButton()}</div>{/if}
-  {#if routinesShown}<div class="shrink-0 px-2 pb-1">{@render routinesButton()}</div>{/if}
-{/if}
-{#if catalog && workspace.me?.id && !isGuest(workspace)}
-  <div class="shrink-0 px-2 pb-1">
-    <SidebarNavButton
-      testId="open-catalog"
-      active={catalog.active}
-      label={m.shell_catalog()}
-      onclick={catalog.onOpen}
-      icon={BookHeartIcon}
-    />
-  </div>
-{/if}
-{#if secretNav && !ownSpace && workspace.me?.id}
-  <div class="shrink-0 px-2 pb-1">
-    {@render secretNav(() => onSecretNavOpened?.())}
-  </div>
-{/if}
-{#if reader && readerShown}
-  <div class="shrink-0 px-2 pb-1">
-    <SidebarNavButton
-      testId="open-reader"
-      active={reader.active}
-      label={m.shell_reader()}
-      onclick={reader.onOpen}
-      onWarm={() => onWarm?.('reader')}
-      icon={BookOpenTextIcon}
-    />
-  </div>
-{/if}
+<SidebarPages
+  {workspace}
+  {ownSpace}
+  {beside}
+  {todayHub}
+  {graph}
+  {routines}
+  {goals}
+  {catalog}
+  {secretNav}
+  {onSecretNavOpened}
+  {reader}
+  {library}
+  {onWarm}
+/>
 
 {#snippet tools(part: 'diary' | 'rest' | 'drawer')}
   <SidebarTools

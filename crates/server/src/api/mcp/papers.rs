@@ -1,0 +1,204 @@
+//! MCP tools for Wave 25B Paper RAG: `paper_search` (`read`), `paper_read_pages` (`read`,
+//! bounded to `<= 10` pages and `<= 32 KiB`, returning permission-filtered Lab Citation
+//! Backlinks on item reads), and `paper_ingest_identifier` (`write`, gated by
+//! `can_ingest_doi_arxiv`).
+
+use fvoci_model::paper::{
+    IngestIdentifierRequest, PAPER_SEARCH_DEFAULT_LIMIT, PAPER_SEARCH_MAX_LIMIT,
+    PAPER_SEARCH_MAX_QUERY_CHARS, PageRange, PaperScope, PaperVisibilityKind,
+};
+use fvoci_model::{ApiTokenScope, ContainerKinds, is_id};
+use serde::Deserialize;
+use serde_json::Value;
+use utoipa::ToSchema;
+
+use super::reads::to_json;
+use super::tools::{ToolError, enter};
+use crate::app::{App, Caller, LibraryItemLocator, PaperReader};
+
+/// Arguments for `paper_search`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PaperSearchArguments {
+    /// The workspace, as `list_workspaces` names it.
+    pub(super) workspace_id: String,
+    /// Query text in Korean, English, or mixed scripts (1..=400 characters).
+    pub(super) query: String,
+    /// Optional visibility scope: `all` (default), `mine`, or `shared`.
+    #[serde(default)]
+    pub(super) scope: Option<String>,
+    /// Maximum hits to return (`1..=50`, default `20`).
+    #[serde(default)]
+    pub(super) limit: Option<u32>,
+}
+
+/// Arguments for `paper_read_pages`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PaperReadPagesArguments {
+    /// The workspace, as `list_workspaces` names it.
+    pub(super) workspace_id: String,
+    /// 8-character uppercase Zotero item key (provide either `itemKey` or `davNodeId`).
+    #[serde(default)]
+    pub(super) item_key: Option<String>,
+    /// Optional owning member user UUID when disambiguating shared library items.
+    #[serde(default)]
+    pub(super) owner_id: Option<String>,
+    /// Optional Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.
+    #[serde(default)]
+    pub(super) library_id: Option<String>,
+    /// WebDAV file UUID (provide either `itemKey` or `davNodeId`).
+    #[serde(default)]
+    pub(super) dav_node_id: Option<String>,
+    /// Inclusive 1-based starting page number (`1..=100000`).
+    pub(super) from_page: u32,
+    /// Inclusive 1-based ending page number (at most 10 pages per call, total capped at 32 KiB).
+    pub(super) to_page: u32,
+}
+
+/// Arguments for `paper_ingest_identifier`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PaperIngestIdentifierArguments {
+    /// The workspace, as `list_workspaces` names it.
+    pub(super) workspace_id: String,
+    /// Bare DOI, `doi:` URI, `doi.org` URL, bare arXiv ID, `arXiv:` URI, or `arxiv.org` URL.
+    pub(super) identifier: String,
+    /// Initial visibility: `owner` (private by default) or `workspace`.
+    #[serde(default)]
+    pub(super) visibility: Option<String>,
+}
+
+pub(super) async fn paper_search(
+    app: &App,
+    caller: &Caller,
+    args: PaperSearchArguments,
+) -> Result<Value, ToolError> {
+    let ws = enter(
+        app,
+        caller,
+        &args.workspace_id,
+        ApiTokenScope::Read,
+        ContainerKinds::LINKED,
+    )
+    .await?
+    .require_no_guest()?;
+    if args.query.trim().is_empty() || args.query.chars().count() > PAPER_SEARCH_MAX_QUERY_CHARS {
+        return Err(ToolError::arguments(
+            "query must be between 1 and 400 characters",
+        ));
+    }
+    let scope = args
+        .scope
+        .as_deref()
+        .unwrap_or("all")
+        .parse::<PaperScope>()
+        .map_err(|e| ToolError::arguments(&e.to_string()))?;
+    let limit = match args.limit {
+        Some(n) => usize::try_from(n)
+            .ok()
+            .filter(|v| (1..=PAPER_SEARCH_MAX_LIMIT).contains(v))
+            .ok_or_else(|| ToolError::arguments("limit must be between 1 and 50"))?,
+        None => PAPER_SEARCH_DEFAULT_LIMIT,
+    };
+    let reader = PaperReader {
+        user_id: &ws.caller.user_id,
+        workspace_id: &ws.workspace_id,
+        role: ws.role,
+        org_kind: ws.kind,
+    };
+    let res = ws
+        .app
+        .search_library_papers(reader, &args.query, scope, limit)
+        .await?;
+    Ok(to_json(&res)?)
+}
+
+pub(super) async fn paper_read_pages(
+    app: &App,
+    caller: &Caller,
+    args: PaperReadPagesArguments,
+) -> Result<Value, ToolError> {
+    let ws = enter(
+        app,
+        caller,
+        &args.workspace_id,
+        ApiTokenScope::Read,
+        ContainerKinds::LINKED,
+    )
+    .await?
+    .require_no_guest()?;
+    let range = PageRange::new(args.from_page, args.to_page)
+        .map_err(|e| ToolError::arguments(&e.to_string()))?;
+    if args.item_key.is_none() && args.dav_node_id.is_none() {
+        return Err(ToolError::arguments(
+            "either itemKey or davNodeId must be provided",
+        ));
+    }
+    if let Some(ref oid) = args.owner_id
+        && !is_id(oid)
+    {
+        return Err(ToolError::arguments("ownerId must be a UUID"));
+    }
+    if let Some(ref nid) = args.dav_node_id
+        && !is_id(nid)
+    {
+        return Err(ToolError::arguments("davNodeId must be a UUID"));
+    }
+    let reader = PaperReader {
+        user_id: &ws.caller.user_id,
+        workspace_id: &ws.workspace_id,
+        role: ws.role,
+        org_kind: ws.kind,
+    };
+    let locator = LibraryItemLocator {
+        item_key: args.item_key.as_deref(),
+        owner_id: args.owner_id.as_deref(),
+        library_id: args.library_id.as_deref(),
+        dav_node_id: args.dav_node_id.as_deref(),
+    };
+    let res = ws.app.read_library_pages(reader, locator, range).await?;
+    Ok(to_json(&res)?)
+}
+
+pub(super) async fn paper_ingest_identifier(
+    app: &App,
+    caller: &Caller,
+    args: PaperIngestIdentifierArguments,
+) -> Result<Value, ToolError> {
+    let ws = enter(
+        app,
+        caller,
+        &args.workspace_id,
+        ApiTokenScope::Write,
+        ContainerKinds::LINKED,
+    )
+    .await?
+    .require_people()?;
+    let visibility = match args.visibility.as_deref() {
+        None | Some("owner") => PaperVisibilityKind::Owner,
+        Some("workspace") => PaperVisibilityKind::Workspace,
+        Some(_) => {
+            return Err(ToolError::arguments(
+                "visibility must be \"owner\" or \"workspace\"",
+            ));
+        }
+    };
+    let reader = PaperReader {
+        user_id: &ws.caller.user_id,
+        workspace_id: &ws.workspace_id,
+        role: ws.role,
+        org_kind: ws.kind,
+    };
+    let res = ws
+        .app
+        .ingest_paper_identifier(
+            reader,
+            IngestIdentifierRequest {
+                identifier: args.identifier,
+                visibility,
+            },
+        )
+        .await?;
+    Ok(to_json(&res)?)
+}

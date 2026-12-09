@@ -707,6 +707,7 @@ const ORDERS: &[(&str, &str)] = &[
         "getWorkspaceUsersById",
         "Oldest account first, not in the order of the request",
     ),
+    ("listBlockCitations", "oldest first"),
     ("listBoardAutomationRuns", "the newest first"),
     ("listBoardAutomations", "the oldest first"),
     (
@@ -714,6 +715,7 @@ const ORDERS: &[(&str, &str)] = &[
         "default template first then oldest first",
     ),
     ("listBoardForms", "the oldest first"),
+    ("listCardCitations", "oldest first"),
     ("listCardFiles", "oldest first"),
     ("listCatalogs", "by `sortOrder`, then the oldest first"),
     ("listContainerFiles", "oldest first"),
