@@ -60,8 +60,8 @@ impl ContentKind {
 pub(super) struct SearchArguments {
     /// The workspace, as `list_workspaces` names it.
     pub(super) workspace_id: String,
-    /// The words, every one of which a hit's title and body hold together; `#12` finds
-    /// the cards numbered 12. At most 200 characters.
+    /// The words, every one of which a hit's title and body, or one file it shows, hold
+    /// together; `#12` finds the cards numbered 12. At most 200 characters.
     pub(super) q: String,
     /// Only what is of this kind.
     #[serde(default)]

@@ -9861,25 +9861,28 @@ export interface paths {
          *     workspace that the user has a role on, their own or a team's, the pages of its open
          *     wikis and the units of its open courses for who works there (an open board they have
          *     not joined is not searched), and, in the workspace of the user's own space, the
-         *     entries of its diaries, whose title and body together hold every word of `q`. When
-         *     `q` is `#` followed only by ASCII digits (such as `#12`, or `#00012` normalized to
-         *     `12`) and `kind` is omitted or `card`, it matches non-template cards across every
-         *     readable board of the workspace whose `number` equals that positive integer; any
-         *     other text (including non-digits mixed in) or other `kind` runs ordinary word search. The
-         *     title of an entry is its day (`2026-11-21`). Chapters, comments and property values
-         *     are not searched, and neither are templates; the names and the extracted text of the
-         *     files a card or a page shows are searched as part of it. Each word (what is between
-         *     white space) is in the title, the body or such a file as it is written there, ASCII
-         *     letters in either case ("환불" finds "환불규정을", "배포하다" does not find
-         *     "배포합니다"). Each hit is the card, the page, the entry or the unit as it is now: its
+         *     entries of its diaries, whose title and body, or one file they show, hold every word
+         *     of `q`. When `q` is `#` followed only by ASCII digits (such as `#12`, or `#00012`
+         *     normalized to `12`) and `kind` is omitted or `card`, it matches non-template cards
+         *     across every readable board of the workspace whose `number` equals that positive
+         *     integer; any other text (including non-digits mixed in) or other `kind` runs ordinary
+         *     word search. The title of an entry is its day (`2026-11-21`). Chapters, comments and
+         *     property values are not searched, and neither are templates; the names and the
+         *     extracted text of the files a card or a page shows are searched with it. The words
+         *     are read as the index read the text: Korean by its morphemes, whatever particles and
+         *     endings they carry, and a compound by its parts too ("환불 규정" finds "환불규정을",
+         *     "배포하다" finds "배포합니다"), other scripts by their words in either case. Where that
+         *     finds fewer than `limit`, a `q` of three characters or more is also looked for by its
+         *     letters: a part of a word in a title or a body, and a file's name by a part or a
+         *     typo. A file's text is found once the server analyzed it, within seconds of its
+         *     upload. Each hit is the card, the page, the entry or the unit as it is now: its
          *     `kind`, its `title`, the container it is in (`containerId`, `containerKind`, and
          *     `containerTitle`, by which a client tells their addresses and names apart), and
          *     `snippet`, a piece of its body in stretches of plain text, those that matched marked;
-         *     the snippet is empty for a body that has nothing to show. The best match first: those
-         *     whose title holds every word, then the most recently changed. Nothing says how many match in
-         *     all: fewer than `limit` means that no more of what the user reads matches (for a user
-         *     with a role on more than 10,000 containers: among the 10,000 best matches of the
-         *     workspace).
+         *     the snippet is empty for a body that has nothing to show. The best match first: the
+         *     words in the title above those in the body, and both above a file's, then the most
+         *     recently changed. Nothing says how many match in all: fewer than `limit` means that
+         *     no more of what the user reads matches among the 400 that match first.
          *
          *     A `q` of more than 200 characters, a `kind` that is none and a `limit` outside 1
          *     to 50 are 400; a `q` that is empty finds nothing. A user who searches more often

@@ -79,8 +79,9 @@ impl Tool {
             }
             Self::SearchWorkspace => {
                 "Search what the cards, pages and units of the workspace say, by words that a hit's \
-                 title and body hold together (#12 finds card number 12). Each hit names its \
-                 container and kind, with a snippet."
+                 title and body, or one file it shows, hold together, Korean read by its \
+                 morphemes (#12 finds card number 12). Each hit names its container and kind, \
+                 with a snippet."
             }
             Self::ListCards => {
                 "One page of a board's cards in short (id, number, title, parent, property values, \

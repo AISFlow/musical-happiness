@@ -255,6 +255,7 @@ mod search_database_size;
 mod search_engines;
 mod search_isolation;
 mod search_pages;
+mod search_scale;
 mod server_authority;
 mod server_lock;
 mod shared;

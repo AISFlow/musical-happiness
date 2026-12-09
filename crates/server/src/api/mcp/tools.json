@@ -84,7 +84,7 @@
         "readOnlyHint": true,
         "title": "Search a workspace"
       },
-      "description": "Search what the cards, pages and units of the workspace say, by words that a hit's title and body hold together (#12 finds card number 12). Each hit names its container and kind, with a snippet.",
+      "description": "Search what the cards, pages and units of the workspace say, by words that a hit's title and body, or one file it shows, hold together, Korean read by its morphemes (#12 finds card number 12). Each hit names its container and kind, with a snippet.",
       "inputSchema": {
         "additionalProperties": false,
         "description": "A search of what a workspace says.",
@@ -124,7 +124,7 @@
             ]
           },
           "q": {
-            "description": "The words, every one of which a hit's title and body hold together; `#12` finds\nthe cards numbered 12. At most 200 characters.",
+            "description": "The words, every one of which a hit's title and body, or one file it shows, hold\ntogether; `#12` finds the cards numbered 12. At most 200 characters.",
             "type": "string"
           },
           "workspaceId": {
