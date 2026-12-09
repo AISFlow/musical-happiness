@@ -13,7 +13,7 @@ use crate::operator_compliance::{self, ErasedCounts};
 ///
 /// `meeting_attendance` and `course_meetings` (`presenter_id`, `host_id`) are intentionally
 /// excluded: shared study meeting history stays under the erased user's tombstone identifier.
-const PERSONAL_DELETES: [&str; 30] = [
+const PERSONAL_DELETES: [&str; 32] = [
     "DELETE FROM notifications WHERE recipient_id = ",
     "DELETE FROM mail_outbox WHERE user_id = ",
     "DELETE FROM notification_outbox WHERE recipient_id = ",
