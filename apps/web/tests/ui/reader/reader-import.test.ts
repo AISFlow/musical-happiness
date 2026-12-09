@@ -3,12 +3,16 @@
  * whose first page was read; a list asked before a deletion never brings the item back;
  * nothing is sent once the reader is left while its client was loading; a highlight
  * answered twice is kept once; an import is said and read again; the pages of imported
- * bookmarks are asked five at a time; and an article that fails to open has a way back.
+ * bookmarks are asked five at a time, a batch moves on past those that could not be read
+ * and a late answer about one leaves what was changed of it since; an import says what it
+ * was refused for; and an article that fails to open has a way back, on the first screen,
+ * while one whose page is fetched keeps the focus.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ReaderImport from '$lib/features/reader/ReaderImport.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import ReaderScreen from '$lib/features/reader/ReaderScreen.svelte';
 import { ReaderStore } from '$lib/features/reader/reader-store.svelte.ts';
 import { BackendError } from '$lib/state/backend.ts';
@@ -219,6 +223,83 @@ describe('the reader store', () => {
     expect(opened).toEqual(['b']);
     expect(store.opening).toBe(true);
   });
+
+  it('moves a batch on past the pages that could not be read, and names them', async () => {
+    const snapshot = vi.fn((_ws: string, ids: string[]) =>
+      Promise.resolve({
+        items: ids.map(imported),
+        missed: ids.map((itemId) => ({ itemId, code: 'http_404' })),
+      }),
+    );
+    const store = new ReaderStore('ws', () => Promise.resolve(api({ snapshot })));
+    store.items = ['1', '2', '3', '4', '5', '6', '7'].map(imported);
+    expect(await store.snapshot(store.withoutPages)).toBe(false);
+    expect(store.unfetched.map((one) => one.id)).toEqual(['1', '2', '3', '4', '5']);
+    expect(store.withoutPages.map((one) => one.id)).toEqual(['6', '7']);
+    await store.snapshot(store.unfetched.slice(0, 1));
+    expect(snapshot).toHaveBeenLastCalledWith('ws', ['1']);
+  });
+
+  it('asks again for a page past the fetches allowed, which was not tried', async () => {
+    const snapshot = vi.fn((_ws: string, ids: string[]) =>
+      Promise.resolve({
+        items: ids.map(imported),
+        missed: ids.map((itemId) => ({ itemId, code: 'busy' })),
+      }),
+    );
+    const store = new ReaderStore('ws', () => Promise.resolve(api({ snapshot })));
+    store.items = ['1', '2'].map(imported);
+    await store.snapshot(store.withoutPages);
+    expect(store.unfetched).toEqual([]);
+    expect(store.withoutPages.map((one) => one.id)).toEqual(['1', '2']);
+  });
+
+  it('keeps a star given while a page that could not be read was asked for', async () => {
+    let answer: (read: {
+      items: ReaderItem[];
+      missed: { itemId: string; code: string }[];
+    }) => void = () => undefined;
+    const snapshot = vi.fn(
+      () =>
+        new Promise<{ items: ReaderItem[]; missed: { itemId: string; code: string }[] }>(
+          (resolve) => {
+            answer = resolve;
+          },
+        ),
+    );
+    const patchItem = vi.fn((_ws: string, id: string, change: { isStarred?: boolean }) =>
+      Promise.resolve({ ...imported(id), ...change }),
+    );
+    const store = new ReaderStore('ws', () => Promise.resolve(api({ snapshot, patchItem })));
+    store.items = [imported('a')];
+    const reading = store.snapshot(store.items);
+    await vi.waitFor(() => {
+      expect(snapshot).toHaveBeenCalledOnce();
+    });
+    await store.change(imported('a'), { isStarred: true });
+    expect(store.items[0]?.isStarred).toBe(true);
+    answer({ items: [imported('a')], missed: [{ itemId: 'a', code: 'timeout' }] });
+    await reading;
+    expect(store.items[0]?.isStarred).toBe(true);
+  });
+
+  it('says what an import was refused for, and a search as the reader does', async () => {
+    const tooLong = new BackendError(422, { detail: 'the search took too long' });
+    const items = vi.fn(() => Promise.reject(tooLong));
+    const importBookmarks = vi.fn(() => Promise.reject(new BackendError(422, { detail: 'no' })));
+    const importOpml = vi.fn(() =>
+      Promise.reject(new BackendError(429, { detail: 'full', reason: 'server_imports_busy' })),
+    );
+    const store = new ReaderStore('ws', () =>
+      Promise.resolve(api({ items, importBookmarks, importOpml })),
+    );
+    await store.list({ view: 'all', q: 'calm' });
+    expect(store.notice).not.toBe(m.import_problem_unreadable());
+    await store.importFile('bookmarks', new File(['x'], 'b.html'));
+    expect(store.notice).toBe(m.import_problem_unreadable());
+    await store.importFile('opml', new File(['x'], 'f.opml'));
+    expect(store.notice).toBe(m.import_problem_server_busy());
+  });
 });
 
 describe('the reader import panel', () => {
@@ -240,7 +321,9 @@ describe('the reader import panel', () => {
     Object.defineProperty(input, 'files', { value: [file], configurable: true });
     await fireEvent.change(input);
     await waitFor(() => {
-      expect(screen.getByTestId('reader-import-result').textContent).toContain('1');
+      expect(screen.getByTestId('reader-import-result').textContent).toBe(
+        '1 added, 0 already here, 1 skipped.',
+      );
     });
     expect(importBookmarks).toHaveBeenCalledWith('ws', file);
     expect(screen.getByTestId('reader-import-warnings').textContent).toContain(
@@ -275,8 +358,69 @@ describe('the reader screen', () => {
         },
       });
       const back = await screen.findByTestId('reader-failed-back');
+      expect(
+        back.closest('.article-empty'),
+        'the way back stands with what is said',
+      ).not.toBeNull();
       await fireEvent.click(back);
       expect(onOpen).toHaveBeenCalledWith(undefined);
+    } finally {
+      if (!hadResizeObserver) globalThis.ResizeObserver = before;
+    }
+  });
+
+  it('keeps focus where it was when the page of the article open is fetched', async () => {
+    const hadResizeObserver = 'ResizeObserver' in globalThis;
+    const before = globalThis.ResizeObserver;
+    if (!hadResizeObserver) {
+      globalThis.ResizeObserver = class {
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      };
+    }
+    try {
+      let read = false;
+      const detail = () => ({
+        item: read ? item('a') : imported('a'),
+        contentMarkdown: read ? 'The page.' : 'What was noted.',
+        highlights: [],
+      });
+      const reading = api({
+        item: vi.fn(() => Promise.resolve(detail())),
+        snapshot: vi.fn(() => {
+          const answer = read
+            ? { items: [item('a')], missed: [] }
+            : { items: [imported('a')], missed: [{ itemId: 'a', code: 'timeout' }] };
+          return Promise.resolve(answer);
+        }),
+      });
+      render(ReaderScreen, {
+        props: {
+          reader: () => Promise.resolve(reading),
+          workspaceId: 'ws',
+          itemId: 'a',
+          hrefOf: () => '/reader',
+          onOpen: vi.fn(),
+        },
+      });
+      const fetch = await screen.findByTestId('reader-snapshot-fetch');
+      fetch.focus();
+      await fireEvent.click(fetch);
+      await waitFor(() => {
+        expect(screen.getByTestId('reader-notice').textContent).not.toBe('');
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(fetch);
+      });
+      read = true;
+      await fireEvent.click(fetch);
+      await waitFor(() => {
+        expect(screen.queryByTestId('reader-snapshot-fetch')).toBeNull();
+      });
+      await waitFor(() => {
+        expect(document.activeElement?.classList.contains('reader-pane')).toBe(true);
+      });
     } finally {
       if (!hadResizeObserver) globalThis.ResizeObserver = before;
     }

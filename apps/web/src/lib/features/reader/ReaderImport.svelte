@@ -3,7 +3,8 @@
   browser's or Pocket's, Raindrop's or Instapaper's export, each from a file
   chosen here and kept without anything fetched. What the last import did is
   said under them, with what it skipped. Then the pages of the bookmarks listed
-  that have none yet, five at a time: nothing is fetched until asked here.
+  that have none yet, five at a time: nothing is fetched until asked here. Those
+  whose page could not be fetched are named, to be tried again, and passed over.
 -->
 <script lang="ts">
   import ImportWarnings from '$lib/components/import-warnings/ImportWarnings.svelte';
@@ -95,6 +96,25 @@
       {m.reader_snapshot_batch({ count: pending.length })}
     </Button>
   {/if}
+  {#if store.unfetched.length > 0}
+    <div class="unfetched" data-testid="reader-snapshot-unfetched">
+      <p class="unfetched-title">{m.reader_snapshot_unfetched()}</p>
+      <ul>
+        {#each store.unfetched as item (item.id)}
+          <li>{item.title}</li>
+        {/each}
+      </ul>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={store.busy || working}
+        onclick={() => void store.snapshot(store.unfetched)}
+        data-testid="reader-snapshot-retry"
+      >
+        {m.reader_snapshot_retry()}
+      </Button>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -128,5 +148,26 @@
 
   .outcome {
     font-size: 0.875rem;
+  }
+
+  .unfetched {
+    display: grid;
+    justify-items: start;
+    gap: 0.25rem;
+    font-size: 0.8125rem;
+  }
+
+  .unfetched-title {
+    margin: 0;
+  }
+
+  .unfetched ul {
+    max-height: 8rem;
+    margin: 0;
+    padding-inline-start: 1.25rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+    color: var(--muted-foreground);
   }
 </style>

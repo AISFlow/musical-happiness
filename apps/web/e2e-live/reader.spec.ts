@@ -298,6 +298,12 @@ test('the reader on a phone: the list, then the article, a sheet, and room for a
   expect(overflow).toBeLessThanOrEqual(0);
   await page.getByTestId('reader-back').tap();
   await expect(page.getByTestId('reader-card').first()).toBeVisible();
+  // An article that cannot be read covers the list: the way back is on the first screen.
+  await page.goto(`/w/${workspaceId}/reader?item=00000000-0000-7000-8000-00000000dead`);
+  const failedBack = page.getByTestId('reader-failed-back');
+  await expect(failedBack).toBeInViewport();
+  await failedBack.tap();
+  await expect(page.getByTestId('reader-card').first()).toBeVisible();
   expect(errors).toEqual([]);
   await context.close();
   await api.dispose();

@@ -6,6 +6,7 @@
  * to a question that was asked before the last one is dropped, and the request given
  * up, so that a slow answer never draws over a newer one.
  */
+import { importProblem } from '$lib/state/import-problem.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { isBackendError } from '$lib/state/problems.ts';
 import type { FsrsCardKind } from '$lib/state/fsrs-types.ts';
@@ -38,9 +39,6 @@ export function readerProblem(error: unknown): string {
   if (error.reason === 'reader_url_refused') return m.reader_problem_refused();
   if (error.reason === 'reader_fetch_failed') return m.reader_problem_unreadable();
   if (error.reason === 'plan_limit') return m.reader_problem_plan();
-  if (error.reason === 'import_running') return m.import_problem_busy();
-  if (error.status === 413) return m.import_problem_too_large();
-  if (error.status === 422) return m.import_problem_unreadable();
   if (error.status === 429) return m.reader_problem_busy();
   if (error.status === 400) return m.reader_problem_invalid();
   if (error.status === 403) return m.reader_problem_forbidden();
@@ -69,6 +67,11 @@ export class ReaderStore {
   opening = $state(false);
   /** What the last action said, for the live region; empty when nothing, and again after a while. */
   notice = $state('');
+  /**
+   * The items imported without a page whose page was tried and could not be read: a
+   * batch of pages moves on past them, and the screen names them.
+   */
+  unfetched = $state.raw<ReaderItem[]>([]);
 
   #doingCount = $state(0);
   /** The filter `items` and `nextCursor` are of: the last whose first page was read. */
@@ -195,6 +198,11 @@ export class ReaderStore {
       this.opening = false;
       return;
     }
+    await this.#read(itemId, asked);
+  }
+
+  /** Reads the item `itemId` into `open`, for the asking `asked`: a later asking wins. */
+  async #read(itemId: string, asked: number): Promise<void> {
     const opening = new AbortController();
     this.#opening = opening;
     this.opening = true;
@@ -247,6 +255,7 @@ export class ReaderStore {
     if (!done || this.#isLeft()) return false;
     this.#removed[item.id] = true;
     this.items = this.items.filter((one) => one.id !== item.id);
+    this.unfetched = this.unfetched.filter((one) => one.id !== item.id);
     if (this.open?.item.id === item.id) this.open = undefined;
     void this.loadFeeds();
     return true;
@@ -256,6 +265,7 @@ export class ReaderStore {
   async #doing<T>(
     action: (api: ReaderApi) => Promise<T>,
     done: (value: T) => string,
+    problem: (error: unknown) => string = readerProblem,
   ): Promise<T | undefined> {
     if (this.#isLeft()) return undefined;
     this.#doingCount += 1;
@@ -268,7 +278,7 @@ export class ReaderStore {
       this.say(done(value));
       return value;
     } catch (error) {
-      if (!this.#isLeft()) this.say(readerProblem(error));
+      if (!this.#isLeft()) this.say(problem(error));
       return undefined;
     } finally {
       this.#doingCount = Math.max(0, this.#doingCount - 1);
@@ -406,6 +416,7 @@ export class ReaderStore {
           existing: imported.existing,
           skipped: imported.skipped + imported.overLimit,
         }),
+      (error) => importProblem(error, readerProblem),
     );
     if (!done || this.#isLeft()) return undefined;
     await this.loadFeeds();
@@ -414,14 +425,22 @@ export class ReaderStore {
     return done;
   }
 
-  /** The items listed that an import kept with no page read yet, as many as one request reads. */
+  /**
+   * The items listed that an import kept with no page read yet, as many as one request
+   * reads: those whose page could not be read are passed over.
+   */
   get withoutPages(): ReaderItem[] {
-    return this.items.filter(wantsSnapshot).slice(0, SNAPSHOTS_AT_ONCE);
+    const unfetched = this.unfetched.map((item) => item.id);
+    return this.items
+      .filter((item) => wantsSnapshot(item) && !unfetched.includes(item.id))
+      .slice(0, SNAPSHOTS_AT_ONCE);
   }
 
   /**
    * Fetches the pages of `items` an import kept without one (at most five), each kept
-   * after what the import noted of it. Whether every page was read.
+   * after what the import noted of it. Whether every page was read. A page that could
+   * not be read is named in `unfetched`, and its item left as it is: what was asked of
+   * it meanwhile (a star) stays. One past the fetches a user may ask for was not tried.
    */
   async snapshot(items: readonly ReaderItem[]): Promise<boolean> {
     const ids = items
@@ -429,6 +448,7 @@ export class ReaderStore {
       .slice(0, SNAPSHOTS_AT_ONCE)
       .map((item) => item.id);
     if (ids.length === 0) return false;
+    const since = this.#changes;
     const done = await this.#doing(
       (api) => api.snapshot(this.workspaceId, ids),
       (read) =>
@@ -437,13 +457,31 @@ export class ReaderStore {
           : m.reader_notice_snapshots_missed({ count: read.missed.length }),
     );
     if (!done || this.#isLeft()) return false;
-    for (const item of done.items) this.#replace(item);
+    const missed = done.missed.map((one) => one.itemId);
+    const untried = done.missed.filter((one) => one.code === 'busy').map((one) => one.itemId);
+    const settled = (id: string) => ids.includes(id) && !untried.includes(id);
+    this.unfetched = [
+      ...this.unfetched.filter((item) => !settled(item.id)),
+      ...items.filter((item) => settled(item.id) && missed.includes(item.id)),
+    ];
+    for (const item of done.items) {
+      if (!missed.includes(item.id)) this.#replace(this.#since(item, since));
+    }
     // The article read is shown again unless another is being opened: that one wins.
     const openId = this.open?.item.id;
-    if (openId && ids.includes(openId) && !this.opening) {
-      this.open = undefined;
-      await this.show(openId);
+    if (openId && ids.includes(openId) && !missed.includes(openId) && !this.opening) {
+      this.#opening?.abort();
+      await this.#read(openId, ++this.#itemAsked);
     }
     return done.missed.length === 0;
+  }
+
+  /** `read`, an item answered for a request sent after the change `since`: what was changed of it since stays. */
+  #since(read: ReaderItem, since: number): ReaderItem {
+    if ((this.#changeAsked[read.id] ?? 0) <= since) return read;
+    const shown = this.items.find((one) => one.id === read.id) ?? this.open?.item;
+    if (shown?.id !== read.id) return read;
+    const { isRead, isStarred, isArchived, tags } = shown;
+    return { ...read, isRead, isStarred, isArchived, tags };
   }
 }
