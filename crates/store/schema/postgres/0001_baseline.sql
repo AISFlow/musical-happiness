@@ -951,6 +951,8 @@ CREATE TABLE board_card_templates (
     created_by uuid,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
+    skipped_at timestamptz,
+    skip_reason text,
     CONSTRAINT board_card_templates_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT board_card_templates_name_check CHECK (char_length(name) BETWEEN 1 AND 120),
     CONSTRAINT board_card_templates_icon_check CHECK (char_length(icon) <= 32),
@@ -979,6 +981,9 @@ CREATE TABLE board_card_templates (
     CONSTRAINT board_card_templates_next_run_at_check CHECK (
         (recurrence_kind IS NULL AND next_run_at IS NULL)
         OR (recurrence_kind IS NOT NULL AND next_run_at IS NOT NULL)
+    ),
+    CONSTRAINT board_card_templates_skip_check CHECK (
+        (skipped_at IS NULL) = (skip_reason IS NULL) AND char_length(skip_reason) <= 300
     ),
     CONSTRAINT board_card_templates_board_org_fkey
         FOREIGN KEY (org_id, board_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,

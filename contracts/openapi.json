@@ -2356,7 +2356,7 @@
             "type": "integer"
           },
           "createdBy": {
-            "description": "Identifier of the user who created the template; empty if erased.",
+            "description": "Identifier of the user who made the template or saved it last, in whose name its\nrecurring runs make their cards; empty if erased.",
             "type": "string"
           },
           "defaultProperties": {
@@ -2388,6 +2388,10 @@
           "recurrence": {
             "$ref": "#/components/schemas/TemplateRecurrence",
             "description": "Optional recurring schedule for automatic card creation."
+          },
+          "skipped": {
+            "$ref": "#/components/schemas/TemplateSkip",
+            "description": "Its last due run, if it made no card: until a run makes one or the template is\nsaved again (which makes whoever saves it its author)."
           },
           "titlePattern": {
             "description": "Card title pattern (`<= 200` chars), supporting `{{date}}` and `{{week}}`.",
@@ -20574,6 +20578,25 @@
           "monthly"
         ],
         "type": "string"
+      },
+      "TemplateSkip": {
+        "description": "A due run of a recurring card template that made no card: its author may no longer\nmake cards on its board, say, or its card could not be made.",
+        "properties": {
+          "at": {
+            "description": "When, in Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why, for people.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "reason"
+        ],
+        "type": "object"
       },
       "Theme": {
         "description": "The colors of the interface.",

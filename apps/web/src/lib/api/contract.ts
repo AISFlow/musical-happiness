@@ -12620,7 +12620,10 @@ export interface components {
              * @description Creation time in Unix milliseconds.
              */
             createdAt: number;
-            /** @description Identifier of the user who created the template; empty if erased. */
+            /**
+             * @description Identifier of the user who made the template or saved it last, in whose name its
+             *     recurring runs make their cards; empty if erased.
+             */
             createdBy: string;
             /** @description Default property values copied to instantiated cards. */
             defaultProperties: {
@@ -12641,6 +12644,11 @@ export interface components {
             nextRunAt?: number;
             /** @description Optional recurring schedule for automatic card creation. */
             recurrence?: components["schemas"]["TemplateRecurrence"];
+            /**
+             * @description Its last due run, if it made no card: until a run makes one or the template is
+             *     saved again (which makes whoever saves it its author).
+             */
+            skipped?: components["schemas"]["TemplateSkip"];
             /** @description Card title pattern (`<= 200` chars), supporting `{{date}}` and `{{week}}`. */
             titlePattern: string;
             /**
@@ -21195,6 +21203,19 @@ export interface components {
          * @enum {string}
          */
         TemplateRecurrenceKind: "daily" | "weekly" | "monthly";
+        /**
+         * @description A due run of a recurring card template that made no card: its author may no longer
+         *     make cards on its board, say, or its card could not be made.
+         */
+        TemplateSkip: {
+            /**
+             * Format: int64
+             * @description When, in Unix milliseconds.
+             */
+            at: number;
+            /** @description Why, for people. */
+            reason: string;
+        };
         /**
          * @description The colors of the interface.
          * @enum {string}

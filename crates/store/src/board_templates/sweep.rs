@@ -22,11 +22,14 @@ use crate::body_versions::BodyWrite;
 use crate::card_room;
 use crate::card_values;
 use crate::containers;
-use crate::db::{Id, OptTime, RowLock, Scope, Time};
+use crate::db::{Id, OptTime, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::Telling;
 use crate::relation_sync::{self, MAX_LOCK_ATTEMPTS, SyncAttempt};
+
+/// The most characters of why a run was skipped that its template keeps.
+const SKIP_REASON_CHARS: usize = 300;
 
 /// Maximum due recurring templates processed in a single sweep tick. The server sweeps
 /// once a minute, so it makes at most 50 cards a minute, 72,000 a day, across every
@@ -205,7 +208,7 @@ impl Store {
             Ok(DueRun::Skip(reason)) => {
                 skipped(&reason);
                 org_store
-                    .skip_due_run(board_id, template_id, now_millis)
+                    .skip_due_run(board_id, template_id, now_millis, &reason)
                     .await?;
                 return Ok(None);
             }
@@ -226,8 +229,13 @@ impl Store {
         {
             Err(error) if !error.passes() => {
                 skipped(&error);
+                // What the database refused is told to nobody but the log.
+                let reason = match error {
+                    StoreError::Database(_) => "its card could not be made".to_owned(),
+                    refused => refused.to_string(),
+                };
                 org_store
-                    .skip_due_run(board_id, template_id, now_millis)
+                    .skip_due_run(board_id, template_id, now_millis, &reason)
                     .await?;
                 Ok(None)
             }
@@ -261,16 +269,19 @@ impl Store {
         Err(StoreError::PairingsChanged)
     }
 
-    /// Skips the due run of a template to its next run, if it is still due.
+    /// Skips the due run of a template to its next run, if it is still due, and keeps
+    /// why on the template ([`BoardCardTemplate::skipped`]).
     async fn skip_due_run(
         &self,
         board_id: &str,
         template_id: &str,
         now_millis: i64,
+        reason: &str,
     ) -> Result<(), StoreError> {
         self.transaction(async |scope| {
             containers::lock_container(scope, board_id).await?;
-            claim_due_run(scope, board_id, template_id, now_millis, None).await?;
+            let run = (template_id, now_millis);
+            claim_due_run(scope, board_id, run, None, Some(reason)).await?;
             Ok(())
         })
         .await
@@ -318,14 +329,8 @@ async fn claim_and_make(
         return Ok(SyncAttempt::Done(None));
     }
     // The template as it was let through: one written since waits for the next sweep.
-    let claimed = claim_due_run(
-        scope,
-        board_id,
-        &template.id,
-        now_millis,
-        Some(template.updated_at),
-    )
-    .await?;
+    let run = (template.id.as_str(), now_millis);
+    let claimed = claim_due_run(scope, board_id, run, Some(template.updated_at), None).await?;
     let Some((claimed, scheduled_at)) = claimed else {
         return Ok(SyncAttempt::Done(None));
     };
@@ -340,15 +345,16 @@ async fn claim_and_make(
         .map(SyncAttempt::Done)
 }
 
-/// Claims the due run of a template, if it is due at `now_millis` and nobody else holds
-/// it (and, given `updated_at`, it is as it was then), and advances it past
-/// `now_millis` and the time it was due: the template, and when its run was due.
+/// Claims the due run `(template, now_millis)` of a template, if it is due then and
+/// nobody else holds it (and, given `updated_at`, it is as it was then), and advances it
+/// past `now_millis` and the time it was due, keeping why it made no card where it was
+/// `skipped`: the template, and when its run was due.
 async fn claim_due_run(
     scope: &mut Scope<'_>,
     board_id: &str,
-    template_id: &str,
-    now_millis: i64,
+    (template_id, now_millis): (&str, i64),
     updated_at: Option<i64>,
+    skipped: Option<&str>,
 ) -> Result<Option<(BoardCardTemplate, i64)>, StoreError> {
     let mut claim_sql = scope.sql([
         "SELECT ",
@@ -377,9 +383,12 @@ async fn claim_due_run(
     let scheduled_at = template.next_run_at.unwrap_or(now_millis);
     let next_run_at = recurrence.next_run_after(now_millis.max(scheduled_at));
 
+    let reason: Option<String> = skipped.map(|why| why.chars().take(SKIP_REASON_CHARS).collect());
     let mut advance_sql = scope.sql("UPDATE board_card_templates SET next_run_at = ");
     advance_sql
         .bind(OptTime(next_run_at))
+        .push_bind(", skipped_at = ", OptTime(skipped.map(|_| now_millis)))
+        .push_bind(", skip_reason = ", Param::OptText(reason))
         .push_bind(", updated_at = ", Time(now_millis))
         .push_bind(" WHERE id = ", Id(template_id))
         .push_bind(" AND board_id = ", Id(board_id));

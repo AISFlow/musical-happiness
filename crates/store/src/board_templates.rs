@@ -128,7 +128,8 @@ impl Store {
                 .push_bind(", ", OptId(user_id))
                 .push_bind(", ", Time(now_millis))
                 .push_bind(", ", Time(now_millis))
-                .push(")");
+                // A template made anew has skipped no run.
+                .push(", NULL, NULL)");
             scope.execute(sql).await?;
             find_template(scope, board_id, &id)
                 .await?
@@ -137,7 +138,9 @@ impl Store {
         .await
     }
 
-    /// Applies `patch` to `template_id` on `board_id` under board lock.
+    /// Applies `patch` to `template_id` on `board_id` under board lock, saved by
+    /// `user_id`: its author from now on, in whose name its runs make their cards, and a
+    /// run skipped before is forgotten.
     ///
     /// # Errors
     ///
@@ -148,6 +151,7 @@ impl Store {
         board_id: &str,
         template_id: &str,
         patch: &BoardCardTemplatePatch,
+        user_id: &str,
         now_millis: i64,
     ) -> Result<BoardCardTemplate, StoreError> {
         patch.check_request()?;
@@ -212,6 +216,8 @@ impl Store {
                 .push_bind(", recurrence_time = ", Param::OptText(rec_fields.2))
                 .push_bind(", recurrence_tz = ", Param::OptText(rec_fields.3))
                 .push_bind(", next_run_at = ", OptTime(next_run_at))
+                .push_bind(", created_by = ", OptId(user_id))
+                .push(", skipped_at = NULL, skip_reason = NULL")
                 .push_bind(", updated_at = ", Time(now_millis))
                 .push_bind(" WHERE id = ", Id(template_id))
                 .push_bind(" AND board_id = ", Id(board_id));

@@ -86,7 +86,8 @@ impl App {
         Ok(created)
     }
 
-    /// Updates an existing card template on `board_id`.
+    /// Updates an existing card template on `board_id`, which makes the caller its author:
+    /// its recurring runs make their cards in their name, as they could by hand.
     ///
     /// # Errors
     ///
@@ -114,7 +115,7 @@ impl App {
             self.check_template_body(board, markdown).await?;
         }
         self.store()
-            .update_board_card_template(&board.id, template_id, patch, now_millis())
+            .update_board_card_template(&board.id, template_id, patch, on.user_id(), now_millis())
             .await
             .or_missing("card template")
     }

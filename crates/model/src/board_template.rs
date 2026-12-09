@@ -57,12 +57,29 @@ pub struct BoardCardTemplate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub next_run_at: Option<i64>,
-    /// Identifier of the user who created the template; empty if erased.
+    /// Identifier of the user who made the template or saved it last, in whose name its
+    /// recurring runs make their cards; empty if erased.
     pub created_by: String,
     /// Creation time in Unix milliseconds.
     pub created_at: i64,
     /// Last update time in Unix milliseconds.
     pub updated_at: i64,
+    /// Its last due run, if it made no card: until a run makes one or the template is
+    /// saved again (which makes whoever saves it its author).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub skipped: Option<TemplateSkip>,
+}
+
+/// A due run of a recurring card template that made no card: its author may no longer
+/// make cards on its board, say, or its card could not be made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateSkip {
+    /// When, in Unix milliseconds.
+    pub at: i64,
+    /// Why, for people.
+    pub reason: String,
 }
 
 /// Request payload for creating a board card template.

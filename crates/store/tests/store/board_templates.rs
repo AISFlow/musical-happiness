@@ -180,6 +180,7 @@ async fn assert_crud_and_default_switch(
                 })),
                 ..BoardCardTemplatePatch::default()
             },
+            user_id,
             now + 2000,
         )
         .await
