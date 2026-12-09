@@ -269,18 +269,11 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       (path, params, options) => this.inWorkspace(path, params, options),
       (path, params, signal) => this.inWorkspaceBytes(path, params, signal),
     );
-    this.references = new ServerReferences((path, params, options, workspaceId) =>
-      this.inWorkspace(path, params, options, workspaceId),
-    );
-    this.watches = new ServerWatches((path, params, options, workspaceId) =>
-      this.inWorkspace(path, params, options, workspaceId),
-    );
-    this.favorites = new ServerFavorites((path, params, options, workspaceId) =>
-      this.inWorkspace(path, params, options, workspaceId),
-    );
-    this.graph = new ServerGraph((path, params, options, workspaceId) =>
-      this.inWorkspace(path, params, options, workspaceId),
-    );
+    const inWorkspace = this.inWorkspace.bind(this);
+    this.references = new ServerReferences(inWorkspace);
+    this.watches = new ServerWatches(inWorkspace);
+    this.favorites = new ServerFavorites(inWorkspace);
+    this.graph = new ServerGraph(inWorkspace);
     this.markdown = new ServerMarkdowns(
       (path, params, options) => this.inWorkspace(path, params, options),
       (containerId, options) =>
@@ -292,20 +285,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
           options,
         ),
     );
-    this.knowledge = new ServerKnowledge(
-      (path, params, options, workspaceId) => this.inWorkspace(path, params, options, workspaceId),
-      (path, params, fallbackName, options) =>
-        downloadWithProgress(
-          http,
-          underWorkspace(path),
-          this.workspaceOf(params),
-          fallbackName,
-          options,
-        ),
+    this.knowledge = new ServerKnowledge(inWorkspace, (path, params, fallbackName, options) =>
+      downloadWithProgress(
+        http,
+        underWorkspace(path),
+        this.workspaceOf(params),
+        fallbackName,
+        options,
+      ),
     );
-    this.reactions = new ServerReactions((path, params, options, workspaceId) =>
-      this.inWorkspace(path, params, options, workspaceId),
-    );
+    this.reactions = new ServerReactions(inWorkspace);
     const request = this.#inContainer.bind(this);
     const learn = (containers: readonly Schemas['Container'][]): void => {
       this.learnPlaces(containers);
@@ -313,10 +302,7 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     this.wiki = new ServerWikis(request, learn);
     this.diary = new ServerDiaries(request, learn);
     this.course = new ServerCourses(request, learn);
-    this.spreadsheets = new ServerSpreadsheetImports(
-      (path, params, options, workspaceId) => this.inWorkspace(path, params, options, workspaceId),
-      learn,
-    );
+    this.spreadsheets = new ServerSpreadsheetImports(inWorkspace, learn);
   }
 
   /** A request under the workspace of the container `wikiId`, `diaryId`, or `courseId` names. */
