@@ -17,7 +17,7 @@ use std::time::Instant;
 use fvoci_model::{Session, is_email_valid, new_id};
 use fvoci_store::{
     Applied, FlowPurpose, Identity, LoginFlow, OidcAccount, OidcRefusal, PendingProvider,
-    StoreError, StoredProvider, Tried,
+    StoreError, StoredProvider, TiedTo, Tried,
 };
 
 use super::App;
@@ -530,25 +530,25 @@ impl App {
             issuer: &claims.issuer,
             subject: &claims.subject,
         };
-        let found = self
+        // One read: an account another sign-in stores meanwhile is never taken for a deleted one.
+        let tied_to = self
             .store()
-            .user_of_identity(identity)
+            .account_of_identity(identity)
             .await
             .map_err(|error| logged(&error, "looking up an identity"))?;
-        if let Some(user) = found {
-            let account = FoundAccount {
-                user: &user,
-                identity,
-                proved_email: proved_address(claims),
-            };
-            return self.let_in(account, stored, ending, session, digest).await;
-        }
         // The identity of an account that is deleted: not let in, and not made anew.
-        let of_a_deleted_account = self
-            .store()
-            .is_identity_known(identity)
-            .await
-            .map_err(|error| logged(&error, "looking up an identity"))?;
+        let of_a_deleted_account = match tied_to {
+            TiedTo::Account(user) => {
+                let account = FoundAccount {
+                    user: &user,
+                    identity,
+                    proved_email: proved_address(claims),
+                };
+                return self.let_in(account, stored, ending, session, digest).await;
+            }
+            TiedTo::DeletedAccount => true,
+            TiedTo::Nobody => false,
+        };
         // A trial ends in the account of the administrator who started it, and makes
         // none: an identity that is nobody's is tied to theirs only where their
         // session shows they signed in through the provider just now
