@@ -18,7 +18,7 @@ const MAX_PATH_POINTS = 2048;
 
 export const KEY_RE = /^[A-Z0-9]{8}$/;
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
-export const ANN_TYPES = new Set(["highlight", "note", "image", "ink", "underline"]);
+const ANN_TYPES = new Set(["highlight", "note", "image", "ink", "underline"]);
 const VALID_ROTATIONS = new Set([0, 90, 180, 270]);
 
 export function effectiveItemVersion(item) {
@@ -200,13 +200,21 @@ export async function serializeRegularItem(env, item) {
   return rec;
 }
 
+// The attachment and paper an annotation hangs from, while both are live; the server keeps an
+// annotation only under a synced paper.
+export function annotationParents(env, ann) {
+  const att = ann?.parentID ? env.Zotero.Items.get(ann.parentID) : null;
+  const parent = att?.parentID ? env.Zotero.Items.get(att.parentID) : null;
+  if (!att || att.deleted || !parent || parent.deleted || !parent.isRegularItem?.() || !KEY_RE.test(parent.key)) return null;
+  return { att, parent };
+}
+
 export function serializeAnnotationItem(env, ann) {
   if (!KEY_RE.test(ann?.key)) return null;
-  const att = ann.parentID ? env.Zotero.Items.get(ann.parentID) : null;
-  const parent = att?.parentID ? env.Zotero.Items.get(att.parentID) : null;
-  if (!att || att.deleted || !parent || parent.deleted || !parent.isRegularItem?.()) return null;
+  const { att, parent } = annotationParents(env, ann) ?? {};
+  if (!parent) return null;
   const annType = String(ann.annotationType ?? "").trim().toLowerCase();
-  if (!KEY_RE.test(parent.key) || !ANN_TYPES.has(annType)) return null;
+  if (!ANN_TYPES.has(annType)) return null;
   let position;
   try {
     position = parsePosition(ann.annotationPosition);

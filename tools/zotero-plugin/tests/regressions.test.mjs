@@ -7,6 +7,7 @@ import * as syncMod from "../modules/sync.mjs";
 
 function createMockEnv({ items = [], collections = {}, userID = 42, fetchImpl } = {}) {
   const prefs = new Map();
+  const files = new Map();
   const logins = [];
   const webdavPasswords = [];
   const alerts = [];
@@ -29,6 +30,13 @@ function createMockEnv({ items = [], collections = {}, userID = 42, fetchImpl } 
         resetStorageController() {},
       },
       Storage: { Local: { resetAllSyncStates: async () => {} } },
+    },
+    // The sync record is a profile file read and written through `Zotero.File` (`file.js:225,418`).
+    Profile: { dir: "/profile" },
+    File: {
+      getContentsAsync: async (p) => { if (!files.has(p)) throw new Error(`missing ${p}`); return files.get(p); },
+      putContentsAsync: async (p, data) => { files.set(p, String(data)); },
+      removeIfExists: async (p) => files.delete(p),
     },
     Libraries: { userLibraryID: 1, get: (id) => ({ id, libraryType: "user" }) },
     Users: { getCurrentUserID: () => userID },
@@ -76,7 +84,7 @@ function createMockEnv({ items = [], collections = {}, userID = 42, fetchImpl } 
     },
   };
   const Ci = { nsILoginInfo: "nsILoginInfo" };
-  return { env: { Zotero, Services, Cc, Ci, fetch: fetchImpl }, prefs, logins, webdavPasswords, alerts, errors, getAllCalls };
+  return { env: { Zotero, Services, Cc, Ci, fetch: fetchImpl }, prefs, files, logins, webdavPasswords, alerts, errors, getAllCalls };
 }
 
 function makeRegularItem({ id, key, version, dateModified, deleted = false, title = "Paper", tags = [], collections = [], creators }) {
@@ -190,10 +198,11 @@ describe("Wave 25C Blue-Team R1 plugin regressions", () => {
     assert.equal(batchRecords[0].cursorVersion, undefined, "intermediate batch must not send cursorVersion");
     assert.equal(serverCursor, 0, "server cursor did not advance after partial batch failure");
 
-    // Retry must sync all 101 items and only then advance cursorVersion to 599.
+    // The first batch was applied and recorded, so the retry sends only the batch that failed,
+    // and only then advances cursorVersion to 599.
     failSecondBatch = false;
     const retry = await syncMod.syncLibrary(mock.env, { apiClient: client });
-    assert.equal(retry.upsertedItems, 101);
+    assert.equal(retry.upsertedItems, 1);
     assert.equal(retry.cursorVersion, 599);
     assert.equal(syncedKeys.size, 101);
     assert.ok(syncedKeys.has("LOW00001"));
@@ -287,7 +296,10 @@ describe("Wave 25C Blue-Team R1 plugin regressions", () => {
       workspaceId: "ws-1",
     });
     mock.prefs.set(credentialsMod.PREF_SHARED_COLLECTIONS, JSON.stringify(["users/42:COLL1234"]));
-    mock.prefs.set(credentialsMod.PREF_LOCAL_WATERMARKS, JSON.stringify({ "users/42:item:LOCL0001": "2026-12-08" }));
+    await syncMod.syncLibrary(mock.env, {
+      apiClient: { getCursor: async () => ({ cursorVersion: 0 }), syncBatch: async () => ({}) },
+    });
+    assert.ok(mock.files.has("/profile/fvoci-sync-state.json"), "a sync leaves its record");
 
     await credentialsMod.clearConnection(mock.env);
     assert.equal(mock.logins.length, 0);
@@ -296,7 +308,7 @@ describe("Wave 25C Blue-Team R1 plugin regressions", () => {
     assert.equal(mock.prefs.get("sync.storage.verified"), false);
     assert.equal(mock.prefs.get("sync.storage.url"), "");
     assert.equal(mock.prefs.get(credentialsMod.PREF_SHARED_COLLECTIONS), "");
-    assert.equal(mock.prefs.get(credentialsMod.PREF_LOCAL_WATERMARKS), "");
+    assert.equal(mock.files.has("/profile/fvoci-sync-state.json"), false, "the sync record is gone");
 
     // P3-5: non-JSON 200 OK HTML proxy page throws FvociApiError instead of raw SyntaxError.
     const client = apiMod.createApiClient({

@@ -17,6 +17,7 @@ const { PREF_WORKSPACE_ID } = credentialsMod;
 // A server whose `GET /library/sync/workspaces` answers `state.workspaces` (or 401).
 function createServerEnv(state) {
   const prefs = new Map();
+  const files = new Map();
   const prefWrites = [];
   const logins = [];
   const webdavPasswords = [];
@@ -31,6 +32,13 @@ function createServerEnv(state) {
         resetStorageController() {},
       },
       Storage: { Local: { resetAllSyncStates: async () => {} } },
+    },
+    // The sync record is a profile file read and written through `Zotero.File` (`file.js:225,418`).
+    Profile: { dir: "/profile" },
+    File: {
+      getContentsAsync: async (p) => { if (!files.has(p)) throw new Error(`missing ${p}`); return files.get(p); },
+      putContentsAsync: async (p, data) => { files.set(p, String(data)); },
+      removeIfExists: async (p) => files.delete(p),
     },
     Libraries: { userLibraryID: 1 },
   };

@@ -1,11 +1,8 @@
 import { createApiClient } from "./api.mjs";
-import {
-  PREF_LOCAL_WATERMARKS,
-  getSavedServerUrl,
-  loadStoredToken,
-} from "./credentials.mjs";
+import { getSavedServerUrl, getSyncEpoch, loadStoredToken } from "./credentials.mjs";
 import { formatMessageSync } from "./l10n.mjs";
-import { KEY_RE, effectiveItemVersion, serializeAnnotationItem, serializeRegularItem } from "./serialize.mjs";
+import { effectiveItemVersion, serializeAnnotationItem, serializeRegularItem } from "./serialize.mjs";
+import { collectSyncDelta, loadSyncRecord, recordSentBatch, saveSyncRecord } from "./syncRecord.mjs";
 
 export { effectiveItemVersion, serializeAnnotationItem, serializeRegularItem };
 
@@ -36,19 +33,6 @@ export function resolveLibraryId(env, libraryID) {
 }
 
 const chunk = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
-
-function readLocalWatermarks(env) {
-  try {
-    const raw = JSON.parse(String(env.Zotero.Prefs.get(PREF_LOCAL_WATERMARKS, true) ?? "{}"));
-    return raw && typeof raw === "object" && !Array.isArray(raw) ? { ...raw } : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeLocalWatermarks(env, map) {
-  env.Zotero.Prefs.set(PREF_LOCAL_WATERMARKS, JSON.stringify(map), true);
-}
 
 function buildSyncPlan({ changedItems, changedAnns, deletedItemKeys, deletedAnnotationKeys }) {
   const itemBatches = chunk(changedItems, MAX_ITEMS_PER_BATCH);
@@ -86,76 +70,24 @@ export function createClient(env, { serverUrl, token }) {
   return createApiClient({ serverUrl, token, fetchImpl: env.fetch });
 }
 
-// A trashed record is a deletion to sync; anything else is an item or an annotation.
-function deltaKind(item) {
-  if (item.deleted) {
-    if (item.isRegularItem?.()) return "del-item";
-    return item.isAnnotation?.() ? "del-ann" : null;
-  }
-  if (item.isRegularItem?.()) return "item";
-  return item.isAnnotation?.() ? "ann" : null;
-}
-
-// A local-only (version 0) record has no Zotero version to compare with the cursor, so its
-// `dateModified` stamp from the last sync says whether it changed since.
-function unchangedLocally(marks, wmKey, stamp) {
-  if (!stamp) return false;
-  marks.next[wmKey] = stamp;
-  return marks.prev[wmKey] === stamp;
-}
-
-// An annotation needs its parent item on the server, so an unchanged parent goes along.
-async function addMissingParents(env, libID, delta) {
-  const seen = new Set(delta.items.map((s) => s.itemKey));
-  for (const ann of delta.annotations) {
-    if (seen.has(ann.itemKey)) continue;
-    const parent = env.Zotero.Items.getByLibraryAndKey?.(libID, ann.itemKey);
-    const s = parent && !parent.deleted && parent.isRegularItem?.() ? await serializeRegularItem(env, parent) : null;
-    if (s) {
-      delta.items.push(s);
-      seen.add(s.itemKey);
-    }
-  }
-}
-
-async function collectSyncDelta(env, { libID, libraryId, cursor, marks }) {
-  const delta = { items: [], annotations: [], deletedItems: new Set(), deletedAnnotations: new Set(), maxCloudVersion: cursor };
-  // includeDeleted: without it Zotero leaves trashed items out and no deletion is ever seen.
-  for (const item of await env.Zotero.Items.getAll(libID, false, true)) {
-    const ver = effectiveItemVersion(item);
-    if (ver > delta.maxCloudVersion) delta.maxCloudVersion = ver;
-    const kind = deltaKind(item);
-    if (!kind || (ver > 0 && cursor > 0 && ver <= cursor)) continue;
-    if (item.deleted && !KEY_RE.test(item.key)) continue;
-    const stamp = String(item.dateModified ?? "").trim();
-    if (ver === 0 && KEY_RE.test(item.key) && unchangedLocally(marks, `${libraryId}:${kind}:${item.key}`, stamp)) continue;
-    if (kind === "del-item") delta.deletedItems.add(item.key);
-    else if (kind === "del-ann") delta.deletedAnnotations.add(item.key);
-    else if (kind === "item") {
-      const s = await serializeRegularItem(env, item);
-      if (s) delta.items.push(s);
-    } else {
-      const s = serializeAnnotationItem(env, item);
-      if (s) delta.annotations.push(s);
-    }
-  }
-  await addMissingParents(env, libID, delta);
-  return delta;
-}
-
-function planFromDelta(delta) {
+// With nothing to send but a newer Zotero version (a changed note or attachment), one empty
+// batch still moves the server cursor.
+function planFromDelta(delta, { cursor, finalCursor }) {
   const byVersion = (keyOf) => (a, b) => (a.itemVersion - b.itemVersion) || keyOf(a).localeCompare(keyOf(b));
-  return buildSyncPlan({
+  const plan = buildSyncPlan({
     changedItems: [...delta.items].sort(byVersion((r) => r.itemKey)),
     changedAnns: [...delta.annotations].sort(byVersion((r) => r.annotationKey)),
-    deletedItemKeys: [...delta.deletedItems].sort(),
-    deletedAnnotationKeys: [...delta.deletedAnnotations].sort(),
+    deletedItemKeys: [...new Set(delta.deletedItems)].sort(),
+    deletedAnnotationKeys: [...new Set(delta.deletedAnnotations)].sort(),
   });
+  if (!plan.length && finalCursor > cursor) plan.push({ items: [], annotations: [], deletedItemKeys: [], deletedAnnotationKeys: [] });
+  return plan;
 }
 
 // Sends the plan in order; only the last batch carries `cursorVersion`, so a failed batch
-// leaves the server cursor where it was and the next sync resends everything after it.
-async function sendSyncPlan(client, { libraryId, plan, cursor, finalCursor }) {
+// leaves the server cursor where it was. Each applied batch is recorded, so the next sync
+// sends again only what did not get through.
+async function sendSyncPlan(client, { libraryId, plan, cursor, finalCursor, onSent }) {
   const totals = { cursorVersion: cursor, upsertedItems: 0, upsertedAnnotations: 0, deletedItems: 0, deletedAnnotations: 0 };
   for (let i = 0; i < plan.length; i += 1) {
     const step = plan[i];
@@ -164,6 +96,7 @@ async function sendSyncPlan(client, { libraryId, plan, cursor, finalCursor }) {
     if (step.deletedAnnotationKeys.length) payload.deletedAnnotationKeys = step.deletedAnnotationKeys;
     if (i === plan.length - 1 && finalCursor > cursor) payload.cursorVersion = finalCursor;
     const res = await client.syncBatch(payload);
+    onSent(step);
     totals.upsertedItems += Number(res.upsertedItems ?? step.items.length);
     totals.upsertedAnnotations += Number(res.upsertedAnnotations ?? step.annotations.length);
     totals.deletedItems += Number(res.deletedItems ?? step.deletedItemKeys.length);
@@ -175,26 +108,39 @@ async function sendSyncPlan(client, { libraryId, plan, cursor, finalCursor }) {
   return totals;
 }
 
-export async function syncLibrary(env, { libraryID, apiClient } = {}) {
+async function runSync(env, { libraryID, apiClient } = {}) {
   try {
     const libID = libraryID ?? env.Zotero.Libraries.userLibraryID;
     const libraryId = resolveLibraryId(env, libID);
     const client = apiClient ?? await buildClientFromStored(env);
     const cursor = Number((await client.getCursor(libraryId)).cursorVersion ?? 0);
-    const marks = { prev: readLocalWatermarks(env), next: {} };
-    for (const [k, v] of Object.entries(marks.prev)) {
-      if (!k.startsWith(`${libraryId}:`)) marks.next[k] = v;
-    }
-    const delta = await collectSyncDelta(env, { libID, libraryId, cursor, marks });
+    const serverUrl = getSavedServerUrl(env);
+    const { doc, lib } = await loadSyncRecord(env, { serverUrl, libraryId, epoch: getSyncEpoch(env) });
+    const delta = await collectSyncDelta(env, libID, lib);
     const finalCursor = delta.maxCloudVersion > cursor ? delta.maxCloudVersion : 0;
-    const totals = await sendSyncPlan(client, { libraryId, plan: planFromDelta(delta), cursor, finalCursor });
-    writeLocalWatermarks(env, marks.next);
+    const plan = planFromDelta(delta, { cursor, finalCursor });
+    let totals;
+    try {
+      totals = await sendSyncPlan(client, { libraryId, plan, cursor, finalCursor, onSent: (step) => recordSentBatch(lib, delta, step) });
+    } finally {
+      // An unsaved record costs only a resend next time, so it never fails the sync.
+      await saveSyncRecord(env, doc).catch((err) => env.Zotero.logError(err));
+    }
     resetErrorNoticeState();
     return { libraryId, ...totals };
   } catch (error) {
     reportSyncErrorOnce(env, error);
     throw error;
   }
+}
+
+// One sync at a time: the Tools menu and the settings pane share the running one, so two runs
+// never send from the same record and then overwrite each other's.
+let running = null;
+
+export function syncLibrary(env, options = {}) {
+  running ??= runSync(env, options).finally(() => { running = null; });
+  return running;
 }
 
 export async function buildClientFromStored(env) {

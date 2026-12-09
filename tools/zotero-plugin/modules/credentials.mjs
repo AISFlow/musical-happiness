@@ -1,9 +1,12 @@
+import { dropSyncRecord } from "./syncRecord.mjs";
+
 export const LOGIN_ORIGIN = "chrome://fvoci-zotero";
 export const LOGIN_REALM = "fvoci Library Sync";
 export const PREF_SERVER_URL = "extensions.fvoci.serverUrl";
 export const PREF_WORKSPACE_ID = "extensions.fvoci.workspaceId";
 export const PREF_SHARED_COLLECTIONS = "extensions.fvoci.sharedCollections";
-export const PREF_LOCAL_WATERMARKS = "extensions.fvoci.localItemWatermarks";
+// Changes on every Connect, so the next sync sends the whole library once (`syncRecord.mjs`).
+export const PREF_SYNC_EPOCH = "extensions.fvoci.syncEpoch";
 
 const TOKEN_PREFIX = "fvoci_dav_";
 const isLoopback = (h) => h === "localhost" || h === "127.0.0.1" || h === "[::1]";
@@ -41,6 +44,8 @@ export function buildWebDavPrefUrl(parsed, workspaceId) {
 
 export const getSavedServerUrl = (env) => String(env.Zotero.Prefs.get(PREF_SERVER_URL, true) ?? "").trim();
 export const getSavedWorkspaceId = (env) => String(env.Zotero.Prefs.get(PREF_WORKSPACE_ID, true) ?? "").trim();
+export const getSyncEpoch = (env) => String(env.Zotero.Prefs.get(PREF_SYNC_EPOCH, true) ?? "");
+const newSyncEpoch = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 const searchLogins = (env) => env.Services.logins.searchLoginsAsync({ origin: LOGIN_ORIGIN, httpRealm: LOGIN_REALM });
 
@@ -134,6 +139,7 @@ export async function saveConnection(env, { serverUrl, token, workspaceId = "", 
   }
   env.Zotero.Prefs.set(PREF_SERVER_URL, parsed.serverUrl, true);
   env.Zotero.Prefs.set(PREF_WORKSPACE_ID, target, true);
+  env.Zotero.Prefs.set(PREF_SYNC_EPOCH, newSyncEpoch(), true);
   await removeLoginsExcept(env, parsed.serverUrl);
   return { serverUrl: parsed.serverUrl, token: validToken, workspaceId: target, pinnedWorkspaceId: pin };
 }
@@ -162,7 +168,9 @@ export async function clearConnection(env) {
   env.Zotero.Prefs.set(PREF_SERVER_URL, "", true);
   env.Zotero.Prefs.set(PREF_WORKSPACE_ID, "", true);
   env.Zotero.Prefs.set(PREF_SHARED_COLLECTIONS, "", true);
-  env.Zotero.Prefs.set(PREF_LOCAL_WATERMARKS, "", true);
+  env.Zotero.Prefs.set(PREF_SYNC_EPOCH, "", true);
+  // A record left behind is harmless: the next Connect's epoch makes everything go out again.
+  await dropSyncRecord(env).catch((err) => env.Zotero.logError(err));
   const currentDavUrl = String(env.Zotero.Prefs.get("sync.storage.url") ?? "").trim();
   if (webDavUrlMatchesServer(currentDavUrl, prevServerUrl)) {
     env.Zotero.Prefs.set("sync.storage.verified", false);

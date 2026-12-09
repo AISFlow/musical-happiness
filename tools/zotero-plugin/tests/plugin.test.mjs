@@ -15,6 +15,7 @@ const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 
 function createMockEnv({ items = [], collections = {}, userID = 42, fetchImpl } = {}) {
   const prefs = new Map();
+  const files = new Map();
   const logins = [];
   const webdavPasswords = [];
   const alerts = [];
@@ -61,6 +62,13 @@ function createMockEnv({ items = [], collections = {}, userID = 42, fetchImpl } 
         resetStorageController() {},
       },
       Storage: { Local: { resetAllSyncStates: async () => {} } },
+    },
+    // The sync record is a profile file read and written through `Zotero.File` (`file.js:225,418`).
+    Profile: { dir: "/profile" },
+    File: {
+      getContentsAsync: async (p) => { if (!files.has(p)) throw new Error(`missing ${p}`); return files.get(p); },
+      putContentsAsync: async (p, data) => { files.set(p, String(data)); },
+      removeIfExists: async (p) => files.delete(p),
     },
     Libraries: {
       userLibraryID: 1,
