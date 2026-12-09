@@ -1,6 +1,6 @@
 /**
  * Fetches ahead the code of a page the reader is about to open (`warmPage`):
- * a board, a wiki, a course, a trip or a diary, Today or the graph, as the
+ * a board, a wiki, a course, a trip or a diary, Today, the graph or the reader, as the
  * pointer comes over its link in the sidebar or the search, or the focus
  * comes to it. The pane's own `LazyChunk`s then find the module already
  * loaded (the browser keeps each module once). The search's own dialog is
@@ -13,7 +13,7 @@
  */
 import type { ContainerKind } from '$lib/logic/wire.ts';
 
-export type WarmedPage = ContainerKind | 'today' | 'graph' | 'library';
+export type WarmedPage = ContainerKind | 'today' | 'graph' | 'reader' | 'library';
 
 const LOADS: Record<WarmedPage, () => Promise<unknown>> = {
   board: () => import('./BoardPage.svelte'),
@@ -23,6 +23,7 @@ const LOADS: Record<WarmedPage, () => Promise<unknown>> = {
   diary: () => import('./DiaryPage.svelte'),
   today: () => import('./TodayHubPage.svelte'),
   graph: () => import('./GraphPage.svelte'),
+  reader: () => import('./ReaderPage.svelte'),
   library: () => import('./LibraryPage.svelte'),
 };
 

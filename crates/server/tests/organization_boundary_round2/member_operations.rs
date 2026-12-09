@@ -2,6 +2,8 @@
 //! workspace or of the organization) of the first organization and of one made later by
 //! signing up: each is answered with the same status in both.
 
+#[path = "member_operations/catalog.rs"]
+mod catalog;
 #[path = "member_operations/library.rs"]
 mod library;
 #[path = "member_operations/lists.rs"]
@@ -53,6 +55,9 @@ struct Named {
     review: String,
     note: String,
     fsrs_card: String,
+    /// A catalog the member made, and an entry of it with a cover photo.
+    catalog: String,
+    catalog_entry: String,
     /// A trip for everybody in the workspace, which the member joined, with seeded items.
     trip: TripFixtures,
     file: String,
@@ -117,12 +122,15 @@ fn operations() -> Vec<(String, String, String)> {
             }
         }
     }
-    // What takes the member off the board, or a thing away, goes after the rest, then
-    // the member's leaving the organization, whose session stays, and what ends the
-    // member's session last, so that everything else is asked first.
+    // What takes the member off the board, or a thing away, goes after the rest (a
+    // catalog entry's cover before the entry, the entry before its catalog), then the
+    // member's leaving the organization, whose session stays, and what ends the member's
+    // session last, so that everything else is asked first.
     let rank = |id: &str| match id {
-        "logout" => 3,
-        "changePassword" | "leaveOrganization" => 2,
+        "logout" => 5,
+        "changePassword" | "leaveOrganization" => 4,
+        "deleteCatalog" => 3,
+        "deleteCatalogEntry" => 2,
         "leaveContainer"
         | "deleteContainer"
         | "deleteBoardView"
@@ -134,6 +142,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteUnitReview"
         | "deleteUnitNote"
         | "deleteFsrsCard"
+        | "deleteCatalogEntryCover"
         | "deleteReaderFeed"
         | "deleteReaderItem"
         | "deleteReaderHighlight"
@@ -184,6 +193,8 @@ impl Named {
         };
         let entry_id = if template.starts_with("/api/v1/users/me/time/") {
             &self.time_entry
+        } else if template.contains("/catalogs/") {
+            &self.catalog_entry
         } else {
             &self.card
         };
@@ -215,6 +226,7 @@ impl Named {
             ("{automationId}", &self.automation),
             ("{cardId}", &self.card),
             ("{fsrsCardId}", &self.fsrs_card),
+            ("{catalogId}", &self.catalog),
             ("{readerFeedId}", &self.reader.feed),
             ("{readerItemId}", self.reader.item_of(&template)),
             ("{highlightId}", &self.reader.highlight),
@@ -253,7 +265,7 @@ impl Named {
         ] {
             out = out.replace(pat, val);
         }
-        fill_static_placeholders(&out)
+        lists::fill_static_placeholders(&out)
     }
 
     fn body(&self, operation: &str) -> Value {
@@ -340,25 +352,6 @@ impl Named {
         }
         answers
     }
-}
-
-/// Fills non-entity path placeholders with deterministic constants.
-fn fill_static_placeholders(path: &str) -> String {
-    path.replace("{dayDate}", "2026-07-10")
-        .replace("{monthDay}", "02-29")
-        .replace("{partNumber}", "1")
-        .replace("{version}", "1")
-        .replace("{fromVersion}", "1")
-        .replace("{toVersion}", "1")
-        .replace("{number}", "1")
-        .replace("{leaseId}", "a-lease-never-given")
-        .replace("{emoji}", "%F0%9F%91%8D")
-        .replace("{tokenId}", "a-token-never-made")
-        .replace("{token}", "a-token-never-made")
-        .replace("{suppressionId}", "a-suppression-never-made")
-        .replace("{webhookId}", "a-webhook-never-made")
-        .replace("{eventId}", "an-event-never-made")
-        .replace("{domainId}", "a-domain-never-made")
 }
 
 /// Writes a body to the card: a version of it, which the member reads.
@@ -467,6 +460,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let [read_token, wiki_token, course_token, trip_token] =
         share_and_join(&founder, &member, &at, [&board, &wiki, &course, &trip.trip]).await;
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
+    let (catalog, catalog_entry) = catalog::member_catalog(&member, &at).await;
     let reader = reader::ReaderFixtures::kept_by(&member, &at, site, name).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
@@ -514,6 +508,8 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         review,
         note,
         fsrs_card,
+        catalog,
+        catalog_entry,
         team,
         notification,
         time_entry,

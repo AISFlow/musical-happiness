@@ -65,9 +65,11 @@ pub(crate) const GLOBAL_TABLES: &[&str] = &[
     "user_client_state",
     "user_consent_log",
     "user_identities",
+    "user_passkeys",
     "user_privacy_notice_log",
     "user_settings",
     "users",
+    "webauthn_challenges",
 ];
 
 /// The tables that hold rows of organizations, and the organizations themselves. Each
@@ -92,6 +94,8 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "body_versions",
     "card_assignees",
     "card_events",
+    "catalog_entries",
+    "catalogs",
     "categories",
     "category_containers",
     "comment_versions",

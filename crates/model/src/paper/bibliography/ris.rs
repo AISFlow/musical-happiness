@@ -160,6 +160,27 @@ mod tests {
     }
 
     #[test]
+    fn korean_entries_without_an_identifier_keep_keys_of_their_own() {
+        let ris = "TY  - JOUR\nAU  - 김, 민수\nTI  - 한국어 형태소 분석 연구\nPY  - 2024\nER  -\n\
+                   TY  - JOUR\nAU  - 이, 지훈\nTI  - 문서 검색 시스템 설계\nPY  - 2024\nER  -\n";
+        let parsed = parse_bibliography(ris.as_bytes(), Some(BibliographyFormat::Ris))
+            .expect("two Korean entries");
+        let citekeys: Vec<_> = parsed.iter().map(|e| e.citekey.as_deref()).collect();
+        assert_eq!(citekeys, [Some("김2024한국어"), Some("이2024문서")]);
+        assert_ne!(
+            parsed[0].item_key, parsed[1].item_key,
+            "two papers, two items"
+        );
+        let latin = [crate::dav::library_item::LibraryAuthor {
+            family: Some("Müller".to_owned()),
+            given: None,
+            literal: None,
+        }];
+        let key = crate::paper::deterministic_citekey(Some(&latin), Some(2024), None, "x");
+        assert_eq!(key, "muller2024", "a Latin name still folds to ASCII");
+    }
+
+    #[test]
     fn large_bibtex_parses_in_linear_time_and_ris_caps_authors_early() {
         let long_title = "word ".repeat(380);
         let mut big_bib = String::with_capacity(1_900_000);
@@ -177,6 +198,21 @@ mod tests {
         assert!(
             started.elapsed() < std::time::Duration::from_secs(2),
             "clean_text must stay O(n), took {:?}",
+            started.elapsed()
+        );
+        // Linear in what it keeps: a million characters under no cap. Counting what was
+        // kept at every character, as the cleaning once did, takes minutes on this.
+        let million = "word ".repeat(200_000);
+        let started = std::time::Instant::now();
+        let cleaned = super::super::clean_text(&million, usize::MAX);
+        assert_eq!(
+            cleaned.len(),
+            million.len() - 1,
+            "the last space is trimmed"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "clean_text of a million characters took {:?}",
             started.elapsed()
         );
 

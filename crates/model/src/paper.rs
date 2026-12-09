@@ -366,13 +366,16 @@ pub fn deterministic_citekey(
     let author_part = authors
         .and_then(|list| list.first())
         .and_then(|first| first.family.as_deref().or(first.literal.as_deref()))
-        .map(ascii_slug_token)
+        .map(slug_token)
         .filter(|s| !s.is_empty());
     let title_part = title
         .and_then(|t| {
             t.split(|c: char| !c.is_alphanumeric())
-                .map(ascii_slug_token)
-                .find(|w| w.len() >= 3 && !is_title_stopword(w))
+                .map(slug_token)
+                .find(|w| {
+                    let shortest = if w.is_ascii() { 3 } else { 2 };
+                    w.chars().count() >= shortest && !is_title_stopword(w)
+                })
         })
         .filter(|s| !s.is_empty());
     let mut key = String::new();
@@ -388,7 +391,7 @@ pub fn deterministic_citekey(
     if key.is_empty() {
         key = fallback
             .nfc()
-            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':'))
+            .filter(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ':'))
             .take(48)
             .collect();
     }
@@ -398,10 +401,21 @@ pub fn deterministic_citekey(
     key.chars().take(LIBRARY_KEY_MAX_CHARS).collect()
 }
 
-fn ascii_slug_token(raw: &str) -> String {
-    raw.nfd()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|c| c.to_ascii_lowercase())
+/// A token of a citekey: a Latin letter folded to ASCII (`Müller` gives `muller`), as
+/// Better BibTeX does, and any other letter or digit kept (NFC), so that a Korean or
+/// Chinese name or title gives a key of its own rather than none.
+fn slug_token(raw: &str) -> String {
+    raw.nfc()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| {
+            let base = std::iter::once(c).nfd().next().unwrap_or(c);
+            if base.is_ascii_alphanumeric() {
+                base
+            } else {
+                c
+            }
+            .to_lowercase()
+        })
         .take(24)
         .collect()
 }

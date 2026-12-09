@@ -234,6 +234,12 @@ impl App {
                 Some(&meta.citekey),
             )
             .await?;
+        // An item is in one workspace at most: one shared in another stays there.
+        if let Some(LibraryVisibility::Workspace(ws)) = existing.as_ref().map(|e| &e.visibility)
+            && ws != workspace_id
+        {
+            return Err(AppError::conflict("the paper is in another workspace"));
+        }
         let item_key = existing.as_ref().map_or_else(
             || deterministic_item_key(&ident.canonical_seed()),
             |e| e.item_key.clone(),
@@ -284,10 +290,7 @@ impl App {
         Ok((item, pdf_queued))
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "internal helper persisting a resolved remote paper with non-destructive merge"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of a resolved paper")]
     async fn persist_remote_paper_item(
         &self,
         caller_id: &str,
@@ -370,10 +373,7 @@ impl App {
             .map_or(item, |updated| updated.item))
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "internal OA PDF streaming helper taking validated remote fetch parameters"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of a remote fetch")]
     async fn stream_oa_pdf_into_dav(
         &self,
         client: &reqwest::Client,

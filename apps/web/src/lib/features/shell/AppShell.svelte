@@ -62,6 +62,8 @@
     onOpenTime?: (() => void) | undefined;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     graph?: { active: boolean; onOpen: () => void } | undefined;
+    catalog?: { active: boolean; onOpen: () => void } | undefined;
+    reader?: { active: boolean; onOpen: () => void } | undefined;
     library?: { active: boolean; onOpen: () => void } | undefined;
     reviewsToday?: boolean;
     learningToday?: boolean;
@@ -87,8 +89,8 @@
     onCreateOrganization?: (name: string) => Promise<void>;
     readRecords?: (workspaceId: string) => Promise<AuditRecord[]>;
     search?: Snippet<[Workspace]>;
-    /** Fetches ahead the page of a kind of container, of Today, of the graph, or of the library. */
-    onWarm?: ((page: ContainerKind | 'today' | 'graph' | 'library') => void) | undefined;
+    /** Fetches ahead the page of a kind of container, of Today, or of a page of the workspace. */
+    onWarm?: ((page: ContainerKind | 'today' | 'graph' | 'reader' | 'library') => void) | undefined;
     children: Snippet<[PaneTools]>;
   }
 
@@ -101,6 +103,8 @@
     onOpenTime,
     todayHub,
     graph,
+    catalog,
+    reader,
     library,
     reviewsToday = false,
     learningToday = false,
@@ -220,15 +224,15 @@
     };
   const todayHubEntry = $derived(drawerEntry(todayHub));
   const graphEntry = $derived(drawerEntry(graph));
+  const catalogEntry = $derived(drawerEntry(catalog));
+  const readerEntry = $derived(drawerEntry(reader));
   const libraryEntry = $derived(drawerEntry(library));
 
   const handoff = new DrawerHandoff();
   onDestroy(() => void handoff.cancel());
 
-  /**
-   * Closes the drawer, then does `then` (`DrawerHandoff`) unless something
-   * else was opened while it waited; at once where the drawer is not out.
-   */
+  /** Closes the drawer, then does `then` (`DrawerHandoff`) unless something else was
+   * opened while it waited; at once where the drawer is not out. */
   function afterDrawerClosed(then: () => void): void {
     handoff.cancel();
     if (!drawerOut) {
@@ -393,6 +397,8 @@
       onOpenTime={closeDrawerThen(onOpenTime)}
       todayHub={todayHubEntry}
       graph={graphEntry}
+      catalog={catalogEntry}
+      reader={readerEntry}
       library={libraryEntry}
       {containerHref}
       favoritePlaces={favoritePlaces && {

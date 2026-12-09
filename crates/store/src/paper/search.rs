@@ -295,6 +295,29 @@ fn finalize_hits(raw_hits: Vec<RawHit>, needles: &[String], limit: usize) -> Vec
 }
 
 impl Store {
+    /// The owner of the paper search helpers if the row-level security policies hold it:
+    /// the helpers run as their owner, and an owner that is neither a superuser nor
+    /// `BYPASSRLS` keeps the policies, under which their indexes go unused (each search
+    /// then reads every page of the organization). `None` for an owner past them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the catalog cannot be read.
+    pub async fn paper_search_owner_under_the_wall(&self) -> Result<Option<String>, StoreError> {
+        self.with_conn(async |scope| {
+            let sql = scope.sql(
+                "SELECT r.rolname::text FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner \
+                 WHERE p.pronamespace = (SELECT oid FROM pg_namespace \
+                   WHERE nspname = current_schema()) \
+                 AND p.proname IN ('paper_search_pages_fts', 'paper_search_items_fts', \
+                   'paper_search_pages_trgm', 'paper_search_items_trgm') \
+                 AND NOT (r.rolsuper OR r.rolbypassrls) ORDER BY 1 LIMIT 1",
+            );
+            scope.first(sql).await
+        })
+        .await
+    }
+
     /// Searches visible library pages and bibliographic metadata using `fvoci-analyzer`
     /// (`ts_rank_cd` primary + `pg_trgm` tie-breaker and fallback).
     ///

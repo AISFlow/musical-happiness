@@ -155,7 +155,7 @@ impl Server {
         #[expect(clippy::disallowed_methods, reason = "startup cross-org recovery")]
         let everyone = app.housekeeping();
         app.spawn_background(async move {
-            let _ = tokio::task::spawn_blocking(app::warm_paper_analyzer).await;
+            app::ready_papers(&everyone).await;
             everyone.collab().recover(&everyone).await;
         });
         #[expect(clippy::disallowed_methods, reason = "startup temp sweep")]

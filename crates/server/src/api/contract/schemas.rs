@@ -1,15 +1,12 @@
 //! The schema member-presence table for the OpenAPI contract document.
 
+mod catalog;
 mod learning;
 mod library;
+mod passkeys;
+mod tables;
 mod words;
-pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
-    SCHEMAS
-        .iter()
-        .chain(words::WORDS)
-        .chain(learning::LEARNING)
-        .chain(library::LIBRARY)
-}
+pub(super) use self::tables::listed_schemas;
 
 /// Which members of a schema are always there.
 #[derive(Debug, Clone, Copy)]
@@ -25,7 +22,9 @@ pub(super) enum Members {
 }
 
 /// Every schema of the document, with the members that are always there.
-/// Unlisted schemas fail [`super::document`].
+///
+/// The types the server answers with decode leniently, so their derived schemas call every
+/// member optional; an answer has every one. A schema listed nowhere fails [`super::document`].
 pub(super) const SCHEMAS: &[(&str, Members)] = &[
     // What the server answers with.
     (

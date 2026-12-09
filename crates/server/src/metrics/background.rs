@@ -162,7 +162,9 @@ impl BackgroundMetrics {
              that cannot hold the index is a failed run every second; no runs on a \
              server without a search server), \
              tell_people (whom the changes are told to, every second), \
-             post_webhooks (what the organizations' webhooks are owed, every two seconds).",
+             post_webhooks (what the organizations' webhooks are owed, every two seconds), \
+             ingest_papers (the uploaded PDFs and Zotero archives read and indexed, every \
+             two seconds).",
         )?;
         let failures = jobs(
             "job_failures_total",

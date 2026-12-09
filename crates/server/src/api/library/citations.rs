@@ -2,10 +2,11 @@
 //! - `/w/{workspaceId}/cards/{cardId}/citations` (`POST` accepts session or `library_sync`
 //!   `fvoci_dav_` Bearer token for the Wave 25C Zotero plugin)
 //! - `/w/{workspaceId}/containers/{containerId}/blocks/{blockId}/citations` (for wiki pages
-//!   and container-scoped blocks).
+//!   and board cards). Every other kind of container is not there for them.
 
 use axum::body::Bytes;
 use axum::extract::Path;
+use fvoci_model::ContainerKinds;
 use fvoci_model::paper::{CreateCitationRequest, PaperCitationView};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -14,7 +15,7 @@ use super::auth::{LibrarySyncWorkspace, reader_of};
 use crate::api::cards::card_reached;
 use crate::api::contract::params::{BlockId, CardId, CitationId, ContainerId, MemberWorkspaceId};
 use crate::api::contract::tag;
-use crate::api::workspace::InLinked;
+use crate::api::workspace::{InLinked, InWorkspace};
 use crate::api::{
     ApiResult, created, decode_object, json_response, no_content, require_container_permission,
 };
@@ -23,6 +24,11 @@ use crate::permissions::ContainerPermission;
 
 const READ_DENIED: &str = "you cannot read citations in this container";
 const WRITE_DENIED: &str = "you cannot edit citations in this container";
+
+/// The workspace reaching the containers whose blocks may cite: boards and wikis.
+fn citing(ws: InWorkspace) -> InWorkspace {
+    ws.reaching(ContainerKinds::BOARDS.union(ContainerKinds::WIKIS))
+}
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -148,6 +154,7 @@ async fn handle_list_block_citations(
     InLinked(ws): InLinked,
     Path((_, container_id, block_id)): Path<(String, String, String)>,
 ) -> ApiResult {
+    let ws = citing(ws);
     require_container_permission(
         &ws.app,
         &ws.caller.user_id,
@@ -181,6 +188,7 @@ async fn handle_create_block_citation(
     Path((_, container_id, block_id)): Path<(String, String, String)>,
     body: Bytes,
 ) -> ApiResult {
+    let ws = citing(ws);
     require_container_permission(
         &ws.app,
         &ws.caller.user_id,
@@ -210,6 +218,7 @@ async fn handle_delete_block_citation(
     InLinked(ws): InLinked,
     Path((_, container_id, block_id, citation_id)): Path<(String, String, String, String)>,
 ) -> ApiResult {
+    let ws = citing(ws);
     require_container_permission(
         &ws.app,
         &ws.caller.user_id,

@@ -178,7 +178,15 @@ pub(crate) async fn upsert_library_item_row_in_tx(
     Ok(stored)
 }
 
-pub(crate) async fn lock_existing_bib_matches_in_tx(
+/// The key an item's row is held under ([`LockRank::LibraryItem`]): its owner, library and
+/// key joined by a character below any of theirs, so that the keys sort as the
+/// `(library_id, item_key)` pairs do (`users/1` before `users/12`).
+pub(crate) fn item_lock_key(owner_id: &str, library_id: ZoteroLibraryId, item_key: &str) -> String {
+    format!("{owner_id}\u{1}{library_id}\u{1}{item_key}")
+}
+
+/// The owner's items an entry of `entries` matches by key, DOI or citekey, unheld.
+pub(crate) async fn bib_matches_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,
     entries: &[&ParsedBibEntry],
@@ -213,14 +221,24 @@ pub(crate) async fn lock_existing_bib_matches_in_tx(
             .push(")");
     }
     sel.push(") ORDER BY library_id ASC, item_key ASC");
-    let peek: Vec<LibraryItem> = scope.all(sel).await?;
+    scope.all(sel).await
+}
+
+/// [`bib_matches_in_tx`], held in the order of their keys.
+pub(crate) async fn lock_existing_bib_matches_in_tx(
+    scope: &mut Scope<'_>,
+    owner_id: &str,
+    entries: &[&ParsedBibEntry],
+) -> Result<Vec<LibraryItem>, StoreError> {
+    let peek = bib_matches_in_tx(scope, owner_id, entries).await?;
     if peek.is_empty() {
         return Ok(Vec::new());
     }
-    let lock_keys: Vec<String> = peek
+    let mut lock_keys: Vec<String> = peek
         .iter()
-        .map(|it| format!("{owner_id}:{}:{}", it.library_id, it.item_key.as_str()))
+        .map(|it| item_lock_key(owner_id, it.library_id, it.item_key.as_str()))
         .collect();
+    lock_keys.sort();
     let mut lock_sql = scope.sql([
         "SELECT ",
         LIBRARY_ITEM_COLUMNS,

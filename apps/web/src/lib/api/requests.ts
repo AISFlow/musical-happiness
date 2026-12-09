@@ -23,10 +23,13 @@ import type { CardActivity } from '../state/activity-types.ts';
 import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
+import type { CatalogsApi } from '../state/catalog-types.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
 import type { LibraryApi } from '../state/library-types.ts';
+import type { ReaderApi } from '../state/reader-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
+import type { Security } from '../state/security.ts';
 import type { Trips } from '../state/trip-types.ts';
 import type { BoardAutomations } from '../state/board-automation-types.ts';
 import type { BoardForms } from '../state/board-form-types.ts';
@@ -76,6 +79,19 @@ export function underWorkspace<P extends WorkspacePath>(path: P): `/api/v1/w/{wo
 /** The trash as the contract lists it: a board's `kind` where it says one. */
 function deletedItemsOf(items: readonly Schemas['DeletedItem'][]): DeletedItem[] {
   return items.map(({ kind, ...item }) => (kind ? { ...item, kind } : item));
+}
+
+/**
+ * A client fetched as its own chunk on first use: kept once it has come, and asked for
+ * again after a failure.
+ */
+function lazily<T>(load: () => Promise<T>): () => Promise<T> {
+  let kept: Promise<T> | undefined;
+  return () =>
+    (kept ??= load().catch((error: unknown) => {
+      kept = undefined;
+      throw error;
+    }));
 }
 
 export class ServerRequests extends AccountRequests implements TrashReads {
@@ -132,35 +148,19 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     ));
   #trips: Promise<Trips> | undefined;
   /** The intake forms of boards, fetched as their own chunk the first time (`board-forms.ts`). */
-  readonly boardForms = (): Promise<BoardForms> =>
-    (this.#boardForms ??= import('./board-forms.ts').then(
-      ({ ServerBoardForms }) => new ServerBoardForms(this.#http),
-      (error: unknown) => {
-        this.#boardForms = undefined;
-        throw error;
-      },
-    ));
-  #boardForms: Promise<BoardForms> | undefined;
+  readonly boardForms = lazily<BoardForms>(() =>
+    import('./board-forms.ts').then(({ ServerBoardForms }) => new ServerBoardForms(this.#http)),
+  );
   /** The automations of boards, fetched as their own chunk the first time (`board-automations.ts`). */
-  readonly boardAutomations = (): Promise<BoardAutomations> =>
-    (this.#boardAutomations ??= import('./board-automations.ts').then(
+  readonly boardAutomations = lazily<BoardAutomations>(() =>
+    import('./board-automations.ts').then(
       ({ ServerBoardAutomations }) => new ServerBoardAutomations(this.#http),
-      (error: unknown) => {
-        this.#boardAutomations = undefined;
-        throw error;
-      },
-    ));
-  #boardAutomations: Promise<BoardAutomations> | undefined;
+    ),
+  );
   /** WebDAV device tokens, fetched as their own chunk when account settings open (`dav-tokens.ts`). */
-  readonly davTokens = (): Promise<DavTokens> =>
-    (this.#davTokens ??= import('./dav-tokens.ts').then(
-      ({ ServerDavTokens }) => new ServerDavTokens(this.#http),
-      (error: unknown) => {
-        this.#davTokens = undefined;
-        throw error;
-      },
-    ));
-  #davTokens: Promise<DavTokens> | undefined;
+  readonly davTokens = lazily<DavTokens>(() =>
+    import('./dav-tokens.ts').then(({ ServerDavTokens }) => new ServerDavTokens(this.#http)),
+  );
   /** Wiki revision line diffing & ELN sealing, fetched on demand (`wiki-revisions.ts`). */
   readonly wikiRevisions = (): Promise<WikiRevisions> =>
     (this.#wikiRevisions ??= import('./wiki-revisions.ts').then(
@@ -189,25 +189,25 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     ));
   #starterTemplates: Promise<StarterTemplates> | undefined;
   /** Personal FSRS flashcards, fetched as their own chunk on first use (`fsrs.ts`). */
-  readonly fsrs = (): Promise<FsrsApi> =>
-    (this.#fsrs ??= import('./fsrs.ts').then(
-      ({ ServerFsrs }) => new ServerFsrs(this.#http),
-      (error: unknown) => {
-        this.#fsrs = undefined;
-        throw error;
-      },
-    ));
-  #fsrs: Promise<FsrsApi> | undefined;
+  readonly fsrs = lazily<FsrsApi>(() =>
+    import('./fsrs.ts').then(({ ServerFsrs }) => new ServerFsrs(this.#http)),
+  );
+  /** The taste and place catalogs, fetched as their own chunk on first use (`catalogs.ts`). */
+  readonly catalogs = lazily<CatalogsApi>(() =>
+    import('./catalogs.ts').then(({ ServerCatalogs }) => new ServerCatalogs(this.#http)),
+  );
+  /** Passkeys, the step-up and organizations' deletion, fetched as their own chunk (`security.ts`). */
+  readonly security = lazily<Security>(() =>
+    import('./security.ts').then(({ ServerSecurity }) => new ServerSecurity(this.#http)),
+  );
+  /** The reader of a shared workspace, fetched as its own chunk on first use (`reader.ts`). */
+  readonly reader = lazily<ReaderApi>(() =>
+    import('./reader.ts').then(({ ServerReader }) => new ServerReader(this.#http)),
+  );
   /** Paper RAG library & citations, fetched as their own chunk on first use (`library.ts`). */
-  readonly library = (): Promise<LibraryApi> =>
-    (this.#library ??= import('./library.ts').then(
-      ({ ServerLibrary }) => new ServerLibrary(this.#http),
-      (error: unknown) => {
-        this.#library = undefined;
-        throw error;
-      },
-    ));
-  #library: Promise<LibraryApi> | undefined;
+  readonly library = lazily<LibraryApi>(() =>
+    import('./library.ts').then(({ ServerLibrary }) => new ServerLibrary(this.#http)),
+  );
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**
