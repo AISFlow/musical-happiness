@@ -115,7 +115,9 @@ test('a cold start: feeds, bookmarks and saved places imported, nothing fetched 
     mimeType: 'text/x-opml',
     buffer: Buffer.from(opml),
   });
-  await expect(page.getByTestId('reader-import-result')).toHaveText(/1 added.*1 skipped/);
+  await expect(page.getByTestId('reader-import-result')).toHaveText(
+    '1 added, 0 already here, 1 skipped.',
+  );
   await expect(page.getByTestId('reader-import-warnings')).toContainText('169.254.169.254');
 
   // Bookmarks of a browser: kept as articles, their pages not fetched.
@@ -129,7 +131,9 @@ test('a cold start: feeds, bookmarks and saved places imported, nothing fetched 
     mimeType: 'text/html',
     buffer: Buffer.from(bookmarks),
   });
-  await expect(page.getByTestId('reader-import-result')).toHaveText(/1 added/);
+  await expect(page.getByTestId('reader-import-result')).toHaveText(
+    '1 added, 0 already here, 0 skipped.',
+  );
   await page.keyboard.press('Escape');
   expect(asked, 'an import fetches nothing').toEqual([]);
 
