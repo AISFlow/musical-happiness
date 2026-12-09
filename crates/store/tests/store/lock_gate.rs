@@ -222,3 +222,32 @@ pub(crate) async fn ended<T>(task: JoinHandle<T>) -> T {
         .expect("the transaction ends")
         .expect("the task does not panic")
 }
+
+/// A gate of rows finds the transaction stopped at it in a session that connected after
+/// the gate first looked, as a pool connects one when none of its own is idle.
+#[tokio::test]
+async fn a_gate_of_rows_finds_a_session_that_connected_after_it_first_looked() {
+    let test = common::setup().await;
+    let row = format!(
+        "SELECT id FROM organizations WHERE id = '{}' FOR UPDATE",
+        test.org_id
+    );
+    let mut gate = Gate::holding(&test, &row).await;
+    sqlx::query("SELECT count(*) FROM pg_stat_activity")
+        .execute(&mut gate.conn)
+        .await
+        .expect("the gate looks before the session connects");
+    let database_connection = test.database_connection();
+    let waiting = tokio::spawn(async move {
+        let mut conn = common::connect_past_the_store(&database_connection).await;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(row))
+            .execute(&mut conn)
+            .await
+    });
+    gate.stopped(&waiting).await;
+    gate.open().await;
+    ended(waiting)
+        .await
+        .expect("the row is had once the gate opens");
+    test.teardown().await;
+}
