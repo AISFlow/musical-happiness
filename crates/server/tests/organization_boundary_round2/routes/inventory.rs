@@ -1,5 +1,13 @@
 //! Inventory of every operation under `/w/{workspaceId}`.
 
+// The paths of a catalog's entries, of one entry and of its cover.
+const CATALOG_ENTRIES: &str = "/catalogs/{catalogId}/entries";
+const CATALOG_ENTRY: &str = "/catalogs/{catalogId}/entries/{entryId}";
+const CATALOG_COVER: &str = "/catalogs/{catalogId}/entries/{entryId}/cover";
+// The front matter of a page, and the mentions of a note that no link names.
+const PAGE_PROPERTIES: &str = "/wikis/{wikiId}/pages/{pageId}/properties";
+const UNLINKED_MENTIONS: &str = "/blocks/{blockId}/unlinked-mentions";
+const LINK_MENTION: &str = "/blocks/{blockId}/unlinked-mentions/link";
 const UNIT_NOTES: &str = "/courses/{courseId}/units/{unitId}/notes";
 const COURSE_NOTE: &str = "/courses/{courseId}/notes/{noteId}";
 const FSRS_CARD: &str = "/learning/fsrs/cards/{fsrsCardId}";
@@ -285,16 +293,8 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/wikis/{wikiId}/pages/{pageId}", "getPage"),
     ("PATCH", "/wikis/{wikiId}/pages/{pageId}", "patchPage"),
     ("DELETE", "/wikis/{wikiId}/pages/{pageId}", "deletePage"),
-    (
-        "GET",
-        "/wikis/{wikiId}/pages/{pageId}/properties",
-        "getPageProperties",
-    ),
-    (
-        "PUT",
-        "/wikis/{wikiId}/pages/{pageId}/properties",
-        "putPageProperties",
-    ),
+    ("GET", PAGE_PROPERTIES, "getPageProperties"),
+    ("PUT", PAGE_PROPERTIES, "putPageProperties"),
     (
         "POST",
         "/wikis/{wikiId}/pages/from-stub",
@@ -307,16 +307,8 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("POST", "/wikis/import-obsidian", "importObsidianVault"),
     ("POST", "/notes/query", "queryNotes"),
-    (
-        "GET",
-        "/blocks/{blockId}/unlinked-mentions",
-        "getUnlinkedMentions",
-    ),
-    (
-        "POST",
-        "/blocks/{blockId}/unlinked-mentions/link",
-        "linkUnlinkedMention",
-    ),
+    ("GET", UNLINKED_MENTIONS, "getUnlinkedMentions"),
+    ("POST", LINK_MENTION, "linkUnlinkedMention"),
     (
         "GET",
         "/boards/{boardId}/views/{viewId}/export-canvas",
@@ -639,6 +631,23 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("POST", "/learning/fsrs/import/tsv", "importAnkiTsv"),
     ("GET", "/learning/fsrs/export/tsv", "exportAnkiTsv"),
+    ("GET", "/catalogs", "listCatalogs"),
+    ("POST", "/catalogs", "createCatalog"),
+    ("GET", "/catalogs/{catalogId}", "getCatalog"),
+    ("PATCH", "/catalogs/{catalogId}", "updateCatalog"),
+    ("DELETE", "/catalogs/{catalogId}", "deleteCatalog"),
+    ("GET", "/catalogs/{catalogId}/recap", "getCatalogRecap"),
+    ("GET", "/catalog-recap", "getWorkspaceCatalogRecap"),
+    ("POST", "/catalog-location/parse", "parseCatalogLocation"),
+    ("GET", "/catalog-entries", "listWorkspaceCatalogEntries"),
+    ("GET", CATALOG_ENTRIES, "listCatalogEntries"),
+    ("POST", CATALOG_ENTRIES, "createCatalogEntry"),
+    ("GET", CATALOG_ENTRY, "getCatalogEntry"),
+    ("PATCH", CATALOG_ENTRY, "updateCatalogEntry"),
+    ("DELETE", CATALOG_ENTRY, "deleteCatalogEntry"),
+    ("PUT", CATALOG_COVER, "putCatalogEntryCover"),
+    ("GET", CATALOG_COVER, "getCatalogEntryCover"),
+    ("DELETE", CATALOG_COVER, "deleteCatalogEntryCover"),
     ("POST", "/reader/clips", "clipReaderUrl"),
     ("GET", "/reader/feeds", "listReaderFeeds"),
     ("POST", "/reader/feeds", "createReaderFeed"),
