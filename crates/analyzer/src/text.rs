@@ -22,19 +22,24 @@ pub(crate) const MAX_KOREAN_SPAN: usize = 512;
 /// proportion to it.
 pub(crate) fn normalize(text: &str) -> String {
     let mut narrowed = String::with_capacity(text.len());
+    let mut chars = 0_usize;
     for c in text.chars() {
+        chars += 1;
         if is_width_form(c) {
             decompose_compatible(c, |part| narrowed.push(part));
         } else {
             narrowed.push(c);
         }
     }
-    narrowed
-        .chars()
-        .stream_safe()
-        .nfc()
-        .map(|c| ascii_digit(c).unwrap_or(c))
-        .collect()
+    crate::count_steps(chars);
+    let mut out = String::with_capacity(narrowed.len());
+    let mut out_chars = 0_usize;
+    for c in narrowed.chars().stream_safe().nfc() {
+        out_chars += 1;
+        out.push(ascii_digit(c).unwrap_or(c));
+    }
+    crate::count_steps(out_chars);
+    out
 }
 
 /// The ASCII digit of `c` if it is a decimal digit of any script (`٢` is `2`). Unicode
@@ -158,17 +163,22 @@ impl<'text> Iterator for Runs<'text> {
 /// character of another script, or where [`MAX_KOREAN_SPAN`] cuts it.
 fn korean_end(rest: &str) -> usize {
     let mut last_space = None;
+    let mut scanned = 0_usize;
     for (count, (at, c)) in rest.char_indices().enumerate() {
+        scanned += 1;
         if is_other(c) {
+            crate::count_steps(scanned);
             return at;
         }
         if count == MAX_KOREAN_SPAN {
+            crate::count_steps(scanned);
             return last_space.filter(|space| *space > 0).unwrap_or(at);
         }
         if c.is_whitespace() {
             last_space = Some(at);
         }
     }
+    crate::count_steps(scanned);
     rest.len()
 }
 

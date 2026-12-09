@@ -630,9 +630,9 @@ impl World {
             .replace("{version}", "1")
             .replace("{fromVersion}", "1")
             .replace("{toVersion}", "1")
-            // The board's card is its first.
-            .replace("{number}", "1")
+            .replace("{number}", "1") // The board's card is its first.
             .replace("{leaseId}", "no-lease")
+            .replace("{citationId}", "0190c0de-0000-7000-8000-000000000000") // Never made.
             .replace("{emoji}", "%F0%9F%91%8D");
         // The one operation of the table that asks its query for something.
         let path = if operation == "getDiaryDays" {
