@@ -35,7 +35,7 @@ function slowFirstList(api: InlineCommentsApi): { api: InlineCommentsApi; answer
     get: (target, name) => {
       if (name === 'list') return list;
       const value: unknown = Reflect.get(target, name, target);
-      return typeof value === 'function' ? value.bind(target) : value;
+      return typeof value === 'function' ? (value.bind(target) as unknown) : value;
     },
   });
   return { api: wrapped, answer: () => release?.() };
@@ -46,8 +46,7 @@ async function world() {
   const backend = new MemoryBackend(seeded, readerId);
   const [workspace] = await backend.workspaces();
   if (!workspace) throw new Error('a seeded workspace');
-  const api = await backend.inlineComments?.();
-  if (!api) throw new Error('inline comments in memory');
+  const api = await backend.inlineComments();
   return { backend, workspaceId: workspace.id, api };
 }
 

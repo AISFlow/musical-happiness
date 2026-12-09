@@ -7,7 +7,6 @@
   import MessageSquareIcon from '@lucide/svelte/icons/message-square';
   import PenLineIcon from '@lucide/svelte/icons/pen-line';
   import PencilIcon from '@lucide/svelte/icons/pencil';
-  import type { Editor as TiptapEditor } from '@tiptap/core';
   import type { Transaction } from '@tiptap/pm/state';
   import { tick, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
@@ -27,7 +26,6 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { overlayPresentation } from '$lib/layout/presentation.ts';
   import { page } from '$lib/layout/room.svelte.ts';
-  import type { InlineCommentsApi } from '$lib/state/inline-comments-types.ts';
 
   import InlineCommentsRail from './InlineCommentsRail.svelte';
   import SuggestionPopover from './SuggestionPopover.svelte';
