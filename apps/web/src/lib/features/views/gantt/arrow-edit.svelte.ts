@@ -25,6 +25,8 @@ export class ArrowEdit {
   editing = $state.raw<ArrowLine | undefined>(undefined);
   open = $state(false);
   anchor = $state.raw<HTMLElement | null>(null);
+  /** The arrow's button a pointer presses, from its mousedown to the next mouseup anywhere. Not reactive. */
+  #pressed: HTMLElement | undefined;
 
   constructor(source: ArrowEditSource) {
     this.#source = source;
@@ -76,10 +78,24 @@ export class ArrowEdit {
     });
   };
 
-  /** Brings a keyboard-focused arrow button out from under the sticky title column. */
+  /** A pointer presses an arrow's button: the focus the press gives it comes next. */
+  readonly buttonPressed = (button: HTMLElement): void => {
+    this.#pressed = button;
+  };
+
+  /** The press is over, wherever it ended. */
+  readonly released = (): void => {
+    this.#pressed = undefined;
+  };
+
+  /**
+   * Brings a focused arrow button out from under the sticky title column;
+   * not while a pointer presses it, as for a bar (`BarFocus.barFocused`): the
+   * button would move out from under the pointer before the click.
+   */
   readonly focusedButton = (button: HTMLElement): void => {
     const scroller = this.#source.scroller();
-    if (!scroller) return;
+    if (!scroller || this.#pressed === button) return;
     const titlesRight = scroller
       .querySelector('[data-gantt-corner]')
       ?.getBoundingClientRect().right;
