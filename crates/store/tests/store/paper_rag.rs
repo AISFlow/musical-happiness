@@ -13,10 +13,7 @@ use fvoci_model::dav::library_item::{
 use fvoci_model::paper::{IngestStatus, PageRange, PaperScope, PaperVisibilityKind, SkipReason};
 use fvoci_model::{BlobKey, Block, BlockType, Sha256Digest, WorkspaceRole, new_id};
 use fvoci_store::Store;
-use fvoci_store::dav::{
-    CommitDavUploaded, CopyDavParams, CopyMoveOutcome, DavRestoreOutcome, DavTrashTarget,
-    MoveDavParams,
-};
+use fvoci_store::dav::{CommitDavUploaded, CopyDavParams, CopyMoveOutcome, MoveDavParams};
 use fvoci_store::paper::{
     IngestJobKind, NewPaperCitation, PaperSearchInput, prepare_pages_for_storage,
 };
@@ -263,49 +260,16 @@ async fn dav_overwrite_move_copy_and_delete_purge_stale_pages_atomically() {
             .is_none()
     );
 
-    // 4. DELETE sends the copy to the Trash: its pages leave the search, the page reads
-    // and the library's file until it is restored, and its purge cascades them.
+    // 4. DELETE sends the copy to the Trash, where the papers find it no more
+    // (`regressions::a_trashed_file_leaves_the_papers_until_it_is_restored`).
     test.delete_dav_node(&copy_node.id, &alice, &FREE)
         .await
         .expect("delete copy");
-    let hidden = |when: &str| format!("a trashed file is out of the papers ({when})");
-    assert!(
-        search_hits(&test, &alice, &test.workspace_id, "베타")
-            .await
-            .is_empty(),
-        "{}",
-        hidden("search")
-    );
-    let read = read_pages_1_to_5(&test, &alice, &test.workspace_id, &copy_node.id).await;
-    assert!(read.is_none(), "{}", hidden("pages"));
-    let fetched = test
-        .get_visible_library_dav_node(&alice, &test.workspace_id, &copy_node.id)
-        .await
-        .expect("fetch");
-    assert!(fetched.is_none(), "{}", hidden("file"));
-    let trash = DavTrashTarget::Personal(&alice);
-    let restored = test.restore_deleted_dav_node(trash, &copy_node.id).await;
-    assert!(
-        matches!(restored, Ok(DavRestoreOutcome::Restored(_))),
-        "{restored:?}"
-    );
     assert_eq!(
         search_hits(&test, &alice, &test.workspace_id, "베타")
             .await
             .len(),
-        1
-    );
-    test.delete_dav_node(&copy_node.id, &alice, &FREE)
-        .await
-        .expect("delete copy again");
-    test.purge_deleted_dav_node(trash, &copy_node.id)
-        .await
-        .expect("purge")
-        .expect("the copy was in the Trash");
-    assert!(
-        search_hits(&test, &alice, &test.workspace_id, "베타")
-            .await
-            .is_empty()
+        0
     );
     test.teardown().await;
 }
