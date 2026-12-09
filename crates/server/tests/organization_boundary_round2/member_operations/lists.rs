@@ -89,6 +89,12 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "cancelBookedSlot",
     "getPublicBookingPage",
     "claimBookingSlot",
+    // A site's address the member was never given.
+    "clonePublicSite",
+    "getPublicSite",
+    "getPublicSiteFile",
+    "getPublicSitePage",
+    "searchPublicSite",
     // A link the member did not make, and the empty body of the sweep.
     "acceptInvitation",
     "revokeInvitation",
@@ -247,6 +253,7 @@ pub(super) fn fill_static_placeholders(path: &str) -> String {
         // an administrator's.
         .replace("{tokenId}", "a-token-never-made")
         .replace("{token}", "a-token-never-made")
+        .replace("{slug}", "a-site-never-made")
         // A passkey never made: the member's own, which they have none of.
         .replace("{passkeyId}", "a-passkey-never-made")
         // The instance's suppression list of outgoing mail, which no member reads.

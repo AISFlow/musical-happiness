@@ -86,6 +86,7 @@ mod passkeys;
 mod password_reset;
 mod plans;
 mod public_links;
+mod public_sites;
 mod query;
 mod reactions;
 mod reader;
@@ -257,6 +258,7 @@ fn routes() -> Routes {
         .merge(search::routes())
         .merge(content_search::routes())
         .merge(public_links::routes())
+        .merge(public_sites::routes())
         .merge(board_forms::routes())
         .merge(booking_pages::routes())
         .merge(automations::routes())
@@ -274,7 +276,8 @@ fn routes() -> Routes {
         shared: shared::routes()
             .merge(calendar_feed::feed_routes())
             .merge(board_forms::public_routes())
-            .merge(booking_pages::public_routes()),
+            .merge(booking_pages::public_routes())
+            .merge(public_sites::public_routes()),
         mail_events: mail_events::routes(),
     }
 }
@@ -308,11 +311,10 @@ fn unauthenticated_routes() -> OpenApiRouter<App> {
 
 /// The routes under `/api/v1`.
 ///
-/// Every request that changes something is checked for cross-site request forgery, and
-/// responses are marked as not cacheable unless a handler set its own policy. Request bodies are limited: to
-/// `max_request_bytes` where a route takes JSON and the request has a session, to less
-/// where no session is needed, none is claimed, or the claimed one does not exist. The
-/// routes that take files are outside these limits.
+/// Every request that changes something is checked for cross-site request forgery, and a
+/// response is not cacheable unless its handler says so. Request bodies are limited: to
+/// `max_request_bytes` where a route takes JSON with a session, to less where no session is
+/// needed, none is claimed, or the claimed one does not exist. Uploads are outside them.
 pub fn router(app: &App) -> Router<App> {
     let session_limit = SessionBodyLimit {
         app: app.clone(),

@@ -44,6 +44,7 @@ import {
 } from '../state/backend.ts';
 import type { BoardForm } from '../state/board-form-types.ts';
 import type { BodySummary } from '../state/body-summary.ts';
+import type { PublicSite } from '../state/public-site.ts';
 
 import type { components } from './contract.ts';
 
@@ -370,6 +371,21 @@ export function settingsChangeOf(patch: AccountSettingsPatch): Schemas['Settings
 /** A public link; one that was never on has no token. */
 export function publicLinkOf(link: Schemas['PublicLink']): PublicLink {
   return { enabled: link.enabled, token: link.token ?? '' };
+}
+
+/** A site's settings, without when they last changed. */
+export function publicSiteOf(site: PublicSite): PublicSite {
+  const { slug, enabled, siteTitle, siteDescription } = site;
+  const { allowSearch, allowTemplateClone, allowIndexing } = site;
+  return {
+    slug,
+    enabled,
+    siteTitle,
+    siteDescription,
+    allowSearch,
+    allowTemplateClone,
+    allowIndexing,
+  };
 }
 
 /**

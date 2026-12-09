@@ -34,6 +34,8 @@ mod seals;
 mod service;
 #[path = "workspace_operations/shared.rs"]
 mod shared;
+#[path = "workspace_operations/sites.rs"]
+mod sites;
 #[path = "workspace_operations/trash_valve.rs"]
 mod trash_valve;
 #[path = "workspace_operations/trips.rs"]
@@ -374,40 +376,17 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         .start()
         .await;
     fvoci_server::search::tend(&server.app).await;
+    let fakes = Fakes {
+        oidc: &fake,
+        smtp: &smtp,
+        index: &index,
+        sns: &sns,
+        site: &site.url,
+    };
     let mut first = Case::founder(&server, &smtp, "parity-first", Vec::new()).await;
-    trash_valve::exercise_trash(&mut first, &server).await;
-    actions::exercise(&mut first).await;
-    search_content(&mut first, &index).await;
-    ask_the_assistant(&mut first).await;
-    exercise_spaces_and_boards(&mut first).await;
-    lifecycle::exercise(&mut first, &server).await;
-    reader::exercise(&mut first, &site.url).await;
-    library::exercise(&mut first, &server).await;
-    seals::exercise(&mut first, &server).await;
-    routines::exercise(&mut first).await;
-    accounting::exercise(&mut first, &server).await;
-    catalogs::exercise(&mut first).await;
-    service::exercise(&mut first, &server, &fake, &smtp).await;
-    mail_events::exercise(&mut first, &server, &sns).await;
-    first.assert_complete();
+    exercise_all(&mut first, &server, &fakes).await;
     let mut second = Case::founder(&server, &smtp, "parity-other", first.identifiers).await;
-    trash_valve::exercise_trash(&mut second, &server).await;
-    actions::exercise(&mut second).await;
-    // The index now answers every search with the cards of both founders: what is the
-    // first's is forbidden to the second, as everywhere here.
-    search_content(&mut second, &index).await;
-    ask_the_assistant(&mut second).await;
-    exercise_spaces_and_boards(&mut second).await;
-    lifecycle::exercise(&mut second, &server).await;
-    reader::exercise(&mut second, &site.url).await;
-    library::exercise(&mut second, &server).await;
-    seals::exercise(&mut second, &server).await;
-    routines::exercise(&mut second).await;
-    accounting::exercise(&mut second, &server).await;
-    catalogs::exercise(&mut second).await;
-    service::exercise(&mut second, &server, &fake, &smtp).await;
-    mail_events::exercise(&mut second, &server, &sns).await;
-    second.assert_complete();
+    exercise_all(&mut second, &server, &fakes).await;
     assert_operator_parity(
         &mut first.seen,
         &mut second.seen,
@@ -457,6 +436,37 @@ fn assert_operator_parity(
             "{operation} returns the same fields and collection contents in both organizations"
         );
     }
+}
+
+/// The fakes of the services the server calls, as the sweep asks them.
+struct Fakes<'a> {
+    oidc: &'a super::fake_oidc::FakeProvider,
+    smtp: &'a super::fake_smtp::FakeSmtp,
+    index: &'a FakeSearch,
+    sns: &'a super::fake_sns::FakeSns,
+    site: &'a str,
+}
+
+/// Asks every operation of the contract as `case`'s founder, and checks that none was
+/// left out. For the second founder the index answers every search with the cards of
+/// both: what is the first's is forbidden to the second, as everywhere here.
+async fn exercise_all(case: &mut Case, server: &TestServer, fakes: &Fakes<'_>) {
+    trash_valve::exercise_trash(case, server).await;
+    actions::exercise(case).await;
+    sites::exercise(case).await;
+    search_content(case, fakes.index).await;
+    ask_the_assistant(case).await;
+    exercise_spaces_and_boards(case).await;
+    lifecycle::exercise(case, server).await;
+    reader::exercise(case, fakes.site).await;
+    library::exercise(case, server).await;
+    seals::exercise(case, server).await;
+    routines::exercise(case).await;
+    accounting::exercise(case, server).await;
+    catalogs::exercise(case).await;
+    service::exercise(case, server, fakes.oidc, fakes.smtp).await;
+    mail_events::exercise(case, server, fakes.sns).await;
+    case.assert_complete();
 }
 
 /// The founder's diary, webhooks, trips and flashcards, and what boards compute and book.

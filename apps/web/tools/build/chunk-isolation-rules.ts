@@ -36,6 +36,7 @@ export const PREAUTH_ENTRIES = [
   'RevertEmailApp',
   'ConfirmEmailApp',
   'FormEntry',
+  'PublicSitePage',
 ] as const;
 
 /** Chunk stems forbidden inside any pre-authentication entry's static import closure. */

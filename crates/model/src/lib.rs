@@ -377,7 +377,7 @@ pub use personal_data::{
     PersonalDataPackage, PersonalDataSession, PersonalDataWorkspace,
 };
 pub use problem::{InvalidInput, PROBLEM_MEDIA_TYPE, Problem, json_pointer, pointer_token};
-pub use public_link::{PublicLink, PublicLinkChange};
+pub use public_link::{PublicLink, PublicLinkChange, PublicSite, PublicSiteHit, PublicSiteShell};
 pub use reaction::{
     CardWithReactions, CommentWithReactions, EMOJI_MAX_SCALARS, Emoji, PageWithReactions,
     ParseEmojiError, REACTION_KINDS_PER_BLOCK, Reaction, UnitWithReactions,

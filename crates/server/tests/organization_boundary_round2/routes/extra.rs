@@ -294,10 +294,12 @@ async fn the_paths_from_before_the_workspace_are_not_there() {
     // resolveFsrsCardSource, importAnkiTsv, exportAnkiTsv), 112 with the six Wave 25B
     // card/block citation operations (all `/library/**` routes answer 404 to guests), 116
     // with the mentions of a note not linked (getUnlinkedMentions, linkUnlinkedMention)
-    // and a canvas view as JSON Canvas (exportCanvas, importCanvas), and 118 with a
-    // board's computed values (getBoardComputed, previewBoardFormula).
+    // and a canvas view as JSON Canvas (exportCanvas, importCanvas), 118 with a board's
+    // computed values (getBoardComputed, previewBoardFormula), and 121 with the site of a
+    // board or a wiki (getPublicSiteSettings, setPublicSiteSettings,
+    // deletePublicSiteSettings).
     assert_eq!(
-        count, 118,
+        count, 121,
         "the operations that moved or came after under the workspace, and the two that went"
     );
     assert!(violations.is_empty(), "{}", violations.join("\n"));

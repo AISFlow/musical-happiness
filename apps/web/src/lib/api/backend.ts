@@ -65,6 +65,7 @@ import type {
   WorkspaceToday,
 } from '../state/backend.ts';
 import { openRoomLater } from '../state/doc-opener.ts';
+import type { PublicSite } from '../state/public-site.ts';
 import { BlockTurns } from '../state/write.ts';
 
 import { KeptSnapshots, readBoardSnapshot } from './board-snapshot.ts';
@@ -252,6 +253,12 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
   }
   setPublicLink(id: string, change: PublicLinkChange): Promise<PublicLink> {
     return this.#containers.setPublicLink(id, change);
+  }
+  publicSite(id: string): Promise<PublicSite> {
+    return this.#containers.publicSite(id);
+  }
+  setPublicSite(id: string, site: PublicSite): Promise<PublicSite> {
+    return this.#containers.setPublicSite(id, site);
   }
   joinContainer(id: string): Promise<ContainerMember> {
     return this.#containers.joinContainer(id);

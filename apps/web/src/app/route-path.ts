@@ -7,6 +7,7 @@ import { buildUrl, type ContainerPlace } from '$lib/logic/urls.ts';
 import { assertNeverContainerKind } from '$lib/logic/wire.ts';
 
 import { coursePath, courseRoute, type CourseRoute, type CourseTab } from './course-route.ts';
+import { sitePath, siteRouteOf, type SiteRoute } from './site-route.ts';
 import { tokenPath, tokenRoute, type TokenRoute } from './token-route.ts';
 import { tripPath, tripRoute, type TripRoute, type TripTab } from './trip-route.ts';
 import { diaryYear, workspaceRoute } from './workspace-route.ts';
@@ -23,6 +24,7 @@ export type Route =
   | { readonly kind: 'emailConfirm' }
   | { readonly kind: 'emailRevert' }
   | TokenRoute
+  | SiteRoute
   | { readonly kind: 'invite'; readonly invitation?: string }
   | { readonly kind: 'org'; readonly orgId: string }
   | { readonly kind: 'operatorAdmin' }
@@ -239,6 +241,7 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
   if (segments[0] === 'revert-email' && segments.length === 1) return { kind: 'emailRevert' };
   const token = tokenRoute(segments);
   if (token) return token;
+  if (segments[0] === 's') return siteRouteOf(segments);
   if (segments[0] === 'invite') {
     if (segments.length === 1) return { kind: 'invite' };
     if (segments.length === 2) return { kind: 'invite', invitation: segments[1] };
@@ -272,6 +275,7 @@ export function settled(target: RouteTarget): Route {
   if (route.kind === 'emailRevert' || route.emailRevert) return { kind: 'emailRevert' };
   if (route.formToken) return { kind: 'form', formToken: route.formToken };
   if (route.bookToken) return { kind: 'book', bookToken: route.bookToken };
+  if (route.kind === 'site') return target as Route;
   if (route.kind === 'invite' || route.invitation !== undefined) {
     return route.invitation ? { kind: 'invite', invitation: route.invitation } : { kind: 'invite' };
   }
@@ -395,6 +399,8 @@ export function routePath(target: RouteTarget, basePath: string): string {
       return buildUrl('/confirm-email', basePath);
     case 'emailRevert':
       return buildUrl('/revert-email', basePath);
+    case 'site':
+      return buildUrl(sitePath(next), basePath);
     case 'invite':
       return buildUrl(
         next.invitation ? `/invite/${encodeURIComponent(next.invitation)}` : '/invite',
@@ -415,12 +421,10 @@ export function routePath(target: RouteTarget, basePath: string): string {
     case 'workspace':
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}`, basePath);
     case 'reviewsToday':
-      return buildUrl(
-        `/w/${encodeURIComponent(next.workspaceId)}/learning/reviews/today`,
-        basePath,
-      );
-    case 'learningToday':
-      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/learning/today`, basePath);
+    case 'learningToday': {
+      const today = next.kind === 'reviewsToday' ? 'reviews/today' : 'today';
+      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/learning/${today}`, basePath);
+    }
     case 'trip':
       return tripPath(next, basePath);
     case 'studio': {

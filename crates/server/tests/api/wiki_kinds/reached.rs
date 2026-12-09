@@ -28,6 +28,8 @@ impl Reaches {
     pub(super) const LINKED: Self = Self(ContainerKinds::LINKED);
     /// Boards, wikis and courses alike; a diary named there is not there.
     pub(super) const COPIED: Self = Self(ContainerKinds::COPIED);
+    /// Boards and wikis: what is published as a site.
+    pub(super) const PUBLISHED: Self = Self(ContainerKinds::PUBLISHED);
     /// Boards, wikis, diaries and courses alike.
     pub(super) const EVERY: Self = Self(ContainerKinds::EVERY);
 
@@ -62,6 +64,10 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     // Its sharing: a board's link reads its cards, a wiki's its pages.
     ("getPublicLink", Reaches::LINKED),
     ("setPublicLink", Reaches::LINKED),
+    // Its site: a board's or a wiki's (`/s/{slug}`).
+    ("getPublicSiteSettings", Reaches::PUBLISHED),
+    ("setPublicSiteSettings", Reaches::PUBLISHED),
+    ("deletePublicSiteSettings", Reaches::PUBLISHED),
     // Its files.
     ("uploadFile", Reaches::EVERY),
     ("getFile", Reaches::EVERY),
@@ -314,8 +320,22 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("getSharedTrip", Reaches::TRIPS),
 ];
 
+/// Whether `path` names a container or something that is of one by its parameters.
+/// There `{entryId}` is a time entry, or a workspace catalog's entry: no diary entry; a
+/// site's pages and files are named by the site, which reaches no other kind.
+pub(super) fn names_a_container(path: &str) -> bool {
+    let rest = path.strip_prefix("/api/v1").unwrap_or(path);
+    let elsewhere = [
+        "/users/me/time/",
+        "/w/{workspaceId}/catalogs/",
+        "/public/sites/",
+    ];
+    !elsewhere.iter().any(|prefix| rest.starts_with(prefix))
+        && NAMING.iter().any(|parameter| path.contains(parameter))
+}
+
 /// The parameters of a path that name a container or something that is of one.
-pub(super) const NAMING: [&str; 20] = [
+const NAMING: [&str; 20] = [
     "{diaryId}",
     "{entryId}",
     "{courseId}",

@@ -2,7 +2,7 @@
 
 use super::{
     Members, SCHEMAS, accounting, boards, catalog, goals, knowledge, learning, library, operator,
-    passkeys, today, words,
+    passkeys, sites, today, words,
 };
 
 /// Every schema table combined for the contract document.
@@ -21,4 +21,5 @@ pub(in crate::api::contract) fn listed_schemas()
         .chain(today::TODAY)
         .chain(goals::GOALS)
         .chain(boards::BOARDS)
+        .chain(sites::SITES)
 }

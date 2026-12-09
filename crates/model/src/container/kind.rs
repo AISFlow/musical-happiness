@@ -108,6 +108,8 @@ impl ContainerKinds {
     /// Boards, wikis, courses and trips: open containers that whoever works in the
     /// workspace reads and searches without joining.
     pub const OPEN_TO_READ: Self = Self(Self::BOARD | Self::WIKI | Self::COURSE | Self::TRIP);
+    /// Boards and wikis: what may be published as a site (`/s/{slug}`).
+    pub const PUBLISHED: Self = Self(Self::BOARD | Self::WIKI);
     /// Every kind: what is the same for any container (the container itself, its files,
     /// its place in the sidebar and in the trash, its archive).
     pub const EVERY: Self =

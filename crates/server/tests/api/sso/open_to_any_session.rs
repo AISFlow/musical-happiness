@@ -119,6 +119,14 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "submitPublicForm",
     "getPublicBookingPage",
     "claimBookingSlot",
+    // A published site is read and found by anybody, with no session; its copy is made
+    // in a workspace the session opens, and holds nothing of the people of the site's
+    // organization (`public_sites`).
+    "clonePublicSite",
+    "getPublicSite",
+    "getPublicSiteFile",
+    "getPublicSitePage",
+    "searchPublicSite",
     "getUserSettings",
     "hello",
     // Asking to be told when sign-up opens comes before there is an account.

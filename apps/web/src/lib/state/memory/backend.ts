@@ -8,6 +8,7 @@ import type { AccountPatch } from '../../logic/person-names.ts';
 import type { BoardView, Container, ContainerMember, ContainerPatch } from '../../logic/wire.ts';
 import type { Assistant } from '../assistant.ts';
 import type { WorkspaceGraphs } from '../graph-types.ts';
+import type { PublicSite } from '../public-site.ts';
 import type {
   AccountSettings,
   AccountSettingsPatch,
@@ -66,6 +67,7 @@ import { MemoryMarkdowns } from './markdowns.ts';
 import { MemoryNotifications } from './notifications.ts';
 import { MemoryPresence } from './presence.ts';
 import { MemoryPrivacy } from './privacy.ts';
+import { memoryPublicSite, setMemoryPublicSite } from './public-sites.ts';
 import { MemoryReactions } from './reactions.ts';
 import { MemoryReferences } from './references.ts';
 import { fail } from './refuse.ts';
@@ -418,6 +420,14 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   async setPublicLink(id: string, change: PublicLinkChange): Promise<PublicLink> {
     await this.gate('setPublicLink');
     return containerOps.setMemoryPublicLink(this, id, change);
+  }
+  async publicSite(id: string): Promise<PublicSite> {
+    await this.gate('publicSite');
+    return memoryPublicSite(this, id);
+  }
+  async setPublicSite(id: string, site: PublicSite): Promise<PublicSite> {
+    await this.gate('setPublicSite');
+    return setMemoryPublicSite(this, id, site);
   }
 
   categories(workspaceId: string): Promise<Category[]> {

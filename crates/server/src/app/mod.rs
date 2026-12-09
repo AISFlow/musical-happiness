@@ -163,6 +163,7 @@ pub(crate) use webhook_drain::start_upkeep as start_webhook_upkeep;
 pub use webhook_drain::tend as tend_webhooks;
 mod form_submissions;
 mod public_links;
+mod public_sites;
 mod shared_reads;
 mod signup_valve;
 mod signups;
@@ -259,6 +260,7 @@ pub use pages::{
     PAGE_TRASH_DENIED, PATCH_PAGE_DENIED, UNDELETE_PAGE_DENIED,
 };
 pub use plans::{FileLimits, SetBy};
+pub use public_sites::{OpenedSite, SITE_SEARCH_MAX_CHARS, SITE_SEARCH_MAX_HITS, SiteClone};
 pub use reached::{BlockAction, Reached};
 pub(crate) use reached::{refusal, require_granted};
 pub use readiness::{Readiness, ReadinessCheck};

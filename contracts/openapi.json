@@ -18496,6 +18496,11 @@
             "type": "/problems/public-links-off"
           },
           {
+            "reason": "slug_taken",
+            "title": "Site address taken",
+            "type": "/problems/slug-taken"
+          },
+          {
             "reason": "copy_out_disabled",
             "title": "Copying out of the organization turned off",
             "type": "/problems/copy-out-disabled"
@@ -19123,6 +19128,190 @@
         },
         "required": [
           "enabled"
+        ],
+        "type": "object"
+      },
+      "PublicSite": {
+        "additionalProperties": false,
+        "description": "The site of a board or a wiki, as its admins read and write it.\n\nA container that was never published reads as a site that is not enabled, with no\naddress. Search in the site is allowed unless turned off; copying it as a template\nand indexing by search engines are not, unless turned on.",
+        "properties": {
+          "allowIndexing": {
+            "description": "Whether search engines are let index the site; otherwise it is `noindex`.",
+            "type": "boolean"
+          },
+          "allowSearch": {
+            "description": "Whether readers search the site's pages or cards.",
+            "type": "boolean"
+          },
+          "allowTemplateClone": {
+            "description": "Whether a signed-in reader copies the site into a workspace of their own.",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "Whether anybody reads the site.",
+            "type": "boolean"
+          },
+          "siteDescription": {
+            "description": "What the site says of itself to readers and link previews, at most 300 characters.",
+            "type": "string"
+          },
+          "siteTitle": {
+            "description": "The site's title, at most 120 characters; empty for the container's own.",
+            "type": "string"
+          },
+          "slug": {
+            "description": "The address of the site, `/s/{slug}`: one over the server (`PublicSite::is_address`).",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When the settings last changed, in milliseconds since the Unix epoch; left out\nfor a container that was never published.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "allowIndexing",
+          "allowSearch",
+          "allowTemplateClone",
+          "enabled",
+          "siteDescription",
+          "siteTitle",
+          "slug"
+        ],
+        "type": "object"
+      },
+      "PublicSiteCloneRequest": {
+        "additionalProperties": false,
+        "description": "What `clonePublicSite` takes.",
+        "properties": {
+          "title": {
+            "description": "The copy's title; left out or blank for the site's container's, with `copy`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace the copy is made in: one the user works in, not as a guest.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "PublicSiteHit": {
+        "description": "A page or a card a search of a site finds.",
+        "properties": {
+          "id": {
+            "description": "The page's or the card's identifier, which `getPublicSitePage` reads.",
+            "type": "string"
+          },
+          "snippet": {
+            "description": "A piece of its text around the first word found; empty where only the title\nholds it.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "snippet",
+          "title"
+        ],
+        "type": "object"
+      },
+      "PublicSiteShell": {
+        "description": "A site as anybody reads it, without signing in: its words, what it lets readers do,\nand the tree of a wiki's pages or a board's views and cards. Nothing of it names a\nuser: no member, no maker, no person of a card.",
+        "properties": {
+          "allowIndexing": {
+            "description": "Whether search engines are let index the site.",
+            "type": "boolean"
+          },
+          "allowSearch": {
+            "description": "Whether readers search the site (`searchPublicSite`).",
+            "type": "boolean"
+          },
+          "allowTemplateClone": {
+            "description": "Whether a signed-in reader copies the site (`clonePublicSite`).",
+            "type": "boolean"
+          },
+          "cardProperties": {
+            "description": "A board's properties of cards; empty for a wiki.",
+            "items": {
+              "$ref": "#/components/schemas/CardPropertyDefinition"
+            },
+            "type": "array"
+          },
+          "cards": {
+            "description": "A board's cards without their bodies, oldest first: at most 500\n(`PublicSiteShell::CARDS_MAX`); empty for a wiki.",
+            "items": {
+              "$ref": "#/components/schemas/Card"
+            },
+            "type": "array"
+          },
+          "cardsComplete": {
+            "description": "Whether `cards` holds every card of the board.",
+            "type": "boolean"
+          },
+          "containerKind": {
+            "$ref": "#/components/schemas/ContainerKind",
+            "description": "Whether the site is a wiki's or a board's."
+          },
+          "icon": {
+            "description": "The container's icon; empty for none.",
+            "type": "string"
+          },
+          "pages": {
+            "description": "A wiki's pages without their bodies, by `order`; empty for a board.",
+            "items": {
+              "$ref": "#/components/schemas/PageNode"
+            },
+            "type": "array"
+          },
+          "siteDescription": {
+            "description": "What the site says of itself.",
+            "type": "string"
+          },
+          "siteTitle": {
+            "description": "The site's title: its own, or else the container's.",
+            "type": "string"
+          },
+          "slug": {
+            "description": "The site's address.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When the container or the site last changed, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "views": {
+            "description": "A board's views, naming nobody; empty for a wiki.",
+            "items": {
+              "$ref": "#/components/schemas/Block"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "allowIndexing",
+          "allowSearch",
+          "allowTemplateClone",
+          "cardProperties",
+          "cards",
+          "cardsComplete",
+          "containerKind",
+          "icon",
+          "pages",
+          "siteDescription",
+          "siteTitle",
+          "slug",
+          "updatedAt",
+          "views"
         ],
         "type": "object"
       },
@@ -32266,6 +32455,315 @@
         ]
       }
     },
+    "/api/v1/public/sites/{slug}": {
+      "get": {
+        "description": "The site at `/s/{slug}` as anybody reads it, without a session: its title (its own,\nor else its container's), description and icon, whether it is a wiki's or a board's,\nwhat it lets readers do, and a wiki's pages without their bodies or a board's\nproperties, views and first 500 cards without their bodies (`cardsComplete` says\nwhether that is all). Nothing names a user: makers, writers and the people of cards\nand of views' filters are empty. `allowTemplateClone` is `true` only where the\norganization lets what is in it be copied out. 404 for an address that opens no\nenabled site, of an organization in use whose public links are on; 429 for a client\naddress that has had many such answers within a minute.",
+        "operationId": "getPublicSite",
+        "parameters": [
+          {
+            "description": "The address of the site (`/s/{slug}`), as `setPublicSiteSettings` keeps it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicSiteShell"
+                }
+              }
+            },
+            "description": "The site."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "A published site",
+        "tags": [
+          "public-links"
+        ]
+      }
+    },
+    "/api/v1/public/sites/{slug}/clone": {
+      "post": {
+        "description": "Copies the site's wiki (its pages, their tree and bodies) or board (its properties,\nviews and cards) with the files their bodies show, as the site shows them, into\n`workspaceId`, where the user becomes the copy's admin: a template, holding nothing\nof the people it came from. Attachments, comments, versions, reactions and members\nare not copied; makers and writers become the user; mentions become plain text; the values\nof person properties and the people of views' filters are emptied; a reference to\nanything outside the copy becomes plain text. The copy is held to the target\norganization's limits (pages, and storage: 507 with the reason `storage_full`). 404\nfor an address that opens no site, or a site that is not to be copied\n(`allowTemplateClone`, or its organization's `allowCopyOut`), which counts against\nthe client's address as a read of it does (429 after many); 400 without\n`workspaceId`, whatever the address; 404 for a workspace the user does not work in,\nor only as a guest.",
+        "operationId": "clonePublicSite",
+        "parameters": [
+          {
+            "description": "The address of the site (`/s/{slug}`), as `setPublicSiteSettings` keeps it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English.",
+            "in": "header",
+            "name": "Accept-Language",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicSiteCloneRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopiedContainerResult"
+                }
+              }
+            },
+            "description": "The copy, and how many of the site's files it lacks."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Copy a published site into a workspace of your own",
+        "tags": [
+          "public-links"
+        ]
+      }
+    },
+    "/api/v1/public/sites/{slug}/files/{fileId}": {
+      "get": {
+        "description": "What `getFile` gives of a file the site shows, read as `getPublicSite` is: an image\nor a file of the body of one of its pages or cards. A file of another container, and\none that only an attachment, a comment or a card template has, is not there (404).\nSearch engines are told not to index it (`X-Robots-Tag`) unless the site lets them\nindex its pages.",
+        "operationId": "getPublicSiteFile",
+        "parameters": [
+          {
+            "description": "The address of the site (`/s/{slug}`), as `setPublicSiteSettings` keeps it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension.",
+            "in": "path",
+            "name": "fileId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "description": "The bytes of a file, as the body of an answer.",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The file."
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "description": "The bytes of a file, as the body of an answer.",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The range of the file that was asked for, as `getFile` answers it."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "A file of a published site",
+        "tags": [
+          "public-links"
+        ]
+      }
+    },
+    "/api/v1/public/sites/{slug}/pages/{pageId}": {
+      "get": {
+        "description": "A page of the site's wiki, or a card of the site's board, with its body, read as\n`getPublicSite` is. Nothing names a user: `createdBy` and `modifiedBy` are empty, and\nso is the `userId` of every mention in its body. A reference in the body keeps its\n`id` if it names a page or a card of the site, and has an empty one for anything\nelse. Its comments and its versions are not read. Anything but a live page or card of\nthe site is 404.",
+        "operationId": "getPublicSitePage",
+        "parameters": [
+          {
+            "description": "The address of the site (`/s/{slug}`), as `setPublicSiteSettings` keeps it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a page of the site's wiki, or of a card of the site's board.",
+            "in": "path",
+            "name": "pageId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            },
+            "description": "The page or the card."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "A page of a published site",
+        "tags": [
+          "public-links"
+        ]
+      }
+    },
+    "/api/v1/public/sites/{slug}/search": {
+      "get": {
+        "description": "The pages of the site's wiki, or the cards of its board, whose title or text holds\nevery word of `q` (the first 8), in any letter case: of that one container and\nnothing else. Those whose title holds every word first, then the most recently\nchanged; each with a piece of its text around the first word. 404 where the site does\nnot let readers search it (`allowSearch`), as for an address that opens nothing; 400\nfor a `q` longer than 200 characters or a `limit` outside 1 to 30; 429 for a client\naddress that searches more often than a user may (`Retry-After` says how long to\nwait); 503 while the searches of sites are busy, or for one that took too long.",
+        "operationId": "searchPublicSite",
+        "parameters": [
+          {
+            "description": "The address of the site (`/s/{slug}`), as `setPublicSiteSettings` keeps it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The words to find, at most 200 characters; the first 8 are looked for. Without one nothing is found.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many hits to answer with at most, from 1 to 30; 20 if left out.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PublicSiteHit"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The hits, the best first."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Search a published site",
+        "tags": [
+          "public-links"
+        ]
+      }
+    },
     "/api/v1/ready": {
       "get": {
         "description": "The check that the server is ready: the database reads the table of the sessions,\nwhich every signed-in request reads, and this process holds the lock of the server\nin it; and the file storage takes a small file, gives it back and removes it, each\nwithin two seconds. An answer is kept five seconds. On an S3-compatible object store\na passing round trip of the small file is kept 15 minutes, until a request of the\nbucket fails (not for an object that is not there) or goes four seconds unanswered;\nan answer that the files fail is kept its five seconds whatever fails meanwhile. A\nrequest that finds no answer kept waits for the checks made anew two and a half\nseconds at most in all, and else gets the answer before. Neither answer says why a\ncheck failed: the log does.",
@@ -44960,6 +45458,161 @@
           }
         },
         "summary": "Enable, regenerate or disable a container's public link",
+        "tags": [
+          "public-links"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/containers/{containerId}/public-site": {
+      "delete": {
+        "description": "Takes the container's site down and forgets its settings and address, which another\nsite may take then. A container without a site is left as it is (204 too). For the\ncontainer's admins; a diary, a course or a trip is 404.",
+        "operationId": "deletePublicSiteSettings",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board or the wiki. A diary, a course or a trip is 404, as an identifier of nothing is.",
+            "in": "path",
+            "name": "containerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The site is down."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Take a board's or a wiki's site down",
+        "tags": [
+          "public-links"
+        ]
+      },
+      "get": {
+        "description": "The settings of the container's site: its address, whether it is enabled, its title\nand description, and what it lets readers do. A container that was never published\nis not enabled and has no address (`slug` is empty); so is one that went to the trash\nand came back, as the trash takes the site with it and frees its address. For the\ncontainer's admins; a diary, a course or a trip is 404.",
+        "operationId": "getPublicSiteSettings",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board or the wiki. A diary, a course or a trip is 404, as an identifier of nothing is.",
+            "in": "path",
+            "name": "containerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicSite"
+                }
+              }
+            },
+            "description": "The site's settings."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "The site of a board or a wiki",
+        "tags": [
+          "public-links"
+        ]
+      },
+      "put": {
+        "description": "Keeps the settings of the container's site, whole: `slug` is its address, 4 to 64\nsmall ASCII letters, digits and hyphens, not at its ends, one over the server, and not\none the server keeps for itself (`api`, `shared`, `static` and such); `siteTitle` (at\nmost 120 characters; empty for the container's title) and `siteDescription` (at most\n300) are what the site and link previews show. `enabled` publishes it at\n`/s/{slug}`; `allowSearch` lets readers search it (on unless sent `false`);\n`allowTemplateClone` lets a signed-in reader copy it into a workspace of their own\n(`clonePublicSite`); `allowIndexing` lets search engines index it, which it is not\n(`noindex`) otherwise. 409 with the reason `slug_taken` for an address another site\nhas. Where the server is configured without public links every request is 403\n(`sharing_disabled`); while the organization has its public links off, enabling a\nsite is 403 (`public_links_off`). A board or a wiki of the user's own space is not\npublished (403). For the container's admins; a diary, a course or a trip is 404.",
+        "operationId": "setPublicSiteSettings",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board or the wiki. A diary, a course or a trip is 404, as an identifier of nothing is.",
+            "in": "path",
+            "name": "containerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicSite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicSite"
+                }
+              }
+            },
+            "description": "The site's settings as stored."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Publish a board or a wiki as a site, or change its site",
         "tags": [
           "public-links"
         ]

@@ -66,6 +66,7 @@ import type { MarkdownOfBackend } from './markdown-types.ts';
 import type { MigrationsOfBackend } from './migration-types.ts';
 import type { NotificationsOfBackend } from './notification-types.ts';
 import type { PresenceOfContainers } from './presence.ts';
+import type { PublicSite } from './public-site.ts';
 import type { ReactionsOfBackend, WithReactions } from './reaction-types.ts';
 import type { OfBodies } from './references.ts';
 import type { SpreadsheetImportsOfBackend } from './spreadsheet-import-types.ts';
@@ -270,6 +271,10 @@ export interface Backend
   publicLink(containerId: string): Promise<PublicLink>;
   /** Turns the public link on or off, or makes it anew. */
   setPublicLink(containerId: string, change: PublicLinkChange): Promise<PublicLink>;
+  /** The board's or the wiki's site (`/s/{slug}`). For those who may share it. */
+  publicSite(containerId: string): Promise<PublicSite>;
+  /** Keeps the settings of the site; an address another site has is 409, `slug_taken`. */
+  setPublicSite(containerId: string, site: PublicSite): Promise<PublicSite>;
   /** People of the workspace whose name has `query` in it, whatever the case; ten at most. */
   searchUsers(workspaceId: string, query: string): Promise<User[]>;
   /**

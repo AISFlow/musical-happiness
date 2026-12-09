@@ -21,7 +21,7 @@ use crate::common::{
     ApiResponse, Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer, UNKNOWN_ID,
 };
 
-use reached::{NAMING, REACHED, Reaches};
+use reached::{REACHED, Reaches, names_a_container};
 
 /// What a trip holds: a traveler, an expense, and a day's note with a body and a
 /// comment of its own.
@@ -815,10 +815,7 @@ fn operations_that_name_one() -> Vec<(Method, String, String)> {
     .expect("the contract is JSON");
     let mut found = Vec::new();
     for (path, methods) in contract["paths"].as_object().expect("paths") {
-        // There `{entryId}` is a time entry, or a workspace catalog's entry: no diary entry.
-        let rest = path.strip_prefix("/api/v1").unwrap_or(path);
-        let skip = ["/users/me/time/", "/w/{workspaceId}/catalogs/"];
-        if skip.iter().any(|p| rest.starts_with(p)) || !NAMING.iter().any(|n| path.contains(n)) {
+        if !names_a_container(path) {
             continue;
         }
         for (method, operation) in methods.as_object().expect("operations") {

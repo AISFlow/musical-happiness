@@ -112,6 +112,7 @@ pub mod personal_export;
 mod privacy_notices;
 mod product_stats;
 mod public_links;
+pub mod public_sites;
 mod reactions;
 mod revisions;
 mod schema;
@@ -195,7 +196,7 @@ pub use course_exams::{
 pub use course_meetings::{MeetingNotificationPlace, MeetingNotified};
 pub use diaries::{DiaryMade, EntryMade};
 pub use directory::{
-    Looking, Making, OpenForm, Reach, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, SessionTaken,
+    Looking, Making, OpenForm, OpenSite, Reach, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, SessionTaken,
     SharedContainer, Sight, WorkspaceAccess,
 };
 pub use edu::{
