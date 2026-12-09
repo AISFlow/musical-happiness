@@ -387,6 +387,24 @@ export class LibraryStore {
     }
   }
 
+  /** Downloads the reader's items of the scope shown, or `item` alone, as `format`. */
+  async exportBibliography(format: BibliographyFormat, item?: LibraryItemView): Promise<void> {
+    if (this.#isDisposed()) return;
+    this.actionError = '';
+    const query = item
+      ? { format, itemKey: item.itemKey, ownerId: item.ownerId, libraryId: item.libraryId }
+      : { format, scope: this.scope };
+    try {
+      const api = await this.#loadApi();
+      if (this.#isDisposed()) return;
+      const file = await api.exportBibliography(this.workspaceId, query);
+      if (this.#isDisposed()) return;
+      triggerBlobDownload(file.bytes, file.name);
+    } catch (error: unknown) {
+      if (!this.#isDisposed()) this.actionError = describeError(error);
+    }
+  }
+
   async refreshCurrent(): Promise<void> {
     if (this.#isDisposed()) return;
     await this.loadList(this.scope);

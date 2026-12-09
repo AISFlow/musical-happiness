@@ -6,11 +6,14 @@
 -->
 <script lang="ts">
   import BookOpenIcon from '@lucide/svelte/icons/book-open';
+  import DownloadIcon from '@lucide/svelte/icons/download';
   import FileUpIcon from '@lucide/svelte/icons/file-up';
   import GlobeIcon from '@lucide/svelte/icons/globe';
   import LockIcon from '@lucide/svelte/icons/lock';
   import PlusIcon from '@lucide/svelte/icons/plus';
   import SearchIcon from '@lucide/svelte/icons/search';
+
+  import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isOwnSpace } from '$lib/state/backend.ts';
@@ -26,7 +29,8 @@
 
   import BibliographyImportDialog from './BibliographyImportDialog.svelte';
   import PaperDetailPanel from './PaperDetailPanel.svelte';
-  import { formatAuthors, searchHitKey, sliceHighlightedSnippet } from './snippet.ts';
+  import { takeRequestedPaper } from './requested.ts';
+  import { formatAuthors, pieceLabel, searchHitKey, sliceHighlightedSnippet } from './snippet.ts';
 
   interface Props {
     workspace: Workspace;
@@ -47,6 +51,14 @@
   $effect(() => {
     const active = store;
     void active.loadList('all');
+    // A paper a citation's preview asked for (requested.ts): opened at once.
+    const asked = takeRequestedPaper(active.workspaceId);
+    if (asked) {
+      void active.openSelection({ kind: 'item', ...asked });
+      untrack(() => {
+        mobileDetailOpen = true;
+      });
+    }
     return () => {
       active.dispose();
     };
@@ -95,6 +107,8 @@
     }
   }
 
+  const EXPORT_FORMATS = ['bibtex', 'ris'] as const;
+
   const showingSearch = $derived(store.searchStatus !== 'idle');
 </script>
 
@@ -108,19 +122,37 @@
         <BookOpenIcon class="size-5 text-foreground" aria-hidden="true" />
         <h1 class="text-lg font-semibold text-foreground">{m.library_title()}</h1>
       </div>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        class="roomy:min-h-touch"
-        data-testid="library-open-import"
-        onclick={() => {
-          importOpen = true;
-        }}
-      >
-        <FileUpIcon class="size-4" />
-        <span>{m.library_import_button()}</span>
-      </Button>
+      <div class="flex flex-wrap items-center gap-2">
+        {#each EXPORT_FORMATS as format (format)}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="roomy:min-h-touch"
+            disabled={store.items.length === 0}
+            data-testid="library-export-{format}"
+            onclick={() => {
+              void store.exportBibliography(format);
+            }}
+          >
+            <DownloadIcon class="size-4" />
+            <span>{format === 'ris' ? m.library_export_ris() : m.library_export_bibtex()}</span>
+          </Button>
+        {/each}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          class="roomy:min-h-touch"
+          data-testid="library-open-import"
+          onclick={() => {
+            importOpen = true;
+          }}
+        >
+          <FileUpIcon class="size-4" />
+          <span>{m.library_import_button()}</span>
+        </Button>
+      </div>
     </div>
 
     <div class="flex flex-col gap-2 sm:flex-row">
@@ -239,7 +271,7 @@
                         class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
                         data-testid="library-hit-page"
                       >
-                        p.{hit.pageNumber}
+                        {pieceLabel(hit.title, hit.pageNumber)}
                       </span>
                     {/if}
                   </div>

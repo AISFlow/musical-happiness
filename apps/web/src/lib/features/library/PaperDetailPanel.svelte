@@ -19,7 +19,7 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import { formatAuthors } from './snippet.ts';
+  import { formatAuthors, pieceLabel } from './snippet.ts';
 
   interface Props {
     workspace: Workspace;
@@ -41,6 +41,18 @@
       (store.selected?.kind === 'file' ? store.selected.title : item?.itemKey) ||
       m.library_untitled(),
   );
+  /** The name of the indexed file, which says whether its pieces are pages or passages. */
+  const fileName = $derived(
+    item?.fileName ?? (store.selected?.kind === 'file' ? store.selected.title : undefined),
+  );
+  async function copyCitation(text: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // No clipboard here (a page not served securely): nothing was copied.
+    }
+  }
+
   const canShareToWorkspace = $derived(Boolean(item?.isOwner && !isOwnSpace(workspace.info)));
   const boards = $derived(workspace.containers.filter((c) => c.kind === 'board' && !c.isTemplate));
 
@@ -166,7 +178,21 @@
             </p>
             <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               {#if item.doi}<span>DOI: {item.doi}</span>{/if}
-              {#if item.citekey}<span>@{item.citekey}</span>{/if}
+              {#if item.citekey}
+                {@const cite = `[@${item.citekey}]`}
+                <button
+                  type="button"
+                  class="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted"
+                  title={m.library_copy_citation()}
+                  aria-label={m.library_copy_citation_named({ citation: cite })}
+                  data-testid="library-copy-citation"
+                  onclick={() => {
+                    void copyCitation(cite);
+                  }}
+                >
+                  {cite}
+                </button>
+              {/if}
               <span data-testid="library-detail-visibility">
                 {item.visibility === 'workspace'
                   ? m.library_visibility_shared()
@@ -215,6 +241,22 @@
             >
               <DownloadIcon class="size-4" />
               <span>{m.library_download()}</span>
+            </Button>
+          {/if}
+
+          {#if item}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              class="roomy:min-h-touch"
+              data-testid="library-export-item"
+              onclick={() => {
+                void store.exportBibliography('bibtex', item);
+              }}
+            >
+              <DownloadIcon class="size-4" />
+              <span>{m.library_export_bibtex()}</span>
             </Button>
           {/if}
 
@@ -329,7 +371,8 @@
                   </span>
                   <span class="text-xs text-muted-foreground">
                     {link.containerTitle}
-                    {#if link.pageNumber}· p.{link.pageNumber}{/if}
+                    {#if link.inline}· {m.library_backlink_inline()}{/if}
+                    {#if link.pageNumber}· {pieceLabel(fileName, link.pageNumber)}{/if}
                     {#if link.quote}· “{link.quote}”{/if}
                   </span>
                 </button>
@@ -378,7 +421,9 @@
           </div>
           {#each store.pages.pages as page (page.pageNumber)}
             <article class="rounded-md border bg-card p-3" data-testid="library-page-block">
-              <p class="mb-1 text-xs font-medium text-muted-foreground">p.{page.pageNumber}</p>
+              <p class="mb-1 text-xs font-medium text-muted-foreground">
+                {pieceLabel(fileName, page.pageNumber)}
+              </p>
               <p class="text-sm whitespace-pre-wrap text-foreground">{page.text}</p>
             </article>
           {/each}

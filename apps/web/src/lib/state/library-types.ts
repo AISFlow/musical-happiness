@@ -71,6 +71,25 @@ export interface PaperBacklinkView {
   inline: boolean;
 }
 
+/** What a citation key names for the reader (`resolveCitekeys`): an item, or none. */
+export interface CitekeyResolution {
+  key: string;
+  item: LibraryItemView | null;
+}
+
+export interface CitekeyResolutionResponse {
+  citations: CitekeyResolution[];
+}
+
+/** What a library export writes: the reader's items of a scope, or one item. */
+export interface LibraryExportQuery {
+  format: BibliographyFormat;
+  scope?: PaperScope | undefined;
+  itemKey?: string | undefined;
+  ownerId?: string | undefined;
+  libraryId?: string | undefined;
+}
+
 export interface LibraryItemDetailView {
   item: LibraryItemView;
   backlinks: PaperBacklinkView[];
@@ -267,6 +286,27 @@ export interface LibraryApi {
     request: CreateCitationRequest,
   ): Promise<PaperCitationView>;
   deleteCardCitation(workspaceId: string, cardId: string, citationId: string): Promise<void>;
+  /** What `keys` (at most 50) name for the reader, each once, in the order asked. */
+  resolveCitekeys(
+    workspaceId: string,
+    keys: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<CitekeyResolutionResponse>;
+  /** The reader's items of a scope, or one item, as `.bib` or `.ris`. */
+  exportBibliography(workspaceId: string, query: LibraryExportQuery): Promise<DownloadedFile>;
+  /** What a card or a wiki page cites, as `.bib` or `.ris`. */
+  exportCited(
+    workspaceId: string,
+    containerId: string,
+    blockId: string,
+    format: BibliographyFormat,
+  ): Promise<DownloadedFile>;
+  /** A card or a wiki page for Overleaf: a ZIP of its Markdown, `main.tex` and `references.bib`. */
+  exportOverleaf(
+    workspaceId: string,
+    containerId: string,
+    blockId: string,
+  ): Promise<DownloadedFile>;
 }
 
 export interface LibraryOfBackend {

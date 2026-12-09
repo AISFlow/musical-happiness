@@ -23,6 +23,10 @@
   const catalogPageChunk = new LazyChunk(() => import('./CatalogPage.svelte'));
   const readerPageChunk = new LazyChunk(() => import('./ReaderPage.svelte'));
   const libraryPageChunk = new LazyChunk(() => import('./LibraryPage.svelte'));
+  // The previews of the inline citations, fetched when the reader first means one.
+  const citationHostChunk = new LazyChunk(
+    () => import('$lib/features/library/CitationPreviewHost.svelte'),
+  );
 </script>
 
 <script lang="ts">
@@ -32,6 +36,7 @@
   import SignInNotice from '$lib/features/account/SignInNotice.svelte';
   import SsoRequired from '$lib/features/account/SsoRequired.svelte';
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
+  import { watchCitationIntent, type PointAt } from '$lib/editor/citation-intent.ts';
   import { invitesPeople, peopleOpener } from '$lib/features/shell/people-opener.svelte.ts';
   import WorkspaceStart from '$lib/features/shell/WorkspaceStart.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -83,6 +88,21 @@
     onAddBoard,
     onOpenSettings,
   }: Props = $props();
+
+  /** Where the reader first meant an inline citation: the previews are fetched then. */
+  let citing = $state<{ at: PointAt | undefined } | undefined>(undefined);
+  $effect(() => {
+    if (citing || !workspace.backend.library || router.route.kind === 'diary') return;
+    return watchCitationIntent(document.body, (at) => {
+      citing = { at };
+      citationHostChunk.load();
+    });
+  });
+
+  function openLibrary(): void {
+    const workspaceId = workspace.info?.id;
+    if (workspaceId) router.go({ kind: 'library', workspaceId });
+  }
 
   /** The shell's opener of the people dialog, which an empty workspace offers its administrator. */
   const people = peopleOpener();
@@ -169,6 +189,15 @@
   <BoardViewHost {workspace} {router} />
   <TransclusionHost {workspace} />
   <ReferencePreviewHost {workspace} />
+  {#if citing && citationHostChunk.value && workspace.backend.library && router.route.kind !== 'diary'}
+    {@const CitationPreviewHost = citationHostChunk.value}
+    <CitationPreviewHost
+      {workspace}
+      loadApi={workspace.backend.library}
+      initial={citing.at}
+      onOpenLibrary={openLibrary}
+    />
+  {/if}
 {/if}
 
 {#if refused}

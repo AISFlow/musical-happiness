@@ -9,12 +9,15 @@ import type {
   BatchVisibilityRequest,
   BatchVisibilityResponse,
   BibliographyFormat,
+  CitekeyResolution,
+  CitekeyResolutionResponse,
   CreateCitationRequest,
   ImportBibliographyResponse,
   IngestIdentifierRequest,
   IngestIdentifierResponse,
   LibraryApi,
   LibraryAuthor,
+  LibraryExportQuery,
   LibraryItemDetailView,
   LibraryItemListResponse,
   LibraryItemView,
@@ -58,6 +61,8 @@ export type LibraryTypesAgree = All<
     Same<PaperCitationView, Schemas['PaperCitationView']>,
     Same<PaperBacklinkView, Schemas['PaperBacklinkView']>,
     Same<PaperBacklinksResponse, Schemas['PaperBacklinksResponse']>,
+    Same<CitekeyResolution, Schemas['CitekeyResolution']>,
+    Same<CitekeyResolutionResponse, Schemas['CitekeyResolutionResponse']>,
   ]
 >;
 
@@ -258,5 +263,71 @@ export class ServerLibrary implements LibraryApi {
       { workspaceId, cardId, citationId },
       { method: 'DELETE' },
     );
+  }
+
+  resolveCitekeys(
+    workspaceId: string,
+    keys: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<CitekeyResolutionResponse> {
+    return this.#ask<Schemas['CitekeyResolutionResponse']>(
+      '/library/citekeys',
+      { workspaceId },
+      { query: { keys: keys.join(',') }, ...(signal ? { signal } : {}) },
+    );
+  }
+
+  /** The file an export answers with, under the name its `Content-Disposition` gives. */
+  async #download(response: Response, fallback: string): Promise<DownloadedFile> {
+    const name = (
+      dispositionName(response.headers.get('Content-Disposition')) ?? fallback
+    ).normalize('NFC');
+    return { bytes: await response.blob(), name };
+  }
+
+  async exportBibliography(
+    workspaceId: string,
+    query: LibraryExportQuery,
+  ): Promise<DownloadedFile> {
+    const response = await this.#http.respond(
+      underWorkspace('/library/export'),
+      { workspaceId },
+      {
+        query: {
+          format: query.format,
+          scope: query.scope,
+          itemKey: query.itemKey,
+          ownerId: query.ownerId,
+          libraryId: query.libraryId,
+        },
+      },
+    );
+    return this.#download(response, `library.${query.format === 'ris' ? 'ris' : 'bib'}`);
+  }
+
+  async exportCited(
+    workspaceId: string,
+    containerId: string,
+    blockId: string,
+    format: BibliographyFormat,
+  ): Promise<DownloadedFile> {
+    const response = await this.#http.respond(
+      underWorkspace('/containers/{containerId}/blocks/{blockId}/bibliography'),
+      { workspaceId, containerId, blockId },
+      { query: { format } },
+    );
+    return this.#download(response, `references.${format === 'ris' ? 'ris' : 'bib'}`);
+  }
+
+  async exportOverleaf(
+    workspaceId: string,
+    containerId: string,
+    blockId: string,
+  ): Promise<DownloadedFile> {
+    const response = await this.#http.respond(
+      underWorkspace('/containers/{containerId}/blocks/{blockId}/overleaf'),
+      { workspaceId, containerId, blockId },
+    );
+    return this.#download(response, 'page.zip');
   }
 }

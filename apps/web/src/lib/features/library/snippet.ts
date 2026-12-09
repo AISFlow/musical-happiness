@@ -62,3 +62,13 @@ export function searchHitKey(hit: PaperSearchHit, index: number): string {
     hit.pageNumber === null || hit.pageNumber === undefined ? 'meta' : `p${String(hit.pageNumber)}`;
   return `${hit.ownerId ?? ''}:${hit.libraryId ?? ''}:${hit.itemKey ?? ''}:${hit.davNodeId ?? ''}:${pageTag}:${String(index)}`;
 }
+
+const PASSAGE_FILES = /\.(?:docx|hwpx|hwp)$/i;
+
+/**
+ * How the `number`th piece of an indexed file is named: a page of a PDF (`p.3`), or a
+ * passage of a Word or Hangul document, which has no pages of its own (`§3`).
+ */
+export function pieceLabel(fileName: string | null | undefined, number: number): string {
+  return fileName && PASSAGE_FILES.test(fileName) ? `§${number}` : `p.${number}`;
+}

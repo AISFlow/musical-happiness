@@ -164,6 +164,7 @@
         {workspace}
         workspaceId={cardWorkspaceId}
         cardId={targetCardId}
+        containerId={board.boardId}
         canEdit={board.canEdit}
       />
     {/snippet}
