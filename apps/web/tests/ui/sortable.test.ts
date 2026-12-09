@@ -573,3 +573,130 @@ describe('a selection', () => {
     ]);
   });
 });
+
+describe('the focus after a keyboard drop', () => {
+  /** Lets the promises run out: what the sortable does a tick after a key. */
+  const settle = (): Promise<void> =>
+    new Promise((done) => {
+      setTimeout(done, 0);
+    });
+
+  /**
+   * Picks card a up with the keyboard, the stand-in drawn and given the focus
+   * as a page does, and drops it a place lower. The page takes the stand-in
+   * away with the drop, and the card too when `drawnLater`: it is drawn again
+   * by the test. Returns the list the card is drawn in.
+   */
+  async function dropA(drawnLater: boolean): Promise<HTMLElement> {
+    const list = element('[data-drag-list="g1"]');
+    key(item('a'), ' ');
+    list.insertAdjacentHTML('beforeend', '<li data-drag-carried tabindex="0">a</li>');
+    await settle();
+    const carried = element('[data-drag-carried]');
+    expect(document.activeElement).toBe(carried);
+    key(window, 'ArrowDown');
+    key(window, ' ');
+    carried.remove();
+    if (drawnLater) item('a').remove();
+    await settle();
+    return list;
+  }
+
+  test('a card the page draws a frame after the drop gets the focus then', async () => {
+    const { drops } = cards();
+    const card = item('a');
+    const list = await dropA(true);
+    expect(drops.map((move) => move.to)).toEqual([{ kind: 'index', listId: 'g1', index: 1 }]);
+    expect(document.activeElement).toBe(document.body);
+
+    list.append(card);
+    runFrame();
+    expect(document.activeElement).toBe(card);
+  });
+
+  test('a card drawn anew frames later, which takes the focus with it, gets it back', async () => {
+    cards();
+    const card = item('a');
+    const list = await dropA(false);
+    expect(document.activeElement).toBe(card);
+    runFrame();
+    expect(document.activeElement).toBe(card);
+
+    card.remove();
+    list.append(card);
+    expect(document.activeElement).toBe(document.body);
+    runFrame();
+    expect(document.activeElement).toBe(card);
+  });
+
+  test('a group dropped from its heading gets the focus on its heading', async () => {
+    const { drops } = groups();
+    const group = item('g1');
+    const heading = handle('g1');
+    key(heading, ' ');
+    key(window, 'ArrowRight');
+    key(window, 'Enter');
+    group.remove();
+    await settle();
+    expect(drops.map((move) => move.to)).toEqual([{ kind: 'index', listId: 'row', index: 1 }]);
+    item('g2').after(group);
+    expect(document.activeElement).toBe(document.body);
+    runFrame();
+    expect(document.activeElement).toBe(heading);
+  });
+
+  test('the focus the reader has put elsewhere is left there', async () => {
+    cards();
+    const card = item('a');
+    const list = await dropA(true);
+    const other = item('c');
+    other.focus();
+
+    list.append(card);
+    runFrame();
+    expect(document.activeElement).toBe(other);
+    expect(frames.size).toBe(0);
+  });
+
+  test('the wait ends when the list is taken away', async () => {
+    cards();
+    const card = item('a');
+    const list = await dropA(true);
+    for (const off of detach) off();
+    detach = [];
+    expect(frames.size).toBe(0);
+
+    list.append(card);
+    runFrame();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test('the wait ends when another card is picked up', async () => {
+    const { sortable } = cards();
+    const card = item('a');
+    const list = await dropA(true);
+    key(item('c'), ' ');
+    expect(sortable.active?.itemId).toBe('c');
+    list.insertAdjacentHTML('beforeend', '<li data-drag-carried tabindex="0">c</li>');
+    await settle();
+    const carried = element('[data-drag-carried]');
+    expect(document.activeElement).toBe(carried);
+
+    list.append(card);
+    runFrame();
+    expect(document.activeElement).toBe(carried);
+    key(window, 'Escape');
+  });
+
+  test('the wait is a few frames long', async () => {
+    cards();
+    const card = item('a');
+    const list = await dropA(true);
+    for (let frame = 0; frame < 30 && frames.size > 0; frame += 1) runFrame();
+    expect(frames.size).toBe(0);
+
+    list.append(card);
+    runFrame();
+    expect(document.activeElement).toBe(document.body);
+  });
+});
