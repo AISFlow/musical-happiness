@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::common;
 
 fn property(id: &str, name: &str) -> CardPropertyDefinition {
-    CardPropertyDefinition::new(id, name, PropertyType::Text)
+    CardPropertyDefinition::new(id.to_owned(), name.to_owned(), PropertyType::Text)
 }
 
 /// Rows titled `titles`, each with a value of a new text property `Note`.

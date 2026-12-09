@@ -95,10 +95,6 @@ pub(in crate::api::contract) const WORDS: &[(&str, Members)] = &[
     ),
     ("CompactCard", Members::AllBut(&["cardKey"])),
     (
-        "CardPropertyDefinition",
-        Members::AllBut(&["pairedBoardId", "pairedPropertyId"]),
-    ),
-    (
         "BoardCardTemplate",
         Members::AllBut(&["recurrence", "nextRunAt", "skipped"]),
     ),
@@ -119,4 +115,29 @@ pub(in crate::api::contract) const WORDS: &[(&str, Members)] = &[
     ("MigrationSummary", Members::AllBut(&["warningsOmitted"])),
     ("CreatedMigrationContainer", Members::All),
     ("CommitMigrationResponse", Members::All),
+    ("DavNodeKind", Members::AsWritten),
+    ("DeletedDavItem", Members::All),
+    ("EmptyTrashResult", Members::All),
+    ("DeleteOrganizationRequest", Members::Only(&["name"])),
+    ("SignupValve", Members::AsWritten),
+    ("SignupValveState", Members::AllBut(&["updatedAt"])),
+    (
+        "UpdateSignupValveRequest",
+        Members::Only(&["valve", "reason"]),
+    ),
+    (
+        "JoinWaitlistRequest",
+        Members::Only(&["email", "acceptedPrivacy"]),
+    ),
+    ("WaitlistJoined", Members::All),
+    ("WaitlistEntry", Members::All),
+    ("WaitlistPage", Members::AllBut(&["nextBefore"])),
+    ("FeedbackCategory", Members::AsWritten),
+    (
+        "FeedbackSubmissionRequest",
+        Members::Only(&["category", "summary", "message"]),
+    ),
+    ("FeedbackSubmitted", Members::All),
+    ("FeedbackEntry", Members::AllBut(&["userId"])),
+    ("FeedbackPage", Members::AllBut(&["nextBefore"])),
 ];

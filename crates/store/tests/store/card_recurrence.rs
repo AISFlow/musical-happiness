@@ -30,15 +30,12 @@ const DONE: &str = "done";
 
 pub(crate) fn status() -> CardPropertyDefinition {
     CardPropertyDefinition {
-        id: STATUS.to_owned(),
-        name: "Status".to_owned(),
-        property_type: PropertyType::Select,
         options: vec![
             PropertyOption::new(DONE.to_owned(), "Done", PropertyColor::Green),
             PropertyOption::new(TODO.to_owned(), "Todo", PropertyColor::Gray),
             PropertyOption::new(DOING.to_owned(), "Doing", PropertyColor::Blue),
         ],
-        ..CardPropertyDefinition::default()
+        ..CardPropertyDefinition::new(STATUS.to_owned(), "Status".to_owned(), PropertyType::Select)
     }
 }
 

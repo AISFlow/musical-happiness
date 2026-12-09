@@ -76,6 +76,12 @@ pub struct LinkedBlock {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub view_type: Option<ViewType>,
+    /// The other name of a page a search for what a reference may name found it by
+    /// (`searchReferences`), where its title has not every word: told of such a page
+    /// alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub alias: Option<String>,
 }
 
 impl LinkedBlock {
@@ -111,6 +117,7 @@ impl LinkedBlock {
             container_kind: container.kind,
             container_title: None,
             view_type: None,
+            alias: None,
         })
     }
 
@@ -142,6 +149,7 @@ impl LinkedBlock {
             container_kind: board.kind,
             container_title: Some(board.title.clone()),
             view_type: Some(view_type),
+            alias: None,
         })
     }
 }

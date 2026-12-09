@@ -31,6 +31,7 @@ import {
   numberColumn,
   numberedInColumn,
 } from './code-paint.ts';
+import { NOTE_QUERY_LANGUAGE } from './note-query.ts';
 import { DIAGRAM_LANGUAGE } from './schema.ts';
 
 /** The controls of a code block's bar, which the focus may be on: the editor takes no typing then. */
@@ -275,6 +276,7 @@ export class CodeBlockView implements NodeView {
 
   update(node: DocumentNode): boolean {
     if (node.type !== this.#node.type || node.attrs.language === DIAGRAM_LANGUAGE) return false;
+    if (node.attrs.language === NOTE_QUERY_LANGUAGE) return false;
     if (node.attrs.language !== this.#node.attrs.language || node.content !== this.#node.content) {
       this.#tidyTurn += 1;
       this.#abortTidy();

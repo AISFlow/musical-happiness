@@ -102,7 +102,7 @@ async fn find_personal_node_for_blob_in_tx(
         "SELECT ",
         DAV_NODE_COLUMNS,
         " FROM dav_nodes WHERE root_kind = 'personal' AND kind = 'resource' \
-         AND NOT is_metadata_hidden AND owner_id = ",
+         AND deleted_at IS NULL AND NOT is_metadata_hidden AND owner_id = ",
     ]);
     sql.bind(Id(owner_id))
         .push_bind(" AND blob_id = ", Id(blob_id))

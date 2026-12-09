@@ -35,6 +35,7 @@ import { codeLinesShown, onCodeLinesChange } from './code-lines.ts';
 import { lineMarker, lineStarts, numberedInColumn } from './code-paint.ts';
 import { readPage } from './moves-kept.ts';
 import { moveTokens, tokenClassAt, type CodeTokens } from './code-tokens.ts';
+import { NOTE_QUERY_LANGUAGE } from './note-query-read.ts';
 import { DIAGRAM_LANGUAGE } from './schema.ts';
 
 /** A code block as it was last decorated. */
@@ -65,11 +66,12 @@ export const codeHighlightKey = new PluginKey<HighlightState>('codeHighlight');
 
 const NONE: CodeTokens = [];
 
-/** Each code block of a document that is no diagram, with where it starts. */
+/** Each code block of a document that is no diagram and no question of the notes, with where it starts. */
 function eachCodeBlock(doc: DocumentNode, visit: (node: DocumentNode, pos: number) => void): void {
   doc.descendants((node, pos) => {
     if (node.type.name === 'codeBlock') {
-      if (node.attrs.language !== DIAGRAM_LANGUAGE) visit(node, pos);
+      const language: unknown = node.attrs.language;
+      if (language !== DIAGRAM_LANGUAGE && language !== NOTE_QUERY_LANGUAGE) visit(node, pos);
       return false;
     }
     // A code block is never inside another block's text.

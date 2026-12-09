@@ -18,7 +18,7 @@
  * A code block in any other language is code-block-view.ts, coloured by
  * code-highlight.ts.
  */
-import { CodeBlock } from '@tiptap/extension-code-block';
+import { CodeBlock, type CodeBlockOptions } from '@tiptap/extension-code-block';
 import type { Node as DocumentNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import type { Decoration, EditorView, NodeView, ViewMutationRecord } from '@tiptap/pm/view';
@@ -40,6 +40,8 @@ import {
   placeFooter,
   placeIn,
 } from './editing-place.ts';
+import { isNoteQueryNode, type NoteQueryHost } from './note-query.ts';
+import { NoteQueryView } from './note-query-view.ts';
 import { isLanguage } from './schema.ts';
 
 type Shown = 'pending' | 'drawn' | 'error' | 'empty';
@@ -355,8 +357,20 @@ class DiagramView implements NodeView {
 /** The diagrams of each editor, to be told when it turns editable or read-only. */
 const diagramsOf = new WeakMap<EditorView, Set<DiagramView>>();
 
-/** The code block of the body: plain, or a diagram when its language is that of diagrams. */
-export const BodyCodeBlock = CodeBlock.extend({
+/** What a code block of the body asks the questions of the notes of; none where nothing can. */
+interface BodyCodeBlockOptions {
+  notes: () => NoteQueryHost | undefined;
+}
+
+/**
+ * The code block of the body: plain, a diagram when its language is that of
+ * diagrams, or a question of the notes when it is theirs (note-query.ts).
+ */
+export const BodyCodeBlock = CodeBlock.extend<BodyCodeBlockOptions & CodeBlockOptions>({
+  addOptions() {
+    return { ...(this.parent?.() as CodeBlockOptions), notes: () => undefined };
+  },
+
   addAttributes() {
     const parent = (this.parent?.() ?? {}) as Record<string, Record<string, unknown> | undefined>;
     return {
@@ -378,6 +392,7 @@ export const BodyCodeBlock = CodeBlock.extend({
 
   addNodeView() {
     return ({ node, view, getPos, decorations }) => {
+      if (isNoteQueryNode(node)) return new NoteQueryView(node, view, getPos, this.options.notes());
       if (!isDiagramNode(node)) return new CodeBlockView(node, view, getPos);
       const known = diagramsOf.get(view) ?? new Set<DiagramView>();
       diagramsOf.set(view, known);

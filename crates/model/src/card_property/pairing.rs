@@ -43,6 +43,14 @@ pub(super) fn check_definition_pairing(
     Ok(())
 }
 
+/// Whether the pairing identifiers of `definition` contain `U+0000`.
+pub(super) fn holds_nul(definition: &CardPropertyDefinition) -> bool {
+    [&definition.paired_board_id, &definition.paired_property_id]
+        .into_iter()
+        .flatten()
+        .any(|id| id.contains('\0'))
+}
+
 /// Clears cross-board relation pairing identifiers before sending a container over a public link.
 pub(crate) fn hide_cross_board_pairings(
     properties: &mut [CardPropertyDefinition],

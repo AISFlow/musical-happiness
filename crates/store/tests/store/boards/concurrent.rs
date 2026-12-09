@@ -382,15 +382,16 @@ async fn a_board_comes_back_from_the_trash_with_every_member_it_had() {
         properties: object(json!({ "color": "blue" })),
         card_properties: vec![
             fvoci_model::CardPropertyDefinition {
-                id: "status".to_owned(),
-                name: "Status".to_owned(),
-                property_type: fvoci_model::PropertyType::Select,
                 options: vec![fvoci_model::PropertyOption::new(
                     "open",
                     "Open",
                     fvoci_model::PropertyColor::Green,
                 )],
-                ..fvoci_model::CardPropertyDefinition::default()
+                ..fvoci_model::CardPropertyDefinition::new(
+                    "status",
+                    "Status",
+                    fvoci_model::PropertyType::Select,
+                )
             },
             fvoci_model::CardPropertyDefinition::new("due", "Due", fvoci_model::PropertyType::Date),
         ],

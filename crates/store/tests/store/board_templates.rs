@@ -727,6 +727,7 @@ async fn two_way_relations_sync_and_deadlock_free_concurrent_writes() {
                     options: Vec::new(),
                     paired_board_id: Some(board_b.id.clone()),
                     paired_property_id: Some(prop_ba.clone()),
+                    ..CardPropertyDefinition::default()
                 }],
                 paired_property_names: paired_names,
                 ..ContainerPatch::default()
@@ -927,6 +928,7 @@ async fn assert_clear_and_disconnect(
                     options: Vec::new(),
                     paired_board_id: Some(target_board.to_owned()),
                     paired_property_id: None,
+                    ..CardPropertyDefinition::default()
                 }],
                 ..ContainerPatch::default()
             },

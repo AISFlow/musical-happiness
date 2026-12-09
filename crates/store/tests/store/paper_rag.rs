@@ -248,6 +248,7 @@ async fn dav_overwrite_move_copy_and_delete_purge_stale_pages_atomically() {
             dest_parent_id: &root.id,
             dest_name: "._draft.pdf",
             overwrite: true,
+            actor_id: &alice,
             guard: FREE,
         })
         .await
@@ -259,8 +260,9 @@ async fn dav_overwrite_move_copy_and_delete_purge_stale_pages_atomically() {
             .is_none()
     );
 
-    // 4. DELETE cascades library_pages atomically.
-    test.delete_dav_node(&copy_node.id, &FREE)
+    // 4. DELETE sends the copy to the Trash, where the papers find it no more
+    // (`regressions::a_trashed_file_leaves_the_papers_until_it_is_restored`).
+    test.delete_dav_node(&copy_node.id, &alice, &FREE)
         .await
         .expect("delete copy");
     assert_eq!(

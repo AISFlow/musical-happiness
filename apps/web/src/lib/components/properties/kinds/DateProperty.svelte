@@ -12,16 +12,27 @@
   the sheet's button) saves the copy, once, and only when it differs from
   the stored value. `onChange` gets the wire value that `formatDateValue`
   makes, or undefined for a cleared value.
+
+  A day of a property whose days end as deadlines in UTC or Anywhere on
+  Earth (`deadlineTzMode`) is noted with the zone, the moment it ends on the
+  reader's clock, and how far that is (`DeadlineBadge`).
 -->
 <script lang="ts">
   import { onDestroy, untrack, type Snippet } from 'svelte';
 
   import type { Presentation } from '$lib/components/picker-surface/presentation.ts';
+  import DeadlineBadge from '$lib/components/deadline/DeadlineBadge.svelte';
   import PickerSurface from '$lib/components/picker-surface/PickerSurface.svelte';
   import type { DatePoint } from '$lib/logic/dates.ts';
+  import { isFixedDeadline, valueDeadline } from '$lib/logic/deadline.ts';
   import { displayCalendarDate, displayDateTime, type DisplayContext } from '$lib/logic/format.ts';
   import type { Regional } from '$lib/logic/regional.ts';
-  import { parseDateValue, type PropertyValue, type StoredDateValue } from '$lib/logic/wire.ts';
+  import {
+    parseDateValue,
+    type DeadlineTzMode,
+    type PropertyValue,
+    type StoredDateValue,
+  } from '$lib/logic/wire.ts';
 
   import { DatePickerDraft } from './date-picker-draft.svelte.ts';
   import DatePropertyPicker from './DatePropertyPicker.svelte';
@@ -55,6 +66,8 @@
     onChange?: (value: StoredDateValue | undefined) => void;
     /** More of the picker, under its switches (how a card repeats). */
     extra?: Snippet | undefined;
+    /** Where the property's whole days end as deadlines; the reader's zone if left out. */
+    deadlineTzMode?: DeadlineTzMode | undefined;
   }
 
   let {
@@ -72,6 +85,7 @@
     mixed = false,
     onChange,
     extra,
+    deadlineTzMode,
   }: Props = $props();
 
   const zone = $derived(regional.timeZone);
@@ -110,7 +124,25 @@
     if (!shown.from) return '';
     return shown.to ? `${pointText(shown.from)} → ${pointText(shown.to)}` : pointText(shown.from);
   });
+  const deadline = $derived.by(() => {
+    if (!isFixedDeadline(deadlineTzMode)) return undefined;
+    const end = valueDeadline(stored, deadlineTzMode);
+    return end === undefined ? undefined : { mode: deadlineTzMode, end };
+  });
 </script>
+
+{#snippet deadlineNote()}
+  {#if deadline}
+    <DeadlineBadge
+      mode={deadline.mode}
+      end={deadline.end}
+      {locale}
+      timeZone={zone}
+      hourCycle={regional.hourCycle}
+      {now}
+    />
+  {/if}
+{/snippet}
 
 {#if editable}
   <PickerSurface
@@ -127,11 +159,12 @@
           {...props}
           type="button"
           data-slot="property-date"
-          class="flex min-h-8 w-full min-w-0 items-center rounded-md px-2 py-1 text-left hover:bg-muted aria-expanded:bg-muted roomy:min-h-touch"
+          class="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-muted aria-expanded:bg-muted roomy:min-h-touch"
         >
           <span class="sr-only">{name}</span>
           {#if text !== ''}
             <span class="min-w-0 truncate">{text}</span>
+            {@render deadlineNote()}
           {:else if placeholder !== ''}
             <span data-slot="property-empty" class="text-muted-foreground">{placeholder}</span>
           {/if}
@@ -142,8 +175,9 @@
     <DatePropertyPicker {picker} {name} {locale} {regional} {mixed} {extra} />
   </PickerSurface>
 {:else if text !== ''}
-  <span data-slot="property-date" class="block min-w-0 truncate px-2 py-1.5" title={text}>
-    {text}
+  <span data-slot="property-date" class="flex min-w-0 items-center gap-2 px-2 py-1.5" title={text}>
+    <span class="min-w-0 truncate">{text}</span>
+    {@render deadlineNote()}
   </span>
 {:else if placeholder !== ''}
   <span data-slot="property-empty" class="block px-2 py-1.5 text-muted-foreground">

@@ -458,12 +458,9 @@ fn ensure_reciprocal_property(
         }
     } else {
         target_props.push(CardPropertyDefinition {
-            id: target_prop_id.to_owned(),
-            name: name.as_str().to_owned(),
-            property_type: PropertyType::Relation,
-            options: Vec::new(),
             paired_board_id: Some(source_board_id.to_owned()),
             paired_property_id: Some(source_prop_id.to_owned()),
+            ..CardPropertyDefinition::new(target_prop_id, name.as_str(), PropertyType::Relation)
         });
     }
     Ok(())

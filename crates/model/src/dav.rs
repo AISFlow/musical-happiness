@@ -198,7 +198,8 @@ impl FromStr for DavRootKind {
 }
 
 /// Whether a `dav_nodes` row is a collection or a file resource.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum DavNodeKind {
     /// Collection (directory).
     Collection,
