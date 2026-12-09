@@ -8,6 +8,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import { importProblem } from '$lib/state/import-problem.ts';
   import ImportWarnings from '$lib/components/import-warnings/ImportWarnings.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isBackendError } from '$lib/state/backend.ts';
@@ -41,13 +42,14 @@
 
   let files = $state.raw<File[]>([]);
   let target = $state('');
-  let category = $state<CatalogCategory>('dining');
+  // A saved list mixes kinds of places: a new catalog is of none, as the server makes one.
+  let category = $state<CatalogCategory>('other');
   let working = $state('');
   let outcomes = $state.raw<Outcome[]>([]);
   let session = 0;
 
   // Each opening starts afresh, its target the catalog shown then; a closing ends the
-  // files still being sent.
+  // files still being sent, and so does the drawer going away unclosed (a route left).
   $effect.pre(() => {
     const isOpen = open;
     untrack(() => {
@@ -58,16 +60,21 @@
       working = '';
       outcomes = [];
     });
+    return () => {
+      session += 1;
+    };
   });
 
   /** Why a file was not imported, as its reader can act on it. */
   function whyFailed(failure: unknown, intoNew: boolean): string {
-    if (!isBackendError(failure)) return m.app_problem_network();
-    if (failure.reason === 'import_running') return m.import_problem_busy();
-    if (failure.status === 413) return m.import_problem_too_large();
-    if (failure.status === 422) return m.import_problem_unreadable();
-    if (failure.status === 400 && intoNew) return m.catalog_limit_reached();
-    return m.import_problem_failed();
+    return importProblem(failure, (other) => {
+      if (!isBackendError(other)) return m.app_problem_network();
+      // A new catalog's title is the file's, cut to fit: refused, it is past the 50 a
+      // workspace holds.
+      const full = other.status === 400 && other.refusalAt('/title')?.reason === 'too_long';
+      if (intoNew && full) return m.catalog_limit_reached();
+      return m.import_problem_failed();
+    });
   }
 
   async function run(event: SubmitEvent): Promise<void> {
@@ -77,13 +84,14 @@
     const chosen = files;
     outcomes = [];
     const into = target;
+    const kind = category;
     for (const file of chosen) {
       working = file.name;
       let outcome: Outcome;
       try {
         const imported = await hub.api.importPlaces(hub.workspaceId, file, {
           catalogId: into || undefined,
-          category,
+          category: kind,
         });
         // The places are kept whether or not the drawer is still open: the screen follows.
         onImported(imported.catalog.id);
@@ -116,7 +124,12 @@
     </label>
     <label class="field">
       <span>{m.catalog_import_target()}</span>
-      <select class="choice" bind:value={target} data-testid="catalog-import-target">
+      <select
+        class="choice"
+        bind:value={target}
+        disabled={working !== ''}
+        data-testid="catalog-import-target"
+      >
         <option value="">{m.catalog_import_target_new()}</option>
         {#each hub.catalogs as catalog (catalog.id)}
           <option value={catalog.id}>
@@ -129,7 +142,12 @@
     {#if target === ''}
       <label class="field">
         <span>{m.catalog_import_category()}</span>
-        <select class="choice" bind:value={category} data-testid="catalog-import-category">
+        <select
+          class="choice"
+          bind:value={category}
+          disabled={working !== ''}
+          data-testid="catalog-import-category"
+        >
           {#each CATEGORIES as one (one)}
             <option value={one}>{CATEGORY_ICONS[one]} {categoryName(one)}</option>
           {/each}
@@ -145,8 +163,12 @@
               added: outcome.imported.added,
               placed: outcome.imported.placed,
               existing: outcome.imported.existing,
+              skipped: outcome.imported.skipped,
             })}
           </p>
+          {#if outcome.imported.overLimit > 0}
+            <p>{m.catalog_import_over_limit({ count: outcome.imported.overLimit })}</p>
+          {/if}
           <ImportWarnings
             warnings={outcome.imported.warnings}
             leftOut={outcome.imported.warningsLeftOut}
