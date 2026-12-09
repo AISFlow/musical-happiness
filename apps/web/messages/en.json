@@ -4373,6 +4373,8 @@
   "card_template_delete": "Delete template",
   "card_template_create_card": "Create card from template",
   "card_template_cap_hint": "Up to {max} card templates per board.",
+  "card_template_skipped_badge": "Last run skipped",
+  "card_template_skipped": "Last run made no card: {reason}. Saving the template makes you its author and runs it again.",
   "relation_pairing_section": "Board relation settings",
   "relation_target_board": "Target board",
   "relation_target_board_same": "This board",

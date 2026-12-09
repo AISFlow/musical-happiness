@@ -485,6 +485,7 @@ export function boardCardTemplateOf(tpl: Schemas['BoardCardTemplate']): BoardCar
         }
       : {}),
     ...(tpl.nextRunAt === undefined ? {} : { nextRunAt: tpl.nextRunAt }),
+    ...(tpl.skipped ? { skipped: { at: tpl.skipped.at, reason: tpl.skipped.reason } } : {}),
     createdBy: tpl.createdBy,
     createdAt: tpl.createdAt,
     updatedAt: tpl.updatedAt,

@@ -122,8 +122,11 @@ export class MemoryBoardCardTemplates implements BoardCardTemplates {
         : {}),
       ...(patch.bodyMarkdown !== undefined ? { bodyMarkdown: patch.bodyMarkdown } : {}),
       ...(patch.isDefault !== undefined ? { isDefault: patch.isDefault } : {}),
+      // Whoever saves the template is its author, and its last skipped run is told no more.
+      createdBy: this.#userId,
       updatedAt: now,
     };
+    delete updated.skipped;
     if (patch.recurrence === null) {
       delete updated.recurrence;
       delete updated.nextRunAt;

@@ -5,6 +5,7 @@
 <script lang="ts">
   import PlusIcon from '@lucide/svelte/icons/plus';
   import RepeatIcon from '@lucide/svelte/icons/repeat';
+  import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
   import XIcon from '@lucide/svelte/icons/x';
   import { untrack } from 'svelte';
 
@@ -223,6 +224,13 @@
                     <span>{recurrenceBadgeText(tpl.recurrence)}</span>
                   </span>
                 {/if}
+                {#if tpl.skipped}
+                  <TriangleAlertIcon
+                    class="size-3.5 shrink-0 text-destructive"
+                    aria-hidden="true"
+                  />
+                  <span class="sr-only">{m.card_template_skipped_badge()}</span>
+                {/if}
               </button>
             </li>
           {/each}
@@ -232,6 +240,12 @@
       {#if templates.length >= 25}
         <p class="mb-3 text-xs text-muted-foreground">
           {m.card_template_cap_hint({ max: MAX_TEMPLATES })}
+        </p>
+      {/if}
+
+      {#if selectedTemplate?.skipped}
+        <p class="mb-3 text-xs text-destructive" role="status">
+          {m.card_template_skipped({ reason: selectedTemplate.skipped.reason })}
         </p>
       {/if}
 

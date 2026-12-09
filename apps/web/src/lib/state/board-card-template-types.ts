@@ -20,9 +20,17 @@ export interface BoardCardTemplate {
   isDefault: boolean;
   recurrence?: TemplateRecurrence;
   nextRunAt?: number;
+  /** The last due run, if it made no card; saving the template clears it. */
+  skipped?: TemplateSkip;
   createdBy: string;
   createdAt: number;
   updatedAt: number;
+}
+
+/** A due run of a recurring template that made no card: when, and why. */
+export interface TemplateSkip {
+  at: number;
+  reason: string;
 }
 
 export interface NewBoardCardTemplate {
