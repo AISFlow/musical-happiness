@@ -85,6 +85,8 @@ describe('F-12: Operator GrowthTab error handling, pagination, reason, and confi
       liftMailSuppression: vi.fn(() => Promise.reject(new Error('unused'))),
       orgEntitlements: vi.fn(() => Promise.reject(new Error('unused'))),
       grantOrgEntitlements: vi.fn(() => Promise.reject(new Error('unused'))),
+      orgSecretModules: vi.fn(() => Promise.reject(new Error('unused'))),
+      setOrgSecretModules: vi.fn(() => Promise.reject(new Error('unused'))),
       productStats: vi.fn(() => Promise.resolve({ days: 30, suppressionThreshold: 5, rows: [] })),
       updateSignupValve: vi.fn(() => Promise.resolve({ valve: 'waitlist' as const })),
       listWaitlist: vi.fn(() =>
