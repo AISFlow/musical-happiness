@@ -63,7 +63,7 @@ describe('the outline of a page of a site', () => {
     Element.prototype.scrollIntoView = function (this: Element) {
       scrolled.push(`${this.tagName} ${this.textContent.trim()}`);
     };
-    const view = new SiteView(Promise.resolve(READER));
+    const view = new SiteView(() => Promise.resolve(READER));
     await view.openPage('handbook', 'p1');
     const { getByRole } = render(SiteArticle, {
       view,

@@ -88,7 +88,7 @@
         {#if view.page.icon}<span aria-hidden="true">{view.page.icon}</span>{/if}
         {view.page.title || m.site_untitled()}
       </h1>
-      <div bind:this={body}>
+      <div class="body" bind:this={body}>
         <BodyView doc={view.page.body} {references} {files}>
           {#snippet empty()}
             <p class="lead">{m.site_empty_page()}</p>
@@ -144,6 +144,10 @@
   .lead {
     margin-block-end: 1.5rem;
     color: var(--muted-foreground);
+  }
+  /* A heading scrolled to stays clear of the site's bar (3.5rem, sticky). */
+  .body :global(:is(h1, h2, h3)) {
+    scroll-margin-block-start: 4.5rem;
   }
   .more {
     margin-block: 1.5rem 0;

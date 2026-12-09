@@ -10,8 +10,8 @@ import { PublicSiteReader } from '$lib/api/public-sites.ts';
 import { Http } from '$lib/api/http.ts';
 import { cloneFailureOf, SiteView } from '$lib/features/public-site/site-view.svelte.ts';
 import { isBackendError } from '$lib/state/backend.ts';
-import { NO_SITE, slugFrom, slugProblem } from '$lib/state/public-site.ts';
-import type { SiteReader, SiteShell } from '$lib/state/site-reader.ts';
+import { NO_SITE, siteText, slugFrom, slugProblem } from '$lib/state/public-site.ts';
+import type { SitePage, SiteReader, SiteShell } from '$lib/state/site-reader.ts';
 
 import { parseRoute, routePath } from '../../src/app/route-path.ts';
 import { setup, SMALL } from './support.ts';
@@ -101,7 +101,7 @@ describe('the reader of a site', () => {
       '/api/v1/public/sites/handbook/search': { body: [] },
       '/api/v1/public/sites/handbook/clone': {
         status: 201,
-        body: { container: { id: 'copy' }, missingFiles: 0 },
+        body: { container: { id: 'copy' }, missingFilesCount: 0 },
       },
     });
     const site = reader();
@@ -175,7 +175,7 @@ describe('the view of a site', () => {
       targets: () => Promise.resolve([]),
       clone: () => Promise.resolve(''),
     };
-    const view = new SiteView(Promise.resolve(fake));
+    const view = new SiteView(() => Promise.resolve(fake));
     await view.open('handbook');
     expect(view.status).toBe('ready');
     expect(view.tree.map((node) => [node.page.id, node.children.map((c) => c.page.id)])).toEqual([
@@ -191,7 +191,7 @@ describe('the view of a site', () => {
   it('says a search failed, not that it found nothing, until one is done', async () => {
     const search = '/api/v1/public/sites/handbook/search';
     serve({ [search]: { status: 503, body: { status: 503, title: 'Service Unavailable' } } });
-    const view = new SiteView(Promise.resolve(reader()));
+    const view = new SiteView(() => Promise.resolve(reader()));
     await view.search('handbook', 'guide');
     expect([view.searchFailed, view.hits]).toEqual([true, []]);
     serve({ [search]: { body: [{ id: 'p1', title: 'Guide', snippet: '' }] } });
@@ -204,20 +204,53 @@ describe('the view of a site', () => {
       serve({
         '/api/v1/public/sites/handbook/clone': { status, body: { status, title: 'No', reason } },
       });
-      return new SiteView(Promise.resolve(reader()))
+      return new SiteView(() => Promise.resolve(reader()))
         .clone('handbook', 'w1')
         .then(() => 'copied', cloneFailureOf);
     };
     expect(await why(401)).toBe('signedOut');
+    expect(await why(401, 'password_sign_in_required')).toBe('signInAgain');
+    expect(await why(401, 'sso_required')).toBe('signInAgain');
     expect(await why(507, 'storage_full')).toBe('storageFull');
     expect(await why(404)).toBe('gone');
     expect(await why(500)).toBe('other');
     expect(cloneFailureOf(new Error('offline'))).toBe('other');
   });
 
+  it('shows no other page while a page is read, and tries a reader that failed to load again', async () => {
+    let loads = 0;
+    let answer: (page: SitePage) => void = () => undefined;
+    const fake: SiteReader = {
+      shell: () => Promise.resolve(SHELL),
+      page: (_, id) =>
+        id === 'p1'
+          ? Promise.resolve({ id, title: 'Top', icon: '', body: null })
+          : new Promise((resolve) => (answer = resolve)),
+      search: () => Promise.resolve([]),
+      fileUrl: () => '',
+      targets: () => Promise.resolve([]),
+      clone: () => Promise.resolve(''),
+    };
+    const view = new SiteView(() =>
+      ++loads === 1 ? Promise.reject(new Error('offline')) : Promise.resolve(fake),
+    );
+    await view.open('handbook');
+    expect(view.status).toBe('failed');
+    await view.open('handbook');
+    expect([view.status, loads]).toEqual(['ready', 2]);
+    await view.openPage('handbook', 'p1');
+    const below = view.openPage('handbook', 'p2');
+    // Every step of the read is taken but the page's answer, which is held.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([view.page, view.pageStatus]).toEqual([undefined, 'loading']);
+    answer({ id: 'p2', title: 'Below', icon: '', body: null });
+    await below;
+    expect(view.page?.title).toBe('Below');
+  });
+
   it('says a site that is not there is missing', async () => {
     serve({});
-    const view = new SiteView(Promise.resolve(reader()));
+    const view = new SiteView(() => Promise.resolve(reader()));
     await view.open('nothing-here');
     expect(view.status).toBe('missing');
   });
@@ -239,8 +272,31 @@ describe('a site in the memory backend', () => {
     const taken = await backend.setPublicSite(second.id, site).catch((error: unknown) => error);
     expect(isBackendError(taken) && taken.status === 409 && taken.reason).toBe('slug_taken');
     const kept = await backend
-      .setPublicSite(second.id, { ...site, slug: 'api' })
+      .setPublicSite(second.id, { ...site, slug: 'admin' })
       .catch((error: unknown) => error);
-    expect(isBackendError(kept) && kept.status).toBe(400);
+    expect(isBackendError(kept) && [kept.status, kept.errors[0]?.pointer]).toEqual([400, '/slug']);
+  });
+
+  it('trims the title and the description, and refuses a control character in either', async () => {
+    const { backend, world } = setup([SMALL]);
+    const board = [...world.containers.values()].find((container) => container.kind === 'board');
+    if (!board) throw new Error('the seed has no board');
+    const site = { ...NO_SITE, slug: 'our-handbook', enabled: true, siteTitle: ' Handbook ' };
+    expect((await backend.setPublicSite(board.id, site)).siteTitle).toBe('Handbook');
+    const broken = { ...site, siteDescription: 'Our handbook.\nUpdated weekly.' };
+    const refused = await backend.setPublicSite(board.id, broken).catch((error: unknown) => error);
+    expect(isBackendError(refused) && [refused.status, refused.errors[0]?.pointer]).toEqual([
+      400,
+      '/siteDescription',
+    ]);
+  });
+});
+
+describe('the text of a site', () => {
+  it('turns a line break and the spaces around it into one space, as the server keeps it', () => {
+    expect(siteText(' Our handbook. \r\n\n Updated weekly.\t\u0007 ')).toBe(
+      'Our handbook. Updated weekly.',
+    );
+    expect(siteText('Two  spaces stay')).toBe('Two  spaces stay');
   });
 });

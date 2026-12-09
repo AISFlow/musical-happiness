@@ -4,6 +4,8 @@
   come back here. What the copy leaves behind is said before it is made.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import type { SiteTarget } from '$lib/state/site-reader.ts';
@@ -34,19 +36,22 @@
   let failure = $state<Exclude<CloneFailure, 'signedOut'>>('other');
   let readings = 0;
 
+  // While a copy is made, "back" leaves the dialog open with its entry, as every way
+  // of closing it does: the copy's end is told here.
   closeOnBack(
     () => open,
     () => {
       if (step !== 'working') open = false;
     },
+    () => step === 'working',
   );
 
   // Opened (by the top bar's button, which the dialog's own `onOpenChange` is not told
-  // of), it asks anew where a copy may go; closed however it closes, an answer still on
-  // its way is let go.
+  // of), it asks anew where a copy may go, unless a copy is still being made: that one
+  // is shown to its end. Closed however it closes, a read still on its way is let go.
   $effect(() => {
     if (!open) return;
-    void readTargets();
+    if (untrack(() => step) !== 'working') void readTargets();
     return () => {
       readings += 1;
     };
@@ -75,6 +80,8 @@
   async function copy(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (!chosen || step === 'working') return;
+    // `working` is the copy's guard: nothing asks another, nor reads the workspaces
+    // anew, before this one has ended and been told.
     step = 'working';
     try {
       const containerId = await view.clone(slug, chosen);
@@ -104,6 +111,7 @@
     class="w-[min(28rem,calc(100%-2rem))] max-w-none sm:max-w-none"
     interactOutsideBehavior={step === 'working' ? 'ignore' : 'close'}
     escapeKeydownBehavior={step === 'working' ? 'ignore' : 'close'}
+    showCloseButton={step !== 'working'}
   >
     <Dialog.Header>
       <Dialog.Title>{m.site_clone_title()}</Dialog.Title>
@@ -155,7 +163,9 @@
               ? m.site_clone_storage_full()
               : failure === 'gone'
                 ? m.site_clone_gone()
-                : m.site_clone_failed()}
+                : failure === 'signInAgain'
+                  ? m.site_clone_sign_in_again()
+                  : m.site_clone_failed()}
           </p>
         {/if}
         <Dialog.Footer>

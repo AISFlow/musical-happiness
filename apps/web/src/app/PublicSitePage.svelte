@@ -38,7 +38,7 @@
 
   let { router }: { router: Router } = $props();
 
-  const view = new SiteView(startPublicSites());
+  const view = new SiteView(startPublicSites);
   const wide = new MediaQuery('min-width: 1024px');
 
   const slug = $derived(router.route.kind === 'site' ? router.route.slug : '');

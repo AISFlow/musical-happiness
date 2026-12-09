@@ -28,6 +28,15 @@ export const NO_SITE: PublicSite = {
 };
 
 export const SITE_TITLE_MAX = 120;
+
+/**
+ * A title or a description as a site keeps it: the server refuses control characters
+ * in either, so a run of them (a line break typed in the description) and the spaces
+ * around it is one space; the ends are trimmed, as the server trims them.
+ */
+export function siteText(text: string): string {
+  return text.replace(/\s*\p{Cc}[\s\p{Cc}]*/gu, ' ').trim();
+}
 export const SITE_DESCRIPTION_MAX = 300;
 export const SLUG_MAX = 64;
 

@@ -20,6 +20,7 @@
     SITE_DESCRIPTION_MAX,
     SITE_TITLE_MAX,
     SLUG_MAX,
+    siteText,
     slugFrom,
     slugProblem,
     type PublicSite,
@@ -52,6 +53,8 @@
   let saved = $state(false);
   /** Why the server refused the address, or the server or the organization refused it all. */
   let refused = $state<SlugProblem | 'taken' | 'serverOff' | 'orgOff' | undefined>(undefined);
+  /** The title or the description the server refused (too long, or what it holds). */
+  let refusedText = $state<'siteTitle' | 'siteDescription' | undefined>(undefined);
   let readings = 0;
 
   const problem = $derived(slugProblem(draft.slug));
@@ -102,8 +105,13 @@
     saving = true;
     saved = false;
     refused = undefined;
+    refusedText = undefined;
+    // A line break in the description is a space: the server keeps no control character.
+    const asked = { ...$state.snapshot(draft) };
+    asked.siteTitle = siteText(asked.siteTitle);
+    asked.siteDescription = siteText(asked.siteDescription);
     try {
-      const site = await workspace.backend.setPublicSite(id, $state.snapshot(draft));
+      const site = await workspace.backend.setPublicSite(id, asked);
       if (reading !== readings) return;
       kept = site;
       shown = site;
@@ -112,7 +120,8 @@
     } catch (error) {
       if (reading !== readings) return;
       refused = refusalOf(error);
-      if (refused === undefined) workspace.report('save', error);
+      refusedText = textRefusalOf(error);
+      if (refused === undefined && refusedText === undefined) workspace.report('save', error);
     } finally {
       saving = false;
     }
@@ -126,8 +135,16 @@
     return error.errors.some((one) => one.pointer === '/slug') ? 'format' : undefined;
   }
 
+  /** The title or the description among what the server refused, if either is. */
+  function textRefusalOf(error: unknown): typeof refusedText {
+    if (!isBackendError(error)) return undefined;
+    const members = ['siteTitle', 'siteDescription'] as const;
+    return members.find((member) => error.errors.some((one) => one.pointer === `/${member}`));
+  }
+
   function edited(): void {
     saved = false;
+    refusedText = undefined;
     if (refused === 'taken' || refused === 'format') refused = undefined;
   }
 </script>
@@ -184,10 +201,13 @@
             bind:value={draft.siteTitle}
             maxlength={SITE_TITLE_MAX}
             placeholder={container.title || m.share_site_title_placeholder()}
+            aria-invalid={refusedText === 'siteTitle' ? true : undefined}
+            aria-errormessage={refusedText === 'siteTitle' ? `${uid}-text-refused` : undefined}
             data-testid="share-site-title"
             class="roomy:h-touch"
             oninput={edited}
           />
+          {#if refusedText === 'siteTitle'}{@render textRefused()}{/if}
         </div>
         <div class="grid gap-1">
           <label for="{uid}-about" class="text-muted-foreground">{m.share_site_about()}</label>
@@ -195,9 +215,14 @@
             id="{uid}-about"
             bind:value={draft.siteDescription}
             maxlength={SITE_DESCRIPTION_MAX}
+            aria-invalid={refusedText === 'siteDescription' ? true : undefined}
+            aria-errormessage={refusedText === 'siteDescription'
+              ? `${uid}-text-refused`
+              : undefined}
             data-testid="share-site-description"
             oninput={edited}
           />
+          {#if refusedText === 'siteDescription'}{@render textRefused()}{/if}
         </div>
         {@render toggle('search', m.share_site_allow_search())}
         {@render toggle('clone', m.share_site_allow_clone())}
@@ -231,6 +256,12 @@
     {/if}
   </form>
 {/if}
+
+{#snippet textRefused()}
+  <p id="{uid}-text-refused" class="text-destructive" role="alert">
+    {m.share_site_text_refused()}
+  </p>
+{/snippet}
 
 {#snippet toggle(which: 'search' | 'clone' | 'indexing', label: string)}
   <label class="flex min-h-8 items-center gap-3 roomy:min-h-touch">

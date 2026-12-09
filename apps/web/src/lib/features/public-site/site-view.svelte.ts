@@ -4,7 +4,7 @@
  * when it comes back, so a slow answer never shows over a later one.
  */
 import { pageTree, type PageTreeNode, type PlacedPage } from '$lib/logic/page-tree.ts';
-import { isBackendError } from '$lib/state/problems.ts';
+import { isBackendError, isSignedOut } from '$lib/state/problems.ts';
 import type {
   SiteHit,
   SitePage,
@@ -34,12 +34,16 @@ export function entriesOf(shell: SiteShell): SiteEntry[] {
 }
 
 /** Why a copy of a site was not made, for the text that says so. */
-export type CloneFailure = 'signedOut' | 'storageFull' | 'gone' | 'other';
+export type CloneFailure = 'signedOut' | 'signInAgain' | 'storageFull' | 'gone' | 'other';
 
-/** What a refused copy means to the reader: sign in, no room left, nothing to copy, or else. */
+/**
+ * What a refused copy means to the reader: sign in; sign in again, as the workspace
+ * asks (through its organization's provider, or with the password of an own space);
+ * no room left; nothing to copy; or else.
+ */
 export function cloneFailureOf(error: unknown): CloneFailure {
   if (!isBackendError(error)) return 'other';
-  if (error.status === 401) return 'signedOut';
+  if (error.status === 401) return isSignedOut(error) ? 'signedOut' : 'signInAgain';
   if (error.reason === 'storage_full') return 'storageFull';
   return error.status === 404 ? 'gone' : 'other';
 }
@@ -59,18 +63,29 @@ export class SiteView {
   /** Whether the last search failed (busy, too often, or no connection), not found nothing. */
   searchFailed = $state(false);
 
-  readonly #reader: Promise<SiteReader>;
+  /** Loads the reader's code; called again after a load that failed. */
+  readonly #load: () => Promise<SiteReader>;
+  #loading: Promise<SiteReader> | undefined;
   /** The reader once it is there: the addresses of the site's files are made by it. */
   #ready: SiteReader | undefined;
   #shellReads = 0;
   #pageReads = 0;
   #searches = 0;
 
-  constructor(reader: Promise<SiteReader>) {
-    this.#reader = reader;
-    void reader.then((ready) => {
-      this.#ready = ready;
-    });
+  constructor(load: () => Promise<SiteReader>) {
+    this.#load = load;
+  }
+
+  /** The reader, loaded once; a load that failed is tried again by the next read. */
+  #reader(): Promise<SiteReader> {
+    this.#loading ??= this.#load().then(
+      (ready) => (this.#ready = ready),
+      (error: unknown) => {
+        this.#loading = undefined;
+        throw error;
+      },
+    );
+    return this.#loading;
   }
 
   /** The table of contents as a tree, a page above the pages below it. */
@@ -81,7 +96,7 @@ export class SiteView {
     const reading = ++this.#shellReads;
     this.status = 'loading';
     try {
-      const shell = await (await this.#reader).shell(slug);
+      const shell = await (await this.#reader()).shell(slug);
       if (reading !== this.#shellReads) return;
       this.shell = shell;
       this.status = 'ready';
@@ -94,8 +109,10 @@ export class SiteView {
   async openPage(slug: string, pageId: string): Promise<void> {
     const reading = ++this.#pageReads;
     this.pageStatus = 'loading';
+    // Another page's text is not shown at this page's address while it is read.
+    if (this.page?.id !== pageId) this.page = undefined;
     try {
-      const page = await (await this.#reader).page(slug, pageId);
+      const page = await (await this.#reader()).page(slug, pageId);
       if (reading !== this.#pageReads) return;
       this.page = page;
       this.pageStatus = 'ready';
@@ -125,7 +142,7 @@ export class SiteView {
     }
     this.searching = true;
     try {
-      const hits = await (await this.#reader).search(slug, q);
+      const hits = await (await this.#reader()).search(slug, q);
       if (searching === this.#searches) this.hits = hits;
     } catch {
       if (searching === this.#searches) {
@@ -144,11 +161,11 @@ export class SiteView {
 
   /** The workspaces a copy of the site may go to; `undefined` for nobody signed in. */
   async targets(): Promise<SiteTarget[] | undefined> {
-    return (await this.#reader).targets();
+    return (await this.#reader()).targets();
   }
 
   /** Copies the site at `slug` into `workspaceId`; answers the copy's identifier. */
   async clone(slug: string, workspaceId: string): Promise<string> {
-    return (await this.#reader).clone(slug, workspaceId);
+    return (await this.#reader()).clone(slug, workspaceId);
   }
 }

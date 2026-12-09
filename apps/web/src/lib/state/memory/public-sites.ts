@@ -1,7 +1,8 @@
 /**
  * The sites of boards and wikis in the memory backend, held to the rules the server
  * holds them to: a board or a wiki only, an address of the right shape that no other
- * site has, a title and a description no longer than the server keeps.
+ * site has, a title and a description trimmed, no longer than the server keeps and
+ * without a control character.
  */
 import {
   NO_SITE,
@@ -36,11 +37,19 @@ export function memoryPublicSite(ctx: MemoryContainerContext, id: string): Publi
 export function setMemoryPublicSite(
   ctx: MemoryContainerContext,
   id: string,
-  site: PublicSite,
+  asked: PublicSite,
 ): PublicSite {
   publishable(ctx, id);
-  const problem = slugProblem(site.slug);
+  const problem = slugProblem(asked.slug);
   if (problem !== undefined) fail(400, `the address is ${problem}`, { field: 'slug' });
+  // Trimmed, and refused with a control character, as the server's `PublicSite::validate`.
+  const siteTitle = asked.siteTitle.trim();
+  const site: PublicSite = { ...asked, siteTitle, siteDescription: asked.siteDescription.trim() };
+  for (const field of ['siteTitle', 'siteDescription'] as const) {
+    if (/\p{Cc}/u.test(site[field])) {
+      fail(400, `${field} holds a control character`, { field, reason: 'invalid_characters' });
+    }
+  }
   if (charCount(site.siteTitle) > SITE_TITLE_MAX) {
     fail(400, 'the title is too long', { field: 'siteTitle', limit: SITE_TITLE_MAX });
   }
