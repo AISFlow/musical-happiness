@@ -1,6 +1,9 @@
-# actionlint 1.7.12 does not know the form `uses: $/…`, by which a workflow names an
-# action of its own repository at its own commit (GitHub, July 2026). Remove this once
-# a release of actionlint does.
+# actionlint 1.7.12 does not know `ubuntu-26.04` (GitHub, September 2026) or the form
+# `uses: $/…`, by which a workflow names an action of its own repository at its own
+# commit (GitHub, July 2026). Remove these once a release of actionlint does.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
 paths:
   .github/workflows/**/*.yml:
     ignore:

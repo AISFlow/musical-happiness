@@ -77,7 +77,9 @@ export type Route =
     }
   | { readonly kind: 'graph'; readonly workspaceId: string }
   /** The goals of a workspace, and the one selected. */
-  | { readonly kind: 'goals'; readonly workspaceId: string; readonly goalId?: string };
+  | { readonly kind: 'goals'; readonly workspaceId: string; readonly goalId?: string }
+  /** The reader of a shared workspace, with an item open (`?item=`). */
+  | { readonly kind: 'reader'; readonly workspaceId: string; readonly readerItemId?: string };
 
 /**
  * Shorthand accepted by `settled`, `routePath`, and `Router` navigation methods
@@ -120,6 +122,8 @@ export interface RouteFields {
   readonly fileId?: string | undefined;
   /** With `kind: 'goals'`, the goal selected. */
   readonly goalId?: string | undefined;
+  /** With `kind: 'reader'`, the item open in the reader. */
+  readonly readerItemId?: string | undefined;
 }
 
 export type RouteTarget = Route | RouteFields;
@@ -152,6 +156,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'studio':
     case 'graph':
     case 'goals':
+    case 'reader':
       return route.workspaceId;
     default:
       return undefined;
@@ -325,6 +330,10 @@ export function settled(target: RouteTarget): Route {
     const goalId = route.goalId || undefined;
     return { kind: 'goals', workspaceId, ...(goalId ? { goalId } : {}) };
   }
+  if (route.kind === 'reader') {
+    const readerItemId = route.readerItemId || undefined;
+    return { kind: 'reader', workspaceId, ...(readerItemId ? { readerItemId } : {}) };
+  }
   if (route.boardId) {
     const viewId = route.viewId || undefined;
     const cardId = viewId ? route.cardId || undefined : undefined;
@@ -419,6 +428,10 @@ export function routePath(target: RouteTarget, basePath: string): string {
     case 'goals': {
       const rest = next.goalId ? `/${encodeURIComponent(next.goalId)}` : '';
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/goals${rest}`, basePath);
+    }
+    case 'reader': {
+      const item = next.readerItemId ? `?item=${encodeURIComponent(next.readerItemId)}` : '';
+      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/reader`, basePath) + item;
     }
     case 'board': {
       const rest = encodeParts([next.boardId, next.viewId, next.cardId]);

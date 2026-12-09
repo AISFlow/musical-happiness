@@ -21,6 +21,7 @@
   import SunIcon from '@lucide/svelte/icons/sun';
   import TargetIcon from '@lucide/svelte/icons/target';
   import WaypointsIcon from '@lucide/svelte/icons/waypoints';
+  import BookOpenTextIcon from '@lucide/svelte/icons/book-open-text';
   import XIcon from '@lucide/svelte/icons/x';
 
   import Avatar from '$lib/components/avatar/Avatar.svelte';
@@ -61,6 +62,8 @@
     graph?: { active: boolean; onOpen: () => void } | undefined;
     /** The goals of the workspace; none for a guest. */
     goals?: { active: boolean; onOpen: () => void } | undefined;
+    /** The reader of the workspace; none of an own space, none for a guest. */
+    reader?: { active: boolean; onOpen: () => void } | undefined;
     containerHref: (container: ContainerPlace) => string;
     /** Where the reader's stars lead; none, no stars. */
     favoritePlaces?: FavoritePlaces | undefined;
@@ -78,7 +81,7 @@
     /** Fetches ahead what the search needs to open. */
     onWarmSearch?: (() => void) | undefined;
     /** Fetches ahead the page of a kind of container, of Today or of the graph. */
-    onWarm?: ((page: ContainerKind | 'today' | 'graph' | 'goals') => void) | undefined;
+    onWarm?: ((page: ContainerKind | 'today' | 'graph' | 'goals' | 'reader') => void) | undefined;
   }
 
   let {
@@ -90,6 +93,7 @@
     todayHub,
     graph,
     goals,
+    reader,
     containerHref,
     favoritePlaces,
     beside,
@@ -143,6 +147,7 @@
   /** Today and the graph, each where the reader has it: side by side in a drawer with both. */
   const hubShown = $derived(Boolean(todayHub && workspace.me?.id));
   const graphShown = $derived(Boolean(graph && !ownSpace && workspace.me?.id));
+  const readerShown = $derived(Boolean(reader && !ownSpace && workspace.me?.id));
 
   const firstDiaryOffered = $derived(
     ownSpace &&
@@ -319,6 +324,18 @@
       onclick={goals.onOpen}
       onWarm={() => onWarm?.('goals')}
       icon={TargetIcon}
+    />
+  </div>
+{/if}
+{#if reader && readerShown}
+  <div class="shrink-0 px-2 pb-1">
+    <SidebarNavButton
+      testId="open-reader"
+      active={reader.active}
+      label={m.shell_reader()}
+      onclick={reader.onOpen}
+      onWarm={() => onWarm?.('reader')}
+      icon={BookOpenTextIcon}
     />
   </div>
 {/if}
