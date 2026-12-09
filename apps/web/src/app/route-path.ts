@@ -469,11 +469,8 @@ export function routePath(target: RouteTarget, basePath: string): string {
       return next.monthDay && next.year ? `${url}?year=${encodeURIComponent(next.year)}` : url;
     }
     case 'journal': {
-      const rest = encodeParts([next.journalId, next.entryId]);
-      return buildUrl(
-        `/w/${encodeURIComponent(next.workspaceId)}/journals/${rest.join('/')}`,
-        basePath,
-      );
+      const rest = encodeParts([next.journalId, next.entryId]).join('/');
+      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/journals/${rest}`, basePath);
     }
     case 'course': {
       const rest = encodeParts([next.courseId, next.unitId]);

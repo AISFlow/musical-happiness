@@ -125,7 +125,8 @@ export async function readJournalWindow(
  * makes it read again; a timeline still being read is read again from page 1.
  */
 export function liveJournalRows(store: JournalWatchStore, host: JournalRowsHost): () => void {
-  let [running, again, asked] = [false, false, 0];
+  // `asks` counts what asked for a read (a change, or rows that moved under one).
+  let [running, asked, asks] = [false, 0, 0];
   const once = async (): Promise<void> => {
     // A load, a reload or a filter that started after the change was told reads it already.
     if (host.reading() !== asked) return;
@@ -148,24 +149,23 @@ export function liveJournalRows(store: JournalWatchStore, host: JournalRowsHost)
       ]);
       if (host.reading() !== reading) return;
       if (store.entries === loaded) host.take(page, tags);
-      else again = true;
+      else asks += 1;
     } catch (error) {
       if (host.reading() === reading) store.workspace.report('load', error);
     }
   };
   const drain = async (): Promise<void> => {
-    do {
-      again = false;
+    let read = 0;
+    while (read !== asks) {
+      read = asks;
       await once();
-    } while (again);
+    }
     running = false;
   };
   return () => {
     asked = host.reading();
-    if (running) {
-      again = true;
-      return;
-    }
+    asks += 1;
+    if (running) return;
     running = true;
     void drain();
   };

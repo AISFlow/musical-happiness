@@ -478,7 +478,9 @@ export class JournalStore implements ActiveJournal, Shareable {
       refreshTags: () => void this.#refreshTags(),
       refreshRows: liveJournalRows(this, {
         reading: () => this.#entriesSeq,
-        take: (page, tags) => this.#applyEntries(page, tags, ++this.#tagsSeq),
+        take: (page, tags) => {
+          this.#applyEntries(page, tags, ++this.#tagsSeq);
+        },
       }),
     };
     this.#unlisten = this.workspace.backend.watchContainer(this.journalId, (change: Change) => {
