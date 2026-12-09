@@ -155,8 +155,7 @@ pub const PREFIX: &str = "/api/v1";
 /// `maxItems` of `UserIds` says the same).
 pub const MAX_USER_IDS: usize = 200;
 
-/// The routes under [`PREFIX`], with what the contract says of them, apart by the limit
-/// on the bodies of their requests.
+/// The routes under [`PREFIX`] and their contract, apart by the limit on their bodies.
 struct Routes {
     /// The routes that take JSON from a session.
     json: OpenApiRouter<App>,
@@ -255,20 +254,11 @@ fn routes() -> Routes {
         .merge(time_entries::routes())
         .merge(users::routes())
         .merge(workspace::routes());
-    let uploads = OpenApiRouter::new()
-        .merge(files::upload_routes())
-        .merge(uploads::routes())
-        .merge(wikis::upload_routes())
-        .merge(board_spreadsheet::upload_routes())
-        .merge(trips::upload_routes())
-        .merge(catalogs::upload_routes());
-    // What asks whether the server is there needs no session either.
-    let unauthenticated = unauthenticated_routes();
     Routes {
         json,
         accounting: accounting_data::routes(),
-        unauthenticated,
-        uploads,
+        unauthenticated: unauthenticated_routes(),
+        uploads: upload_routes(),
         shared: shared::routes()
             .merge(calendar_feed::feed_routes())
             .merge(board_forms::public_routes()),
@@ -276,6 +266,17 @@ fn routes() -> Routes {
     }
 }
 
+fn upload_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .merge(files::upload_routes())
+        .merge(uploads::routes())
+        .merge(wikis::upload_routes())
+        .merge(board_spreadsheet::upload_routes())
+        .merge(trips::upload_routes())
+        .merge(catalogs::upload_routes())
+}
+
+/// The routes before a session: what asks whether the server is there needs none either.
 fn unauthenticated_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .merge(auth::unauthenticated_routes())
