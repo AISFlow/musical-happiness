@@ -11,6 +11,7 @@ import ChartPieIcon from '@lucide/svelte/icons/chart-pie';
 import FileInputIcon from '@lucide/svelte/icons/file-input';
 import FileSpreadsheetIcon from '@lucide/svelte/icons/file-spreadsheet';
 import GraduationCapIcon from '@lucide/svelte/icons/graduation-cap';
+import ImagePlusIcon from '@lucide/svelte/icons/image-plus';
 import ZapIcon from '@lucide/svelte/icons/zap';
 
 import { loadModule } from '$lib/chunk-reload.svelte.ts';
@@ -142,6 +143,14 @@ export function automationsActions(
   return [{ id: 'automations', label: m.automation_open(), icon: ZapIcon, separated, run: open }];
 }
 
+/** "Add cover": puts one on the board, or opens its covers; for its editors. */
+function coverActions(separated: boolean, add: (() => void) | undefined): MenuAction[] {
+  if (!add) return [];
+  return [
+    { id: 'add-cover', label: m.banner_add_cover(), icon: ImagePlusIcon, separated, run: add },
+  ];
+}
+
 /** What "…" offers beside the tools it holds. */
 export interface ViewMenuOptions {
   exportCards: (() => readonly Card[]) | undefined;
@@ -152,12 +161,14 @@ export interface ViewMenuOptions {
   onOpenInsights: (() => void) | undefined;
   /** Opens the board's automations; given only to its admins. */
   onOpenAutomations?: (() => void) | undefined;
+  /** Puts a cover on the board; given to its editors. */
+  onAddCover?: (() => void) | undefined;
 }
 
 /**
  * The lines of "…": the tools it holds (`tools`, an editor's), the imports,
- * the file of the view, then the board's insights and its automations, each
- * kind parted from the one before it.
+ * the file of the view, then the board's insights, its automations and a cover
+ * for it, each kind parted from the one before it.
  */
 export function viewMenuActions(
   board: BoardStore,
@@ -184,5 +195,6 @@ export function viewMenuActions(
     before.length > 0 && insights.length === 0,
     options.onOpenAutomations,
   );
-  return [...before, ...insights, ...automations];
+  const listed = [...before, ...insights, ...automations];
+  return [...listed, ...coverActions(listed.length > 0, options.onAddCover)];
 }

@@ -189,11 +189,13 @@
   font-size: 0.75rem;
 }
 
+/* As tall as an icon's chip (`h-9`), with or without one: the hosts keep this place. */
 .banner-meta-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.375rem;
+  min-height: 2.25rem;
 }
 
 @media (hover: hover) and (pointer: fine) {

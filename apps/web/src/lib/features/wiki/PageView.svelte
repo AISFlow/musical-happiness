@@ -175,6 +175,9 @@
       icon={page.icon}
       onIconChange={setIcon}
     />
+  {:else if bannerHost && editable}
+    <!-- The banner's row, kept while its chunk is fetched: the page does not move down. -->
+    <div class="h-9" aria-hidden="true"></div>
   {/if}
   <header class="flex flex-col items-start gap-1" data-testid="page-heading">
     <div class="flex w-full items-center gap-2">

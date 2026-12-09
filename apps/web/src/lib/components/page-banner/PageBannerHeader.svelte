@@ -12,6 +12,11 @@
 
   The icon has one home: the board's, card's or page's own field, through
   `onIconChange`; the appearance's icon is written only where none is given.
+
+  Where the row of the icon and of the offers is drawn whatever the appearance holds,
+  its place is kept while the appearance loads, and by the host, as an `h-9` row, while
+  this is fetched: a board or a page does not move down under the reader once it
+  arrives. The row is as tall with an icon as with the offers alone.
 -->
 <script lang="ts">
   import './page-banner.css';
@@ -77,6 +82,8 @@
     void banner.addDefaultCover();
   }
   const shownIcon = $derived(icon ?? banner.appearance?.icon ?? '');
+  /** Whether the row is drawn whatever the appearance holds: its place is kept before. */
+  const rowAlways = $derived((manageIcon && shownIcon !== '') || (editable && offerWhenUnset));
 
   function handleFileInput(event: Event & { currentTarget: HTMLInputElement }): void {
     const file = event.currentTarget.files?.[0];
@@ -115,7 +122,11 @@
     <p class={['banner-error', className]} role="alert" data-testid="banner-load-error">
       {m.banner_load_failed()}
     </p>
-  {:else if banner.loaded && (banner.hasCover || (manageIcon && shownIcon !== '') || (editable && offerWhenUnset) || banner.saveFailed)}
+  {:else if !banner.loaded && rowAlways}
+    <div class={['page-banner-root', className]} aria-hidden="true">
+      <div class="banner-meta-row"></div>
+    </div>
+  {:else if banner.loaded && (banner.hasCover || rowAlways || banner.saveFailed)}
     <div class={['page-banner-root', className]} data-testid="page-banner-header">
       {#if banner.hasCover && banner.appearance}
         {@const active = banner.appearance}

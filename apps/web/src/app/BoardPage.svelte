@@ -92,6 +92,12 @@
       ? pageAppearanceHost(workspace, board.board.workspaceId, 'container', board.boardId)
       : undefined,
   );
+  // The banner draws nothing until the board has a cover, so that the views keep the
+  // room they have; "…" puts one on (`onAddCover`), and the board's icon is its own.
+  let boardBanner = $state<{ addCover: () => void }>();
+  const addBoardCover = (): void => {
+    boardBanner?.addCover();
+  };
   $effect(() => {
     if (bannerHost) {
       untrack(() => {
@@ -308,14 +314,14 @@
     {#if bannerHost && shownBoard.board?.workspaceId && pageBannerChunk.value}
       {@const PageBannerHeader = pageBannerChunk.value}
       <PageBannerHeader
+        bind:this={boardBanner}
         host={bannerHost}
         workspaceId={shownBoard.board.workspaceId}
         targetKind="container"
         targetId={shownBoard.boardId}
         editable={shownBoard.canEdit}
-        icon={shownBoard.board.icon}
-        onIconChange={(next: string) =>
-          void shownBoard.changeBoard((cur) => ({ ...cur, icon: next }), 'changeBoardIcon')}
+        manageIcon={false}
+        offerWhenUnset={false}
         class="shrink-0 px-4 pt-2"
       />
     {/if}
@@ -356,6 +362,7 @@
             automationsOpen = true;
           }
         : undefined}
+      onAddCover={shownBoard.canEdit && boardBanner ? addBoardCover : undefined}
     />
     <div class="min-h-0 flex-1">
       {#if view.fields.viewType === 'board'}

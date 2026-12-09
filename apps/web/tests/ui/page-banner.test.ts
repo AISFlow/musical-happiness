@@ -1,6 +1,7 @@
 /**
  * The cover banner of a page, a board or a card: nothing drawn in a card's dialog until
- * there is a cover, a failure said rather than taken for "no cover", what is shown kept
+ * there is a cover, the row's place kept while the appearance loads, a failure said
+ * rather than taken for "no cover", what is shown kept
  * when the card or board it belongs to is updated, and the icon kept in one place.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
@@ -84,6 +85,25 @@ describe('the cover banner', () => {
     exported.addCover();
     const banner = await screen.findByTestId('page-cover-banner');
     expect(banner.getAttribute('data-cover-preset')).toBe('ocean');
+  });
+
+  it('keeps the place of its row while the appearance loads, where the row is drawn anyway', async () => {
+    const pending = (): Promise<PageAppearance> => new Promise(() => undefined);
+    const editor = render(PageBannerHeader, { ...props(hostOf({ load: pending })) });
+    await tick();
+    const kept = editor.container.querySelector(
+      '.page-banner-root[aria-hidden="true"] .banner-meta-row',
+    );
+    expect(kept).not.toBeNull();
+    editor.unmount();
+    // A reader of a page with no icon is offered nothing: no place is kept.
+    const reader = render(PageBannerHeader, {
+      ...props(hostOf({ load: pending })),
+      editable: false,
+      manageIcon: false,
+    });
+    await tick();
+    expect(reader.container.querySelector('.page-banner-root')).toBeNull();
   });
 
   it('says a failed load, and offers no cover that would replace one the page may have', async () => {
