@@ -176,18 +176,9 @@ impl App {
                     .await?
             }
             ContainerKind::Trip => {
-                let copy_title = (titles.copy_of)(&source.title);
-                let (copy, members) = self
-                    .store()
-                    .duplicate_trip(container_id, user_id, to_workspace_named, copy_title)
-                    .await?;
-                (
-                    ContainersAndBlocks {
-                        containers: vec![copy],
-                        blocks: Vec::new(),
-                    },
-                    members,
-                )
+                self.store()
+                    .duplicate_trip(container_id, user_id, to_workspace_named, &titles)
+                    .await?
             }
             ContainerKind::Diary => {
                 return Err(AppError::not_found("board"));

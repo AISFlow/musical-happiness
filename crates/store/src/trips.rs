@@ -1,25 +1,24 @@
-//! Persistent storage for the 4-tab Trip container (`ContainerKind::Trip`):
-//! settings, travelers, itinerary stops, Plan B wishlist, bookings, expenses & splits,
-//! pre-departure tasks, packing checklist, emergency contacts, Trash snapshot/restore,
-//! workspace Search, Today integration, and atomic `.xlsx` bundle import.
+//! Persistent storage for trips (`ContainerKind::Trip`): their settings, travelers and
+//! expenses with their splits, and their notes, which are pages of the trip's container
+//! written together as a wiki's are (`notes`); the whole trip read in one statement
+//! (`snapshot`), its trash snapshot and restore, its copy, search, Today, and the import
+//! of a workbook (`import`).
 
-mod bookings;
 mod expenses;
 mod guards;
 mod import;
 mod links;
-mod prep;
+mod notes;
 mod search;
-mod stops;
+mod snapshot;
 mod today;
-mod wishlist;
 
 use std::collections::BTreeMap;
 
 use fvoci_model::{
-    ContainerKind, NewTripTraveler, RefusalReason, Refusals, TripBooking, TripContact, TripExpense,
-    TripList, TripPackingItem, TripSettings, TripSettingsUpdate, TripStop, TripTask, TripTraveler,
-    TripTravelerPatch, TripWishlistItem, is_calendar_date, new_id,
+    ContainerKind, ContainerMember, ContainersAndBlocks, DuplicateAs, NewTripTraveler,
+    RefusalReason, Refusals, TripExpense, TripList, TripSettings, TripSettingsUpdate, TripTraveler,
+    TripTravelerPatch, is_calendar_date, new_id,
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,12 +26,20 @@ pub use self::import::TripImportBundle;
 pub(crate) use self::links::{
     forget_erased_traveler, forget_traveler_links, keep_member_travelers,
 };
+pub use self::notes::is_note as is_trip_note;
+pub use self::snapshot::TripRead;
+#[cfg(feature = "test-util")]
+pub(crate) use self::snapshot::{notes_sql, read_trip_sql};
 pub(crate) use self::today::empty_today_trips;
 use crate::Store;
+use crate::blocks::{CopyChanges, CopyTitles};
+use crate::containers_and_blocks::duplicate_container;
 use crate::db::{FromRow, Id, LockRank, OptId, Param, Row, RowLock, Scope, Time};
 use crate::error::StoreError;
 
-/// Raw persisted state for one Trip container (used for snapshots, Trash backup, and copies).
+/// What a trip keeps besides its notes, which are blocks of its container and go with
+/// it into the trash as every block does: kept in `deleted_containers.trip_snapshot`
+/// while the trip is in the trash, and read whole to copy it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TripRawData {
@@ -40,20 +47,8 @@ pub struct TripRawData {
     pub settings: TripSettings,
     /// Ordered travelers.
     pub travelers: Vec<TripTraveler>,
-    /// Ordered itinerary stops (raw, before derived rollup enrichment).
-    pub stops: Vec<TripStop>,
-    /// Ordered Plan B wishlist items.
-    pub wishlist: Vec<TripWishlistItem>,
-    /// Ordered bookings.
-    pub bookings: Vec<TripBooking>,
     /// Ordered expenses with split rows attached.
     pub expenses: Vec<TripExpense>,
-    /// Ordered pre-departure tasks.
-    pub tasks: Vec<TripTask>,
-    /// Ordered packing checklist items.
-    pub packing_items: Vec<TripPackingItem>,
-    /// Ordered emergency contacts.
-    pub contacts: Vec<TripContact>,
 }
 
 /// Converts a database integer column into `i32`, returning [`StoreError::Corrupt`] on overflow.
@@ -163,7 +158,7 @@ pub(super) async fn ensure_traveler_in_trip(
 }
 
 const SETTINGS_COLUMNS: &str = "container_id, start_date, end_date, home_currency, \
-    default_trip_currency, exchange_rates_json, principles_json, allow_external_geo, \
+    default_trip_currency, exchange_rates_json, budget_home_minor, allow_external_geo, \
     share_hide_expenses, share_hide_sensitive_notes, updated_at";
 
 const TRAVELER_COLUMNS: &str = "id, container_id, sort_order, name, user_id, role, \
@@ -180,7 +175,7 @@ impl FromRow for SettingsRow {
             home_currency: row.text(3)?,
             default_trip_currency: row.text(4)?,
             exchange_rates: parse_exchange_rates(row, 5, "exchange_rates_json")?,
-            principles: parse_string_vec(row, 6, "principles_json")?,
+            budget_home_minor: row.opt_int(6)?,
             allow_external_geo: row.bool(7)?,
             share_hide_expenses: row.bool(8)?,
             share_hide_sensitive_notes: row.bool(9)?,
@@ -232,7 +227,7 @@ pub(super) async fn insert_default_settings(
     let now = scope.now_millis();
     let mut sql = scope.sql([
         "INSERT INTO trip_settings (org_id, container_id, home_currency, \
-         default_trip_currency, exchange_rates_json, principles_json, \
+         default_trip_currency, exchange_rates_json, \
          allow_external_geo, share_hide_expenses, share_hide_sensitive_notes, updated_at) \
          VALUES (",
     ]);
@@ -241,7 +236,6 @@ pub(super) async fn insert_default_settings(
         .push_bind(", ", "KRW")
         .push_bind(", ", "USD")
         .push_bind(", ", Param::Jsonb("{}".to_owned()))
-        .push_bind(", ", Param::Jsonb("[]".to_owned()))
         .push_bind(", ", external_geo.is_allowed())
         .push_bind(", ", false)
         .push_bind(", ", true)
@@ -255,15 +249,16 @@ fn merge_settings_update(
     current: TripSettings,
     update: &TripSettingsUpdate,
 ) -> Result<TripSettings, StoreError> {
-    let start_date = match update.start_date.as_deref() {
+    update.check_budget_currency(&current)?;
+    let start_date = match update.start_date.as_ref().map(Option::as_deref) {
         None => current.start_date,
-        Some("") => None,
-        Some(d) => Some(d.to_owned()),
+        Some(None | Some("")) => None,
+        Some(Some(d)) => Some(d.to_owned()),
     };
-    let end_date = match update.end_date.as_deref() {
+    let end_date = match update.end_date.as_ref().map(Option::as_deref) {
         None => current.end_date,
-        Some("") => None,
-        Some(d) => Some(d.to_owned()),
+        Some(None | Some("")) => None,
+        Some(Some(d)) => Some(d.to_owned()),
     };
     if let (Some(s), Some(e)) = (&start_date, &end_date)
         && e < s
@@ -300,7 +295,9 @@ fn merge_settings_update(
         home_currency,
         default_trip_currency,
         exchange_rates,
-        principles: update.principles.clone().unwrap_or(current.principles),
+        budget_home_minor: update
+            .budget_home_minor
+            .unwrap_or(current.budget_home_minor),
         allow_external_geo: update
             .allow_external_geo
             .unwrap_or(current.allow_external_geo),
@@ -312,6 +309,23 @@ fn merge_settings_update(
             .unwrap_or(current.share_hide_sensitive_notes),
         ..current
     })
+}
+
+/// Writes the dates a new trip is made with into its settings, and returns them.
+pub(super) async fn set_dates(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    (start, end): (Option<&str>, Option<&str>),
+) -> Result<TripSettings, StoreError> {
+    if start.is_some() || end.is_some() {
+        let mut sql = scope.sql("UPDATE trip_settings SET start_date = ");
+        sql.bind(Param::OptText(start.map(str::to_owned)))
+            .push_bind(", end_date = ", Param::OptText(end.map(str::to_owned)))
+            .push_bind(" WHERE container_id = ", Id(container_id))
+            .push_bind(" AND org_id = ", scope.org()?);
+        scope.execute(sql).await?;
+    }
+    read_settings(scope, container_id).await
 }
 
 pub(super) async fn read_settings(
@@ -368,11 +382,11 @@ pub(crate) async fn restore_from_trash(
 }
 
 impl Store {
-    /// Copies a `Trip` container and all of its 4-tab data into `to_workspace` (or the
-    /// same workspace when `None`), returning the new container and its admin membership.
-    ///
-    /// The source is read in one snapshot first, so the copy is of one moment of it, an
-    /// expense with the splits it had then; the copy is then written in a transaction.
+    /// Copies a trip into `to_workspace` (or its own workspace when `None`): its
+    /// container and notes as a board's are copied (the server copies the files the
+    /// notes show after), and its settings, travelers and expenses with new
+    /// identifiers. The trip is held while it is read, so the copy is of one moment of
+    /// it. Returns the copies and the copy's admin membership.
     ///
     /// # Errors
     ///
@@ -383,48 +397,28 @@ impl Store {
         trip_id: &str,
         user_id: &str,
         to_workspace: Option<&str>,
-        title: String,
-    ) -> Result<(fvoci_model::Container, Vec<fvoci_model::ContainerMember>), StoreError> {
-        let (source, raw) = self
-            .read_snapshot(async |snapshot| {
-                let scope = snapshot.scope();
-                let source = crate::containers::get_container(scope, trip_id).await?;
-                if source.kind != ContainerKind::Trip {
-                    return Err(StoreError::not_found("trip"));
-                }
-                let raw = read_raw_data(scope, trip_id).await?;
-                Ok((source, raw))
-            })
-            .await?;
+        titles: &CopyTitles,
+    ) -> Result<(ContainersAndBlocks, Vec<ContainerMember>), StoreError> {
         self.transaction(async |scope| {
-            let workspace_id = to_workspace.unwrap_or(&source.workspace_id);
-            let now = scope.now_millis();
-            let new_container_id = new_id();
-            let copy = fvoci_model::Container {
-                id: new_container_id.clone(),
-                workspace_id: workspace_id.to_owned(),
-                kind: ContainerKind::Trip,
-                visibility: fvoci_model::ContainerVisibility::Private,
-                created_by: user_id.to_owned(),
-                modified_by: user_id.to_owned(),
-                title,
-                description: source.description.clone(),
-                icon: source.icon.clone(),
-                show_description: source.show_description,
-                created_at: now,
-                updated_at: now,
-                ..fvoci_model::Container::default()
-            };
-            copy.check_storable()?;
-            crate::containers::insert_container_row(scope, &copy).await?;
-            let admin = fvoci_model::ContainerMember::new(
-                &new_container_id,
+            lock_trip_container(scope, trip_id).await?;
+            let raw = read_raw_data(scope, trip_id).await?;
+            let (copies, members) = duplicate_container(
+                scope,
+                trip_id,
                 user_id,
-                fvoci_model::ContainerRole::Admin,
-            );
-            crate::containers::save_member(scope, &admin).await?;
-            import::clone_raw_data(scope, &new_container_id, &raw).await?;
-            Ok((copy, vec![admin]))
+                to_workspace,
+                DuplicateAs::Copy,
+                titles,
+                CopyChanges::default(),
+            )
+            .await?;
+            let copy_id = copies
+                .containers
+                .first()
+                .map(|copy| copy.id.clone())
+                .ok_or_else(|| StoreError::not_found("trip"))?;
+            import::clone_raw_data(scope, &copy_id, &raw).await?;
+            Ok((copies, members))
         })
         .await
     }
@@ -437,13 +431,7 @@ async fn read_raw_data(
     Ok(TripRawData {
         settings: read_settings(scope, container_id).await?,
         travelers: read_travelers(scope, container_id).await?,
-        stops: stops::read_stops(scope, container_id).await?,
-        wishlist: wishlist::read_wishlist(scope, container_id).await?,
-        bookings: bookings::read_bookings(scope, container_id).await?,
         expenses: expenses::read_expenses(scope, container_id).await?,
-        tasks: prep::read_tasks(scope, container_id).await?,
-        packing_items: prep::read_packing(scope, container_id).await?,
-        contacts: prep::read_contacts(scope, container_id).await?,
     })
 }
 
@@ -524,7 +512,7 @@ impl Store {
                 .push_bind(", ", merged.home_currency)
                 .push_bind(", ", merged.default_trip_currency)
                 .push_bind(", ", Param::jsonb(&merged.exchange_rates)?)
-                .push_bind(", ", Param::jsonb(&merged.principles)?)
+                .push_bind(", ", Param::OptInt(merged.budget_home_minor))
                 .push_bind(", ", merged.allow_external_geo)
                 .push_bind(", ", merged.share_hide_expenses)
                 .push_bind(", ", merged.share_hide_sensitive_notes)
@@ -535,7 +523,7 @@ impl Store {
                      home_currency = excluded.home_currency, \
                      default_trip_currency = excluded.default_trip_currency, \
                      exchange_rates_json = excluded.exchange_rates_json, \
-                     principles_json = excluded.principles_json, \
+                     budget_home_minor = excluded.budget_home_minor, \
                      allow_external_geo = excluded.allow_external_geo, \
                      share_hide_expenses = excluded.share_hide_expenses, \
                      share_hide_sensitive_notes = excluded.share_hide_sensitive_notes, \

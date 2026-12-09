@@ -17,7 +17,7 @@ use fvoci_model::inline_comment::{
 use fvoci_model::is_id;
 
 use crate::Store;
-use crate::db::{Id, Row, Scope};
+use crate::db::{Id, Row, Scope, SqlFragment};
 use crate::error::StoreError;
 
 /// Maximum number of thread IDs bound in a single `IN (...)` batch query.
@@ -161,6 +161,35 @@ pub(crate) async fn forget_actor(scope: &mut Scope<'_>, user_id: &str) -> Result
     let mut sql =
         scope.sql("UPDATE inline_comment_messages SET author_id = NULL WHERE author_id = ");
     sql.changing_no_access().bind(Id(user_id));
+    scope.execute(sql).await?;
+    Ok(())
+}
+
+/// Forgets the threads, and with them their messages, of blocks gone for good: neither
+/// among the blocks nor in the trash of the thread's organization. A block in the trash
+/// keeps its threads, to bring them back with it.
+pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    let mut statement =
+        SqlFragment::of(
+            &["DELETE FROM inline_comment_threads AS t WHERE NOT EXISTS \
+         (SELECT 1 FROM blocks AS b WHERE b.id = t.block_id"],
+        );
+    statement
+        .push_fragment(&scope.same_organization(&[("b", "t")]))
+        .push(") AND NOT EXISTS (SELECT 1 FROM deleted_blocks AS d WHERE d.id = t.block_id")
+        .push_fragment(&scope.same_organization(&[("d", "t")]))
+        .push(")");
+    let mut sql = scope.sql(&statement);
+    sql.changing_no_access();
+    scope.execute(sql).await?;
+    Ok(())
+}
+
+/// Forgets the threads, and with them their messages, of the block `block_id`, removed
+/// for good without going through the trash.
+pub(crate) async fn forget_block(scope: &mut Scope<'_>, block_id: &str) -> Result<(), StoreError> {
+    let mut sql = scope.sql("DELETE FROM inline_comment_threads WHERE block_id = ");
+    sql.changing_no_access().bind(Id(block_id));
     scope.execute(sql).await?;
     Ok(())
 }

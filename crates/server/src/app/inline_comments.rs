@@ -4,6 +4,7 @@
 //! (`ContainerKinds::LINKED`: boards, wikis, and courses; diaries are never reachable),
 //! verifies block visibility and container permissions via [`Reached::require_through`],
 //! and delegates atomic persistence and `@mention` outbox writes to [`fvoci_store::Store`].
+//! Each write tells the readers of the block's container `inlineThreadsChanged`.
 
 use fvoci_model::BlockType;
 use fvoci_model::inline_comment::{
@@ -11,7 +12,7 @@ use fvoci_model::inline_comment::{
     InlineCommentStatusFilter, InlineCommentThread, NewInlineCommentMessage,
     NewInlineCommentThread,
 };
-use fvoci_store::InlineCommentPlace;
+use fvoci_store::inline_comments::InlineCommentPlace;
 
 use super::{App, Reached};
 use crate::auth::now_millis;
@@ -88,10 +89,12 @@ impl App {
             container_id: &block.container_id,
             block_id: &block.id,
         };
-        Ok(self
+        let thread = self
             .store()
             .create_inline_comment_thread(place, user_id, &checked, now_millis())
-            .await?)
+            .await?;
+        self.announce_inline_threads(workspace_id, &block);
+        Ok(thread)
     }
 
     /// Appends a reply message to `thread_id` on `block_id`.
@@ -123,10 +126,12 @@ impl App {
             container_id: &block.container_id,
             block_id: &block.id,
         };
-        Ok(self
+        let message = self
             .store()
             .add_inline_comment_message(place, thread_id, user_id, &checked, now_millis())
-            .await?)
+            .await?;
+        self.announce_inline_threads(workspace_id, &block);
+        Ok(message)
     }
 
     /// Edits an existing inline comment message (author only).
@@ -165,7 +170,7 @@ impl App {
             container_id: &block.container_id,
             block_id: &block.id,
         };
-        Ok(self
+        let message = self
             .store()
             .patch_inline_comment_message(
                 place,
@@ -174,7 +179,9 @@ impl App {
                 &checked,
                 now_millis(),
             )
-            .await?)
+            .await?;
+        self.announce_inline_threads(workspace_id, &block);
+        Ok(message)
     }
 
     /// Deletes an inline comment message (author or container admin).
@@ -220,6 +227,7 @@ impl App {
         if !removed {
             return Err(AppError::not_found("inline comment message"));
         }
+        self.announce_inline_threads(workspace_id, &block);
         Ok(())
     }
 
@@ -260,10 +268,25 @@ impl App {
             container_id: &block.container_id,
             block_id: &block.id,
         };
-        Ok(self
+        let thread = self
             .store()
             .set_inline_comment_thread_status(place, thread_id, status, user_id, now_millis())
-            .await?)
+            .await?;
+        self.announce_inline_threads(workspace_id, &block);
+        Ok(thread)
+    }
+
+    /// Tells the members of the block's container, in the background, that its inline
+    /// comment threads changed (`inlineThreadsChanged`): they read them again.
+    fn announce_inline_threads(&self, workspace_id: &str, block: &fvoci_model::Block) {
+        let app = self.clone();
+        let workspace_id = workspace_id.to_owned();
+        let (container_id, block_id) = (block.container_id.clone(), block.id.clone());
+        self.spawn_background(async move {
+            app.ws()
+                .broadcast_inline_threads_change(&workspace_id, &container_id, &block_id)
+                .await;
+        });
     }
 
     async fn reach_inline_block(

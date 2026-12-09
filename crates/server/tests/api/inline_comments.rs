@@ -425,3 +425,54 @@ async fn inline_comments_mentions_and_diary_isolation_and_visibility_parity() {
 
     th.teardown().await;
 }
+
+/// The next message of `kind` the socket hears, past any other.
+async fn told(socket: &mut crate::websocket::Socket, kind: &str) -> serde_json::Value {
+    while let Some(message) = socket.next_json(crate::websocket::PATIENCE).await {
+        if message["type"] == json!(kind) {
+            return message;
+        }
+    }
+    panic!("the socket was never told {kind}");
+}
+
+/// Whoever reads the page as a member is told when its threads change (a thread started,
+/// a reply, a thread resolved), with the block alone: they read the threads again.
+#[tokio::test]
+async fn inline_thread_changes_are_told_to_the_readers_of_the_block() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let (wiki_id, page_id) = create_wiki_page(&th, ContainerVisibility::Private).await;
+    let reader = th.client2.me().await;
+    add_container_role(&th, &wiki_id, &reader.id, ContainerRole::Viewer).await;
+    let mut socket = crate::websocket::Socket::connect_as(&th.client2).await;
+    crate::websocket::subscribe_to_workspace(&th, &mut socket, TEST_WORKSPACE_ID, &reader.id).await;
+    let changed = json!({
+        "type": "inlineThreadsChanged",
+        "workspaceId": TEST_WORKSPACE_ID,
+        "containerId": wiki_id,
+        "blockId": page_id,
+    });
+
+    let base = format!("{TEST_WS}/blocks/{page_id}/inline-threads");
+    let thread: InlineCommentThread = th
+        .client
+        .post(&base, &json!({"anchorQuote": "q", "body": "a note"}))
+        .await
+        .created_json();
+    assert_eq!(told(&mut socket, "inlineThreadsChanged").await, changed);
+    th.client
+        .post(
+            &format!("{base}/{}/messages", thread.id),
+            &json!({"body": "a reply"}),
+        )
+        .await
+        .check_status(StatusCode::CREATED);
+    assert_eq!(told(&mut socket, "inlineThreadsChanged").await, changed);
+    th.client
+        .post(&format!("{base}/{}/resolve", thread.id), &json!({}))
+        .await
+        .check_ok();
+    assert_eq!(told(&mut socket, "inlineThreadsChanged").await, changed);
+
+    th.teardown().await;
+}

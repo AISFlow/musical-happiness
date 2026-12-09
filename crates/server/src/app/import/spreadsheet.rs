@@ -17,23 +17,23 @@ mod read;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
+
 use fvoci_model::{
-    Block, BlockType, CardPropertyDefinition, CardsPlan, Container, ContainerKind,
-    ContainerVisibility, ContainersAndBlocks, ImportColumn, JsonMap, NewOptions, PAGE_ORDER_FIELD,
-    PropertyType, SpreadsheetBoardImported, SpreadsheetCards, SpreadsheetCardsImported,
-    SpreadsheetImportOptions, SpreadsheetPlanError, SpreadsheetPreview, SpreadsheetWarnings,
-    new_id, plan_cards, spread_view_orders,
+    BlockType, CardPropertyDefinition, CardsPlan, Container, ContainerKind, ImportColumn,
+    NewOptions, SpreadsheetBoardImported, SpreadsheetCards, SpreadsheetCardsImported,
+    SpreadsheetFormat, SpreadsheetImportOptions, SpreadsheetPlanError, SpreadsheetPreview,
+    plan_cards,
 };
 use fvoci_store::{PlannedAppend, SpreadsheetAppend};
-use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::super::language::Language;
 use super::super::{App, Changes, Reached, Slot};
+use super::staged_authors::normalize_dup_title;
 use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
-use columns::{Destination, MappedRows, map_rows, preview_of};
-use read::{Grid, file_stem, read_grid};
+use columns::{Destination, MappedRows, NewBoard, board_title_of, map_rows, new_board, preview_of};
+use read::read_grid;
 
 /// What a caller who may not add cards to the board is told.
 pub const IMPORT_SPREADSHEET_DENIED: &str = "access denied to import a spreadsheet into the board";
@@ -42,6 +42,19 @@ pub const IMPORT_SPREADSHEET_DENIED: &str = "access denied to import a spreadshe
 /// add one.
 pub const IMPORT_PROPERTIES_DENIED: &str =
     "access denied to add properties to the board from a spreadsheet";
+
+/// Outcome of [`App::import_spreadsheet_board_with_slot`], distinguishing an imported
+/// board from a duplicate-title skip without re-parsing the spreadsheet.
+pub(crate) enum SpreadsheetBoardOutcome {
+    Imported {
+        format: SpreadsheetFormat,
+        imported: Box<SpreadsheetBoardImported>,
+    },
+    SkippedDuplicate {
+        format: SpreadsheetFormat,
+        title: String,
+    },
+}
 
 /// A spreadsheet file as it was sent.
 #[derive(Debug, Clone)]
@@ -136,20 +149,71 @@ impl App {
         accept_language: Option<&str>,
     ) -> Result<SpreadsheetBoardImported, AppError> {
         let slot = self.start_import(user_id)?;
+        match self
+            .import_spreadsheet_board_with_slot(
+                workspace_id,
+                user_id,
+                upload,
+                options,
+                accept_language,
+                slot,
+                None,
+            )
+            .await?
+        {
+            SpreadsheetBoardOutcome::Imported { imported, .. } => Ok(*imported),
+            SpreadsheetBoardOutcome::SkippedDuplicate { .. } => {
+                Err(AppError::internal("unexpected duplicate skip"))
+            }
+        }
+    }
+
+    /// Imports a spreadsheet into a new board while holding an already-acquired import
+    /// [`Slot`] across a single parse, optionally skipping when `(Board, normalized_title)`
+    /// already exists in `skip_existing`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal helper threads pre-acquired Slot and optional duplicate filter"
+    )]
+    pub(crate) async fn import_spreadsheet_board_with_slot(
+        &self,
+        workspace_id: &str,
+        user_id: &str,
+        upload: SpreadsheetUpload,
+        options: SpreadsheetImportOptions,
+        accept_language: Option<&str>,
+        slot: Slot,
+        skip_existing: Option<HashSet<(ContainerKind, String)>>,
+    ) -> Result<SpreadsheetBoardOutcome, AppError> {
         let language = self.language_for(user_id, accept_language).await?;
         let workspace = workspace_id.to_owned();
-        let (made, _slot) = off_thread_holding(slot, move || {
+        let (parsed, _slot) = off_thread_holding(slot, move || {
             let SpreadsheetImportOptions {
                 board_title,
                 sheet,
                 columns,
             } = options;
             let grid = read_grid(&upload.file_name, &upload.bytes, sheet.as_deref())?;
+            let format = grid.format;
             let title = board_title_of(board_title.as_deref(), &upload.file_name, &grid);
+            if skip_existing.as_ref().is_some_and(|set| {
+                set.contains(&(ContainerKind::Board, normalize_dup_title(&title)))
+            }) {
+                return Ok(ParsedBoard::Skipped { format, title });
+            }
             let mapped = map_rows(grid, &columns, Destination::NewBoard)?;
-            new_board(workspace, title, mapped, language)
+            Ok(ParsedBoard::Built {
+                format,
+                board: new_board(workspace, title, mapped, language)?,
+            })
         })
         .await?;
+        let (format, made) = match parsed {
+            ParsedBoard::Skipped { format, title } => {
+                return Ok(SpreadsheetBoardOutcome::SkippedDuplicate { format, title });
+            }
+            ParsedBoard::Built { format, board } => (format, board),
+        };
         let NewBoard {
             made,
             cards,
@@ -173,14 +237,17 @@ impl App {
             .map(|card| card.id)
             .collect();
         tracing::debug!(board_id = %board.id, user_id, cards = created_card_ids.len(), "ImportSpreadsheetBoard");
-        Ok(SpreadsheetBoardImported {
-            board_id: board.id.clone(),
-            view_id,
-            board,
-            imported_count: u32::try_from(created_card_ids.len()).unwrap_or(u32::MAX),
-            created_card_ids,
-            skipped_empty_rows,
-            warnings: warnings.into_list(),
+        Ok(SpreadsheetBoardOutcome::Imported {
+            format,
+            imported: Box::new(SpreadsheetBoardImported {
+                board_id: board.id.clone(),
+                view_id,
+                board,
+                imported_count: u32::try_from(created_card_ids.len()).unwrap_or(u32::MAX),
+                created_card_ids,
+                skipped_empty_rows,
+                warnings: warnings.into_list(),
+            }),
         })
     }
 
@@ -391,135 +458,13 @@ fn plan_refusal(refused: SpreadsheetPlanError) -> AppError {
     }
 }
 
-/// The title of a board made of a spreadsheet: the one asked for, else the file's name
-/// without its extension, else the sheet's name.
-fn board_title_of(asked: Option<&str>, file_name: &str, grid: &Grid) -> String {
-    let asked: String = asked.unwrap_or_default().nfc().collect();
-    let title = [
-        asked.trim().to_owned(),
-        file_stem(file_name),
-        grid.selected_sheet.clone(),
-    ]
-    .into_iter()
-    .find(|title| !title.is_empty())
-    .unwrap_or_default();
-    title
-        .chars()
-        .take(fvoci_model::BLOCK_TITLE_MAX_CHARS)
-        .collect()
-}
-
-/// A board made of a spreadsheet, before it is stored.
-struct NewBoard {
-    /// The board and its views.
-    made: ContainersAndBlocks,
-    /// Its cards, in the order of the rows, without places: they are placed as they are
-    /// stored.
-    cards: Vec<Block>,
-    skipped_empty_rows: u32,
-    warnings: SpreadsheetWarnings,
-}
-
-/// The board, its views and its cards, made of `mapped`.
-fn new_board(
-    workspace_id: String,
-    title: String,
-    mapped: MappedRows,
-    language: Language,
-) -> Result<NewBoard, AppError> {
-    let MappedRows {
-        cards,
-        skipped_empty_rows,
-        mut warnings,
-    } = mapped;
-    let board_id = new_id();
-    let plan = plan_cards(&board_id, &[], cards, NewOptions::Added).map_err(plan_refusal)?;
-    warnings.extend(plan.warnings);
-    let board = Container {
-        id: board_id,
-        workspace_id,
-        visibility: ContainerVisibility::Private,
-        kind: ContainerKind::Board,
-        title,
-        card_properties: plan.card_properties,
-        ..Container::default()
-    };
-    board.validate().map_err(AppError::bad_request)?;
-    let views = views_of(&board, language);
-    Ok(NewBoard {
-        made: ContainersAndBlocks {
-            containers: vec![board],
-            blocks: views,
-        },
-        cards: plan.cards,
-        skipped_empty_rows,
-        warnings,
-    })
-}
-
-/// The views of a board made of a spreadsheet: a table of every property, and, where a
-/// property is a `select`, a kanban grouped by the first, of the others.
-fn views_of(board: &Container, language: Language) -> Vec<Block> {
-    let korean = language == Language::Korean;
-    let all: Vec<&str> = board
-        .card_properties
-        .iter()
-        .map(|def| def.id.as_str())
-        .collect();
-    let mut views = vec![view_block(
-        &board.id,
-        if korean { "표" } else { "Table" },
-        json!({
-            "viewType": "table",
-            "visibleGroups": [],
-            "hiddenGroups": [],
-            "collapsedGroups": [],
-            "shownProperties": all,
-        }),
-    )];
-    let first_select = board
-        .card_properties
-        .iter()
-        .find(|def| def.property_type == PropertyType::Select);
-    if let Some(group) = first_select {
-        let groups: Vec<&str> = group
-            .options
-            .iter()
-            .map(|option| option.id.as_str())
-            .collect();
-        let shown: Vec<&str> = all.iter().copied().filter(|id| *id != group.id).collect();
-        views.push(view_block(
-            &board.id,
-            if korean { "보드" } else { "Board" },
-            json!({
-                "viewType": "board",
-                "groupBy": group.id,
-                "visibleGroups": groups,
-                "hiddenGroups": [""],
-                "collapsedGroups": [],
-                "shownProperties": shown,
-            }),
-        ));
-    }
-    let orders = spread_view_orders(views.len());
-    for (view, order) in views.iter_mut().zip(orders) {
-        view.fields
-            .insert(PAGE_ORDER_FIELD.to_owned(), Value::String(order));
-    }
-    views
-}
-
-fn view_block(board_id: &str, title: &str, fields: Value) -> Block {
-    let fields = match fields {
-        Value::Object(map) => map,
-        _ => JsonMap::new(),
-    };
-    Block {
-        id: new_id(),
-        container_id: board_id.to_owned(),
-        block_type: BlockType::View,
-        title: title.to_owned(),
-        fields,
-        ..Block::default()
-    }
+enum ParsedBoard {
+    Built {
+        format: SpreadsheetFormat,
+        board: NewBoard,
+    },
+    Skipped {
+        format: SpreadsheetFormat,
+        title: String,
+    },
 }

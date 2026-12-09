@@ -1,6 +1,14 @@
 //! SQL storage for the fvoci server, on PostgreSQL 17 or later.
-//! [`Store`] is the one entry point: cheap to clone, safe to share, transactional writes.
-//! No `unsafe` here: SQL text is held to `&'static str` by `db.rs` and `clippy.toml`.
+//!
+//! [`Store`] is the one entry point. It is cheap to clone and safe to share between
+//! tasks. Every method that writes more than one statement runs in a transaction. The
+//! schema is this server's own: a list of migrations applied by sqlx's migrator.
+//!
+//! No `unsafe` here: what reaches the database as SQL text is held to `&'static str` by
+//! the types of `db.rs`, and `clippy.toml` refuses the `leak`s that would make one of a
+//! string at run time. One door stays open to safe code: a string borrowed from a
+//! `static` filled at run time (`LazyLock`, `OnceLock`) is `&'static` too, and no lint
+//! refuses it; none is here, and review keeps it so.
 #![forbid(unsafe_code)]
 
 mod account_deletion;
@@ -29,6 +37,7 @@ mod card_numbers;
 mod card_recurrence;
 mod card_room;
 mod card_values;
+mod catalogs;
 mod categories;
 mod category_containers;
 mod clock;
@@ -64,7 +73,7 @@ mod file_refs;
 mod file_versions;
 mod files;
 mod handles;
-mod inline_comments;
+pub mod inline_comments;
 mod invitations;
 mod invited_signups;
 mod joinings;
@@ -156,13 +165,13 @@ pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
 pub use audit::{AuditEntry, AuditPlace};
 pub use audit_export::AuditExportCutoff;
-pub use blobs::{BlobCommitOutcome, CommitBlobFile, CompleteTusUpload, SettleReservation};
+pub use blobs::{BlobAttach, BlobCommitOutcome, CompleteTusUpload, SettleReservation};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };
 pub use board_automations::{AutomationGate, AutomationStanding, DueFired};
 pub use board_forms::{FormCard, FormTaken};
-pub use board_ops::{MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
+pub use board_ops::{ExportedCardFile, MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
 pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend};
 pub use body_digest::body_digest;
@@ -210,7 +219,6 @@ pub use file_versions::{
     VersionSearchText,
 };
 pub use files::BlockAttachmentText;
-pub use inline_comments::InlineCommentPlace;
 pub use invitations::{
     Acceptance, Accepted, Acceptor, Inviter, InviterOfContainer, MailedTo, NewLink,
 };
@@ -275,7 +283,7 @@ pub use subscriptions::WatchedBlock;
 pub use time_entries::{NewStoredTimeEntry, TimeEntryFilter, TimeEntryPatchOutcome, TimeReader};
 pub use today::{DueReminderTitles, DueSoonCardCandidate, TodayWindow};
 pub use trash::{DeletedBlock, DeletedContainer, Purged};
-pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData};
+pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData, TripRead, is_trip_note};
 pub use unit_reviews::DueReviewCandidate;
 pub use uploads::{ClaimedImportUpload, OpenUploads, TusPatchAdvance, UploadUsage};
 pub use users::AdminChange;
@@ -542,8 +550,7 @@ impl Store {
     }
 
     /// A handle to the same database that reaches the rows of every organization
-    /// ([`Tenant::System`]). The files that may ask for one are listed in this crate's
-    /// tests.
+    /// ([`Tenant::System`]); the files that may ask for one are listed in this crate's tests.
     #[must_use]
     pub fn system(&self) -> Self {
         self.scoped(Tenant::System)

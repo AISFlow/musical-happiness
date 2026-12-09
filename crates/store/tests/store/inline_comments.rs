@@ -4,12 +4,14 @@
 //! workspace purge.
 
 use fvoci_model::inline_comment::{
-    INLINE_COMMENT_MESSAGES_PER_THREAD_MAX, INLINE_COMMENT_THREADS_PER_BLOCK_MAX,
-    InlineCommentStatus, InlineCommentStatusFilter, NewInlineCommentMessage,
-    NewInlineCommentThread,
+    INLINE_COMMENT_BODY_MAX_CHARS, INLINE_COMMENT_CHARS_PER_BLOCK_MAX,
+    INLINE_COMMENT_MESSAGES_PER_BLOCK_MAX, INLINE_COMMENT_MESSAGES_PER_THREAD_MAX,
+    INLINE_COMMENT_THREADS_PER_BLOCK_MAX, InlineCommentMessagePatch, InlineCommentStatus,
+    InlineCommentStatusFilter, NewInlineCommentMessage, NewInlineCommentThread,
 };
 use fvoci_model::{Block, BlockType, Container, ContainerKind, ContainerVisibility, new_id};
-use fvoci_store::{Erasing, ErasureEnd, ErasureStart, InlineCommentPlace, Store, StoreError};
+use fvoci_store::inline_comments::InlineCommentPlace;
+use fvoci_store::{Erasing, ErasureEnd, ErasureStart, Store, StoreError};
 
 use crate::common;
 
@@ -556,6 +558,218 @@ async fn inline_comments_removed_by_workspace_purge() {
             .await
             .expect("messages"),
         0
+    );
+
+    test.teardown().await;
+}
+
+/// A thread goes to the trash with its page, or with the wiki the page is on, and comes
+/// back with it, messages and all; it goes for good when the page does.
+#[tokio::test]
+async fn inline_comment_threads_come_back_from_the_trash_and_go_with_their_block() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "trash-alice").await;
+    let ws = &test.workspace_id;
+    let (wiki, page) = seed_wiki_page(&test, ws, &alice).await;
+    seed_tenancy(&test, &wiki, &page.id, &alice).await;
+    let all = InlineCommentStatusFilter::All;
+
+    test.delete_block(&page.id, &alice)
+        .await
+        .expect("page trashed");
+    test.undelete_block(&page.id, &alice)
+        .await
+        .expect("page restored");
+    let back = test
+        .list_inline_comment_threads(ws, &page.id, all)
+        .await
+        .expect("listed after the page came back");
+    assert_eq!(back.len(), 1, "the thread comes back with its page");
+    assert_eq!(back[0].messages.len(), 1, "and its message with it");
+
+    test.delete_container(&wiki.id, &alice)
+        .await
+        .expect("wiki trashed");
+    test.undelete_container(&wiki.id, &alice)
+        .await
+        .expect("wiki restored");
+    let back = test
+        .list_inline_comment_threads(ws, &page.id, all)
+        .await
+        .expect("listed after the wiki came back");
+    assert_eq!(back.len(), 1, "the thread comes back with its wiki");
+
+    test.delete_block(&page.id, &alice)
+        .await
+        .expect("page trashed again");
+    test.purge_trash(i64::MAX).await.expect("trash emptied");
+    for table in ["inline_comment_threads", "inline_comment_messages"] {
+        assert_eq!(test.count_rows(table).await.expect("counted"), 0, "{table}");
+    }
+
+    test.teardown().await;
+}
+
+/// The threads of one block hold so many messages, and so much text, together: what
+/// lists them answers with stays bounded however many threads and replies there are.
+#[tokio::test]
+async fn inline_comment_threads_of_a_block_hold_a_bounded_budget() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "budget-alice").await;
+    let ws = &test.workspace_id;
+    let (wiki, page) = seed_wiki_page(&test, ws, &alice).await;
+    let place = InlineCommentPlace {
+        workspace_id: ws,
+        container_id: &wiki.id,
+        block_id: &page.id,
+    };
+    let reply = |length: usize| {
+        NewInlineCommentMessage {
+            body: "b".repeat(length),
+            mentions: Vec::new(),
+        }
+        .check_request()
+        .expect("valid")
+    };
+    let edit = |body: &str| {
+        InlineCommentMessagePatch {
+            body: body.to_owned(),
+            mentions: Vec::new(),
+        }
+        .check_request()
+        .expect("valid")
+    };
+    let new_thread = NewInlineCommentThread {
+        anchor_quote: "q".to_owned(),
+        body: "x".to_owned(),
+        mentions: Vec::new(),
+    }
+    .check_request()
+    .expect("valid");
+    let first = test
+        .create_inline_comment_thread(place, &alice, &new_thread, 1_000)
+        .await
+        .expect("first thread");
+
+    // Another thread holds long messages, past its own hundred: what counts is the block's.
+    let org = test.tenant().org_id().expect("org id");
+    let long = INLINE_COMMENT_BODY_MAX_CHARS;
+    let held_long = INLINE_COMMENT_CHARS_PER_BLOCK_MAX / long - 2;
+    let other = new_id();
+    test.execute_unchecked(&format!(
+        "INSERT INTO inline_comment_threads (id, org_id, workspace_id, container_id, \
+         block_id, anchor_quote, status, created_by, created_at, updated_at) \
+         VALUES ('{other}', '{org}', '{ws}', '{}', '{}', 'q', 'open', '{alice}', now(), now()); \
+         INSERT INTO inline_comment_messages (id, org_id, thread_id, author_id, body, created_at) \
+         SELECT gen_random_uuid(), '{org}', '{other}', '{alice}', repeat('a', {long}), now() \
+         FROM generate_series(1, {held_long})",
+        wiki.id, page.id
+    ))
+    .await
+    .expect("long messages seeded");
+    let room = INLINE_COMMENT_CHARS_PER_BLOCK_MAX - 1 - held_long * long;
+    assert!(room > long && room - long < long, "{room}");
+    let (thread, now) = (first.id.as_str(), 2_000);
+    test.add_inline_comment_message(place, thread, &alice, &reply(long), now)
+        .await
+        .expect("a reply within the budget");
+    let past = test
+        .add_inline_comment_message(place, thread, &alice, &reply(room - long + 1), now)
+        .await;
+    assert!(matches!(past, Err(StoreError::Refused(_))), "{past:?}");
+    test.add_inline_comment_message(place, thread, &alice, &reply(room - long), now)
+        .await
+        .expect("a reply that brings the text to the budget");
+    let message = (thread, first.messages[0].id.as_str());
+    let longer = test
+        .patch_inline_comment_message(place, message, &alice, &edit("xy"), 3_000)
+        .await;
+    assert!(matches!(longer, Err(StoreError::Refused(_))), "{longer:?}");
+    test.patch_inline_comment_message(place, message, &alice, &edit("y"), 3_000)
+        .await
+        .expect("an edit that keeps the length fits in place of what it replaces");
+
+    // Short messages up to the count, three of them the first thread's: no thread more.
+    test.execute_unchecked(&format!(
+        "DELETE FROM inline_comment_messages WHERE thread_id = '{other}'; \
+         INSERT INTO inline_comment_messages (id, org_id, thread_id, author_id, body, created_at) \
+         SELECT gen_random_uuid(), '{org}', '{other}', '{alice}', 'c', now() \
+         FROM generate_series(1, {})",
+        INLINE_COMMENT_MESSAGES_PER_BLOCK_MAX - 3
+    ))
+    .await
+    .expect("short messages seeded up to the count");
+    let refused = test
+        .create_inline_comment_thread(place, &alice, &new_thread, 4_000)
+        .await;
+    assert!(
+        matches!(refused, Err(StoreError::Refused(_))),
+        "{refused:?}"
+    );
+
+    test.teardown().await;
+}
+
+/// An edit of a message tells only the users it names that the text before did not:
+/// fixing a typo tells nobody again.
+#[tokio::test]
+async fn an_edited_inline_comment_tells_only_who_it_names_anew() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice").await;
+    let bob = common::user(&test, "bob").await;
+    let carol = common::user(&test, "carol").await;
+    let ws = &test.workspace_id;
+    let (wiki, page) = seed_wiki_page(&test, ws, &alice).await;
+    let place = InlineCommentPlace {
+        workspace_id: ws,
+        container_id: &wiki.id,
+        block_id: &page.id,
+    };
+    let made = test
+        .create_inline_comment_thread(
+            place,
+            &alice,
+            &NewInlineCommentThread {
+                anchor_quote: "quote".to_owned(),
+                body: "Ping @bob".to_owned(),
+                mentions: Vec::new(),
+            }
+            .check_request()
+            .expect("valid"),
+            5_000,
+        )
+        .await
+        .expect("thread created");
+    let noted = async || {
+        test.texts_unchecked(
+            "SELECT recipient_id::text || ':' || seq::text FROM notification_outbox ORDER BY 1",
+        )
+        .await
+        .expect("outbox read")
+    };
+    let before = noted().await;
+    assert_eq!(before, [format!("{bob}:5000")]);
+
+    test.patch_inline_comment_message(
+        place,
+        (&made.id, &made.messages[0].id),
+        &alice,
+        &InlineCommentMessagePatch {
+            body: "Ping @bob and @carol".to_owned(),
+            mentions: Vec::new(),
+        }
+        .check_request()
+        .expect("valid"),
+        6_000,
+    )
+    .await
+    .expect("edited");
+    let mut want = vec![format!("{bob}:5000"), format!("{carol}:6000")];
+    want.sort();
+    assert_eq!(
+        noted().await,
+        want,
+        "bob was told before; carol is named anew"
     );
 
     test.teardown().await;

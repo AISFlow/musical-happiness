@@ -14,6 +14,7 @@
   const orgDeletionBannerChunk = new LazyChunk(
     () => import('$lib/features/organization/OrgDeletionBanner.svelte'),
   );
+  const secretNavChunk = new LazyChunk(() => import('./AccountingNavButton.svelte'));
 
   /** The address of the page asked for a part of the settings, and they were opened: once a page. */
   let settingsPartTaken = false;
@@ -38,6 +39,7 @@
     provideBoardShareSection,
     type BoardShareSection,
   } from '$lib/features/shell/board-share-section.ts';
+  import { provideMigrationOpener } from '$lib/features/shell/migration-opener.ts';
   import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
   import { reconsentStatusOf, type LegalPolicy } from '$lib/logic/legal-links.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
@@ -111,6 +113,20 @@
   const privacy = $derived(account ?? workspace.backend.privacy);
   // A board's share dialog draws its intake forms, fetched the first time one opens.
   provideBoardShareSection(boardForms);
+  provideMigrationOpener({
+    href: () => {
+      const workspaceId = workspace.info?.id;
+      return workspaceId && workspace.backend.migrations
+        ? router.href({ kind: 'migrate', workspaceId })
+        : undefined;
+    },
+    open: () => {
+      const workspaceId = workspace.info?.id;
+      if (!workspaceId || !workspace.backend.migrations) return;
+      settingsOpen = false;
+      router.go({ kind: 'migrate', workspaceId });
+    },
+  });
   const formUrl = (token: string): string =>
     new URL(router.href({ formToken: token }), location.href).href;
   const isOperatorAdmin = $derived(workspace.me?.isAdmin === true);
@@ -240,6 +256,18 @@
     const workspaceId = workspace.info?.id;
     if (workspaceId) router.go({ kind: 'graph', workspaceId });
   };
+  const openRoutines = (): void => {
+    const workspaceId = workspace.info?.id;
+    if (workspaceId) router.go({ kind: 'routines', workspaceId });
+  };
+  const openCatalog = (): void => {
+    const workspaceId = workspace.info?.id;
+    if (workspaceId) router.go({ kind: 'catalog', workspaceId });
+  };
+  const openSecretModule = (slug: string): void => {
+    const workspaceId = workspace.info?.id;
+    if (workspaceId) router.go({ kind: 'workspaceModule', workspaceId, slug });
+  };
   const openReader = (): void => {
     const workspaceId = workspace.info?.id;
     if (workspaceId) router.go({ kind: 'reader', workspaceId });
@@ -331,6 +359,20 @@
   {/if}
 {/snippet}
 
+{#snippet secretModuleNav(afterOpen: () => void)}
+  <LazyView chunk={secretNavChunk} quiet>
+    {#snippet children(SecretNavButton)}
+      <SecretNavButton
+        active={router.route.kind === 'workspaceModule'}
+        onOpen={(slug: string) => {
+          openSecretModule(slug);
+          afterOpen();
+        }}
+      />
+    {/snippet}
+  </LazyView>
+{/snippet}
+
 <AppShell
   {workspace}
   {initialSearch}
@@ -358,6 +400,15 @@
   }}
   graph={workspace.backend.graph
     ? { active: router.route.kind === 'graph', onOpen: openGraph }
+    : undefined}
+  routines={workspace.backend.routines
+    ? { active: router.route.kind === 'routines', onOpen: openRoutines }
+    : undefined}
+  catalog={workspace.backend.catalogs
+    ? { active: router.route.kind === 'catalog', onOpen: openCatalog }
+    : undefined}
+  secretNav={workspace.secretAccountingEnabled && workspace.backend.accountingData
+    ? secretModuleNav
     : undefined}
   reader={readerIn(workspace.backend, workspace.info)
     ? { active: router.route.kind === 'reader', onOpen: openReader }

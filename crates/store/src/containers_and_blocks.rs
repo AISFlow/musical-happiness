@@ -11,9 +11,7 @@ use fvoci_model::{
 use tokio::sync::mpsc::Receiver;
 
 use crate::Store;
-use crate::blocks::{self, BlockFilter, CopyChanges, CopyTitles, Written};
-use crate::body_versions::BodyWrite;
-use crate::card_room::CardRooms;
+use crate::blocks::{self, BlockCreators, BlockFilter, CopyChanges, CopyTitles};
 use crate::card_values;
 use crate::container_membership;
 use crate::containers;
@@ -75,6 +73,7 @@ pub struct NewContainers<'a, E = Infallible> {
     blobs: BlobAccounting,
     settlement: Option<crate::SettleReservation<'a>>,
     creator: Creator,
+    block_creators: BlockCreators,
     members: &'a [ContainerMember],
     schedules: &'a [(usize, ValidatedCourseSchedule)],
     new_cards: &'a mut [Block],
@@ -126,6 +125,7 @@ impl<'a, E> NewContainers<'a, E> {
             blobs: BlobAccounting::IncrementNew,
             settlement: None,
             creator: Creator::Admin,
+            block_creators: BlockCreators::Caller,
             members: &[],
             schedules: &[],
             new_cards: &mut [],
@@ -159,6 +159,12 @@ impl<'a, E> NewContainers<'a, E> {
     /// Makes members of the boards as `creator` says.
     pub fn creator(mut self, creator: Creator) -> Self {
         self.creator = creator;
+        self
+    }
+
+    /// Preserves non-empty pre-validated `block.created_by` IDs on newly inserted blocks.
+    pub fn preserving_block_creators(mut self) -> Self {
+        self.block_creators = BlockCreators::Prevalidated;
         self
     }
 
@@ -202,26 +208,12 @@ impl From<StreamCreateError<Infallible>> for StoreError {
 const BUILTIN_TEMPLATES_LOCK: i64 = 0x6676_6f63_6974_706c;
 
 impl Store {
-    /// Replaces the built-in templates with `templates`, stored on behalf of nobody, if
-    /// `needed` says the stored ones must go. One transaction that holds the others off
-    /// while it reads, decides, removes and stores: of two servers or requests that find
-    /// the templates missing at once, the second finds them stored and keeps them.
-    ///
-    /// `files` are the records of the files the new templates show, whose objects were
-    /// written at places marked with [`Store::mark_writing`]: they are recorded with the
-    /// templates, which takes their marks away, so that no template is stored whose
-    /// bodies name a file that is not there.
-    ///
-    /// Returns `None` if the templates were kept, or the records of the files the
-    /// removed templates had, whose records went with them and whose objects are doomed
-    /// in the same transaction.
+    /// Replaces built-in templates with `templates` in one advisory-locked transaction if
+    /// `needed` returns true, recording `files` and dooming removed template objects.
     ///
     /// # Errors
     ///
-    /// Returns the store's error, [`StoreError::InvalidBlock`] for a block that fails
-    /// validation, [`StoreError::InvalidPath`] for a file at a place spelled otherwise
-    /// than the one way, or [`StoreError::NotFound`] for a file whose place is no longer
-    /// marked; nothing is removed or stored then.
+    /// Returns [`StoreError`] on invalid paths, blocks, or missing marked file rows.
     pub async fn replace_builtin_templates(
         &self,
         templates: &mut ContainersAndBlocks,
@@ -264,26 +256,14 @@ impl Store {
         .await
     }
 
-    /// Makes the boards of `new` and what goes with them in one transaction, all or
-    /// none, as `user_id`, who is the creator of each board that is new; a board that
-    /// was there is updated and keeps its creator. Returns the memberships made, those
-    /// of [`Creator::Admin`] in the order of the boards and then those of
-    /// [`NewContainers::with_members`]; the boards and blocks of `new` are left as they
-    /// were stored. What is made with its board is a copy, a template's or an
-    /// archive's: it names whom the original named, and nobody is told; nor is a card
-    /// or a comment of it posted to a webhook (`webhook_outbox`).
+    /// Atomically creates `new` in one transaction as `user_id`, returning created
+    /// memberships ([`Creator::Admin`] then [`NewContainers::with_members`]).
     ///
     /// # Errors
     ///
-    /// Returns [`StreamCreateError::Store`] with [`StoreError::InvalidPath`] for a file at
-    /// a place spelled otherwise than the one way, before anything is asked;
-    /// [`StoreError::InvalidContainer`] or [`StoreError::InvalidBlock`] for a board or a
-    /// block that is refused (a limit included); [`StoreError::NotFound`] if a file's
-    /// place is no longer marked, a creator made administrator does not work in the
-    /// board's workspace, a member's user does not exist or a schedule names no course
-    /// of the boards. Returns [`StreamCreateError::Producer`] if the stream brings
-    /// [`StreamBatch::Err`], and [`StreamCreateError::Incomplete`] if it closes before
-    /// [`StreamBatch::Done`]. Nothing is written on error.
+    /// Returns [`StreamCreateError::Store`] on invalid paths, containers, blocks, or
+    /// missing references, [`StreamCreateError::Producer`] on producer failure, or
+    /// [`StreamCreateError::Incomplete`] if a stream closes before [`StreamBatch::Done`].
     pub async fn create_containers<E: Send>(
         &self,
         new: NewContainers<'_, E>,
@@ -372,6 +352,7 @@ pub(crate) async fn create_containers<E>(
         blobs,
         settlement,
         creator,
+        block_creators,
         members,
         schedules,
         new_cards,
@@ -384,15 +365,35 @@ pub(crate) async fn create_containers<E>(
     // below finds them held.
     containers::lock_containers(scope, containers.iter().map(|made| made.id.as_str())).await?;
     loose_objects::stage_written_files(scope, files, "imported").await?;
+    let mut mapped_authors: BTreeSet<(String, String)> = BTreeSet::new();
     match blocks {
-        // Parents first, wherever in the list they are: a copied board hands its blocks
-        // over oldest first, and a block may be older than the block it is on.
         NewBlocks::Whole(blocks) => {
+            if block_creators == BlockCreators::Prevalidated {
+                members::collect_mapped_authors(containers, blocks, user_id, &mut mapped_authors);
+                members::check_mapped_authors(scope, &mapped_authors).await?;
+            }
             let how = (body_files, Telling::Nobody);
-            blocks::store_blocks(scope, blocks, user_id, how, Posting::WithTheirBoard).await?;
+            blocks::store_blocks(
+                scope,
+                blocks,
+                user_id,
+                how,
+                Posting::WithTheirBoard,
+                block_creators,
+            )
+            .await?;
         }
         NewBlocks::Streamed(batches) => {
-            stream_block_batches_in_tx(scope, user_id, body_files, batches, abort).await?;
+            blocks::stream_block_batches(
+                scope,
+                containers,
+                user_id,
+                (body_files, block_creators),
+                batches,
+                &mut mapped_authors,
+                abort,
+            )
+            .await?;
         }
     }
     if let Some(first) = new_cards.first() {
@@ -415,6 +416,7 @@ pub(crate) async fn create_containers<E>(
     }
     insert_schedules(scope, containers, schedules).await?;
     let made_members = add_members(scope, containers, creator, members).await?;
+    members::hold_mapped_authors(scope, &mapped_authors).await?;
     loose_objects::commit_written_files(scope, files, settlement, blobs).await?;
     Ok(made_members)
 }
@@ -427,68 +429,6 @@ pub(crate) async fn create_whole(
     user_id: &str,
 ) -> Result<Vec<ContainerMember>, StoreError> {
     create_containers(scope, new, user_id, &mut None).await
-}
-
-async fn stream_block_batches_in_tx<E>(
-    scope: &mut Scope<'_>,
-    user_id: &str,
-    new_files: NewBodyFiles,
-    mut batches: tokio::sync::mpsc::Receiver<StreamBatch<E>>,
-    abort: &mut Option<StreamAbort<E>>,
-) -> Result<(), StoreError> {
-    let now = scope.now_millis();
-    let mut named = Vec::new();
-    let mut finished = false;
-    // The boards are new: their room is read once, and the cards counted as they come.
-    let mut rooms = CardRooms::default();
-    while let Some(next) = batches.recv().await {
-        let mut batch = match next {
-            StreamBatch::Batch(batch) => batch,
-            StreamBatch::Done => {
-                finished = true;
-                break;
-            }
-            StreamBatch::Err(error) => {
-                *abort = Some(StreamAbort::Producer(error));
-                return Err(StoreError::NoRows);
-            }
-        };
-        if batch.is_empty() {
-            continue;
-        }
-        for block in &batch {
-            block
-                .validate()
-                .map_err(|source| StoreError::InvalidBlock {
-                    id: block.id.clone(),
-                    source,
-                })?;
-        }
-        for index in blocks::parents_first(&batch) {
-            let block = &mut batch[index];
-            named.extend(
-                blocks::insert_block_among(
-                    scope,
-                    block,
-                    user_id,
-                    Some(now),
-                    Written {
-                        new_files,
-                        body_write: BodyWrite::Whole,
-                        telling: Telling::Nobody,
-                    },
-                    &mut rooms,
-                    Posting::WithTheirBoard,
-                )
-                .await?,
-            );
-        }
-    }
-    if !finished {
-        *abort = Some(StreamAbort::Incomplete);
-        return Err(StoreError::NoRows);
-    }
-    card_values::check_named_cards(scope, &named).await
 }
 
 fn map_stream_outcome<T, E>(
