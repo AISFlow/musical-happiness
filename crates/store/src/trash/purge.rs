@@ -30,14 +30,15 @@ pub(crate) enum Trashed<'a> {
 }
 
 /// Releases files, versions, blob refs, storage usage, and notifications for rows
-/// already deleted from `deleted_containers`, optionally folding in WebDAV blob deltas
-/// and freed bytes in the same `LockRank::Blob -> LockRank::OrgStorage` pass.
+/// already deleted from `deleted_containers`, optionally folding in other blob deltas
+/// (a WebDAV drive's, a catalog's covers) and the bytes they free, by organization, in
+/// the same `LockRank::Blob -> LockRank::OrgStorage` pass.
 pub(crate) async fn release_deleted_container_rows(
     scope: &mut Scope<'_>,
     containers: &[crate::db::Row],
     org: Option<&'static str>,
     extra_deltas: crate::dav::tree::BlobDeltas,
-    extra_freed_bytes: i64,
+    extra_freed: Vec<(Option<String>, i64)>,
 ) -> Result<Purged, StoreError> {
     let records = u64::try_from(containers.len()).unwrap_or(u64::MAX);
     let mut gone = Vec::with_capacity(containers.len());
@@ -70,8 +71,10 @@ pub(crate) async fn release_deleted_container_rows(
     deltas.extend(extra_deltas);
     let mut freed_by_org: std::collections::BTreeMap<Option<String>, i64> =
         std::collections::BTreeMap::new();
-    if extra_freed_bytes > 0 {
-        freed_by_org.insert(None, extra_freed_bytes);
+    for (org_id, bytes) in extra_freed {
+        if bytes > 0 {
+            *freed_by_org.entry(org_id).or_default() += bytes;
+        }
     }
     let zeroed_blob_paths =
         crate::blobs::adjust_refs_returning_zeroed_in_tx(scope, &deltas).await?;
@@ -126,12 +129,22 @@ pub(crate) async fn remove_containers(
         sql.push([", ", column]);
     }
     let containers = scope.fetch_all(sql).await?;
-    let (extra_deltas, extra_bytes) = if let Trashed::OfWorkspace(workspace_id) = which {
-        crate::dav::tree::take_workspace_tree_in_tx(scope, workspace_id).await?
-    } else {
-        (Vec::new(), 0)
-    };
-    release_deleted_container_rows(scope, &containers, org, extra_deltas, extra_bytes).await
+    let mut extra_deltas = Vec::new();
+    let mut extra_freed = Vec::new();
+    // A workspace that goes takes its catalog covers and WebDAV drive along in the same
+    // pass as its boards' files, releasing blobs and bytes together.
+    if let Trashed::OfWorkspace(workspace_id) = which {
+        let covers = crate::catalogs::release_workspace_covers(scope, workspace_id).await?;
+        for (blob, org_id, bytes) in covers {
+            extra_deltas.push((blob, org_id.clone(), -1));
+            extra_freed.push((org_id, bytes));
+        }
+        let (of_drive, bytes) =
+            crate::dav::tree::take_workspace_tree_in_tx(scope, workspace_id).await?;
+        extra_deltas.extend(of_drive);
+        extra_freed.push((None, bytes));
+    }
+    release_deleted_container_rows(scope, &containers, org, extra_deltas, extra_freed).await
 }
 
 /// Runs `sql`, a statement that removes blocks from the trash for good and returns

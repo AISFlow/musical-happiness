@@ -13,9 +13,13 @@ use fvoci_model::{
     PrivacyDestructionChannel, PrivacyDestructionKind, Sha256Digest, Tier, Upload, UploadPurpose,
     Workspace, new_id,
 };
-use fvoci_store::dav::{CommitDavUploaded, DavRestoreOutcome, DavTrashTarget};
+use fvoci_store::dav::{
+    CommitDavUploaded, CopyDavParams, CopyMoveOutcome, DavRestoreOutcome, DavTrashTarget,
+    MoveDavParams, PutEmptyDav,
+};
 use fvoci_store::{
-    NewOperatorAudit, OrgErasureOutcome, Paging, PlanGrant, PlanGrantOutcome, RegisterQuery, Tenant,
+    NewOperatorAudit, OrgErasureOutcome, Paging, PlanGrant, PlanGrantOutcome, RegisterQuery,
+    Tenant, subject_ref_hash,
 };
 use serde_json::json;
 
@@ -164,6 +168,146 @@ async fn dav_soft_delete_retains_quota_validates_restore_and_purges_zeroed_blobs
             .is_some(),
         "live sibling stays intact"
     );
+    test.teardown().await;
+}
+
+/// The names at the top of the personal Trash of `user`, sorted.
+async fn trashed_names(test: &TestStore, user: &str) -> Vec<String> {
+    let mut names: Vec<String> = test
+        .list_deleted_dav_nodes(DavTrashTarget::Personal(user), None)
+        .await
+        .expect("trash")
+        .into_iter()
+        .map(|item| item.name)
+        .collect();
+    names.sort();
+    names
+}
+
+/// `Overwrite: T` deletes the destination as `DELETE` does (RFC 4918 §9.8.4, §9.9.3):
+/// into the Trash, with what was trashed under it before, keeping their references and
+/// bytes until a purge. A sync client that replaces a folder by `MOVE` loses nothing the
+/// user can still restore.
+#[tokio::test]
+async fn dav_overwrite_by_move_or_copy_sends_the_destination_to_the_trash() {
+    let test = common::setup().await;
+    let user = common::user(&test, "dav_overwrite_user").await;
+    let root = test.ensure_personal_root(&user).await.expect("root");
+    let docs = test
+        .create_dav_collection(&root.id, "Docs", &user, None, &[], &FREE)
+        .await
+        .expect("mkcol Docs");
+    let (report, report_blob) = upload_dav(&test, &docs.id, &user, "report.pdf", 0x61, 1000).await;
+    let (_, kept_blob) = upload_dav(&test, &docs.id, &user, "kept.txt", 0x62, 300).await;
+    test.delete_dav_node(&report, &user, &FREE)
+        .await
+        .expect("trash report.pdf");
+    let tmp = test
+        .create_dav_collection(&root.id, "Docs.tmp", &user, None, &[], &FREE)
+        .await
+        .expect("mkcol Docs.tmp");
+    let (_, new_blob) = upload_dav(&test, &tmp.id, &user, "new.txt", 0x63, 200).await;
+
+    let moved = test
+        .move_dav_subtree(MoveDavParams {
+            source_id: &tmp.id,
+            dest_parent_id: &root.id,
+            dest_name: "Docs",
+            overwrite: true,
+            actor_id: &user,
+            guard: FREE,
+        })
+        .await
+        .expect("move over Docs");
+    let replaced = matches!(moved, CopyMoveOutcome::Done { created: false, .. });
+    assert!(replaced, "the move replaced Docs");
+    let trashed = trashed_names(&test, &user).await;
+    assert_eq!(
+        trashed,
+        ["Docs", "report.pdf"],
+        "Docs and what was in its trash"
+    );
+    for blob in [&report_blob, &kept_blob, &new_blob] {
+        let rc = test.blob_ref_count(blob).await.expect("rc");
+        assert_eq!(rc, Some(1), "every blob keeps its reference");
+    }
+    assert_eq!(
+        test.org_storage_counters().await.expect("cnt").used_bytes,
+        1500,
+        "what the move replaced is counted while it is in the Trash"
+    );
+
+    let other = test
+        .create_dav_collection(&root.id, "Other", &user, None, &[], &FREE)
+        .await
+        .expect("mkcol Other");
+    let (_, other_blob) = upload_dav(&test, &other.id, &user, "x.txt", 0x64, 100).await;
+    let copied = test
+        .copy_dav_subtree(CopyDavParams {
+            source_id: &tmp.id,
+            dest_parent_id: &root.id,
+            dest_name: "Other",
+            actor_id: &user,
+            depth_zero: false,
+            overwrite: true,
+            storage_cap: 10_000_000,
+            guard: FREE,
+        })
+        .await
+        .expect("copy over Other");
+    let replaced = matches!(copied, CopyMoveOutcome::Done { created: false, .. });
+    assert!(replaced, "the copy replaced Other");
+    let trashed = trashed_names(&test, &user).await;
+    assert_eq!(trashed, ["Docs", "Other", "report.pdf"], "and Other");
+    let rc = test.blob_ref_count(&other_blob).await.expect("rc");
+    assert_eq!(rc, Some(1), "the replaced file keeps its reference");
+    let rc = test.blob_ref_count(&new_blob).await.expect("rc");
+    assert_eq!(rc, Some(2), "the copy adds a reference");
+    assert_eq!(
+        test.org_storage_counters().await.expect("cnt").used_bytes,
+        1800,
+        "the copy adds its bytes; what it replaced keeps its own in the Trash"
+    );
+    test.teardown().await;
+}
+
+/// A node comes back from the Trash with the modification time clients read and the
+/// etag it had: neither the delete nor the restore changed its content.
+#[tokio::test]
+async fn dav_restore_keeps_the_modification_time_and_the_etag() {
+    let test = common::setup().await;
+    let user = common::user(&test, "dav_restore_mtime_user").await;
+    let root = test.ensure_personal_root(&user).await.expect("root");
+    let solo = test
+        .put_dav_empty_resource(PutEmptyDav {
+            parent_id: &root.id,
+            name: "solo.txt",
+            content_type: "text/plain",
+            actor_id: &user,
+            mtime: Some(1_700_000_000_000),
+            reservation: None,
+            complete_upload: None,
+            guard: FREE,
+        })
+        .await
+        .expect("put solo.txt")
+        .node;
+    test.delete_dav_node(&solo.id, &user, &FREE)
+        .await
+        .expect("trash solo.txt");
+    let target = DavTrashTarget::Personal(&user);
+    let DavRestoreOutcome::Restored(back) = test
+        .restore_deleted_dav_node(target, &solo.id)
+        .await
+        .expect("restore solo.txt")
+    else {
+        panic!("solo.txt restores");
+    };
+    assert_eq!(
+        back.updated_at, 1_700_000_000_000,
+        "the client's mtime stays"
+    );
+    assert_eq!(back.etag, solo.etag, "the etag stays, as the content did");
     test.teardown().await;
 }
 
@@ -426,13 +570,21 @@ async fn signup_valve_waitlist_and_feedback_lifecycle() {
         .list_privacy_destructions(RegisterQuery::default())
         .await
         .expect("destructions");
-    assert!(
-        destructions
-            .entries
-            .iter()
-            .any(|e| e.kind == PrivacyDestructionKind::WaitlistErased),
-        "waitlist erasure logged in privacy_destruction_log"
+    let erasure = destructions
+        .entries
+        .iter()
+        .find(|e| e.kind == PrivacyDestructionKind::WaitlistErased)
+        .expect("waitlist erasure logged in privacy_destruction_log");
+    // Nothing derived from the address: a digest of it is found again by hashing a guess.
+    let by_row = subject_ref_hash("waitlist", &entry_id);
+    assert_eq!(
+        erasure.subject_ref, by_row,
+        "the digest is of the row's identifier"
     );
+    for address in ["waiter@example.edu", "Waiter@Example.Edu"] {
+        let guess = subject_ref_hash("waitlist", address);
+        assert_ne!(erasure.subject_ref, guess, "no digest of the address");
+    }
 
     let fb = ValidatedFeedback {
         category: FeedbackCategory::Bug,

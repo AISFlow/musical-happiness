@@ -1,7 +1,7 @@
 //! What is in the trash: boards, wikis, cards, WebDAV files, restoring them, manually
 //! purging individual items, and emptying workspace Trash.
 
-use fvoci_model::{DeletedDavItem, DeletedItem, EmptyTrashResult, OrgKind, WorkspaceRole};
+use fvoci_model::{DeletedDavItem, DeletedItem, EmptyTrashResult, WorkspaceRole};
 use fvoci_store::dav::{DavRestoreOutcome, DavTrashTarget};
 
 use super::App;
@@ -11,7 +11,8 @@ use crate::error::{AppError, Reason};
 /// Scope selector for WebDAV Trash endpoints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DavTrashScope {
-    /// Shared workspace drive (plus personal drive inside a personal organization).
+    /// The workspace's drive, and the administrator's own personal drive of the
+    /// organization: in a shared organization too, where nothing else lists it.
     Workspace,
     /// Caller's own personal drive.
     Personal,
@@ -105,9 +106,10 @@ impl App {
         Ok(())
     }
 
-    /// Permanently empties workspace Trash (containers, blocks, and for workspace admins /
-    /// personal owners also trashed WebDAV files), freeing storage quota and deleting
-    /// zeroed blobs post-commit.
+    /// Permanently empties workspace Trash (containers, blocks, and for workspace admins
+    /// also the trashed WebDAV files of the workspace and of their own personal drive, as
+    /// the workspace's Trash lists them), freeing storage quota and deleting zeroed blobs
+    /// post-commit.
     ///
     /// # Errors
     ///
@@ -115,14 +117,13 @@ impl App {
     pub async fn empty_workspace_trash(
         &self,
         workspace_id: &str,
-        org_kind: OrgKind,
         user_id: &str,
         role: WorkspaceRole,
     ) -> Result<EmptyTrashResult, AppError> {
         let only_admin_of = (role != WorkspaceRole::Admin).then_some(user_id);
         let dav_target = (role == WorkspaceRole::Admin).then_some(DavTrashTarget::Workspace {
             workspace_id,
-            also_personal_of: (org_kind == OrgKind::Personal).then_some(user_id),
+            also_personal_of: Some(user_id),
         });
         let done = self
             .store()
@@ -144,13 +145,12 @@ impl App {
     pub(crate) async fn deleted_dav_nodes(
         &self,
         workspace_id: &str,
-        org_kind: OrgKind,
         user_id: &str,
         role: WorkspaceRole,
         scope: DavTrashScope,
         page: ListPage,
     ) -> Result<Vec<DeletedDavItem>, AppError> {
-        let target = dav_trash_target(workspace_id, org_kind, user_id, role, scope)?;
+        let target = dav_trash_target(workspace_id, user_id, role, scope)?;
         Ok(self
             .store()
             .list_deleted_dav_nodes(target, Some(page.paging()))
@@ -165,13 +165,12 @@ impl App {
     pub(crate) async fn restore_deleted_dav_node(
         &self,
         workspace_id: &str,
-        org_kind: OrgKind,
         user_id: &str,
         role: WorkspaceRole,
         scope: DavTrashScope,
         node_id: &str,
     ) -> Result<(), AppError> {
-        let target = dav_trash_target(workspace_id, org_kind, user_id, role, scope)?;
+        let target = dav_trash_target(workspace_id, user_id, role, scope)?;
         match self
             .store()
             .restore_deleted_dav_node(target, node_id)
@@ -199,13 +198,12 @@ impl App {
     pub(crate) async fn purge_deleted_dav_node(
         &self,
         workspace_id: &str,
-        org_kind: OrgKind,
         user_id: &str,
         role: WorkspaceRole,
         scope: DavTrashScope,
         node_id: &str,
     ) -> Result<(), AppError> {
-        let target = dav_trash_target(workspace_id, org_kind, user_id, role, scope)?;
+        let target = dav_trash_target(workspace_id, user_id, role, scope)?;
         let Some(outcome) = self.store().purge_deleted_dav_node(target, node_id).await? else {
             return Err(AppError::not_found("deleted file"));
         };
@@ -216,7 +214,6 @@ impl App {
 
 fn dav_trash_target<'a>(
     workspace_id: &'a str,
-    org_kind: OrgKind,
     user_id: &'a str,
     role: WorkspaceRole,
     scope: DavTrashScope,
@@ -229,8 +226,10 @@ fn dav_trash_target<'a>(
             "only a workspace administrator may manage workspace file trash",
         ));
     }
+    // An administrator's own drive is theirs to see in any organization: in a shared one
+    // no other Trash of the web app lists it.
     Ok(DavTrashTarget::Workspace {
         workspace_id,
-        also_personal_of: (org_kind == OrgKind::Personal).then_some(user_id),
+        also_personal_of: Some(user_id),
     })
 }

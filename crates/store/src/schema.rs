@@ -96,6 +96,8 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "body_versions",
     "card_assignees",
     "card_events",
+    "catalog_entries",
+    "catalogs",
     "categories",
     "category_containers",
     "comment_versions",

@@ -74,7 +74,8 @@ impl Store {
                 return Ok(None);
             }
             let mut purged =
-                release_deleted_container_rows(scope, &containers, org, Vec::new(), 0).await?;
+                release_deleted_container_rows(scope, &containers, org, Vec::new(), Vec::new())
+                    .await?;
             purged.records += remove_what_they_left(scope).await?;
             Ok(Some(purged))
         })
@@ -111,9 +112,14 @@ impl Store {
                 Some(target) => take_dav_trash_in_tx(scope, target).await?,
                 None => (0, Vec::new(), 0),
             };
-            let purged =
-                release_deleted_container_rows(scope, &containers, org, dav_deltas, dav_bytes)
-                    .await?;
+            let purged = release_deleted_container_rows(
+                scope,
+                &containers,
+                org,
+                dav_deltas,
+                vec![(None, dav_bytes)],
+            )
+            .await?;
             let mut purged_blocks = remove_what_they_left(scope).await?;
             if only_admin_of.is_none() {
                 purged_blocks +=

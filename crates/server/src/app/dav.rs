@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use fvoci_model::dav::{DavNode, DavProp, DavWriteGuard};
 use fvoci_model::{OrgKind, WorkspaceRole};
 use fvoci_store::StoreError;
-use fvoci_store::dav::{CopyDavParams, CopyMoveOutcome, DavPropOp, MoveDavParams, PutEmptyDav};
+use fvoci_store::dav::{CopyDavParams, DavPropOp, MoveDavParams, PutEmptyDav};
 use fvoci_webdav::{Depth, Overwrite};
 
 pub(crate) use self::locks::{DavCreateLock, DavLockAt, DavLockGrant};
@@ -372,7 +372,7 @@ impl App {
         Ok(())
     }
 
-    /// Performs an O(1) metadata `COPY` and deletes any overwritten blobs that hit `ref_count = 0`.
+    /// Performs an O(1) metadata `COPY`; a replaced destination goes to the Trash.
     ///
     /// # Errors
     ///
@@ -395,17 +395,10 @@ impl App {
                 guard: params.guard,
             })
             .await?;
-        if let CopyMoveOutcome::Done {
-            ref zeroed_blob_paths,
-            ..
-        } = outcome
-        {
-            self.remove_zeroed_blobs(zeroed_blob_paths).await;
-        }
         Ok(DavTransferOutcome::from(outcome))
     }
 
-    /// Performs an O(1) metadata `MOVE` and deletes any overwritten blobs that hit `ref_count = 0`.
+    /// Performs an O(1) metadata `MOVE`; a replaced destination goes to the Trash.
     ///
     /// # Errors
     ///
@@ -421,16 +414,10 @@ impl App {
                 dest_parent_id: params.dest_parent_id,
                 dest_name: params.dest_name,
                 overwrite: params.overwrite == Overwrite::Allowed,
+                actor_id: params.actor_id,
                 guard: params.guard,
             })
             .await?;
-        if let CopyMoveOutcome::Done {
-            ref zeroed_blob_paths,
-            ..
-        } = outcome
-        {
-            self.remove_zeroed_blobs(zeroed_blob_paths).await;
-        }
         Ok(DavTransferOutcome::from(outcome))
     }
 

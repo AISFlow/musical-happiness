@@ -312,6 +312,14 @@ async fn dav_tree_dedup_copy_move_delete_and_reconciliation() {
     test.teardown().await;
 }
 
+/// The references of `blob_id` and the organization's bytes are `refs` and `bytes`.
+async fn assert_held(store: &Store, blob_id: &str, refs: i64, bytes: i64, after: &str) {
+    let rc = store.blob_ref_count(blob_id).await.expect("rc");
+    assert_eq!(rc, Some(refs), "references after {after}");
+    let used = store.org_storage_counters().await.expect("cnt").used_bytes;
+    assert_eq!(used, bytes, "bytes after {after}");
+}
+
 async fn verify_move_and_delete(
     store: &Store,
     user_id: &str,
@@ -327,6 +335,7 @@ async fn verify_move_and_delete(
             dest_parent_id: root_id,
             dest_name: "duplicate.pdf",
             overwrite: true,
+            actor_id: user_id,
             guard: FREE,
         })
         .await
@@ -335,58 +344,63 @@ async fn verify_move_and_delete(
         matches!(moved, CopyMoveOutcome::Done { created: false, .. }),
         "move overwriting existing file must report created=false"
     );
+    // The replaced file went to the Trash, as a DELETE sends it: its reference and its
+    // bytes stay until it is purged.
+    let target = fvoci_store::dav::DavTrashTarget::Personal(user_id);
+    let trashed = store
+        .list_deleted_dav_nodes(target, None)
+        .await
+        .expect("trash");
+    let [replaced] = trashed.as_slice() else {
+        panic!("the replaced duplicate is in the trash: {trashed:?}");
+    };
     assert_eq!(
-        store.blob_ref_count(blob_id).await.expect("rc"),
-        Some(2),
-        "move replacing duplicate drops ref_count to 2"
+        replaced.name, "duplicate.pdf",
+        "the trash holds the replaced file"
     );
-    assert_eq!(
-        store.org_storage_counters().await.expect("cnt").used_bytes,
-        8192,
-        "move replacing duplicate frees 4096 bytes"
-    );
+    assert_held(
+        store,
+        blob_id,
+        3,
+        12_288,
+        "move replacing duplicate, kept in the trash",
+    )
+    .await;
     let del1 = store
         .delete_dav_node(report_id, user_id, &FREE)
         .await
         .expect("del1");
-    assert_eq!(
-        del1.zeroed_blob_paths,
-        Vec::<String>::new(),
+    assert!(
+        del1.zeroed_blob_paths.is_empty(),
         "soft-delete retains blob"
     );
-    assert_eq!(
-        store.blob_ref_count(blob_id).await.expect("rc"),
-        Some(2),
-        "soft-delete keeps refcount"
-    );
-    assert_eq!(
-        store.org_storage_counters().await.expect("cnt").used_bytes,
-        8192,
-        "soft-delete retains org storage quota"
-    );
+    assert_held(store, blob_id, 3, 12_288, "soft-delete").await;
     let del2 = store
         .delete_dav_node(copied_id, user_id, &FREE)
         .await
         .expect("del2");
-    assert_eq!(
-        del2.zeroed_blob_paths,
-        Vec::<String>::new(),
+    assert!(
+        del2.zeroed_blob_paths.is_empty(),
         "soft-delete retains blob"
     );
     assert_eq!(
         store.org_storage_counters().await.expect("cnt").used_bytes,
-        8192,
+        12_288,
         "second soft-delete retains org storage quota"
     );
-    let target = fvoci_store::dav::DavTrashTarget::Personal(user_id);
+    let p0 = store
+        .purge_deleted_dav_node(target, &replaced.id)
+        .await
+        .expect("p0")
+        .expect("p0 some");
+    assert!(p0.zeroed_blob_paths.is_empty(), "two nodes still hold blob");
     let p1 = store
         .purge_deleted_dav_node(target, report_id)
         .await
         .expect("p1")
         .expect("p1 some");
-    assert_eq!(
-        p1.zeroed_blob_paths,
-        Vec::<String>::new(),
+    assert!(
+        p1.zeroed_blob_paths.is_empty(),
         "second node still holds blob"
     );
     let p2 = store
@@ -785,6 +799,8 @@ pub(crate) fn moving<'a>(
         dest_parent_id,
         dest_name,
         overwrite: false,
+        // It replaces nothing, so nobody deletes anything by it.
+        actor_id: "",
         guard: FREE,
     }
 }

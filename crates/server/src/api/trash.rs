@@ -143,7 +143,8 @@ async fn handle_purge_deleted_container(
 /// Empty workspace Trash
 ///
 /// Permanently purges all trashed containers accessible to the caller in this workspace
-/// (and for workspace admins or personal space owners, all trashed blocks and WebDAV files),
+/// (and for workspace admins or personal space owners, all trashed blocks and the trashed
+/// WebDAV files of the workspace and of their own personal drive in this organization),
 /// freeing organization storage quota and deleting unreferenced blobs post-commit.
 #[utoipa::path(
     delete,
@@ -157,7 +158,7 @@ async fn handle_empty_workspace_trash(InContainer(ws): InContainer) -> ApiResult
     let ws = ws.require_no_guest()?;
     let result = ws
         .app
-        .empty_workspace_trash(&ws.workspace_id, ws.kind, &ws.caller.user_id, ws.role)
+        .empty_workspace_trash(&ws.workspace_id, &ws.caller.user_id, ws.role)
         .await?;
     Ok(json_response(&result))
 }
@@ -187,14 +188,7 @@ async fn handle_get_deleted_dav_nodes(
     .into_list_page()?;
     let items = ws
         .app
-        .deleted_dav_nodes(
-            &ws.workspace_id,
-            ws.kind,
-            &ws.caller.user_id,
-            ws.role,
-            scope,
-            page,
-        )
+        .deleted_dav_nodes(&ws.workspace_id, &ws.caller.user_id, ws.role, scope, page)
         .await?;
     Ok(json_response(&items))
 }
@@ -222,7 +216,6 @@ async fn handle_restore_deleted_dav_node(
     ws.app
         .restore_deleted_dav_node(
             &ws.workspace_id,
-            ws.kind,
             &ws.caller.user_id,
             ws.role,
             scope,
@@ -254,7 +247,6 @@ async fn handle_purge_deleted_dav_node(
     ws.app
         .purge_deleted_dav_node(
             &ws.workspace_id,
-            ws.kind,
             &ws.caller.user_id,
             ws.role,
             scope,

@@ -201,6 +201,53 @@ async fn dav_soft_delete_hides_from_webdav_retains_quota_and_purges_blob_after_c
     ts.teardown().await;
 }
 
+/// In a shared organization an admin's own WebDAV drive is in the Trash of the workspace
+/// they look after, as in their own space: no other Trash of the web app lists it, so a
+/// file deleted there is listed, brought back and emptied from this one.
+#[tokio::test]
+async fn a_shared_org_admin_finds_their_own_drive_in_the_workspace_trash() {
+    let ts = Setup::native()
+        .configure(|cfg| "open".clone_into(&mut cfg.org_creation))
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let created = ts.client.post("/org", &json!({"name": "Shared Lab"})).await;
+    created.check_created();
+    let org_ws: UserWorkspace = created.json();
+    let asked = json!({"name": "Own DAV", "orgId": org_ws.org_id});
+    let tok = issue_dav_token(&ts.client, asked).await;
+    seed_and_soft_delete_dav_file(&ts, "/dav/personal", &tok.token).await;
+
+    let files = format!("/w/{}/trash/files", org_ws.id);
+    let items = ts.client.get(&files).await.value();
+    assert_eq!(
+        items[0]["name"], "paper.txt",
+        "the admin's own file is listed"
+    );
+    let file_id = items[0]["id"].as_str().expect("trashed file id");
+    let restore = format!("{files}/{file_id}/restore");
+    ts.client
+        .post(&restore, &json!({}))
+        .await
+        .check_no_content();
+    let at = "/dav/personal/docs/paper.txt";
+    let back = dav_send(&ts.base_url, "GET", at, Some(&tok.token), &[], vec![]).await;
+    assert_eq!(
+        back.status,
+        StatusCode::OK,
+        "restored into the admin's own drive"
+    );
+
+    let del = dav_send(&ts.base_url, "DELETE", at, Some(&tok.token), &[], vec![]).await;
+    assert_eq!(del.status, StatusCode::NO_CONTENT, "trashed again");
+    let emptied = ts.client.delete(&format!("/w/{}/trash", org_ws.id)).await;
+    emptied.check_ok();
+    assert_eq!(emptied.value()["purgedFiles"], 1, "emptied with the rest");
+    assert_eq!(stored_blob_count(&ts), 0, "its blob goes after the commit");
+    ts.teardown().await;
+}
+
 #[tokio::test]
 async fn statutory_pipa_immediate_erasure_bypasses_trash_for_account_and_org() {
     let ts = Setup::native()
