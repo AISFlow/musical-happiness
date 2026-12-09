@@ -48,10 +48,19 @@ export interface NavEntry {
 
 /** `entry` as the drawer offers it: opening it closes the drawer (`close`) too. */
 export function drawerEntry(close: () => void, entry?: NavEntry): NavEntry | undefined {
-  return entry && { active: entry.active, onOpen: () => void (entry.onOpen(), close()) };
+  if (!entry) return undefined;
+  const onOpen = (): void => {
+    entry.onOpen();
+    close();
+  };
+  return { active: entry.active, onOpen };
 }
 
 /** `action`, then the drawer closed (`close`); nothing where there is no action. */
 export function thenClosing(close: () => void, action?: () => void): (() => void) | undefined {
-  return action ? () => void (action(), close()) : undefined;
+  if (!action) return undefined;
+  return () => {
+    action();
+    close();
+  };
 }
