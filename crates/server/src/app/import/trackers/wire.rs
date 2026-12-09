@@ -24,7 +24,7 @@ struct Budget {
     /// The items of the lists at the top: the issues.
     issues: usize,
     most_issues: usize,
-    /// The items of every list and map below them: comments, labels, links, fields.
+    /// The items of every list below them: comments, labels, links.
     items: usize,
     most_items: usize,
     /// How many lists the item read now is in.
@@ -39,7 +39,7 @@ thread_local! {
 
 /// Reads the JSON `bytes` as `T`, each list of it held as it is read to `limits`: at
 /// most [`TrackerLimits::issues`] items in the lists at the top, and
-/// [`TrackerLimits::items`] in all lists and maps below them together.
+/// [`TrackerLimits::items`] in all lists below them together.
 ///
 /// # Errors
 ///
@@ -68,17 +68,7 @@ pub(crate) fn read_lists<T: DeserializeOwned>(
     }
 }
 
-/// Counts one more item of a map below the issues (a field kept), refusing one past
-/// [`TrackerLimits::items`].
-///
-/// # Errors
-///
-/// Returns the error that stops the reading of an export past its limit.
-pub(crate) fn take_item<E: de::Error>() -> Result<(), E> {
-    take(1)
-}
-
-/// Counts one more item of a list `depth` lists deep (or a map's below them).
+/// Counts one more item of a list `depth` lists deep.
 fn take<E: de::Error>(depth: usize) -> Result<(), E> {
     let Some(mut budget) = BUDGET.get() else {
         return Ok(());
@@ -88,7 +78,7 @@ fn take<E: de::Error>(depth: usize) -> Result<(), E> {
         (budget.issues > budget.most_issues).then_some(("issues", budget.most_issues))
     } else {
         budget.items += 1;
-        let what = "comments, labels, links and fields of issues";
+        let what = "items in the lists of its issues (comments, labels, links)";
         (budget.items > budget.most_items).then_some((what, budget.most_items))
     };
     budget.over = budget.over.or(over);

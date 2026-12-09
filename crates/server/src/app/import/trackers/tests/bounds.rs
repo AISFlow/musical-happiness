@@ -154,20 +154,17 @@ fn json_lists_are_refused_as_they_pass_their_limits() {
         "[{{\"number\": 1, \"labels\": [{}{{}}]}}]",
         "{},".repeat(10)
     );
-    assert!(refusal(ImportFormat::Github, &labels, &limits).contains("more than 10 comments"));
+    assert!(refusal(ImportFormat::Github, &labels, &limits).contains("more than 10 items"));
+    // Custom fields other than the start day and the epic link are passed over: they
+    // are not held, nor counted.
     let fields: Vec<String> = (0..11)
         .map(|at| format!("\"customfield_{at}\": \"v\""))
         .collect();
-    let custom = format!(
-        "{{\"issues\": [{{\"key\": \"K-1\", \"fields\": {{{}}}}}]}}",
-        fields.join(", ")
+    let fields = fields.join(", ");
+    let search = format!(
+        "{{\"issues\": [{{\"key\": \"K-1\", \"fields\": {{{fields}}}}}], \"names\": {{{fields}}}}}"
     );
-    assert!(refusal(ImportFormat::Jira, &custom, &limits).contains("fields of issues"));
-    let names = format!(
-        "{{\"issues\": [{{\"key\": \"K-1\"}}], \"names\": {{{}}}}}",
-        fields.join(", ")
-    );
-    assert!(refusal(ImportFormat::Jira, &names, &limits).contains("fields of issues"));
+    convert_export(ImportFormat::Jira, search.as_bytes(), &limits).expect("no list passes");
     let issues = format!("[{}{{}}]", "{},".repeat(10_000));
     assert!(refusal(ImportFormat::Github, &issues, &super::limits()).contains("10000 issues"));
 }

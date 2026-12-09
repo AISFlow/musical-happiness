@@ -1,8 +1,9 @@
 //! Jira's JSON: the answer of the search API or an array of its issues. Of an issue's
 //! `fields` only what a card shows is kept as it streams by, and of its custom fields
-//! only short text (a day, an epic's key), named after by the answer's `names`.
+//! only the two a card shows (the start day and the epic link), as the answer's `names`
+//! names them: that is read first, on its own, so that no other custom field is held.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
 use std::fmt;
 
 use serde::Deserialize;
@@ -10,7 +11,7 @@ use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 
 use super::super::adf::RichText;
 use super::super::text::{parse_day, parse_millis};
-use super::super::wire::{Many, Named, Ref, Text, names, read_lists, take_item};
+use super::super::wire::{Many, Named, Ref, Text, names, read_lists};
 use super::super::{Deadline, Export, Issue, IssueComment, TrackerLimits, not_a_shape};
 use crate::error::AppError;
 
@@ -25,17 +26,52 @@ const CUSTOM_CHARS: usize = 64;
 const START_FIELD: &str = "customfield_10015";
 const EPIC_FIELD: &str = "customfield_10014";
 
+/// The custom fields of an issue that are kept: the start day's and the epic link's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Wanted {
+    start: Option<String>,
+    epic: Option<String>,
+}
+
+impl Wanted {
+    /// What Jira Cloud names them where `names` does not say.
+    fn cloud() -> Self {
+        Self {
+            start: Some(START_FIELD.to_owned()),
+            epic: Some(EPIC_FIELD.to_owned()),
+        }
+    }
+}
+
+thread_local! {
+    /// The custom fields kept of the issues read on this thread now.
+    static WANTED: RefCell<Wanted> = RefCell::new(Wanted::default());
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Search {
     issues: Many<JiraIssue>,
+}
+
+/// The answer's `names` alone, every other member passed over.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Names {
     names: FieldNames,
 }
 
-/// The names of the fields by their identifiers (the answer's `names`), each counted as
-/// it is read ([`take_item`]); a name that is no text is passed over.
-#[derive(Debug, Default)]
-struct FieldNames(HashMap<String, String>);
+/// What `names` says of the custom fields kept: the field it names "Start date" and the
+/// one it names "Epic Link" (whatever their case; of several, the first by its
+/// identifier), else Jira Cloud's unless `names` names that field otherwise.
+#[derive(Debug)]
+struct FieldNames(Wanted);
+
+impl Default for FieldNames {
+    fn default() -> Self {
+        Self(Wanted::cloud())
+    }
+}
 
 impl<'de> Deserialize<'de> for FieldNames {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -57,14 +93,52 @@ impl<'de> Visitor<'de> for FieldNamesVisitor {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<FieldNames, A::Error> {
-        let mut names = HashMap::new();
+        let mut start = Field::new("Start date", START_FIELD);
+        let mut epic = Field::new("Epic Link", EPIC_FIELD);
         while let Some(id) = map.next_key::<String>()? {
             if let Some(name) = map.next_value::<Text>()?.0 {
-                take_item()?;
-                names.insert(id, name);
+                start.read(&id, &name);
+                epic.read(&id, &name);
             }
         }
-        Ok(FieldNames(names))
+        Ok(FieldNames(Wanted {
+            start: start.found(),
+            epic: epic.found(),
+        }))
+    }
+}
+
+/// One custom field looked for in `names`: by its name, else by Jira Cloud's identifier.
+struct Field {
+    name: &'static str,
+    cloud: &'static str,
+    named: Option<String>,
+    cloud_named_otherwise: bool,
+}
+
+impl Field {
+    const fn new(name: &'static str, cloud: &'static str) -> Self {
+        Self {
+            name,
+            cloud,
+            named: None,
+            cloud_named_otherwise: false,
+        }
+    }
+
+    fn read(&mut self, id: &str, name: &str) {
+        if name.eq_ignore_ascii_case(self.name) {
+            if self.named.as_deref().is_none_or(|named| id < named) {
+                self.named = Some(id.to_owned());
+            }
+        } else if id == self.cloud {
+            self.cloud_named_otherwise = true;
+        }
+    }
+
+    fn found(self) -> Option<String> {
+        self.named
+            .or_else(|| (!self.cloud_named_otherwise).then(|| self.cloud.to_owned()))
     }
 }
 
@@ -90,7 +164,9 @@ struct Fields {
     project: Named,
     comments: Many<JiraComment>,
     links: Many<JiraLink>,
-    custom: HashMap<String, String>,
+    /// The custom fields kept ([`WANTED`]): the start day and the epic link.
+    start: Option<String>,
+    epic: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -155,11 +231,25 @@ impl<'de> Visitor<'de> for FieldsVisitor {
                 "comment" => fields.comments = map.next_value()?,
                 "issuelinks" => fields.links = map.next_value()?,
                 custom if custom.starts_with("customfield_") => {
-                    if let Some(text) = map.next_value::<Ref>()?.0
-                        && text.chars().count() <= CUSTOM_CHARS
-                    {
-                        take_item()?;
-                        fields.custom.insert(key, text);
+                    let (start, epic) = WANTED.with_borrow(|wanted| {
+                        (
+                            wanted.start.as_deref() == Some(custom),
+                            wanted.epic.as_deref() == Some(custom),
+                        )
+                    });
+                    if !start && !epic {
+                        map.next_value::<IgnoredAny>()?;
+                        continue;
+                    }
+                    let text = map
+                        .next_value::<Ref>()?
+                        .0
+                        .filter(|text| text.chars().count() <= CUSTOM_CHARS);
+                    if start {
+                        fields.start.clone_from(&text);
+                    }
+                    if epic {
+                        fields.epic = text;
                     }
                 }
                 _ => {
@@ -183,16 +273,22 @@ pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, 
         .find(|byte| !byte.is_ascii_whitespace())
         .is_some_and(|byte| *byte == b'[');
     let shape = |error| not_a_shape("Jira", SHAPES, error);
-    let search = if array {
-        Search {
-            issues: read_lists(bytes, limits, shape)?,
-            names: FieldNames::default(),
-        }
+    let wanted = if array {
+        Wanted::cloud()
     } else {
-        read_lists::<Search>(bytes, limits, shape)?
+        serde_json::from_slice::<Names>(bytes)
+            .map_err(shape)?
+            .names
+            .0
     };
-    let start_field = named(&search.names.0, "Start date", START_FIELD);
-    let epic_field = named(&search.names.0, "Epic Link", EPIC_FIELD);
+    let before = WANTED.replace(wanted);
+    let read = if array {
+        read_lists(bytes, limits, shape).map(|issues| Search { issues })
+    } else {
+        read_lists::<Search>(bytes, limits, shape)
+    };
+    WANTED.set(before);
+    let search = read?;
     let deadline = limits.deadline;
     let mut export = Export::default();
     for issue in search.issues.0 {
@@ -215,14 +311,9 @@ pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, 
             kind: fields.kind.0,
             labels: names(fields.labels),
             assignee: fields.assignee.0,
-            start: start_field
-                .and_then(|field| fields.custom.get(field))
-                .and_then(|day| parse_day(day)),
+            start: fields.start.as_deref().and_then(parse_day),
             due: fields.due.0.as_deref().and_then(parse_day),
-            parent: fields
-                .parent
-                .0
-                .or_else(|| epic_field.and_then(|field| fields.custom.get(field).cloned())),
+            parent: fields.parent.0.or(fields.epic),
             blocked_by,
             blocks,
             comments: fields
@@ -234,21 +325,6 @@ pub(crate) fn read_json(bytes: &[u8], limits: &TrackerLimits) -> Result<Export, 
         });
     }
     Ok(export)
-}
-
-/// The custom field `names` names `wanted` (whatever its case; of several, the first
-/// by its identifier), else `otherwise` unless `names` names that field otherwise.
-fn named<'a>(
-    names: &'a HashMap<String, String>,
-    wanted: &str,
-    otherwise: &'a str,
-) -> Option<&'a str> {
-    let found = names
-        .iter()
-        .filter(|(_, name)| name.eq_ignore_ascii_case(wanted))
-        .map(|(id, _)| id.as_str())
-        .min();
-    found.or_else(|| (!names.contains_key(otherwise)).then_some(otherwise))
 }
 
 /// The keys of the issues that block an issue and that it blocks, of its links.

@@ -51,10 +51,9 @@ pub(crate) const MAX_ISSUES: usize = 10_000;
 /// The most comments of one export, of all its issues together.
 pub(crate) const MAX_COMMENTS: usize = 50_000;
 
-/// The most items the lists and maps of an export's issues hold together (comments,
-/// labels, links, stories, custom fields), refused as they are read: many times what
-/// [`MAX_ISSUES`] issues and [`MAX_COMMENTS`] comments need, and a bound on what holding
-/// them costs.
+/// The most items the lists of an export's issues hold together (comments, labels,
+/// links, stories), refused as they are read: many times what [`MAX_ISSUES`] issues
+/// and [`MAX_COMMENTS`] comments need, and a bound on what holding them costs.
 const MAX_LIST_ITEMS: usize = 1_000_000;
 
 /// The most columns of a CSV export: Jira repeats a column for each comment, label and
@@ -118,7 +117,7 @@ pub(crate) struct Export {
 pub(crate) struct TrackerLimits {
     pub(crate) issues: usize,
     pub(crate) comments: usize,
-    /// The items of the lists and maps of the issues of a JSON export, together.
+    /// The items of the lists of the issues of a JSON export, together.
     pub(crate) items: usize,
     pub(crate) columns: usize,
     pub(crate) json_depth: usize,
