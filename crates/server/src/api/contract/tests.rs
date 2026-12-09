@@ -110,7 +110,7 @@ fn the_contract_says_when_each_reason_comes() {
 
 /// The operations that need no session at all. The providers' events of mail
 /// (`take*MailEvent`) are signed instead.
-const NO_SESSION: [&str; 23] = [
+const NO_SESSION: [&str; 25] = [
     "completeEduVerification",
     "completeEmailVerification",
     "completePasswordReset",
@@ -122,6 +122,7 @@ const NO_SESSION: [&str; 23] = [
     "getLoginOptions",
     "getPublicForm",
     "login",
+    "loginWithPasskey",
     "ping",
     "previewInvitation",
     "ready",
@@ -131,6 +132,7 @@ const NO_SESSION: [&str; 23] = [
     "revertEmailChange",
     "startOidcCarryOver",
     "startOidcLogin",
+    "startPasskeyLogin",
     "submitPublicForm",
     "takeSignedMailEvent",
     "takeSnsMailEvent",
@@ -642,7 +644,9 @@ const ORDERS: &[(&str, &str)] = &[
     ("getMyCourseProgress", "ordered by `unitId`"),
     ("getMyIdentities", "Oldest first"),
     ("getMyMemberships", "By the identifier of the board"),
+    ("getMyOrgDeletions", "the soonest to go first"),
     ("getMyOrganizations", "Oldest first"),
+    ("getMyPasskeys", "oldest first"),
     ("getMyWorkspaces", "the oldest workspace first"),
     ("getNotifications", "the newest first"),
     ("getOrgApiTokens", "the newest first"),
@@ -680,6 +684,9 @@ const ORDERS: &[(&str, &str)] = &[
         "ordered by name in any letter case, by code point",
     ),
     ("getTemplates", "Each of the two oldest first"),
+    ("getTripNoteBodyVersions", "the newest first"),
+    ("getTripNoteCommentVersions", "the first one first"),
+    ("getTripNoteComments", "oldest first"),
     ("getUnitBodyVersions", "the newest first"),
     ("getUnitCommentVersions", "the first one first"),
     ("getUnitComments", "oldest first"),
@@ -708,6 +715,7 @@ const ORDERS: &[(&str, &str)] = &[
     ),
     ("listBoardForms", "the oldest first"),
     ("listCardFiles", "oldest first"),
+    ("listCatalogs", "by `sortOrder`, then the oldest first"),
     ("listContainerFiles", "oldest first"),
     (
         "listCourseExams",
@@ -725,35 +733,11 @@ const ORDERS: &[(&str, &str)] = &[
     ("listOrgVerifiedDomains", "Listed oldest first"),
     ("listPageRevisionSeals", "newest revision first"),
     (
-        "listTripBookings",
-        "ordered by `startAt` ascending, then `sortOrder`, then `id`",
-    ),
-    (
-        "listTripContacts",
-        "ordered by `needsInput` descending, then `sortOrder`, then `id`",
-    ),
-    (
         "listTripExpenses",
         "ordered by `expenseDate` ascending, then `createdAt`, then `id`",
     ),
     (
-        "listTripPackingItems",
-        "ordered by `scope` ascending, then `sortOrder`, then `id`",
-    ),
-    (
-        "listTripStops",
-        "ordered by `dayDate` ascending, then `sortOrder`, then `id`",
-    ),
-    (
-        "listTripTasks",
-        "ordered by `done` ascending, then `sortOrder`, then `id`",
-    ),
-    (
         "listTripTravelers",
-        "ordered by `sortOrder` ascending, then by `id`",
-    ),
-    (
-        "listTripWishlist",
         "ordered by `sortOrder` ascending, then by `id`",
     ),
     (

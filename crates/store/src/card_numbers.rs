@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use fvoci_model::{Block, BlockType};
 
 use crate::Store;
-use crate::blocks::{fetch_blocks, select_blocks};
+use crate::blocks::{LAST_COMMENT_AT_COLUMN, fetch_blocks, select_blocks};
 use crate::db::{Id, Param, Row, Scope};
 use crate::error::StoreError;
 
@@ -39,6 +39,35 @@ impl Store {
                 .push_bind(" AND number = ", i64::from(number));
             let found = fetch_blocks(scope, sql).await?.into_iter().next();
             Ok(found.filter(Block::takes_number))
+        })
+        .await
+    }
+
+    /// When the last comment on the card `block_id` was posted (`0` for none, as for a
+    /// block that is not there) and the `card_id_prefix` of its board, in one read: what a
+    /// card is answered with besides its block.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn last_comment_at_and_card_id_prefix(
+        &self,
+        block_id: &str,
+    ) -> Result<(i64, Option<String>), StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql([
+                "SELECT ",
+                LAST_COMMENT_AT_COLUMN,
+                ", (SELECT k.card_id_prefix FROM containers k \
+                 WHERE k.org_id = blocks.org_id AND k.id = blocks.container_id) \
+                 FROM blocks WHERE id = ",
+            ]);
+            sql.bind(Id(block_id));
+            let Some(row) = scope.fetch_optional(sql).await? else {
+                return Ok((0, None));
+            };
+            let prefix = row.opt_text(1)?.filter(|prefix| !prefix.is_empty());
+            Ok((row.opt_time(0)?.unwrap_or_default(), prefix))
         })
         .await
     }

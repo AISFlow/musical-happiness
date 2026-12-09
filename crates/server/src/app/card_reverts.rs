@@ -29,9 +29,10 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns [`REVERT_CARDS_DENIED`] as [`Reached::require`] does, and what the store
-    /// refuses: a card that is no live card of the board nor in its trash, a template, a
-    /// next card the card does not name, or a value that is refused (400).
+    /// Returns [`REVERT_CARDS_DENIED`] as [`Reached::require`] does, what
+    /// [`App::check_card_relation_permissions`] refuses of the values set back, and what
+    /// the store refuses: a card that is no live card of the board nor in its trash, a
+    /// template, a next card the card does not name, or a value that is refused (400).
     pub async fn revert_cards(
         &self,
         on: &Reached,
@@ -40,6 +41,12 @@ impl App {
     ) -> Result<RevertedCards, AppError> {
         let container = on.require(ContainerPermission::ManageCards, REVERT_CARDS_DENIED)?;
         let (board_id, user_id) = (on.container_id(), on.user_id());
+        // What a card is set back to is linked back on its paired boards, as a patch is.
+        for item in &batch.cards {
+            let (updated, deleted) = (&item.updated_properties, &item.deleted_properties);
+            self.check_card_relation_permissions(user_id, container, updated, deleted)
+                .await?;
+        }
         let next_ids = next_cards_named(batch);
         let reverted = if next_ids.is_empty() {
             let _structure = self.collab().changing_structure(self, board_id).await;

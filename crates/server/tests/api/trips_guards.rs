@@ -1,14 +1,15 @@
 //! What a trip refuses and keeps: the inputs its routes do not take, the lists it holds
-//! no more of, the users its travelers may link and forget, the files its records attach,
-//! what a token sees of it on Today, and the legs that never go to Google.
+//! no more of, the users its travelers may link and forget, the files its expenses
+//! attach, the notes added at once, what a token sees of it on Today, and the legs that
+//! never go to Google.
 
 use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
 
 use futures_util::future::join_all;
 use fvoci_model::{
-    Container, IssuedApiToken, TripComputeRouteResponse, TripExpense, TripImportResult,
-    TripRouteSource, TripSnapshot, TripStop, TripTraveler, WorkspaceToday,
+    Container, IssuedApiToken, TripComputeRouteResponse, TripExpense, TripImportResult, TripNote,
+    TripRouteSource, TripSnapshot, TripTraveler, WorkspaceToday,
 };
 use fvoci_store::testing::time_sql;
 use reqwest::StatusCode;
@@ -44,39 +45,22 @@ fn today() -> String {
 }
 
 /// A token is held to the kinds its holder's agents reach, which trips are not: the
-/// workspace's Today shows it no trip and no cancel warning, though its owner's session
-/// sees both.
+/// workspace's Today shows it no trip, though its owner's session sees it.
 #[tokio::test]
 async fn trips_today_shows_a_token_no_trip() {
     let ts = Setup::native().start().await.init_basic().await;
-    let trip = create_trip(&ts.client, TEST_WS, "Token-blind Trip").await;
-    let base = format!("{TEST_WS}/trips/{}", trip.id);
     let day = today();
     let end = fvoci_model::add_days(&day, 3).expect("end");
-    let cancel = fvoci_model::add_days(&day, 1).expect("cancel");
-    ts.client
-        .put(
-            &format!("{base}/settings"),
-            &json!({ "startDate": day, "endDate": end }),
-        )
-        .await
-        .check_ok();
     ts.client
         .post(
-            &format!("{base}/bookings"),
-            &json!({
-                "bookingKind": "lodging",
-                "provider": "Harbor Inn",
-                "startAt": day,
-                "freeCancelUntil": cancel,
-            }),
+            &format!("{TEST_WS}/trips"),
+            &json!({ "visibility": "private", "title": "Token-blind Trip", "startDate": day, "endDate": end }),
         )
         .await
         .check_created();
 
     let session: WorkspaceToday = ts.client.get(&format!("{TEST_WS}/today")).await.ok_json();
     assert_eq!(session.trips.len(), 1, "the session sees the trip");
-    assert_eq!(session.trip_cancel_warnings.len(), 1, "and its warning");
 
     let issued: IssuedApiToken = ts
         .client
@@ -89,12 +73,11 @@ async fn trips_today_shows_a_token_no_trip() {
     let agent = ts.client_with_token(&issued.token);
     let seen: Value = agent.get(&format!("{TEST_WS}/today")).await.ok_json();
     assert_eq!(seen["trips"], json!([]), "no trip for a token: {seen}");
-    assert_eq!(seen["tripCancelWarnings"], json!([]), "no warning: {seen}");
-    assert_eq!(seen["hasMoreTripCancelWarnings"], json!(false), "{seen}");
+    assert_eq!(seen["hasMoreTrips"], json!(false), "{seen}");
     ts.teardown().await;
 }
 
-/// A file a stop, a booking or an expense attaches is put down as a block's is: the
+/// A file an expense attaches is put down as a block's is: the
 /// purge does not forget it while the record is there, the collector keeps it, and it
 /// goes once the record lets it go.
 #[tokio::test]
@@ -108,18 +91,16 @@ async fn trips_a_file_a_record_attaches_outlives_the_purge_and_goes_with_it() {
         async move { uploaded_id(&upload_in(client, ROOT_WORKSPACE_ID, &trip_id, name, b"bytes").await) }
     };
     let (kept, loose) = (upload("ticket.pdf").await, upload("loose.pdf").await);
-    let stop: TripStop = ts
+    let expense = |title: &str, file_id: &str| json!({ "expenseDate": "2026-08-01", "title": title, "amountMinor": 100, "currency": "USD", "fileIds": [file_id] });
+    let receipt: TripExpense = ts
         .client
-        .post(
-            &format!("{base}/stops"),
-            &json!({ "dayDate": "2026-08-01", "title": "Pier", "fileIds": [kept] }),
-        )
+        .post(&format!("{base}/expenses"), &expense("Ferry", &kept))
         .await
         .created_json();
     ts.client
         .post(
-            &format!("{base}/stops"),
-            &json!({ "dayDate": "2026-08-01", "title": "Elsewhere", "fileIds": ["not-a-file"] }),
+            &format!("{base}/expenses"),
+            &expense("Elsewhere", "not-a-file"),
         )
         .await
         .check_bad_request();
@@ -151,13 +132,13 @@ async fn trips_a_file_a_record_attaches_outlives_the_purge_and_goes_with_it() {
     assert!(collected.is_empty(), "kept once back: {collected:?}");
     let back: TripSnapshot = ts.client.get(&base).await.ok_json();
     assert_eq!(
-        back.stops[0].file_ids,
+        back.expenses[0].file_ids,
         std::slice::from_ref(&kept),
         "still attached"
     );
 
     ts.client
-        .delete(&format!("{base}/stops/{}", stop.id))
+        .delete(&format!("{base}/expenses/{}", receipt.id))
         .await
         .check_no_content();
     store.purge_trash(i64::MAX).await.expect("purged");
@@ -169,34 +150,54 @@ async fn trips_a_file_a_record_attaches_outlives_the_purge_and_goes_with_it() {
         .iter()
         .map(|file| file.stored_name.as_str())
         .collect();
-    assert_eq!(names, [kept.as_str()], "gone with its stop");
+    assert_eq!(names, [kept.as_str()], "gone with its expense");
     ts.teardown().await;
 }
 
-/// Patches of one stop that change different fields wait for each other under the
-/// trip's lock: none is lost (PostgreSQL's read committed would lose one otherwise).
+/// Notes added at the same place at once, and patches of one expense that change
+/// different fields, wait for each other under the trip's lock: every note has an order
+/// of its own and no field is lost (PostgreSQL's read committed would lose one otherwise).
 #[tokio::test]
-async fn trips_concurrent_patches_of_a_stop_lose_no_field() {
+async fn trips_concurrent_writes_lose_no_note_and_no_field() {
     let ts = Setup::native().start().await.init_basic().await;
     let trip = create_trip(&ts.client, ROOT_WS, "Busy Trip").await;
     let base = format!("{ROOT_WS}/trips/{}", trip.id);
+    let first: TripSnapshot = ts.client.get(&base).await.ok_json();
+    let after = first.notes[0].id.clone();
+    let notes = format!("{base}/notes");
+    let bodies: Vec<Value> = (0..6)
+        .map(|n| json!({ "title": format!("Day {n}"), "after": after }))
+        .collect();
+    let answers = join_all(bodies.iter().map(|body| ts.client.post(&notes, body))).await;
+    let added: Vec<TripNote> = answers.iter().map(|answer| answer.created_json()).collect();
+    let snapshot: TripSnapshot = ts.client.get(&base).await.ok_json();
+    let mut orders: Vec<&str> = snapshot
+        .notes
+        .iter()
+        .map(|note| note.order.as_str())
+        .collect();
+    orders.dedup();
+    assert_eq!(
+        orders.len(),
+        first.notes.len() + added.len(),
+        "an order each"
+    );
+
     for round in 0..4 {
-        let stop: TripStop = ts
+        let expense: TripExpense = ts
             .client
             .post(
-                &format!("{base}/stops"),
-                &json!({ "dayDate": "2026-08-01", "title": format!("Stop {round}") }),
+                &format!("{base}/expenses"),
+                &json!({ "expenseDate": "2026-08-01", "title": format!("Meal {round}"), "amountMinor": 100, "currency": "USD" }),
             )
             .await
             .created_json();
-        let path = format!("{base}/stops/{}", stop.id);
+        let path = format!("{base}/expenses/{}", expense.id);
         let patches = [
-            json!({ "placeName": "Harbor" }),
-            json!({ "tipsNote": "Bring cash" }),
-            json!({ "arriveTime": "09:00" }),
-            json!({ "departTime": "10:00" }),
-            json!({ "transitMinutes": 25 }),
-            json!({ "routeText": "Coast road" }),
+            json!({ "notes": "Bring cash" }),
+            json!({ "category": "lodging" }),
+            json!({ "expenseDate": "2026-08-02" }),
+            json!({ "currency": "EUR" }),
         ];
         let answers = join_all(patches.iter().map(|patch| ts.client.patch(&path, patch))).await;
         for answer in &answers {
@@ -204,27 +205,18 @@ async fn trips_concurrent_patches_of_a_stop_lose_no_field() {
         }
         let snapshot: TripSnapshot = ts.client.get(&base).await.ok_json();
         let stored = snapshot
-            .stops
+            .expenses
             .iter()
-            .find(|one| one.id == stop.id)
-            .expect("the stop");
+            .find(|one| one.id == expense.id)
+            .expect("the expense");
         assert_eq!(
             (
-                stored.place_name.as_str(),
-                stored.tips_note.as_str(),
-                stored.arrive_time.as_deref(),
-                stored.depart_time.as_deref(),
-                stored.transit_minutes,
-                stored.route_text.as_str(),
+                stored.notes.as_str(),
+                stored.category.as_str(),
+                stored.expense_date.as_str(),
+                stored.currency.as_str()
             ),
-            (
-                "Harbor",
-                "Bring cash",
-                Some("09:00"),
-                Some("10:00"),
-                Some(25),
-                "Coast road"
-            ),
+            ("Bring cash", "lodging", "2026-08-02", "EUR"),
             "round {round}: every patch kept"
         );
     }
@@ -252,34 +244,22 @@ fn refused_creates(
 ) -> Vec<(&'static str, String, Value, Option<&'static str>)> {
     vec![
         (
-            "Hangul time",
-            format!("{base}/bookings"),
-            json!({ "provider": "Inn", "startAt": "2026년 8월 1일" }),
-            Some("/startAt"),
-        ),
-        (
-            "CRLF in a time",
-            format!("{base}/bookings"),
-            json!({ "provider": "Inn", "startAt": "2026-08-01T10:00\r\nX-INJECT:1" }),
-            Some("/startAt"),
-        ),
-        (
-            "cut time",
-            format!("{base}/bookings"),
-            json!({ "provider": "Inn", "endAt": "2026-08-01T1" }),
-            Some("/endAt"),
-        ),
-        (
-            "javascript: link",
-            format!("{base}/stops"),
-            json!({ "dayDate": "2026-08-01", "title": "A", "mapsUrl": "javascript:alert(1)" }),
-            Some("/mapsUrl"),
+            "Hangul date",
+            format!("{base}/expenses"),
+            json!({ "expenseDate": "2026년 8월 1일", "title": "A", "amountMinor": 1, "currency": "USD" }),
+            Some("/expenseDate"),
         ),
         (
             "NUL in a title",
-            format!("{base}/stops"),
-            json!({ "dayDate": "2026-08-01", "title": "a\u{0}b" }),
+            format!("{base}/expenses"),
+            json!({ "expenseDate": "2026-08-01", "title": "a\u{0}b", "amountMinor": 1, "currency": "USD" }),
             Some("/title"),
+        ),
+        (
+            "no currency",
+            format!("{base}/expenses"),
+            json!({ "expenseDate": "2026-08-01", "title": "B", "amountMinor": 1, "currency": "US$" }),
+            Some("/currency"),
         ),
         (
             "long name",
@@ -289,8 +269,8 @@ fn refused_creates(
         ),
         (
             "order past the bound",
-            format!("{base}/wishlist"),
-            json!({ "title": "B", "sortOrder": 2_000_000_000 }),
+            format!("{base}/travelers"),
+            json!({ "name": "B", "sortOrder": 2_000_000_000 }),
             Some("/sortOrder"),
         ),
         (
@@ -313,17 +293,29 @@ fn refused_creates(
             None,
         ),
         (
-            "ftp link",
-            format!("{base}/wishlist"),
-            json!({ "title": "E", "mapsUrl": "ftp://example.com/x" }),
-            Some("/mapsUrl"),
+            "a day on the overview",
+            format!("{base}/notes"),
+            json!({ "sectionKind": "overview", "dayDate": "2026-08-01" }),
+            Some("/dayDate"),
+        ),
+        (
+            "a day that is none",
+            format!("{base}/notes"),
+            json!({ "dayDate": "2026-02-30" }),
+            Some("/dayDate"),
+        ),
+        (
+            "an unknown section",
+            format!("{base}/notes"),
+            json!({ "sectionKind": "booking" }),
+            None,
         ),
     ]
 }
 
-/// The routes take what their API says and nothing else: a time that is no time, a
-/// link that is not to the web, a share no amount can hold, NUL, a text too long, an
-/// order out of range. A `null` clears what it may clear, and an omitted member is kept.
+/// The routes take what their API says and nothing else: a date that is no date, a
+/// share no amount can hold, NUL, a text too long, an order out of range, a day on a note
+/// that is no day's. A `null` clears what it may clear, and an omitted member is kept.
 #[tokio::test]
 async fn trips_refuse_what_their_inputs_do_not_take() {
     let ts = Setup::local_mode().start().await.init_basic().await;
@@ -331,50 +323,40 @@ async fn trips_refuse_what_their_inputs_do_not_take() {
     let base = format!("{ROOT_WS}/trips/{}", trip.id);
     let traveler: TripTraveler = ts
         .client
-        .post(&format!("{base}/travelers"), &json!({ "name": "Ana" }))
-        .await
-        .created_json();
-    let item: Value = ts
-        .client
-        .post(&format!("{base}/wishlist"), &json!({ "title": "Cafe" }))
-        .await
-        .created_json();
-    let stop: TripStop = ts
-        .client
         .post(
-            &format!("{base}/stops"),
-            &json!({ "dayDate": "2026-08-01", "title": "Pier", "arriveTime": "09:00", "tipsNote": "kept" }),
+            &format!("{base}/travelers"),
+            &json!({ "name": "Ana", "role": "kept", "activeUntil": "2026-08-03" }),
         )
         .await
         .created_json();
-    let item_path = format!("{base}/wishlist/{}", item["id"].as_str().expect("id"));
-    let stop_path = format!("{base}/stops/{}", stop.id);
-    let long = "x".repeat(10_000);
+    let snapshot: TripSnapshot = ts.client.get(&base).await.ok_json();
+    let overview = format!("{base}/notes/{}", snapshot.notes[0].id);
+    let traveler_path = format!("{base}/travelers/{}", traveler.id);
     for (case, path, body, at) in &refused_creates(&base, &traveler.id) {
         check_refused(case, &ts.client.post(path, body).await, *at);
     }
     let patches: [(&str, &str, Value, Option<&str>); 4] = [
         (
-            "NUL in an address",
-            &item_path,
-            json!({ "formattedAddress": "a\u{0}b" }),
-            Some("/formattedAddress"),
+            "a day on the overview",
+            &overview,
+            json!({ "dayDate": "2026-08-01" }),
+            Some("/dayDate"),
         ),
         (
-            "long place id",
-            &item_path,
-            json!({ "googlePlaceId": long }),
-            Some("/googlePlaceId"),
+            "a body without readAt",
+            &overview,
+            json!({ "body": { "type": "doc", "content": [] } }),
+            None,
         ),
         (
-            "javascript: in a patch",
-            &stop_path,
-            json!({ "weatherUrl": "JavaScript:alert(1)" }),
-            Some("/weatherUrl"),
+            "NUL in a name",
+            &traveler_path,
+            json!({ "name": "a\u{0}b" }),
+            Some("/name"),
         ),
         (
             "order past the bound",
-            &stop_path,
+            &traveler_path,
             json!({ "sortOrder": -2_000_000_000 }),
             Some("/sortOrder"),
         ),
@@ -382,21 +364,14 @@ async fn trips_refuse_what_their_inputs_do_not_take() {
     for (case, path, body, at) in &patches {
         check_refused(case, &ts.client.patch(path, body).await, *at);
     }
-    check_refused(
-        "long region",
-        &ts.client
-            .post(&format!("{stop_path}/demote"), &json!({ "region": long }))
-            .await,
-        Some("/region"),
-    );
 
-    let cleared: TripStop = ts
+    let cleared: TripTraveler = ts
         .client
-        .patch(&stop_path, &json!({ "arriveTime": null }))
+        .patch(&traveler_path, &json!({ "activeUntil": null }))
         .await
         .ok_json();
-    assert_eq!(cleared.arrive_time, None, "null clears");
-    assert_eq!(cleared.tips_note, "kept", "omitted is kept");
+    assert_eq!(cleared.active_until, None, "null clears");
+    assert_eq!(cleared.role, "kept", "omitted is kept");
     ts.teardown().await;
 }
 
@@ -637,10 +612,10 @@ async fn trips_flight_and_ferry_legs_are_never_sent_to_google() {
     ts.teardown().await;
 }
 
-/// A workbook of one travelers sheet of `count` names.
+/// A workbook of the money sheet alone, of `count` travelers.
 fn travelers_workbook(count: usize) -> Vec<u8> {
     let mut sheet = String::from(
-        "<worksheet><sheetData><row r=\"1\"><c t=\"inlineStr\"><is><t>이름</t></is></c></row>",
+        "<worksheet><sheetData><row r=\"1\"><c t=\"inlineStr\"><is><t>동행자</t></is></c></row>",
     );
     for n in 0..count {
         write!(
@@ -654,7 +629,7 @@ fn travelers_workbook(count: usize) -> Vec<u8> {
     let entries = [
         (
             "xl/workbook.xml",
-            "<workbook><sheets><sheet name=\"동행\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>"
+            "<workbook><sheets><sheet name=\"2_경비_정산\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>"
                 .to_owned(),
         ),
         (

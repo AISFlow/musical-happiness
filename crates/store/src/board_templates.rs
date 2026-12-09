@@ -3,7 +3,7 @@
 mod row;
 mod sweep;
 
-pub use sweep::{MaterializedTemplateCard, TEMPLATE_SWEEP_LIMIT};
+pub use sweep::{DueCardTemplate, DueRun, MaterializedTemplateCard, TEMPLATE_SWEEP_LIMIT};
 
 use std::collections::BTreeSet;
 
@@ -30,7 +30,7 @@ use crate::db::{Id, OptId, OptTime, Param, Scope, Time};
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::Telling;
-use crate::relation_sync::{self, SyncAttempt};
+use crate::relation_sync::{self, MAX_LOCK_ATTEMPTS, SyncAttempt};
 
 impl Store {
     /// Lists all card templates on `board_id`, default first then oldest first.
@@ -259,8 +259,9 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NotFound`] if the board or template does not exist, or
-    /// validation/limit errors from card creation.
+    /// Returns [`StoreError::NotFound`] if the board or template does not exist,
+    /// validation/limit errors from card creation, or [`StoreError::PairingsChanged`] if
+    /// the board was paired with another while it waited for it, on every attempt.
     pub async fn instantiate_board_card_template(
         &self,
         board_id: &str,
@@ -272,7 +273,7 @@ impl Store {
     ) -> Result<(Block, Vec<Block>), StoreError> {
         request.check_request()?;
         let mut extra_boards = BTreeSet::new();
-        for _ in 0..3 {
+        for _ in 0..MAX_LOCK_ATTEMPTS {
             let extra = extra_boards.clone();
             let body_clone = body.clone();
             let attempt = self
@@ -295,9 +296,7 @@ impl Store {
                 SyncAttempt::RetryWith(more) => extra_boards.extend(more),
             }
         }
-        Err(StoreError::Database(sqlx::Error::Protocol(
-            "relation lock set changed concurrently; please retry".to_owned(),
-        )))
+        Err(StoreError::PairingsChanged)
     }
 }
 
@@ -315,7 +314,11 @@ async fn instantiate_attempt(
     now_millis: i64,
     extra_boards: &BTreeSet<String>,
 ) -> Result<SyncAttempt<(Block, Vec<Block>)>, StoreError> {
-    let locked = relation_sync::lock_with_paired_boards(scope, &[board_id], extra_boards).await?;
+    let locked =
+        match relation_sync::lock_with_paired_boards(scope, &[board_id], extra_boards).await? {
+            SyncAttempt::Done(locked) => locked,
+            SyncAttempt::RetryWith(more) => return Ok(SyncAttempt::RetryWith(more)),
+        };
     let board = containers::get_container(scope, board_id).await?;
     if board.kind != ContainerKind::Board || board.is_template {
         return Err(StoreError::not_found(format_args!("board ID={board_id}")));
@@ -355,17 +358,9 @@ async fn instantiate_attempt(
     let named = blocks::insert_block_at(scope, &mut card, user_id, Some(now_millis), how).await?;
     card_room::refresh_renumbered(scope, std::slice::from_mut(&mut card)).await?;
     card_values::check_named_cards(scope, &named).await?;
-    let synced = match relation_sync::sync_cards_after_write(
-        scope,
-        &[(None, card.clone())],
-        &locked,
-        user_id,
-    )
-    .await?
-    {
-        SyncAttempt::Done(blocks) => blocks,
-        SyncAttempt::RetryWith(more) => return Ok(SyncAttempt::RetryWith(more)),
-    };
+    let synced =
+        relation_sync::sync_cards_after_write(scope, &[(None, card.clone())], &locked, user_id)
+            .await?;
     let mut extra_changed = settle_written(scope, std::slice::from_mut(&mut card)).await?;
     extra_changed.extend(synced);
     extra_changed.extend(card_room::take_renumbered(scope, [card.id.as_str()]).await?);

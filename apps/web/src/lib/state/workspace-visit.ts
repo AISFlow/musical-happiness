@@ -191,18 +191,22 @@ async function enterCachedVisit<B extends CacheableBoard>(
   }
 }
 
+/**
+ * Reads the sidebar again: the failure it leaves to the caller, if any
+ * (`refreshWorkspaceSidebar`).
+ */
 export async function refreshVisitSidebar<B extends CacheableBoard>(
   host: WorkspaceVisitHost<B>,
-): Promise<void> {
+): Promise<{ readonly error: unknown } | undefined> {
   const { store, caches } = host;
   const workspace = store.info;
-  if (store.status !== 'ready' || !workspace) return;
+  if (store.status !== 'ready' || !workspace) return undefined;
   if (host.enteringWorkspaceId() === workspace.id) {
     host.setPendingResync(true);
-    return;
+    return undefined;
   }
   const [session, reading] = [host.sessionGen(), host.nextRefreshing()];
-  await refreshWorkspaceSidebar(
+  return refreshWorkspaceSidebar(
     store,
     caches,
     {

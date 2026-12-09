@@ -321,6 +321,10 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       'i18n-rnr',
       'i18n-forms',
       'i18n-fsrs',
+      'i18n-routines',
+      'i18n-accounting',
+      'i18n-catalog',
+      'i18n-reader',
       'i18n-board',
     ]);
     for (const group of groups) {
@@ -504,6 +508,20 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       expect.stringContaining('pre-auth chunk "SignInPage" statically imports forbidden chunk'),
     );
 
+    // Accounting workbench strings (`i18n-accounting`) stay out of pre-auth entries too (P2-7).
+    const accountingWords = 'static/i18n-accounting-0000000000000032.js';
+    const accountingWordsLeak = [
+      ...cleanGraph.map((node) =>
+        node.fileName.startsWith('static/SignInPage-')
+          ? { ...node, imports: [...node.imports, accountingWords] }
+          : node,
+      ),
+      { fileName: accountingWords, imports: [], moduleIds: [] },
+    ];
+    expect(verifyChunkIsolation(accountingWordsLeak)).toContainEqual(
+      expect.stringContaining('pre-auth chunk "SignInPage" statically imports forbidden chunk'),
+    );
+
     // A page a mailed link opens is held to the same: it reaches no shell.
     const linkPageLeak = cleanGraph.map((node) =>
       node.fileName.startsWith('static/VerifyEmailApp-')
@@ -545,11 +563,13 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     for (const mod of [
       '/repo/apps/web/src/app/OperatorAdminHost.svelte',
       '/repo/apps/web/src/lib/features/operator-admin/OperatorAdminPage.svelte',
+      '/repo/apps/web/src/lib/features/operator-admin/SecretModulesForm.svelte',
       '/repo/apps/web/src/lib/features/operator-admin/operator-export.ts',
       '/repo/apps/web/src/lib/state/operator-admin.svelte.ts',
       '/repo/apps/web/src/lib/api/operator.ts',
       '/repo/apps/web/src/lib/state/memory/organizations.ts',
       '/repo/apps/web/src/lib/state/memory/operator.ts',
+      '/repo/apps/web/src/lib/state/memory/secret-modules.ts',
     ]) {
       const preAuthModLeak = cleanGraph.map((node) =>
         node.fileName.startsWith('static/App-')
@@ -1122,6 +1142,63 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       const problems = verifyChunkIsolation(mutated);
       expect(problems.length, `${hostStem} leaking ${leakedModule}`).toBeGreaterThan(0);
       expect(problems.some((p) => p.includes(hostStem))).toBe(true);
+    }
+  });
+
+  it('rejects any static leak of routines modules into pre-auth, shell, BoardPage, WikiPage, or FileViewer', () => {
+    const baseChunks = isolationBaseChunks();
+    expect(verifyChunkIsolation(baseChunks)).toEqual([]);
+
+    const mutations: readonly [string, string][] = [
+      ['SignInPage', '/repo/apps/web/src/lib/features/routines/RoutinesScreen.svelte'],
+      ['WorkspaceShellHost', '/repo/apps/web/src/lib/features/routines/TodayRoutinesStrip.svelte'],
+      ['BoardPage', '/repo/apps/web/src/lib/api/routines.ts'],
+      ['WikiPage', '/repo/apps/web/src/lib/features/routines/GrassHeatmap.svelte'],
+      ['FileViewer', '/repo/apps/web/src/lib/state/memory/routines.ts'],
+    ];
+    for (const [hostStem, leakedModule] of mutations) {
+      const mutated = baseChunks.map((chunk) =>
+        chunkStem(chunk.fileName) === hostStem
+          ? { ...chunk, moduleIds: [...chunk.moduleIds, leakedModule] }
+          : chunk,
+      );
+      const problems = verifyChunkIsolation(mutated);
+      expect(problems.length, `${hostStem} leaking ${leakedModule}`).toBeGreaterThan(0);
+      expect(problems.some((p) => p.includes(hostStem))).toBe(true);
+    }
+  });
+
+  it('keeps secret accounting route, nav label, and module code out of boot, pre-auth, and shell (P2-7)', () => {
+    const baseChunks = isolationBaseChunks();
+    expect(verifyChunkIsolation(baseChunks)).toEqual([]);
+
+    for (const [hostStem, leakedModule] of [
+      ['SignInPage', '/repo/apps/web/src/app/AccountingNavButton.svelte'],
+      ['WorkspaceShellHost', '/repo/apps/web/src/app/AccountingNavButton.svelte'],
+      ['BoardPage', '/repo/apps/web/src/app/AccountingDataPage.svelte'],
+      ['WorkspaceShellHost', '/repo/apps/web/src/lib/api/accounting-data.ts'],
+    ] as const) {
+      const mutated = baseChunks.map((chunk) =>
+        chunkStem(chunk.fileName) === hostStem
+          ? { ...chunk, moduleIds: [...chunk.moduleIds, leakedModule] }
+          : chunk,
+      );
+      const problems = verifyChunkIsolation(mutated);
+      expect(problems.length, `${hostStem} leaking ${leakedModule}`).toBeGreaterThan(0);
+      expect(problems.some((p) => p.includes(hostStem))).toBe(true);
+    }
+
+    // Neither the router nor the sidebar may statically mention the secret route slug or button label.
+    for (const relFile of [
+      'src/app/route-path.ts',
+      'src/app/workspace-route.ts',
+      'src/lib/features/shell/Sidebar.svelte',
+      'src/lib/features/shell/AppShell.svelte',
+    ]) {
+      const source = readFileSync(path.join(WEB_ROOT, relFile), 'utf8');
+      expect(source, relFile).not.toContain('accounting-data');
+      expect(source, relFile).not.toContain('open-accounting-data');
+      expect(source, relFile).not.toContain('sidebar_accounting_data');
     }
   });
 });

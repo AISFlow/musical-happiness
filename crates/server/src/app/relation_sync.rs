@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 
 use fvoci_model::{
-    Container, ContainerKind, ContainerPatch, JsonMap, PropertyType, RefusalReason, Refusals, is_id,
+    Block, Container, ContainerKind, ContainerPatch, JsonMap, PropertyType, RefusalReason,
+    Refusals, is_id,
 };
 
 use super::App;
@@ -42,10 +43,14 @@ impl App {
     }
 
     /// Patches `container_id`, enforcing `ManageProperties` (Edit) on BOTH source and
-    /// every referenced or disconnected target board in the same workspace whenever
-    /// cross-board or two-way relation pairings are touched.
+    /// every target board in the same workspace whose pairing the patch writes: one it
+    /// pairs, or one whose pairing it disconnects. A pairing that stays as it was asks
+    /// nothing of its target, unless the patch names its reciprocal property anew; one
+    /// disconnected from a board that is no longer there (in the trash, or gone) asks
+    /// nothing of it either, so that the board left behind stays its editors'.
     ///
-    /// Returns `(updated_board, reciprocally_updated_boards)`.
+    /// Returns `(updated_board, reciprocally_updated_boards, cards_whose_links_were_mirrored)`:
+    /// a pair made anew is two-way for the links its halves held before.
     ///
     /// # Errors
     ///
@@ -57,20 +62,20 @@ impl App {
         patch: &ContainerPatch,
         container_id: &str,
         user_id: &str,
-    ) -> Result<(Container, Vec<Container>), AppError> {
+    ) -> Result<(Container, Vec<Container>, Vec<Block>), AppError> {
         let before = self
             .store()
             .get_container(container_id)
             .await
             .or_missing("board")?;
-        let touched_targets = touched_paired_boards(&before, patch);
+        let (pairing, disconnecting) = touched_paired_boards(&before, patch);
         let touches_self_pairing = touches_any_pairing(&before, patch);
-        if touched_targets.is_empty() && !touches_self_pairing {
+        if pairing.is_empty() && disconnecting.is_empty() && !touches_self_pairing {
             let updated = self
                 .store()
                 .patch_container(container_id, patch, user_id)
                 .await?;
-            return Ok((updated, Vec::new()));
+            return Ok((updated, Vec::new(), Vec::new()));
         }
 
         if before.kind != ContainerKind::Board || before.is_template {
@@ -83,12 +88,17 @@ impl App {
             return Err(refused.into());
         }
 
-        for target_id in &touched_targets {
+        for (target_id, gone) in pairing
+            .iter()
+            .map(|target| (target, Gone::Refused))
+            .chain(disconnecting.iter().map(|target| (target, Gone::Skipped)))
+        {
             self.require_paired_board_permission(
                 user_id,
                 &before.workspace_id,
                 target_id,
                 ContainerPermission::ManageProperties,
+                gone,
                 PAIRED_BOARD_PROPERTIES_DENIED,
             )
             .await?;
@@ -131,6 +141,9 @@ impl App {
     /// `board`:
     /// - two-way (`paired_property_id.is_some()`): requires `ManageCards` (Edit) on target,
     /// - one-way cross-board: requires `View` on target.
+    ///
+    /// A target board that is no longer there (in the trash, or gone) asks nothing: no
+    /// card of it is written, and a value names only cards that are there.
     ///
     /// # Errors
     ///
@@ -175,6 +188,7 @@ impl App {
                 &board.workspace_id,
                 target_board_id,
                 perm,
+                Gone::Skipped,
                 denial,
             )
             .await?;
@@ -188,13 +202,17 @@ impl App {
         workspace_id: &str,
         target_board_id: &str,
         permission: ContainerPermission,
+        gone: Gone,
         denial: &str,
     ) -> Result<(), AppError> {
         if !is_id(target_board_id) {
             return Err(AppError::not_found("board"));
         }
         let Some(access) = self.container_access(user_id, target_board_id).await? else {
-            return Err(AppError::not_found("board"));
+            return match gone {
+                Gone::Skipped => Ok(()),
+                Gone::Refused => Err(AppError::not_found("board")),
+            };
         };
         if !access.grant.sees()
             || access.container.workspace_id != workspace_id
@@ -213,6 +231,15 @@ impl App {
     }
 }
 
+/// What a check of a paired board does with one that is no longer there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gone {
+    /// It asks nothing of it: what is written of the pair is on the board checked.
+    Skipped,
+    /// It refuses it as a board that is not there (404).
+    Refused,
+}
+
 fn touches_any_pairing(before: &Container, patch: &ContainerPatch) -> bool {
     if patch
         .updated_card_properties
@@ -228,15 +255,29 @@ fn touches_any_pairing(before: &Container, patch: &ContainerPatch) -> bool {
     })
 }
 
-fn touched_paired_boards(before: &Container, patch: &ContainerPatch) -> BTreeSet<String> {
-    let mut targets = BTreeSet::new();
+/// The target boards whose pairing `patch` writes: those it pairs anew or names the
+/// reciprocal property of, and those whose pairing it disconnects (a relation property
+/// deleted, or paired elsewhere).
+fn touched_paired_boards(
+    before: &Container,
+    patch: &ContainerPatch,
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut pairing = BTreeSet::new();
     for prop in &patch.updated_card_properties {
-        if let Some(target) = &prop.paired_board_id
-            && target != &before.id
-        {
-            targets.insert(target.clone());
+        let Some(target) = &prop.paired_board_id else {
+            continue;
+        };
+        let kept = before.card_properties.iter().any(|old| {
+            old.id == prop.id
+                && old.property_type == PropertyType::Relation
+                && old.paired_board_id == prop.paired_board_id
+                && old.paired_property_id == prop.paired_property_id
+        });
+        if target != &before.id && (!kept || patch.paired_property_names.contains_key(&prop.id)) {
+            pairing.insert(target.clone());
         }
     }
+    let mut disconnecting = BTreeSet::new();
     for old in &before.card_properties {
         let Some(old_target) = &old.paired_board_id else {
             continue;
@@ -255,9 +296,9 @@ fn touched_paired_boards(before: &Container, patch: &ContainerPatch) -> BTreeSet
                     && new_prop.paired_board_id == old.paired_board_id
                     && new_prop.paired_property_id == old.paired_property_id
             });
-        if !unchanged {
-            targets.insert(old_target.clone());
+        if !unchanged && !pairing.contains(old_target) {
+            disconnecting.insert(old_target.clone());
         }
     }
-    targets
+    (pairing, disconnecting)
 }

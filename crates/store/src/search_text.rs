@@ -78,7 +78,7 @@ fn needles(word: &str) -> (String, Option<String>) {
 /// Adds the condition, in parentheses, that the column `column` of `b`, with its ASCII
 /// letters in lower case and no other letter changed, holds `word` in one of its
 /// [`needles`]. `lower` changes ASCII letters alone under the collation `C`.
-fn push_holds(sql: &mut Sql, column: &'static str, word: &str) {
+pub(crate) fn push_holds(sql: &mut Sql, column: &'static str, word: &str) {
     let (composed, decomposed) = needles(word);
     sql.push("(");
     push_holds_needle(sql, column, composed);

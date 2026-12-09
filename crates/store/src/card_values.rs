@@ -1,4 +1,14 @@
-//! Card property value, relation target, and Gantt dependency checks on block writes.
+//! The checks of the card property values and view filter/dependency rules a write gives
+//! a block, beyond their shape ([`fvoci_model::Block::validate`]): what fits the kinds
+//! of the board's properties, what a card relation names, and
+//! whether an active Gantt dependency relation stays acyclic.
+//!
+//! A relation value names cards of the block's board, in the trash or out of it, or of
+//! the board its property is paired with (`pairedBoardId`), whose cards the server let
+//! the writer name. Which ones it names is asked once every block of a write is stored,
+//! so that two new cards of one write may name each other. A card of any other board is
+//! answered as one that is not there at all: who may not see that board learns nothing
+//! of it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -19,6 +29,8 @@ use crate::error::StoreError;
 /// trash): within what PostgreSQL binds in one statement.
 const LOOKUP_CHUNK: usize = 500;
 
+/// The cards a relation value of a written block names that it did not name before:
+/// those are asked for when the write is stored ([`check_named_cards`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NamedCards {
     block_id: String,
@@ -332,11 +344,17 @@ async fn check_gantt_dependency_cycles(
     Ok(())
 }
 
-/// Checks that restored blocks close no cycle in an active Gantt dependency relation.
+/// Checks, once every block a restore brings back is live again, that they close no
+/// cycle of an active Gantt dependency relation of their board, as a write of a card's
+/// value or of a view's dependency would not (`check_named_cards`, `check_written_view`):
+/// a value may name a card in the trash, so a cycle can wait there for its last card.
+/// A card that came back closes no cycle through itself; a Gantt view that came back
+/// makes its relation active, which no cycle of the board may then be in.
 ///
 /// # Errors
 ///
-/// Returns [`StoreError::NotRestorable`] naming the block that would close the cycle.
+/// Returns [`StoreError::NotRestorable`] naming the block that would close the cycle;
+/// the caller's transaction then brings nothing back.
 pub(crate) async fn check_restored_dependencies(
     scope: &mut Scope<'_>,
     restored: &[Block],
@@ -498,7 +516,10 @@ async fn types_on_board(
     Ok(types)
 }
 
-/// Clears malformed fields, mismatched property values, and invalid relation entries.
+/// Clears what copied blocks can no longer be stored with: malformed fields
+/// ([`Block::drop_malformed_fields`]), the values of cards that no longer fit their
+/// board's definitions, as [`fvoci_model::clear_values_of_another_kind`] does, and of
+/// relation values what a write would refuse ([`tidy_copied_relations`]).
 pub(crate) fn clear_copied_values(blocks: &mut [Block], definitions: &[CardPropertyDefinition]) {
     for block in blocks {
         block.drop_malformed_fields();

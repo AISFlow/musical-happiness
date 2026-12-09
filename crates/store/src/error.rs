@@ -155,6 +155,12 @@ pub enum StoreError {
     #[error("{0} is taken")]
     Conflict(Taken),
 
+    /// The boards a write spans were paired with another board while it waited for them,
+    /// on every attempt it made to hold them all: nothing of it was written, and it may be
+    /// sent again.
+    #[error("the boards of the write were paired anew while it waited for them")]
+    PairingsChanged,
+
     /// A personal API token was to reach a workspace its maker no longer works in (left
     /// it, was made its guest, or it went to the trash): nothing of the token is stored.
     #[error("the maker of the token no longer works in workspace {0}")]

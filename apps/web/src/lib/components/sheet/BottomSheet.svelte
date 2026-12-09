@@ -31,7 +31,7 @@
     tall?: boolean;
     onOpenChange?: (open: boolean) => void;
     /** Where the focus goes once the sheet has closed: what opened it. */
-    returnFocus?: () => HTMLElement | null | undefined;
+    returnFocus?: () => HTMLElement | SVGElement | null | undefined;
     /** Once the sheet has closed and given the focus back. */
     onClosed?: () => void;
     children: Snippet;

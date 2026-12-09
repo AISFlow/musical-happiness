@@ -1,8 +1,17 @@
 //! Bounded background sweep materializing due recurring `board_card_templates`.
+//!
+//! The server decides of each due template whether it may run ([`DueRun`]): whether its
+//! author could still make its card by hand, and what its body is. A run that is not let
+//! through, or whose card cannot be made, is skipped to the template's next run, so that
+//! it is not the first due row of every sweep after it, ahead of the templates that can
+//! run. A run that failed for a reason that passes (the database, or boards paired while
+//! the run waited for them) stays due for the next sweep.
 
 use std::collections::BTreeSet;
+use std::fmt::Display;
+use std::future::Future;
 
-use fvoci_model::board_template::{BoardCardTemplate, TemplateRecurrence, render_title_pattern};
+use fvoci_model::board_template::{BoardCardTemplate, render_title_pattern};
 use fvoci_model::{Block, Body, Container, ContainerKind, clear_values_of_another_kind};
 
 use super::row::{TEMPLATE_COLUMNS, build_card_block, template_from_row};
@@ -17,7 +26,7 @@ use crate::db::{Id, OptTime, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::Telling;
-use crate::relation_sync::{self, SyncAttempt};
+use crate::relation_sync::{self, MAX_LOCK_ATTEMPTS, SyncAttempt};
 
 /// Maximum due recurring templates processed in a single sweep tick.
 pub const TEMPLATE_SWEEP_LIMIT: usize = 50;
@@ -40,110 +49,192 @@ pub struct MaterializedTemplateCard {
     pub extra_changed: Vec<Block>,
 }
 
+/// A recurring card template whose run is due, as the sweep read it before it asks
+/// whether the run may make its card ([`DueRun`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DueCardTemplate {
+    /// The organization of the template's board.
+    pub org_id: String,
+    /// The template.
+    pub template: BoardCardTemplate,
+}
+
+/// Whether the due run of a template makes its card.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DueRun {
+    /// It does, with this body (none for a template without one).
+    Make(Option<Body>),
+    /// It does not, for the reason given: the run is skipped to the next.
+    Skip(String),
+}
+
 impl Store {
     /// Materializes up to `limit.min(TEMPLATE_SWEEP_LIMIT)` due recurring board card
-    /// templates where `next_run_at <= now_millis`, claiming each with
-    /// `FOR UPDATE SKIP LOCKED` and advancing `next_run_at` idempotently inside the same
-    /// transaction.
+    /// templates where `next_run_at <= now_millis`, oldest due first, each in its own
+    /// transaction that claims it with `FOR UPDATE SKIP LOCKED` and advances
+    /// `next_run_at` with the card it makes.
+    ///
+    /// `admit` says of each whether its run makes its card ([`DueRun`]), with a future
+    /// that holds what it needs of the template; a run it skips, and one whose card
+    /// cannot be made, is skipped to the template's next run. A run `admit` fails, or
+    /// that fails for a reason that passes, stays due.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Database`] if reading the candidate list fails. Individual
-    /// template failures are logged and skipped so one broken board never blocks others.
-    pub async fn sweep_due_card_templates<F>(
+    /// Returns [`StoreError::Database`] if reading the due templates fails. What fails of
+    /// one template is logged and skipped, so one broken board never blocks others.
+    pub async fn sweep_due_card_templates<E, F>(
         &self,
         now_millis: i64,
         limit: usize,
-        parse_markdown: F,
+        admit: impl Fn(&DueCardTemplate) -> F,
     ) -> Result<Vec<MaterializedTemplateCard>, StoreError>
     where
-        F: Fn(&str) -> Option<Body>,
+        E: Display,
+        F: Future<Output = Result<DueRun, E>>,
     {
         let bounded = i64::try_from(limit.min(TEMPLATE_SWEEP_LIMIT)).unwrap_or(50);
         if bounded <= 0 {
             return Ok(Vec::new());
         }
-        let candidates: Vec<(String, String, String)> = self
-            .with_conn(async |scope| {
-                let mut sql = scope.sql(
-                    "SELECT b.org_id, b.id, b.board_id FROM board_card_templates AS b \
-                     JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.board_id \
-                     JOIN workspaces AS t ON t.org_id = c.org_id AND t.id = c.workspace_id \
-                     JOIN organizations AS o ON o.id = t.org_id \
-                     WHERE b.next_run_at IS NOT NULL AND b.next_run_at <= ",
-                );
-                sql.bind(Time(now_millis))
-                    .push(
-                        " AND c.kind = 'board' AND c.is_template = false \
-                         AND t.deleted_at IS NULL AND o.deleted_at IS NULL \
-                         AND o.is_system = false AND t.is_system = false \
-                         ORDER BY b.next_run_at ASC, b.id ASC LIMIT ",
-                    )
-                    .bind(bounded);
-                scope
-                    .fetch_all(sql)
-                    .await?
-                    .iter()
-                    .map(|row| Ok((row.id(0)?, row.id(1)?, row.id(2)?)))
-                    .collect()
-            })
-            .await?;
-
+        let candidates = self.due_card_templates(now_millis, bounded).await?;
         let mut materialized = Vec::with_capacity(candidates.len());
         for (org_id, template_id, board_id) in candidates {
-            match self
-                .materialize_one_due(
-                    &org_id,
-                    &board_id,
-                    &template_id,
-                    now_millis,
-                    &parse_markdown,
-                )
-                .await
-            {
+            let run = self
+                .run_due_card_template(&org_id, &board_id, &template_id, now_millis, &admit)
+                .await;
+            match run {
                 Ok(Some(item)) => materialized.push(item),
                 Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(
-                        %error,
-                        org_id = %org_id,
-                        board_id = %board_id,
-                        template_id = %template_id,
-                        "recurring card template materialization failed; skipping"
-                    );
-                }
+                Err(error) => tracing::warn!(
+                    %error,
+                    org_id = %org_id,
+                    board_id = %board_id,
+                    template_id = %template_id,
+                    "recurring card template run failed; it stays due"
+                ),
             }
         }
         Ok(materialized)
     }
 
-    async fn materialize_one_due<F>(
+    /// The organization, identifier and board of the recurring templates due at
+    /// `now_millis` on live boards, at most `limit`, oldest due first.
+    async fn due_card_templates(
+        &self,
+        now_millis: i64,
+        limit: i64,
+    ) -> Result<Vec<(String, String, String)>, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql(
+                "SELECT b.org_id, b.id, b.board_id FROM board_card_templates AS b \
+                 JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.board_id \
+                 JOIN workspaces AS t ON t.org_id = c.org_id AND t.id = c.workspace_id \
+                 JOIN organizations AS o ON o.id = t.org_id \
+                 WHERE b.next_run_at IS NOT NULL AND b.next_run_at <= ",
+            );
+            sql.bind(Time(now_millis))
+                .push(
+                    " AND c.kind = 'board' AND c.is_template = false \
+                     AND t.deleted_at IS NULL AND o.deleted_at IS NULL \
+                     AND o.is_system = false AND t.is_system = false \
+                     ORDER BY b.next_run_at ASC, b.id ASC LIMIT ",
+                )
+                .bind(limit);
+            scope
+                .fetch_all(sql)
+                .await?
+                .iter()
+                .map(|row| Ok((row.id(0)?, row.id(1)?, row.id(2)?)))
+                .collect()
+        })
+        .await
+    }
+
+    /// Runs one due template: asks `admit`, then makes its card, or skips the run.
+    async fn run_due_card_template<E, F>(
         &self,
         org_id: &str,
         board_id: &str,
         template_id: &str,
         now_millis: i64,
-        parse_markdown: &F,
+        admit: &impl Fn(&DueCardTemplate) -> F,
     ) -> Result<Option<MaterializedTemplateCard>, StoreError>
     where
-        F: Fn(&str) -> Option<Body>,
+        E: Display,
+        F: Future<Output = Result<DueRun, E>>,
     {
         let org_store = self.for_org(org_id)?;
+        let Some(template) = org_store
+            .get_board_card_template(board_id, template_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let due = DueCardTemplate {
+            org_id: org_id.to_owned(),
+            template,
+        };
+        let skipped = |reason: &dyn Display| {
+            tracing::warn!(
+                %reason,
+                org_id = %org_id,
+                board_id = %board_id,
+                template_id = %template_id,
+                "recurring card template run skipped to its next run"
+            );
+        };
+        let body = match admit(&due).await {
+            Ok(DueRun::Make(body)) => body,
+            Ok(DueRun::Skip(reason)) => {
+                skipped(&reason);
+                org_store
+                    .skip_due_run(board_id, template_id, now_millis)
+                    .await?;
+                return Ok(None);
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    org_id = %org_id,
+                    board_id = %board_id,
+                    template_id = %template_id,
+                    "whether a recurring card template may run could not be told; it stays due"
+                );
+                return Ok(None);
+            }
+        };
+        match org_store
+            .make_due_card(org_id, &due.template, now_millis, body)
+            .await
+        {
+            Err(error) if !error.passes() => {
+                skipped(&error);
+                org_store
+                    .skip_due_run(board_id, template_id, now_millis)
+                    .await?;
+                Ok(None)
+            }
+            made => made,
+        }
+    }
+
+    /// Makes the card of a due run of `template`, as it was when it was let through: in
+    /// one transaction that claims the run, advances it, and makes and syncs the card.
+    async fn make_due_card(
+        &self,
+        org_id: &str,
+        template: &BoardCardTemplate,
+        now_millis: i64,
+        body: Option<Body>,
+    ) -> Result<Option<MaterializedTemplateCard>, StoreError> {
         let mut extra_boards = BTreeSet::new();
-        for _ in 0..3 {
+        for _ in 0..MAX_LOCK_ATTEMPTS {
             let extra = extra_boards.clone();
-            let attempt = org_store
+            let body = body.clone();
+            let attempt = self
                 .transaction(async |scope| {
-                    claim_and_materialize(
-                        scope,
-                        org_id,
-                        board_id,
-                        template_id,
-                        now_millis,
-                        parse_markdown,
-                        &extra,
-                    )
-                    .await
+                    claim_and_make(scope, org_id, template, now_millis, body, &extra).await
                 })
                 .await?;
             match attempt {
@@ -151,30 +242,91 @@ impl Store {
                 SyncAttempt::RetryWith(more) => extra_boards.extend(more),
             }
         }
-        Ok(None)
+        Err(StoreError::PairingsChanged)
+    }
+
+    /// Skips the due run of a template to its next run, if it is still due.
+    async fn skip_due_run(
+        &self,
+        board_id: &str,
+        template_id: &str,
+        now_millis: i64,
+    ) -> Result<(), StoreError> {
+        self.transaction(async |scope| {
+            containers::lock_container(scope, board_id).await?;
+            claim_due_run(scope, board_id, template_id, now_millis, None).await?;
+            Ok(())
+        })
+        .await
     }
 }
 
-async fn claim_and_materialize<F>(
+impl StoreError {
+    /// Whether a run that failed with this may make its card when it is tried again: the
+    /// database did not answer, or boards were paired while the run waited for them.
+    fn passes(&self) -> bool {
+        self.is_busy()
+            || matches!(
+                self,
+                Self::PairingsChanged
+                    | Self::Database(sqlx::Error::PoolClosed | sqlx::Error::Io(_))
+            )
+    }
+}
+
+async fn claim_and_make(
     scope: &mut Scope<'_>,
     org_id: &str,
-    board_id: &str,
-    template_id: &str,
+    template: &BoardCardTemplate,
     now_millis: i64,
-    parse_markdown: &F,
+    body: Option<Body>,
     extra_boards: &BTreeSet<String>,
-) -> Result<SyncAttempt<Option<MaterializedTemplateCard>>, StoreError>
-where
-    F: Fn(&str) -> Option<Body>,
-{
-    let locked = relation_sync::lock_with_paired_boards(scope, &[board_id], extra_boards).await?;
+) -> Result<SyncAttempt<Option<MaterializedTemplateCard>>, StoreError> {
+    let board_id = template.board_id.as_str();
+    let locked =
+        match relation_sync::lock_with_paired_boards(scope, &[board_id], extra_boards).await? {
+            SyncAttempt::Done(locked) => locked,
+            SyncAttempt::RetryWith(more) => return Ok(SyncAttempt::RetryWith(more)),
+        };
     let Some(board) = containers::find_container(scope, board_id).await? else {
         return Ok(SyncAttempt::Done(None));
     };
     if board.kind != ContainerKind::Board || board.is_template {
         return Ok(SyncAttempt::Done(None));
     }
+    // The template as it was let through: one written since waits for the next sweep.
+    let claimed = claim_due_run(
+        scope,
+        board_id,
+        &template.id,
+        now_millis,
+        Some(template.updated_at),
+    )
+    .await?;
+    let Some((claimed, scheduled_at)) = claimed else {
+        return Ok(SyncAttempt::Done(None));
+    };
+    let run = DueCard {
+        org_id,
+        template: &claimed,
+        scheduled_at,
+        now_millis,
+    };
+    run.make(scope, board, body, &locked)
+        .await
+        .map(SyncAttempt::Done)
+}
 
+/// Claims the due run of a template, if it is due at `now_millis` and nobody else holds
+/// it (and, given `updated_at`, it is as it was then), and advances it past
+/// `now_millis` and the time it was due: the template, and when its run was due.
+async fn claim_due_run(
+    scope: &mut Scope<'_>,
+    board_id: &str,
+    template_id: &str,
+    now_millis: i64,
+    updated_at: Option<i64>,
+) -> Result<Option<(BoardCardTemplate, i64)>, StoreError> {
     let mut claim_sql = scope.sql([
         "SELECT ",
         TEMPLATE_COLUMNS,
@@ -187,14 +339,17 @@ where
             " AND next_run_at IS NOT NULL AND next_run_at <= ",
             Time(now_millis),
         );
+    if let Some(updated_at) = updated_at {
+        claim_sql.push_bind(" AND updated_at = ", Time(updated_at));
+    }
     let skip_lock = scope.skipping_held(RowLock::Update);
     claim_sql.push_lock(skip_lock);
     let Some(row) = scope.fetch_optional(claim_sql).await? else {
-        return Ok(SyncAttempt::Done(None));
+        return Ok(None);
     };
     let template = template_from_row(&row)?;
-    let Some(recurrence) = template.recurrence.clone() else {
-        return Ok(SyncAttempt::Done(None));
+    let Some(recurrence) = &template.recurrence else {
+        return Ok(None);
     };
     let scheduled_at = template.next_run_at.unwrap_or(now_millis);
     let next_run_at = recurrence.next_run_after(now_millis.max(scheduled_at));
@@ -206,89 +361,75 @@ where
         .push_bind(" WHERE id = ", Id(template_id))
         .push_bind(" AND board_id = ", Id(board_id));
     scope.execute(advance_sql).await?;
-
-    materialize_claimed_card(
-        scope,
-        org_id,
-        board,
-        &template,
-        &recurrence,
-        now_millis,
-        parse_markdown,
-        &locked,
-    )
-    .await
+    Ok(Some((template, scheduled_at)))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "single transaction step writing a claimed recurring template card"
-)]
-async fn materialize_claimed_card<F>(
-    scope: &mut Scope<'_>,
-    org_id: &str,
-    board: Container,
-    template: &BoardCardTemplate,
-    recurrence: &TemplateRecurrence,
+/// A claimed run of a template, and when it was due: what its card is made of.
+struct DueCard<'a> {
+    org_id: &'a str,
+    template: &'a BoardCardTemplate,
+    scheduled_at: i64,
     now_millis: i64,
-    parse_markdown: &F,
-    locked: &BTreeSet<String>,
-) -> Result<SyncAttempt<Option<MaterializedTemplateCard>>, StoreError>
-where
-    F: Fn(&str) -> Option<Body>,
-{
-    let author_id = live_author_id(scope, &template.created_by).await?;
-    let title = render_title_pattern(
-        &template.title_pattern,
-        &template.name,
-        now_millis,
-        Some(&recurrence.tz),
-    );
-    let mut properties = template.default_properties.clone();
-    clear_values_of_another_kind(&mut properties, &board.card_properties);
-    let body = if template.body_markdown.trim().is_empty() {
-        None
-    } else {
-        parse_markdown(&template.body_markdown)
-    };
-    let card = build_card_block(&board, template, title, String::new(), properties, body);
-    let mut cards = [card];
-    card_values::clear_copied_values(&mut cards, &board.card_properties);
-    card_values::keep_cards_of_board(scope, &mut cards, &board.id, &board.card_properties).await?;
-    let [mut card] = cards;
+}
 
-    let how = Written {
-        new_files: NewBodyFiles::Unchecked,
-        body_write: BodyWrite::Whole,
-        telling: Telling::Nobody,
-    };
-    let named =
-        blocks::insert_block_at(scope, &mut card, &author_id, Some(now_millis), how).await?;
-    card_room::refresh_renumbered(scope, std::slice::from_mut(&mut card)).await?;
-    card_values::check_named_cards(scope, &named).await?;
-    let synced = match relation_sync::sync_cards_after_write(
-        scope,
-        &[(None, card.clone())],
-        locked,
-        &author_id,
-    )
-    .await?
-    {
-        SyncAttempt::Done(blocks) => blocks,
-        SyncAttempt::RetryWith(more) => return Ok(SyncAttempt::RetryWith(more)),
-    };
-    let mut extra_changed = settle_written(scope, std::slice::from_mut(&mut card)).await?;
-    extra_changed.extend(synced);
-    extra_changed.extend(card_room::take_renumbered(scope, [card.id.as_str()]).await?);
+impl DueCard<'_> {
+    /// Makes the card on `board`, the template's, in the name of its author, and syncs
+    /// the relations it names on the boards of `locked`.
+    async fn make(
+        &self,
+        scope: &mut Scope<'_>,
+        board: Container,
+        body: Option<Body>,
+        locked: &BTreeSet<String>,
+    ) -> Result<Option<MaterializedTemplateCard>, StoreError> {
+        let template = self.template;
+        let author_id = live_author_id(scope, &template.created_by).await?;
+        // Titled for when it was due, not for when the sweep came to it.
+        let title = render_title_pattern(
+            &template.title_pattern,
+            &template.name,
+            self.scheduled_at,
+            template.recurrence.as_ref().map(|rec| rec.tz.as_str()),
+        );
+        let mut properties = template.default_properties.clone();
+        clear_values_of_another_kind(&mut properties, &board.card_properties);
+        let card = build_card_block(&board, template, title, String::new(), properties, body);
+        let mut cards = [card];
+        card_values::clear_copied_values(&mut cards, &board.card_properties);
+        card_values::keep_cards_of_board(scope, &mut cards, &board.id, &board.card_properties)
+            .await?;
+        let [mut card] = cards;
 
-    Ok(SyncAttempt::Done(Some(MaterializedTemplateCard {
-        org_id: org_id.to_owned(),
-        workspace_id: board.workspace_id,
-        board_id: board.id,
-        template_id: template.id.clone(),
-        card,
-        extra_changed,
-    })))
+        let how = Written {
+            new_files: NewBodyFiles::Recorded,
+            body_write: BodyWrite::Whole,
+            telling: Telling::Nobody,
+        };
+        let named =
+            blocks::insert_block_at(scope, &mut card, &author_id, Some(self.now_millis), how)
+                .await?;
+        card_room::refresh_renumbered(scope, std::slice::from_mut(&mut card)).await?;
+        card_values::check_named_cards(scope, &named).await?;
+        let synced = relation_sync::sync_cards_after_write(
+            scope,
+            &[(None, card.clone())],
+            locked,
+            &author_id,
+        )
+        .await?;
+        let mut extra_changed = settle_written(scope, std::slice::from_mut(&mut card)).await?;
+        extra_changed.extend(synced);
+        extra_changed.extend(card_room::take_renumbered(scope, [card.id.as_str()]).await?);
+
+        Ok(Some(MaterializedTemplateCard {
+            org_id: self.org_id.to_owned(),
+            workspace_id: board.workspace_id,
+            board_id: board.id,
+            template_id: template.id.clone(),
+            card,
+            extra_changed,
+        }))
+    }
 }
 
 async fn live_author_id(scope: &mut Scope<'_>, candidate: &str) -> Result<String, StoreError> {

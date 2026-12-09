@@ -4,11 +4,20 @@
 //! - Two-way board relations permission checks (Edit on BOTH boards), reciprocal sync & public-link redaction
 //! - Project unique card IDs (`PREFIX-123`) across Card DTOs, `#LAB-42` references, and workspace search
 
+use fvoci_model::board_template::render_title_pattern;
 use fvoci_model::{Container, ContainerRole, ContainerVisibility, OrgKind, UserWorkspace, new_id};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS};
+
+#[path = "board_templates/failed_runs.rs"]
+mod failed_runs;
+#[path = "board_templates/pairs.rs"]
+mod pairs;
+
+/// A day, in milliseconds.
+const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 
 #[tokio::test]
 async fn card_templates_crud_instantiate_diary_rejection_and_visibility() {
@@ -245,6 +254,8 @@ async fn recurring_template_sweep_through_app_creates_card_once() {
         .await
         .created_json();
     let due_at = created["nextRunAt"].as_i64().expect("nextRunAt");
+    // The server was down for two days: the card it makes late is of the day it was due.
+    let late = due_at + 2 * DAY_MILLIS;
 
     assert_eq!(
         ts.app
@@ -255,14 +266,14 @@ async fn recurring_template_sweep_through_app_creates_card_once() {
     );
     assert_eq!(
         ts.app
-            .sweep_due_card_templates(due_at)
+            .sweep_due_card_templates(late)
             .await
             .expect("sweep due"),
         1
     );
     assert_eq!(
         ts.app
-            .sweep_due_card_templates(due_at)
+            .sweep_due_card_templates(late)
             .await
             .expect("idempotent retry"),
         0
@@ -275,11 +286,15 @@ async fn recurring_template_sweep_through_app_creates_card_once() {
         .ok_json();
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0]["cardKey"], json!("OPS-1"));
-    assert!(
-        cards[0]["title"]
-            .as_str()
-            .expect("title")
-            .starts_with("점검 ")
+    assert_eq!(
+        cards[0]["title"],
+        json!(render_title_pattern(
+            "점검 {{date}}",
+            "",
+            due_at,
+            Some("Asia/Seoul")
+        )),
+        "titled with the day it was due, not the day the sweep ran"
     );
     ts.teardown().await;
 }

@@ -838,7 +838,7 @@ impl From<StoreError> for AppError {
                 tracing::debug!(%error, "a request gave a time no database holds");
                 Self::bad_request("a time in the request is out of range")
             }
-            StoreError::Conflict(_) => Self::conflict(error),
+            StoreError::Conflict(_) | StoreError::PairingsChanged => Self::conflict(error),
             StoreError::OverPlan(over) => Self::from(over),
             StoreError::NotRestorable {
                 source: source @ BlockError::DayTaken { .. },

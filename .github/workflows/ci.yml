@@ -60,7 +60,7 @@ jobs:
   # Which jobs this run may skip. A job below runs unless its id is in the list.
   plan:
     name: plan
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -87,7 +87,7 @@ jobs:
   # The S3 tests and the checks of the workflows run whatever became of the check.
   rust-check:
     name: cargo xtask check, the S3 tests and the workflows
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -158,7 +158,7 @@ jobs:
     name: cargo xtask test (PostgreSQL) (${{ matrix.shard }}/3)
     needs: plan
     if: ${{ !contains(needs.plan.outputs.skip, '"rust-postgres"') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -189,7 +189,7 @@ jobs:
     name: cargo xtask test (PostgreSQL 17 and 19, store)
     needs: plan
     if: ${{ !contains(needs.plan.outputs.skip, '"rust-postgres-versions"') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -242,7 +242,7 @@ jobs:
     name: web check and storybook
     needs: plan
     if: ${{ !contains(needs.plan.outputs.skip, '"web-check"') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -270,7 +270,7 @@ jobs:
     name: web test
     needs: plan
     if: ${{ !contains(needs.plan.outputs.skip, '"web-unit"') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -286,7 +286,7 @@ jobs:
     name: web build
     needs: plan
     if: ${{ !contains(needs.plan.outputs.skip, '"web-build"') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -311,7 +311,7 @@ jobs:
     name: web e2e (${{ matrix.shard }}/3)
     needs: [plan, web-build]
     if: ${{ !contains(needs.plan.outputs.skip, '"web-e2e"') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -348,7 +348,7 @@ jobs:
     name: web e2e:apple (${{ matrix.shard }}/10)
     needs: [plan, web-build]
     if: ${{ !contains(needs.plan.outputs.skip, '"web-e2e-apple"') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -386,7 +386,7 @@ jobs:
     name: web e2e:live
     needs: [plan, web-build]
     if: ${{ !contains(needs.plan.outputs.skip, '"web-e2e-live"') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -438,7 +438,7 @@ jobs:
       - web-e2e
       - web-e2e-apple
       - web-e2e-live
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

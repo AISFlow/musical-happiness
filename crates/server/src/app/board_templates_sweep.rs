@@ -2,15 +2,24 @@
 //! materializes due `board_card_templates` across every live organization, and
 //! broadcasts each created card behind its organization's tenant wall. Nothing that
 //! answers a user request works through this module.
+//!
+//! A due template makes its card only as its author could make it by hand
+//! (`instantiateBoardCardTemplate`): while they may make cards on its board and edit
+//! the cards its two-way relation values sync, and with a body that is Markdown naming
+//! only files of the board. A run that fails those checks is skipped to the next.
 
 use std::time::Duration;
 
-use fvoci_store::{MaterializedTemplateCard, TEMPLATE_SWEEP_LIMIT};
+use fvoci_model::Body;
+use fvoci_model::board_template::BoardCardTemplate;
+use fvoci_store::{DueCardTemplate, DueRun, MaterializedTemplateCard, TEMPLATE_SWEEP_LIMIT};
 
+use super::App;
+use super::board_templates::{INSTANTIATE_CARD_TEMPLATE_DENIED, template_body};
 use super::changes::Changes;
-use super::{App, body_of_markdown};
 use crate::auth::now_millis;
 use crate::error::AppError;
+use crate::permissions::ContainerPermission;
 use crate::scheduler::RecurringTask;
 
 /// Interval between scheduled recurring card-template sweeps (1 minute).
@@ -50,10 +59,9 @@ impl App {
         app.require_server_lock()?;
         let created = app
             .store()
-            .sweep_due_card_templates(now_millis, TEMPLATE_SWEEP_LIMIT, |markdown| {
-                body_of_markdown(None, markdown)
-                    .ok()
-                    .and_then(fvoci_model::BodyChange::into_body)
+            .sweep_due_card_templates(now_millis, TEMPLATE_SWEEP_LIMIT, |due| {
+                let (app, due) = (self.clone(), due.clone());
+                async move { app.admit_due_card_template(&due).await }
             })
             .await?;
         let count = created.len();
@@ -91,5 +99,44 @@ impl App {
             Ok(count) => tracing::info!(count, "recurring card templates created cards"),
             Err(error) => tracing::error!(%error, "unable to sweep recurring card templates"),
         }
+    }
+
+    /// Whether the due run of a template makes its card: a refusal of the checks of
+    /// [`App::check_due_card_template`] skips it, and a failure of the server's leaves it
+    /// due.
+    async fn admit_due_card_template(&self, due: &DueCardTemplate) -> Result<DueRun, AppError> {
+        let within = self.in_organization(&due.org_id)?;
+        match within.check_due_card_template(&due.template).await {
+            Ok(body) => Ok(DueRun::Make(body)),
+            Err(refused) if refused.is_client_error() => Ok(DueRun::Skip(refused.to_string())),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Checks a due template as `instantiateBoardCardTemplate` checks a request of its
+    /// author, and returns its body.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 if its author may no longer make cards on its board (they left it, its
+    /// workspace or its organization, or are gone), what
+    /// [`App::check_card_relation_permissions`] refuses of its default values, and 400 for
+    /// a body that is no Markdown or names a file that is not of the board.
+    async fn check_due_card_template(
+        &self,
+        template: &BoardCardTemplate,
+    ) -> Result<Option<Body>, AppError> {
+        let author = template.created_by.as_str();
+        let board = self
+            .container_access(author, &template.board_id)
+            .await?
+            .filter(|access| access.grant.allows(ContainerPermission::ManageCards))
+            .ok_or_else(|| AppError::forbidden(INSTANTIATE_CARD_TEMPLATE_DENIED))?
+            .container;
+        self.check_card_relation_permissions(author, &board, &template.default_properties, &[])
+            .await?;
+        let body = template_body(&template.body_markdown)?;
+        self.check_body_files(&board.id, body.as_ref()).await?;
+        Ok(body)
     }
 }

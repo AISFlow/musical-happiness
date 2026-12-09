@@ -4,13 +4,13 @@
 use std::collections::HashMap;
 
 use fvoci_model::{
-    Block, BlockPatch, BlockType, CardRevertBatch, CardRevertItem, Container, PropertyChanges,
-    RECURRED_TO_FIELD, RECURRENCE_FIELD, Recurrence, RecurrenceMode, RefusalReason, Refusals,
-    is_card_done,
+    Block, BlockPatch, BlockType, CardRevertBatch, CardRevertItem, Container, ContainerKind,
+    PropertyChanges, RECURRED_TO_FIELD, RECURRENCE_FIELD, Recurrence, RecurrenceMode,
+    RefusalReason, Refusals, is_card_done,
 };
 use serde_json::Value;
 
-use super::{blocks_in_order, lock_live_board};
+use super::blocks_in_order;
 use crate::blocks::{self, patch_block, patch_block_naming};
 use crate::board_automations;
 use crate::body_versions::BodyWrite;
@@ -21,7 +21,7 @@ use crate::containers;
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
 use crate::notification_noting::Telling;
-use crate::{Store, trash, webhook_outbox};
+use crate::{Store, relation_sync, trash, webhook_outbox};
 
 /// What [`Store::revert_cards`] wrote.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -35,7 +35,8 @@ pub struct RevertedCardBlocks {
     pub deleted_next_ids: Vec<String>,
     /// The other cards of the board the write numbered anew, as they are stored: a card
     /// set back to completed makes its next card again, which goes last
-    /// ([`Store::insert_blocks_renumbering`]).
+    /// ([`Store::insert_blocks_renumbering`]); and the cards of paired boards whose
+    /// two-way links the cards set back changed.
     pub renumbered: Vec<Block>,
     /// The next cards made by the cards set back to done that make their next card
     /// (`spawn_next`), in the order of the request: a card that names another next card
@@ -73,8 +74,11 @@ impl Store {
     ) -> Result<RevertedCardBlocks, StoreError> {
         batch.check_request()?;
         self.transaction(async |scope| {
-            lock_live_board(scope, board_id).await?;
+            let locked = relation_sync::lock_board_with_paired(scope, board_id).await?;
             let board = containers::get_container(scope, board_id).await?;
+            if board.kind != ContainerKind::Board {
+                return Err(StoreError::not_found(format_args!("board ID={board_id}")));
+            }
             let live = live_cards(scope, board_id, &batch.cards).await?;
             let mut reverted = RevertedCardBlocks::default();
             let mut placed: Vec<(String, String)> = Vec::new();
@@ -123,6 +127,16 @@ impl Store {
                 .map(|item| item.card_id.clone())
                 .collect();
             reverted.cards = blocks_in_order(scope, board_id, &ids).await?;
+            // The two-way links a card got back, lost, or gave a next card it made again,
+            // are mirrored on the paired boards held with the board.
+            let written = reverted
+                .cards
+                .iter()
+                .map(|card| (live.get(&card.id).cloned(), card.clone()))
+                .collect();
+            let written = relation_sync::with_next_cards(scope, written).await?;
+            let linked_back =
+                relation_sync::sync_cards_after_write(scope, &written, &locked, user_id).await?;
             // What the rules of the board change of the cards set back is read into them;
             // the comments they make, and the next cards, are told with the cards renumbered.
             let automated = board_automations::settle_written(scope, &mut reverted.cards).await?;
@@ -130,6 +144,7 @@ impl Store {
             reverted.renumbered =
                 card_room::take_renumbered(scope, ids.iter().map(String::as_str)).await?;
             reverted.renumbered.extend(automated);
+            reverted.renumbered.extend(linked_back);
             Ok(reverted)
         })
         .await

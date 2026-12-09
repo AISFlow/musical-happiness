@@ -11,8 +11,13 @@ use super::types_on_board;
 use crate::db::Scope;
 use crate::error::StoreError;
 
-/// Keeps only relation links pointing to existing cards on each property's target board
-/// (or cards among `blocks` for same-board relations) and truncates to `RELATION_LIMIT`.
+/// Leaves out of the relation values of copied blocks of a board what names no card of
+/// the board each property names (its own, or the one it is paired with), in the trash
+/// or out of it, nor a card among `blocks`, and of the rest what is past
+/// [`fvoci_model::RELATION_LIMIT`]: copies of cards stored before the rules may name
+/// cards that are gone for good, or blocks that are no cards. A copy that names another
+/// copy (a sub-card of the card copied with it) keeps it, before the copies are stored as
+/// after.
 pub(crate) async fn keep_cards_of_board(
     scope: &mut Scope<'_>,
     blocks: &mut [Block],
