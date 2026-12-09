@@ -6,21 +6,24 @@
 use serde::{Deserialize, Serialize};
 
 use crate::hidden::is_invisible_or_control;
-use crate::text_cut::ellipsized;
 
-/// Maximum input/output URL scalar count.
+/// Maximum input/output URL length, in bytes (a URL as the server writes it is ASCII).
 pub const BOOKMARK_URL_MAX_CHARS: usize = 2048;
 
-/// Maximum canonical host/domain badge scalar count.
+// The lengths below are in UTF-16 code units, as the editor's allowlist counts the
+// attributes of a bookmark card: a title cut to fewer characters may still be longer
+// than the card takes (an emoji is two units).
+
+/// Maximum canonical host/domain badge length, in UTF-16 code units.
 pub const BOOKMARK_DOMAIN_MAX_CHARS: usize = 253;
 
-/// Maximum sanitized plain-text title scalar count.
+/// Maximum sanitized plain-text title length, in UTF-16 code units.
 pub const BOOKMARK_TITLE_MAX_CHARS: usize = 240;
 
-/// Maximum sanitized plain-text description scalar count.
+/// Maximum sanitized plain-text description length, in UTF-16 code units.
 pub const BOOKMARK_DESCRIPTION_MAX_CHARS: usize = 400;
 
-/// Maximum sanitized plain-text site name scalar count.
+/// Maximum sanitized plain-text site name length, in UTF-16 code units.
 pub const BOOKMARK_SITE_NAME_MAX_CHARS: usize = 120;
 
 /// Request body for `POST /w/{workspaceId}/bookmarks/unfurl`.
@@ -54,9 +57,10 @@ pub struct UnfurledBookmark {
 
 /// Sanitizes untrusted HTML metadata into a single plain-text line: replaces ASCII
 /// whitespace (`\r`, `\n`, `\t`) with spaces, strips invisible/control/bidi characters,
-/// collapses runs of whitespace, and caps length at `max_chars` with an ellipsis.
+/// collapses runs of whitespace, and caps length at `max_units` UTF-16 code units, cut
+/// between whole characters, with an ellipsis as the last unit when cut.
 #[must_use]
-pub fn sanitize_bookmark_text(raw: &str, max_chars: usize) -> String {
+pub fn sanitize_bookmark_text(raw: &str, max_units: usize) -> String {
     let mut collapsed = String::new();
     let mut in_space = false;
     for ch in raw.chars() {
@@ -75,13 +79,23 @@ pub fn sanitize_bookmark_text(raw: &str, max_chars: usize) -> String {
         }
         collapsed.push(ch);
     }
-    if collapsed.chars().count() <= max_chars {
-        collapsed
-    } else if max_chars == 0 {
-        String::new()
-    } else {
-        ellipsized(&collapsed, max_chars - 1)
+    if collapsed.encode_utf16().count() <= max_units {
+        return collapsed;
     }
+    let Some(room) = max_units.checked_sub(1) else {
+        return String::new();
+    };
+    let mut used = 0;
+    let end = collapsed
+        .char_indices()
+        .find(|(_, ch)| {
+            used += ch.len_utf16();
+            used > room
+        })
+        .map_or(collapsed.len(), |(at, _)| at);
+    collapsed.truncate(end);
+    collapsed.push('…');
+    collapsed
 }
 
 #[cfg(test)]
@@ -98,5 +112,22 @@ mod tests {
         let cut = sanitize_bookmark_text(&long, BOOKMARK_TITLE_MAX_CHARS);
         assert_eq!(cut.chars().count(), BOOKMARK_TITLE_MAX_CHARS);
         assert!(cut.ends_with('…'));
+    }
+
+    #[test]
+    fn a_title_of_emoji_fits_the_card_in_utf16_units() {
+        // The editor's allowlist counts a card's title in UTF-16 code units: a title cut
+        // by characters alone would be twice too long and the card refused.
+        let emoji = "😀".repeat(300);
+        let cut = sanitize_bookmark_text(&emoji, BOOKMARK_TITLE_MAX_CHARS);
+        // 119 whole emoji (238 units) and the ellipsis: a 120th would not leave it room.
+        assert_eq!(cut.encode_utf16().count(), BOOKMARK_TITLE_MAX_CHARS - 1, "{cut}");
+        assert_eq!(cut.chars().filter(|ch| *ch == '😀').count(), 119, "{cut}");
+        assert!(cut.ends_with('…'), "{cut}");
+        // A pair is never split: one unit short of a whole emoji leaves it out.
+        let odd = sanitize_bookmark_text(&format!("a{emoji}"), 6);
+        assert_eq!(odd, "a😀😀…", "{odd}");
+        assert_eq!(sanitize_bookmark_text("abc", 0), "");
+        assert_eq!(sanitize_bookmark_text("abc", 3), "abc");
     }
 }
