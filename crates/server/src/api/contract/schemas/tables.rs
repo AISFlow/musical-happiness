@@ -1,8 +1,10 @@
 //! Every schema table of the contract document, combined.
 
+mod synced_blocks;
+
 use super::{
-    Members, SCHEMAS, accounting, catalog, goals, learning, library, operator, passkeys,
-    synced_blocks, today, words,
+    Members, SCHEMAS, accounting, catalog, goals, learning, library, operator, passkeys, today,
+    words,
 };
 
 /// Every schema table combined for the contract document.

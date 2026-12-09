@@ -7,7 +7,6 @@ mod learning;
 mod library;
 mod operator;
 mod passkeys;
-mod synced_blocks;
 mod tables;
 mod today;
 mod words;
