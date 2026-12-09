@@ -711,6 +711,7 @@ const ORDERS: &[(&str, &str)] = &[
     ("listBoardForms", "the oldest first"),
     ("listCardCitations", "oldest first"),
     ("listCardFiles", "oldest first"),
+    ("listCatalogs", "by `sortOrder`, then the oldest first"),
     ("listContainerFiles", "oldest first"),
     (
         "listCourseExams",

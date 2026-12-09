@@ -326,6 +326,10 @@ const LIBRARY_ROUTES: &[(&str, &str, &str)] = &[
 
 const ALL_ROUTES_LEN: usize = super::inventory::BASE_ROUTES.len() + LIBRARY_ROUTES.len();
 
+#[expect(
+    clippy::large_stack_arrays,
+    reason = "built once, at compile time, for the static"
+)]
 const fn all_workspace_routes() -> [(&'static str, &'static str, &'static str); ALL_ROUTES_LEN] {
     let base = super::inventory::BASE_ROUTES;
     let mut out = [("", "", ""); ALL_ROUTES_LEN];
@@ -342,7 +346,7 @@ const fn all_workspace_routes() -> [(&'static str, &'static str, &'static str); 
     out
 }
 
-const ALL_WORKSPACE_ROUTES: [(&str, &str, &str); ALL_ROUTES_LEN] = all_workspace_routes();
+static ALL_WORKSPACE_ROUTES: [(&str, &str, &str); ALL_ROUTES_LEN] = all_workspace_routes();
 
 /// Every operation under `/w/{workspaceId}`, combining `inventory::BASE_ROUTES` and library routes.
-pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &ALL_WORKSPACE_ROUTES;
+pub(in super::super) static WORKSPACE_ROUTES: &[(&str, &str, &str)] = &ALL_WORKSPACE_ROUTES;
