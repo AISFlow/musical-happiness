@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sanitizeBookmarkAttrs, type BookmarkCardAttrs } from '$lib/editor/bookmark-card-draw.ts';
 import type { BookmarkCardOptions } from '$lib/editor/bookmark-card.ts';
 import { bodyExtensions } from '$lib/editor/extensions.ts';
+import { markdownToBlocks } from '$lib/editor/markdown.ts';
 import type { ReferenceOptions } from '$lib/editor/reference.ts';
 import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
 import type { ChoiceList } from '$lib/editor/suggestion-list.ts';
@@ -134,6 +135,14 @@ describe('a row of columns', () => {
     expect(target.commands.setColumns(2)).toBe(true);
     target.commands.insertContent('x');
     expect(textOf(stored(target).content?.[0])).toBe('Planx|');
+  });
+});
+
+describe('a row of columns in Markdown', () => {
+  it('that cannot be a row is read as its blocks, and the reading says so', () => {
+    const read = markdownToBlocks(':::columns\n\nonly\n\n:::');
+    expect(read.content.map((node) => node.type)).toEqual(['paragraph']);
+    expect(read.notes.columns).toBe(1);
   });
 });
 

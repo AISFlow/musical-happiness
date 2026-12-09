@@ -1,36 +1,30 @@
-/** Markdown into validated `DocNode[]` blocks (`BODY_VERSION = 9`). */
+/**
+ * Markdown into document nodes, one way.
+ *
+ * Bodies are stored as documents, not as Markdown, so nothing is ever
+ * converted back and forth. Markdown comes in at three places: text written
+ * by an older version (the built-in templates), text pasted as Markdown, and
+ * imports. This reads it as GitHub flavoured Markdown in which a single line
+ * break is a line break, and keeps a tally of
+ * everything the document cannot say, so that a conversion can be judged by
+ * numbers (`markdown-notes.ts`). A row of columns is written `:::columns`,
+ * `:::column` and `:::` around its columns' blocks (`markdown-columns.ts`).
+ */
 import { marked, type Token, type Tokens } from 'marked';
 
 import { parseMathTokens } from '../logic/math-tokens.ts';
 import { columnsRun, opensColumns } from './markdown-columns.ts';
 import { alertOf, detailsParts, detailsRun, opensDetails } from './markdown-details.ts';
+import {
+  NOTE_KINDS,
+  type Conversion,
+  type ConversionNotes,
+  type NoteKind,
+} from './markdown-notes.ts';
 import { isAllowedHref, MAX_LATEX, type DocMark, type DocNode } from './schema.ts';
 import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from './table-grid.ts';
 
-/** What was changed or lost, by kind, with the number of times. */
-export type ConversionNotes = Record<string, number>;
-
-export interface Conversion {
-  content: DocNode[];
-  notes: ConversionNotes;
-}
-
-/** Conversion degradation note categories. */
-export const NOTE_KINDS = [
-  'html-as-text',
-  'heading-level-clamped',
-  'table',
-  'table-alignment-dropped',
-  'image-by-address',
-  'link-dropped',
-  'link-title-dropped',
-  'marks-dropped-in-code',
-  'mixed-task-list',
-  'ordered-task-list',
-  'code-language-dropped',
-  'toggle',
-  'callout',
-] as const;
+export { NOTE_KINDS, type Conversion, type ConversionNotes, type NoteKind };
 
 /** How the text is read: GitHub's Markdown, a single line break a line break. */
 const READING = { gfm: true, breaks: true } as const;
@@ -68,8 +62,6 @@ export function withReferencesRead(text: string): string {
     return valid ? String.fromCodePoint(code) : '\ufffd';
   });
 }
-
-export type NoteKind = (typeof NOTE_KINDS)[number];
 
 class Converter {
   readonly notes: ConversionNotes = {};
@@ -363,6 +355,7 @@ class Converter {
   #columns(tokens: readonly Token[], start: number, nodes: DocNode[]): number {
     const { endIndex, columns } = columnsRun(tokens, start);
     if (this.#inside > 0 || this.#inColumn || columns.length < 2 || columns.length > 3) {
+      this.note('columns');
       for (const slice of columns) nodes.push(...this.blocks(slice));
       return endIndex;
     }

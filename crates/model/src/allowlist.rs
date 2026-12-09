@@ -44,8 +44,11 @@ const BLOCKS: [&str; 12] = [
 ];
 
 /// The nodes that stand in the document itself and in the content of a toggle: the
-/// blocks, a table, a toggle, a callout, a board view, a transclusion and a multi-column
-/// row (`columnList`).
+/// blocks, a table, a toggle, a callout, a board view, a transclusion and a row of
+/// columns (`columnList`). None of these stands anywhere else but a callout and a board
+/// view in a column ([`COLUMN_BLOCKS`]), so that no table is in another: a cell holds
+/// blocks, and so does a list entry in a cell, a quote and a callout; a board view or a
+/// transclusion, as wide as the page, is in none of them; and no row is in another.
 const DOCUMENT_BLOCKS: [&str; BLOCKS.len() + DOCUMENT_ONLY.len()] = {
     let mut nodes = [""; BLOCKS.len() + DOCUMENT_ONLY.len()];
     let mut at = 0;
@@ -93,7 +96,9 @@ const COLUMN_PARTS: [&str; 1] = ["columnItem"];
 /// The two parts of a toggle, in their order: the line it shows, and what it hides.
 const DETAILS_PARTS: [&str; 2] = ["detailsSummary", "detailsContent"];
 
-/// The tones of a callout, of which it has one.
+/// The tones of a callout, of which it has one. (A toggle has no attribute: whether it
+/// is open is how each reader's own page shows it, so that opening one opens it for
+/// nobody else and reading writes nothing.)
 const CALLOUT_TONES: &[&str] = &["info", "tip", "warn", "danger"];
 
 /// The nodes that stand inside a line.
@@ -168,7 +173,11 @@ const IMAGE: &[Attribute] = &[
     required("fileId", Rule::FileId),
     optional("alt", Rule::Text(1000)),
 ];
+/// A file block names its file and nothing else: its name, size and kind are read from
+/// the file's record where it is shown.
 const FILE: &[Attribute] = &[required("fileId", Rule::FileId)];
+/// A cell spans one column and one row unless it says more, at most a whole table: the
+/// limits of `table_grid.rs`, as the rule of an integer takes them (no `From` is const).
 const CELL: &[Attribute] = &[
     optional("colspan", Rule::Integer(1, 20)),
     optional("rowspan", Rule::Integer(1, 200)),
@@ -182,7 +191,12 @@ const REFERENCE: &[Attribute] = &[required("id", Rule::Id)];
 const MATH: &[Attribute] = &[required("latex", Rule::NonEmptyText(LATEX_MAX))];
 const LINK: &[Attribute] = &[required("href", Rule::Href)];
 const CALLOUT: &[Attribute] = &[required("tone", Rule::OneOf(CALLOUT_TONES))];
+/// A board view names the view of a board it shows, and nothing else: what the view
+/// shows, and how, is the view's, read where the body is shown.
 const BOARD_VIEW: &[Attribute] = &[required("viewId", Rule::Id)];
+/// A transclusion names the card, page or unit it shows whole, as a reference does, and
+/// the heading of it whose part alone it shows, if any: what is shown, and its title, are
+/// read where the body is shown, for whoever reads.
 const TRANSCLUSION: &[Attribute] = &[
     required("id", Rule::Id),
     optional("heading", Rule::NonEmptyText(TRANSCLUSION_HEADING_MAX)),
@@ -216,6 +230,7 @@ fn node_spec(name: &str) -> Option<NodeSpec> {
         "columnItem" => node(&[], &COLUMN_BLOCKS, 1),
         "callout" => node(CALLOUT, &BLOCKS, 1),
         "table" => node(&[], &["tableRow"], 1),
+        // A row may have no cell of its own where the cells above cover it.
         "tableRow" => node(&[], &["tableHeader", "tableCell"], 0),
         "tableHeader" | "tableCell" => node(CELL, &BLOCKS, 1),
         "taskList" => node(&[], &["taskItem"], 1),
@@ -259,6 +274,8 @@ pub(crate) fn check(document: &Value) -> Result<(), BodyError> {
     }
     let mut walk = Walk::default();
     walk.node(document, 1, &["doc"])?;
+    // Counted over the whole document, after all else: a document refused for its nodes,
+    // its depth or a node is refused for that first, as the rooms of the server count.
     if walk.board_views > BODY_MAX_BOARD_VIEWS {
         return Err(BodyError::TooManyBoardViews);
     }
@@ -279,14 +296,17 @@ struct Walk {
 }
 
 impl Walk {
+    /// Where the walk is, as a JSON pointer.
     fn pointer(&self) -> String {
         let mut path = String::new();
         for index in &self.path {
+            // Writing to a string cannot fail.
             let _ = write!(path, "/content/{index}");
         }
         path
     }
 
+    /// A refusal of the node the walk is at.
     fn invalid(&self, problem: &'static str) -> BodyError {
         BodyError::InvalidNode {
             path: self.pointer(),
@@ -321,6 +341,7 @@ impl Walk {
         Ok(())
     }
 
+    /// Checks that a table, whose parts are each allowed, fills its grid.
     fn check_grid(&self, table: &Value) -> Result<(), BodyError> {
         let grid = TableGrid::of(table).map_err(|_| BodyError::TableTooLarge {
             path: self.pointer(),
@@ -337,6 +358,9 @@ impl Walk {
     }
 }
 
+/// Checks one node by itself, what is inside it aside: its members, its kind and where
+/// it stands (`allowed`), its attributes, and the text and the marks of a text. Gives
+/// its kind, the rule of its kind and its children, for [`check_children`].
 fn check_alone<'v>(
     value: &'v Value,
     allowed: &[&str],
@@ -376,6 +400,8 @@ fn check_alone<'v>(
     Ok((name, spec, children))
 }
 
+/// Checks the children of a node of the kind `name` against its rule, each by its kind
+/// alone: how many it has, and which comes first or may stand in it.
 fn check_children(name: &str, spec: NodeSpec, children: &[Value]) -> Result<(), &'static str> {
     if children.len() < spec.min_children {
         return Err("node has too few children");
@@ -427,7 +453,8 @@ pub fn node_rule(name: &str) -> Option<NodeRule> {
 }
 
 /// Checks the attributes of a node of the kind `name` by themselves, as the check of a
-/// document checks them.
+/// document checks them: each on the list for the kind and allowed there, every one it
+/// requires given, and no U+0000 in a name or a value.
 ///
 /// # Errors
 ///
@@ -443,7 +470,8 @@ pub fn check_node_attributes(name: &str, attrs: Option<&Value>) -> Result<(), &'
     check_attributes(attrs, spec.attrs)
 }
 
-/// Checks a text node by itself, as the check of a document checks one in a line.
+/// Checks a text node by itself, as the check of a document checks one in a line: its
+/// members, its text and its marks.
 ///
 /// # Errors
 ///
@@ -454,6 +482,7 @@ pub fn check_text_node(node: &Value) -> Result<(), &'static str> {
     check_children(name, spec, children)
 }
 
+/// Whether the children of a toggle are its two parts, in their order, and nothing else.
 fn is_details_pair(children: &[Value]) -> bool {
     children.len() == DETAILS_PARTS.len()
         && children
@@ -462,6 +491,7 @@ fn is_details_pair(children: &[Value]) -> bool {
             .all(|(child, part)| child.get("type").and_then(Value::as_str) == Some(part))
 }
 
+/// Checks the text and the marks of a text node.
 fn check_text(members: &Map<String, Value>) -> Result<(), &'static str> {
     if members
         .get("text")
@@ -509,6 +539,7 @@ pub(crate) fn plain_text(document: &Value) -> String {
     lines.join("\n")
 }
 
+/// The text a node gives to the line it is in, pushing the lines of the blocks below.
 fn collect_lines(node: &Value, lines: &mut Vec<String>) -> String {
     let latex = || node["attrs"]["latex"].as_str().unwrap_or("").to_owned();
     match node["type"].as_str().unwrap_or("") {
