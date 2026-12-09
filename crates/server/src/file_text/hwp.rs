@@ -76,6 +76,18 @@ pub(crate) fn is_hwp_bytes(bytes: &[u8]) -> bool {
         .is_some_and(|header| header.starts_with(HWP_SIGNATURE))
 }
 
+/// Whether the HWP 5.0 file `cfb` is locked (a password, a distribution copy or DRM,
+/// [`BLOCKED_FLAGS`]): its text cannot be read, and [`extract_hwp`] reads none.
+pub(crate) fn is_locked(cfb: &Cfb<'_>) -> bool {
+    let Some(header_idx) = cfb.root_stream("FileHeader") else {
+        return false;
+    };
+    let mut budget = u64::try_from(FILE_HEADER_MIN_LEN).unwrap_or(64);
+    cfb.read_stream(header_idx, &mut budget)
+        .and_then(|header| read_u32_le(&header, 36))
+        .is_some_and(|flags| flags & BLOCKED_FLAGS != 0)
+}
+
 /// Detects and extracts text from an HWP 5.0 compound file.
 ///
 /// Returns `true` if `cfb` is an HWP 5.0 file (even if encrypted or empty), or `false`

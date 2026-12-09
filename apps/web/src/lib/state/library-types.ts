@@ -16,7 +16,8 @@ export type SkipReason =
   | 'unsupported_format'
   | 'os_junk'
   | 'empty_file'
-  | 'not_a_pdf';
+  | 'not_a_pdf'
+  | 'plan_limit';
 export type CitationTargetKind = 'card' | 'wiki_page';
 export type BibliographyFormat = 'bibtex' | 'ris';
 

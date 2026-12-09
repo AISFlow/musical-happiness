@@ -19597,7 +19597,8 @@
           "unsupported_format",
           "os_junk",
           "empty_file",
-          "not_a_pdf"
+          "not_a_pdf",
+          "plan_limit"
         ],
         "type": "string"
       },

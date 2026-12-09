@@ -96,17 +96,26 @@ pub struct NodeIngestInfo {
     pub page_count: u32,
 }
 
-/// Returns `true` if `name` / `content_type` is an extractable PDF or Zotero `<KEY>.zip`
-/// attachment (and is NOT Finder metadata chatter or OS junk).
+/// The extensions of the office documents whose text the library keeps in passages
+/// (`.docx`, `.hwpx`, `.hwp`): the worker reads what a file is from its bytes, and these
+/// say only which files it opens to look.
+pub const OFFICE_EXTENSIONS: [&str; 3] = ["docx", "hwpx", "hwp"];
+
+/// Returns `true` if `name` / `content_type` is an extractable PDF, office document
+/// ([`OFFICE_EXTENSIONS`]) or Zotero `<KEY>.zip` attachment (and is NOT Finder metadata
+/// chatter or OS junk).
 #[must_use]
 pub fn is_extractable_dav_resource(name: &str, content_type: &str) -> bool {
     if is_finder_metadata_chatter(name) || is_os_junk_filename(name) {
         return false;
     }
-    if std::path::Path::new(name)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-        || content_type.eq_ignore_ascii_case("application/pdf")
+    let extension = std::path::Path::new(name).extension();
+    if extension.is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("pdf")
+            || OFFICE_EXTENSIONS
+                .iter()
+                .any(|office| ext.eq_ignore_ascii_case(office))
+    }) || content_type.eq_ignore_ascii_case("application/pdf")
     {
         return true;
     }
@@ -372,6 +381,31 @@ impl Store {
                 .push_bind(", updated_at = ", Time(now));
             claimed(&mut sql, job);
             Ok(scope.execute(sql).await? > 0)
+        })
+        .await
+    }
+
+    /// Queues again every file of the handle's organization skipped for its plan
+    /// ([`SkipReason::PlanLimit`]): the plan changed, and the worker asks it again. Gives
+    /// back how many were queued.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] on failure.
+    pub async fn requeue_plan_limited_ingest_jobs(&self) -> Result<u64, StoreError> {
+        self.with_write_conn(async |scope| {
+            let now = scope.now_millis();
+            let mut sql = scope.sql(
+                "UPDATE library_ingest_jobs SET status = 'pending', skip_reason = NULL, \
+                 attempts = 0, leased_until = NULL, page_count = NULL, next_attempt_at = ",
+            );
+            sql.bind(Time(now))
+                .push_bind(", updated_at = ", Time(now))
+                .push_bind(
+                    " WHERE status = 'skipped' AND skip_reason = ",
+                    SkipReason::PlanLimit.as_str(),
+                );
+            scope.execute(sql).await
         })
         .await
     }

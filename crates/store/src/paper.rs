@@ -321,7 +321,10 @@ pub(crate) async fn on_dav_copied_in_tx(
          WHERE NOT t.in_cycle AND d.kind = 'resource' AND NOT d.is_metadata_hidden \
            AND (lower(d.content_type) = 'application/pdf' \
                 OR lower(d.name) LIKE '%.pdf' \
-                OR lower(d.name) LIKE '%.zip')",
+                OR lower(d.name) LIKE '%.zip' \
+                OR lower(d.name) LIKE '%.docx' \
+                OR lower(d.name) LIKE '%.hwpx' \
+                OR lower(d.name) LIKE '%.hwp')",
     );
     let rows = scope.fetch_all(sql).await?;
     if rows.is_empty() {

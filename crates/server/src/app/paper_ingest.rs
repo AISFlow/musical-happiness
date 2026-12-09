@@ -25,8 +25,10 @@ use super::paper_zotero::{
 use crate::auth::now_millis;
 use crate::error::AppError;
 
+mod office;
 mod upkeep;
 
+pub(crate) use office::requeue_plan_limited;
 pub(crate) use upkeep::{Upkeep, start_upkeep};
 
 /// Jobs claimed per batch (matches `fvoci_pdf_text::Limits::concurrent_children = 2` so no
@@ -233,6 +235,10 @@ async fn run_extract_job(org_app: &App, job: &ClaimedIngestJob) -> JobResult {
         Err(ReadBlobErr::NotFound) => return JobResult::Stale,
         Err(ReadBlobErr::Io(msg)) => return JobResult::Retry(msg),
     };
+    let raw = match office::extract_if_office(org_app, job, &node, raw).await {
+        Ok(result) => return result,
+        Err(raw) => raw,
+    };
 
     let (pdf_bytes, zotero_item_hint) = match resolve_pdf_payload(org_app, &node, raw).await {
         Ok(pair) => pair,
@@ -318,7 +324,15 @@ async fn resolve_pdf_payload(
         };
     }
     if !crate::file_text::is_pdf_prefix(&raw) {
-        return Err(JobResult::Skip(SkipReason::NotAPdf));
+        let named_pdf = std::path::Path::new(&node.name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"));
+        let reason = if named_pdf {
+            SkipReason::NotAPdf
+        } else {
+            SkipReason::UnsupportedFormat
+        };
+        return Err(JobResult::Skip(reason));
     }
     Ok((raw, None))
 }

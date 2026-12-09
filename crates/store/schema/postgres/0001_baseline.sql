@@ -4954,7 +4954,7 @@ CREATE TABLE library_ingest_jobs (
     CONSTRAINT library_ingest_jobs_skip_reason_check CHECK (
         skip_reason IS NULL OR skip_reason IN (
             'encrypted', 'scanned_no_text', 'over_size', 'unsupported_format',
-            'os_junk', 'empty_file', 'not_a_pdf'
+            'os_junk', 'empty_file', 'not_a_pdf', 'plan_limit'
         )),
     CONSTRAINT library_ingest_jobs_attempts_check
         CHECK (attempts >= 0 AND max_attempts BETWEEN 1 AND 20),

@@ -17,6 +17,7 @@ mod hwp;
 mod hwp_structured;
 mod hwpx_structured;
 mod normalize;
+mod office;
 mod pdf;
 mod xlsx_structured;
 mod xml;
@@ -41,6 +42,10 @@ pub use document::{
 };
 pub(crate) use hwp::is_hwp_bytes;
 pub use normalize::MAX_EXTRACTED_BYTES;
+pub use office::{
+    MAX_OFFICE_TEXT_BYTES, MAX_PART_RATIO, OfficeFormat, OfficeText, extract_office_text,
+    sniff_office_format,
+};
 pub(crate) use pdf::{extract_path_with_pdf_async, extract_pdf_bytes_async, is_pdf_prefix};
 pub(crate) use xlsx_structured::{
     ReadWorkbookError, is_compound_file, is_encrypted_workbook, read_workbook,

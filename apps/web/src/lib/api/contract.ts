@@ -20673,7 +20673,7 @@ export interface components {
          * @description Recorded reason a document was skipped during extraction (no OCR).
          * @enum {string}
          */
-        SkipReason: "encrypted" | "scanned_no_text" | "over_size" | "unsupported_format" | "os_junk" | "empty_file" | "not_a_pdf";
+        SkipReason: "encrypted" | "scanned_no_text" | "over_size" | "unsupported_format" | "os_junk" | "empty_file" | "not_a_pdf" | "plan_limit";
         /** @description Character offset range inside a snippet string (`0..snippet.chars().count()`). */
         SnippetHighlight: {
             /** @description Exclusive end character offset into `snippet`. */
