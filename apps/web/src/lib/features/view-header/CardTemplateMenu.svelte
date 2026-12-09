@@ -126,8 +126,11 @@
   bind:this={root}
   class="relative ml-1 inline-flex shrink-0 items-stretch"
   onfocusout={(event) => {
-    // Tab out of the menu closes it, as a press outside does.
-    if (open && !root?.contains(event.relatedTarget as Node | null)) open = false;
+    // Tab out of the menu closes it, as a press outside does. Focus that goes nowhere
+    // (WebKit does not focus a button it presses) is left to the press, which would
+    // otherwise be lost with the item it was on.
+    const to = event.relatedTarget;
+    if (open && to instanceof Node && !root?.contains(to)) open = false;
   }}
 >
   <Button
