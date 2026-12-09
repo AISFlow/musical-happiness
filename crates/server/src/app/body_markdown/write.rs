@@ -205,7 +205,7 @@ impl Writer<'_> {
             }
             "callout" => self.callout(node, path),
             "columnList" => self.columns(node, path),
-            "bookmarkCard" => bookmark_card(node),
+            "bookmarkCard" => self.bookmark_card(node, path),
             _ => String::new(),
         }
     }
@@ -226,12 +226,19 @@ impl Writer<'_> {
     }
 
     fn columns(&mut self, node: &Value, path: &str) -> String {
+        self.complex(path, ComplexBlockReason::ColumnLayout);
         let cols: Vec<String> = children(node)
             .iter()
             .enumerate()
             .map(|(idx, item)| self.blocks(children(item), &format!("{path}/content/{idx}")))
             .collect();
         format!(":::columns\n\n{}\n\n:::", cols.join("\n\n:::column\n\n"))
+    }
+
+    fn bookmark_card(&mut self, node: &Value, path: &str) -> String {
+        self.complex(path, ComplexBlockReason::BookmarkCard);
+        let title = escape(attr_text(node, "title"), Line::Inside, Within::Paragraph);
+        format!("[{title}]({})", destination(attr_text(node, "url")))
     }
 
     /// A toggle: its summary in a block of HTML of its own, and what it hides between
@@ -718,13 +725,6 @@ impl Mark {
     }
 }
 
-fn bookmark_card(node: &Value) -> String {
-    format!(
-        "[{}]({})",
-        escape(attr_text(node, "title"), Line::Inside, Within::Paragraph),
-        destination(attr_text(node, "url"))
-    )
-}
 
 fn destination(href: &str) -> String {
     if href.contains(' ') {

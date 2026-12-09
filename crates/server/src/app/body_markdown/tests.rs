@@ -742,3 +742,40 @@ fn a_transclusion_inside_non_kept_details_degrades_to_reference() {
         reference
     );
 }
+
+/// A row of columns and a bookmark card are written as the web reads them back, but
+/// the server's reader of Markdown does not: they are named, and a body that holds one
+/// is not replaced by its Markdown read back (409), which would flatten the row into
+/// paragraphs of its markers and the card into a link.
+#[test]
+fn columns_and_a_bookmark_card_are_named_and_keep_the_body_whole() {
+    let para = |text: &str| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]});
+    let body = doc(&json!([
+        {"type": "columnList", "content": [
+            {"type": "columnItem", "content": [para("Left")]},
+            {"type": "columnItem", "content": [para("Right")]},
+        ]},
+        {"type": "bookmarkCard", "attrs": {
+            "url": "https://example.com/a", "domain": "example.com", "title": "A page",
+            "description": "What it says", "siteName": "Example",
+        }},
+    ]));
+    let written = body_to_markdown(body.document(), &Names::default());
+    assert_eq!(
+        written.markdown,
+        ":::columns\n\nLeft\n\n:::column\n\nRight\n\n:::\n\n[A page](https://example.com/a)"
+    );
+    let named: Vec<(&str, ComplexBlockReason)> = written
+        .complex
+        .iter()
+        .map(|block| (block.path.as_str(), block.reason))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("/content/0", ComplexBlockReason::ColumnLayout),
+            ("/content/1", ComplexBlockReason::BookmarkCard),
+        ]
+    );
+    assert!(super::body_of_markdown(Some(&body), &written.markdown).is_err());
+}
