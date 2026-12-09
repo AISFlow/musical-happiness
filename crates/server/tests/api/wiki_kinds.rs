@@ -794,10 +794,10 @@ fn operations_that_name_one() -> Vec<(Method, String, String)> {
     .expect("the contract is JSON");
     let mut found = Vec::new();
     for (path, methods) in contract["paths"].as_object().expect("paths") {
-        // Personal time entry routes use `{entryId}` for a time entry, not a diary entry.
-        if path.starts_with("/api/v1/users/me/time/")
-            || !NAMING.iter().any(|parameter| path.contains(parameter))
-        {
+        // There `{entryId}` is a time entry, or a workspace catalog's entry: no diary entry.
+        let rest = path.strip_prefix("/api/v1").unwrap_or(path);
+        let skip = ["/users/me/time/", "/w/{workspaceId}/catalogs/"];
+        if skip.iter().any(|p| rest.starts_with(p)) || !NAMING.iter().any(|n| path.contains(n)) {
             continue;
         }
         for (method, operation) in methods.as_object().expect("operations") {
