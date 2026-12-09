@@ -38,6 +38,13 @@ pub const JOURNAL_TAGS_SUMMARY_MAX: u32 = 200;
 /// Maximum live entries a single journal holds at once (trash excluded).
 pub const ENTRIES_PER_JOURNAL: u32 = 40_000;
 
+/// The most tags a request may send before they are normalized and deduplicated: room for
+/// duplicates that collapse (`#Lab`, `lab`), while a list of millions is refused unread.
+const SENT_TAGS_MAX: usize = 4 * JOURNAL_ENTRY_MAX_TAGS;
+/// The most bytes of one sent tag before it is normalized: 40 characters of four bytes,
+/// with room for the `#` and whitespace that normalizing drops.
+const SENT_TAG_MAX_BYTES: usize = 8 * JOURNAL_ENTRY_TAG_MAX_CHARS;
+
 const TITLE_TOO_LONG: &str = "a journal entry title has at most 300 characters";
 const TITLE_CONTROL: &str = "a journal entry title contains forbidden control characters";
 const TOO_MANY_TAGS: &str = "at most 10 tags per journal entry";
@@ -54,11 +61,14 @@ pub fn is_valid_recorded_at(millis: i64) -> bool {
     })
 }
 
-/// Normalizes a single tag: trims, strips leading `#`, collapses whitespace, NFC-normalizes,
-/// and lowercases.
+/// Normalizes a single tag: strips the leading `#` and whitespace (`# #lab` is `lab`),
+/// trims, collapses whitespace, NFC-normalizes and lowercases. Normalizing twice gives
+/// what normalizing once does, as [`is_tags_value`] asks of a stored tag.
 #[must_use]
 pub fn normalize_tag(raw: &str) -> String {
-    let trimmed = raw.trim().trim_start_matches('#').trim();
+    let trimmed = raw
+        .trim_start_matches(|c: char| c == '#' || c.is_whitespace())
+        .trim_end();
     trimmed
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -97,10 +107,20 @@ fn check_title(refused: &mut Refusals, raw: &str) -> String {
     normalized
 }
 
+/// The tags of a request, normalized and deduplicated; a list longer than [`SENT_TAGS_MAX`]
+/// is refused before any of it is read, so that the work stays bounded by the limit.
 fn check_tags(refused: &mut Refusals, raw: &[String]) -> Vec<String> {
+    if raw.len() > SENT_TAGS_MAX {
+        refused.refuse("tags", RefusalReason::TooLong, TOO_MANY_TAGS);
+        return Vec::new();
+    }
     let mut normalized = Vec::with_capacity(raw.len().min(JOURNAL_ENTRY_MAX_TAGS));
     for (index, item) in raw.iter().enumerate() {
         let pointer = format!("/tags/{index}");
+        if item.len() > SENT_TAG_MAX_BYTES {
+            refused.refuse_at(&pointer, RefusalReason::TooLong, TAG_TOO_LONG);
+            continue;
+        }
         if item.chars().any(char::is_control) {
             refused.refuse_at(&pointer, RefusalReason::InvalidCharacters, TAG_CONTROL);
             continue;

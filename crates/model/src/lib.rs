@@ -108,7 +108,6 @@ mod webhook;
 pub mod wiki_seal;
 mod workspace;
 mod workspace_entry;
-
 pub use account_deletion::{
     ACCOUNT_DELETION_GRACE_DAYS, AccountDeletion, AccountDeletionAsked, DeleteAccountRequest,
     DeletionProof, Leaving, LeavingOrganization, OrganizationName,
