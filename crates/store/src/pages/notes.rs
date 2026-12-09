@@ -154,7 +154,8 @@ impl Store {
 
     /// The pages of the wikis `wiki_ids` of the workspace one of whose other names has
     /// every word of `words` (folded, [`name_key`]), each once with the first such name,
-    /// at most `limit`, the one changed last first; without their bodies.
+    /// at most `limit`, the one changed last first; without their bodies. A word with a
+    /// NUL in it, which no name holds and PostgreSQL refuses in text, finds nothing.
     ///
     /// # Errors
     ///
@@ -167,6 +168,9 @@ impl Store {
         limit: usize,
     ) -> Result<Vec<(Block, String)>, StoreError> {
         if wiki_ids.is_empty() || words.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        if words.iter().any(|word| word.contains('\0')) {
             return Ok(Vec::new());
         }
         let max = limit;

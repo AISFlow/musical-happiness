@@ -164,6 +164,15 @@ async fn a_page_is_found_by_another_of_its_names_and_its_front_matter_is_checked
         .get(&format!("{TEST_WS}/references/search?q=books"))
         .await;
     assert!(!theirs.text().contains(&page), "{}", theirs.text());
+    // PostgreSQL refuses a NUL in text: a word with one names no title and no other
+    // name, and is not sent to the database.
+    for q in ["a%00", "books%20acc%00ount"] {
+        let nothing = client
+            .get(&format!("{TEST_WS}/references/search?q={q}"))
+            .await;
+        nothing.check_ok();
+        assert_eq!(nothing.value(), json!([]), "{q}");
+    }
 
     for (sent, pointer) in [
         (json!({"tags": ["a b"]}), "/tags/0"),
