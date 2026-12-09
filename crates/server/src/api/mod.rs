@@ -57,6 +57,7 @@ mod lists;
 mod mail_events;
 mod mcp;
 mod members;
+mod migrations;
 mod notifications;
 mod oidc;
 mod oidc_held;
@@ -181,6 +182,7 @@ fn routes() -> Routes {
         .merge(dav_tokens::routes())
         .merge(calendar_feed::routes())
         .merge(archive::routes())
+        .merge(migrations::routes())
         .merge(auth::routes())
         .merge(containers::routes())
         .merge(wikis::routes())
@@ -250,24 +252,29 @@ fn routes() -> Routes {
         .merge(time_entries::routes())
         .merge(users::routes())
         .merge(workspace::routes());
-    let uploads = OpenApiRouter::new()
-        .merge(files::upload_routes())
-        .merge(uploads::routes())
-        .merge(wikis::upload_routes())
-        .merge(board_spreadsheet::upload_routes())
-        .merge(trip_xlsx::upload_routes())
-        .merge(catalogs::upload_routes());
     // What asks whether the server is there needs no session either.
     let unauthenticated = unauthenticated_routes();
     Routes {
         json,
         unauthenticated,
-        uploads,
+        uploads: upload_routes(),
         shared: shared::routes()
             .merge(calendar_feed::feed_routes())
             .merge(board_forms::public_routes()),
         mail_events: mail_events::routes(),
     }
+}
+
+/// The routes that take files ([`Routes::uploads`]).
+fn upload_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .merge(files::upload_routes())
+        .merge(uploads::routes())
+        .merge(migrations::upload_routes())
+        .merge(wikis::upload_routes())
+        .merge(board_spreadsheet::upload_routes())
+        .merge(trip_xlsx::upload_routes())
+        .merge(catalogs::upload_routes())
 }
 
 fn unauthenticated_routes() -> OpenApiRouter<App> {
@@ -418,19 +425,13 @@ fn is_safe(method: &Method) -> bool {
     matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
-/// The refusal of a request, or of a websocket handshake, that a page of another origin
-/// sent.
+/// Refusal of a request or websocket handshake sent by a foreign origin.
 pub(crate) fn foreign_origin() -> AppError {
     AppError::forbidden("requests from this origin are not accepted")
         .with_reason(Reason::ForeignOrigin)
 }
 
-/// Runs the rest of the request as a task of its own, so that it finishes even if the
-/// client disconnects.
-///
-/// The framework drops a handler when its connection closes. Spawning the handler ensures
-/// multi-step operations (such as storing a board and filing it under a category, or
-/// storing blocks and broadcasting to listeners) run to completion.
+/// Runs the rest of the request in a tracked task so multi-step mutations finish even on disconnect.
 pub(crate) async fn run_to_completion(
     State(app): State<App>,
     request: Request,
@@ -459,8 +460,7 @@ pub(crate) fn json_response(value: &impl Serialize) -> Response {
     Json(value).into_response()
 }
 
-/// What an operation that made something new answers with: status 201 and what it
-/// made, as JSON.
+/// Status 201 and the created JSON value.
 pub(crate) fn created(value: &impl Serialize) -> Response {
     (StatusCode::CREATED, Json(value)).into_response()
 }
@@ -477,14 +477,10 @@ pub(crate) fn accept_language(headers: &HeaderMap) -> Option<&str> {
         .and_then(|value| value.to_str().ok())
 }
 
-/// The header in which a page tells the IANA time zone of its device
-/// (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
+/// Header carrying the device's IANA time zone.
 pub(crate) const TIME_ZONE_HEADER: &str = "X-Fvoci-Time-Zone";
 
-/// What the request says of the device it comes from: its `Accept-Language`, and its
-/// time zone ([`TIME_ZONE_HEADER`]). A time zone that is no zone of the database, or a
-/// header that is no text, is left out, and the request goes on: the device's word is
-/// a hint, never a reason to refuse.
+/// Device language and time zone hint from request headers (never a reason to refuse).
 pub(crate) fn device(headers: &HeaderMap) -> Device {
     Device::speaking(accept_language(headers)).in_time_zone(time_zone(headers))
 }

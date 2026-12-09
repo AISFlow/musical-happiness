@@ -268,7 +268,9 @@ impl Named {
             "getWorkspaceUsersById" => json!([self.member_id]),
             "resolveReferences" => json!([self.card, self.page, self.unit]),
             "reorderCardProperties" => json!([]),
-            "importArchive" => json!({ "uploadId": self.upload }),
+            "importArchive" | "inspectMigration" | "commitMigration" => {
+                json!({ "uploadId": self.upload })
+            }
             "previewInvitation" => json!({ "token": self.invitation }),
             "patchMe" => json!({ "customName": "a member" }),
             "patchUnitNote" => json!({ "content": "updated note" }),

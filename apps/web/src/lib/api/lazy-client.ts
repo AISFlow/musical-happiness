@@ -1,16 +1,13 @@
 /**
- * A client fetched as its own chunk on first use: every caller shares the one
- * fetch, and a fetch that failed (a lost connection, a deploy that took the
- * chunk away) is tried again by the next caller instead of failing for good.
+ * A client fetched as its own chunk on first use. `load` runs once and what it made is
+ * kept for every later call; when it fails, nothing is kept, and the next call asks for
+ * the chunk again.
  */
-export function lazyClient<Module, Client>(
-  load: () => Promise<Module>,
-  make: (module: Module) => Client,
-): () => Promise<Client> {
-  let client: Promise<Client> | undefined;
+export function lazyClient<T>(load: () => Promise<T>): () => Promise<T> {
+  let loading: Promise<T> | undefined;
   return () =>
-    (client ??= load().then(make, (error: unknown) => {
-      client = undefined;
+    (loading ??= load().catch((error: unknown) => {
+      loading = undefined;
       throw error;
     }));
 }

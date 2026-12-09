@@ -45,7 +45,7 @@ pub(super) struct BlockPlace<'a> {
 /// a page, a block below a comment, a page below anything but a page; and for a wiki, a
 /// parent the archive does not have, two blocks of one identifier, pages that are each
 /// other's parents, and pages more or deeper than `limits` let a wiki have.
-pub(super) fn check(
+pub(crate) fn check(
     containers_and_blocks: &ContainersAndBlocks,
     limits: PageLimits,
 ) -> Result<(), AppError> {

@@ -80,6 +80,7 @@ import type { Trips } from '../trip-types.ts';
 import type { StarterTemplates, WikiRevisions } from '../wiki-revisions-types.ts';
 import type { FsrsApi } from '../fsrs-types.ts';
 import type { RoutinesApi } from '../routine-types.ts';
+import type { MigrationHubApi } from '../migration-types.ts';
 
 export { LIMITS, memberOf };
 
@@ -124,6 +125,13 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     (this.#routines ??= import('./routines.ts').then(
       ({ MemoryRoutines }) =>
         new MemoryRoutines(this.world, this.userId, () => this.gate('routines')),
+    ));
+  #migrations: Promise<MigrationHubApi> | undefined;
+  /** Built on demand (`migrations.ts`), when `/w/{workspaceId}/migrate` is opened. */
+  readonly migrations = (): Promise<MigrationHubApi> =>
+    (this.#migrations ??= import('./migrations.ts').then(
+      ({ MemoryMigrations }) =>
+        new MemoryMigrations(this.world, this.userId, (wsId) => this.users(wsId)),
     ));
   /** Built on demand (`graph.ts`): the screen of a graph is seldom opened. */
   readonly graph: WorkspaceGraphs = {

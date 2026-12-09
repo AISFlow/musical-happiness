@@ -198,6 +198,10 @@ export class Workspace {
   reloadWorkspaces(): Promise<void> {
     return this.#session.reloadWorkspaces();
   }
+  /** Reads the containers again, failing with why they could not be read. */
+  refreshContainers(): Promise<void> {
+    return this.#session.refreshOrFail();
+  }
   close(): void {
     this.#session.close();
   }

@@ -60,7 +60,10 @@ export function workspaceRoute(segments: readonly string[], search: string): Rou
   }
   if (section === 'containers') return studioRoute(workspaceId, segments.slice(3));
   if (
-    (section === 'graph' || section === 'catalog' || section === 'routines') &&
+    (section === 'graph' ||
+      section === 'catalog' ||
+      section === 'routines' ||
+      section === 'migrate') &&
     boardId === undefined
   ) {
     return { kind: section, workspaceId };

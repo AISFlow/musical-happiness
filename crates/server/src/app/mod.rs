@@ -68,6 +68,7 @@ mod loose_objects;
 mod mail;
 mod mail_events;
 mod mail_upkeep;
+mod migration_hub;
 mod notification_triage;
 mod notifications;
 mod oidc;
@@ -215,6 +216,14 @@ pub use invitations::{Accepting, Admission, Inviting};
 pub use limits::OrgLimits;
 pub use list_page::{DEFAULT_PER_PAGE, ListPage, MAX_PER_PAGE};
 pub use loose_objects::{RemovedObjects, WRITING_GRACE_MILLIS};
+pub(crate) use migration_hub::InspectScratch;
+pub use migration_hub::{
+    CommitMigrationRequest, CommitMigrationResponse, ConceptBridgeKey, CreatedMigrationContainer,
+    DetectedMigrationAuthor, InspectMigrationRequest, InspectMigrationResponse,
+    MAX_INSPECT_MULTIPART_BYTES, MIGRATION_REGISTRY, MigrationFormat, MigrationFormatDescriptor,
+    MigrationSummary, MigrationTargetModule, MigrationWorkspaceMember, ParseMigrationFormatError,
+    container_route_path,
+};
 pub use oidc::{
     BackTo, CALLBACK_PATH, Callback, FinishedLogin, LOGIN_FLOW_LIFETIME_MILLIS, LoginFailure,
     Returned, StartedLogin,
@@ -478,25 +487,5 @@ impl App {
     /// Isolated read-only basemap object store for `/api/geo/*`, if configured.
     pub fn basemap(&self) -> Option<&BasemapStore> {
         self.inner.basemap.as_ref()
-    }
-
-    /// Waits for the turn to create a user's default category.
-    pub(crate) async fn default_category_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.inner.default_category.lock().await
-    }
-
-    /// Waits for the turn to check pending-upload limits and open a new upload session.
-    pub(crate) async fn opening_upload_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.inner.opening_upload.lock().await
-    }
-
-    /// Per-IP rate limits on failed WebDAV device token guesses.
-    pub(crate) fn dav_token_limits(&self) -> &crate::auth::api_token::TokenLimits {
-        &self.inner.dav_token_limits
-    }
-
-    /// Bounded large-upload concurrency slots and in-flight S3 part semaphore.
-    pub(crate) fn upload_concurrency(&self) -> &upload_limits::UploadConcurrency {
-        &self.inner.upload_concurrency
     }
 }

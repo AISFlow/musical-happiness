@@ -78,6 +78,7 @@ export type Route =
   | { readonly kind: 'graph'; readonly workspaceId: string }
   /** The routines of a workspace: habits and metrics, their grass and the team's. */
   | { readonly kind: 'routines'; readonly workspaceId: string }
+  | { readonly kind: 'migrate'; readonly workspaceId: string }
   /** The taste and place catalogs of the workspace. */
   | { readonly kind: 'catalog'; readonly workspaceId: string }
   /** The reader of a shared workspace, with an item open (`?item=`). */
@@ -157,6 +158,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'studio':
     case 'graph':
     case 'routines':
+    case 'migrate':
     case 'catalog':
     case 'reader':
       return route.workspaceId;
@@ -327,7 +329,12 @@ export function settled(target: RouteTarget): Route {
   if (route.kind === 'learningToday' || route.learningToday) {
     return { kind: 'learningToday', workspaceId };
   }
-  if (route.kind === 'graph' || route.kind === 'catalog' || route.kind === 'routines') {
+  if (
+    route.kind === 'graph' ||
+    route.kind === 'catalog' ||
+    route.kind === 'routines' ||
+    route.kind === 'migrate'
+  ) {
     return { kind: route.kind, workspaceId };
   }
   if (route.kind === 'reader') {
@@ -426,6 +433,7 @@ export function routePath(target: RouteTarget, basePath: string): string {
     case 'graph':
     case 'catalog':
     case 'routines':
+    case 'migrate':
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/${next.kind}`, basePath);
     case 'reader': {
       const item = next.readerItemId ? `?item=${encodeURIComponent(next.readerItemId)}` : '';

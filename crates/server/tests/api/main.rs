@@ -164,6 +164,7 @@ mod metrics_accounts;
 mod metrics_listener;
 mod metrics_outcomes;
 mod metrics_work;
+mod migrations;
 mod notification_triage;
 mod notifications;
 mod notifications_isolation;

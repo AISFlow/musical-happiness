@@ -55,6 +55,7 @@ import type { RoutinesOfBackend } from './routine-types.ts';
 import type { VersionsOfFiles } from './file-versions.ts';
 import type { ImportOptions, ImportSummary } from './import-types.ts';
 import type { MarkdownOfBackend } from './markdown-types.ts';
+import type { MigrationsOfBackend } from './migration-types.ts';
 import type { NotificationsOfBackend } from './notification-types.ts';
 import type { PresenceOfContainers } from './presence.ts';
 import type { ReactionsOfBackend, WithReactions } from './reaction-types.ts';
@@ -93,6 +94,7 @@ export {
   type WorkspaceInfo,
 } from './workspace-types.ts';
 export type * from './import-types.ts';
+export type * from './migration-types.ts';
 export type * from './spreadsheet-import-types.ts';
 export * from './problems.ts';
 
@@ -142,6 +144,7 @@ export interface Backend
     BoardAutomationsOfBackend,
     WikiRevisionsOfBackend,
     StarterTemplatesOfBackend,
+    MigrationsOfBackend,
     ServerAuthorityOfBackend {
   // The reader and the people around them.
   me(): Promise<User>;

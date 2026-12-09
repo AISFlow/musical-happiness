@@ -190,4 +190,24 @@ impl App {
         .context("unable to set up the client of the reader")?;
         Ok((webhooks, oidc, reader))
     }
+
+    /// Waits for the turn to create a user's default category.
+    pub(crate) async fn default_category_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner.default_category.lock().await
+    }
+
+    /// Waits for the turn to check pending-upload limits and open a new upload session.
+    pub(crate) async fn opening_upload_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner.opening_upload.lock().await
+    }
+
+    /// Per-IP rate limits on failed WebDAV device token guesses.
+    pub(crate) fn dav_token_limits(&self) -> &crate::auth::api_token::TokenLimits {
+        &self.inner.dav_token_limits
+    }
+
+    /// Bounded large-upload concurrency slots and in-flight S3 part semaphore.
+    pub(crate) fn upload_concurrency(&self) -> &super::upload_limits::UploadConcurrency {
+        &self.inner.upload_concurrency
+    }
 }

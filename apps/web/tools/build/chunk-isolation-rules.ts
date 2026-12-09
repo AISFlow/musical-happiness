@@ -77,6 +77,9 @@ export const FORBIDDEN_PREAUTH_MODULES = [
   'src/lib/features/wiki/ImportDocumentDialog.svelte',
   'src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
   'src/lib/features/board-import/spreadsheet-mapping.ts',
+  'src/app/MigrationHubPage.svelte',
+  'src/lib/api/migrations.ts',
+  'src/lib/state/memory/migrations.ts',
 ] as const;
 
 /** Lazy-split module suffixes forbidden inside `WorkspaceShellHost`, `BoardPage`, `WikiPage`, and `FileViewer` static closures. */
@@ -149,6 +152,9 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/state/memory/fsrs.ts',
   'src/lib/api/routines.ts',
   'src/lib/state/memory/routines.ts',
+  'src/app/MigrationHubPage.svelte',
+  'src/lib/api/migrations.ts',
+  'src/lib/state/memory/migrations.ts',
   'src/app/CatalogPage.svelte',
   'src/lib/api/catalogs.ts',
   'src/app/ReaderPage.svelte',
@@ -204,6 +210,7 @@ export const LAZY_FEATURES: readonly {
   { directory: 'src/lib/features/fsrs/', opens: [] },
   // Routines and their grass: their page, and Today's strip, which the hub fetches when shown.
   { directory: 'src/lib/features/routines/', opens: [] },
+  { directory: 'src/lib/features/migration-hub/', opens: [] },
   // The taste and place catalogs: fetched with their page (`CatalogPage`), their client
   // with them (`ServerRequests.catalogs`), the vector map only when the map is shown.
   {

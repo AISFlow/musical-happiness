@@ -8681,6 +8681,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/migrations/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Commit a migration upload into the workspace
+         * @description Claims and imports a completed TUS `purpose=import` upload into the workspace,
+         *     applying optional external-author -> workspace-member mappings (`authorMap`) with
+         *     fallback attribution notes (`"가져옴: <name>"`) and optional duplicate-title container
+         *     skipping (`skipDuplicates`). Always cleans up the TUS upload session afterward unless
+         *     refused before claiming (`400` on `authorMap` or `429` when an import is already
+         *     running).
+         *
+         *     Returns the structured `MigrationSummary` together with `createdContainers` carrying
+         *     direct 1-click navigation paths, `sourceProduct`, and `conceptBridgeKey` for the
+         *     post-import Soft-Landing Launchpad. For non-guest members of the workspace (`session`
+         *     only).
+         */
+        post: operations["commitMigration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/migrations/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dry-run inspect a migration archive or document
+         * @description Sniffs and dry-runs an external export or archive read-only with zero database or
+         *     storage mutations. Accepts either a JSON body `{ "uploadId": "..." }` naming a
+         *     completed TUS `purpose=import` upload session (which remains open for a subsequent
+         *     `commitMigration` call) or a `multipart/form-data` form carrying a `file` part of at
+         *     most 64 MiB (streamed to bounded scratch storage).
+         *
+         *     Supported formats include native `.fvoci` archives, Notion Markdown & CSV `.zip`
+         *     exports (including nested `.zip` archives), Obsidian / Markdown `.zip` vaults, Trello
+         *     board `.json` exports, `.hwp` / `.hwpx` / `.docx` documents, and `.xlsx` / `.csv` /
+         *     `.tsv` spreadsheets. Enforces bounded decompression, entry count, compression ratio,
+         *     filename, concurrency slot, and JSON safety limits, and returns matching workspace
+         *     members alongside `availableMembers`. For non-guest members of the workspace (`session`
+         *     only).
+         */
+        post: operations["inspectMigration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/onboard": {
         parameters: {
             query?: never;
@@ -12916,6 +12978,39 @@ export interface components {
              */
             reactions?: components["schemas"]["Reaction"][];
         };
+        /** @description Request body for `POST /w/{workspaceId}/migrations/commit`. */
+        CommitMigrationRequest: {
+            /**
+             * @description Optional mapping from `DetectedMigrationAuthor.externalKey` to active workspace
+             *     member UUIDs. Unmapped external authors fall back to the importing user with a
+             *     preserved `"가져옴: <name>"` attribution note.
+             */
+            authorMap?: {
+                [key: string]: string;
+            };
+            /** @description Explicit format to commit as; when omitted, auto-detected via the format sniffer. */
+            format?: components["schemas"]["MigrationFormat"];
+            /**
+             * @description When `true`, skips creating containers whose `(kind, title)` already exist in the
+             *     workspace instead of creating a duplicate copy.
+             */
+            skipDuplicates?: boolean;
+            /** @description Completed TUS `purpose=import` upload identifier to commit and clean up. */
+            uploadId: string;
+        };
+        /** @description Commit result returned by `POST /w/{workspaceId}/migrations/commit`. */
+        CommitMigrationResponse: {
+            /** @description Concept & terminology bridge key for tailored post-import launchpad tips. */
+            conceptBridgeKey: components["schemas"]["ConceptBridgeKey"];
+            /** @description Newly created containers with direct 1-click navigation paths for the Launchpad. */
+            createdContainers: components["schemas"]["CreatedMigrationContainer"][];
+            /** @description Format that was committed. */
+            detectedFormat: components["schemas"]["MigrationFormat"];
+            /** @description Human-readable source product name. */
+            sourceProduct: string;
+            /** @description Counts, created container IDs, skipped items, and warnings. */
+            summary: components["schemas"]["MigrationSummary"];
+        };
         /**
          * @description A card in short, as a list gives it with `compact=true` (`getCards`): enough to tell
          *     the cards apart and choose one to read.
@@ -13002,6 +13097,11 @@ export interface components {
          * @enum {string}
          */
         ComplexBlockReason: "merged_cell" | "cell_with_blocks" | "uneven_table" | "unwritten_formula" | "heading_with_break" | "markup_in_summary" | "board_view" | "transclusion_heading";
+        /**
+         * @description Mental-model concept bridge group highlighted in the Soft-Landing Wizard UI.
+         * @enum {string}
+         */
+        ConceptBridgeKey: "fvoci" | "notion" | "obsidian" | "trello_jira_linear" | "confluence_office" | "evernote_keep_day_one" | "spreadsheet_csv";
         ConfirmEmailChange: {
             /** @description The secret from the confirmation link's fragment. */
             token: string;
@@ -13642,6 +13742,17 @@ export interface components {
          * @enum {string}
          */
         CreatedFrom: "anywhere" | "form";
+        /** @description Direct jump metadata for a container created by `POST /w/{workspaceId}/migrations/commit`. */
+        CreatedMigrationContainer: {
+            /** @description Newly created container UUID. */
+            id: string;
+            /** @description Container kind (`board`, `wiki`, `course`, `diary`, `trip`). */
+            kind: components["schemas"]["ContainerKind"];
+            /** @description Canonical in-app route path (e.g. `"/w/{workspaceId}/boards/{id}"`). */
+            path: string;
+            /** @description Display title of the container. */
+            title: string;
+        };
         /**
          * @description A degree or a professional qualification written after a person's name.
          * @enum {string}
@@ -13808,6 +13919,17 @@ export interface components {
          * @enum {string}
          */
         Density: "auto" | "compact" | "comfortable";
+        /** @description One external author discovered during dry-run migration inspection. */
+        DetectedMigrationAuthor: {
+            /** @description Human-readable display name from the source export. */
+            displayName: string;
+            /** @description Source email address when present in the export, or `null`. */
+            email: string | null;
+            /** @description Deterministic external author identifier used as key in `authorMap`. */
+            externalKey: string;
+            /** @description Suggested active workspace member UUID in the target workspace, or `null`. */
+            suggestedMemberId: string | null;
+        };
         /**
          * @description A day of a diary that has an entry, as the calendar of the diary marks it: without
          *     the entry's text.
@@ -14925,6 +15047,38 @@ export interface components {
             target: components["schemas"]["ColumnTarget"];
         };
         /**
+         * @description JSON request body for `POST /w/{workspaceId}/migrations/inspect` when inspecting an
+         *     already-uploaded TUS `purpose=import` archive session.
+         */
+        InspectMigrationRequest: {
+            /**
+             * @description Completed TUS upload identifier (`purpose=import`). Left open so `/migrations/commit`
+             *     can commit it without re-uploading.
+             */
+            uploadId: string;
+        };
+        /** @description Dry-run inspection preview returned by `POST /w/{workspaceId}/migrations/inspect`. */
+        InspectMigrationResponse: {
+            /** @description Bundled local attachment/image count (or external linked attachment count for Trello). */
+            attachmentCount: number;
+            /** @description Active non-guest members of the target workspace eligible for `authorMap`. */
+            availableMembers: components["schemas"]["MigrationWorkspaceMember"][];
+            /** @description Concept & terminology bridge key matching the detected source tool. */
+            conceptBridgeKey: components["schemas"]["ConceptBridgeKey"];
+            /** @description External authors discovered in the export with workspace member suggestions. */
+            detectedAuthors: components["schemas"]["DetectedMigrationAuthor"][];
+            /** @description Automatically detected migration format. */
+            detectedFormat: components["schemas"]["MigrationFormat"];
+            /** @description Estimated cards, pages, units, entries, and comments to be created. */
+            estimatedItems: number;
+            /** @description Human-readable name of the detected source tool (e.g. `"Notion"`, `"Trello"`). */
+            sourceProduct: string;
+            /** @description Destination fvoci modules that committing this archive will populate. */
+            targetModules: components["schemas"]["MigrationTargetModule"][];
+            /** @description Non-fatal degradation or skipped-item notices surfaced during dry-run analysis. */
+            warnings: components["schemas"]["ImportWarning"][];
+        };
+        /**
          * @description One thing of a request that was refused, and where in the request it is: exactly
          *     one of `pointer`, `parameter` and `header` says.
          */
@@ -15524,6 +15678,45 @@ export interface components {
             completedUnits: number;
             /** @description Identifier of the active course member. */
             userId: string;
+        };
+        /**
+         * @description Registered migration formats supported by the soft-landing migration hub.
+         * @enum {string}
+         */
+        MigrationFormat: "fvoci" | "notion" | "obsidian" | "trello" | "document" | "spreadsheet";
+        /**
+         * @description Result summary returned inside `CommitMigrationResponse` with the accurate
+         *     `MigrationFormat` that was committed.
+         */
+        MigrationSummary: {
+            /** @description Identifiers of the newly created containers, in creation order. */
+            containerIds: string[];
+            /** @description Registered migration format that was committed. */
+            format: components["schemas"]["MigrationFormat"];
+            /** @description Counts of items stored in the workspace. */
+            imported: components["schemas"]["ImportCounts"];
+            /** @description Native archive members left out because they are not in the workspace. */
+            membersLeftOut: number;
+            /** @description Items skipped during conversion or duplicate filtering. */
+            skipped: components["schemas"]["ImportWarning"][];
+            /** @description Non-fatal degradation notices (e.g. external URLs kept as links). */
+            warnings: components["schemas"]["ImportWarning"][];
+            /** @description Number of additional skipped items or warnings omitted past the warning cap. */
+            warningsOmitted?: number;
+        };
+        /**
+         * @description Destination fvoci module family created or populated by a migration format.
+         * @enum {string}
+         */
+        MigrationTargetModule: "board" | "wiki" | "diary" | "journal" | "reader" | "catalog" | "course";
+        /** @description Active non-guest member of the target workspace eligible as an `authorMap` target. */
+        MigrationWorkspaceMember: {
+            /** @description Member display name (empty when unset). */
+            displayName: string;
+            /** @description Active workspace member UUID. */
+            id: string;
+            /** @description Member username (handle). */
+            username: string;
         };
         /**
          * @description The minimum role of a board: the role a user gets who joins the board, or is added
@@ -35572,6 +35765,118 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    commitMigration: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
+                "Accept-Language"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommitMigrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Summary of imported items and direct links to newly created containers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommitMigrationResponse"];
+                };
+            };
+            /** @description Organization storage quota is full (`reason` is `storage_full`). */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    inspectMigration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectMigrationRequest"];
+                "multipart/form-data": components["schemas"]["FileForm"];
+            };
+        };
+        responses: {
+            /** @description Read-only format detection, concept bridge key, item estimates, author suggestions, available workspace members, and dry-run warnings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectMigrationResponse"];
+                };
+            };
+            /** @description Payload or unpacked archive exceeds safety bounds (`file_too_large`, `archive_too_large`, or `archive_entry_too_large`). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Document or spreadsheet cannot be parsed (`document_encrypted`, `document_unreadable`, `spreadsheet_unreadable`, etc.). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description An import or inspection is already running for this user or the server (`import_running` or `server_imports_busy`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
