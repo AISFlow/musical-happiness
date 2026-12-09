@@ -440,12 +440,10 @@ export function routePath(target: RouteTarget, basePath: string): string {
     case 'catalog':
     case 'routines':
     case 'migrate':
-      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/${next.kind}`, basePath);
-    case 'workspaceModule':
-      return buildUrl(
-        `/w/${encodeURIComponent(next.workspaceId)}/${encodeURIComponent(next.slug)}`,
-        basePath,
-      );
+    case 'workspaceModule': {
+      const section = next.kind === 'workspaceModule' ? encodeURIComponent(next.slug) : next.kind;
+      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/${section}`, basePath);
+    }
     case 'reader': {
       const item = next.readerItemId ? `?item=${encodeURIComponent(next.readerItemId)}` : '';
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/reader`, basePath) + item;
