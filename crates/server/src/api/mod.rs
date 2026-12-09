@@ -20,6 +20,7 @@ mod card_activity;
 mod card_comments;
 mod card_markdown;
 mod cards;
+mod catalogs;
 mod categories;
 mod comments;
 mod config;
@@ -95,7 +96,6 @@ mod today;
 mod trash;
 mod trip_expenses;
 mod trip_geo;
-mod trip_note_items;
 mod trip_notes;
 mod trip_xlsx;
 mod trips;
@@ -111,13 +111,11 @@ mod wikis;
 mod workspace;
 mod workspace_members;
 
-use axum::Json;
-use axum::Router;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
-use axum::http::header::CACHE_CONTROL;
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
 use serde::Serialize;
 use utoipa_axum::router::OpenApiRouter;
 
@@ -213,6 +211,7 @@ fn routes() -> Routes {
         .merge(today::routes())
         .merge(trash::routes())
         .merge(categories::routes())
+        .merge(catalogs::routes())
         .merge(favorites::routes())
         .merge(config::routes())
         .merge(files::routes())
@@ -256,7 +255,8 @@ fn routes() -> Routes {
         .merge(uploads::routes())
         .merge(wikis::upload_routes())
         .merge(board_spreadsheet::upload_routes())
-        .merge(trip_xlsx::upload_routes());
+        .merge(trip_xlsx::upload_routes())
+        .merge(catalogs::upload_routes());
     // What asks whether the server is there needs no session either.
     let unauthenticated = unauthenticated_routes();
     Routes {

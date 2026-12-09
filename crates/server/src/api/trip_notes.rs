@@ -4,6 +4,8 @@
 //! (`/w/{workspaceId}/trips/{tripId}/notes/{noteId}/comments`, `/versions`), and it is
 //! read with the trip (`getTrip`).
 
+mod as_page;
+
 use axum::body::Bytes;
 use axum::extract::Path;
 use fvoci_model::{NewTripNote, TripNote, TripNotePatch};
@@ -26,6 +28,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
             handle_patch_trip_note,
             handle_delete_trip_note
         ))
+        .merge(as_page::routes())
 }
 
 /// One note of a trip

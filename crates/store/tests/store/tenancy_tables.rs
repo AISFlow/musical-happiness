@@ -470,74 +470,16 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
         .expect("board deleted");
     common::sign_in_under_way(store, username).await;
     a_link_for_a_guest(store, &board, &user_id).await;
-    ai_settings_set(store, &user_id, username).await;
-    geo_settings_set(store, &user_id, username).await;
-    webhook_tested(store, &user_id).await;
+    crate::tenancy::ai_settings_set(store, &user_id, username).await;
+    crate::tenancy::geo_settings_set(store, &user_id, username).await;
+    crate::tenancy::webhook_tested(store, &user_id).await;
     crate::oidc_domains::seed_domain(store, &user_id, username).await;
     a_trip_with_all_tabs(store, &board.workspace_id, &user_id).await;
+    crate::catalogs::seed_tenancy(store, &board.workspace_id, &user_id).await;
     crate::edu_and_stats::seed_for_tenancy(store, &user_id).await;
     crate::dav::seed_for_tenancy(store, &board.workspace_id, &user_id, username).await;
     crate::wiki_seals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     (card.id, user_id)
-}
-
-/// The user sets its AI assistant with a key of its own.
-async fn ai_settings_set(store: &Store, user_id: &str, username: &str) {
-    store
-        .execute_unchecked(&format!(
-            "UPDATE organization_members SET role = 'admin' WHERE user_id = '{user_id}'"
-        ))
-        .await
-        .expect("the user administers the organization");
-    let change = fvoci_store::OrgAiChange {
-        enabled: true,
-        model: format!("model of {username}"),
-        api_key: fvoci_store::ApiKeyChange::Set {
-            sealed: format!("sealed for {username}"),
-            hint: "…abcd".to_owned(),
-        },
-    };
-    store
-        .put_org_ai_settings(&change, user_id)
-        .await
-        .expect("the settings are stored");
-}
-
-/// An endpoint of the organization hearing of everything, and a test noted for it.
-async fn webhook_tested(store: &Store, user_id: &str) {
-    let id = fvoci_model::new_id();
-    let row = fvoci_store::NewEndpointRow {
-        id: &id,
-        workspace_id: None,
-        url: "https://hooks.example.com/in",
-        description: "",
-        events: &fvoci_model::WebhookEventType::ALL,
-        payload_format: fvoci_model::WebhookPayloadFormat::Fvoci,
-        secret_sealed: "sealed",
-    };
-    store
-        .create_webhook_endpoint(row, user_id)
-        .await
-        .expect("the endpoint is registered");
-    let noted = store
-        .note_webhook_test(&id, &fvoci_model::new_id(), user_id)
-        .await
-        .expect("test");
-    assert!(noted.is_some(), "the endpoint is on");
-}
-
-async fn geo_settings_set(store: &Store, user_id: &str, username: &str) {
-    let change = fvoci_store::OrgGeoChange {
-        enabled: true,
-        api_key: fvoci_store::GeoApiKeyChange::Set {
-            sealed: format!("sealed geo for {username}"),
-            hint: "…1234".to_owned(),
-        },
-    };
-    store
-        .put_org_geo_settings(&change, user_id)
-        .await
-        .expect("geo settings are stored");
 }
 
 async fn a_trip_with_all_tabs(store: &Store, workspace_id: &str, user_id: &str) {

@@ -20,6 +20,8 @@ pub(crate) enum Param {
     Id(Option<Uuid>),
     /// JSON text for a `jsonb` column that may be `NULL`. `None` binds `NULL`.
     OptJsonb(Option<String>),
+    /// A floating-point number that may be `NULL`.
+    OptFloat(Option<f64>),
     /// An integer that may be `NULL`.
     OptInt(Option<i64>),
     /// A boolean that may be `NULL`.
