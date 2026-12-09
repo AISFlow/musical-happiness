@@ -18,15 +18,15 @@ use crate::error::{AppError, OrMissing};
 use crate::permissions::ContainerPermission;
 
 /// Refusal when caller cannot create a journal entry.
-pub const CREATE_JOURNAL_ENTRY_DENIED: &str = "access denied to create journal entry";
+pub(crate) const CREATE_JOURNAL_ENTRY_DENIED: &str = "access denied to create journal entry";
 /// Refusal when caller cannot update a journal entry.
-pub const PATCH_JOURNAL_ENTRY_DENIED: &str = "access denied to patch journal entry";
+pub(crate) const PATCH_JOURNAL_ENTRY_DENIED: &str = "access denied to patch journal entry";
 /// Refusal when caller cannot delete a journal entry.
-pub const DELETE_JOURNAL_ENTRY_DENIED: &str = "access denied to delete journal entry";
+pub(crate) const DELETE_JOURNAL_ENTRY_DENIED: &str = "access denied to delete journal entry";
 /// Refusal when caller cannot list a journal's trash.
-pub const JOURNAL_TRASH_DENIED: &str = "access denied to the trash of the journal";
+pub(crate) const JOURNAL_TRASH_DENIED: &str = "access denied to the trash of the journal";
 /// Refusal when caller cannot restore a journal entry.
-pub const UNDELETE_JOURNAL_ENTRY_DENIED: &str = "access denied to undelete journal entry";
+pub(crate) const UNDELETE_JOURNAL_ENTRY_DENIED: &str = "access denied to undelete journal entry";
 
 fn writing_entry<'on>(
     on: &'on Reached,

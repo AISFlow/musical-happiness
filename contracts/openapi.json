@@ -775,7 +775,11 @@
           "org_audit_exported",
           "edu_verified",
           "form_badge_hidden",
-          "form_badge_shown"
+          "form_badge_shown",
+          "org_deletion_scheduled",
+          "org_deletion_cancelled",
+          "passkey_required",
+          "passkey_released"
         ],
         "type": "string"
       },
@@ -3269,6 +3273,404 @@
           }
         ]
       },
+      "Catalog": {
+        "description": "A catalog of a workspace, as a member reads it.",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/CatalogCategory",
+            "description": "What it collects."
+          },
+          "createdAt": {
+            "description": "When it was made, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdBy": {
+            "description": "Who made it.",
+            "type": "string"
+          },
+          "description": {
+            "description": "What it is about (at most 1,000 characters).",
+            "type": "string"
+          },
+          "entryCount": {
+            "description": "How many entries it has.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "icon": {
+            "description": "An emoji or two shown beside the title; empty for the category's own.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "placedCount": {
+            "description": "How many of them have a place on the map.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sortOrder": {
+            "description": "Where it stands in the workspace's list of catalogs, the smallest first.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "description": "Its title (1..=100 characters).",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When it last changed, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workspaceId": {
+            "description": "The workspace it is in.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "createdAt",
+          "createdBy",
+          "description",
+          "entryCount",
+          "icon",
+          "id",
+          "placedCount",
+          "sortOrder",
+          "title",
+          "updatedAt",
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "CatalogCategory": {
+        "description": "What a catalog collects: it picks the words and the icons a client shows.",
+        "enum": [
+          "dining",
+          "cafe_drink",
+          "book",
+          "film",
+          "exhibition",
+          "other"
+        ],
+        "type": "string"
+      },
+      "CatalogCover": {
+        "description": "The cover photo of an entry, served by `getCatalogEntryCover`.",
+        "properties": {
+          "contentType": {
+            "$ref": "#/components/schemas/CoverImageType",
+            "description": "Its format."
+          },
+          "version": {
+            "description": "What changes whenever another photo takes its place: a client adds it to the\nphoto's address so that a cache never shows the old one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contentType",
+          "version"
+        ],
+        "type": "object"
+      },
+      "CatalogEntry": {
+        "description": "One entry of a catalog: a place, a dish, a book, a film or a show, as it was liked.",
+        "properties": {
+          "catalogId": {
+            "description": "The catalog it is in.",
+            "type": "string"
+          },
+          "countryCode": {
+            "description": "The ISO 3166-1 alpha-2 country of its place, upper case.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cover": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CatalogCover",
+                "description": "Its cover photo, if it has one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "description": "When it was recorded, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdBy": {
+            "description": "Who recorded it.",
+            "type": "string"
+          },
+          "experiencedOn": {
+            "description": "The day it was experienced (`YYYY-MM-DD`); empty if not known.",
+            "type": "string"
+          },
+          "formattedAddress": {
+            "description": "The address of its place.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "lat": {
+            "description": "Latitude of its place in WGS84 degrees; with `lng`, or neither.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "lng": {
+            "description": "Longitude of its place in WGS84 degrees; with `lat`, or neither.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "mapsUrl": {
+            "description": "A link to its place on a map (`https` only); empty if none.",
+            "type": "string"
+          },
+          "notes": {
+            "description": "Longer notes (at most 10,000 characters).",
+            "type": "string"
+          },
+          "oneLiner": {
+            "description": "The one-line review (at most 300 characters).",
+            "type": "string"
+          },
+          "placeName": {
+            "description": "The name of its place.",
+            "type": "string"
+          },
+          "ratingHalf": {
+            "description": "Its rating in half stars, `1` (0.5) to `10` (5.0); `None` if not rated.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "region": {
+            "description": "The city or neighborhood of its place, which the recap counts.",
+            "type": "string"
+          },
+          "subtitle": {
+            "description": "Who or where it is of: a neighborhood, a chef, an author, a director, a winery.",
+            "type": "string"
+          },
+          "tags": {
+            "description": "Its tags (at most 10).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Its title (1..=200 characters).",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When it last changed, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workspaceId": {
+            "description": "The workspace of its catalog.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "catalogId",
+          "countryCode",
+          "cover",
+          "createdAt",
+          "createdBy",
+          "experiencedOn",
+          "formattedAddress",
+          "id",
+          "lat",
+          "lng",
+          "mapsUrl",
+          "notes",
+          "oneLiner",
+          "placeName",
+          "ratingHalf",
+          "region",
+          "subtitle",
+          "tags",
+          "title",
+          "updatedAt",
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "CatalogEntryPage": {
+        "description": "A page of entries, newest day first.",
+        "properties": {
+          "entries": {
+            "description": "The entries of the page.",
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "What the next page asks for as `cursor`; `None` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entries",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "CatalogRecap": {
+        "description": "What a catalog, or every catalog of a workspace, holds for a year or for all time,\ncounted by the server.",
+        "properties": {
+          "averageRatingHalf": {
+            "description": "The mean rating in half stars (`1.0..=10.0`); `None` with nothing rated.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "firstDay": {
+            "description": "The first day an entry was experienced, or empty.",
+            "type": "string"
+          },
+          "lastDay": {
+            "description": "The last day an entry was experienced, or empty.",
+            "type": "string"
+          },
+          "monthlyCounts": {
+            "description": "How many entries were experienced in each month, January first: of the year, or,\nfor all time, of every year together.",
+            "items": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "photoCount": {
+            "description": "How many of them have a cover photo.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "placedCount": {
+            "description": "How many of them have a place on the map.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ratedCount": {
+            "description": "How many of them are rated.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ratingHistogram": {
+            "description": "How many entries have each rating: index 0 is half a star, index 9 five stars.",
+            "items": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "topCountries": {
+            "description": "The countries most entries are in, at most ten.",
+            "items": {
+              "$ref": "#/components/schemas/CatalogTally"
+            },
+            "type": "array"
+          },
+          "topEntries": {
+            "description": "The five best rated entries, the newest first among equals.",
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            },
+            "type": "array"
+          },
+          "topRegions": {
+            "description": "The regions most entries are in, at most ten.",
+            "items": {
+              "$ref": "#/components/schemas/CatalogTally"
+            },
+            "type": "array"
+          },
+          "totalCount": {
+            "description": "How many entries there are.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "year": {
+            "description": "The year counted; `None` for all time.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "averageRatingHalf",
+          "firstDay",
+          "lastDay",
+          "monthlyCounts",
+          "photoCount",
+          "placedCount",
+          "ratedCount",
+          "ratingHistogram",
+          "topCountries",
+          "topEntries",
+          "topRegions",
+          "totalCount",
+          "year"
+        ],
+        "type": "object"
+      },
+      "CatalogTally": {
+        "description": "A name and how many entries have it, for the recap.",
+        "properties": {
+          "count": {
+            "description": "How many entries have it.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "The country code or the region.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "name"
+        ],
+        "type": "object"
+      },
       "Category": {
         "description": "A sidebar category of one user in one workspace.",
         "properties": {
@@ -4899,6 +5301,130 @@
           "today",
           "todayCount",
           "units"
+        ],
+        "type": "object"
+      },
+      "CoverImageType": {
+        "description": "The formats a cover photo may have: raster images a browser shows, never SVG, whose\nscripts would run where the photo is opened.",
+        "enum": [
+          "image/jpeg",
+          "image/png",
+          "image/webp",
+          "image/gif",
+          "image/avif"
+        ],
+        "type": "string"
+      },
+      "CreateCatalog": {
+        "additionalProperties": false,
+        "description": "The body that makes a catalog.",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/CatalogCategory",
+            "description": "What it collects."
+          },
+          "description": {
+            "description": "What it is about (at most 1,000 characters).",
+            "type": "string"
+          },
+          "icon": {
+            "description": "An emoji or two shown beside the title.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Its title (1..=100 characters).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "category"
+        ],
+        "type": "object"
+      },
+      "CreateCatalogEntry": {
+        "additionalProperties": false,
+        "description": "The body that records an entry in a catalog.",
+        "properties": {
+          "countryCode": {
+            "description": "The ISO 3166-1 alpha-2 country of its place.",
+            "type": "string"
+          },
+          "experiencedOn": {
+            "description": "The day it was experienced (`YYYY-MM-DD`), or empty.",
+            "type": "string"
+          },
+          "formattedAddress": {
+            "description": "The address of its place.",
+            "type": "string"
+          },
+          "lat": {
+            "description": "Latitude of its place; with `lng`.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "lng": {
+            "description": "Longitude of its place; with `lat`.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "locationText": {
+            "description": "A Google or Apple Maps link or coordinates (decimal or DMS) pasted as they are:\nread offline for the place. Not with `lat` and `lng`.",
+            "type": "string"
+          },
+          "mapsUrl": {
+            "description": "A link to its place on a map (`https`); its coordinates are read from it, offline,\nwhen the body gives none.",
+            "type": "string"
+          },
+          "notes": {
+            "description": "Longer notes (at most 10,000 characters).",
+            "type": "string"
+          },
+          "oneLiner": {
+            "description": "The one-line review (at most 300 characters).",
+            "type": "string"
+          },
+          "placeName": {
+            "description": "The name of its place; taken from a map link's label when left empty.",
+            "type": "string"
+          },
+          "ratingHalf": {
+            "description": "Its rating in half stars, `1` (0.5) to `10` (5.0).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "region": {
+            "description": "The city or neighborhood of its place.",
+            "type": "string"
+          },
+          "subtitle": {
+            "description": "A neighborhood, a chef, an author, a director or a winery.",
+            "type": "string"
+          },
+          "tags": {
+            "description": "Its tags (at most 10, each at most 40 characters without spaces).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Its title (1..=200 characters).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
         ],
         "type": "object"
       },
@@ -8835,6 +9361,10 @@
             "description": "Whether a registration must name the organization it starts\n(`organizationName` of `register`): `true` until the server has its first user,\nwho starts the server's own organization. After that a registration may leave\nthe name out and start with the account's own space alone.",
             "type": "boolean"
           },
+          "passkeys": {
+            "description": "Whether accounts sign in with passkeys here: on a server whose `server_url` is\n`https`, or `http` on `localhost`, which browsers make passkeys for.",
+            "type": "boolean"
+          },
           "registrationOpen": {
             "description": "Whether somebody without an invitation may register and start an organization: on a\nserver where everybody may, and on any server until its first user did. Where it\nis `false`, the link of an invitation is the way in.",
             "type": "boolean"
@@ -8845,6 +9375,7 @@
           "mailEnabled",
           "organization",
           "organizationRequired",
+          "passkeys",
           "registrationOpen"
         ],
         "type": "object"
@@ -10183,6 +10714,25 @@
         ],
         "type": "object"
       },
+      "NewPasskey": {
+        "additionalProperties": false,
+        "description": "A request to keep a passkey the browser made.",
+        "properties": {
+          "credential": {
+            "$ref": "#/components/schemas/PasskeyRegistration",
+            "description": "What the browser made."
+          },
+          "label": {
+            "description": "The name to give it: 1 to 64 characters, no control character.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "credential"
+        ],
+        "type": "object"
+      },
       "NewSubscription": {
         "description": "A subscription to make.",
         "properties": {
@@ -11401,10 +11951,12 @@
         "type": "object"
       },
       "OperatorAuditChannel": {
-        "description": "Channel through which an operator action was invoked.",
+        "description": "Channel through which an action recorded in `operator_audit_log` was invoked.",
         "enum": [
           "web_admin",
-          "unix_socket"
+          "unix_socket",
+          "org_admin",
+          "housekeeping"
         ],
         "type": "string"
       },
@@ -12133,6 +12685,65 @@
         ],
         "type": "object"
       },
+      "OrgDeletion": {
+        "description": "Where an organization stands as to its deletion, for its administrators.",
+        "properties": {
+          "graceDays": {
+            "description": "How many days the organization waits (`ORG_DELETION_GRACE_DAYS`).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its name, which the asking types out.",
+            "type": "string"
+          },
+          "orgId": {
+            "description": "The organization's identifier.",
+            "type": "string"
+          },
+          "refusal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrgDeletionRefusal",
+                "description": "Why it cannot be asked at all; absent where it can."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requirePasskey": {
+            "description": "Whether its administrators step up with a passkey alone for this\n(`putOrgPasskeyPolicy`).",
+            "type": "boolean"
+          },
+          "scheduled": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScheduledOrgDeletion",
+                "description": "The asking that waits; absent while the organization is in use."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "graceDays",
+          "name",
+          "orgId",
+          "requirePasskey"
+        ],
+        "type": "object"
+      },
+      "OrgDeletionRefusal": {
+        "description": "Why an organization cannot be asked to be deleted.",
+        "enum": [
+          "server_organization",
+          "own_space"
+        ],
+        "type": "string"
+      },
       "OrgGeoSettingsChange": {
         "additionalProperties": false,
         "description": "Request payload for `PUT /api/v1/org/{orgId}/geo-settings`.",
@@ -12238,6 +12849,38 @@
           }
         ],
         "description": "A member of an organization, as its administrators list them."
+      },
+      "OrgPasskeyPolicy": {
+        "description": "Whether an organization's administrators show a passkey for what changes its\nsecurity: its deletion, the keys of its single sign-on, AI and maps, and this.",
+        "properties": {
+          "canRequire": {
+            "description": "Whether the organization's plan lets it be turned on\n(`canManageEnterprisePolicies`). Where it does not, a policy turned on before is\nkept but asks nothing, and may only be turned off.",
+            "type": "boolean"
+          },
+          "required": {
+            "description": "Whether they do.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "canRequire",
+          "required"
+        ],
+        "type": "object"
+      },
+      "OrgPasskeyPolicyChange": {
+        "additionalProperties": false,
+        "description": "A request to turn the passkey policy on or off.",
+        "properties": {
+          "required": {
+            "description": "Whether to require it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "required"
+        ],
+        "type": "object"
       },
       "OrgRole": {
         "description": "What a member of an organization is in it.",
@@ -12908,6 +13551,565 @@
         ],
         "description": "A page as `getPage` reads it, and the reactions to it."
       },
+      "ParseCatalogLocation": {
+        "additionalProperties": false,
+        "description": "The body that asks the server to read a place offline from a map link or coordinates.",
+        "properties": {
+          "text": {
+            "description": "A Google or Apple Maps link, decimal coordinates, or DMS coordinates (at most 2,048 characters).",
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "Passkey": {
+        "description": "A passkey of the account, as its person sees it in their settings.",
+        "properties": {
+          "backedUp": {
+            "description": "Whether it was copied so when it was last used.",
+            "type": "boolean"
+          },
+          "backupEligible": {
+            "description": "Whether the authenticator may copy it to the person's other devices (a synced\npasskey); `false` for one bound to its device, as a security key's is.",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "description": "When it was registered, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "The passkey's identifier (not the credential's).",
+            "type": "string"
+          },
+          "label": {
+            "description": "The name its person gave it: `MacBook Touch ID`, `YubiKey 5C`.",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "description": "When it last signed in or stepped up, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "transports": {
+            "description": "How the browser said it reaches the authenticator (`internal`, `usb`, `nfc`,\n`ble`, `hybrid`), as hints for the next ceremony.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "backedUp",
+          "backupEligible",
+          "createdAt",
+          "id",
+          "label",
+          "transports"
+        ],
+        "type": "object"
+      },
+      "PasskeyAlgorithm": {
+        "description": "An algorithm the server takes, as COSE numbers it.",
+        "properties": {
+          "alg": {
+            "description": "`-7` (ES256), `-8` (`EdDSA`) or `-257` (RS256).",
+            "format": "int32",
+            "type": "integer"
+          },
+          "type": {
+            "description": "Always `public-key`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alg",
+          "type"
+        ],
+        "type": "object"
+      },
+      "PasskeyAssertion": {
+        "description": "A passkey's answer to a challenge (`AuthenticationResponseJSON`): to sign in, or to\nstep up.",
+        "properties": {
+          "id": {
+            "description": "The credential's identifier, base64url.",
+            "type": "string"
+          },
+          "rawId": {
+            "description": "The same, base64url.",
+            "type": "string"
+          },
+          "response": {
+            "$ref": "#/components/schemas/PasskeyAssertionResponse",
+            "description": "The authenticator's answer."
+          },
+          "type": {
+            "description": "Always `public-key`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rawId",
+          "type",
+          "response"
+        ],
+        "type": "object"
+      },
+      "PasskeyAssertionResponse": {
+        "description": "The authenticator's answer to `get()` (`AuthenticatorAssertionResponseJSON`).",
+        "properties": {
+          "authenticatorData": {
+            "description": "The authenticator data, base64url.",
+            "type": "string"
+          },
+          "clientDataJSON": {
+            "description": "The client data the browser signed for, base64url.",
+            "type": "string"
+          },
+          "signature": {
+            "description": "The signature over the authenticator data and the client data's digest,\nbase64url.",
+            "type": "string"
+          },
+          "userHandle": {
+            "description": "The user handle the passkey was made with, base64url; required to sign in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "clientDataJSON",
+          "authenticatorData",
+          "signature"
+        ],
+        "type": "object"
+      },
+      "PasskeyAttestationResponse": {
+        "description": "The authenticator's answer to `create()` (`AuthenticatorAttestationResponseJSON`).",
+        "properties": {
+          "attestationObject": {
+            "description": "The attestation object (CBOR), base64url.",
+            "type": "string"
+          },
+          "clientDataJSON": {
+            "description": "The client data the browser signed for, base64url.",
+            "type": "string"
+          },
+          "transports": {
+            "description": "`getTransports()`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "clientDataJSON",
+          "attestationObject"
+        ],
+        "type": "object"
+      },
+      "PasskeyAuthenticatorSelection": {
+        "description": "What the authenticator is asked to be.",
+        "properties": {
+          "requireResidentKey": {
+            "description": "Always `true`, for browsers that read no `residentKey`.",
+            "type": "boolean"
+          },
+          "residentKey": {
+            "description": "Always `required`: a passkey is found by the authenticator, without a name typed.",
+            "type": "string"
+          },
+          "userVerification": {
+            "description": "Always `required`: the authenticator checks its person (a fingerprint, a face, a\nPIN), not only that somebody is there.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requireResidentKey",
+          "residentKey",
+          "userVerification"
+        ],
+        "type": "object"
+      },
+      "PasskeyCreationOptions": {
+        "description": "The options of `navigator.credentials.create()` that make a passkey\n(`PublicKeyCredentialCreationOptionsJSON`).",
+        "properties": {
+          "attestation": {
+            "description": "Always `none`: the server does not ask who made the authenticator.",
+            "type": "string"
+          },
+          "authenticatorSelection": {
+            "$ref": "#/components/schemas/PasskeyAuthenticatorSelection",
+            "description": "What the authenticator is asked to be."
+          },
+          "challenge": {
+            "description": "The one-time challenge, base64url.",
+            "type": "string"
+          },
+          "excludeCredentials": {
+            "description": "The account's passkeys, which the authenticator does not make again.",
+            "items": {
+              "$ref": "#/components/schemas/PasskeyDescriptor"
+            },
+            "type": "array"
+          },
+          "pubKeyCredParams": {
+            "description": "The algorithms the server takes, the one it prefers first.",
+            "items": {
+              "$ref": "#/components/schemas/PasskeyAlgorithm"
+            },
+            "type": "array"
+          },
+          "rp": {
+            "$ref": "#/components/schemas/PasskeyRelyingParty",
+            "description": "The server."
+          },
+          "timeout": {
+            "description": "How long the browser waits for its person, in milliseconds.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "user": {
+            "$ref": "#/components/schemas/PasskeyUser",
+            "description": "The account."
+          }
+        },
+        "required": [
+          "attestation",
+          "authenticatorSelection",
+          "challenge",
+          "excludeCredentials",
+          "pubKeyCredParams",
+          "rp",
+          "timeout",
+          "user"
+        ],
+        "type": "object"
+      },
+      "PasskeyDescriptor": {
+        "description": "A credential the ceremony names: one the account has, not to be made again, or one\nthat may answer.",
+        "properties": {
+          "id": {
+            "description": "The credential's identifier, base64url.",
+            "type": "string"
+          },
+          "transports": {
+            "description": "The transports the browser said the authenticator has.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "description": "Always `public-key`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "transports",
+          "type"
+        ],
+        "type": "object"
+      },
+      "PasskeyRegistration": {
+        "description": "A passkey the browser made (`RegistrationResponseJSON`).",
+        "properties": {
+          "id": {
+            "description": "The credential's identifier, base64url.",
+            "type": "string"
+          },
+          "rawId": {
+            "description": "The same, base64url.",
+            "type": "string"
+          },
+          "response": {
+            "$ref": "#/components/schemas/PasskeyAttestationResponse",
+            "description": "The authenticator's answer."
+          },
+          "type": {
+            "description": "Always `public-key`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rawId",
+          "type",
+          "response"
+        ],
+        "type": "object"
+      },
+      "PasskeyRelyingParty": {
+        "description": "The relying party of a ceremony: the server, by the host of its `server_url`.",
+        "properties": {
+          "id": {
+            "description": "The host of the server's `server_url`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "What the browser shows of the server.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "PasskeyRename": {
+        "additionalProperties": false,
+        "description": "A request to rename a passkey.",
+        "properties": {
+          "label": {
+            "description": "The new name: 1 to 64 characters, no control character.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "type": "object"
+      },
+      "PasskeyRequestOptions": {
+        "description": "The options of `navigator.credentials.get()` that ask for a passkey\n(`PublicKeyCredentialRequestOptionsJSON`).",
+        "properties": {
+          "allowCredentials": {
+            "description": "The passkeys that may answer: the account's for a step-up; none to sign in,\nwhere the authenticator offers what it has for the server.",
+            "items": {
+              "$ref": "#/components/schemas/PasskeyDescriptor"
+            },
+            "type": "array"
+          },
+          "challenge": {
+            "description": "The one-time challenge, base64url.",
+            "type": "string"
+          },
+          "rpId": {
+            "description": "The host of the server's `server_url`.",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "How long the browser waits for its person, in milliseconds.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "userVerification": {
+            "description": "Always `required`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "allowCredentials",
+          "challenge",
+          "rpId",
+          "timeout",
+          "userVerification"
+        ],
+        "type": "object"
+      },
+      "PasskeyUser": {
+        "description": "The account a passkey is made for, as the authenticator keeps it.",
+        "properties": {
+          "displayName": {
+            "description": "The account's name as people see it.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The account's user handle: its identifier's 16 bytes, base64url.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The account's email address, or its handle where it has none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "displayName",
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "PatchCatalog": {
+        "additionalProperties": false,
+        "description": "The body that changes a catalog: what it leaves out stays as it is.",
+        "properties": {
+          "category": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CatalogCategory",
+                "description": "What it collects now."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "description": "Its new description.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "icon": {
+            "description": "Its new icon; empty for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sortOrder": {
+            "description": "Where it stands now in the workspace's list of catalogs.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Its new title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "PatchCatalogEntry": {
+        "additionalProperties": false,
+        "description": "The body that changes an entry: what it leaves out stays as it is.",
+        "properties": {
+          "countryCode": {
+            "description": "Its place's new country; empty takes it away.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "experiencedOn": {
+            "description": "The day it was experienced now, or empty.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "formattedAddress": {
+            "description": "Its place's new address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lat": {
+            "description": "Its place's new latitude, with `lng`; `null` with `null` takes it off the map.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "lng": {
+            "description": "Its place's new longitude, with `lat`.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "locationText": {
+            "description": "A map link or coordinates read offline for its new place; empty takes the place\noff the map. Not with `lat` and `lng`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mapsUrl": {
+            "description": "Its new map link; its coordinates are read from it, offline, when the body says\nnothing else of the place.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notes": {
+            "description": "Its new notes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "oneLiner": {
+            "description": "Its new one-line review.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "placeName": {
+            "description": "Its place's new name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ratingHalf": {
+            "description": "Its new rating in half stars; `null` takes the rating away.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "region": {
+            "description": "Its place's new region.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtitle": {
+            "description": "Its new subtitle.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "description": "Its new tags.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Its new title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "PatchFsrsCard": {
         "additionalProperties": false,
         "description": "Request body for editing an existing personal FSRS flashcard.",
@@ -13561,7 +14763,9 @@
         "enum": [
           "account_erased_grace",
           "account_erased_operator",
-          "expired_signup_purged"
+          "expired_signup_purged",
+          "org_purged_grace",
+          "org_purged_operator"
         ],
         "type": "string"
       },
@@ -14476,6 +15680,36 @@
             "reason": "edu_limit_reached",
             "title": "EDU organization limit reached",
             "type": "/problems/edu-limit-reached"
+          },
+          {
+            "reason": "step_up_required",
+            "title": "Step-up required",
+            "type": "/problems/step-up-required"
+          },
+          {
+            "reason": "passkey_step_up_required",
+            "title": "Passkey step-up required",
+            "type": "/problems/passkey-step-up-required"
+          },
+          {
+            "reason": "passkey_refused",
+            "title": "Passkey refused",
+            "type": "/problems/passkey-refused"
+          },
+          {
+            "reason": "passkeys_unavailable",
+            "title": "Passkeys unavailable",
+            "type": "/problems/passkeys-unavailable"
+          },
+          {
+            "reason": "too_many_passkeys",
+            "title": "Too many passkeys",
+            "type": "/problems/too-many-passkeys"
+          },
+          {
+            "reason": "org_deletion_refused",
+            "title": "Organization deletion refused",
+            "type": "/problems/org-deletion-refused"
           }
         ]
       },
@@ -15775,6 +17009,20 @@
         ],
         "type": "object"
       },
+      "ScheduleOrgDeletionRequest": {
+        "additionalProperties": false,
+        "description": "A request to delete an organization: its name, typed out.",
+        "properties": {
+          "organizationName": {
+            "description": "The organization's name, as it is (white space around it aside).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organizationName"
+        ],
+        "type": "object"
+      },
       "ScheduleUnitReview": {
         "additionalProperties": false,
         "description": "Request body for scheduling a personal review on a course unit.\n\nProvide `intervalDays` (`1..=3650`), `scheduledDate` (`YYYY-MM-DD`), or both. When\nonly `intervalDays` is sent, `scheduledDate` is computed as `today + intervalDays` in\nthe learner's configured time zone (or UTC). When only `scheduledDate` is sent,\n`intervalDays` is derived from the number of days from `today` clamped to `1..=3650`.",
@@ -15791,6 +17039,33 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "ScheduledOrgDeletion": {
+        "description": "An asking that waits: when it was made, by whom, and when the organization goes.",
+        "properties": {
+          "purgeAfter": {
+            "description": "When the organization is removed for good, at the earliest, in milliseconds\nsince the Unix epoch: the hourly housekeeping does it after that.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "requestedAt": {
+            "description": "When it was asked, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "requestedBy": {
+            "description": "Who asked; absent once their account is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "purgeAfter",
+          "requestedAt"
+        ],
         "type": "object"
       },
       "ScheduledUnit": {
@@ -16759,6 +18034,57 @@
           "team_project"
         ],
         "type": "string"
+      },
+      "StepUpMethod": {
+        "description": "What a session showed of its account to step up: its password, or a passkey.",
+        "enum": [
+          "password",
+          "passkey"
+        ],
+        "type": "string"
+      },
+      "StepUpState": {
+        "description": "What the session can step up with, and its last step-up (`getStepUp`).",
+        "properties": {
+          "method": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StepUpMethod",
+                "description": "With what."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "passkey": {
+            "description": "Whether it has a passkey to step up with, on a server that takes passkeys.",
+            "type": "boolean"
+          },
+          "password": {
+            "description": "Whether the account has a password to step up with.",
+            "type": "boolean"
+          },
+          "steppedUpAt": {
+            "description": "When the session last stepped up, if it did within the window.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "windowMillis": {
+            "description": "How long a step-up stands, in milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "passkey",
+          "password",
+          "windowMillis"
+        ],
+        "type": "object"
       },
       "Subscription": {
         "description": "A subscription to the changes of a block.",
@@ -23607,6 +24933,127 @@
         ]
       }
     },
+    "/api/v1/login/passkey": {
+      "post": {
+        "description": "Starts a session for the account of the passkey that answered\n`startPasskeyLogin`, stepped up as it is made; it comes in the `Set-Cookie` header.\nAn answer that does not hold, for whatever reason (an unknown passkey among them),\nis 400 with the reason `passkey_refused`, and counted with the failed logins from\nwhere it comes.",
+        "operationId": "loginWithPasskey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyAssertion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The user is signed in.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The session cookie.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many attempts from where the request comes from.",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Sign in with a passkey",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/login/passkey/options": {
+      "post": {
+        "description": "The options of `navigator.credentials.get()` to sign in with whichever passkey the\nauthenticator has for the server: they name no account, and are the same for all\nbut their challenge. Counted by where the request comes from, as a login is: too\nmany are 429. 409 with the reason `passkeys_unavailable` where `passkeys` of\n`getLoginOptions` is false.",
+        "operationId": "startPasskeyLogin",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyRequestOptions"
+                }
+              }
+            },
+            "description": "The options of the ceremony."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many attempts from where the request comes from.",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Start signing in with a passkey",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/logout": {
       "post": {
         "description": "Ends the session of the request and clears its cookie. The session of an account\nthat waits to be deleted is ended too.",
@@ -24339,6 +25786,52 @@
           }
         },
         "summary": "Lift a suppression",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/organizations/{orgId}/purge": {
+      "post": {
+        "description": "Removes for good, now, an organization whose administrators asked to delete it,\nas the server does when its 30 days end: everything in it and its files, with a\nrecord in `privacy_destruction_log` that names it by a digest alone, and in\n`operator_audit_log`. 404 for one that does not wait to be deleted. Asked as the\nother operations of the operator are: by an administrator of the server whose\nsession stepped up, with a reason (a blank one is 400, and recorded refused).",
+        "operationId": "operatorPurgeOrganization",
+        "parameters": [
+          {
+            "description": "The identifier of a shared organization asked to be deleted that waits. 404 for any other.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatorReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The organization was removed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Remove an organization that waits to be deleted",
         "tags": [
           "operator"
         ]
@@ -25582,6 +27075,100 @@
         ]
       }
     },
+    "/api/v1/org/{orgId}/deletion": {
+      "get": {
+        "description": "Whether the organization can be asked to be deleted (`refusal` says why not: the\nserver's first organization, or an own space), how many days it waits\n(`graceDays`), and whether its administrators step up with a passkey for it\n(`requirePasskey`).",
+        "operationId": "getOrgDeletion",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgDeletion"
+                }
+              }
+            },
+            "description": "What deleting the organization comes to."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "What deleting the organization comes to",
+        "tags": [
+          "organization"
+        ]
+      },
+      "post": {
+        "description": "Puts the organization out of use for 30 days, then the server removes it for good,\nwith everything in it and its files; an administrator takes the asking back until\nthen (`cancelOrgDeletion`). Nobody enters it meanwhile, and it is in no list.\n`organizationName` is the organization's name, typed out: another is 400 naming it.\nA member who does not administer it is 403 with the reason `admin_required`. Asked\nof a session that stepped up in the last 15 minutes (403, `step_up_required`),\nwith a passkey where the organization requires passkeys (403,\n`passkey_step_up_required`). The server's first organization is 409 with the reason\n`org_deletion_refused`; an own space is 404, as nobody administers it, and so is one\nasked to be deleted already, which is out of use (409 for one asked meanwhile).\nRecorded in the organization's audit log and the operator's.",
+        "operationId": "scheduleOrgDeletion",
+        "parameters": [
+          {
+            "description": "The identifier of an organization that people work in together. 404 unless the user of the session is a member of it (a guest of its workspaces is none); and 404 for the user's own space, which nobody is a member of.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleOrgDeletionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgDeletion"
+                }
+              }
+            },
+            "description": "The organization waits to be removed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Ask to delete the organization",
+        "tags": [
+          "organization"
+        ]
+      }
+    },
     "/api/v1/org/{orgId}/edu-verification": {
       "post": {
         "description": "Sends a single-use verification link (`StatutoryOrSecurity` class, exempt from the\nworkspace mail quota) to an academic email address so a FREE shared organization can\nself-verify for the EDU plan. Requires the requester's own account email to be verified\n(403 `email_unverified` otherwise). Refuses non-academic domains (400, naming\n`email`), organizations that are not FREE shared organizations (409 `edu_not_eligible`),\nand requests exceeding the active EDU organization cap per verified user or per academic\naddress (409 `edu_limit_reached`). The raw academic address is never persisted on EDU\nverification tables: only a keyed HMAC-SHA256 digest is stored.",
@@ -26469,6 +28056,100 @@
         "summary": "Try the pending settings of an organization's provider",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/passkey-policy": {
+      "get": {
+        "description": "Whether the organization requires passkeys: then its administrators step up with a\npasskey, and no password, for its deletion, the keys of its single sign-on, AI and\nmaps, and this policy. `canRequire` says whether its plan lets it.",
+        "operationId": "getOrgPasskeyPolicy",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgPasskeyPolicy"
+                }
+              }
+            },
+            "description": "The organization's passkey policy."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "The organization's passkey policy",
+        "tags": [
+          "organization"
+        ]
+      },
+      "put": {
+        "description": "Requires passkeys of the organization's administrators, or not, from a session that\nstepped up with a passkey in the last 15 minutes (403,\n`passkey_step_up_required`). Turning it on where the plan does not let it is 403\nwith the reason `plan_limit`. Recorded in the organization's audit log.",
+        "operationId": "putOrgPasskeyPolicy",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrgPasskeyPolicyChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgPasskeyPolicy"
+                }
+              }
+            },
+            "description": "The organization's passkey policy."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Change the organization's passkey policy",
+        "tags": [
+          "organization"
         ]
       }
     },
@@ -29484,6 +31165,77 @@
         ]
       }
     },
+    "/api/v1/users/me/organization-deletions": {
+      "get": {
+        "description": "The organizations asked to be deleted that the session's account administers, the\nsoonest to go first: each with when it goes (`scheduled.purgeAfter`).",
+        "operationId": "getMyOrgDeletions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OrgDeletion"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The organizations that wait to be deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Organizations that wait to be deleted",
+        "tags": [
+          "organization"
+        ]
+      }
+    },
+    "/api/v1/users/me/organization-deletions/{orgId}": {
+      "delete": {
+        "description": "Takes back the asking to delete the organization: it is in use again as it was.\nAsked of a session that stepped up as `scheduleOrgDeletion` is, and, where the\norganization takes no password, one made through its provider (401, `sso_required`):\nits administrators sign in through it while it waits. 404 for an organization that\ndoes not wait to be deleted, whose 30 days are over, or that the account does not\nadminister.",
+        "operationId": "cancelOrgDeletion",
+        "parameters": [
+          {
+            "description": "The identifier of an organization asked to be deleted. 404 unless the user of the session administers it and it waits to be deleted.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The organization is in use again."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Keep the organization",
+        "tags": [
+          "organization"
+        ]
+      }
+    },
     "/api/v1/users/me/organizations": {
       "get": {
         "description": "The organizations that people work in together of which the user of the session is a\nmember, with their name and the user's role in each. Includes organizations in which\nthe user is in no workspace, and leaves out the user's own space and organizations\nwhere the user is only a guest of a workspace. Asked of any session: an organization\nthat takes only sessions made through its provider is still listed so the user can\nsee it in settings and leave it (`leaveOrganization`). Oldest first.",
@@ -29514,6 +31266,193 @@
           }
         },
         "summary": "The organizations the user is a member of",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/v1/users/me/passkeys": {
+      "get": {
+        "description": "The passkeys of the session's account, oldest first: their names, when they were\nmade and last used, and whether they are synced to the person's other devices.",
+        "operationId": "getMyPasskeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Passkey"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The account's passkeys."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "The account's passkeys",
+        "tags": [
+          "users"
+        ]
+      },
+      "post": {
+        "description": "Keeps the passkey the browser made in answer to `startPasskeyRegistration`, under\n`label`. An answer that does not hold (its challenge not given to this session or\nused, another origin, an unverified person, a credential kept already) is 400 with\nthe reason `passkey_refused`, whatever is wrong with it.",
+        "operationId": "registerPasskey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPasskey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Passkey"
+                }
+              }
+            },
+            "description": "The passkey that was kept."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Keep a passkey",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/v1/users/me/passkeys/options": {
+      "post": {
+        "description": "The options of `navigator.credentials.create()`, with a challenge for five minutes,\nfor the session's account. Asked of a session that stepped up (`confirmPassword` or\n`stepUpWithPasskey`) in the last 15 minutes: otherwise 403 with the reason\n`step_up_required`. An account that has no password and no passkey yet asks from a\nsession made through its provider in the last five minutes instead: otherwise 403\nwith the reason `sign_in_again`. 400 with the reason `too_many_passkeys` for an\naccount that has 20; 409 with the reason `passkeys_unavailable` on a server at an\naddress browsers make no passkeys for.",
+        "operationId": "startPasskeyRegistration",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyCreationOptions"
+                }
+              }
+            },
+            "description": "The options of the ceremony."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Start making a passkey",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/v1/users/me/passkeys/{passkeyId}": {
+      "delete": {
+        "description": "Removes a passkey of the account, from a session that stepped up in the last 15\nminutes (otherwise 403, `step_up_required`), and ends the sessions signed in with\nit. The account's last way in (no password, no provider's identity, no other\npasskey) stays: 409 with the reason `last_sign_in`.",
+        "operationId": "removePasskey",
+        "parameters": [
+          {
+            "description": "The identifier of a passkey of the session's account (`id` of `getMyPasskeys`). 404 for one of another account.",
+            "in": "path",
+            "name": "passkeyId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The passkey was removed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Remove a passkey",
+        "tags": [
+          "users"
+        ]
+      },
+      "patch": {
+        "description": "Gives a passkey of the account another name: 1 to 64 characters.",
+        "operationId": "renamePasskey",
+        "parameters": [
+          {
+            "description": "The identifier of a passkey of the session's account (`id` of `getMyPasskeys`). 404 for one of another account.",
+            "in": "path",
+            "name": "passkeyId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The passkey was renamed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Rename a passkey",
         "tags": [
           "users"
         ]
@@ -29807,6 +31746,113 @@
         "summary": "Change the user's settings",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/v1/users/me/step-up": {
+      "get": {
+        "description": "What the session can step up with (the account's password, a passkey), and when it\nlast did, if that stands: a step-up stands for 15 minutes (`windowMillis`).",
+        "operationId": "getStepUp",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpState"
+                }
+              }
+            },
+            "description": "The session's step-up."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "The session's step-up",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/users/me/step-up/passkey": {
+      "post": {
+        "description": "Steps the session up with a passkey's answer to `startPasskeyStepUp`: for 15\nminutes it does what asks a recent step-up (the operator's console, making or\nremoving a passkey, deleting an organization). The session goes on under a new token,\nin the cookie in place of the old one, as after `confirmPassword`. An answer that\ndoes not hold is 400 with the reason `passkey_refused`.",
+        "operationId": "stepUpWithPasskey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyAssertion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The session stepped up.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The session cookie, with its new value.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Step up with a passkey",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/users/me/step-up/passkey/options": {
+      "post": {
+        "description": "The options of `navigator.credentials.get()` that step the session up with one of\nits account's passkeys, which they name. 404 for an account that has none.",
+        "operationId": "startPasskeyStepUp",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyRequestOptions"
+                }
+              }
+            },
+            "description": "The options of the ceremony."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Start stepping up with a passkey",
+        "tags": [
+          "auth"
         ]
       }
     },
@@ -34719,6 +36765,1109 @@
           "cards"
         ],
         "x-fvoci-api-token": "write"
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalog-entries": {
+      "get": {
+        "description": "A page of the entries of every catalog of the workspace together, or of the one\n`catalogId` names, as `listCatalogEntries` lists them: what the map of every place\nand a search of the catalogs read.",
+        "operationId": "listWorkspaceCatalogEntries",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The one catalog whose entries are listed or counted; every catalog of the workspace when left out.",
+            "in": "query",
+            "name": "catalogId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The lowest rating in stars, in halves (`0.5` to `5`, as `3` or `3.5`); unrated entries are left out.",
+            "in": "query",
+            "name": "minRating",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A tag every entry listed has (a leading `#` is dropped).",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The year (`YYYY`) the entries were experienced in.",
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` lists the entries on the map alone, `false` those off it.",
+            "in": "query",
+            "name": "hasLocation",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Words each in the title, subtitle, one-line review, place name or region of every entry listed (at most 10 words).",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `nextCursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many entries a page has at most (1-500, default 60).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntryPage"
+                }
+              }
+            },
+            "description": "A page of the workspace's entries."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List the entries of every catalog of a workspace",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalog-location/parse": {
+      "post": {
+        "description": "Reads `(lat, lng)` and a label from a Google Maps or Apple Maps link, decimal\ncoordinates, or degrees, minutes and seconds, without asking any map service: a short\nlink that only a redirect would resolve names no place (400 at `text`).",
+        "operationId": "parseCatalogLocation",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ParseCatalogLocation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TripParsedLocation"
+                }
+              }
+            },
+            "description": "The place read."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Read a place from a map link or coordinates (offline)",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalog-recap": {
+      "get": {
+        "description": "The recap of `getCatalogRecap` for the entries of every catalog of the workspace\ntogether, or of the one `catalogId` names.",
+        "operationId": "getWorkspaceCatalogRecap",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The year (`YYYY`) the entries were experienced in.",
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The one catalog whose entries are listed or counted; every catalog of the workspace when left out.",
+            "in": "query",
+            "name": "catalogId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogRecap"
+                }
+              }
+            },
+            "description": "The recap."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Recap every catalog of a workspace",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalogs": {
+      "get": {
+        "description": "The catalogs of the workspace by `sortOrder`, then the oldest first, each with how\nmany entries it has and how many of them are on the map.",
+        "operationId": "listCatalogs",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Catalog"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The catalogs of the workspace."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List the catalogs of a workspace",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "post": {
+        "description": "Makes a catalog in the workspace, last in its order: a title (1 to 100 characters), a\ncategory (`dining`, `cafe_drink`, `book`, `film`, `exhibition` or `other`), an icon\n(an emoji, at most 16 characters) and a description (at most 1,000). A workspace has\nat most 50 catalogs: one more is refused (400 at `title`).",
+        "operationId": "createCatalog",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCatalog"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            },
+            "description": "The catalog made."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Make a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}": {
+      "delete": {
+        "description": "Deletes a catalog and every entry of it, for good; their cover photos are given back\nto the organization's storage. Its maker or an administrator of the workspace may; for\nanybody else the catalog is not there (404).",
+        "operationId": "deleteCatalog",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The catalog was deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Delete a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "get": {
+        "operationId": "getCatalog",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            },
+            "description": "The catalog."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Read a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "patch": {
+        "description": "Changes what the body names of a catalog: its title, category, icon, description and\nplace in the order (`sortOrder`). Any member who works in the workspace may.",
+        "operationId": "updateCatalog",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchCatalog"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            },
+            "description": "The catalog as changed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Change a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}/entries": {
+      "get": {
+        "description": "A page of the entries of the catalog, the newest day first (an entry without a day\nafter those with one, the newest recorded first), narrowed by every filter given: the\nlowest rating, a tag, a year, whether on the map, and words (`q`) each in the title,\nsubtitle, one-line review, place name or region. `nextCursor` asks for the next page.",
+        "operationId": "listCatalogEntries",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The lowest rating in stars, in halves (`0.5` to `5`, as `3` or `3.5`); unrated entries are left out.",
+            "in": "query",
+            "name": "minRating",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A tag every entry listed has (a leading `#` is dropped).",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The year (`YYYY`) the entries were experienced in.",
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` lists the entries on the map alone, `false` those off it.",
+            "in": "query",
+            "name": "hasLocation",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Words each in the title, subtitle, one-line review, place name or region of every entry listed (at most 10 words).",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `nextCursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many entries a page has at most (1-500, default 60).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntryPage"
+                }
+              }
+            },
+            "description": "A page of the catalog's entries."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List the entries of a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "post": {
+        "description": "Records an entry: a title (1 to 200 characters), and as the body gives them a\nsubtitle, a rating in half stars (`1` to `10`), a one-line review (at most 300\ncharacters), notes (at most 10,000), the day it was experienced (`YYYY-MM-DD`), tags\n(at most 10), and its place: `lat` and `lng`, or `locationText` (a Google or Apple\nMaps link or coordinates, read offline), or else the coordinates of `mapsUrl`. A\ncatalog has at most 10,000 entries.",
+        "operationId": "createCatalogEntry",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCatalogEntry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntry"
+                }
+              }
+            },
+            "description": "The entry recorded."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Record an entry in a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}/entries/{entryId}": {
+      "delete": {
+        "description": "Deletes an entry for good, and gives its cover photo back to the organization's\nstorage. Who recorded it or an administrator of the workspace may; for anybody else\nthe entry is not there (404).",
+        "operationId": "deleteCatalogEntry",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an entry of the catalog of the path.",
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The entry was deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Delete an entry of a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "get": {
+        "operationId": "getCatalogEntry",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an entry of the catalog of the path.",
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntry"
+                }
+              }
+            },
+            "description": "The entry."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Read an entry of a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "patch": {
+        "description": "Changes what the body names of an entry; `null` takes a rating away, and `lat` and\n`lng` both `null`, or `locationText` empty, take the place off the map. A new\n`mapsUrl` with nothing else of the place moves it to the link's coordinates, where the\nlink has some. Any member who works in the workspace may.",
+        "operationId": "updateCatalogEntry",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an entry of the catalog of the path.",
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchCatalogEntry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntry"
+                }
+              }
+            },
+            "description": "The entry as changed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Change an entry of a catalog",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}/entries/{entryId}/cover": {
+      "delete": {
+        "description": "Takes the cover off and gives it back to the organization's storage; an entry without\none is answered as it is. Any member who works in the workspace may.",
+        "operationId": "deleteCatalogEntryCover",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an entry of the catalog of the path.",
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntry"
+                }
+              }
+            },
+            "description": "The entry without a cover."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Take the cover photo off an entry",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "get": {
+        "description": "The photo as it was stored, with its format's `Content-Type` and an `ETag` that\nchanges with it; 404 for an entry without one.",
+        "operationId": "getCatalogEntryCover",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an entry of the catalog of the path.",
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `version` of the cover, which a client puts in its address so that a new photo is not read from a cache; not read by the server.",
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "description": "The bytes of a file, as the body of an answer.",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The photo."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Read the cover photo of an entry",
+        "tags": [
+          "catalogs"
+        ]
+      },
+      "put": {
+        "description": "The body is the photo: a JPEG, PNG, WebP, GIF or AVIF image of at most 10 MiB (413\npast it), known by its leading bytes whatever `Content-Type` says; anything else,\nSVG included, is refused (422). Its bytes count against the organization's storage\n(507 `storage_full`). The cover the entry had is replaced and given back. Any member\nwho works in the workspace may.",
+        "operationId": "putCatalogEntryCover",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an entry of the catalog of the path.",
+            "in": "path",
+            "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "description": "The bytes of a file, as the body of an answer.",
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogEntry"
+                }
+              }
+            },
+            "description": "The entry with its new cover."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Put a cover photo on an entry",
+        "tags": [
+          "catalogs"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/catalogs/{catalogId}/recap": {
+      "get": {
+        "description": "What a catalog holds for a year (`year`) or for all time, counted by the server: how\nmany entries, on the map, rated and with a photo; the mean rating and how many have\neach; the five best rated; the countries and regions most are in; and how many fall in\neach month.",
+        "operationId": "getCatalogRecap",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a taste and place catalog of the workspace.",
+            "in": "path",
+            "name": "catalogId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The year (`YYYY`) the entries were experienced in.",
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogRecap"
+                }
+              }
+            },
+            "description": "The recap."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Recap a catalog",
+        "tags": [
+          "catalogs"
+        ]
       }
     },
     "/api/v1/w/{workspaceId}/categories": {
@@ -52170,6 +55319,10 @@
     {
       "description": "The Model Context Protocol server, by which an agent with a personal API token reads and writes what the token reaches through tools, as the operations above do.",
       "name": "mcp"
+    },
+    {
+      "description": "Taste and place catalogs: the collections of a workspace where its members record what they ate, drank, read, watched and visited, each entry with a rating in half stars, a one-line review, tags, a cover photo and a place on the map read offline from a pasted map link. A guest of the workspace is not answered. Nothing of a catalog is sent to an outside service: no webhook, no AI, no map service.",
+      "name": "catalogs"
     },
     {
       "description": "The AI assistant: an organization's settings of it, for its administrators, and the suggestions it makes about a card or a wiki page its members read. Nothing is sent to the provider until an administrator turns it on, and nothing of a diary ever is.",

@@ -1,7 +1,4 @@
-//! The HTTP API, all of it under `/api/v1`.
-//!
-//! One module per area. Each module exposes a `routes()` function, and [`router`] puts
-//! them together.
+//! The HTTP API under `/api/v1`: one module per area with `routes()`, assembled by [`router`].
 
 mod access;
 mod account_deletion;
@@ -23,6 +20,7 @@ mod card_activity;
 mod card_comments;
 mod card_markdown;
 mod cards;
+mod catalogs;
 mod categories;
 mod comments;
 mod config;
@@ -69,6 +67,7 @@ mod operator_mail;
 mod org;
 mod org_admin;
 mod org_ai;
+mod org_deletion;
 mod org_geo;
 mod org_oidc_domains;
 mod org_webhooks;
@@ -76,6 +75,7 @@ mod organizations;
 mod overview;
 mod page_comments;
 mod page_versions;
+mod passkeys;
 mod password_reset;
 mod plans;
 mod public_links;
@@ -110,13 +110,11 @@ mod wikis;
 mod workspace;
 mod workspace_members;
 
-use axum::Json;
-use axum::Router;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
-use axum::http::header::CACHE_CONTROL;
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
 use serde::Serialize;
 use utoipa_axum::router::OpenApiRouter;
 
@@ -213,6 +211,7 @@ fn routes() -> Routes {
         .merge(today::routes())
         .merge(trash::routes())
         .merge(categories::routes())
+        .merge(catalogs::routes())
         .merge(favorites::routes())
         .merge(config::routes())
         .merge(files::routes())
@@ -228,6 +227,8 @@ fn routes() -> Routes {
         .merge(onboarding::routes())
         .merge(org::routes())
         .merge(org_admin::routes())
+        .merge(org_deletion::routes())
+        .merge(passkeys::routes())
         .merge(org_ai::routes())
         .merge(org_geo::routes())
         .merge(org_oidc_domains::routes())
@@ -256,7 +257,8 @@ fn routes() -> Routes {
         .merge(uploads::routes())
         .merge(wikis::upload_routes())
         .merge(board_spreadsheet::upload_routes())
-        .merge(trips::upload_routes());
+        .merge(trips::upload_routes())
+        .merge(catalogs::upload_routes());
     // What asks whether the server is there needs no session either.
     let unauthenticated = unauthenticated_routes();
     Routes {
@@ -418,8 +420,7 @@ fn is_safe(method: &Method) -> bool {
     matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
-/// The refusal of a request, or of a websocket handshake, that a page of another origin
-/// sent.
+/// The refusal of a request, or of a websocket handshake, that a page of another origin sent.
 pub(crate) fn foreign_origin() -> AppError {
     AppError::forbidden("requests from this origin are not accepted")
         .with_reason(Reason::ForeignOrigin)
@@ -459,8 +460,7 @@ pub(crate) fn json_response(value: &impl Serialize) -> Response {
     Json(value).into_response()
 }
 
-/// What an operation that made something new answers with: status 201 and what it
-/// made, as JSON.
+/// What an operation that made something new answers with: status 201 and what it made, as JSON.
 pub(crate) fn created(value: &impl Serialize) -> Response {
     (StatusCode::CREATED, Json(value)).into_response()
 }

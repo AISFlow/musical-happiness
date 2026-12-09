@@ -14,10 +14,8 @@ use utoipa::ToSchema;
 use super::reads::to_json;
 use super::tools::{ToolError, enter};
 use crate::api::journals::{READ_DENIED, journal_entry_reached, journal_entry_with_permission};
-use crate::app::{
-    App, CREATE_JOURNAL_ENTRY_DENIED, Caller, ChangeNotification, PATCH_JOURNAL_ENTRY_DENIED,
-    body_of_markdown,
-};
+use crate::app::journals::{CREATE_JOURNAL_ENTRY_DENIED, PATCH_JOURNAL_ENTRY_DENIED};
+use crate::app::{App, Caller, ChangeNotification, body_of_markdown};
 use crate::auth::now_millis;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;

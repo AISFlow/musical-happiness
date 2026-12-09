@@ -8,6 +8,10 @@
 //! reach every kind. [`REACHED`] says which is which; the test asks every operation of the
 //! contract that names a container or something of one, and one without a row fails it.
 
+mod journal;
+mod reached;
+mod trip;
+
 use std::collections::BTreeSet;
 
 use fvoci_model::{ContainerKind, ContainerKinds};
@@ -19,10 +23,7 @@ use crate::common::{
     ApiResponse, Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer, UNKNOWN_ID,
 };
 
-#[path = "wiki_kinds_table.rs"]
-mod table;
-
-use table::{NAMING, REACHED, Reaches};
+use reached::{NAMING, REACHED, Reaches};
 
 #[derive(Debug, Clone)]
 struct TripIds {
@@ -316,84 +317,6 @@ impl World {
         let made = self.ts.client.post(&rules, &rule).await;
         made.check_done();
         text(&made.value(), "id")
-    }
-
-    async fn trip_fixtures(&self, trip: &str) -> TripIds {
-        let client = &self.ts.client;
-        let base = format!("{ROOT_WS}/trips/{trip}");
-        let post = async |suffix: &str, body: Value| -> String {
-            let res = client.post(&format!("{base}/{suffix}"), &body).await;
-            res.check_done();
-            text(&res.value(), "id")
-        };
-        let traveler = post("travelers", json!({"name": "Alex"})).await;
-        let stop = post(
-            "stops",
-            json!({
-                "dayDate": "2026-07-10",
-                "title": "Trailhead",
-                "arriveTime": "09:00",
-                "departTime": "10:00",
-                "lat": 36.1069,
-                "lng": -112.1129
-            }),
-        )
-        .await;
-        let wishlist = post("wishlist", json!({"title": "Cafe"})).await;
-        let booking = post(
-            "bookings",
-            json!({"bookingKind": "lodging", "provider": "Lodge"}),
-        )
-        .await;
-        let expense = post(
-            "expenses",
-            json!({
-                "expenseDate": "2026-07-10",
-                "title": "Lunch",
-                "amountMinor": 2500,
-                "currency": "USD"
-            }),
-        )
-        .await;
-        let task = post("tasks", json!({"title": "Passport"})).await;
-        let packing = post("packing", json!({"title": "Jacket"})).await;
-        let contact = post(
-            "contacts",
-            json!({"name": "Ranger", "phone": "+1-555-0100"}),
-        )
-        .await;
-        TripIds {
-            traveler,
-            stop,
-            wishlist,
-            booking,
-            expense,
-            task,
-            packing,
-            contact,
-        }
-    }
-
-    async fn journal_entry_with_body(&self, journal: &str) -> String {
-        let client = &self.ts.client;
-        let entries = format!("{ROOT_WS}/journals/{journal}/entries");
-        let entry = client
-            .post(
-                &entries,
-                &json!({"title": "a journal entry", "tags": ["lab"]}),
-            )
-            .await;
-        entry.check_done();
-        let entry = entry.value();
-        let id = text(&entry, "id");
-        client
-            .patch(
-                &format!("{entries}/{id}"),
-                &json!({"readAt": entry["updatedAt"], "body": said()}),
-            )
-            .await
-            .check_ok();
-        id
     }
 
     async fn wiki_page_with_a_comment(&self, wiki: &str) -> (String, String) {
@@ -868,10 +791,10 @@ fn operations_that_name_one() -> Vec<(Method, String, String)> {
     .expect("the contract is JSON");
     let mut found = Vec::new();
     for (path, methods) in contract["paths"].as_object().expect("paths") {
-        // Personal time entry routes use `{entryId}` for a time entry, not a diary entry.
-        if path.starts_with("/api/v1/users/me/time/")
-            || !NAMING.iter().any(|parameter| path.contains(parameter))
-        {
+        // There `{entryId}` is a time entry, or a workspace catalog's entry: no diary entry.
+        let rest = path.strip_prefix("/api/v1").unwrap_or(path);
+        let skip = ["/users/me/time/", "/w/{workspaceId}/catalogs/"];
+        if skip.iter().any(|p| rest.starts_with(p)) || !NAMING.iter().any(|n| path.contains(n)) {
             continue;
         }
         for (method, operation) in methods.as_object().expect("operations") {

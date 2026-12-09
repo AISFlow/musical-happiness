@@ -1,0 +1,140 @@
+//! The security notice mailed to an account when a new passkey is registered on it
+//! (`passkey_added`): queued in the same transaction that stores the passkey, and written
+//! in the account's language when its turn comes.
+
+use fvoci_model::passkey::PASSKEY_LABEL_MAX_CHARS;
+use fvoci_store::ClaimedMail;
+use serde::{Deserialize, Serialize};
+
+use super::content::{Content, escape, one_line};
+use super::{Letter, Mailer, Written};
+use crate::app::App;
+use crate::app::language::Language;
+use crate::error::AppError;
+
+/// The payload stored in `mail_outbox` for a newly registered passkey notice.
+#[derive(Debug, Serialize, Deserialize)]
+pub(in crate::app) struct PasskeyAddedMail {
+    /// The label the user gave the new passkey.
+    pub(in crate::app) label: String,
+}
+
+impl App {
+    /// Writes the security notice `mail` for a newly registered passkey, in the account's
+    /// language; withdrawn only once the account is gone or out of use.
+    pub(super) async fn write_passkey_added(
+        &self,
+        mail: &ClaimedMail,
+    ) -> Result<Written, AppError> {
+        let Ok(fields) = Mailer::fields::<PasskeyAddedMail>(&mail.payload) else {
+            return Ok(Written::Unreadable);
+        };
+        let Some(user_id) = mail.user_id.as_deref() else {
+            return Ok(Written::Withdrawn);
+        };
+        let username = match self.store().account_by_id(user_id).await {
+            Ok(user) => user.username,
+            Err(error) if error.is_not_found() => return Ok(Written::Withdrawn),
+            Err(error) => return Err(error.into()),
+        };
+        let language = self.mail_language(user_id, None).await;
+        Ok(Written::Letter(
+            Letter {
+                to: mail.recipient.clone(),
+                content: Content::passkey_added(&username, &fields.label, language),
+            },
+            None,
+        ))
+    }
+}
+
+impl Content {
+    /// The security notice that a new passkey named `label` was added to `username`.
+    pub(super) fn passkey_added(username: &str, label: &str, language: Language) -> Self {
+        let shown_label = one_line(label, PASSKEY_LABEL_MAX_CHARS);
+        let (subject, said, ending) = match language {
+            Language::English => {
+                let said = if shown_label.is_empty() {
+                    format!("A new passkey was added to your fvoci account {username}.")
+                } else {
+                    format!(
+                        "A new passkey “{shown_label}” was added to your fvoci account {username}."
+                    )
+                };
+                (
+                    "A new passkey was added to your fvoci account",
+                    said,
+                    "If you did not add this passkey, remove it in your account security settings and change your password right away.",
+                )
+            }
+            Language::Korean => {
+                let said = if shown_label.is_empty() {
+                    format!("fvoci 계정 {username}에 새 패스키가 추가되었습니다.")
+                } else {
+                    format!(
+                        "fvoci 계정 {username}에 새 패스키 “{shown_label}”이(가) 추가되었습니다."
+                    )
+                };
+                (
+                    "fvoci 계정에 새 패스키가 추가되었습니다",
+                    said,
+                    "직접 추가하지 않았다면 계정 보안 설정에서 해당 패스키를 삭제하고 즉시 비밀번호를 변경하세요.",
+                )
+            }
+        };
+        let tag = language.tag();
+        Self {
+            subject: subject.to_owned(),
+            plain: format!("{said}\n\n{ending}\n"),
+            html: format!(
+                "<!doctype html><html lang=\"{tag}\"><body><p>{}</p><p>{}</p></body></html>",
+                escape(&said),
+                escape(ending)
+            ),
+            language,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passkey_added_notice_supports_both_languages_and_escapes_html() {
+        for language in [Language::English, Language::Korean] {
+            let content = Content::passkey_added("a<b", "<b>YubiKey\r\n5C</b>", language);
+            assert!(
+                !content.subject.contains('\r') && !content.subject.contains('\n'),
+                "subject must stay one line: {:?}",
+                content.subject
+            );
+            assert!(content.plain.contains("a<b"), "{}", content.plain);
+            assert!(
+                content.plain.contains("<b>YubiKey 5C</b>"),
+                "{}",
+                content.plain
+            );
+            assert!(content.html.contains("a&lt;b"), "{}", content.html);
+            assert!(
+                content.html.contains("&lt;b&gt;YubiKey 5C&lt;/b&gt;"),
+                "{}",
+                content.html
+            );
+            assert!(!content.html.contains("<b>"), "{}", content.html);
+            assert!(
+                content
+                    .html
+                    .contains(&format!("lang=\"{}\"", language.tag())),
+                "{}",
+                content.html
+            );
+            for text in [content.subject.as_str(), &content.plain, &content.html] {
+                let lower = text.to_lowercase();
+                for word in ["workspace", "워크스페이스"] {
+                    assert!(!lower.contains(word), "{language:?}: {word} in {text}");
+                }
+            }
+        }
+    }
+}
