@@ -56,9 +56,9 @@ pub(crate) struct StagedArchive {
 }
 
 /// File prepared for streaming into [`StreamingBlobSink`](crate::app::blob_sink::StreamingBlobSink).
-pub(super) struct PreparedFile {
-    pub(super) record: FileRecord,
-    pub(super) entry: BundleEntry,
+pub(crate) struct PreparedFile {
+    pub(crate) record: FileRecord,
+    pub(crate) entry: BundleEntry,
 }
 
 impl App {

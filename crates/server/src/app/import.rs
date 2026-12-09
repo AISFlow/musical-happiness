@@ -10,18 +10,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use fvoci_model::{
-    ArchiveHeader, CardPropertyDefinition, CleanFilename, ContainerKind, ContainerMember,
-    ContainersAndBlocks, PageLimits, Upload, WorkspaceRole,
+    CardPropertyDefinition, ContainerKind, ContainerMember, ContainersAndBlocks, PageLimits,
+    Upload, WorkspaceRole,
 };
 
 use super::App;
-use super::export::ARCHIVE_VERSION;
-use crate::error::{AppError, ErrorKind};
+use crate::error::AppError;
 use crate::permissions;
-use archive::{
-    Archive, check_entry, entry_limit, entry_name, entry_path, open_archive, read_entry,
-    too_many_entries,
-};
+pub(crate) use archive::verify_native_header;
+use archive::{entry_name, entry_path, open_archive, too_many_entries};
+pub(crate) use files::check_native_unpacked_budget;
+use files::{ArchiveFiles, FileNames, name_in};
 use native_stream::recheck::filter_duplicate_board;
 #[cfg(test)]
 use native_stream::recheck::{file_names_of, missing_files_of};
@@ -65,34 +64,56 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns validation, storage, or database errors from archive import.
+    /// Returns an [`AppError`] when validation, parsing, or storage fails.
     pub async fn import_upload_with_format(
         &self,
         upload: &Upload,
         path: &Path,
         format: ImportFormat,
     ) -> Result<ImportSummary, AppError> {
+        self.import_upload_with_target(upload, path, format, None)
+            .await
+    }
+
+    /// Imports a completed TUS archive upload (`purpose == Import`), optionally appending
+    /// `.ics` / task-manager cards onto `board_id`, and cleans up the upload afterward.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`AppError`] when validation, parsing, permission checks, or storage fails.
+    pub async fn import_upload_with_target(
+        &self,
+        upload: &Upload,
+        path: &Path,
+        format: ImportFormat,
+        board_id: Option<&str>,
+    ) -> Result<ImportSummary, AppError> {
         if let Err(error) = format.validate_upload(&upload.name, upload.size) {
             self.finish_import_upload(upload).await;
             return Err(error);
         }
         let result = self
-            .import_external_archive(path, format, &upload.workspace_id, &upload.user_id)
+            .import_external_archive_into(
+                path,
+                &upload.name,
+                format,
+                &upload.workspace_id,
+                &upload.user_id,
+                board_id,
+            )
             .await;
         self.finish_import_upload(upload).await;
         result
     }
 
-    /// Imports an archive or external export (`fvoci`, `trello`, `notion`, `obsidian`) at
-    /// `path` into `workspace_id` on behalf of `modified_by`, returning a structured
-    /// summary of created items, skipped items, and non-fatal warnings.
+    /// Imports an archive or external export (`fvoci`, `trello`, `notion`, `obsidian`, `ics`,
+    /// `todoist`, `ticktick`, `mstodo`) at `path` into `workspace_id` on behalf of
+    /// `modified_by`, returning a structured summary of created items, skipped items, and
+    /// non-fatal warnings.
     ///
     /// # Errors
     ///
-    /// Returns 404 if `workspace_id` does not exist in this organization or `modified_by`
-    /// is not a non-guest member; 400 or 413 if the input fails security, format, size,
-    /// depth, or allowlist validation; and 500 on storage or database failure. Any error
-    /// leaves zero containers, blocks, and files stored.
+    /// Returns an [`AppError`] when the archive is invalid, exceeds limits, or storage fails.
     pub async fn import_external_archive(
         &self,
         path: &Path,
@@ -106,13 +127,39 @@ impl App {
             .await
     }
 
-    /// Like [`App::import_external_archive`], with caller-supplied [`BundleLimits`] applied
-    /// to external formats (`trello` and `notion`). Native `fvoci` archives use the
-    /// server's fixed native archive bounds and organization file limit.
+    /// Like [`App::import_external_archive`], optionally appending onto `board_id`.
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`App::import_external_archive`].
+    /// Returns an [`AppError`] when the export is invalid, exceeds limits, or target board access fails.
+    pub async fn import_external_archive_into(
+        &self,
+        path: &Path,
+        file_name: &str,
+        format: ImportFormat,
+        workspace_id: &str,
+        modified_by: &str,
+        board_id: Option<&str>,
+    ) -> Result<ImportSummary, AppError> {
+        let largest_file = self.file_limits().await?.largest_file;
+        let limits = BundleLimits::for_largest_file(largest_file);
+        self.import_external_with_target_and_limits(
+            path,
+            file_name,
+            format,
+            workspace_id,
+            modified_by,
+            board_id,
+            limits,
+        )
+        .await
+    }
+
+    /// Like [`App::import_external_archive`], with caller-supplied [`BundleLimits`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`AppError`] when the archive is invalid, exceeds `limits`, or storage fails.
     pub async fn import_external_archive_with_limits(
         &self,
         path: &Path,
@@ -121,6 +168,48 @@ impl App {
         modified_by: &str,
         limits: BundleLimits,
     ) -> Result<ImportSummary, AppError> {
+        let file_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("import");
+        self.import_external_with_target_and_limits(
+            path,
+            file_name,
+            format,
+            workspace_id,
+            modified_by,
+            None,
+            limits,
+        )
+        .await
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal import dispatch with optional board target and limits"
+    )]
+    async fn import_external_with_target_and_limits(
+        &self,
+        path: &Path,
+        file_name: &str,
+        format: ImportFormat,
+        workspace_id: &str,
+        modified_by: &str,
+        board_id: Option<&str>,
+        limits: BundleLimits,
+    ) -> Result<ImportSummary, AppError> {
+        if format == ImportFormat::Dayone {
+            return Err(AppError::forbidden(
+                "Day One imports are permitted only in a personal-space diary (`importDiaryDayOne`)",
+            ));
+        }
+        let target_board_id = board_id.map(str::trim).filter(|s| !s.is_empty());
+        if target_board_id.is_some() && !format.supports_target_board() {
+            return Err(AppError::bad_request(format_args!(
+                "import format `{format}` cannot append onto an existing board"
+            ))
+            .with_field("boardId"));
+        }
         self.require_import_workspace(workspace_id, modified_by)
             .await?;
         let largest_file = self.file_limits().await?.largest_file;
@@ -149,6 +238,21 @@ impl App {
                 self.commit_staged_archive(staged, Some(&bundle), &options, &limits)
                     .await
             }
+            ImportFormat::Ics
+            | ImportFormat::Todoist
+            | ImportFormat::Ticktick
+            | ImportFormat::MsTodo => {
+                self.import_personal_board(
+                    path,
+                    file_name,
+                    format,
+                    &options,
+                    target_board_id,
+                    &limits,
+                )
+                .await
+            }
+            ImportFormat::Dayone => unreachable!("refused above"),
         }
     }
 
@@ -254,31 +358,6 @@ impl App {
     }
 }
 
-/// Reads and verifies `version.json` at the root of a native archive.
-pub(crate) async fn verify_native_header(zip: &Archive) -> Result<(), AppError> {
-    let version = (0..zip.len())
-        .map(|index| entry_name(zip, index).map(|name| (index, name)))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .find(|(_, (dir, filename))| dir == "." && filename == "version.json")
-        .map(|(index, _)| index)
-        .ok_or_else(|| {
-            AppError::bad_request(format_args!(
-                "the archive has no version.json; this server reads version {ARCHIVE_VERSION}"
-            ))
-        })?;
-    let version = read_entry(zip, version, MAX_VERSION_BYTES)
-        .await
-        .map_err(|error| {
-            if error.kind() == ErrorKind::PayloadTooLarge {
-                AppError::bad_request("version.json is not that of an archive")
-            } else {
-                error
-            }
-        })?;
-    check_version(&version)
-}
-
 /// What an import did beyond making the archive's boards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Imported {
@@ -299,38 +378,6 @@ fn no_more_than_holdable(
     } else {
         member
     }
-}
-
-/// The name of each file of a directory of an archive, by the name of its entry.
-type FileNames = HashMap<String, CleanFilename>;
-
-/// What the board lines of a directory of an archive say of its files.
-#[derive(Debug, Default)]
-pub(crate) struct ArchiveFiles {
-    /// The name of each file, by the name of its entry ([`file_names_of`]).
-    pub(crate) names: FileNames,
-    /// The entries the export did not find (`missingFiles`, [`missing_files_of`]): none
-    /// is stored, and what shows them shows no file.
-    pub(crate) missing: HashSet<String>,
-}
-
-/// The name a file of the archive is stored with: the one the board line of its
-/// directory gives it ([`file_names_of`]), or failing that the name of its entry.
-///
-/// # Errors
-///
-/// Returns a bad request for an entry whose name is none of a file.
-fn name_in(
-    files: &HashMap<String, ArchiveFiles>,
-    dir: &str,
-    filename: &str,
-) -> Result<CleanFilename, AppError> {
-    if let Some(name) = files.get(dir).and_then(|said| said.names.get(filename)) {
-        return Ok(name.clone());
-    }
-    CleanFilename::parse(filename).map_err(|unfit| {
-        AppError::bad_request(format_args!("the archive entry {dir}/{filename:?} {unfit}"))
-    })
 }
 
 /// Removes the blocks that nothing in the archive leads to, and returns how many went:
@@ -363,27 +410,6 @@ pub(super) fn drop_orphans(containers_and_blocks: &mut ContainersAndBlocks) -> u
     before - blocks.len()
 }
 
-/// Reads every entry of a native archive once before anything is stored so any broken
-/// or oversized entry, or cumulative unpacked total past [`MAX_UNPACKED_BYTES`], refuses
-/// the archive with nothing stored yet.
-pub(crate) async fn check_native_unpacked_budget(zip: &Archive, max: u64) -> Result<(), AppError> {
-    let mut unpacked: u64 = 0;
-    for index in 0..zip.len() {
-        let (dir, filename) = entry_name(zip, index)?;
-        let limit = entry_limit(&dir, &filename, max);
-        unpacked = unpacked.saturating_add(check_entry(zip, index, limit).await?);
-        if unpacked > MAX_UNPACKED_BYTES {
-            return Err(AppError::too_large(
-                format_args!(
-                    "the archive's entries unpack to more than {MAX_UNPACKED_BYTES} bytes"
-                ),
-                MAX_UNPACKED_BYTES,
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// Tallies created container counts into `counts` and returns container IDs in creation order.
 fn tally_container_counts(
     created_order: &[(ContainerKind, String)],
@@ -400,21 +426,6 @@ fn tally_container_counts(
         container_ids.push(id.clone());
     }
     container_ids
-}
-
-/// Validates an archive's `version.json`.
-fn check_version(bytes: &[u8]) -> Result<(), AppError> {
-    let header: ArchiveHeader = serde_json::from_slice(bytes).map_err(|error| {
-        AppError::bad_request(format_args!("cannot parse version.json: {error}"))
-    })?;
-    if header.version == ARCHIVE_VERSION {
-        Ok(())
-    } else {
-        Err(AppError::bad_request(format_args!(
-            "unsupported archive version; got {}, want {ARCHIVE_VERSION}",
-            header.version
-        )))
-    }
 }
 
 /// Clears the card values that do not fit the kind of their property, and of relation
@@ -449,6 +460,7 @@ mod native_stream_write;
 pub(crate) mod notion;
 pub(crate) mod notion_csv;
 mod obsidian;
+pub(crate) mod personal;
 pub(crate) mod places;
 mod pointing;
 pub(crate) mod spreadsheet;

@@ -4495,12 +4495,12 @@ export interface paths {
          *     admin. The members the archive names for a board become members of it with the roles
          *     they had, where they are in the workspace. The archive is sent before via TUS v1.0.0:
          *     open an upload with `tusCreate` (`purpose=import`), send its bytes with `tusPatch`,
-         *     then name the upload here. Missing bytes return 400 and the upload stays open for them;
-         *     otherwise the upload ends with the import, whether it succeeds or not. Another user's upload, one that has ended, and one for another workspace are
-         *     404; an upload of a file is 400. A workspace the user is not in is 404 before the
-         *     body is read. For users of the workspace who are not guests, at the import as when
-         *     the upload was opened: a user who may not import any more is refused, and the upload
-         *     is thrown away.
+         *     then name the upload here. Missing bytes return 400 and the upload stays open for
+         *     them; otherwise the upload ends with the import, whether it succeeds or not. Another
+         *     user's upload, one that has ended, and one for another workspace are 404; an upload of
+         *     a file is 400. A workspace the user is not in is 404 before the body is read. For
+         *     users of the workspace who are not guests, at the import as when the upload was
+         *     opened: a user who may not import any more is refused, and the upload is thrown away.
          *
          *     The archive is of version 1, as the export routes write it. Any other version in
          *     `version.json`, a non-ZIP payload, and a ZIP without `version.json` are 400, and
@@ -4512,15 +4512,16 @@ export interface paths {
          *     composed (NFC), as `café.png` written composed and decomposed, are 400 with the reason
          *     `archive_entries_collide`, which names both, in any format, and nothing is stored. The
          *     blocks that show files are pointed at the board's new copies of them, the images and
-         *     file blocks of bodies included. A file the container's line lists under `missingFiles` is not stored, even when
-         *     the archive has an entry of its name, and what shows it ends up showing no file. A card value that does not fit its property's kind is cleared, as a copy
-         *     does. A wiki of the archive (`kind` `wiki`) is made as a wiki, its pages and the
-         *     comments on them with it. What a write would refuse of an archive's boards, wikis
-         *     and blocks is 400 before any of them is stored, with the message the write has: a
-         *     block of a type of the other kind (a page on a board, a card on a wiki), a page
-         *     below anything but a page of its wiki or below a page the archive does not have,
-         *     pages that are each other's parents, a comment on anything but a card or page, a
-         *     wiki that is a template, and a wiki deeper or with more pages than the
+         *     file blocks of bodies included. A file the container's line lists under
+         *     `missingFiles` is not stored, even when the archive has an entry of its name, and
+         *     what shows it ends up showing no file. A card value that does not fit its property's
+         *     kind is cleared, as a copy does. A wiki of the archive (`kind` `wiki`) is made as a
+         *     wiki, its pages and the comments on them with it. What a write would refuse of an
+         *     archive's boards, wikis and blocks is 400 before any of them is stored, with the
+         *     message the write has: a block of a type of the other kind (a page on a board, a card
+         *     on a wiki), a page below anything but a page of its wiki or below a page the archive
+         *     does not have, pages that are each other's parents, a comment on anything but a card
+         *     or page, a wiki that is a template, and a wiki deeper or with more pages than the
          *     organization's limits allow (400 with the reason `page_too_deep` or
          *     `too_many_pages`), and a container of the kind `trip`, which has no archive (a trip
          *     comes in by `importTripXlsx`).
@@ -4536,10 +4537,21 @@ export interface paths {
          *     `import_running` or `server_imports_busy`; the upload stays open, to be named again.
          *
          *     Optional `format` selects `"fvoci"` (default, `.fvoci`/`.zip`), `"trello"`
-         *     (`.json`), or `"notion"` (`.zip`). External formats commit all boards, wikis, blocks,
-         *     and bundled local files atomically: any validation, limit, or storage failure leaves
-         *     nothing stored. Returns a structured `ImportSummary` with counts, newly created
-         *     container identifiers, native `membersLeftOut`, and bounded `skipped` / `warnings`.
+         *     (`.json`), `"notion"` (`.zip`), `"ics"` (`.ics`), or `"todoist"`, `"ticktick"` and
+         *     `"mstodo"` (`.csv`/`.json`); `"dayone"` is 403 here: a Day One export goes into a
+         *     diary of the user's own space by `importDiaryDayOne`. External formats commit all
+         *     boards, wikis, blocks, and bundled local files atomically: any validation, limit, or
+         *     storage failure leaves nothing stored. Returns a structured `ImportSummary` with
+         *     counts, newly created container identifiers, native `membersLeftOut`, and bounded
+         *     `skipped` / `warnings`.
+         *
+         *     Optional `boardId` adds the cards of an `ics`, `todoist`, `ticktick` or `mstodo` file
+         *     to that board of the workspace instead of making a new one: 400 with any other
+         *     `format`, refused as a write of cards is for a user who may not manage the board's
+         *     cards, and 404 for a container that is no board of the workspace. The board gains the
+         *     properties and options its new cards need only from a user who may manage its
+         *     properties; for another, the values that have none are left out and said in
+         *     `warnings`. An `.ics` event whose `UID` a card of the board already has is skipped.
          */
         post: operations["importArchive"];
         delete?: never;
@@ -8579,6 +8591,31 @@ export interface paths {
          *     A member the request does not know is 400.
          */
         post: operations["createDiary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/diaries/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import a Day One `.zip` export into a personal diary
+         * @description Imports entries and `photos/*` from a Day One `.zip` archive uploaded via TUS v1.0.0
+         *     (`purpose=import`) into `diaryId` in the authenticated user's own personal space.
+         *     Refused outside the caller's personal space (`404`) and without a password-confirmed
+         *     session (`401` `password_sign_in_required`). Multiple entries on the same local date
+         *     or entries landing on a date that already has diary text append cleanly beneath an
+         *     `HH:MM` divider without overwriting existing diary text.
+         */
+        post: operations["importDiaryDayOne"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17238,6 +17275,11 @@ export interface components {
             comments: number;
             /** @description Number of courses created (`ContainerKind::Course`). */
             courses: number;
+            /**
+             * @description Number of entries of a diary export imported: Day One's, several of one day going
+             *     into that day's one diary entry (`BlockType::Entry`).
+             */
+            entries: number;
             /** @description Number of files stored. */
             files: number;
             /** @description Number of wiki pages created (`BlockType::Page`). */
@@ -17247,11 +17289,18 @@ export interface components {
             /** @description Number of wikis created (`ContainerKind::Wiki`). */
             wikis: number;
         };
+        /** @description Request body for importing a Day One `.zip` export into a personal-space diary. */
+        ImportDiaryDayOneRequest: {
+            /** @description Identifier of the target `diary` container in the caller's personal space. */
+            diaryId: string;
+            /** @description Completed TUS upload identifier (`purpose=import`) holding the Day One `.zip`. */
+            uploadId: string;
+        };
         /**
          * @description The source format of an import.
          * @enum {string}
          */
-        ImportFormat: "fvoci" | "trello" | "notion" | "obsidian";
+        ImportFormat: "fvoci" | "trello" | "notion" | "obsidian" | "ics" | "todoist" | "ticktick" | "mstodo" | "dayone";
         /**
          * @description A multipart form uploading a `.hwp`, `.hwpx`, or `.docx` document to import as a wiki
          *     page.
@@ -17276,9 +17325,15 @@ export interface components {
         /** @description An archive or external export to import: uploaded via TUS v1.0.0 (`purpose=import`). */
         ImportRequest: {
             /**
+             * @description A board of the workspace to add the cards of an `ics`, `todoist`, `ticktick` or
+             *     `mstodo` file to, instead of making a new board.
+             */
+            boardId?: string | null;
+            /**
              * @description Source format of the uploaded file: `fvoci` (native archive `.fvoci`/`.zip`,
-             *     default when omitted), `trello` (Trello board `.json`), or `notion` (Notion
-             *     Markdown & CSV `.zip`).
+             *     default when omitted), `trello` (Trello board `.json`), `notion` (Notion Markdown
+             *     & CSV `.zip`), `obsidian` (Obsidian vault `.zip`), `ics` (iCalendar `.ics`), or
+             *     `todoist`, `ticktick` or `mstodo` (task export `.csv` or `.json`).
              */
             format?: components["schemas"]["ImportFormat"];
             /**
@@ -17327,7 +17382,7 @@ export interface components {
          * @description Stable machine-readable category for a skipped or degraded import item.
          * @enum {string}
          */
-        ImportWarningCode: "external_attachment_linked" | "external_image_linked" | "missing_local_asset" | "closed_item_skipped" | "content_truncated" | "markdown_degraded" | "unsupported_entry_skipped" | "unresolved_reference" | "csv_row_warning";
+        ImportWarningCode: "external_attachment_linked" | "external_image_linked" | "missing_local_asset" | "closed_item_skipped" | "content_truncated" | "markdown_degraded" | "unsupported_entry_skipped" | "duplicate_skipped" | "unresolved_reference" | "csv_row_warning";
         /** @description What a preview infers of one column. */
         InferredColumn: {
             /** @description The text of its header, or `Column N` for an empty one. */
@@ -38879,6 +38934,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Container"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    importDiaryDayOne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace of the user's own space. 404 for any other workspace, which has no diaries, as for one the user of the session is no member of. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportDiaryDayOneRequest"];
+            };
+        };
+        responses: {
+            /** @description Summary of the diary entries and photos imported. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportSummary"];
+                };
+            };
+            /** @description Personal space storage quota is full (`reason` is `storage_full`). */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

@@ -170,7 +170,7 @@ pub use board_automations::{AutomationGate, AutomationStanding, DueFired};
 pub use board_forms::{BookingTaken, FormCard, FormTaken, HostPage, OpenBooking, SlotClaim};
 pub use board_ops::{ExportedCardFile, MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
-pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend};
+pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend, personal_imports};
 pub use body_digest::body_digest;
 pub use body_docs::{DocAsRead, LoggedUpdate, Projection, StoredDoc};
 pub use body_versions::{

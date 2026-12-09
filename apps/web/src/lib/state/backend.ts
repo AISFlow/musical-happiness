@@ -390,6 +390,13 @@ export interface Backend
    * the boards who are not in the workspace are left out; it says how many.
    */
   importArchive(workspaceId: string, file: File, options?: ImportOptions): Promise<ImportSummary>;
+  /** Imports a Day One `.zip` export into `diaryId` in the caller's personal space. */
+  importDiaryDayOne?(
+    workspaceId: string,
+    diaryId: string,
+    file: File,
+    options?: UploadOptions,
+  ): Promise<ImportSummary>;
 
   // Changes as they happen.
   /** Listens to the changes of one board or wiki. Returns the function that stops listening. */
