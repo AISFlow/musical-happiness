@@ -9,7 +9,7 @@ import { TextSelection } from '@tiptap/pm/state';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { bodyExtensions } from '$lib/editor/extensions.ts';
-import { isBlockId } from '$lib/editor/schema-rules.ts';
+import { formatSuggestionMeta, isBlockId } from '$lib/editor/schema-rules.ts';
 import {
   acceptAllSuggestions,
   listSuggestions,
@@ -19,6 +19,7 @@ import {
 import { generateId } from '$lib/editor/suggestion-tracking.ts';
 
 const ALICE = '01930000-0000-7000-8000-00000000c001';
+const BOB = '01930000-0000-7000-8000-00000000c002';
 
 let editor: Editor | undefined;
 
@@ -29,13 +30,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function suggesting(text: string, mode: EditorReviewMode = 'suggest'): Editor {
+function suggesting(text: string, mode: EditorReviewMode = 'suggest', more: object[] = []): Editor {
   let id = 0;
   const host = document.createElement('div');
   document.body.append(host);
   editor = new Editor({
     element: host,
-    content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] },
+    content: {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text }] }, ...more],
+    },
     extensions: bodyExtensions({
       suggest: {
         getMode: () => mode,
@@ -156,6 +160,53 @@ describe('edits 제안 mode does not handle itself', () => {
     expect(runs(ed)).toEqual(['base', 'suggestionInsert( added)']);
     ed.view.dispatch(ed.state.tr.delete(5, 11).setMeta('uiEvent', 'cut'));
     expect(runs(ed)).toEqual(['base']);
+  });
+});
+
+describe('what another suggested, and code', () => {
+  /** A line with Bob's suggested insertion of `foo ` in it, as the room brings it. */
+  function bobSuggested(): Editor {
+    const ed = suggesting('keep  end');
+    const mark = ed.schema.marks.suggestionInsert?.create({
+      meta: formatSuggestionMeta({
+        suggestionId: '01930000-0000-7000-8000-00000000b001',
+        authorId: BOB,
+        createdAt: '2026-12-08T00:00:00.000Z',
+      }),
+    });
+    if (!mark) throw new Error('no suggestionInsert mark');
+    const tr = ed.state.tr.insert(6, ed.schema.text('foo ', [mark]));
+    ed.view.dispatch(tr.setMeta('y-sync$', { isChangeOrigin: true }));
+    expect(runs(ed)).toEqual(['keep ', 'suggestionInsert(foo )', ' end']);
+    return ed;
+  }
+
+  it('deleting another’s suggested insertion rejects it, never takes it as written', () => {
+    const ed = bobSuggested();
+    caretAt(ed, 9);
+    expect(press(ed, 'Backspace')).toBe(true);
+    expect(runs(ed)).toEqual(['keep ', 'suggestionInsert(fo )', ' end']);
+    ed.view.dispatch(ed.state.tr.delete(6, 9).setMeta('uiEvent', 'cut'));
+    expect(runs(ed)).toEqual(['keep  end']);
+    expect(accepted(ed)).toBe('keep  end');
+  });
+
+  it('a cut over another’s suggested insertion and plain text rejects the one, strikes the other', () => {
+    const ed = bobSuggested();
+    ed.view.dispatch(ed.state.tr.delete(2, 10).setMeta('uiEvent', 'cut'));
+    expect(runs(ed)).toEqual(['k', 'suggestionDelete(eep )', ' end']);
+    expect(accepted(ed)).toBe('k end');
+  });
+
+  it('the text of a code block stays as it is', () => {
+    const ed = suggesting('before', 'suggest', [
+      { type: 'codeBlock', content: [{ type: 'text', text: 'let x = 1;' }] },
+    ]);
+    const code = ed.state.doc.child(0).nodeSize + 1;
+    ed.view.dispatch(ed.state.tr.insertText('y', code + 4, code + 5));
+    ed.view.dispatch(ed.state.tr.delete(3, code + 3));
+    expect(ed.state.doc.child(1).textContent).toBe('let x = 1;');
+    expect(ed.state.doc.child(0).textContent).toBe('before');
   });
 });
 

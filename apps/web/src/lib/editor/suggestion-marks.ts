@@ -24,6 +24,7 @@ import { SUGGEST_META } from './suggestion-actions.ts';
 import {
   adjacentSameAuthorMeta,
   applyTrackedDeletion,
+  changesCode,
   generateId,
   graphemeRange,
   isInCodeBlock,
@@ -296,6 +297,8 @@ export const SuggestEdits = Extension.create<SuggestEditsOptions>({
             return insertTrackedText(view, from, to, text, opts);
           },
         },
+        // A code block takes no suggestion mark: its text stays as it is while suggesting.
+        filterTransaction: (tr) => opts.getMode() !== 'suggest' || !changesCode(tr),
         appendTransaction: (transactions, oldState, newState) => {
           const authorId = opts.getAuthorId();
           if (opts.getMode() !== 'suggest' || !authorId || !isUserId(authorId)) {
@@ -304,7 +307,7 @@ export const SuggestEdits = Extension.create<SuggestEditsOptions>({
           }
           const later = new Mapping(transactions.flatMap((tr) => tr.mapping.maps));
           deferred = deferred.map((removal) => ({ ...removal, at: later.map(removal.at, -1) }));
-          const { removals, insertions } = localChanges(transactions, oldState, authorId);
+          const { removals, insertions } = localChanges(transactions, oldState);
           if (editorView?.composing) {
             deferred.push(...removals);
             return trackLocalChanges(newState, [], insertions, opts);

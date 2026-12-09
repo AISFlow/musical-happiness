@@ -8,10 +8,12 @@
  * transaction (`trackLocalChanges`): what a step took out is put back and struck.
  *
  * Only the writer's own edits are tracked: not another editor's (Yjs), an undo, an
- * accepted or rejected suggestion, nor a transaction kept out of the history. The
- * writer's own suggested insertion is really removed, as it was never there.
+ * accepted or rejected suggestion, nor a transaction kept out of the history. A suggested
+ * insertion is really removed: the writer's own, as it was never there, and another's,
+ * which removing rejects (striking it would drop its mark, and accept it unseen). A code
+ * block takes no marks: while suggesting, its text is not changed (`changesCode`).
  */
-import { Mapping, ReplaceStep, type StepMap } from '@tiptap/pm/transform';
+import { Mapping, ReplaceAroundStep, ReplaceStep, type StepMap } from '@tiptap/pm/transform';
 import type { Node as ProseMirrorNode, Slice } from '@tiptap/pm/model';
 import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 
@@ -61,17 +63,35 @@ export function adjacentSameAuthorMeta(
   return undefined;
 }
 
-/** Whether a text node is the writer's own suggested insertion. */
-function isOwnInsert(node: ProseMirrorNode, authorId: string): boolean {
-  return node.marks.some(
-    (mark) =>
-      mark.type.name === 'suggestionInsert' && metaOfSuggestionMark(mark)?.authorId === authorId,
-  );
+/** Whether a text node is a suggested insertion, anybody's: one not taken yet. */
+function isPendingInsert(node: ProseMirrorNode): boolean {
+  return node.marks.some((mark) => mark.type.name === 'suggestionInsert');
+}
+
+/**
+ * Whether a local edit changes the text of a code block, which takes no suggestion mark:
+ * while suggesting, it is refused.
+ */
+export function changesCode(tr: Transaction): boolean {
+  if (!isLocalEdit(tr)) return false;
+  return tr.steps.some((step, index) => {
+    const before = tr.docs[index];
+    if (!before || !(step instanceof ReplaceStep || step instanceof ReplaceAroundStep)) {
+      return false;
+    }
+    let code = isInCodeBlock(before, step.from, step.to);
+    before.nodesBetween(step.from, step.to, (node) => {
+      code ||= Boolean(node.type.spec.code);
+      return !code;
+    });
+    return code;
+  });
 }
 
 /**
  * Strikes the text between `from` and `to` as the writer's suggested deletion, but for
- * the writer's own suggested insertion, which is removed. Returns where `to` is after.
+ * a suggested insertion (the writer's own, or another's, which this rejects), which is
+ * removed. Returns where `to` is after.
  */
 export function applyTrackedDeletion(
   tr: Transaction,
@@ -85,7 +105,7 @@ export function applyTrackedDeletion(
     meta: formatSuggestionMeta({ suggestionId, authorId, createdAt }),
   });
   if (!delMark) return from;
-  const segments: { from: number; to: number; ownInsert: boolean; alreadyDeleted: boolean }[] = [];
+  const segments: { from: number; to: number; pending: boolean; alreadyDeleted: boolean }[] = [];
   tr.doc.nodesBetween(from, to, (node, pos) => {
     if (!node.isText) return;
     const segFrom = Math.max(from, pos);
@@ -95,7 +115,7 @@ export function applyTrackedDeletion(
     segments.push({
       from: segFrom,
       to: segTo,
-      ownInsert: isOwnInsert(node, authorId),
+      pending: isPendingInsert(node),
       alreadyDeleted,
     });
   });
@@ -103,7 +123,7 @@ export function applyTrackedDeletion(
   for (let i = segments.length - 1; i >= 0; i -= 1) {
     const seg = segments[i];
     if (!seg) continue;
-    if (seg.ownInsert) {
+    if (seg.pending) {
       tr.delete(seg.from, seg.to);
       shift += seg.to - seg.from;
     } else if (!seg.alreadyDeleted) {
@@ -184,12 +204,12 @@ export interface Removal {
   backward: boolean;
 }
 
-/** Whether a slice taken out holds anything to keep struck: text but the writer's own insertion, or a node within a line. */
-function holdsOthers(slice: Slice, authorId: string): boolean {
+/** Whether a slice taken out holds anything to keep struck: text but a suggested insertion, or a node within a line. */
+function holdsOthers(slice: Slice): boolean {
   let holds = false;
   slice.content.descendants((node) => {
     if (holds) return false;
-    if (node.isText) holds = !isOwnInsert(node, authorId);
+    if (node.isText) holds = !isPendingInsert(node);
     else if (node.isInline) holds = true;
     return !holds;
   });
@@ -203,7 +223,6 @@ function holdsOthers(slice: Slice, authorId: string): boolean {
 export function localChanges(
   transactions: readonly Transaction[],
   started: EditorState,
-  authorId: string,
 ): { removals: Removal[]; insertions: { from: number; to: number }[] } {
   const maps: StepMap[] = [];
   type Taken = { at: number; local: boolean; step: unknown; before: ProseMirrorNode; head: number };
@@ -228,7 +247,7 @@ export function localChanges(
     if (step.to > step.from) {
       const slice = before.slice(step.from, step.to);
       const backward = caret === step.to;
-      if (holdsOthers(slice, authorId)) {
+      if (holdsOthers(slice)) {
         removals.push({ at: rest.map(step.from, -1), slice, backward });
       }
     }
