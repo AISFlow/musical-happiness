@@ -5,11 +5,13 @@
 //! - Project unique card IDs (`PREFIX-123`) across Card DTOs and a board's card query
 
 use fvoci_model::board_template::render_title_pattern;
-use fvoci_model::{Container, ContainerRole, ContainerVisibility, OrgKind, UserWorkspace, new_id};
+use fvoci_model::{
+    Container, ContainerRole, ContainerVisibility, OrgKind, PublicContainers, UserWorkspace, new_id,
+};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS};
+use crate::common::{ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TEST_WS};
 
 #[path = "board_templates/failed_runs.rs"]
 mod failed_runs;
@@ -642,6 +644,47 @@ async fn a_card_id_prefix_names_one_board_of_a_workspace() {
     back.check_status(StatusCode::CONFLICT);
     let kept: Container = ts.client.get(&second_path).await.ok_json();
     assert_eq!(kept.card_id_prefix.as_deref(), Some("OPS"));
+    ts.teardown().await;
+}
+
+/// A board imported into a workspace keeps its card ID prefix, unless a board there has
+/// it: then it comes without one, as a copy does, and the import is not refused for it.
+#[tokio::test]
+async fn an_imported_board_leaves_a_taken_card_id_prefix_behind() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board: Container = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({"title": "Ops", "visibility": "private", "cardIdPrefix": "OPS"}),
+        )
+        .await
+        .created_json();
+    let exported = crate::export::export_board(&ts.client, &board).await;
+    exported.check_ok();
+    let user_id = ts.client.me().await.id;
+    for (workspace_id, kept) in [(TEST_WORKSPACE_ID, None), (ROOT_WORKSPACE_ID, Some("OPS"))] {
+        crate::export::import(&ts.client, workspace_id, &exported.body)
+            .await
+            .check_ok();
+        let boards = ts
+            .app
+            .containers_for_user_and_workspace(&user_id, workspace_id, PublicContainers::Include)
+            .await
+            .expect("the boards");
+        let imported: Vec<Option<&str>> = boards
+            .iter()
+            .filter(|made| made.id != board.id && made.title.starts_with("Ops"))
+            .map(|made| made.card_id_prefix.as_deref())
+            .collect();
+        assert_eq!(imported, [kept], "imported into {workspace_id}");
+    }
+    let original: Container = ts
+        .client
+        .get(&format!("{TEST_WS}/containers/{}", board.id))
+        .await
+        .ok_json();
+    assert_eq!(original.card_id_prefix.as_deref(), Some("OPS"));
     ts.teardown().await;
 }
 
