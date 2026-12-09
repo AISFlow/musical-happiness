@@ -20,8 +20,8 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
-  import type { Container, ContainerKind } from '$lib/logic/wire.ts';
-  import { closeOnBack, overlayOpen } from '$lib/layout/back.svelte.ts';
+  import type { Container } from '$lib/logic/wire.ts';
+  import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { focusRevealed, Opener } from '$lib/focus.ts';
   import { sidebarShape } from '$lib/layout/presentation.ts';
   import { paneWidths, SIDEBAR_WIDTH } from '$lib/layout/pane-widths.svelte.ts';
@@ -39,7 +39,7 @@
   import type { AuditRecord } from '$lib/state/organization.ts';
 
   import { devReadout } from './dev.svelte.ts';
-  import { DrawerHandoff } from './drawer-handoff.ts';
+  import { DrawerHandoff, otherOverlayOpen } from './drawer-handoff.ts';
   import { shellLayout } from './layout.ts';
   import { makeNew } from './new-container.ts';
   import ShellDialogs from './ShellDialogs.svelte';
@@ -48,6 +48,7 @@
   import { togglesShortcuts } from './shortcuts-keys.ts';
   import { SidebarState } from './sidebar-state.svelte.ts';
   import Sidebar from './Sidebar.svelte';
+  import type { NavPage } from './SidebarPages.svelte';
   import type { FavoritePlaces } from './favorite-places.ts';
   import SidebarStrip from './SidebarStrip.svelte';
   import TopBar from './TopBar.svelte';
@@ -93,11 +94,7 @@
     readRecords?: (workspaceId: string) => Promise<AuditRecord[]>;
     search?: Snippet<[Workspace]>;
     /** Fetches ahead the page of a kind of container, of Today or of the graph. */
-    onWarm?:
-      | ((
-          page: ContainerKind | 'today' | 'graph' | 'routines' | 'goals' | 'reader' | 'library',
-        ) => void)
-      | undefined;
+    onWarm?: ((page: NavPage) => void) | undefined;
     children: Snippet<[PaneTools]>;
   }
 
@@ -285,12 +282,6 @@
       shortcutsOpen = false;
     }
   });
-
-  function otherOverlayOpen(): boolean {
-    const other =
-      '[aria-modal="true"]:not([data-card-dialog], [data-state="closed"]), [role="alertdialog"]:not([data-state="closed"])';
-    return overlayOpen() || document.querySelector(other) !== null;
-  }
 
   function onkeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape' && handoff.pending && !event.defaultPrevented) {
