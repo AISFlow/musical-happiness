@@ -615,7 +615,8 @@ CREATE TABLE audit_log (
         'oidc_former_provider_ended', 'oidc_former_provider_lapsed', 'oidc_identity_bound',
         'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated',
         'org_geo_updated', 'org_audit_exported', 'edu_verified', 'form_badge_hidden',
-        'form_badge_shown')),
+        'form_badge_shown', 'org_deletion_scheduled', 'org_deletion_cancelled',
+        'passkey_required', 'passkey_released')),
     CONSTRAINT audit_log_actor_check CHECK ((actor_kind = 'person' AND actor_id IS NOT NULL)
         OR (actor_kind IN ('server_operator', 'server') AND actor_id IS NULL)),
     CONSTRAINT audit_log_actor_kind_check
@@ -632,7 +633,8 @@ CREATE TABLE audit_log (
         'oidc_former_provider_ended', 'oidc_former_provider_lapsed', 'oidc_identity_bound',
         'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated',
         'org_geo_updated', 'org_audit_exported', 'edu_verified', 'form_badge_hidden',
-        'form_badge_shown')),
+        'form_badge_shown', 'org_deletion_scheduled', 'org_deletion_cancelled',
+        'passkey_required', 'passkey_released')),
     CONSTRAINT audit_log_org_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT audit_log_workspace_org_fkey
@@ -1779,6 +1781,7 @@ CREATE TABLE oidc_providers (
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX oidc_providers_org_id_key ON oidc_providers (org_id);
+CREATE INDEX oidc_providers_enabled_issuer_idx ON oidc_providers (issuer) WHERE enabled;
 ALTER TABLE oidc_providers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE oidc_providers FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON oidc_providers USING (
@@ -2061,8 +2064,8 @@ CREATE TABLE mail_outbox (
     CONSTRAINT mail_outbox_pkey PRIMARY KEY (id),
     CONSTRAINT mail_outbox_kind_check CHECK (kind IN (
         'password_reset', 'email_verification', 'email_change', 'email_changed',
-        'email_reverted', 'invitation', 'due_reminder', 'privacy_notice', 'form_quota',
-        'edu_verification')),
+        'email_reverted', 'passkey_added', 'invitation', 'due_reminder', 'privacy_notice',
+        'form_quota', 'edu_verification')),
     CONSTRAINT mail_outbox_lane_check CHECK (lane = CASE
         WHEN kind IN ('invitation', 'due_reminder', 'form_quota') THEN 1
         WHEN kind = 'privacy_notice' THEN 2
@@ -2984,7 +2987,7 @@ CREATE TABLE operator_audit_log (
     inspected_by uuid,
     CONSTRAINT operator_audit_log_pkey PRIMARY KEY (id),
     CONSTRAINT operator_audit_log_actor_channel_check
-        CHECK (actor_channel IN ('web_admin', 'unix_socket')),
+        CHECK (actor_channel IN ('web_admin', 'unix_socket', 'org_admin', 'housekeeping')),
     CONSTRAINT operator_audit_log_reason_check CHECK (length(btrim(reason)) > 0),
     CONSTRAINT operator_audit_log_outcome_check
         CHECK (outcome IN ('succeeded', 'refused', 'failed')),
@@ -3044,11 +3047,13 @@ CREATE TABLE privacy_destruction_log (
     CONSTRAINT privacy_destruction_log_pkey PRIMARY KEY (id),
     CONSTRAINT privacy_destruction_log_subject_ref_check CHECK (length(btrim(subject_ref)) > 0),
     CONSTRAINT privacy_destruction_log_kind_check
-        CHECK (kind IN ('account_erased_grace', 'account_erased_operator', 'expired_signup_purged')),
+        CHECK (kind IN ('account_erased_grace', 'account_erased_operator', 'expired_signup_purged',
+            'org_purged_grace', 'org_purged_operator')),
     CONSTRAINT privacy_destruction_log_actor_channel_check
         CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
     CONSTRAINT privacy_destruction_log_reason_check
-        CHECK (reason IN ('grace_period_expired', 'operator_erasure', 'expired_signup_purged')),
+        CHECK (reason IN ('grace_period_expired', 'operator_erasure', 'expired_signup_purged',
+            'org_deletion_grace_expired')),
     CONSTRAINT privacy_destruction_log_actor_user_id_fkey
         FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE RESTRICT
 );
@@ -4044,6 +4049,118 @@ ALTER TABLE fsrs_review_logs FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON fsrs_review_logs USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- An account's passkeys (WebAuthn credentials: a platform authenticator such as Touch ID,
+-- or a security key), the one-time challenges of their ceremonies, the step-up a session
+-- made last, and an organization's own deletion with its wait. Accounts are no
+-- organization's, so neither are their passkeys nor the challenges: global, as sessions.
+CREATE TABLE user_passkeys (
+    id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    credential_id bytea NOT NULL,
+    public_key bytea NOT NULL,
+    algorithm integer NOT NULL,
+    sign_count bigint NOT NULL DEFAULT 0,
+    transports jsonb NOT NULL DEFAULT '[]',
+    label text NOT NULL,
+    backup_eligible boolean NOT NULL,
+    backup_state boolean NOT NULL,
+    made_by_step_up text NOT NULL DEFAULT 'password',
+    created_at timestamptz NOT NULL,
+    last_used_at timestamptz,
+    CONSTRAINT user_passkeys_pkey PRIMARY KEY (id),
+    CONSTRAINT user_passkeys_credential_id_key UNIQUE (credential_id),
+    CONSTRAINT user_passkeys_credential_id_check
+        CHECK (octet_length(credential_id) BETWEEN 1 AND 1023),
+    CONSTRAINT user_passkeys_public_key_check
+        CHECK (octet_length(public_key) BETWEEN 1 AND 2048),
+    CONSTRAINT user_passkeys_algorithm_check CHECK (algorithm IN (-7, -8, -257)),
+    CONSTRAINT user_passkeys_sign_count_check CHECK (sign_count BETWEEN 0 AND 4294967295),
+    CONSTRAINT user_passkeys_transports_check CHECK (jsonb_typeof(transports) = 'array'),
+    CONSTRAINT user_passkeys_label_check CHECK (char_length(label) BETWEEN 1 AND 64),
+    CONSTRAINT user_passkeys_backup_check CHECK (backup_eligible OR NOT backup_state),
+    CONSTRAINT user_passkeys_made_by_step_up_check
+        CHECK (made_by_step_up IN ('password', 'passkey', 'bootstrap')),
+    CONSTRAINT user_passkeys_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE INDEX user_passkeys_user_id_idx ON user_passkeys (user_id, created_at);
+
+-- A challenge is taken once (`DELETE ... RETURNING`): a ceremony that is answered twice,
+-- or late, finds none. One to sign in is nobody's yet; one to register a passkey or to
+-- step up is the session's that asked for it.
+CREATE TABLE webauthn_challenges (
+    id uuid NOT NULL,
+    challenge bytea NOT NULL,
+    purpose text NOT NULL,
+    user_id uuid,
+    session_id uuid,
+    created_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL,
+    CONSTRAINT webauthn_challenges_pkey PRIMARY KEY (id),
+    CONSTRAINT webauthn_challenges_challenge_key UNIQUE (challenge),
+    CONSTRAINT webauthn_challenges_challenge_check CHECK (octet_length(challenge) = 32),
+    CONSTRAINT webauthn_challenges_purpose_check
+        CHECK (purpose IN ('register', 'login', 'step_up')),
+    CONSTRAINT webauthn_challenges_bound_check CHECK ((purpose = 'login') = (session_id IS NULL)
+        AND (session_id IS NULL) = (user_id IS NULL)),
+    CONSTRAINT webauthn_challenges_expiry_check CHECK (expires_at > created_at
+        AND expires_at <= created_at + interval '5 minutes'),
+    CONSTRAINT webauthn_challenges_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT webauthn_challenges_session_id_fkey
+        FOREIGN KEY (session_id) REFERENCES sessions (id) ON DELETE CASCADE
+);
+CREATE INDEX webauthn_challenges_expires_at_idx ON webauthn_challenges (expires_at);
+CREATE INDEX webauthn_challenges_user_id_idx ON webauthn_challenges (user_id)
+    WHERE user_id IS NOT NULL;
+CREATE INDEX webauthn_challenges_session_id_idx ON webauthn_challenges (session_id)
+    WHERE session_id IS NOT NULL;
+
+-- A session made with a passkey names it, and ends with it. What a session showed last of
+-- the account (its password or a passkey), and when, is its step-up: what an operator's
+-- console, an organization's deletion and the like ask to be recent.
+ALTER TABLE sessions
+    ADD COLUMN login_passkey_id uuid,
+    ADD COLUMN stepped_up_at timestamptz,
+    ADD COLUMN step_up_method text,
+    ADD COLUMN step_up_passkey_id uuid,
+    ADD CONSTRAINT sessions_step_up_check
+        CHECK ((stepped_up_at IS NULL) = (step_up_method IS NULL)),
+    ADD CONSTRAINT sessions_step_up_method_check
+        CHECK (step_up_method IN ('password', 'passkey')),
+    ADD CONSTRAINT sessions_step_up_passkey_check
+        CHECK (step_up_passkey_id IS NULL OR step_up_method = 'passkey'),
+    ADD CONSTRAINT sessions_login_passkey_check
+        CHECK (login_passkey_id IS NULL OR login_provider_id IS NULL),
+    ADD CONSTRAINT sessions_login_passkey_id_fkey
+        FOREIGN KEY (login_passkey_id) REFERENCES user_passkeys (id) ON DELETE CASCADE,
+    ADD CONSTRAINT sessions_step_up_passkey_id_fkey
+        FOREIGN KEY (step_up_passkey_id) REFERENCES user_passkeys (id) ON DELETE SET NULL;
+CREATE INDEX sessions_login_passkey_id_idx ON sessions (login_passkey_id)
+    WHERE login_passkey_id IS NOT NULL;
+CREATE INDEX sessions_step_up_passkey_id_idx ON sessions (step_up_passkey_id)
+    WHERE step_up_passkey_id IS NOT NULL;
+
+-- An organization its administrator asked to delete is out of use (`deleted_at`) and is
+-- removed for good once `purge_after` passes, unless the asking is taken back: never the
+-- server's own organization, never an account's own space. `require_passkey` makes its
+-- administrators show a passkey, not a password, for what changes its security.
+ALTER TABLE organizations
+    ADD COLUMN purge_after timestamptz,
+    ADD COLUMN deletion_requested_by uuid,
+    ADD COLUMN require_passkey boolean NOT NULL DEFAULT false,
+    ADD COLUMN require_passkey_at timestamptz,
+    ADD CONSTRAINT organizations_purge_check CHECK (purge_after IS NULL
+        OR (deleted_at IS NOT NULL AND kind = 'shared' AND NOT is_system)),
+    ADD CONSTRAINT organizations_require_passkey_at_check
+        CHECK (require_passkey OR require_passkey_at IS NULL),
+    ADD CONSTRAINT organizations_deletion_requested_by_fkey
+        FOREIGN KEY (deletion_requested_by) REFERENCES users (id) ON DELETE SET NULL;
+CREATE INDEX organizations_purge_after_idx ON organizations (purge_after)
+    WHERE purge_after IS NOT NULL;
+CREATE INDEX organizations_deletion_requested_by_idx ON organizations (deletion_requested_by)
+    WHERE deletion_requested_by IS NOT NULL;
 
 -- The reader of a workspace: the feeds its members subscribe to (RSS 2.0 and Atom 1.0),
 -- read by the server through the guard of the addresses people name, at most 200 for a

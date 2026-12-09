@@ -2,13 +2,13 @@
 
 mod learning;
 mod library;
+mod passkeys;
 mod words;
+use {learning::LEARNING, library::LIBRARY, passkeys::PASSKEYS, words::WORDS};
+
+/// Every schema table combined for [`super::document`].
 pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
-    SCHEMAS
-        .iter()
-        .chain(words::WORDS)
-        .chain(learning::LEARNING)
-        .chain(library::LIBRARY)
+    [SCHEMAS, WORDS, LEARNING, LIBRARY, PASSKEYS].into_iter().flatten()
 }
 
 /// Which members of a schema are always there.
@@ -25,7 +25,9 @@ pub(super) enum Members {
 }
 
 /// Every schema of the document, with the members that are always there.
-/// Unlisted schemas fail [`super::document`].
+///
+/// The types the server answers with decode leniently, so their derived schemas call every
+/// member optional; an answer has every one. A schema listed nowhere fails [`super::document`].
 pub(super) const SCHEMAS: &[(&str, Members)] = &[
     // What the server answers with.
     (

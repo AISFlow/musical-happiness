@@ -355,6 +355,7 @@ fn fill_static_placeholders(path: &str) -> String {
         .replace("{emoji}", "%F0%9F%91%8D")
         .replace("{tokenId}", "a-token-never-made")
         .replace("{token}", "a-token-never-made")
+        .replace("{passkeyId}", "a-passkey-never-made")
         .replace("{suppressionId}", "a-suppression-never-made")
         .replace("{webhookId}", "a-webhook-never-made")
         .replace("{eventId}", "an-event-never-made")

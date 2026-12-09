@@ -26,6 +26,21 @@ export async function completePasswordSignIn(
   password: string,
 ): Promise<void> {
   await ctx.account?.signIn(email, password);
+  await afterSignIn(ctx, email);
+}
+
+/** Signs in with a passkey of this device: what follows is as after a password's. */
+export async function completePasskeySignIn(ctx: SignInFlowContext): Promise<void> {
+  await ctx.account?.signInWithPasskey();
+  await afterSignIn(ctx, undefined);
+}
+
+/**
+ * The page after the session began: the workspace of the address loaded, or the
+ * page again for another account. `email` is the address signed in with, which
+ * tells an account just made here (no passkey's sign-in is one).
+ */
+async function afterSignIn(ctx: SignInFlowContext, email: string | undefined): Promise<void> {
   const { workspace, router } = ctx;
   const before = workspace?.me;
   if (workspace && before) {
@@ -38,7 +53,9 @@ export async function completePasswordSignIn(
     return;
   }
   if (router.route.kind === 'unknown') router.go({}, { replace: true });
-  const isNew = email.trim().toLowerCase() === ctx.registered?.email.trim().toLowerCase();
+  const isNew =
+    email !== undefined &&
+    email.trim().toLowerCase() === ctx.registered?.email.trim().toLowerCase();
   await workspace?.load(
     workspaceIdOf(router.route),
     isNew ? undefined : (settings) => ctx.followsLanguage(settings),

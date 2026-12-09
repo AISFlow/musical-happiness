@@ -11,6 +11,8 @@
 
 use std::path::Path;
 
+mod housekeeping_reach;
+
 /// The Rust files below a directory.
 pub(crate) fn rust_sources(directory: &Path, found: &mut Vec<std::path::PathBuf>) {
     for entry in std::fs::read_dir(directory).expect("a source directory") {
@@ -122,7 +124,7 @@ fn source(lines: &[&str]) -> String {
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 24] = [
+    const ALLOWED: [&str; 26] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
@@ -147,6 +149,12 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         "store/src/visibility.rs",
         // Its unit tests, in a file of their own: writes of no organization's handle.
         "store/src/visibility/tests.rs",
+        // The organizations asked to be deleted, which no membership opens any more:
+        // those a person administers, and those whose wait ran out, for the housekeeping.
+        "store/src/org_deletion.rs",
+        // The unit tests of the store's entry, in a file of their own: what a
+        // transaction of the system's reach begins with.
+        "store/src/tests.rs",
         "server/src/app/housekeeping.rs",
     ];
     let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -535,8 +543,10 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
     let mut callers = Vec::new();
     let mut setting = Vec::new();
     let mut unknown = Vec::new();
-    for file in files {
-        let text = std::fs::read_to_string(&file).expect("a source file");
+    // The unit tests of a file of their own (`mod tests;`) are no server's, as an inline
+    // module of them is not.
+    for file in files.iter().filter(|file| !file.ends_with("tests.rs")) {
+        let text = std::fs::read_to_string(file).expect("a source file");
         let name = file
             .strip_prefix(&store)
             .expect("under the sources")
@@ -619,6 +629,11 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         // The organization of an endpoint its administrator is told was turned off,
         // as the row of the notification names it.
         "app/notifications/webhooks.rs",
+        // An organization asked to be deleted, which no membership opens any more: as
+        // the store's list of those its administrator may take back names it, as the
+        // housekeeping's sweep of those whose wait ran out does, and for the operator
+        // who removes one at once, which the store removes only while it waits.
+        "app/org_deletion.rs",
         // Background library PDF/Zotero ingest drain: named from claimed job rows.
         "app/paper_ingest.rs",
         // The application's own `App::scoped`.
@@ -655,65 +670,6 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
     assert_eq!(
         naming, ALLOWED,
         "the files that name an organization for a handle"
-    );
-}
-
-/// The files of the server that take the housekeeping's reach (`App::housekeeping`),
-/// which is the system's, behind a name `the_systems_reach_is_asked_for_in_few_places`
-/// does not look for: the jobs the server runs by itself (the start and the schedule
-/// in `lib.rs`, the housekeeping, the upkeep of the search index, the list of whom to
-/// tell and the notifications read long ago, the meetings that come up, the reminders
-/// of due dates and the automations they fire, the yearly privacy notice as it is swept
-/// and as the drain writes it), the erasing
-/// of an account, which is of several organizations, and the operator's command on the
-/// administration socket. Nothing that answers the request of a session or a token is
-/// among them: a handler that took it would read every organization for whoever asked.
-///
-/// Each file is held to the number of times it takes the reach today. Three of them
-/// (`app/account_erasure.rs`, `app/course_events.rs`, `app/notifications.rs`) hold
-/// what answers a session beside their jobs, and one more taking in any of them would
-/// be as a handler's: it fails here, to be counted in by whoever read it.
-#[test]
-fn the_housekeepings_reach_is_taken_in_few_places() {
-    const TAKEN: [(&str, usize); 12] = [
-        ("api/admin.rs", 1),
-        ("app/account_erasure.rs", 2),
-        ("app/course_events.rs", 1),
-        ("app/due_automations.rs", 1),
-        ("app/due_reminders.rs", 1),
-        ("app/housekeeping.rs", 2),
-        ("app/notifications.rs", 2),
-        ("app/paper_ingest.rs", 1),
-        ("app/privacy_notice.rs", 2),
-        ("app/webhook_drain.rs", 1),
-        ("lib.rs", 8),
-        ("search/upkeep.rs", 3),
-    ];
-    let server = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("the crates directory")
-        .join("server/src");
-    let mut files = Vec::new();
-    rust_sources(&server, &mut files);
-    assert!(files.len() > 50, "the sources are found: {}", files.len());
-    let mut taking = Vec::new();
-    for file in files {
-        let text = std::fs::read_to_string(&file).expect("a source file");
-        let times = file_takes(&text);
-        if times > 0 {
-            let name = file
-                .strip_prefix(&server)
-                .expect("under the server's sources")
-                .to_string_lossy()
-                .replace('\\', "/");
-            taking.push((name, times));
-        }
-    }
-    taking.sort();
-    let taken = TAKEN.map(|(file, times)| (file.to_owned(), times));
-    assert_eq!(
-        taking, taken,
-        "the files that take the housekeeping's reach, and how many times each does"
     );
 }
 
