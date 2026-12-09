@@ -2,7 +2,7 @@
 //! - Database card templates CRUD, instantiation (`{{date}}`/`{{week}}`), Diary 404, visibility parity
 //! - Recurring card template sweep through `App::sweep_due_card_templates`
 //! - Two-way board relations permission checks (Edit on BOTH boards), reciprocal sync & public-link redaction
-//! - Project unique card IDs (`PREFIX-123`) across Card DTOs, `#LAB-42` references, and workspace search
+//! - Project unique card IDs (`PREFIX-123`) across Card DTOs and a board's card query
 
 use fvoci_model::{Container, ContainerRole, ContainerVisibility, OrgKind, UserWorkspace, new_id};
 use reqwest::StatusCode;
@@ -524,7 +524,7 @@ async fn assert_public_link_strips_pairing(ts: &crate::common::TestServer, board
 }
 
 #[tokio::test]
-async fn project_unique_card_ids_in_cards_snapshot_references_and_search() {
+async fn project_unique_card_ids_in_cards_snapshot_and_queries() {
     let ts = Setup::local_mode().start().await.init_basic().await;
 
     // Invalid prefixes are rejected with 400.
@@ -604,60 +604,6 @@ async fn assert_card_key_queries_and_rename(
         .ok_json();
     assert_eq!(by_hash.len(), 1, "hash query matches one card");
     assert_eq!(by_hash[0]["id"], json!(c2_id), "hash query matches c2");
-
-    let refs: Vec<Value> = ts
-        .client
-        .get(&format!("{TEST_WS}/references/search?q=%23LAB-2"))
-        .await
-        .ok_json();
-    assert_eq!(refs.len(), 1, "reference search finds LAB-2");
-    assert_eq!(refs[0]["id"], json!(c2_id), "reference id matches c2");
-    assert_eq!(
-        refs[0]["cardKey"],
-        json!("LAB-2"),
-        "reference carries cardKey"
-    );
-
-    let prefix_refs: Vec<Value> = ts
-        .client
-        .get(&format!("{TEST_WS}/references/search?q=%23LAB-"))
-        .await
-        .ok_json();
-    assert_eq!(prefix_refs.len(), 2, "prefix search lists both LAB cards");
-
-    let hash_hits: Vec<Value> = ts
-        .client
-        .get(&format!("{TEST_WS}/search?q=%23LAB-2"))
-        .await
-        .ok_json();
-    assert_eq!(hash_hits.len(), 1, "workspace #LAB-2 search finds c2");
-    assert_eq!(
-        hash_hits[0]["id"],
-        json!(c2_id),
-        "hash search id matches c2"
-    );
-    assert_eq!(
-        hash_hits[0]["cardKey"],
-        json!("LAB-2"),
-        "hash hit carries cardKey"
-    );
-
-    let bare_hits: Vec<Value> = ts
-        .client
-        .get(&format!("{TEST_WS}/search?q=LAB-2"))
-        .await
-        .ok_json();
-    assert_eq!(bare_hits.len(), 1, "workspace bare LAB-2 search finds c2");
-    assert_eq!(
-        bare_hits[0]["id"],
-        json!(c2_id),
-        "bare search id matches c2"
-    );
-    assert_eq!(
-        bare_hits[0]["cardKey"],
-        json!("LAB-2"),
-        "bare hit carries cardKey"
-    );
 
     ts.client
         .patch(

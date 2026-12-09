@@ -163,56 +163,11 @@ impl App {
         let containers = self.containers_held(user_id, workspace_id).await?;
         let read = self.containers_read(user_id, containers).await?;
         let container_ids: Vec<&str> = read.keys().map(String::as_str).collect();
-        let mut result = Vec::new();
-        let mut seen = HashSet::new();
-        let trimmed = term.trim();
-        let key_lookup = fvoci_model::card_key::parse_hash_card_key(trimmed)
-            .or_else(|| fvoci_model::card_key::parse_card_key(trimmed))
-            .map(|(prefix, number)| (prefix, Some(number)))
-            .or_else(|| {
-                let candidate = trimmed
-                    .strip_prefix('#')
-                    .unwrap_or(trimmed)
-                    .trim_end_matches('-')
-                    .to_ascii_uppercase();
-                (trimmed.starts_with('#') || trimmed.ends_with('-'))
-                    .then_some(candidate)
-                    .filter(|p| fvoci_model::card_key::is_valid_card_id_prefix(p))
-                    .map(|prefix| (prefix, None))
-            });
-        if let Some((prefix, number)) = key_lookup {
-            let matching_boards: Vec<&str> = read
-                .values()
-                .filter(|c| c.card_id_prefix.as_deref() == Some(prefix.as_str()))
-                .map(|c| c.id.as_str())
-                .collect();
-            if !matching_boards.is_empty() {
-                let keyed = self
-                    .store()
-                    .cards_by_number_on_containers(&matching_boards, number, FOUND_AT_MOST)
-                    .await?;
-                for item in linked(&keyed, &read) {
-                    if seen.insert(item.id.clone()) {
-                        result.push(item);
-                    }
-                }
-            }
-        }
-        if result.len() < FOUND_AT_MOST {
-            let found = self
-                .store()
-                .titled_blocks(&container_ids, term, FOUND_AT_MOST)
-                .await?;
-            for item in linked(&found, &read) {
-                if result.len() >= FOUND_AT_MOST {
-                    break;
-                }
-                if seen.insert(item.id.clone()) {
-                    result.push(item);
-                }
-            }
-        }
-        Ok(result)
+        let found = self
+            .store()
+            .titled_blocks(&container_ids, term, FOUND_AT_MOST)
+            .await?;
+        Ok(linked(&found, &read))
     }
 
     /// The cards of the board among what the bodies name: all that whoever reads the

@@ -273,46 +273,4 @@ impl Store {
         })
         .await
     }
-
-    /// Finds non-template cards on `container_ids` whose number equals `number` (when
-    /// specified) or ordered by lowest card number, up to `limit`: used to resolve `#LAB-42`
-    /// and `#LAB-` card key reference searches.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the query fails.
-    pub async fn cards_by_number_on_containers(
-        &self,
-        container_ids: &[&str],
-        number: Option<u32>,
-        limit: usize,
-    ) -> Result<Vec<Block>, StoreError> {
-        if container_ids.is_empty() || limit == 0 {
-            return Ok(Vec::new());
-        }
-        let sql_limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        self.with_conn(async |scope| {
-            let mut sql = scope.sql([
-                "SELECT ",
-                SHOWN_COLUMNS,
-                " FROM blocks WHERE container_id IN (",
-            ]);
-            sql.bind_list(container_ids.iter().map(|id| Id(id)))
-                .push_bind(") AND type = ", BlockType::Card.as_str())
-                .push(" AND number IS NOT NULL");
-            push_not_template(&mut sql, scope);
-            if let Some(num) = number {
-                sql.push_bind(" AND number = ", i64::from(num));
-            }
-            sql.push(" ORDER BY updated_at DESC, id")
-                .push_bind(" LIMIT ", sql_limit);
-            scope
-                .fetch_all(sql)
-                .await?
-                .iter()
-                .map(shown_block)
-                .collect()
-        })
-        .await
-    }
 }

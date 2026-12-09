@@ -143,10 +143,7 @@ async fn send_blocks(
     let operations: Vec<Operation> = changes
         .iter()
         .map(|change| match documents.remove(&change.id) {
-            Some(document) => Operation::Put {
-                document: Box::new(document),
-                version,
-            },
+            Some(document) => Operation::Put { document, version },
             None => Operation::Remove {
                 id: change.id.clone(),
                 version,
@@ -207,10 +204,7 @@ async fn send_container(
         after = Some(last.id.clone());
         let operations: Vec<Operation> = page
             .into_iter()
-            .map(|document| Operation::Put {
-                document: Box::new(document),
-                version,
-            })
+            .map(|document| Operation::Put { document, version })
             .collect();
         let refusals = backend.write(&operations).await?;
         for (operation, refusal) in operations.iter().zip(refusals) {

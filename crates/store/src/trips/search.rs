@@ -171,7 +171,6 @@ async fn search_trip_titles(
             container_title: title.clone(),
             title: title.clone(),
             number: None,
-            card_key: None,
             snippet: build_snippet(&title, words),
         });
     }
@@ -236,7 +235,6 @@ async fn search_trip_stops(
             container_title,
             title,
             number: None,
-            card_key: None,
             snippet,
         });
     }
@@ -301,7 +299,6 @@ async fn search_trip_bookings(
             container_title,
             title: provider,
             number: None,
-            card_key: None,
             snippet,
         });
     }

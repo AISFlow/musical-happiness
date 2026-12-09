@@ -113,7 +113,6 @@ mod tests {
             body_end: "본문".len(),
             attachments: Vec::new(),
             number: Some(12),
-            card_id_prefix: None,
         }
     }
 

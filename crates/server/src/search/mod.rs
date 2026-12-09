@@ -20,7 +20,6 @@
 //! it does not answer, and where it cannot hold the index, a search is a 503.
 
 mod backend;
-mod card_key;
 mod database;
 mod document;
 mod find;

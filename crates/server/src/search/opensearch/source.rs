@@ -50,7 +50,6 @@ mod tests {
             body_end: "본문".len(),
             attachments: Vec::new(),
             number: Some(12),
-            card_id_prefix: None,
         };
         let version = crate::search::version::Versions::default().next();
         let doc = source(&document, version);

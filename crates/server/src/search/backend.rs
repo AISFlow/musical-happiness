@@ -135,7 +135,7 @@ pub(crate) enum Operation {
     /// The document is put, in place of what the search server holds of its card or
     /// page.
     Put {
-        document: Box<SearchDocument>,
+        document: SearchDocument,
         version: DocumentVersion,
     },
     /// The document of the card of this identifier is removed, if there is one.
