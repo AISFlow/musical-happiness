@@ -1,6 +1,6 @@
 //! Every schema table of the contract document, combined.
 
-use super::{Members, SCHEMAS, catalog, learning, words};
+use super::{Members, SCHEMAS, catalog, learning, passkeys, words};
 
 /// Every schema table combined for the contract document.
 pub(in crate::api::contract) fn listed_schemas()
@@ -10,4 +10,5 @@ pub(in crate::api::contract) fn listed_schemas()
         .chain(words::WORDS)
         .chain(learning::LEARNING)
         .chain(catalog::CATALOG)
+        .chain(passkeys::PASSKEYS)
 }

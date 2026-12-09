@@ -213,6 +213,7 @@ impl App {
             organization_required: !has_first_user,
             mail_enabled: self.config().mail_enabled(),
             email_verification: self.verifies_email(),
+            passkeys: self.relying_party().is_some(),
         })
     }
 
