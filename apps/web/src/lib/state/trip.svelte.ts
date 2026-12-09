@@ -124,6 +124,9 @@ export class TripStore implements ActiveTrip {
         change.kind === 'trip' ||
         change.kind === 'resync' ||
         change.kind === 'container' ||
+        // A note is a page of the trip: its room's writes come as the page, without the
+        // places and days read from its body.
+        change.kind === 'pages' ||
         change.kind === 'blocks' ||
         change.kind === 'blocksDeleted'
       ) {

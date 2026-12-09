@@ -4,7 +4,8 @@
  * made with its notes (an overview, a note a day of its dates, the Plan B),
  * changes show at once and are read back, the places a note names are on the
  * trip with the way of its day, a refused change is told and undone, a change
- * elsewhere is read again, and a read that a change (or the trip's deletion)
+ * elsewhere (a note written in its room among them) is read again, and a read
+ * that a change (or the trip's deletion)
  * overtook is dropped rather than shown. A refused change leaves the screen
  * even when the read after it fails; rates are saved one after another; who
  * may edit is asked again when the trip's sharing changes. A trip's copy takes
@@ -28,9 +29,11 @@ function stubBackend(
   } as unknown as Backend;
 }
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
 
 import { isBackendError, type Backend } from '$lib/state/backend.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
+import { FIELD, roomsOf } from '$lib/state/memory/rooms.ts';
 import { seedWorld } from '$lib/state/memory/seed.ts';
 import { ownSpaceOf } from '$lib/state/memory/spaces.ts';
 import { exportText } from '$lib/state/memory/trip-exports.ts';
@@ -218,6 +221,42 @@ describe('a trip in memory', () => {
     await vi.waitFor(() => {
       expect(store.snapshot?.notes.map((note) => note.title)).toContain('Day 2');
     });
+  });
+
+  it('reads again when a note is written in its room, and leaves the room as it is', async () => {
+    const { world, readerId, backend, shared } = makeEnv();
+    const trip = await createTrip(backend, shared, { title: 'Ridge', visibility: 'open' });
+    const store = await openStore(backend, shared, trip.id);
+    const day = store.snapshot?.notes.find((note) => note.sectionKind === 'day');
+    if (!day) throw new Error('no day note');
+    // Another tab writes the day in its room; the server tells the trip of the note's page.
+    const lost: string[] = [];
+    const room = new MemoryBackend(world, readerId).openDoc(shared, trip.id, day.id, {
+      state: () => undefined,
+      discarded: (why) => lost.push(why),
+    });
+    await vi.waitFor(() => {
+      expect(room.state.status).toBe('joined');
+    });
+    const doc = room.state.doc;
+    if (!doc) throw new Error('joined without a document');
+    const line = new Y.XmlElement('paragraph');
+    line.insert(0, [new Y.XmlText('10:00 Tower 37.5512, 126.9882')]);
+    const body = doc.getXmlFragment(FIELD);
+    body.insert(body.length, [line]);
+    await vi.waitFor(() => {
+      expect(room.state.pending).toBe(false);
+    });
+    roomsOf(world).flush();
+
+    await vi.waitFor(() => {
+      expect(
+        store.snapshot?.extractedPlaces.map((place) => [place.noteId, place.label, place.time]),
+      ).toEqual([[day.id, 'Tower', '10:00']]);
+    });
+    expect(lost).toEqual([]);
+    expect(room.state.status).toBe('joined');
+    room.close();
   });
 
   it('keeps a deleted trip gone when a read from before it arrives', async () => {
