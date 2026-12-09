@@ -50,8 +50,8 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 /// `kind`, its `title`, the container it is in (`containerId`, `containerKind`, and
 /// `containerTitle`, by which a client tells their addresses and names apart), and
 /// `snippet`, a piece of its body in stretches of plain text, those that matched marked;
-/// the snippet is empty for a body that has nothing to show. Those whose title holds
-/// every word come first, then the most recently changed. Nothing says how many match in
+/// the snippet is empty for a body that has nothing to show. The best match first: those
+/// whose title holds every word, then the most recently changed. Nothing says how many match in
 /// all: fewer than `limit` means that no more of what the user reads matches (for a user
 /// with a role on more than 10,000 containers: among the 10,000 best matches of the
 /// workspace).
