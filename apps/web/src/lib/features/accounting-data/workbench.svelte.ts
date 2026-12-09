@@ -38,6 +38,7 @@ export type WorkbenchProblem =
   | { kind: 'rateLimited' }
   | { kind: 'tooLarge' }
   | { kind: 'unavailable' }
+  | { kind: 'gone' }
   | { kind: 'failed'; error: unknown };
 
 /** The rows a preview shows at first, and the most the academic studio is handed. */
@@ -55,6 +56,9 @@ export function problemOf(error: unknown): WorkbenchProblem {
   if (error.status === 403) return { kind: 'forbidden' };
   if (error.status === 507) return { kind: 'storageFull' };
   if (error.status === 413) return { kind: 'tooLarge' };
+  // The module's door answers as no route, naming nothing of the request: switched off,
+  // or no longer open to this session. A board that is gone names `containerId`.
+  if (error.status === 404 && error.errors.length === 0) return { kind: 'gone' };
   if (error.status === 400) {
     if (error.errors.length === 0 && error.message.startsWith(REFUSAL_PREFIX)) {
       return { kind: 'refused', code: REFUSAL_CODE.exec(error.message)?.[1] };
@@ -70,6 +74,8 @@ const aborted = (error: unknown): boolean =>
 export class AccountingWorkbench {
   readonly #api: AccountingData;
   readonly #workspaceId: string;
+  /** Told when the module answers as gone, so the page can read the workspaces again. */
+  readonly #onGone: (() => void) | undefined;
   /** Given up when the page goes, with the load, preview and trace asked last. */
   readonly #page = new AbortController();
   #load: AbortController | undefined;
@@ -102,9 +108,17 @@ export class AccountingWorkbench {
   lineage = $state.raw<AccountingLineage | undefined>();
   lineageProblem = $state.raw<WorkbenchProblem | undefined>();
 
-  constructor(api: AccountingData, workspaceId: string) {
+  constructor(api: AccountingData, workspaceId: string, onGone?: () => void) {
     this.#api = api;
     this.#workspaceId = workspaceId;
+    this.#onGone = onGone;
+  }
+
+  /** What the page says of `error`, telling `onGone` of a module that is gone. */
+  #problem(error: unknown): WorkbenchProblem {
+    const problem = problemOf(error);
+    if (problem.kind === 'gone') this.#onGone?.();
+    return problem;
   }
 
   /** Reads the service's status and dictionary, in place of what was read before. */
@@ -130,7 +144,7 @@ export class AccountingWorkbench {
         this.dictionary = undefined;
       }
     } catch (error) {
-      if (!stale() && !aborted(error)) this.loadProblem = problemOf(error);
+      if (!stale() && !aborted(error)) this.loadProblem = this.#problem(error);
     } finally {
       if (this.#load === asked) this.loading = false;
     }
@@ -194,7 +208,7 @@ export class AccountingWorkbench {
       [this.preview, this.traced, this.lineage] = [preview, undefined, undefined];
       return preview;
     } catch (error) {
-      if (!signal.aborted && !aborted(error)) this.previewProblem = problemOf(error);
+      if (!signal.aborted && !aborted(error)) this.previewProblem = this.#problem(error);
       return undefined;
     } finally {
       if (this.#preview === asked) this.previewing = false;
@@ -254,7 +268,7 @@ export class AccountingWorkbench {
       const stored = await this.#api.exportToDrive(this.#workspaceId, request);
       if (!gone()) this.exported = stored;
     } catch (error) {
-      if (!gone()) this.exportProblem = problemOf(error);
+      if (!gone()) this.exportProblem = this.#problem(error);
     } finally {
       this.exporting = false;
     }
@@ -286,7 +300,7 @@ export class AccountingWorkbench {
       const found = await this.#api.lineage(this.#workspaceId, request, signal);
       if (!signal.aborted) this.lineage = lineageOf(found);
     } catch (error) {
-      if (!signal.aborted && !aborted(error)) this.lineageProblem = problemOf(error);
+      if (!signal.aborted && !aborted(error)) this.lineageProblem = this.#problem(error);
     } finally {
       if (this.#lineage === asked) this.tracing = false;
     }

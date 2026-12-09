@@ -27,6 +27,8 @@ export function problemText(problem: WorkbenchProblem): string {
       return m.accounting_problem_too_large();
     case 'unavailable':
       return m.accounting_problem_unavailable();
+    case 'gone':
+      return m.accounting_problem_gone();
     case 'failed':
       return m.accounting_problem_failed();
   }

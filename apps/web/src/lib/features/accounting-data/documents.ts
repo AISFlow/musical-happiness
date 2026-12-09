@@ -200,7 +200,8 @@ export function previewOf(document: AccountingDocument): AccountingPreview {
     ? document.columnInfo.map(columnOf).filter(defined)
     : [];
   const byName = new Map(info.map((column) => [column.name, column]));
-  const columns: AccountingColumn[] = texts(document.columns).map(
+  // A column the service names twice is read once: the screen keys its columns by name.
+  const columns: AccountingColumn[] = [...new Set(texts(document.columns))].map(
     (name) =>
       byName.get(name) ?? {
         name,

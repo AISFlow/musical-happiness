@@ -153,6 +153,15 @@ describe('the documents of the accounting data service', () => {
     );
   });
 
+  it('reads a column the service names twice once', () => {
+    const preview = previewOf({
+      columns: ['entity', 'v_alpha', 'entity'],
+      rows: [{ entity: 'E1', v_alpha: 1 }],
+    });
+    expect(preview.columns.map((one) => one.name)).toEqual(['entity', 'v_alpha']);
+    expect(preview.rows).toEqual([{ entity: 'E1', v_alpha: 1 }]);
+  });
+
   it('reads a lineage', () => {
     expect(
       lineageOf({

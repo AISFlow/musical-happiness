@@ -4531,6 +4531,7 @@
   "accounting_problem_unavailable": "회계 데이터 서비스가 응답하지 않습니다. 잠시 뒤 다시 시도하세요.",
   "accounting_problem_studio": "이 미리 보기는 학술 스튜디오에서 열 수 없습니다(열이 너무 많거나 비어 있습니다). 드라이브로 저장하세요.",
   "accounting_problem_failed": "요청이 실패했습니다. 다시 시도하세요.",
+  "accounting_problem_gone": "이 워크스페이스에서는 더 이상 회계 데이터를 쓸 수 없습니다.",
   "catalog_title": "도감",
   "catalog_lede": "맛집·카페·책·영화·전시를 모아 두는 나만의 도감.",
   "catalog_loading": "불러오는 중…",

@@ -192,6 +192,27 @@ describe('the accounting data workbench', () => {
     ).toEqual({ kind: 'invalid' });
   });
 
+  it('says a module that answers as no route is gone, and tells the page once', async () => {
+    expect(problemOf(new BackendError(404, { detail: 'route not found' }))).toEqual({
+      kind: 'gone',
+    });
+    const board = new BackendError(404, {
+      detail: 'board not found',
+      errors: [{ pointer: '/containerId', reason: 'not_found', detail: 'board not found' }],
+    });
+    expect(problemOf(board).kind).toBe('failed');
+
+    const data = new FakeData();
+    data.status = () => Promise.reject(new BackendError(404, { detail: 'route not found' }));
+    let told = 0;
+    const bench = new AccountingWorkbench(data, WS, () => {
+      told += 1;
+    });
+    await bench.load();
+    expect(bench.loadProblem).toEqual({ kind: 'gone' });
+    expect(told).toBe(1);
+  });
+
   it('keeps hand-edited TOML intact when editAsToml or toggleVariable is called in TOML mode (P2-4)', async () => {
     const { bench } = await loaded();
     bench.toggleVariable('v_alpha');

@@ -4531,6 +4531,7 @@
   "accounting_problem_unavailable": "The accounting data service does not answer. Try again later.",
   "accounting_problem_studio": "This preview cannot be opened in the academic studio (too many columns or empty). Save to Drive instead.",
   "accounting_problem_failed": "The request failed. Try again.",
+  "accounting_problem_gone": "Accounting data is no longer available in this workspace.",
   "catalog_title": "Catalog",
   "catalog_lede": "Your own field guide to food, cafés, books, films and exhibitions.",
   "catalog_loading": "Loading…",

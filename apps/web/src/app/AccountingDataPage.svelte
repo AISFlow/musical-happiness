@@ -85,6 +85,7 @@
         router.href({ workspaceId, boardId, viewId: ANY_VIEW, cardId })}
       onOpenCard={openCard}
       {openStudio}
+      onGone={() => void workspace.reloadWorkspaces()}
     />
     <AcademicStudioHost {opener} />
   {/key}

@@ -27,9 +27,11 @@
     onOpenCard?: (boardId: string, cardId: string) => void;
     /** Opens the academic studio on the rows of a preview, returning a problem code on failure. */
     openStudio: (csv: string, name: string) => string | undefined;
+    /** Told when the module answers as gone (switched off, or closed to this session). */
+    onGone?: () => void;
   }
 
-  let { workspaceId, load, boards, cardHref, onOpenCard, openStudio }: Props = $props();
+  let { workspaceId, load, boards, cardHref, onOpenCard, openStudio, onGone }: Props = $props();
 
   let bench = $state.raw<AccountingWorkbench | undefined>();
   let unloaded = $state(false);
@@ -43,7 +45,7 @@
     load().then(
       (api) => {
         if (gone) return;
-        made = new AccountingWorkbench(api, asked);
+        made = new AccountingWorkbench(api, asked, () => onGone?.());
         bench = made;
         void made.load();
       },
@@ -73,7 +75,9 @@
   {:else if bench.loadProblem}
     <div class="grid justify-items-start gap-2" role="alert">
       <p class="text-sm text-destructive">{problemText(bench.loadProblem)}</p>
-      <Button variant="outline" onclick={() => void bench?.load()}>{m.accounting_retry()}</Button>
+      {#if bench.loadProblem.kind !== 'gone'}
+        <Button variant="outline" onclick={() => void bench?.load()}>{m.accounting_retry()}</Button>
+      {/if}
     </div>
   {:else if !status?.configured}
     <p class="text-sm text-muted-foreground" data-testid="accounting-not-configured">
