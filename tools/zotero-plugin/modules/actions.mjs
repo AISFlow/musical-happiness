@@ -1,5 +1,6 @@
 import { PREF_SHARED_COLLECTIONS, PREF_WORKSPACE_ID, getSavedWorkspaceId } from "./credentials.mjs";
 import { formatMessage, formatMessageSync } from "./l10n.mjs";
+import { clampCodePoints } from "./serialize.mjs";
 import { buildClientFromStored, reportSyncErrorOnce, resolveLibraryId, syncLibrary } from "./sync.mjs";
 
 const MAX_VISIBILITY_BATCH = 500;
@@ -93,7 +94,8 @@ export async function citeTargetOnCard(env, target, { apiClient, win = null } = 
     const card = cards[idx.value];
     const payload = { libraryId, itemKey: target.itemKey };
     if (Number.isInteger(target.page) && target.page >= 1) payload.page = target.page;
-    if (target.quote) payload.quote = String(target.quote).slice(0, MAX_QUOTE_CHARS);
+    // Whole code points, as the server counts them: a cut surrogate pair is invalid JSON text.
+    if (target.quote) payload.quote = clampCodePoints(String(target.quote), MAX_QUOTE_CHARS);
     return { workspaceId, cardId: card.id, cited: await client.citeOnCard(workspaceId, card.id, payload) };
   } catch (error) {
     reportSyncErrorOnce(env, error, formatMessageSync(env, "fvoci-error-citation-title"));
@@ -124,29 +126,36 @@ export function registerMenus({ id, env }) {
         onCommand: (e, ctx) => {
           const item = ctx.items?.[0];
           if (!item) return;
-          void citeTargetOnCard(env, { libraryID: item.libraryID, itemKey: item.key, defaultQuery: String(item.getField?.("title") ?? "").slice(0, 60) }, { win: e?.target?.ownerDocument?.defaultView ?? null }).catch((err) => env.Zotero.logError(err));
+          void citeTargetOnCard(env, { libraryID: item.libraryID, itemKey: item.key, defaultQuery: clampCodePoints(String(item.getField?.("title") ?? ""), 60) }, { win: e?.target?.ownerDocument?.defaultView ?? null }).catch((err) => env.Zotero.logError(err));
         },
       }],
     }),
   ];
 }
 
+// The reader passes annotation keys, not item IDs: it hands annotations over with
+// `id = item.key` (`reader.js:1611`) and resolves them the same way (`reader.js:347-356`).
+function readerAnnotation(env, reader, key) {
+  const att = reader?._item ?? (reader?.itemID ? env.Zotero.Items.get(reader.itemID) : null);
+  const ann = att ? env.Zotero.Items.getByLibraryAndKey(att.libraryID, key) : null;
+  return ann?.isAnnotation?.() && ann.parentID === att.id ? { ann, att } : null;
+}
+
 export function registerReaderAnnotationMenu({ id, env }) {
   const handler = (event) => {
-    const annID = event?.params?.ids?.[0];
-    if (!annID) return;
+    const annKey = event?.params?.ids?.[0];
+    if (typeof annKey !== "string" || !annKey) return;
     event.append({
       label: formatMessageSync(env, "fvoci-menu-cite-annotation"),
       onCommand() {
-        const ann = env.Zotero.Items.get(annID);
-        const att = ann?.parentID ? env.Zotero.Items.get(ann.parentID) : null;
+        const { ann, att } = readerAnnotation(env, event.reader, annKey) ?? {};
         const parent = att?.parentID ? env.Zotero.Items.get(att.parentID) : null;
         if (!ann || !att || att.deleted || !parent || parent.deleted) return;
         void citeTargetOnCard(env, {
           libraryID: parent.libraryID, itemKey: parent.key,
           page: parseAnnotationPage(ann),
           quote: ann.annotationText || undefined,
-          defaultQuery: String(parent.getField?.("title") ?? "").slice(0, 60),
+          defaultQuery: clampCodePoints(String(parent.getField?.("title") ?? ""), 60),
         }).catch((err) => env.Zotero.logError(err));
       },
     });

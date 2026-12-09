@@ -173,6 +173,9 @@ export function recordingServer({ cursor = 0, limitBytes = Infinity } = {}) {
     if (url.includes("/library/sync/cursor")) {
       return new Response(JSON.stringify({ libraryId: "users/42", cursorVersion: state.cursor }), { status: 200 });
     }
+    if (url.includes("/library/sync/cards")) {
+      return new Response(JSON.stringify({ cards: [{ id: "card-9", title: "Lit Review", boardId: "b-1", boardTitle: "Papers" }] }), { status: 200 });
+    }
     if (url.endsWith("/library/sync/workspaces")) {
       return new Response(JSON.stringify({ workspaces: [{ id: "ws-1", title: "Lab" }] }), { status: 200 });
     }
