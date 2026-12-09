@@ -278,12 +278,8 @@ fn resolve_columns(
                 property_type,
                 ..
             } => {
-                let definition = CardPropertyDefinition {
-                    id: new_id(),
-                    name: name.clone(),
-                    property_type: *property_type,
-                    options: Vec::new(),
-                };
+                let definition =
+                    CardPropertyDefinition::new(new_id(), name.clone(), *property_type);
                 added.push(definition.id.clone());
                 definitions.push(definition);
                 (definitions.len() - 1, *property_type)

@@ -12,6 +12,21 @@ use super::{AuditListScope, NewOperatorAudit, RegisterQuery, record_operator_aud
 use crate::db::{Id, Row, Scope, Time};
 use crate::error::StoreError;
 
+/// Fixed zero-PII canonical reason code stored in `privacy_destruction_log.reason`.
+#[must_use]
+pub const fn canonical_destruction_reason(kind: PrivacyDestructionKind) -> &'static str {
+    use PrivacyDestructionKind as K;
+    match kind {
+        K::AccountErasedGrace => "grace_period_expired",
+        K::AccountErasedOperator | K::OrgPurgedOperator => "operator_erasure",
+        K::AccountErasedSelf => "self_statutory_erasure",
+        K::OrganizationErased => "organization_erasure",
+        K::WaitlistErased => "waitlist_erasure",
+        K::ExpiredSignupPurged => "expired_signup_purged",
+        K::OrgPurgedGrace => "org_deletion_grace_expired",
+    }
+}
+
 pub(super) async fn list_audit(
     scope: &mut Scope<'_>,
     query: RegisterQuery<'_>,

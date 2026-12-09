@@ -21,6 +21,11 @@ pub struct DeleteAccountRequest {
     /// The account's password; left out, or empty, by an account that has none. Not
     /// `null`, as no member that is not optional is.
     pub password: String,
+    /// When `true`, bypasses the 30-day grace wait and Trash to perform immediate
+    /// statutory PIPA erasure of the account, its personal space, solo organizations,
+    /// and unreferenced storage blobs.
+    #[serde(default)]
+    pub immediate: bool,
 }
 
 impl DeleteAccountRequest {
@@ -173,8 +178,29 @@ pub struct AccountDeletion {
 #[serde(rename_all = "camelCase")]
 pub struct AccountDeletionAsked {
     /// When the account is erased at the earliest, in milliseconds since the Unix
-    /// epoch.
+    /// epoch (the erasure timestamp when `erased` is `true`).
     pub delete_after: i64,
+    /// `true` when immediate statutory erasure completed synchronously (omitted when scheduled).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub erased: bool,
+}
+
+/// Request to immediately and permanently erase a shared organization (bypasses Trash).
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteOrganizationRequest {
+    /// The organization's current name, typed out to confirm permanent deletion.
+    pub name: String,
+    /// The administrator's password (empty for passwordless SSO accounts with a fresh sign-in).
+    pub password: String,
+}
+
+impl fmt::Debug for DeleteOrganizationRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeleteOrganizationRequest")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(test)]
