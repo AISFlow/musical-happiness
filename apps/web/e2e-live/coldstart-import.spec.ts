@@ -50,7 +50,34 @@ test.beforeAll(async () => {
   SITE = `http://127.0.0.1:${address.port}`;
 });
 
+/** The person of the test and the workspace it imports into, to take away what it made. */
+let made: { api: APIRequestContext; workspaceId: string } | undefined;
+
+/**
+ * Takes away what the imports made: the reader's test (`reader.spec.ts`) shares this
+ * server's shared workspace and starts from an empty list.
+ */
+async function takeAway(api: APIRequestContext, workspaceId: string): Promise<void> {
+  const at = `/api/v1/w/${workspaceId}`;
+  for (const view of ['inbox', 'archive']) {
+    const listed = await api.get(`${at}/reader/items?view=${view}&limit=100`);
+    const page = (await listed.json()) as Schemas['ReaderItemPage'];
+    for (const item of page.items.filter((one) => one.url.startsWith(SITE))) {
+      await api.delete(`${at}/reader/items/${item.id}`);
+    }
+  }
+  const feeds = (await (await api.get(`${at}/reader/feeds`)).json()) as Schemas['ReaderFeedList'];
+  for (const feed of feeds.feeds.filter((one) => one.feedUrl.startsWith(SITE))) {
+    await api.delete(`${at}/reader/feeds/${feed.id}`);
+  }
+  const catalogs = (await (await api.get(`${at}/catalogs`)).json()) as Schemas['Catalog'][];
+  for (const catalog of catalogs.filter((one) => one.title === 'Saved Places')) {
+    await api.delete(`${at}/catalogs/${catalog.id}`);
+  }
+}
+
 test.afterAll(async () => {
+  if (made) await takeAway(made.api, made.workspaceId);
   await new Promise<void>((resolve) => {
     if (site)
       site.close(() => {
@@ -97,6 +124,7 @@ test('a cold start: feeds, bookmarks and saved places imported, nothing fetched 
   await register(base, someone);
   const api = await signedIn(base, someone);
   const workspaceId = await sharedWorkspace(api);
+  made = { api, workspaceId };
   const errors = watchErrors(page);
 
   await page.setViewportSize({ width: 1440, height: 900 });
