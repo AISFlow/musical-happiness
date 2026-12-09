@@ -7,7 +7,10 @@ export type TemplateRecurrenceKind = 'daily' | 'weekly' | 'monthly';
 
 export interface TemplateRecurrence {
   kind: TemplateRecurrenceKind;
-  /** 1=Mon..7=Sun for `weekly`, 1..28 for `monthly`, omitted for `daily`. */
+  /**
+   * 1=Mon..7=Sun for `weekly`, 1..31 for `monthly` (the server takes the last day of a
+   * shorter month), omitted for `daily`.
+   */
   day?: number;
   /** `HH:MM` (24-hour local wall clock). */
   time: string;
@@ -89,6 +92,18 @@ export function isValidTemplateRecurrence(rec: TemplateRecurrence): boolean {
   if (!isValidRecurrenceTime(rec.time)) return false;
   if (!rec.tz.trim()) return false;
   if (rec.kind === 'weekly') return rec.day !== undefined && rec.day >= 1 && rec.day <= 7;
-  if (rec.kind === 'monthly') return rec.day !== undefined && rec.day >= 1 && rec.day <= 28;
+  if (rec.kind === 'monthly') return rec.day !== undefined && rec.day >= 1 && rec.day <= 31;
   return true;
+}
+
+/**
+ * Whether two schedules are the same: a template's schedule is sent with an edit only as
+ * it changes, since one sent again is counted again from now.
+ */
+export function sameRecurrence(
+  a: TemplateRecurrence | undefined,
+  b: TemplateRecurrence | undefined,
+): boolean {
+  if (!a || !b) return a === b;
+  return a.kind === b.kind && a.day === b.day && a.time === b.time && a.tz === b.tz;
 }

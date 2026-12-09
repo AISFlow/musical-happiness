@@ -33,6 +33,7 @@ import {
   plainPropertyValue,
   type BoardView,
   type Card,
+  type Container,
   type FilterGroup,
   type PropertyColor,
   type PropertyOption,
@@ -273,4 +274,30 @@ export function viewWithoutProperty(
   }
   const next: BoardView = { ...view, fields };
   return JSON.stringify(next.fields) === JSON.stringify(view.fields) ? view : next;
+}
+
+/**
+ * The property of `target` that `current`, a relation of the board `boardId`, is to be
+ * paired with: the one it is paired with there already; else the half a pairing turned
+ * off before left on `target` (a relation back to the board, paired with nothing, named
+ * `name`), so that the board does not get a second one each time two-way is turned on;
+ * else a new one.
+ */
+export function reciprocalPropertyId(
+  current: PropertyTemplate,
+  boardId: string,
+  target: Container | undefined,
+  name: string,
+): string {
+  if (target && current.pairedBoardId === target.id && current.pairedPropertyId) {
+    return current.pairedPropertyId;
+  }
+  const left = target?.cardProperties.find(
+    (property) =>
+      property.type === 'relation' &&
+      property.pairedBoardId === boardId &&
+      !property.pairedPropertyId &&
+      property.name === name,
+  );
+  return left?.id ?? crypto.randomUUID();
 }

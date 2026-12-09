@@ -1,8 +1,8 @@
 <!--
-  Split-button for `+ 새 카드`: primary action stamps the board's default card
-  template (or creates a blank card when none is default), while the attached
+  Split-button for the view's New button: primary action stamps the board's default
+  card template (or creates a blank card when none is default), while the attached
   chevron opens the template menu with keyboard navigation (ArrowUp/Down/Home/
-  End/Escape) and outside-click dismissal.
+  End/Escape) and dismissal by a press outside or by the focus leaving it.
 -->
 <script lang="ts">
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -10,7 +10,7 @@
   import PlusIcon from '@lucide/svelte/icons/plus';
   import RepeatIcon from '@lucide/svelte/icons/repeat';
   import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
 
   import { recurrenceBadgeText } from '$lib/components/card-templates/recurrence-label.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -40,12 +40,13 @@
   let fetchSeq = 0;
 
   const workspaceId = $derived(board.workspace.info?.id);
+  const isTemplate = $derived(board.board?.isTemplate ?? false);
   const shown = $derived(templatesOf === board.boardId ? templates : []);
   const defaultTemplate = $derived(shown.find((tpl) => tpl.isDefault));
 
   async function refresh(wsId: string | undefined, boardId: string): Promise<void> {
     const loader = board.workspace.backend.boardCardTemplates;
-    if (!loader || !wsId || !boardId || board.board?.isTemplate) {
+    if (!loader || !wsId || !boardId || isTemplate) {
       templates = [];
       return;
     }
@@ -66,8 +67,11 @@
     }
   }
 
+  // Listed again as the board, its workspace or the templates change: not as the board's
+  // other fields change, which a read of them in `refresh` would make this follow.
   $effect(() => {
-    if (version >= 0) void refresh(workspaceId, board.boardId);
+    const at = [workspaceId, board.boardId, isTemplate, version] as const;
+    untrack(() => void refresh(at[0], at[1]));
   });
 
   $effect(() => {
@@ -118,7 +122,14 @@
   }
 </script>
 
-<div bind:this={root} class="relative ml-1 inline-flex shrink-0 items-stretch">
+<div
+  bind:this={root}
+  class="relative ml-1 inline-flex shrink-0 items-stretch"
+  onfocusout={(event) => {
+    // Tab out of the menu closes it, as a press outside does.
+    if (open && !root?.contains(event.relatedTarget as Node | null)) open = false;
+  }}
+>
   <Button
     class="shrink-0 rounded-r-none roomy:h-touch"
     data-testid="new-card"

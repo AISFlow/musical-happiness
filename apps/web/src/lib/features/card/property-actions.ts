@@ -24,6 +24,7 @@ import type { BoardStore } from '$lib/state/board.svelte.ts';
 import {
   newOption,
   newProperty,
+  reciprocalPropertyId,
   viewWithoutProperty,
   type TypeChangePlan,
 } from './property-change.ts';
@@ -116,11 +117,10 @@ export async function configureRelationPairing(
   if (current?.type !== 'relation' || !board.board) return false;
   const targetBoardId = input.pairedBoardId?.trim() || undefined;
   const twoWay = Boolean(targetBoardId && input.twoWay);
-  const existingSameTarget = current.pairedBoardId === targetBoardId;
+  const reciprocalName = input.reciprocalName.trim();
+  const target = board.workspace.containers.find((container) => container.id === targetBoardId);
   const pairedPropertyId = twoWay
-    ? existingSameTarget && current.pairedPropertyId
-      ? current.pairedPropertyId
-      : crypto.randomUUID()
+    ? reciprocalPropertyId(current, board.boardId, target, reciprocalName)
     : undefined;
   const { pairedBoardId: _oldBoard, pairedPropertyId: _oldProp, ...base } = current;
   const updatedTemplate: PropertyTemplate = {
@@ -128,7 +128,6 @@ export async function configureRelationPairing(
     ...(targetBoardId ? { pairedBoardId: targetBoardId } : {}),
     ...(pairedPropertyId ? { pairedPropertyId } : {}),
   };
-  const reciprocalName = input.reciprocalName.trim();
   try {
     const updated = await board.workspace.backend.patchContainer(board.boardId, {
       updatedCardProperties: [updatedTemplate],
@@ -136,11 +135,23 @@ export async function configureRelationPairing(
         ? { pairedPropertyNames: { [propertyId]: reciprocalName } }
         : {}),
     });
-    board.board = updated;
+    takeBoard(board, updated);
     return true;
   } catch (error) {
     board.workspace.report('save', error);
     return false;
+  }
+}
+
+/**
+ * Takes the board a write sent back as one an event brings is taken (board-runtime.ts):
+ * not one of another board the store went to meanwhile, nor one older than an event
+ * brought first.
+ */
+function takeBoard(board: BoardStore, updated: Container): void {
+  const shown = board.board;
+  if (board.boardId === updated.id && (!shown || updated.updatedAt >= shown.updatedAt)) {
+    board.board = updated;
   }
 }
 

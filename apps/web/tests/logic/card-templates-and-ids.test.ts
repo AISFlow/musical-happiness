@@ -12,9 +12,11 @@ import {
   isValidRecurrenceTime,
   isValidTemplateRecurrence,
   renderCardTemplateTitle,
+  sameRecurrence,
 } from '$lib/logic/card-template-pattern.ts';
+import { reciprocalPropertyId } from '$lib/features/card/property-change.ts';
 import { searchFilterCards } from '$lib/logic/search.ts';
-import { createCard } from '$lib/logic/wire.ts';
+import { createBoard, createCard, type PropertyTemplate } from '$lib/logic/wire.ts';
 
 describe('project unique card IDs', () => {
   it('validates and normalizes board card ID prefixes', () => {
@@ -109,8 +111,49 @@ describe('card template patterns and recurrence validation', () => {
     expect(isValidTemplateRecurrence({ kind: 'monthly', day: 28, time: '09:00', tz: 'UTC' })).toBe(
       true,
     );
+    // As the server takes them: the 31st falls on the last day of a shorter month.
     expect(isValidTemplateRecurrence({ kind: 'monthly', day: 31, time: '09:00', tz: 'UTC' })).toBe(
+      true,
+    );
+    expect(isValidTemplateRecurrence({ kind: 'monthly', day: 32, time: '09:00', tz: 'UTC' })).toBe(
       false,
     );
+  });
+
+  it('tells a schedule that changed from one sent again as it was', () => {
+    const daily = { kind: 'daily', time: '09:00', tz: 'UTC' } as const;
+    expect(sameRecurrence(daily, { ...daily })).toBe(true);
+    expect(sameRecurrence(daily, { ...daily, time: '09:30' })).toBe(false);
+    expect(sameRecurrence(undefined, undefined)).toBe(true);
+    expect(sameRecurrence(daily, undefined)).toBe(false);
+  });
+});
+
+describe('two-way relation pairing', () => {
+  const relation = (id: string, paired: Partial<PropertyTemplate> = {}): PropertyTemplate => ({
+    id,
+    name: 'Epics',
+    type: 'relation',
+    options: [],
+    ...paired,
+  });
+
+  it('pairs again the half a pairing turned off left on the target board', () => {
+    const issues = {
+      ...createBoard(),
+      id: 'issues',
+      cardProperties: [relation('left-behind', { pairedBoardId: 'epics' })],
+    };
+    const turnedOff = relation('to-issues', { pairedBoardId: 'issues' });
+    expect(reciprocalPropertyId(turnedOff, 'epics', issues, 'Epics')).toBe('left-behind');
+    expect(reciprocalPropertyId(turnedOff, 'epics', issues, 'Other')).not.toBe('left-behind');
+  });
+
+  it('keeps the half a pair has and makes a new one for another board', () => {
+    const issues = { ...createBoard(), id: 'issues', cardProperties: [] };
+    const paired = relation('to-issues', { pairedBoardId: 'issues', pairedPropertyId: 'half' });
+    expect(reciprocalPropertyId(paired, 'epics', issues, 'Epics')).toBe('half');
+    const people = { ...createBoard(), id: 'people', cardProperties: [] };
+    expect(reciprocalPropertyId(paired, 'epics', people, 'Epics')).not.toBe('half');
   });
 });

@@ -40,11 +40,11 @@
   import type { CardSummary } from '$lib/state/backend.ts';
   import { setBoardDoneRule, setBoardDueProperty } from '$lib/state/board-rules.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
+  import { PairedBoardCards } from '$lib/state/paired-board-cards.svelte.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import { propertyTypeIcon } from './icons.ts';
-  import { PairedBoardCards } from './paired-cards.svelte.ts';
   import { addProperty, optionCallbacks } from './property-actions.ts';
   import { propertyTypeName } from './property-names.ts';
   import PropertyMenu from './PropertyMenu.svelte';

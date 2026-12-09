@@ -252,7 +252,7 @@
       onchange={(e) => {
         recKind = e.currentTarget.value as 'none' | TemplateRecurrenceKind;
         if (recKind === 'weekly' && (recDay < 1 || recDay > 7)) recDay = 1;
-        if (recKind === 'monthly' && (recDay < 1 || recDay > 28)) recDay = 1;
+        if (recKind === 'monthly' && (recDay < 1 || recDay > 31)) recDay = 1;
       }}
     >
       <option value="none">{m.card_template_recurrence_none()}</option>
@@ -285,12 +285,12 @@
             <Input
               type="number"
               min={1}
-              max={28}
+              max={31}
               data-testid="template-recurrence-day"
               value={String(recDay)}
               oninput={(e: Event & { currentTarget: HTMLInputElement }) => {
                 const n = Number(e.currentTarget.value);
-                if (Number.isInteger(n)) recDay = Math.max(1, Math.min(28, n));
+                if (Number.isInteger(n)) recDay = Math.max(1, Math.min(31, n));
               }}
             />
           </label>

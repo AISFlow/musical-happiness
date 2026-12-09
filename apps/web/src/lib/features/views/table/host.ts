@@ -28,8 +28,11 @@ export interface RowHost {
   readonly reader: TableReader;
   /** The reader may change cards. */
   readonly canEdit: boolean;
-  /** The board's cards that are there, by identifier: what a relation names. */
-  readonly cards: ReadonlyMap<string, Card>;
+  /**
+   * The cards a relation names, by identifier: the board's, or for one paired with
+   * another board (cross-board or two-way) that board's.
+   */
+  cardsOf(template: PropertyTemplate): ReadonlyMap<string, Card>;
   /** A Gantt view reads the relation as an order: no card that closes a loop is offered. */
   ordering(propertyId: string): boolean;
   cardHref(cardId: string): string;

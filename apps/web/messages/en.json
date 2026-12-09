@@ -4460,7 +4460,7 @@
   "card_template_recurrence_weekly": "Weekly",
   "card_template_recurrence_monthly": "Monthly",
   "card_template_recurrence_weekday": "Day of week",
-  "card_template_recurrence_monthday": "Day of month (1–28)",
+  "card_template_recurrence_monthday": "Day of month (1–31)",
   "card_template_recurrence_time": "Time (HH:MM)",
   "card_template_recurrence_tz": "Time zone",
   "card_template_recurrence_badge_daily": "Daily {time}",

@@ -6,11 +6,13 @@
   import PlusIcon from '@lucide/svelte/icons/plus';
   import RepeatIcon from '@lucide/svelte/icons/repeat';
   import XIcon from '@lucide/svelte/icons/x';
+  import { untrack } from 'svelte';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { provideDialogFocus } from '$lib/layout/dialog-focus.svelte.ts';
+  import { sameRecurrence } from '$lib/logic/card-template-pattern.ts';
   import type {
     BoardCardTemplate,
     NewBoardCardTemplate,
@@ -80,8 +82,10 @@
     }
   }
 
+  // Read when the sheet opens, not again as the workspace it reads changes: that would
+  // put the form back as the template is stored while it is being edited.
   $effect(() => {
-    if (open) void load();
+    if (open) untrack(() => void load());
   });
 
   async function save(draft: NewBoardCardTemplate, clearRecurrence: boolean): Promise<void> {
@@ -102,7 +106,14 @@
           defaultProperties: draft.defaultProperties,
           bodyMarkdown: draft.bodyMarkdown,
           isDefault: draft.isDefault,
-          recurrence: clearRecurrence ? null : draft.recurrence,
+          // Sent only as it changes: a schedule sent again is counted again from now,
+          // which would drop a run that is due, and another editor's schedule.
+          ...(sameRecurrence(
+            clearRecurrence ? undefined : draft.recurrence,
+            selectedTemplate?.recurrence,
+          )
+            ? {}
+            : { recurrence: clearRecurrence ? null : draft.recurrence }),
         });
       }
       await load();

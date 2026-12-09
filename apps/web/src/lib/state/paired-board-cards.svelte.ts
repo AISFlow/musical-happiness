@@ -1,6 +1,7 @@
 /**
  * Lazily loads cards of target boards referenced by cross-board / two-way
- * relation properties on the currently open board, with stale-response guards
+ * relation properties on the currently open board (for its card dialog and its
+ * table's relation cells), with stale-response guards
  * and reactive `cardKey` resolution. A board whose cards could not be read is
  * said (`workspace.report`), not cached as a board without cards, and is read
  * again once the open board changes (`reset`), not in a loop.
@@ -9,8 +10,10 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 
 import { formatCardKey } from '$lib/logic/card-numbers.ts';
 import type { Card } from '$lib/logic/wire.ts';
-import { isBackendError } from '$lib/state/problems.ts';
-import type { Workspace } from '$lib/state/workspace.svelte.ts';
+
+import type { BoardStore } from './board.svelte.ts';
+import { isBackendError } from './problems.ts';
+import type { Workspace } from './workspace.svelte.ts';
 
 const EMPTY_MAP: ReadonlyMap<string, Card> = new Map();
 
@@ -20,6 +23,27 @@ export class PairedBoardCards {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a failure is no state to show: it only keeps `ensure` from asking again
   readonly #failed = new Set<string>();
   #generation = 0;
+  /** The board whose relations `follow` read the cards of last. */
+  #following: string | undefined;
+
+  /**
+   * Reads the cards of every board a relation of `board` is paired with, after letting
+   * go of those read for another board: for a view that stays as its board changes.
+   */
+  follow(board: BoardStore): void {
+    if (this.#following !== board.boardId) {
+      this.#following = board.boardId;
+      this.reset();
+    }
+    const ids = (board.board?.cardProperties ?? []).flatMap((template) =>
+      template.type === 'relation' &&
+      template.pairedBoardId &&
+      template.pairedBoardId !== board.boardId
+        ? [template.pairedBoardId]
+        : [],
+    );
+    if (ids.length > 0) this.ensure(board.workspace, ids);
+  }
 
   /** Drops cached paired-board cards when navigating away from a board. */
   reset(): void {

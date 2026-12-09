@@ -4460,7 +4460,7 @@
   "card_template_recurrence_weekly": "매주",
   "card_template_recurrence_monthly": "매월",
   "card_template_recurrence_weekday": "요일",
-  "card_template_recurrence_monthday": "날짜 (1~28일)",
+  "card_template_recurrence_monthday": "날짜 (1~31일)",
   "card_template_recurrence_time": "시각 (HH:MM)",
   "card_template_recurrence_tz": "시간대",
   "card_template_recurrence_badge_daily": "매일 {time}",

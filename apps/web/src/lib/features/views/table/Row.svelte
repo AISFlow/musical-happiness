@@ -383,7 +383,7 @@
           users={reader.people}
           named={reader.users}
           presentation={reader.presentation}
-          cards={template.type === 'relation' ? host.cards : undefined}
+          cards={template.type === 'relation' ? host.cardsOf(template) : undefined}
           preventLoops={host.ordering(column.id)}
           onOpenCard={host.open}
           onChange={(value: StoredValue | undefined) => {
@@ -401,7 +401,7 @@
             locale={reader.locale}
             regional={reader.regional}
             users={reader.users}
-            cards={template.type === 'relation' ? host.cards : undefined}
+            cards={template.type === 'relation' ? host.cardsOf(template) : undefined}
             onOpenCard={host.open}
             innerTabindex={-1}
           />
