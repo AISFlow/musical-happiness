@@ -16,7 +16,7 @@ const INTERVAL: Duration = Duration::from_secs(2);
 /// the next run.
 const BATCHES_A_RUN: usize = 16;
 
-/// Analyzes what is stale, up to [`BATCHES_A_RUN`] batches of blocks and of files, and
+/// Analyzes what is stale, up to `BATCHES_A_RUN` batches of blocks and of files, and
 /// says how many rows it analyzed. Counted as a run of the job `index_search`: failed if
 /// a batch could not be read or written (it is taken again by the next run). The
 /// server does it by itself while it holds the lock; this is for its tests too.
