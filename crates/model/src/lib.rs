@@ -130,7 +130,6 @@ pub use ai::{
 };
 pub use allowlist::{
     NodeRule, body_node_types, check_node_attributes, check_text_node, is_allowed_href, is_file_id,
-    node_rule,
 };
 pub use api_token::{
     API_TOKEN_DEFAULT_DAYS, API_TOKEN_MAX_DAYS, API_TOKEN_MAX_LIVE, API_TOKEN_NAME_MAX_CHARS,
@@ -199,7 +198,6 @@ pub use card::{
 };
 pub use card_event::{
     CardChange, CardEvent, CardEventAutomation, CardEventKind, ParseCardEventKindError,
-    card_changes,
 };
 pub use card_order::{
     CARD_ORDER_MAX_CHARS, CARD_ORDER_STORED_MAX_CHARS, CardPlacing, PlacedCard, card_order_of,
@@ -285,7 +283,6 @@ pub use diary::{
     ENTRY_DATE_FIELD, ENTRY_DAYS_AHEAD, ENTRY_MOOD_FIELD, ENTRY_NOTE_MAX_CHARS, ENTRY_PLACE_FIELD,
     ENTRY_WEATHER_FIELD, MonthDay, Mood, MoodChange, NewDiaryEntry, ParseDiaryDateError,
     ParseMonthDayError, ParseMoodError, entry_body_updated_at, entry_date, entry_mood,
-    is_empty_entry,
 };
 pub use digest::{lower_hex, sha256_hex};
 pub use edu::{
@@ -307,7 +304,6 @@ pub use file_version::{
 };
 pub use filename::{
     CleanFilename, MAX_FILENAME_BYTES, MAX_SENT_FILENAME_BYTES, UnfitFilename, is_portable_path,
-    split_extension,
 };
 pub use files::{
     BLOB_PART_BYTES, BlobKey, BlobRef, FileKey, FileRecord, ListedFile, ParseSha256Error,
@@ -319,7 +315,6 @@ pub use geo::{
     OrgGeoSettingsView, TripComputeRouteRequest, TripComputeRouteResponse, TripGeoStatus,
     TripLocationParseRequest, TripLocationSource, TripParsedLocation, TripPlaceCandidate,
     TripPlacesSearchRequest, TripPlacesSearchResponse, TripRouteSource, geo_key_hint,
-    is_geo_api_key,
 };
 pub use graph::{
     GRAPH_DEFAULT_LIMIT, GRAPH_LOCAL_MAX_NODES, GRAPH_MAX_LIMIT, GraphContainerKind, GraphDepth,
@@ -329,7 +324,6 @@ pub use graph::{
 pub use handle::{
     FALLBACK_HANDLE, HANDLE_BASE_MAX_LENGTH, LAST_NUMBERED_HANDLE, chooses_handle,
     derive_handle_base, handle, handle_member, made_handle_in_password, numbered_handles,
-    random_handle,
 };
 pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
@@ -360,7 +354,6 @@ pub use oidc_domains::{
 pub use org_admin::{
     AuditAction, AuditPerson, AuditRecord, AuditRecordActor, MAX_NAME_CHARS, OrgMember,
     OrgRoleChange, OrgWorkspace, Organization, OrganizationPatch, UnknownAuditAction,
-    WorkspaceName,
 };
 pub use org_kind::{OrgKind, UnknownOrgKind};
 pub use organization::{
@@ -500,6 +493,8 @@ pub use webhook::{
     WebhookPayload, WebhookPayloadFormat, WebhookTest,
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
+pub use {allowlist::node_rule, diary::is_empty_entry, geo::is_geo_api_key, handle::random_handle};
+pub use {card_event::card_changes, filename::split_extension, org_admin::WorkspaceName};
 pub use {client_config::ClientConfig, comment_version::CommentVersion, deleted_item::DeletedItem};
 pub use {hidden::is_invisible_or_control, id::is_id, id::new_id, serde_util::JsonMap};
 pub use {public_containers::PublicContainers, workspace_entry::WorkspaceEntry};
