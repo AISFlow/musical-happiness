@@ -665,3 +665,129 @@ async fn copies_of_addresses_that_open_nothing_count_against_the_client() {
     read.check_status(StatusCode::TOO_MANY_REQUESTS);
     th.teardown().await;
 }
+
+/// A site shows its pages as accepted, and its copy holds them so: the text of a
+/// suggested insertion nobody accepted is not there, a suggested deletion's is plain
+/// text, and no mark of a suggestion or of an inline comment, nor its writer, its time
+/// or its thread, reaches a reader or the copy, which takes none of the page's threads.
+#[tokio::test]
+async fn a_site_shows_and_copies_its_pages_as_accepted() {
+    let th = Setup::local_mode()
+        .configure(open)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let owner = &th.client;
+    let me = owner.me().await;
+    let mine = made(owner, TEST_WS, "private", "Field guide").await;
+    let (suggestion, thread) = reviewed(owner, &me.id, &mine.wiki, &mine.page).await;
+    let site = json!({"slug": "field-guide", "enabled": true, "allowTemplateClone": true});
+    publish(owner, &mine.wiki, site).await.check_ok();
+    // The words of the page's paragraph, whichever nodes hold them.
+    let said = |page: &Value| -> String {
+        let nodes = page["body"]["content"][0]["content"].as_array();
+        nodes
+            .into_iter()
+            .flatten()
+            .filter_map(|node| node["text"].as_str())
+            .collect()
+    };
+    let review = [
+        suggestion.as_str(),
+        thread.as_str(),
+        me.id.as_str(),
+        "1765000000000",
+        "proposed",
+        "marks",
+    ];
+
+    let page = th
+        .anonymous()
+        .get(&format!("/public/sites/field-guide/pages/{}", mine.page))
+        .await;
+    page.check_ok();
+    assert_eq!(
+        said(&page.value()),
+        "kept withdrawn noted",
+        "{}",
+        page.text()
+    );
+    for gone in review {
+        assert!(
+            !page.text().contains(gone),
+            "{gone} is shown: {}",
+            page.text()
+        );
+    }
+
+    let reader = &th.client2;
+    let theirs: UserWorkspace = reader
+        .post("/org", &json!({"name": "Readers"}))
+        .await
+        .created_json();
+    let into = json!({"workspaceId": theirs.id});
+    let copied = reader.post("/public/sites/field-guide/clone", &into).await;
+    copied.check_created();
+    let copy = copied.value()["container"]["id"]
+        .as_str()
+        .expect("a copy")
+        .to_owned();
+    let at = format!("/w/{}", theirs.id);
+    let tree = reader.get(&format!("{at}/wikis/{copy}/pages")).await;
+    let page_id = tree.value()[0]["id"].as_str().expect("a page").to_owned();
+    let page = reader
+        .get(&format!("{at}/wikis/{copy}/pages/{page_id}"))
+        .await;
+    assert_eq!(
+        said(&page.value()),
+        "kept withdrawn noted",
+        "{}",
+        page.text()
+    );
+    for gone in review {
+        assert!(
+            !page.text().contains(gone),
+            "{gone} is copied: {}",
+            page.text()
+        );
+    }
+    let copied_threads = reader
+        .get(&format!("{at}/blocks/{page_id}/inline-threads"))
+        .await;
+    assert_eq!(
+        copied_threads.value(),
+        json!([]),
+        "{}",
+        copied_threads.text()
+    );
+    th.teardown().await;
+}
+
+/// Writes `owner`'s page `page` of `wiki` with a suggested insertion, a suggested deletion
+/// (both by `me`) and the anchor of an inline thread started on it; gives the
+/// suggestion's identifier and the thread's.
+async fn reviewed(owner: &Client, me: &str, wiki: &str, page: &str) -> (String, String) {
+    let threads = format!("{TEST_WS}/blocks/{page}/inline-threads");
+    let thread = owner
+        .post(&threads, &json!({"anchorQuote": "noted", "body": "a note"}))
+        .await;
+    thread.check_created();
+    let thread = thread.value()["id"].as_str().expect("a thread").to_owned();
+    let suggestion = fvoci_model::new_id();
+    let meta = format!("{suggestion}|{me}|1765000000000");
+    let marked = |text: &str, mark: Value| json!({"type": "text", "text": text, "marks": [mark]});
+    let body = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
+        {"type": "text", "text": "kept "},
+        marked("proposed ", json!({"type": "suggestionInsert", "attrs": {"meta": meta}})),
+        marked("withdrawn ", json!({"type": "suggestionDelete", "attrs": {"meta": meta}})),
+        marked("noted", json!({"type": "inlineComment", "attrs": {"threadId": thread}})),
+    ]}]});
+    let path = format!("{TEST_WS}/wikis/{wiki}/pages/{page}");
+    let read_at = owner.get(&path).await.value()["updatedAt"].clone();
+    owner
+        .patch(&path, &json!({"readAt": read_at, "body": body}))
+        .await
+        .check_ok();
+    (suggestion, thread)
+}

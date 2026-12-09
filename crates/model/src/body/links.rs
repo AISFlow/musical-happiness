@@ -292,3 +292,36 @@ fn point_actions_in(node: &mut Value, copy_of: &impl Fn(&str) -> Option<String>)
         }
     }
 }
+
+/// The marks of inline review: the anchor of an inline comment, and a suggestion's.
+const REVIEW_MARKS: [&str; 3] = ["inlineComment", "suggestionInsert", "suggestionDelete"];
+
+impl super::Body {
+    /// Makes the body what it is as accepted, for whoever reads it outside the workspace
+    /// (a published site, and a copy of one): a suggested insertion nobody accepted is
+    /// left out, a suggested deletion is plain text, and no mark of a suggestion or of an
+    /// inline comment is left, nor who made it, when, or of which thread it is.
+    pub fn accept_suggestions(&mut self) {
+        accept_suggestions_in(&mut self.document);
+    }
+}
+
+/// [`super::Body::accept_suggestions`] below and at `node`: marks are on text alone.
+fn accept_suggestions_in(node: &mut Value) {
+    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+        children.retain(|child| !crate::allowlist::is_suggested_insertion(child));
+        for child in children {
+            accept_suggestions_in(child);
+        }
+    }
+    if let Some(marks) = node.get_mut("marks").and_then(Value::as_array_mut) {
+        marks.retain(|mark| {
+            !REVIEW_MARKS.contains(&mark.get("type").and_then(Value::as_str).unwrap_or(""))
+        });
+        if marks.is_empty()
+            && let Some(object) = node.as_object_mut()
+        {
+            object.remove("marks");
+        }
+    }
+}

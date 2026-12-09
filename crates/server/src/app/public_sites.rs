@@ -251,6 +251,7 @@ impl OpenedSite {
             // A wiki has no properties of people: the writers and the mentions name one.
             page.hide_people(&PersonProperties::default());
             page.clear_references_but(&shown);
+            accept_suggestions(&mut page);
             return Ok(Page::from(page));
         }
         let before = self.app.container(self.container_id()).await?;
@@ -260,6 +261,7 @@ impl OpenedSite {
             card.hide_people(&people);
         }
         card.clear_references_but(&shown);
+        accept_suggestions(&mut card);
         Ok(Page::from(card.outward()))
     }
 
@@ -376,5 +378,13 @@ impl OpenedSite {
             .search_public_site(&search)
             .await?
             .ok_or_else(|| AppError::service_unavailable("the search of the site took too long"))
+    }
+}
+
+/// `block`'s body as a site shows it and copies it: as accepted, without the marks of
+/// inline review ([`Body::accept_suggestions`]).
+pub(super) fn accept_suggestions(block: &mut Block) {
+    if let Some(body) = block.body.as_mut() {
+        body.accept_suggestions();
     }
 }
