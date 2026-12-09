@@ -23,6 +23,7 @@ mod card_event;
 mod card_order;
 mod card_property;
 mod card_revert;
+pub mod catalog;
 mod category;
 mod client_config;
 mod collection_source;
@@ -210,12 +211,10 @@ pub use category::{
     CategoryError, CategoryType, ContainerCategoryWebsocketData, DEFAULT_CATEGORY_NAME,
     SidebarVisibility,
 };
-pub use client_config::ClientConfig;
 pub use collection_source::{
     AccountOrigin, CollectionNotice, CollectionSource, DirectCollection, InvitationCollection,
     OidcCollection, SuspensionLaw, SuspensionRight,
 };
-pub use comment_version::CommentVersion;
 pub use compliance::{
     AdminPrivilegeChannel, AdminPrivilegeEntry, AdminPrivilegePage, ConsentRecord, ConsentSource,
     OPERATOR_NOTE_MAX_CHARS, OPERATOR_REASON_MAX_CHARS, OPERATOR_REGISTER_DEFAULT_LIMIT,
@@ -272,7 +271,7 @@ pub use date_value::{
     DateValueError, add_days, check_date_value, date_property_ids, day_at, days_between,
     is_calendar_date, move_dates, utc_date,
 };
-pub use deleted_item::{DeletedDavItem, DeletedItem, EmptyTrashResult};
+pub use deleted_item::{DeletedDavItem, EmptyTrashResult};
 pub use diary::{
     DAYS_PER_LIST, DIARIES_PER_SPACE, DeletedDiaryEntry, DiaryDate, DiaryDay, DiaryEntry,
     DiaryEntryPatch, DiaryMaking, DiaryRun, ENTRIES_PER_DIARY, ENTRY_BODY_UPDATED_AT_FIELD,
@@ -325,7 +324,6 @@ pub use handle::{
     derive_handle_base, handle, handle_member, made_handle_in_password, numbered_handles,
     random_handle,
 };
-pub use hidden::is_invisible_or_control;
 pub use id::{is_id, new_id};
 pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
@@ -378,7 +376,6 @@ pub use personal_data::{
     PersonalDataPackage, PersonalDataSession, PersonalDataWorkspace,
 };
 pub use problem::{InvalidInput, PROBLEM_MEDIA_TYPE, Problem, json_pointer, pointer_token};
-pub use public_containers::PublicContainers;
 pub use public_link::{PublicLink, PublicLinkChange};
 pub use reaction::{
     CardWithReactions, CommentWithReactions, EMOJI_MAX_SCALARS, Emoji, PageWithReactions,
@@ -397,7 +394,6 @@ pub use relation::{
     relation_links_to_value, relation_property_ids, tidy_copied_relations,
 };
 pub use search::{SearchHit, SearchKind, SnippetPart, UnknownSearchKind};
-pub use serde_util::JsonMap;
 pub use settings::{
     CLIENT_STATE_MAX_ENTRIES, CLIENT_STATE_MAX_NAME_LENGTH, CLIENT_STATE_MAX_VALUE_BYTES, CardOpen,
     ClientStateError, Density, HourCycle, Language, ParseSettingError, SettingName, SettingsError,
@@ -499,4 +495,6 @@ pub use webhook::{
     WebhookPayload, WebhookPayloadFormat, WebhookTest,
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
-pub use workspace_entry::WorkspaceEntry;
+pub use {client_config::ClientConfig, comment_version::CommentVersion, deleted_item::DeletedItem};
+pub use {hidden::is_invisible_or_control, public_containers::PublicContainers};
+pub use {serde_util::JsonMap, workspace_entry::WorkspaceEntry};

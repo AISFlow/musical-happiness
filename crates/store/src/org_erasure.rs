@@ -150,7 +150,7 @@ pub(crate) async fn remove_organization<'c>(
         &deleted_containers,
         org_col,
         dav_deltas,
-        dav_bytes,
+        vec![(None, dav_bytes)],
     )
     .await?;
     removed.records += trash::remove_what_they_left(scope).await?;

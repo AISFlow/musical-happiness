@@ -2,6 +2,8 @@
 //! workspace or of the organization) of the first organization and of one made later by
 //! signing up: each is answered with the same status in both.
 
+#[path = "member_operations/catalog.rs"]
+mod catalog;
 #[path = "member_operations/lists.rs"]
 mod lists;
 #[path = "member_operations/reader.rs"]
@@ -51,6 +53,9 @@ struct Named {
     review: String,
     note: String,
     fsrs_card: String,
+    /// A catalog the member made, and an entry of it with a cover photo.
+    catalog: String,
+    catalog_entry: String,
     /// A trip for everybody in the workspace, which the member joined, with seeded items.
     trip: TripFixtures,
     file: String,
@@ -113,12 +118,15 @@ fn operations() -> Vec<(String, String, String)> {
             }
         }
     }
-    // What takes the member off the board, or a thing away, goes after the rest, then
-    // the member's leaving the organization, whose session stays, and what ends the
-    // member's session last, so that everything else is asked first.
+    // What takes the member off the board, or a thing away, goes after the rest (a
+    // catalog entry's cover before the entry, the entry before its catalog), then the
+    // member's leaving the organization, whose session stays, and what ends the member's
+    // session last, so that everything else is asked first.
     let rank = |id: &str| match id {
-        "logout" => 3,
-        "changePassword" | "leaveOrganization" => 2,
+        "logout" => 5,
+        "changePassword" | "leaveOrganization" => 4,
+        "deleteCatalog" => 3,
+        "deleteCatalogEntry" => 2,
         "leaveContainer"
         | "deleteContainer"
         | "deleteBoardView"
@@ -130,6 +138,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteUnitReview"
         | "deleteUnitNote"
         | "deleteFsrsCard"
+        | "deleteCatalogEntryCover"
         | "deleteReaderFeed"
         | "deleteReaderItem"
         | "deleteReaderHighlight"
@@ -156,6 +165,20 @@ fn operations() -> Vec<(String, String, String)> {
     operations
 }
 
+/// Parameters filled with an identifier of nothing, which no member reaches in either
+/// organization.
+const NEVER_MADE: &[(&str, &str)] = &[
+    // An endpoint, event, and domain never made: the routes are the administrators'.
+    ("{webhookId}", "a-webhook-never-made"),
+    ("{eventId}", "an-event-never-made"),
+    ("{domainId}", "a-domain-never-made"),
+    // A file in the trash, a feedback and a waitlist entry: the operator's and the
+    // administrators'.
+    ("{nodeId}", "a-node-never-made"),
+    ("{feedbackId}", "a-feedback-never-made"),
+    ("{waitlistEntryId}", "a-waitlist-entry-never-made"),
+];
+
 impl Named {
     fn path(&self, template: &str) -> String {
         // The pages of a link are read by the wiki's link, the units by the course's link,
@@ -178,10 +201,12 @@ impl Named {
         };
         let entry_id = if template.starts_with("/api/v1/users/me/time/") {
             &self.time_entry
+        } else if template.contains("/catalogs/") {
+            &self.catalog_entry
         } else {
             &self.card
         };
-        template
+        let path = template
             .trim_start_matches("/api/v1")
             .replace("{workspaceId}", &self.workspace)
             .replace("{orgId}", &self.org)
@@ -192,6 +217,7 @@ impl Named {
             .replace("{automationId}", &self.automation)
             .replace("{cardId}", &self.card)
             .replace("{fsrsCardId}", &self.fsrs_card)
+            .replace("{catalogId}", &self.catalog)
             .replace("{readerFeedId}", &self.reader.feed)
             .replace("{readerItemId}", self.reader.item_of(&template))
             .replace("{highlightId}", &self.reader.highlight)
@@ -260,14 +286,10 @@ impl Named {
             // A passkey never made: the member's own, which they have none of.
             .replace("{passkeyId}", "a-passkey-never-made")
             // The instance's suppression list of outgoing mail, which no member reads.
-            .replace("{suppressionId}", "a-suppression-never-made")
-            // An endpoint, event, and domain never made: the routes are the administrators'.
-            .replace("{webhookId}", "a-webhook-never-made")
-            .replace("{eventId}", "an-event-never-made")
-            .replace("{domainId}", "a-domain-never-made")
-            .replace("{nodeId}", "a-node-never-made")
-            .replace("{feedbackId}", "a-feedback-never-made")
-            .replace("{waitlistEntryId}", "a-waitlist-entry-never-made")
+            .replace("{suppressionId}", "a-suppression-never-made");
+        NEVER_MADE
+            .iter()
+            .fold(path, |path, (name, value)| path.replace(name, value))
     }
 
     fn body(&self, operation: &str) -> Value {
@@ -461,6 +483,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
             .check_ok();
     }
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
+    let (catalog, catalog_entry) = catalog::member_catalog(&member, &at).await;
     let reader = reader::ReaderFixtures::kept_by(&member, &at, site, name).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
@@ -501,6 +524,8 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         review,
         note,
         fsrs_card,
+        catalog,
+        catalog_entry,
         team,
         notification,
         time_entry,
