@@ -12,8 +12,12 @@ import type { RequestOptions } from './http.ts';
 import type { WorkspacePath } from './requests.ts';
 
 /** A card or a page as the server tells it, without the number it leaves out or empty. */
-function linkedOf({ number, ...rest }: Schemas['LinkedBlock']): LinkedBlock {
-  return number === undefined || number === null ? rest : { ...rest, number };
+function linkedOf({ number, cardKey, ...rest }: Schemas['LinkedBlock']): LinkedBlock {
+  return {
+    ...rest,
+    ...(number === undefined || number === null ? {} : { number }),
+    ...(cardKey ? { cardKey } : {}),
+  };
 }
 
 /** A request under the workspace `workspaceId`. */
@@ -85,9 +89,18 @@ export class ServerReferences implements References {
         {},
         workspaceId,
       );
-      const { id, title, icon, boardId: containerId } = card;
+      const { id, title, icon, boardId: containerId, cardKey } = card;
       const numbered = card.number === null ? {} : { number: card.number };
-      return { id, kind: 'card', title, icon, containerId, containerKind: 'board', ...numbered };
+      return {
+        id,
+        kind: 'card',
+        title,
+        icon,
+        containerId,
+        containerKind: 'board',
+        ...numbered,
+        ...(cardKey ? { cardKey } : {}),
+      };
     } catch (error) {
       if (isBackendError(error) && error.status === 404) return undefined;
       throw error;

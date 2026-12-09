@@ -41,6 +41,8 @@
   import type { CardSummary } from '$lib/state/backend.ts';
   import { setBoardDoneRule, setBoardDueProperty } from '$lib/state/board-rules.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
+  import { PairedBoardCards } from '$lib/state/paired-board-cards.svelte.ts';
+  import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import {
@@ -108,6 +110,42 @@
       run: () => void add(type),
     })),
   );
+
+  const pairedCards = new PairedBoardCards();
+  const pairedBoardIds = $derived(
+    templates.flatMap((t) =>
+      t.type === 'relation' && t.pairedBoardId && t.pairedBoardId !== board.boardId
+        ? [t.pairedBoardId]
+        : [],
+    ),
+  );
+  $effect(() => {
+    const _boardId = board.boardId;
+    return () => {
+      if (_boardId) pairedCards.reset();
+    };
+  });
+  $effect(() => {
+    if (pairedBoardIds.length > 0) pairedCards.ensure(workspace, pairedBoardIds);
+  });
+
+  function openRelationCard(targetBoardId: string | undefined, cardId: string): void {
+    if (!targetBoardId || targetBoardId === board.boardId) {
+      onOpenCard?.(cardId);
+      return;
+    }
+    const target = pairedCards.cardsOf(targetBoardId).get(cardId);
+    referenceTitles(workspace).places?.open({
+      id: cardId,
+      kind: 'card',
+      title: target?.title ?? '',
+      icon: target?.fields.icon ?? '',
+      containerId: targetBoardId,
+      containerKind: 'board',
+      ...(target?.number === undefined ? {} : { number: target.number }),
+      ...(target?.cardKey ? { cardKey: target.cardKey } : {}),
+    });
+  }
 </script>
 
 {#snippet repeatFields()}
@@ -164,9 +202,17 @@
                 locale={workspace.locale}
                 regional={workspace.regional}
                 {presentation}
-                cards={board.cardsById}
+                cards={template.type === 'relation' &&
+                template.pairedBoardId &&
+                template.pairedBoardId !== board.boardId
+                  ? pairedCards.cardsOf(template.pairedBoardId)
+                  : board.cardsById}
                 preventLoops={ordering.has(template.id)}
-                {onOpenCard}
+                onOpenCard={onOpenCard
+                  ? (id: string) => {
+                      openRelationCard(template.pairedBoardId, id);
+                    }
+                  : undefined}
                 onChange={(value: StoredValue | undefined) =>
                   void board.setCardProperty(card.id, template.id, value)}
                 onCreateOption={options.onCreateOption}
@@ -207,7 +253,12 @@
               <span>{recurrenceText(repeats, dueDate)}</span>
             </p>
           {/if}
-          {#if template.type === 'relation'}
+          {#if template.type === 'relation' && template.pairedBoardId && template.pairedBoardId !== board.boardId && pairedCards.isLoading(template.pairedBoardId)}
+            <p class="px-2 pb-1 text-xs text-muted-foreground" role="status">
+              {m.relation_paired_loading()}
+            </p>
+          {/if}
+          {#if template.type === 'relation' && (!template.pairedBoardId || template.pairedBoardId === board.boardId)}
             <ReverseRelations
               referrers={referrersOf(board.cardsById.values(), template.id, card.id)}
               {onOpenCard}

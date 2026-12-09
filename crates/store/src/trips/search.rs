@@ -157,6 +157,7 @@ async fn search_trip_titles(
             container_title: title.clone(),
             title: title.clone(),
             number: None,
+            card_key: None,
             snippet: build_snippet(&title, words),
         });
     }
@@ -235,6 +236,7 @@ async fn search_trip_rows(
             container_title: row.text(2)?,
             title,
             number: None,
+            card_key: None,
             snippet,
         });
     }

@@ -26,7 +26,7 @@ use files::{ArchiveFiles, FileNames, name_in};
 use native_stream::recheck::filter_duplicate_board;
 #[cfg(test)]
 use native_stream::recheck::{file_names_of, missing_files_of};
-use native_stream::{build_write_plan, recheck_planned_fields, scan_native_board};
+use native_stream::{ScannedBoard, build_write_plan, recheck_planned_fields, scan_native_board};
 use zip_name::EntryPaths;
 
 /// The most an archive's entries may decompress to together:
@@ -61,6 +61,31 @@ pub(crate) struct ImportOptions {
 }
 
 impl App {
+    /// Takes the card ID prefix off each board of `scanned` that a board of the workspace
+    /// has, or one before it in the archive: it comes without one, as a copy does, and
+    /// is not refused for it.
+    async fn leave_taken_prefixes(
+        &self,
+        workspace_id: &str,
+        scanned: &mut [ScannedBoard],
+    ) -> Result<(), AppError> {
+        let mut taken = self
+            .store()
+            .workspace_card_id_prefixes(workspace_id)
+            .await?;
+        for board in scanned
+            .iter_mut()
+            .flat_map(|scanned| &mut scanned.containers)
+        {
+            if let Some(prefix) = &board.card_id_prefix
+                && !taken.insert(prefix.clone())
+            {
+                board.card_id_prefix = None;
+            }
+        }
+        Ok(())
+    }
+
     /// Runs the native fvoci v1 archive import and wraps its outcome in [`ImportSummary`].
     pub(crate) async fn import_native_summary(
         &self,
@@ -138,6 +163,8 @@ impl App {
                 .check_room_for_diaries(&options.workspace_id, diaries)
                 .await?;
         }
+        self.leave_taken_prefixes(&options.workspace_id, &mut scanned_boards)
+            .await?;
         let mut plans = Vec::with_capacity(scanned_boards.len());
         let mut all_copies: HashMap<String, String> = HashMap::new();
         for scanned in scanned_boards {

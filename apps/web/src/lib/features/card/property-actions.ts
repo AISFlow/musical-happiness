@@ -25,6 +25,7 @@ import type { BoardStore } from '$lib/state/board.svelte.ts';
 import {
   newOption,
   newProperty,
+  reciprocalPropertyId,
   viewWithoutProperty,
   type TypeChangePlan,
 } from './property-change.ts';
@@ -92,6 +93,67 @@ export async function renameProperty(
     withTemplate(propertyId, (template) => ({ ...template, name: trimmed })),
     'renameProperty',
   );
+}
+
+export interface RelationPairingInput {
+  /** Target board ID, or `undefined` to return to same-board relation. */
+  pairedBoardId: string | undefined;
+  /** Whether to maintain a synchronized reciprocal property on `pairedBoardId`. */
+  twoWay: boolean;
+  /** Display name for the reciprocal property created/updated on `pairedBoardId`. */
+  reciprocalName: string;
+}
+
+/**
+ * Configures target board and optional two-way reciprocal pairing for a relation
+ * property on `board`. Sends directly to `patchContainer` so server-side dual-board
+ * Edit permission checks (403/404) are enforced before updating board state.
+ */
+export async function configureRelationPairing(
+  board: BoardStore,
+  propertyId: string,
+  input: RelationPairingInput,
+): Promise<boolean> {
+  const current = templateOf(board, propertyId);
+  if (current?.type !== 'relation' || !board.board) return false;
+  const targetBoardId = input.pairedBoardId?.trim() || undefined;
+  const twoWay = Boolean(targetBoardId && input.twoWay);
+  const reciprocalName = input.reciprocalName.trim();
+  const target = board.workspace.containers.find((container) => container.id === targetBoardId);
+  const pairedPropertyId = twoWay
+    ? reciprocalPropertyId(current, board.boardId, target, reciprocalName)
+    : undefined;
+  const { pairedBoardId: _oldBoard, pairedPropertyId: _oldProp, ...base } = current;
+  const updatedTemplate: PropertyTemplate = {
+    ...base,
+    ...(targetBoardId ? { pairedBoardId: targetBoardId } : {}),
+    ...(pairedPropertyId ? { pairedPropertyId } : {}),
+  };
+  try {
+    const updated = await board.workspace.backend.patchContainer(board.boardId, {
+      updatedCardProperties: [updatedTemplate],
+      ...(twoWay && reciprocalName
+        ? { pairedPropertyNames: { [propertyId]: reciprocalName } }
+        : {}),
+    });
+    takeBoard(board, updated);
+    return true;
+  } catch (error) {
+    board.workspace.report('save', error);
+    return false;
+  }
+}
+
+/**
+ * Takes the board a write sent back as one an event brings is taken (board-runtime.ts):
+ * not one of another board the store went to meanwhile, nor one older than an event
+ * brought first.
+ */
+function takeBoard(board: BoardStore, updated: Container): void {
+  const shown = board.board;
+  if (board.boardId === updated.id && (!shown || updated.updatedAt >= shown.updatedAt)) {
+    board.board = updated;
+  }
 }
 
 function sameRollup(

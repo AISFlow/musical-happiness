@@ -45,8 +45,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns [`DUPLICATE_CARD_DENIED`], 404 if not a card of the board, 507 (`storage_full`),
-    /// or 500 if storage copy fails.
+    /// Returns [`DUPLICATE_CARD_DENIED`], 404 if not a card of the board, 403 or 404 for a
+    /// board a copy's two-way links name, as for a new card, 507 (`storage_full`), or 500.
     pub async fn duplicate_card(
         &self,
         on: &Reached,
@@ -74,6 +74,10 @@ impl App {
             .store()
             .prepare_card_duplicate(board_id, card_id, duplicate_as)
             .await?;
+        for values in prepared.blocks.iter().filter_map(Block::card_values) {
+            self.check_card_relation_permissions(user_id, container, values, &[])
+                .await?;
+        }
         let file_ids: Vec<String> = prepared
             .source_files
             .iter()
@@ -312,19 +316,13 @@ impl App {
         Ok(())
     }
 
-    /// Changes the property values of the cards of `batch` on the board `on` reached
-    /// alike, for its editors, all or none in one transaction, each as
-    /// `App::patch_card` changes one: the values and what the board allows of them are
-    /// checked alike, and whom a card is newly given to is told as `notification` says.
-    /// Returns the cards as they are now, in the order of `batch`; listeners and
-    /// webhooks are told in the background.
+    /// Changes the property values of the cards of `batch` on the board `on` reached alike,
+    /// all or none in one transaction, broadcasting updates in the background.
     ///
     /// # Errors
     ///
-    /// Returns [`PATCH_CARDS_DENIED`] as [`Reached::require`] does, a not-found error for
-    /// a card that is not on the board (also one of another board, or a block of another
-    /// type), a bad request for a template of the board's cards, and the errors of
-    /// `App::patch_blocks`.
+    /// Returns [`PATCH_CARDS_DENIED`], 404 for a card not on the board, 400 for a template,
+    /// or the errors of `App::patch_blocks`.
     pub async fn patch_cards(
         &self,
         on: &Reached,
@@ -333,6 +331,8 @@ impl App {
     ) -> Result<Vec<Card>, AppError> {
         let container = on.require(ContainerPermission::ManageCards, PATCH_CARDS_DENIED)?;
         let (board_id, user_id) = (on.container_id(), on.user_id());
+        self.check_batch_relation_permissions(user_id, container, batch)
+            .await?;
         let cards = self.cards_of_board(board_id, &batch.card_ids).await?;
         if let Some(index) = cards.iter().position(Block::is_template) {
             return Err(AppError::bad_request(
@@ -343,7 +343,7 @@ impl App {
         let block_patches = batch
             .card_ids
             .iter()
-            .map(|card_id| batch.card_patch(card_id).to_block_patch())
+            .map(|id| batch.card_patch(id).to_block_patch())
             .collect::<Result<Vec<_>, _>>()?;
         let alike = BlockPatchBatch {
             block_ids: batch.card_ids.clone(),

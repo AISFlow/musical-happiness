@@ -95,6 +95,7 @@ import { MemoryKnowledge } from './knowledge.ts';
 import type { Trips } from '../trip-types.ts';
 import type { StarterTemplates, WikiRevisions } from '../wiki-revisions-types.ts';
 import type { FsrsApi } from '../fsrs-types.ts';
+import type { BoardCardTemplates } from '../board-card-template-types.ts';
 import type { RoutinesApi } from '../routine-types.ts';
 import type { MigrationHubApi } from '../migration-types.ts';
 
@@ -118,6 +119,14 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly trips = (): Promise<Trips> =>
     (this.#trips ??= import('./trips.ts').then(
       ({ MemoryTrips }) => new MemoryTrips(this.world, this.userId, () => this.gate('trips')),
+    ));
+  #boardCardTemplates: Promise<BoardCardTemplates> | undefined;
+  readonly boardCardTemplates = (): Promise<BoardCardTemplates> =>
+    (this.#boardCardTemplates ??= import('./board-card-templates.ts').then(
+      ({ MemoryBoardCardTemplates }) =>
+        new MemoryBoardCardTemplates(this.world, this.userId, () =>
+          this.gate('boardCardTemplates'),
+        ),
     ));
   #wikiRevisions: Promise<WikiRevisions> | undefined;
   readonly wikiRevisions = (): Promise<WikiRevisions> =>

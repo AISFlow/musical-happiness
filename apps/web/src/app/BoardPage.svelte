@@ -30,6 +30,9 @@
   const automationsChunk = new LazyChunk(
     () => import('$lib/features/automations/AutomationsSheet.svelte'),
   );
+  const cardTemplatesChunk = new LazyChunk(
+    () => import('$lib/features/card-templates/CardTemplateDialog.svelte'),
+  );
 </script>
 
 <script lang="ts">
@@ -40,6 +43,7 @@
   import type { CoverMenu } from '$lib/components/page-banner/cover-menu.ts';
   import AcademicRnrStudioHost from '$lib/features/academic-rnr/AcademicRnrStudioHost.svelte';
   import CardAiAutofillAction from '$lib/features/ai/CardAiAutofillAction.svelte';
+  import { instantiateBoardCardTemplate } from '$lib/features/card-templates/instantiate.ts';
   import ViewHeader from '$lib/features/view-header/ViewHeader.svelte';
   import { boardAppearanceMenu } from '$lib/features/view-header/view-export.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
@@ -182,6 +186,14 @@
   let insightsOpen = $derived(routeBoardId ? false : false);
   /** The board's automations, from "…" of the view: closed, and let go, on another board. */
   let automationsOpen = $derived(routeBoardId ? false : false);
+  let templatesOpen = $derived(routeBoardId ? false : false);
+  let templatesVersion = $state(0);
+  const cardTemplatesOffered = $derived(
+    !isSharedRoute(router.route) &&
+      workspace.backend.boardCardTemplates !== undefined &&
+      board?.canEdit === true &&
+      board.board?.isTemplate !== true,
+  );
   /**
    * Whether "…" opens the automations: for the board's admins, on a board of a shared
    * organization that is no template, where the backend has them and not by a public link.
@@ -310,6 +322,8 @@
 {:else if view}
   {@const shownBoard = board}
   {@const shownView = view}
+  {@const instantiateTemplate = (templateId: string) =>
+    void instantiateBoardCardTemplate(shownBoard, templateId, openCard)}
   <div
     bind:this={page}
     class="relative flex h-full min-h-0 flex-col outline-none"
@@ -380,6 +394,14 @@
           }
         : undefined}
       appearance={boardAppearance}
+      onInstantiateTemplate={cardTemplatesOffered ? instantiateTemplate : undefined}
+      onOpenCardTemplates={cardTemplatesOffered
+        ? () => {
+            cardTemplatesChunk.ensure();
+            templatesOpen = true;
+          }
+        : undefined}
+      {templatesVersion}
     />
     <div class="min-h-0 flex-1">
       {#if view.fields.viewType === 'board'}
@@ -488,6 +510,19 @@
   <LazyDialog chunk={automationsChunk} bind:open={automationsOpen}>
     {#snippet children(AutomationsSheet)}
       <AutomationsSheet bind:open={automationsOpen} {workspace} board={shownBoard} />
+    {/snippet}
+  </LazyDialog>
+  <LazyDialog chunk={cardTemplatesChunk} bind:open={templatesOpen}>
+    {#snippet children(CardTemplateDialog)}
+      <CardTemplateDialog
+        bind:open={templatesOpen}
+        {workspace}
+        board={shownBoard}
+        onChanged={() => {
+          templatesVersion += 1;
+        }}
+        onInstantiate={instantiateTemplate}
+      />
     {/snippet}
   </LazyDialog>
   <LazyDialog chunk={importChunk} bind:open={importOpen}>

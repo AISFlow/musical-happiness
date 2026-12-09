@@ -121,6 +121,7 @@ impl Outcome {
             | StoreError::InvalidId(_)
             | StoreError::TimeOutOfRange(_)
             | StoreError::Conflict(_)
+            | StoreError::PairingsChanged
             | StoreError::NoLongerWorksIn(_)
             | StoreError::OverPlan(_)
             | StoreError::StorageFull { .. }

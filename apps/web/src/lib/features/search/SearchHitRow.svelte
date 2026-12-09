@@ -107,7 +107,7 @@
                 ? m.search_hit_entry()
                 : m.search_hit_card()}
       </span>
-      <CardNumber number={hit.number} class="self-center text-xs" />
+      <CardNumber number={hit.number} cardKey={hit.cardKey} class="self-center text-xs" />
       <span class="min-w-0 truncate font-medium" data-hit-title>{title}</span>
       {#if container}
         <span class="min-w-0 shrink-[2] truncate text-xs text-muted-foreground" data-hit-container>

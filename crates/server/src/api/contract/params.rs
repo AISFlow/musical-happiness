@@ -109,6 +109,7 @@ parameter!(ReactedContainerId: Path "containerId", String, True, "The identifier
 parameter!(ReactedBlockId: Path "blockId", String, True, "The identifier of a comment, a card, a page or a unit of the container of the path. 404 for a block of another container, and for a block of any other type.");
 parameter!(ReactionEmoji: Path "emoji", String, True, "The emoji, percent-encoded as any text of a path is (`%F0%9F%91%8D` for 👍): one grapheme of at most 8 code points that has the shape of an emoji, as a pictograph with its variation selector and skin tone, joined to others by zero-width joiners, a flag or a keycap. 400 for any other text.");
 parameter!(CardId: Path "cardId", String, True, "The identifier of the card.");
+parameter!(CardTemplateId: Path "templateId", String, True, "The identifier of the board card template. 404 for one of another board.");
 parameter!(AutomationId: Path "automationId", String, True, "The identifier of the automation: a rule of the board of the path. 404 for a rule of another board.");
 parameter!(FormId: Path "formId", String, True, "The identifier of the intake form: a form of the board of the path. 404 for a form of another board.");
 parameter!(FormToken: Path "token", String, True, "The token of the intake form, as `createBoardForm` and `rotateBoardFormToken` answer it.");

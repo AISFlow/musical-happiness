@@ -578,4 +578,34 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
         "/synced-blocks/{syncedBlockId}",
         "deleteSyncedBlock",
     ),
+    (
+        "GET",
+        "/boards/{boardId}/card-templates",
+        "listBoardCardTemplates",
+    ),
+    (
+        "POST",
+        "/boards/{boardId}/card-templates",
+        "createBoardCardTemplate",
+    ),
+    (
+        "GET",
+        "/boards/{boardId}/card-templates/{templateId}",
+        "getBoardCardTemplate",
+    ),
+    (
+        "PATCH",
+        "/boards/{boardId}/card-templates/{templateId}",
+        "updateBoardCardTemplate",
+    ),
+    (
+        "DELETE",
+        "/boards/{boardId}/card-templates/{templateId}",
+        "deleteBoardCardTemplate",
+    ),
+    (
+        "POST",
+        "/boards/{boardId}/card-templates/{templateId}/instantiate",
+        "instantiateBoardCardTemplate",
+    ),
 ];

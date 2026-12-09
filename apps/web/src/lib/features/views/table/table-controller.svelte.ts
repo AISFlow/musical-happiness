@@ -29,6 +29,7 @@ import {
 } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 import { newCardDraft } from '$lib/state/card-drafts.ts';
+import { PairedBoardCards } from '$lib/state/paired-board-cards.svelte.ts';
 
 import { activationOf, Selection } from '../selection.svelte.ts';
 
@@ -120,6 +121,14 @@ export class TableController {
 
   readonly canEdit = $derived.by(() => this.#board.canEdit);
   readonly #templates = $derived.by(() => this.#board.board?.cardProperties ?? []);
+
+  /** The cards of the other boards the table's relations name (`cardsOf` of the rows). */
+  readonly #paired = new PairedBoardCards();
+
+  /** Reads them, for the board shown: run from an effect of the table. */
+  loadPairedCards(): void {
+    this.#paired.follow(this.#board);
+  }
 
   // ------------------------------------------------------------ columns
 
@@ -443,9 +452,10 @@ export class TableController {
     get canEdit() {
       return table.canEdit;
     },
-    get cards() {
-      return table.#board.cardsById;
-    },
+    cardsOf: (template) =>
+      template.pairedBoardId && template.pairedBoardId !== table.#board.boardId
+        ? table.#paired.cardsOf(template.pairedBoardId)
+        : table.#board.cardsById,
     ordering: (id) => readAsOrder(table.#board, id),
     cardHref: (cardId) => table.#source.cardHref(cardId),
     open: (cardId) => {

@@ -8,6 +8,8 @@ mod actions;
 mod appearances;
 #[path = "workspace_operations/boards.rs"]
 mod boards;
+#[path = "workspace_operations/card_templates.rs"]
+mod card_templates;
 #[path = "workspace_operations/catalogs.rs"]
 mod catalogs;
 #[path = "workspace_operations/files.rs"]
@@ -461,6 +463,7 @@ struct Fakes<'a> {
 async fn exercise_all(case: &mut Case, server: &TestServer, fakes: &Fakes<'_>) {
     trash_valve::exercise_trash(case, server).await;
     actions::exercise(case).await;
+    card_templates::exercise(case).await;
     sites::exercise(case).await;
     search_content(case, fakes.index).await;
     ask_the_assistant(case).await;

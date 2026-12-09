@@ -99,6 +99,8 @@ pub(crate) struct NewBoard {
     due_date_property_id: Option<String>,
     /// Rule defining when a card on the board counts as completed (`done`).
     done_when: Option<DoneWhen>,
+    /// Optional project unique card ID prefix (`^[A-Z][A-Z0-9]{1,7}$`, e.g. `LAB`, `DEV`).
+    card_id_prefix: Option<String>,
     /// When `true` on a blank non-template board, populates default status, assignee, and
     /// due-date properties, `doneWhen`, and an initial Kanban view.
     #[schema(nullable = false)]

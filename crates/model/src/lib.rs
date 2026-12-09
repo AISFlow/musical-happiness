@@ -16,6 +16,7 @@ mod block_ids;
 mod board_form;
 mod board_ops;
 mod board_snapshot;
+pub mod board_template;
 mod body;
 mod body_markdown;
 mod body_version;
@@ -23,6 +24,7 @@ pub mod bookmark;
 mod calendar_feed;
 mod card;
 mod card_event;
+pub mod card_key;
 mod card_order;
 mod card_property;
 mod card_revert;
@@ -188,7 +190,6 @@ pub use board_snapshot::{BoardSnapshot, SNAPSHOT_USERS_MAX};
 pub use body::{
     BODY_MAX_ACTION_BUTTONS, BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES,
     BODY_MAX_SYNCED_BLOCKS, BODY_MAX_TRANSCLUSIONS, BODY_VERSION, Body, BodyChange, BodyError,
-    BodySummary, TaskCount,
 };
 pub use body_markdown::{ComplexBlock, ComplexBlockReason};
 pub use body_version::{
@@ -338,7 +339,6 @@ pub use mail_suppression::{
 pub use notification::{
     DueReminderKind, DueReminderTarget, Notification, NotificationFilter, NotificationKind,
     NotificationSubject, UnknownDueReminderKind, UnknownNotificationKind, UnreadNotifications,
-    classify_due_reminder,
 };
 pub use oidc::{
     LinkedIdentity, LoginOptions, LoginOrganization, OIDC_CLIENT_FIELD_MAX_BYTES,
@@ -356,7 +356,6 @@ pub use org_admin::{
 };
 pub use organization::{
     OrgRole, UnknownRole, UserOrganization, UserWorkspace, WorkspaceMember, WorkspaceRole,
-    WorkspaceRoleChange,
 };
 pub use overview::{OverviewContainer, OverviewPerson, OverviewWorkspace, WorkspaceOverview};
 pub use page::{
@@ -368,7 +367,6 @@ pub use page_tree::{
 };
 pub use person_name::{
     Credential, MAX_CREDENTIALS, NAME_PART_MAX_LENGTH, NameShown, PersonName, PersonNameChange,
-    Title, UnknownCode,
 };
 pub use personal_data::{
     PersonalDataAccount, PersonalDataApiToken, PersonalDataIdentity, PersonalDataOrganization,
@@ -494,7 +492,9 @@ pub use {allowlist::node_rule, diary::is_empty_entry, geo::is_geo_api_key, handl
 pub use {archive::ArchiveHeader, name::Named, org_admin::WorkspaceName, org_kind::UnknownOrgKind};
 pub use {archive::ArchiveLine, linked::LinkedBlock, name::required_name, serde_util::JsonMap};
 pub use {block_ids::rewrite_block_ids, card_event::card_changes, hidden::is_invisible_or_control};
+pub use {body::BodySummary, body::TaskCount, notification::classify_due_reminder};
 pub use {category::SidebarVisibility, client_config::ClientConfig, edu::RequestEduVerification};
 pub use {comment_version::CommentVersion, digest::lower_hex, public_containers::PublicContainers};
 pub use {deleted_item::DeletedItem, filename::split_extension, time_entry::TimeTargetKind};
 pub use {digest::sha256_hex, id::is_id, id::new_id, linked::LinkedKind, org_kind::OrgKind};
+pub use {organization::WorkspaceRoleChange, person_name::Title, person_name::UnknownCode};
