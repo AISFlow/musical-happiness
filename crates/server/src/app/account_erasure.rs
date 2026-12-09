@@ -267,6 +267,8 @@ impl App {
     /// because something would be left without an administrator is logged for the
     /// operator and asked again at the next run; so is one that failed.
     pub async fn erase_due_accounts(&self) {
+        // And the organizations whose 30 days to be deleted ran out (`org_deletion`).
+        self.purge_due_organizations().await;
         #[expect(clippy::disallowed_methods, reason = "scheduled account erasure")]
         let app = self.housekeeping();
         if let Err(error) = app.require_server_lock() {
