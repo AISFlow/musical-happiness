@@ -17,6 +17,7 @@
   import CopyIcon from '@lucide/svelte/icons/copy';
   import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
   import HistoryIcon from '@lucide/svelte/icons/history';
+  import ImagePlusIcon from '@lucide/svelte/icons/image-plus';
   import LinkIcon from '@lucide/svelte/icons/link';
   import PanelRightIcon from '@lucide/svelte/icons/panel-right';
   import Redo2Icon from '@lucide/svelte/icons/redo-2';
@@ -60,6 +61,8 @@
     /** Opens the versions kept of the body. */
     onVersions: () => void;
     onDelete: () => void;
+    /** Puts a cover on the card, or opens its covers; none where it may have none. */
+    onAddCover?: (() => void) | undefined;
     /** Extra actions in the card header (e.g. personal timer). */
     extraActions?: Snippet<[CardStore]> | undefined;
   }
@@ -75,6 +78,7 @@
     onDuplicate,
     onVersions,
     onDelete,
+    onAddCover,
     extraActions,
   }: Props = $props();
 
@@ -140,6 +144,14 @@
         icon: CopyIcon,
         separated: list.length > 0,
         run: onDuplicate,
+      });
+    }
+    if (there && onAddCover) {
+      list.push({
+        id: 'add-cover',
+        label: m.banner_add_cover(),
+        icon: ImagePlusIcon,
+        run: onAddCover,
       });
     }
     if (there) {

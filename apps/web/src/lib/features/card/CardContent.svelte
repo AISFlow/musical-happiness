@@ -102,11 +102,13 @@
   });
 
   const summary = $derived(card.summary);
+  // The card's own cover, for its board's members: a reader by a public link reads none.
   const cardBannerHost = $derived(
-    summary && board.board?.workspaceId
+    summary && board.board?.workspaceId && board.role !== ''
       ? pageAppearanceHost(board.workspace, board.board.workspaceId, 'block', summary.id)
       : undefined,
   );
+  let cardBanner = $state<{ addCover: () => void }>();
   $effect(() => {
     if (cardBannerHost) {
       untrack(() => {
@@ -203,6 +205,7 @@
   onDuplicate={() => void duplicate()}
   onVersions={showVersions}
   onDelete={() => void remove()}
+  onAddCover={cardBannerHost && board.canEdit ? () => cardBanner?.addCover() : undefined}
   extraActions={headerActions}
 />
 <BodyVersions bind:open={versionsOpen} reading={versions} container={board} />
@@ -250,14 +253,14 @@
       {#if cardBannerHost && board.board?.workspaceId && pageBannerChunk.value}
         {@const PageBannerHeader = pageBannerChunk.value}
         <PageBannerHeader
+          bind:this={cardBanner}
           host={cardBannerHost}
           workspaceId={board.board.workspaceId}
           targetKind="block"
           targetId={summary.id}
           editable={board.canEdit}
           manageIcon={false}
-          icon={summary.fields.icon ?? ''}
-          onIconChange={(next: string) => void board.setCardIcon(summary.id, next)}
+          offerWhenUnset={false}
         />
       {/if}
       <CardTitle {board} card={summary} autofocus={blank} dialogTitle>

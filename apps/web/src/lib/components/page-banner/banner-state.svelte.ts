@@ -1,7 +1,12 @@
 /**
  * Reactive controller for `PageBannerHeader.svelte` (`page_appearances`).
- * Instantiated via `$derived(new BannerState(...))` so target switches start
- * with fresh state and abort any in-flight load cleanly via attachment teardown.
+ * Made anew when the target (workspace, kind, id) changes, and only then, so a
+ * target switch starts with fresh state and aborts any in-flight load through the
+ * attachment's teardown, while an update of the card or board itself keeps it.
+ *
+ * A failure is shown, never taken for "no cover": a load that failed offers no
+ * "add cover" (which would replace a cover the page may have), and a save or a
+ * removal that failed says so.
  */
 import {
   defaultAppearance,
@@ -20,15 +25,17 @@ export class BannerState {
 
   appearance = $state<PageAppearance | undefined>(undefined);
   loaded = $state(false);
+  loadFailed = $state(false);
+  saveFailed = $state(false);
   pickerOpen = $state(false);
   iconMenuOpen = $state(false);
   repositioning = $state(false);
   draftPosition = $state(50);
-  uploading = $state(false);
   uploadFailed = $state(false);
   dragStart = $state<{ y: number; pos: number; height: number } | undefined>(undefined);
   #disposed = false;
   #writeSeq = 0;
+  #uploads = $state(0);
 
   constructor(
     host: PageBannerHost,
@@ -55,14 +62,18 @@ export class BannerState {
       })
       .catch(() => {
         if (controller.signal.aborted || this.#disposed) return;
-        this.appearance = defaultAppearance(this.workspaceId, this.targetKind, this.targetId);
-        this.draftPosition = 50;
+        this.loadFailed = true;
         this.loaded = true;
       });
     return () => {
       this.#disposed = true;
       controller.abort();
     };
+  }
+
+  /** Whether an upload is under way, a later one or an earlier still in flight. */
+  get uploading(): boolean {
+    return this.#uploads > 0;
   }
 
   get hasCover(): boolean {
@@ -85,6 +96,7 @@ export class BannerState {
   ): Promise<PageAppearance | undefined> {
     const seq = ++this.#writeSeq;
     this.uploadFailed = false;
+    this.saveFailed = false;
     try {
       const saved = await this.host.save(patch);
       if (this.#disposed || seq !== this.#writeSeq) return undefined;
@@ -92,6 +104,7 @@ export class BannerState {
       this.draftPosition = saved.coverPosition;
       return saved;
     } catch {
+      if (!this.#disposed && seq === this.#writeSeq) this.saveFailed = true;
       return undefined;
     }
   }
@@ -101,6 +114,8 @@ export class BannerState {
   }
 
   async addDefaultCover(): Promise<void> {
+    // Not before the page's appearance is known: a cover it has would be replaced.
+    if (!this.loaded || this.loadFailed) return;
     this.pickerOpen = true;
     if (!this.hasCover) {
       await this.pickPreset('ocean');
@@ -112,6 +127,7 @@ export class BannerState {
     this.pickerOpen = false;
     this.repositioning = false;
     this.uploadFailed = false;
+    this.saveFailed = false;
     try {
       if (!this.appearance?.icon) {
         await this.host.clear();
@@ -125,6 +141,7 @@ export class BannerState {
       }
       return true;
     } catch {
+      if (!this.#disposed && seq === this.#writeSeq) this.saveFailed = true;
       return false;
     }
   }
@@ -135,8 +152,9 @@ export class BannerState {
       return;
     }
     const seq = ++this.#writeSeq;
-    this.uploading = true;
+    this.#uploads += 1;
     this.uploadFailed = false;
+    this.saveFailed = false;
     try {
       const saved = await this.host.uploadCover(file);
       if (this.#disposed || seq !== this.#writeSeq) return;
@@ -148,9 +166,8 @@ export class BannerState {
         this.uploadFailed = true;
       }
     } finally {
-      if (!this.#disposed && seq === this.#writeSeq) {
-        this.uploading = false;
-      }
+      // Every upload ends its own count, whether or not a later write took its place.
+      this.#uploads -= 1;
     }
   }
 

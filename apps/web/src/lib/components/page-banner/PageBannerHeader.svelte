@@ -4,6 +4,14 @@
   Quiet when unset (subtle hover actions with zero visual noise), and renders
   either one of 10 theme-token gradient presets or a refcounted uploaded raster
   cover image (`<= 5 MiB`) with vertical focal-point reposition (`0..=100%`).
+
+  Where the page already has a row of its own above its title (a card's dialog),
+  `offerWhenUnset` is off: nothing is drawn until there is a cover, so the dialog's
+  layout does not move when the appearance arrives, and the host offers "add cover"
+  from its own menu through `addCover`.
+
+  The icon has one home: the board's, card's or page's own field, through
+  `onIconChange`; the appearance's icon is written only where none is given.
 -->
 <script lang="ts">
   import './page-banner.css';
@@ -14,6 +22,7 @@
   import SmilePlusIcon from '@lucide/svelte/icons/smile-plus';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
   import UploadIcon from '@lucide/svelte/icons/upload';
+  import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
@@ -36,6 +45,8 @@
     manageIcon?: boolean;
     icon?: string;
     onIconChange?: ((icon: string) => void) | undefined;
+    /** Offer "add icon" and "add cover" while there is neither (off in a card's dialog). */
+    offerWhenUnset?: boolean;
     class?: string;
   }
 
@@ -48,10 +59,23 @@
     manageIcon = true,
     icon,
     onIconChange,
+    offerWhenUnset = true,
     class: className = '',
   }: Props = $props();
 
-  const banner = $derived(new BannerState(host, workspaceId, targetKind, targetId));
+  // A new state for a new target only: a host made again for the same target (the card
+  // or board it belongs to was updated) keeps what is shown, and any write under way.
+  const target = $derived(`${workspaceId}/${targetKind}/${targetId}`);
+  const banner = $derived(stateFor(target));
+
+  function stateFor(_target: string): BannerState {
+    return untrack(() => new BannerState(host, workspaceId, targetKind, targetId));
+  }
+
+  /** Puts a cover on, or opens the covers to choose from: for the host's own menu. */
+  export function addCover(): void {
+    void banner.addDefaultCover();
+  }
   const shownIcon = $derived(icon ?? banner.appearance?.icon ?? '');
 
   function handleFileInput(event: Event & { currentTarget: HTMLInputElement }): void {
@@ -81,13 +105,17 @@
 
   function setEmoji(next: string): void {
     banner.iconMenuOpen = false;
-    onIconChange?.(next);
-    void banner.applySave({ icon: next || null });
+    if (onIconChange) onIconChange(next);
+    else void banner.applySave({ icon: next || null });
   }
 </script>
 
 <div class="contents" {@attach () => banner.start()}>
-  {#if banner.loaded && (banner.hasCover || (manageIcon && shownIcon !== '') || editable)}
+  {#if banner.loadFailed}
+    <p class={['banner-error', className]} role="alert" data-testid="banner-load-error">
+      {m.banner_load_failed()}
+    </p>
+  {:else if banner.loaded && (banner.hasCover || (manageIcon && shownIcon !== '') || (editable && offerWhenUnset) || banner.saveFailed)}
     <div class={['page-banner-root', className]} data-testid="page-banner-header">
       {#if banner.hasCover && banner.appearance}
         {@const active = banner.appearance}
@@ -226,9 +254,18 @@
         </div>
       {/if}
 
-      {#if (manageIcon && shownIcon !== '') || (editable && (!banner.hasCover || (manageIcon && shownIcon === '')))}
+      {#if banner.saveFailed}
+        <p class="banner-error" role="alert" data-testid="banner-save-error">
+          {m.banner_save_failed()}
+        </p>
+      {/if}
+
+      {#if (manageIcon && shownIcon !== '') || (editable && offerWhenUnset && (!banner.hasCover || (manageIcon && shownIcon === '')))}
         <div
-          class={['banner-meta-row', !banner.hasCover && shownIcon === '' && 'is-idle']}
+          class={[
+            'banner-meta-row',
+            !banner.hasCover && !(manageIcon && shownIcon !== '') && 'is-idle',
+          ]}
           data-testid="page-banner-actions"
         >
           {#if manageIcon && shownIcon !== ''}
