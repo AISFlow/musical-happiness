@@ -8,6 +8,7 @@
   import type { DiaryStore } from '$lib/state/diary.svelte.ts';
   import { whileHere } from '$lib/state/here.ts';
   import type { ImportSummary } from '$lib/state/import-types.ts';
+  import type { BackendError } from '$lib/state/problems.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
   import { Label } from '$lib/ui/label/index.js';
@@ -26,6 +27,20 @@
   let errorText = $derived<string | undefined>(session ? undefined : undefined);
   let summary = $derived<ImportSummary | undefined>(session ? undefined : undefined);
 
+  /**
+   * Why an import was not done, in the words the shell's problem line has for it: the
+   * file is blamed for a 400 alone, not for a full storage or a busy server.
+   */
+  function failureText(error: BackendError | undefined): string {
+    if (error?.status === 507 || error?.reason === 'storage_full') {
+      return m.app_problem_storage_full();
+    }
+    if (error?.status === 429) return m.app_problem_upload_busy();
+    if (error?.status === 413) return m.app_problem_import_too_big();
+    if (error?.status === 400) return m.diary_import_dayone_failed();
+    return m.app_problem_import();
+  }
+
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     const chosen = file;
@@ -35,23 +50,22 @@
     try {
       const target = diary;
       await target.settleBodies();
+      const reported = Math.max(0, ...target.workspace.problems.map((problem) => problem.id));
       const result = await whileHere(target.workspace, () =>
         target.workspace.importDiaryDayOne(target.diaryId, chosen),
       );
       if (!result) {
-        errorText = m.diary_import_dayone_failed();
+        // A failed import is reported as a problem of the workspace: its error says why.
+        const problem = target.workspace.problems.findLast(
+          (one) => one.id > reported && one.action === 'import',
+        );
+        errorText = failureText(problem?.error);
         return;
       }
       await target.reload();
       summary = result;
     } catch (error) {
-      errorText =
-        isBackendError(error) &&
-        (error.status === 413 ||
-          error.reason === 'archive_too_large' ||
-          error.reason === 'file_too_large')
-          ? m.board_import_error_file_too_large()
-          : m.diary_import_dayone_failed();
+      errorText = failureText(isBackendError(error) ? error : undefined);
     } finally {
       submitting = false;
     }

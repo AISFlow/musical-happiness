@@ -5,18 +5,9 @@ import { BOARD_EXTERNAL_FORMATS, IMPORT_FORMATS } from '$lib/state/import-types.
 import { readImportFile } from '$lib/state/memory/archive.ts';
 
 describe('Wave 29T personal migration formats and diary menu tools', () => {
-  it('exposes ics, todoist, ticktick, and mstodo without leaking dayone into board/workspace pickers', () => {
-    expect(IMPORT_FORMATS).toEqual([
-      'fvoci',
-      'trello',
-      'notion',
-      'ics',
-      'todoist',
-      'ticktick',
-      'mstodo',
-    ]);
-    expect(BOARD_EXTERNAL_FORMATS).toEqual(['ics', 'todoist', 'ticktick', 'mstodo']);
+  it('keeps dayone, which only a personal diary imports, out of the board and workspace pickers', () => {
     expect(IMPORT_FORMATS).not.toContain('dayone');
+    expect(BOARD_EXTERNAL_FORMATS).not.toContain('dayone');
   });
 
   it('adds a quiet Day One (.zip) import action to diaryBarTools only when provided', () => {

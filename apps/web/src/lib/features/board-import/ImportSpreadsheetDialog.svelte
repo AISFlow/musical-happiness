@@ -263,6 +263,9 @@
               data-testid="import-source-{tab.value}"
               onchange={() => {
                 source = tab.value;
+                // The sheet's form is made again when its tab comes back, its picker empty:
+                // what was read of the file it held goes with it.
+                [file, preview, rows, errorText] = [undefined, undefined, [], undefined];
               }}
             />
             {tab.label}

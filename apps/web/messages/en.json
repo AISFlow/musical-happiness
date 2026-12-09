@@ -2047,7 +2047,7 @@
   "diary_restore_deleted": "Restore deleted entries",
   "diary_import_dayone": "Import Day One (.zip)",
   "diary_import_dayone_title": "Import Day One (.zip)",
-  "diary_import_dayone_description": "Adds entries and photos from a Day One JSON (.zip) export onto their calendar dates. Days that already have text keep it and append imported entries beneath a time header.",
+  "diary_import_dayone_description": "Adds entries and photos from a Day One JSON (.zip) export onto their calendar dates. Days that already have text keep it and append imported entries beneath a time header. Importing the same export again adds its entries again.",
   "diary_import_dayone_file": "Day One export (.zip)",
   "diary_import_dayone_submit": "Import",
   "diary_import_dayone_submitting": "Importing…",

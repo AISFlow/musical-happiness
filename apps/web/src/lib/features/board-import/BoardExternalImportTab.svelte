@@ -34,6 +34,7 @@
   let errorText = $state<string | undefined>(undefined);
   let summary = $state<ImportSummary | undefined>(undefined);
   let pendingOpen = $state<{ boardId: string; viewId: string } | undefined>(undefined);
+  let fileInput = $state<HTMLInputElement | undefined>(undefined);
 
   const ACCEPT_BY_FORMAT: Record<BoardExternalFormat, string> = {
     ics: '.ics,.ical,text/calendar',
@@ -80,7 +81,11 @@
       } else {
         const createdId = result.containerIds[0];
         if (createdId) {
-          const views = await board.workspace.backend.views(createdId).catch(() => []);
+          // The board is made: it opens at no view if its views cannot be read, which is told.
+          const views = await board.workspace.backend.views(createdId).catch((error: unknown) => {
+            board.workspace.report('load', error);
+            return [];
+          });
           pendingOpen = { boardId: createdId, viewId: views[0]?.id ?? '' };
         }
       }
@@ -200,7 +205,9 @@
         data-testid="import-external-format"
         onchange={(event: Event) => {
           format = (event.currentTarget as HTMLSelectElement).value as BoardExternalFormat;
+          // The file chosen was for the other format: the picker lets it go with `file`.
           file = undefined;
+          if (fileInput) fileInput.value = '';
           errorText = undefined;
         }}
       >
@@ -213,6 +220,7 @@
     <div class="grid min-w-0 gap-1.5">
       <Label for="{uid}-ext-file">{m.board_import_external_file_label()}</Label>
       <input
+        bind:this={fileInput}
         id="{uid}-ext-file"
         type="file"
         accept={ACCEPT_BY_FORMAT[format]}
