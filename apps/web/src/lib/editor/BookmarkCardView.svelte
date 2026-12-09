@@ -94,7 +94,7 @@
     class="doc-column-btn"
     data-testid="bookmark-url-cancel"
     disabled={loading}
-    onclick={() => onCancel()}
+    onclick={onCancel}
   >
     {m.editor_bookmark_cancel()}
   </button>

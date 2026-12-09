@@ -28,6 +28,7 @@ const doc = (...blocks: DocNode[]): DocNode => ({ type: 'doc', content: blocks }
 let editor: Editor | undefined;
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   editor?.destroy();
   editor = undefined;
   document.body.replaceChildren();
@@ -51,6 +52,8 @@ const textOf = (node: DocNode | undefined): string =>
 
 /** Pastes text the way a browser reports it; whether the editor took it as its own. */
 function paste(target: Editor, value: string): boolean {
+  // The editor pastes the text again as a paste of its own, which the page here has none of.
+  vi.stubGlobal('ClipboardEvent', class extends Event {});
   const event = new Event('paste', { bubbles: true, cancelable: true }) as Event & {
     clipboardData: { files: File[]; getData: (type: string) => string };
   };
@@ -63,14 +66,18 @@ function paste(target: Editor, value: string): boolean {
 }
 
 /** A list of choices that remembers how often it opened, and chooses when told to. */
-function choices(): { list: () => ChoiceList; opened: () => number; choose: (value: string) => void } {
+function choices(): {
+  list: () => ChoiceList;
+  opened: () => number;
+  choose: (value: string) => void;
+} {
   let opened = 0;
   let take: ((entry: { value: string; label: string }) => void) | undefined;
   return {
     list: () => ({
       open: (_view, _entries, choose) => {
         opened += 1;
-        take = choose as typeof take;
+        take = choose;
       },
       keyDown: () => false,
       close: () => undefined,
@@ -116,9 +123,9 @@ describe('a row of columns', () => {
   it('keeps the reading order when its first column goes', () => {
     const target = create(doc(row(col(para('1')), col(para('2')), col(para('3')))));
     expect(target.commands.removeColumn({ listPos: 0, itemIndex: 0 })).toBe(true);
-    expect(stored(target).content?.[0]?.content?.map((column) => column.content?.map(textOf))).toEqual(
-      [['1', '2'], ['3']],
-    );
+    expect(
+      stored(target).content?.[0]?.content?.map((column) => column.content?.map(textOf)),
+    ).toEqual([['1', '2'], ['3']]);
   });
 
   it('leaves the caret after the text of the paragraph made into columns', () => {
@@ -181,8 +188,8 @@ describe('a bookmark card', () => {
     const title = clean?.title ?? '';
     expect(title.length).toBeLessThanOrEqual(240);
     expect(title.endsWith('…')).toBe(true);
-    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(title)).toBe(
-      false,
-    );
+    expect(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(title),
+    ).toBe(false);
   });
 });

@@ -135,7 +135,7 @@ describe('what the read-only view is made of', () => {
     );
   });
 
-  it('draws with nothing but the list, the validator, the address of files, the width of the numbers of a code block, the names of the kinds of callout and the places of a board view and of a transclusion', () => {
+  it('draws with nothing but the list, the validator, the address of files, the width of the numbers of a code block, the names of the kinds of callout, a bookmark card and the places of a board view and of a transclusion', () => {
     expect(graphOf('src/lib/editor/render.ts')).toEqual({
       files: [
         // Where the device keeps whether a code block's lines are numbered (code-lines.ts).
@@ -144,6 +144,8 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/block-icons.ts',
         // The place of a board view, drawn into by the app.
         'src/lib/editor/board-view-read.ts',
+        // A bookmark card, drawn as text, without the editor.
+        'src/lib/editor/bookmark-card-draw.ts',
         'src/lib/editor/callout-tones.ts',
         'src/lib/editor/code-lines.ts',
         'src/lib/editor/drawing.ts',
@@ -172,6 +174,7 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/block-icons.ts',
         'src/lib/editor/board-view-read.ts',
         'src/lib/editor/board-view.css',
+        'src/lib/editor/bookmark-card-draw.ts',
         'src/lib/editor/callout-tones.ts',
         // What draws a code block's bar, colours and line numbers, fetched when there is one.
         'src/lib/editor/code-block.css',
@@ -185,6 +188,8 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/code-paint.ts',
         'src/lib/editor/code-tokens.ts',
         'src/lib/editor/code-view.ts',
+        // Rows of columns, side by side where the page is wide enough.
+        'src/lib/editor/column-layout.css',
         'src/lib/editor/diagram-kind.ts',
         'src/lib/editor/diagram.ts',
         'src/lib/editor/drawing.ts',

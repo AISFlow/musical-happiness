@@ -52,6 +52,10 @@ function hostOf(
   };
 }
 
+function hasAddCover(value: unknown): value is { addCover: () => void } {
+  return typeof value === 'object' && value !== null && 'addCover' in value;
+}
+
 const props = (host: PageBannerHost) => ({
   host,
   workspaceId: WORKSPACE,
@@ -75,7 +79,9 @@ describe('the cover banner', () => {
     expect(screen.queryByTestId('page-banner-header')).toBeNull();
     expect(screen.queryByTestId('banner-add-cover')).toBeNull();
 
-    shown.component.addCover();
+    const exported: unknown = shown.component;
+    if (!hasAddCover(exported)) throw new Error('the banner gives no addCover');
+    exported.addCover();
     const banner = await screen.findByTestId('page-cover-banner');
     expect(banner.getAttribute('data-cover-preset')).toBe('ocean');
   });
