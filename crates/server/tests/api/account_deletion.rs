@@ -544,6 +544,7 @@ async fn requesting_account_deletion_does_not_reread_deletion_standing() {
     let request = DeleteAccountRequest {
         username: USER2_USERNAME.to_owned(),
         password: PASSWORD.to_owned(),
+        immediate: false,
     };
     reads.0.store(0, Ordering::Relaxed);
     th.app

@@ -11,6 +11,11 @@ pub(in super::super) fn workspace_routes()
         .chain(super::reach::LIBRARY_ROUTES.iter())
 }
 
+// The front matter of a page, and the mentions of a note that no link names.
+const PAGE_PROPERTIES: &str = "/wikis/{wikiId}/pages/{pageId}/properties";
+const UNLINKED_MENTIONS: &str = "/blocks/{blockId}/unlinked-mentions";
+const LINK_MENTION: &str = "/blocks/{blockId}/unlinked-mentions/link";
+
 // Method, path suffix, operation ID: every operation under `/w/{workspaceId}`, also
 // compared against the published contract. A parameter of the path is filled in with an
 // identifier of nothing; `{partNumber}` with 1, `{emoji}` with 👍.
@@ -296,6 +301,19 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
     ("GET", "/templates", "getTemplates"),
     ("POST", "/starter-templates", "createStarterTemplate"),
     ("GET", "/trash/containers", "getDeletedContainers"),
+    ("DELETE", "/trash", "emptyWorkspaceTrash"),
+    (
+        "DELETE",
+        "/trash/containers/{containerId}",
+        "purgeDeletedContainer",
+    ),
+    ("GET", "/trash/files", "getDeletedDavNodes"),
+    (
+        "POST",
+        "/trash/files/{nodeId}/restore",
+        "restoreDeletedDavNode",
+    ),
+    ("DELETE", "/trash/files/{nodeId}", "purgeDeletedDavNode"),
     ("OPTIONS", "/uploads", "tusOptions"),
     ("POST", "/uploads", "tusCreate"),
     ("DELETE", "/uploads/{uploadId}", "tusTerminate"),
@@ -312,6 +330,28 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
     ("GET", "/wikis/{wikiId}/pages/{pageId}", "getPage"),
     ("PATCH", "/wikis/{wikiId}/pages/{pageId}", "patchPage"),
     ("DELETE", "/wikis/{wikiId}/pages/{pageId}", "deletePage"),
+    ("GET", PAGE_PROPERTIES, "getPageProperties"),
+    ("PUT", PAGE_PROPERTIES, "putPageProperties"),
+    (
+        "POST",
+        "/wikis/{wikiId}/pages/from-stub",
+        "createPageFromStub",
+    ),
+    (
+        "GET",
+        "/wikis/{wikiId}/export-obsidian.zip",
+        "exportObsidianVault",
+    ),
+    ("POST", "/wikis/import-obsidian", "importObsidianVault"),
+    ("POST", "/notes/query", "queryNotes"),
+    ("GET", UNLINKED_MENTIONS, "getUnlinkedMentions"),
+    ("POST", LINK_MENTION, "linkUnlinkedMention"),
+    (
+        "GET",
+        "/boards/{boardId}/views/{viewId}/export-canvas",
+        "exportCanvas",
+    ),
+    ("POST", "/boards/{boardId}/import-canvas", "importCanvas"),
     (
         "GET",
         "/wikis/{wikiId}/pages/{pageId}/comments",

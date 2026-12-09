@@ -1,12 +1,13 @@
 /**
  * Types for importing archives and external exports (`fvoci`, `trello`, `notion`,
- * `ics`, `todoist`, `ticktick`, `mstodo`, `dayone`) through the backend boundary.
+ * `obsidian`, `ics`, `todoist`, `ticktick`, `mstodo`, `dayone`) through the backend
+ * boundary; `obsidian` is a vault as a ZIP.
  */
 import type { UploadOptions } from './backend.ts';
 
 /** Source format selectable in workspace-level archive import. */
 export type WorkspaceImportFormat =
-  'fvoci' | 'trello' | 'notion' | 'ics' | 'todoist' | 'ticktick' | 'mstodo';
+  'fvoci' | 'trello' | 'notion' | 'obsidian' | 'ics' | 'todoist' | 'ticktick' | 'mstodo';
 
 /** Source format selectable inside the board-level calendar & tasks import tab. */
 export type BoardExternalFormat = 'ics' | 'todoist' | 'ticktick' | 'mstodo';
@@ -19,6 +20,7 @@ export const IMPORT_FORMATS: readonly WorkspaceImportFormat[] = [
   'fvoci',
   'trello',
   'notion',
+  'obsidian',
   'ics',
   'todoist',
   'ticktick',

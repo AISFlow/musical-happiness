@@ -9,7 +9,7 @@ use fvoci_model::{
     ContainerKind, ContainerVisibility, DoneWhen, JsonMap, PAGE_ORDER_FIELD, PropertyColor,
     PropertyOption, PropertyType, RECURRENCE_FIELD, new_id, spread_view_orders,
 };
-use fvoci_store::ICS_UID_FIELD;
+use fvoci_store::personal_imports::ICS_UID_FIELD;
 use serde_json::{Value, json};
 
 use super::done_rule::DoneRule;
@@ -220,6 +220,7 @@ pub(super) fn make_status_property(
         name: "Status".to_owned(),
         property_type: PropertyType::Select,
         options,
+        ..CardPropertyDefinition::default()
     };
     (def, map, done_opt, visible)
 }
@@ -242,6 +243,7 @@ pub(super) fn make_priority_property() -> (CardPropertyDefinition, HashMap<TaskP
         name: "Priority".to_owned(),
         property_type: PropertyType::Select,
         options,
+        ..CardPropertyDefinition::default()
     };
     (def, map)
 }
@@ -262,6 +264,7 @@ pub(super) fn make_tags_property(
         name: "Tags".to_owned(),
         property_type: PropertyType::MultiSelect,
         options,
+        ..CardPropertyDefinition::default()
     };
     (def, map)
 }

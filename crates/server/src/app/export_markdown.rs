@@ -16,11 +16,13 @@
 mod board_csv;
 mod layout;
 mod names;
+mod vault;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use fvoci_model::computed::CardSource;
 use fvoci_model::{
     Block, BlockType, Card, Container, ContainerKind, ENTRY_DATE_FIELD, ENTRY_MOOD_FIELD,
     ENTRY_PLACE_FIELD, ENTRY_WEATHER_FIELD, FileRecord, PAGE_ICON_FIELD, PropertyType,
@@ -30,7 +32,7 @@ use fvoci_model::{
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization as _;
 
-use self::board_csv::{CellNames, board_csv, related_cards};
+use self::board_csv::{CellNames, board_csv, computed_cell, related_cards};
 use self::layout::{FILES_FOLDER, Placed, layout};
 use self::names::{Folder, file_name_of, front_matter, name_of};
 use super::App;
@@ -56,10 +58,10 @@ impl App {
         self.write_container_bodies(&container.id).await?;
         let blocks = self.blocks_for_container(&container.id).await?;
         let root = vec![name_of(&container.title, kind_name(container.kind))];
-        let entries = layout(container.kind, &root, &blocks);
+        let entries = layout(container.kind, &root, &blocks, FILES_FOLDER);
         let attachments = attachments_of(&entries, &blocks);
         let records = self.store().get_files_of_container(&container.id).await?;
-        let files = file_places(&root, &entries, &attachments, &records);
+        let files = file_places(&root, &entries, &attachments, &records, FILES_FOLDER);
         let relations = relation_property_ids(&container.card_properties);
         let places = Arc::new(
             self.export_places(reader, &entries, &files, &relations)
@@ -216,11 +218,52 @@ impl App {
                 .map(|record| (record.stored_name.clone(), record.name.nfc().collect()))
                 .collect(),
             cards: places.titles.clone(),
+            computed: self.computed_cells(reader, container, &cards).await?,
         };
         for (id, (_, title)) in &places.blocks {
             names.cards.insert(id.clone(), title.clone());
         }
         board_csv(&container.card_properties, &cards, &names)
+    }
+}
+
+impl App {
+    /// The cells of the computed values of the exported `cards`, as `getBoardComputed`
+    /// answers them to `reader` (with no device: in the time zone of their settings), of
+    /// those very cards, so that a row's computed cells agree with its other cells.
+    async fn computed_cells(
+        &self,
+        reader: MarkdownReader<'_>,
+        board: &Container,
+        cards: &[Card],
+    ) -> Result<HashMap<String, HashMap<String, String>>, AppError> {
+        let mut sources: Vec<CardSource> = cards
+            .iter()
+            .map(|card| CardSource {
+                id: card.id.clone(),
+                parent_id: card.parent_id.clone(),
+                properties: card.properties.clone(),
+                created_at: card.created_at,
+                updated_at: card.updated_at,
+            })
+            .collect();
+        // Oldest first, as the board's own reading orders them: the budget of texts is
+        // spent on the same cells.
+        sources.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+        let computed = self
+            .computed_of_cards(reader.user_id, board, sources, &super::Device::default())
+            .await?;
+        Ok(computed
+            .cards
+            .into_iter()
+            .map(|(card, values)| {
+                let cells = values
+                    .iter()
+                    .map(|(property, value)| (property.clone(), computed_cell(value)))
+                    .collect();
+                (card, cells)
+            })
+            .collect())
     }
 }
 
@@ -257,7 +300,7 @@ fn attachments_of<'a>(
     attachments
 }
 
-/// Where each file the export holds goes, in `files/`, by its stored name: the files the
+/// Where each file the export holds goes, in `files_folder`, by its stored name: the files the
 /// bodies of what it holds show, and the attachments of its cards, each once, named as
 /// it was uploaded (its stored name where it has no record), one name of its own.
 fn file_places(
@@ -265,6 +308,7 @@ fn file_places(
     entries: &[Placed<'_>],
     attachments: &HashMap<&str, Vec<&Block>>,
     records: &[FileRecord],
+    files_folder: &str,
 ) -> Vec<(String, Vec<String>)> {
     let uploaded: HashMap<&str, &str> = records
         .iter()
@@ -287,7 +331,7 @@ fn file_places(
         let name = uploaded.get(stored.as_str()).copied();
         let (stem, extension) = file_name_of(name.unwrap_or(stored.as_str()));
         let mut path = root.to_vec();
-        path.push(FILES_FOLDER.to_owned());
+        path.push(files_folder.to_owned());
         path.push(folder.take(&stem, extension));
         files.push((stored, path));
     }

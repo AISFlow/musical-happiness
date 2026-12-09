@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::diary::DiaryDate;
 use crate::refusal::{RefusalReason, Refusals};
+use crate::scheduling::deadline::DeadlineTzMode;
 
 /// Maximum length in Unicode scalar values of [`CourseExam::title`].
 pub const COURSE_EXAM_TITLE_MAX_CHARS: usize = 200;
@@ -60,6 +61,10 @@ pub struct CourseExam {
     pub title: String,
     /// Optional calendar date of the exam (`YYYY-MM-DD`).
     pub exam_date: Option<String>,
+    /// The time zone its day ends in as a deadline: the reader's (`local`), UTC, or
+    /// Anywhere on Earth (`aoe`, UTC−12).
+    #[serde(default)]
+    pub deadline_tz_mode: DeadlineTzMode,
     /// Maximum possible score (strictly positive).
     pub max_score: f64,
     /// Shared exam description, at most 5000 characters; empty if unset.
@@ -85,6 +90,17 @@ pub struct CourseExam {
     /// `null` while unpublished or for unjoined readers.
     #[serde(default)]
     pub published_score_bucket: Option<u32>,
+}
+
+impl CourseExam {
+    /// The moment its day ends as a deadline, in milliseconds since the Unix epoch, where
+    /// it ends in UTC or Anywhere on Earth; `None` without a date, or where it ends at
+    /// each reader's own midnight.
+    #[must_use]
+    pub fn deadline_at(&self) -> Option<i64> {
+        let day = self.exam_date.as_deref()?.parse().ok()?;
+        self.deadline_tz_mode.day_end_millis(day)
+    }
 }
 
 /// How a patch changes [`CourseExam::exam_date`].
@@ -130,7 +146,7 @@ fn deserialize_non_null_f64<'de, D: Deserializer<'de>>(
 }
 
 /// Request body for creating a course exam.
-#[derive(Debug, Clone, PartialEq, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewCourseExam {
     /// Exam title (required, 1–200 characters, no control characters).
@@ -138,6 +154,9 @@ pub struct NewCourseExam {
     /// Optional calendar date (`YYYY-MM-DD`).
     #[serde(default)]
     pub exam_date: Option<String>,
+    /// The time zone the date ends in as a deadline; the reader's if left out.
+    #[serde(default)]
+    pub deadline_tz_mode: DeadlineTzMode,
     /// Maximum possible score (finite number strictly greater than 0).
     pub max_score: f64,
     /// Shared exam description (at most 5000 characters).
@@ -152,6 +171,8 @@ pub struct ValidatedNewExam {
     pub title: String,
     /// Optional validated calendar date (`YYYY-MM-DD`).
     pub exam_date: Option<String>,
+    /// The time zone the date ends in as a deadline.
+    pub deadline_tz_mode: DeadlineTzMode,
     /// Validated strictly positive maximum score.
     pub max_score: f64,
     /// Validated description.
@@ -180,6 +201,7 @@ impl NewCourseExam {
         Ok(ValidatedNewExam {
             title,
             exam_date,
+            deadline_tz_mode: self.deadline_tz_mode,
             max_score: self.max_score,
             description,
         })
@@ -197,6 +219,8 @@ pub struct CourseExamPatch {
     /// Replacement exam date (`YYYY-MM-DD`); `null` clears it.
     #[schema(value_type = Option<String>)]
     pub exam_date: ExamDateChange,
+    /// Replacement time zone the date ends in as a deadline.
+    pub deadline_tz_mode: Option<DeadlineTzMode>,
     /// Replacement maximum score (finite number strictly greater than 0).
     #[serde(default, deserialize_with = "deserialize_non_null_f64")]
     #[schema(value_type = f64)]
@@ -214,6 +238,8 @@ pub struct CourseExamChange {
     pub title: Option<String>,
     /// Replacement exam date change.
     pub exam_date: ExamDateChange,
+    /// Replacement time zone the date ends in as a deadline, if changing.
+    pub deadline_tz_mode: Option<DeadlineTzMode>,
     /// Replacement maximum score, if changing.
     pub max_score: Option<f64>,
     /// Replacement description, if changing.
@@ -260,6 +286,7 @@ impl CourseExamPatch {
         Ok(CourseExamChange {
             title,
             exam_date,
+            deadline_tz_mode: self.deadline_tz_mode,
             max_score: self.max_score,
             description,
         })

@@ -40,7 +40,7 @@ use fvoci_model::{
     BLOCK_TITLE_MAX_CHARS, BlockType, Body, Container, ContainerKind, JsonMap, PropertyColor,
     Recurrence, Upload,
 };
-use fvoci_store::PersonalBoardAppend;
+use fvoci_store::personal_imports::PersonalBoardAppend;
 
 use super::ImportOptions;
 use super::summary::{

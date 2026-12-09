@@ -8,7 +8,7 @@ use fvoci_model::{
     Block, BlockType, CARD_VALUES_FIELD, CardPropertyDefinition, Container, DoneWhen, JsonMap,
     PropertyColor, PropertyOption, PropertyType, is_card_done,
 };
-use fvoci_store::PersonalBoardPlan;
+use fvoci_store::personal_imports::PersonalBoardPlan;
 
 use super::BoardDraft;
 use super::board_append::{SchemaAccess, plan_for_existing_board};

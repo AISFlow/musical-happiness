@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use fvoci_model::{DiaryDate, ENTRY_DAYS_AHEAD, ENTRY_NOTE_MAX_CHARS};
-use fvoci_store::DiaryDayImport;
+use fvoci_store::personal_imports::DiaryDayImport;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;

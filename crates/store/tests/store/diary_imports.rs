@@ -3,7 +3,7 @@
 //! nothing, so that no editor's room of that entry is left behind the merge.
 
 use fvoci_model::{Body, DiaryDate, DiaryMaking, ENTRIES_PER_DIARY};
-use fvoci_store::{DiaryDayImport, DiaryImport};
+use fvoci_store::personal_imports::{DiaryDayImport, DiaryImport};
 use serde_json::json;
 
 use crate::common;

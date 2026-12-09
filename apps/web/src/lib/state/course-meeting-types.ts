@@ -7,6 +7,7 @@
  * other course members never receive another member's score or note, only the
  * course-wide `averageScore` and `scoreCount` across active enrolled members.
  */
+import type { DeadlineTzMode } from '../logic/wire.ts';
 
 export const ATTENDANCE_STATUSES = ['present', 'late', 'absent', 'excused'] as const;
 
@@ -101,6 +102,8 @@ export interface CourseExam {
   containerId: string;
   title: string;
   examDate: string | null;
+  /** The time zone the exam day ends in as a deadline: the reader's, UTC, or Anywhere on Earth. */
+  deadlineTzMode: DeadlineTzMode;
   maxScore: number;
   description: string;
   createdAt: number;
@@ -125,6 +128,7 @@ export interface CourseExam {
 export interface NewCourseExam {
   title: string;
   examDate?: string | null;
+  deadlineTzMode?: DeadlineTzMode;
   maxScore: number;
   description?: string;
 }
@@ -136,6 +140,7 @@ export interface NewCourseExam {
 export interface CourseExamPatch {
   title?: string;
   examDate?: string | null;
+  deadlineTzMode?: DeadlineTzMode;
   maxScore?: number;
   description?: string;
 }

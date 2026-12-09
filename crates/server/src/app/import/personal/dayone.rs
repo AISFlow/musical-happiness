@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use fvoci_model::{ENTRIES_PER_DIARY, FileRecord};
-use fvoci_store::{DiaryDayImport, DiaryImport};
+use fvoci_store::personal_imports::{DiaryDayImport, DiaryImport, DiaryImportOutcome};
 
 use super::dayone_days::{BuiltDays, build_day_imports};
 use super::dayone_journal::read_dayone_json_entries;
@@ -124,7 +124,7 @@ async fn commit_diary_days(
     mut day_imports: Vec<DiaryDayImport>,
     records: &[FileRecord],
     user_id: &str,
-) -> Result<fvoci_store::DiaryImportOutcome, AppError> {
+) -> Result<DiaryImportOutcome, AppError> {
     for _ in 0..MAX_DIARY_IMPORT_RETRIES {
         let existing_rooms = app
             .store()

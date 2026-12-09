@@ -2,13 +2,14 @@
  * `TrashDialog`: verifies active org retention rendering for both finite days and
  * indefinite (`null`) retention (ENTERPRISE).
  */
-import { cleanup, render, screen } from '@testing-library/svelte';
-import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import TrashDialog from '$lib/features/shell/TrashDialog.svelte';
+import type { DeletedDavItem } from '$lib/state/backend.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { loadTemplates, seedWorld } from '$lib/state/memory/seed.ts';
-import type { Trash } from '$lib/state/trash.svelte.ts';
+import { DavTrash, davTrash, type Trash } from '$lib/state/trash.svelte.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
 
 afterEach(cleanup);
@@ -24,7 +25,7 @@ async function makeWorkspace(retentionDays: number | null) {
   return workspace;
 }
 
-function makeTrash(): Trash {
+function makeTrash(extra: Record<string, unknown> = {}): Trash {
   return {
     items: [
       {
@@ -37,11 +38,34 @@ function makeTrash(): Trash {
     status: 'ready',
     hasMore: false,
     restoring: [],
+    purging: [],
+    emptying: false,
+    canPurge: false,
+    canEmpty: false,
     open: () => Promise.resolve(),
     more: () => Promise.resolve(),
     retry: () => Promise.resolve(),
     restore: () => Promise.resolve(true),
+    purge: () => Promise.resolve(true),
+    emptyAll: () => Promise.resolve(undefined),
+    ...extra,
   } as unknown as Trash;
+}
+
+function makeDavTrash(extra: Record<string, unknown> = {}): DavTrash {
+  return {
+    items: [],
+    status: 'ready',
+    hasMore: false,
+    restoring: [],
+    purging: [],
+    restoreProblem: undefined,
+    scope: 'workspace',
+    clearsOnEmpty: true,
+    clear: vi.fn(),
+    read: vi.fn(() => Promise.resolve()),
+    ...extra,
+  } as unknown as DavTrash;
 }
 
 describe('TrashDialog retention display', () => {
@@ -77,5 +101,183 @@ describe('TrashDialog retention display', () => {
       },
     });
     expect(screen.getByTestId('trash-days-left')).toHaveTextContent('Kept indefinitely');
+  });
+});
+
+describe('WebDAV Trash scoping, Empty trash, and stale-read filtering (F-06)', () => {
+  it('uses workspace scope for personal space and shared admins, personal scope for non-admins', async () => {
+    const workspace = await makeWorkspace(30);
+    if (!workspace.info) throw new Error('expected workspace info');
+
+    workspace.info = { ...workspace.info, kind: 'personal', role: 'member' };
+    const own = davTrash(workspace);
+    expect(own.scope).toBe('workspace');
+    expect(own.clearsOnEmpty).toBe(true);
+
+    workspace.info = { ...workspace.info, kind: 'shared', role: 'admin' };
+    const admin = davTrash(workspace);
+    expect(admin.scope).toBe('workspace');
+    expect(admin.clearsOnEmpty).toBe(true);
+
+    workspace.info = { ...workspace.info, kind: 'shared', role: 'member' };
+    const member = davTrash(workspace);
+    expect(member.scope).toBe('personal');
+    expect(member.clearsOnEmpty).toBe(false);
+  });
+
+  it("lists and restores an admin's own drive in the workspace scope, as the server does", async () => {
+    const { world, readerId } = seedWorld(await loadTemplates());
+    const backend = new MemoryBackend(world, readerId);
+    const workspace = new Workspace({ backend, locale: () => 'en' });
+    await workspace.load();
+    const workspaceId = workspace.info?.id ?? '';
+    const thesis: DeletedDavItem = {
+      id: 'dav-thesis',
+      name: 'thesis.docx',
+      kind: 'resource',
+      size: 100,
+      below: 0,
+      deletedAt: Date.now() - 1000,
+      deletedBy: readerId,
+      parentDeleted: false,
+    };
+    world.deletedDavNodes.set(`personal:${readerId}`, [thesis]);
+    const listed = await backend.deletedDavNodes(workspaceId, 'workspace');
+    expect(listed.map((item) => item.name)).toEqual(['thesis.docx']);
+    await backend.restoreDeletedDavNode(workspaceId, thesis.id, 'workspace');
+    expect(await backend.deletedDavNodes(workspaceId, 'personal')).toEqual([]);
+  });
+
+  it('filters out concurrently purged or restored items when an earlier read resolves', async () => {
+    const workspace = await makeWorkspace(30);
+    const itemA: DeletedDavItem = {
+      id: 'dav-a',
+      name: 'a.pdf',
+      kind: 'resource',
+      size: 100,
+      below: 0,
+      deletedAt: Date.now() - 1000,
+      deletedBy: '',
+      parentDeleted: false,
+    };
+    const itemB: DeletedDavItem = { ...itemA, id: 'dav-b', name: 'b.pdf' };
+
+    let resolveRead: ((items: DeletedDavItem[]) => void) | undefined;
+    workspace.backend.deletedDavNodes = vi.fn(
+      () =>
+        new Promise<DeletedDavItem[]>((resolve) => {
+          resolveRead = resolve;
+        }),
+    );
+    workspace.backend.purgeDeletedDavNode = vi.fn(() => Promise.resolve());
+
+    const dav = new DavTrash(workspace, 'workspace');
+    const pendingRead = dav.read();
+    await dav.purge('dav-a');
+    resolveRead?.([itemA, itemB]);
+    await pendingRead;
+
+    expect(dav.items.map((item) => item.id)).toEqual(['dav-b']);
+  });
+
+  it('only clears davTrash on Empty trash when backend clears its scope; reloads otherwise', async () => {
+    const workspace = await makeWorkspace(30);
+    const clearAdmin = vi.fn();
+    const readAdmin = vi.fn(() => Promise.resolve());
+    const adminDav = makeDavTrash({ clear: clearAdmin, read: readAdmin });
+
+    const empty = vi.fn(() => Promise.resolve(true));
+    const trash = makeTrash({ canEmpty: true, empty });
+
+    render(TrashDialog, {
+      props: {
+        open: true,
+        trash,
+        davTrash: adminDav,
+        workspace,
+        title: 'Trash',
+        description: 'Desc',
+        untitled: '(Untitled)',
+        testId: 'board-trash',
+      },
+    });
+    await fireEvent.click(screen.getByTestId('trash-empty-button'));
+    await fireEvent.click(screen.getByTestId('trash-empty-confirm-submit'));
+    await waitFor(() => {
+      expect(clearAdmin).toHaveBeenCalledOnce();
+    });
+    expect(readAdmin).not.toHaveBeenCalled();
+
+    cleanup();
+    const clearMember = vi.fn();
+    const readMember = vi.fn(() => Promise.resolve());
+    const memberDav = makeDavTrash({
+      scope: 'personal',
+      clearsOnEmpty: false,
+      clear: clearMember,
+      read: readMember,
+    });
+    render(TrashDialog, {
+      props: {
+        open: true,
+        trash,
+        davTrash: memberDav,
+        workspace,
+        title: 'Trash',
+        description: 'Desc',
+        untitled: '(Untitled)',
+        testId: 'board-trash',
+      },
+    });
+    await fireEvent.click(screen.getByTestId('trash-empty-button'));
+    await fireEvent.click(screen.getByTestId('trash-empty-confirm-submit'));
+    await waitFor(() => {
+      expect(readMember).toHaveBeenCalledOnce();
+    });
+    expect(clearMember).not.toHaveBeenCalled();
+  });
+});
+
+describe('TrashDialog opened again (substitute review on #287, Major)', () => {
+  const props = (trash: Trash, dav: DavTrash, open: boolean) => ({
+    open,
+    trash,
+    davTrash: dav,
+    title: 'Trash',
+    description: 'Desc',
+    untitled: '(Untitled)',
+    testId: 'board-trash',
+  });
+
+  it('starts on the first tab with nothing asked, however the last opening was closed', async () => {
+    const workspace = await makeWorkspace(30);
+    const opened = () =>
+      props(makeTrash({ canEmpty: true }), makeDavTrash({ items: [], status: 'idle' }), true);
+    const { rerender } = render(TrashDialog, { props: { ...opened(), workspace } });
+    const leaveAsked = async (): Promise<void> => {
+      await fireEvent.click(screen.getByTestId('trash-empty-button'));
+      await fireEvent.click(screen.getByTestId('trash-tab-files'));
+      expect(screen.getByTestId('trash-tab-files')).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByTestId('trash-empty-confirm')).toBeInTheDocument();
+    };
+    const expectFresh = (): void => {
+      expect(screen.getByTestId('trash-tab-items')).toHaveAttribute('aria-selected', 'true');
+      expect(screen.queryByTestId('trash-empty-confirm')).not.toBeInTheDocument();
+      expect(screen.getByTestId('trash-items')).toBeInTheDocument();
+    };
+
+    // Closed by its own "Close", which bits-ui does not report as a change of `open`.
+    await leaveAsked();
+    const footer = document.querySelector<HTMLElement>('[data-slot="dialog-footer"]');
+    if (!footer) throw new Error('expected the footer of the dialog');
+    await fireEvent.click(within(footer).getByRole('button', { name: 'Close' }));
+    await rerender({ ...opened(), workspace });
+    expectFresh();
+
+    // Closed by the page that opened it (a wiki page left, the back button).
+    await leaveAsked();
+    await rerender({ ...opened(), open: false, workspace });
+    await rerender({ ...opened(), workspace });
+    expectFresh();
   });
 });

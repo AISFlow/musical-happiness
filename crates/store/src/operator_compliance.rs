@@ -8,6 +8,8 @@
 mod package;
 mod registers;
 
+pub use registers::canonical_destruction_reason;
+
 use std::collections::HashMap;
 
 use fvoci_model::{
@@ -155,7 +157,7 @@ pub struct NewPrivacyDestruction<'a> {
     pub kind: PrivacyDestructionKind,
     /// Channel through which destruction occurred.
     pub actor_channel: PrivacyDestructionChannel,
-    /// Acting operator user ID, if triggered via `web_admin`.
+    /// Acting operator or admin user ID, if applicable.
     pub actor_user_id: Option<&'a str>,
     /// Non-PII counts and categories of destroyed items.
     pub destroyed_items: Value,
@@ -166,26 +168,14 @@ pub struct NewPrivacyDestruction<'a> {
 /// What `finish_account_erasure_with_audit` records in the registers, in its transaction.
 #[derive(Debug, Clone, Copy)]
 pub struct ErasureAudit<'a> {
-    /// Whether this was grace-period erasure or immediate operator erasure.
+    /// Destruction trigger kind.
     pub kind: PrivacyDestructionKind,
     /// Channel that triggered the erasure.
     pub actor_channel: PrivacyDestructionChannel,
-    /// Operator account ID, if triggered via `web_admin`.
+    /// Acting operator account ID, if any.
     pub actor_user_id: Option<&'a str>,
-    /// Whether the erased account's personal space was removed during erasure.
+    /// Whether the personal space was destroyed.
     pub personal_space_destroyed: bool,
-}
-
-/// Fixed zero-PII canonical reason code stored in `privacy_destruction_log.reason`.
-#[must_use]
-pub const fn canonical_destruction_reason(kind: PrivacyDestructionKind) -> &'static str {
-    use PrivacyDestructionKind as K;
-    match kind {
-        K::AccountErasedGrace => "grace_period_expired",
-        K::AccountErasedOperator | K::OrgPurgedOperator => "operator_erasure",
-        K::ExpiredSignupPurged => "expired_signup_purged",
-        K::OrgPurgedGrace => "org_deletion_grace_expired",
-    }
 }
 
 /// Counts of destroyed user records captured during `finish_account_erasure`.
@@ -463,6 +453,9 @@ impl Store {
                     .transpose()?
                     .flatten();
                 let policies = read_instance_policies(scope).await?;
+                let valve = crate::signup_valve::read_signup_valve_in_tx(scope).await?;
+                let waitlist_count =
+                    count_query(scope, "SELECT COUNT(*) FROM signup_waitlist").await?;
                 Ok(OperatorOverview {
                     active_user_count,
                     suspended_user_count,
@@ -473,6 +466,8 @@ impl Store {
                     terms_version: policies.terms_version,
                     privacy_version: policies.privacy_version,
                     policy_updated_at: policies.policy_updated_at,
+                    signup_valve: valve.valve,
+                    waitlist_count,
                 })
             })
             .await

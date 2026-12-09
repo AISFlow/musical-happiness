@@ -2,6 +2,9 @@
 
 mod diary_import;
 mod import;
+mod obsidian;
+
+use import::import_uploaded;
 
 use axum::Extension;
 use axum::body::Body;
@@ -31,6 +34,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_export_workspace))
         .merge(import::routes())
         .merge(diary_import::routes())
+        .merge(obsidian::routes())
 }
 
 /// Export a board or a wiki

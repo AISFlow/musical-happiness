@@ -32,6 +32,8 @@ pub enum ImportFormat {
     Trello,
     /// Notion Markdown and CSV ZIP export.
     Notion,
+    /// An Obsidian vault as a ZIP: its notes become a wiki.
+    Obsidian,
     /// RFC 5545 iCalendar `.ics` export (Google, Apple, or Outlook Calendar).
     Ics,
     /// Todoist CSV or JSON export.
@@ -52,6 +54,7 @@ impl ImportFormat {
             Self::Fvoci => "fvoci",
             Self::Trello => "trello",
             Self::Notion => "notion",
+            Self::Obsidian => "obsidian",
             Self::Ics => "ics",
             Self::Todoist => "todoist",
             Self::Ticktick => "ticktick",
@@ -71,6 +74,12 @@ impl ImportFormat {
 
     /// Validates that an uploaded file name and byte size match this import format.
     ///
+    /// - `fvoci`: requires `.fvoci` or `.zip` and non-empty bytes.
+    /// - `trello`: requires `.json` and non-empty bytes.
+    /// - `notion`, `obsidian` and `dayone`: require `.zip` and non-empty bytes.
+    /// - `ics`: requires `.ics` or `.ical`; `todoist`, `ticktick` and `mstodo`: `.csv` or
+    ///   `.json`.
+    ///
     /// # Errors
     ///
     /// Returns 400 Bad Request when the upload is empty or its extension does not match
@@ -86,7 +95,7 @@ impl ImportFormat {
         let ok = match self {
             Self::Fvoci => matches!(ext.as_deref(), Some("fvoci" | "zip")),
             Self::Trello => matches!(ext.as_deref(), Some("json")),
-            Self::Notion | Self::Dayone => matches!(ext.as_deref(), Some("zip")),
+            Self::Notion | Self::Obsidian | Self::Dayone => matches!(ext.as_deref(), Some("zip")),
             Self::Ics => matches!(ext.as_deref(), Some("ics" | "ical")),
             Self::Todoist | Self::Ticktick | Self::MsTodo => {
                 matches!(ext.as_deref(), Some("csv" | "json"))
@@ -96,7 +105,7 @@ impl ImportFormat {
             let expected = match self {
                 Self::Fvoci => ".fvoci or .zip",
                 Self::Trello => ".json",
-                Self::Notion | Self::Dayone => ".zip",
+                Self::Notion | Self::Obsidian | Self::Dayone => ".zip",
                 Self::Ics => ".ics or .ical",
                 Self::Todoist | Self::Ticktick | Self::MsTodo => ".csv or .json",
             };
@@ -127,6 +136,7 @@ impl FromStr for ImportFormat {
             "fvoci" => Ok(Self::Fvoci),
             "trello" => Ok(Self::Trello),
             "notion" => Ok(Self::Notion),
+            "obsidian" => Ok(Self::Obsidian),
             "ics" => Ok(Self::Ics),
             "todoist" => Ok(Self::Todoist),
             "ticktick" => Ok(Self::Ticktick),

@@ -5,7 +5,13 @@
  * container copy, and the account/workspace `'Today'` hub.
  */
 import type { Recurrence } from '../logic/recurrence.ts';
-import type { BoardView, Container, MemberRole, PropertyValue } from '../logic/wire.ts';
+import type {
+  BoardView,
+  Container,
+  DeadlineTzMode,
+  MemberRole,
+  PropertyValue,
+} from '../logic/wire.ts';
 
 import type { CardPatch, CardSummary, CardTelling, Comment, ViewDraft } from './backend.ts';
 import type { LearningTodayItem, TodayReviewItem } from './course-types.ts';
@@ -158,6 +164,8 @@ export interface TodayCardItem {
   icon: string;
   dueDate: string;
   dueAtMillis?: number | null;
+  /** Where a whole day it is due on ends: `utc` or `aoe` (its `dueAtMillis` is then that moment); left out for the reader's. */
+  deadlineTzMode?: DeadlineTzMode | undefined;
   overdueDays: number;
   recurrence?: Recurrence | undefined;
   /** When the card last changed: the `readAt` of its completion from here. */

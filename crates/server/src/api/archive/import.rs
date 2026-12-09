@@ -10,7 +10,7 @@ use utoipa_axum::routes;
 
 use crate::api::contract::params::WorkspaceId;
 use crate::api::contract::tag;
-use crate::api::workspace::InContainer;
+use crate::api::workspace::{InContainer, InWorkspace};
 use crate::api::{ApiResult, decode_object, json_response};
 use crate::app::{App, ImportFormat, ImportSummary};
 use crate::error::AppError;
@@ -25,8 +25,8 @@ struct ImportRequest {
     upload_id: String,
     /// Source format of the uploaded file: `fvoci` (native archive `.fvoci`/`.zip`,
     /// default when omitted), `trello` (Trello board `.json`), `notion` (Notion Markdown
-    /// & CSV `.zip`), `ics` (iCalendar `.ics`), or `todoist`, `ticktick` or `mstodo`
-    /// (task export `.csv` or `.json`).
+    /// & CSV `.zip`), `obsidian` (Obsidian vault `.zip`), `ics` (iCalendar `.ics`), or
+    /// `todoist`, `ticktick` or `mstodo` (task export `.csv` or `.json`).
     #[serde(default)]
     format: ImportFormat,
     /// A board of the workspace to add the cards of an `ics`, `todoist`, `ticktick` or
@@ -158,10 +158,32 @@ async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
             return Err(AppError::not_found("board"));
         }
     }
+    import_onto(ws, &upload_id, format, target_board).await
+}
+
+/// Imports the upload `upload_id` of the caller, of `format`, into the workspace of `ws`,
+/// as `importArchive` does, and answers with what it made.
+pub(super) async fn import_uploaded(
+    ws: InWorkspace,
+    upload_id: &str,
+    format: ImportFormat,
+) -> ApiResult {
+    import_onto(ws, upload_id, format, None).await
+}
+
+/// Imports the upload `upload_id` as [`import_uploaded`] does, its cards onto the board
+/// `target_board` where one is named.
+async fn import_onto(
+    ws: InWorkspace,
+    upload_id: &str,
+    format: ImportFormat,
+    target_board: Option<String>,
+) -> ApiResult {
+    let user_id = ws.caller.user_id.clone();
     // Verify ownership, workspace, liveness, and purpose BEFORE acquiring an import slot
     // so another user's upload is always 404 even when the server is busy, and a 429
     // refusal never closes the caller's uploaded archive.
-    let preview = ws.app.workspace_upload(&upload_id, &user_id).await?;
+    let preview = ws.app.workspace_upload(upload_id, &user_id).await?;
     if preview.closed_at.is_some() {
         return Err(AppError::not_found("upload"));
     }
@@ -175,7 +197,7 @@ async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
     let slot = ws.app.start_import(&user_id)?;
     let (upload, archive_path) = ws
         .app
-        .claim_import_upload(&upload_id, &user_id, &ws.workspace_id)
+        .claim_import_upload(upload_id, &user_id, &ws.workspace_id)
         .await?;
     let app = ws.app.clone();
     // Run inside `spawn_tracked` so a client disconnect mid-import never drops an

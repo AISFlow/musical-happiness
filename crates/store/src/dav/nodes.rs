@@ -53,7 +53,11 @@ pub(crate) async fn lock_dav_nodes_in_tx(
     if unique.is_empty() {
         return Ok(Vec::new());
     }
-    let mut sql = scope.sql(["SELECT ", DAV_NODE_COLUMNS, " FROM dav_nodes WHERE id IN ("]);
+    let mut sql = scope.sql([
+        "SELECT ",
+        DAV_NODE_COLUMNS,
+        " FROM dav_nodes WHERE deleted_at IS NULL AND id IN (",
+    ]);
     sql.bind_list(unique.iter().map(|id| Id(id)))
         .push(") ORDER BY id")
         .push_lock(scope.rows_lock(LockRank::DavNode, unique.iter().copied(), RowLock::Update));
@@ -69,7 +73,7 @@ pub(crate) async fn find_child_in_tx(
     let mut sql = scope.sql([
         "SELECT ",
         DAV_NODE_COLUMNS,
-        " FROM dav_nodes WHERE parent_id = ",
+        " FROM dav_nodes WHERE deleted_at IS NULL AND parent_id = ",
     ]);
     sql.bind(Id(parent_id)).push_bind(" AND name = ", name);
     scope.first(sql).await
@@ -203,7 +207,11 @@ impl Store {
     /// Returns [`StoreError::Database`] on failure.
     pub async fn get_dav_node(&self, node_id: &str) -> Result<Option<DavNode>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = scope.sql(["SELECT ", DAV_NODE_COLUMNS, " FROM dav_nodes WHERE id = "]);
+            let mut sql = scope.sql([
+                "SELECT ",
+                DAV_NODE_COLUMNS,
+                " FROM dav_nodes WHERE deleted_at IS NULL AND id = ",
+            ]);
             sql.bind(Id(node_id));
             match scope.fetch_optional(sql).await {
                 Ok(Some(row)) => DavNode::from_row(&row).map(Some),
@@ -298,7 +306,7 @@ impl Store {
             let mut sql = scope.sql([
                 "SELECT ",
                 DAV_NODE_COLUMNS,
-                " FROM dav_nodes WHERE parent_id = ",
+                " FROM dav_nodes WHERE deleted_at IS NULL AND parent_id = ",
             ]);
             sql.bind(Id(parent_id));
             if let Some(after) = after_name {
@@ -400,9 +408,10 @@ impl Store {
         .await
     }
 
-    /// Deletes `node_id` and everything under it, with the tree held: each blob they name
-    /// loses their references (one left with none is doomed) and the organization gets
-    /// their bytes back. Refuses deleting a root collection (`parent_id IS NULL`).
+    /// Soft-deletes `node_id` and its live descendants into Trash with the tree held:
+    /// sets `deleted_at`, `deleted_by`, and a shared `deletion_id`, removes their write
+    /// locks, and keeps blob references and `org_storage.used_bytes` counted until
+    /// permanent purge. Refuses deleting a root collection (`parent_id IS NULL`).
     ///
     /// # Errors
     ///
@@ -411,6 +420,7 @@ impl Store {
     pub async fn delete_dav_node(
         &self,
         node_id: &str,
+        deleted_by: &str,
         guard: &DavWriteGuard<'_>,
     ) -> Result<DeleteDavOutcome, StoreError> {
         self.transaction(async |scope| {
@@ -419,7 +429,7 @@ impl Store {
             if roots.iter().any(|root| root.id == node_id) {
                 return Err(StoreError::InvalidInput("cannot delete WebDAV root"));
             }
-            tree::release_subtree_in_tx(scope, node_id).await
+            tree::soft_delete_subtree_in_tx(scope, node_id, deleted_by).await
         })
         .await
     }

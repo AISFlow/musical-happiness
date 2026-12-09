@@ -7,7 +7,7 @@ use fvoci_model::{
     CardPropertyDefinition, Container, DoneWhen, PropertyColor, PropertyOption, PropertyType,
     new_id,
 };
-use fvoci_store::PersonalBoardPlan;
+use fvoci_store::personal_imports::PersonalBoardPlan;
 
 use super::board_plan::{
     BlockOrderMode, OPTION_COLORS, PropertyBinding, make_priority_property, make_status_property,

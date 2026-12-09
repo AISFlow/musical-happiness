@@ -7,7 +7,9 @@ use fvoci_model::{
     PropertyColor, PropertyOption, PropertyType, RECURRENCE_FIELD, Recurrence, RecurrenceAnchor,
     RecurrenceMode, RecurrenceUnit, new_id,
 };
-use fvoci_store::{ICS_UID_FIELD, PersonalBoardAppend, PersonalBoardAppended, PersonalBoardPlan};
+use fvoci_store::personal_imports::{
+    ICS_UID_FIELD, PersonalBoardAppend, PersonalBoardAppended, PersonalBoardPlan,
+};
 use serde_json::{Value, json};
 
 use crate::common;
