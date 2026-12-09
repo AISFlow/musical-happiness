@@ -855,35 +855,35 @@ async fn assert_pending_deletion_member_excluded(ts: &crate::common::TestServer,
 }
 
 /// A multipart inspection that declares no length is cut off at the file's limit and the
-/// form's allowance: a part whose headers never end is not held past them.
+/// form's allowance: a file at its limit passes, and the headers of a part after it that
+/// never end are not held past the allowance.
 #[tokio::test]
 async fn a_chunked_multipart_inspection_is_cut_off_at_its_limit() {
     const CHUNK: usize = 64 * 1024;
     let ts = Setup::native().start().await.init_basic().await;
-    let head = "--cut\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.json\"\r\nX: ";
-    // 64 MiB and 256 KiB of a header that never ends: past the limit by 128 KiB.
-    let chunks = std::iter::once(bytes::Bytes::from(head))
-        .chain(std::iter::repeat_n(
-            bytes::Bytes::from(vec![b'a'; CHUNK]),
-            1028,
-        ))
+    let file_head =
+        "--cut\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.json\"\r\n\r\n";
+    let next_head = "\r\n--cut\r\nContent-Disposition: form-data; name=\"note\"\r\nX: ";
+    let piece = bytes::Bytes::from(vec![b'a'; CHUNK]);
+    // A file of 64 MiB, its limit, then 256 KiB of headers that never end: 128 KiB past
+    // the allowance, which only the route's cap on the body can see.
+    let chunks = std::iter::once(bytes::Bytes::from(file_head))
+        .chain(std::iter::repeat_n(piece.clone(), 1024))
+        .chain(std::iter::once(bytes::Bytes::from(next_head)))
+        .chain(std::iter::repeat_n(piece, 4))
         .map(Ok::<_, std::io::Error>);
     let response = Client::send(
         ts.client
             .request(Method::POST, &format!("{TEST_WS}/migrations/inspect"))
             .header("Content-Type", "multipart/form-data; boundary=cut")
+            .timeout(std::time::Duration::from_secs(600))
             .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
                 chunks,
             ))),
     )
     .await;
-    assert_eq!(response.status.as_u16(), 413);
-    assert_eq!(
-        response.value()["reason"],
-        "file_too_large",
-        "{}",
-        response.text()
-    );
+    assert_eq!(response.status.as_u16(), 413, "{}", response.text());
+    assert_eq!(response.error_reason(), "file_too_large");
     ts.teardown().await;
 }
 
@@ -896,6 +896,8 @@ async fn a_native_archive_names_the_makers_of_its_blocks_among_its_authors() {
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
         .await;
+    let card = crate::cards::new_block(&board.id, &board.id, BlockType::Card);
+    crate::boards::insert_block(&ts, card, &importer_id).await;
     let exported = ts
         .client
         .get(&format!("{TEST_WS}/containers/{}/archive/export", board.id))
