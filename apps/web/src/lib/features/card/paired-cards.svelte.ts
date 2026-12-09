@@ -1,12 +1,15 @@
 /**
  * Lazily loads cards of target boards referenced by cross-board / two-way
  * relation properties on the currently open board, with stale-response guards
- * and reactive `cardKey` resolution.
+ * and reactive `cardKey` resolution. A board whose cards could not be read is
+ * said (`workspace.report`), not cached as a board without cards, and is read
+ * again once the open board changes (`reset`), not in a loop.
  */
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 
 import { formatCardKey } from '$lib/logic/card-numbers.ts';
 import type { Card } from '$lib/logic/wire.ts';
+import { isBackendError } from '$lib/state/problems.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 const EMPTY_MAP: ReadonlyMap<string, Card> = new Map();
@@ -14,6 +17,8 @@ const EMPTY_MAP: ReadonlyMap<string, Card> = new Map();
 export class PairedBoardCards {
   readonly #byBoard = new SvelteMap<string, ReadonlyMap<string, Card>>();
   readonly #loading = new SvelteSet<string>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a failure is no state to show: it only keeps `ensure` from asking again
+  readonly #failed = new Set<string>();
   #generation = 0;
 
   /** Drops cached paired-board cards when navigating away from a board. */
@@ -21,6 +26,7 @@ export class PairedBoardCards {
     this.#generation += 1;
     this.#byBoard.clear();
     this.#loading.clear();
+    this.#failed.clear();
   }
 
   /** Whether cards for `boardId` are currently being fetched. */
@@ -42,7 +48,8 @@ export class PairedBoardCards {
         !targetId ||
         seen.includes(targetId) ||
         this.#byBoard.has(targetId) ||
-        this.#loading.has(targetId)
+        this.#loading.has(targetId) ||
+        this.#failed.has(targetId)
       ) {
         continue;
       }
@@ -62,12 +69,16 @@ export class PairedBoardCards {
           }
           this.#byBoard.set(targetId, next);
         })
-        .catch(() => {
-          // Target board inaccessible or gone; keep empty map without retrying in a tight loop.
-          if (gen === this.#generation) this.#byBoard.set(targetId, EMPTY_MAP);
+        .catch((error: unknown) => {
+          if (gen !== this.#generation) return;
+          this.#failed.add(targetId);
+          // A paired board in the trash, or one the reader may no longer see, is not
+          // there (404): the pairing says so already. Any other failure is said.
+          if (!(isBackendError(error) && error.status === 404)) workspace.report('load', error);
         })
         .finally(() => {
-          this.#loading.delete(targetId);
+          // A load of before `reset` leaves the flag of a newer load of the board alone.
+          if (gen === this.#generation) this.#loading.delete(targetId);
         });
     }
   }

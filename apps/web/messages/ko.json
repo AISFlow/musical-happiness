@@ -4485,6 +4485,6 @@
   "relation_reciprocal_name": "상대 보드 속성 이름",
   "relation_reciprocal_name_placeholder": "예: 연결된 프로젝트",
   "relation_apply": "관계 적용",
-  "relation_linked_badge": "{board}와 양방향 연결됨",
+  "relation_linked_badge": "양방향 연결: {board}",
   "relation_paired_loading": "대상 보드 카드를 불러오는 중…"
 }

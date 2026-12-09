@@ -1,9 +1,9 @@
 <!--
-  The header of a view: view switcher, search, filter, sort, grouping,
-  properties, more menu, and `+ 새 카드` (with card templates split-button).
-  Adapts between single-row desktop and folded mobile layouts (`pane.row`);
-  heavy tool panels (`PropertiesPanel`, `FilterEditor`, `SortEditor`) and
-  CSV/ICS exports load on demand.
+  The header of a view: which view is shown, and what is done to it (properties shown, grouping,
+  filter, sort, search, a new card, or one of a template from the menu of "New"). It looks at the
+  width of its pane (`pane.row`): one row where all fits, else a folded row with the rest behind
+  "…"; every tool is one element in both, so what it opened stays open as the width changes. A
+  reader who may not edit switches views and searches; heavy panels and exports load on demand.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
@@ -77,10 +77,15 @@
     onImportSpreadsheet?: (() => void) | undefined;
     /** Opens the journal R&R studio; without it, "…" offers none. */
     onOpenRnrStudio?: (() => void) | undefined;
+    /** Opens the board's insights, for every reader; without it, there are none. */
     onOpenInsights?: (() => void) | undefined;
+    /** Opens the board's automations, for its admins; without it, "…" offers none. */
     onOpenAutomations?: (() => void) | undefined;
+    /** Makes a card of one of the board's templates; without it, "New" has no menu. */
     onInstantiateTemplate?: ((templateId: string) => void) | undefined;
+    /** Opens the board's card templates, for its editors; without it, there are none. */
     onOpenCardTemplates?: (() => void) | undefined;
+    /** Goes up when the templates change, so that the menu of "New" reads them again. */
     templatesVersion?: number | undefined;
   }
 
@@ -257,7 +262,7 @@
       onImportSpreadsheet,
       onOpenRnrStudio,
       onOpenInsights: row ? undefined : onOpenInsights,
-      onOpenCardTemplates,
+      onOpenCardTemplates: row ? undefined : onOpenCardTemplates,
       onOpenAutomations,
     }),
   );

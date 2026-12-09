@@ -31,6 +31,8 @@
 
   let open = $state(false);
   let templates = $state.raw<BoardCardTemplate[]>([]);
+  /** The board `templates` were listed for: those of another board are never offered here. */
+  let templatesOf = $state<string>();
   let loading = $state(false);
   let root = $state<HTMLDivElement>();
   let trigger = $state<HTMLButtonElement>();
@@ -38,7 +40,8 @@
   let fetchSeq = 0;
 
   const workspaceId = $derived(board.workspace.info?.id);
-  const defaultTemplate = $derived(templates.find((tpl) => tpl.isDefault));
+  const shown = $derived(templatesOf === board.boardId ? templates : []);
+  const defaultTemplate = $derived(shown.find((tpl) => tpl.isDefault));
 
   async function refresh(wsId: string | undefined, boardId: string): Promise<void> {
     const loader = board.workspace.backend.boardCardTemplates;
@@ -51,9 +54,13 @@
     try {
       const api = await loader();
       const rows = await api.list(wsId, boardId);
-      if (seq === fetchSeq) templates = rows;
-    } catch {
-      if (seq === fetchSeq) templates = [];
+      if (seq === fetchSeq) {
+        templates = rows;
+        templatesOf = boardId;
+      }
+    } catch (error) {
+      // "New" then makes a blank card: said, so that it is not taken for the template's.
+      if (seq === fetchSeq) board.workspace.report('load', error);
     } finally {
       if (seq === fetchSeq) loading = false;
     }
@@ -145,8 +152,8 @@
       style="max-width: calc(100vw - 1rem)"
       onkeydown={handleMenuKeydown}
     >
-      {#if templates.length > 0}
-        {#each templates as tpl (tpl.id)}
+      {#if shown.length > 0}
+        {#each shown as tpl (tpl.id)}
           <button
             type="button"
             role="menuitem"
@@ -208,7 +215,7 @@
         <span class="min-w-0 flex-1 truncate">{m.card_template_manage()}</span>
       </button>
 
-      {#if loading && templates.length === 0}
+      {#if loading && shown.length === 0}
         <p class="px-2 py-1 text-xs text-muted-foreground" role="status">{m.app_loading()}</p>
       {/if}
     </div>

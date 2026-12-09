@@ -168,7 +168,10 @@ export interface ViewMenuOptions {
   onOpenRnrStudio: (() => void) | undefined;
   /** Opens the insights from "…"; undefined where the row has a button for them. */
   onOpenInsights: (() => void) | undefined;
-  /** Opens the board's card templates manager; given to editors on non-template boards. */
+  /**
+   * Opens the board's card templates manager from "…"; given to editors on non-template
+   * boards, and undefined where the row has the split button of "New" for them.
+   */
   onOpenCardTemplates?: (() => void) | undefined;
   /** Opens the board's automations; given only to its admins. */
   onOpenAutomations?: (() => void) | undefined;
