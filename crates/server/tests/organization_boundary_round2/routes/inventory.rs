@@ -11,6 +11,7 @@ pub(in super::super) fn workspace_routes()
         .iter()
         .chain(inventory_tail::WORKSPACE_ROUTES_TAIL.iter())
         .chain(inventory_journals::JOURNAL_ROUTES.iter())
+        .chain(super::reach::LIBRARY_ROUTES.iter())
 }
 
 // Method, path suffix, operation ID: every operation under `/w/{workspaceId}`, also

@@ -323,8 +323,10 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       'i18n-fsrs',
       'i18n-routines',
       'i18n-accounting',
+      'i18n-goals',
       'i18n-catalog',
       'i18n-reader',
+      'i18n-library',
       'i18n-board',
     ]);
     for (const group of groups) {
@@ -1199,6 +1201,28 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       expect(source, relFile).not.toContain('accounting-data');
       expect(source, relFile).not.toContain('open-accounting-data');
       expect(source, relFile).not.toContain('sidebar_accounting_data');
+    }
+  });
+
+  it('rejects any static leak of the goals feature into pre-auth, shell, BoardPage, WikiPage, or FileViewer', () => {
+    const baseChunks = isolationBaseChunks();
+    expect(verifyChunkIsolation(baseChunks)).toEqual([]);
+    const mutations: readonly [string, string][] = [
+      ['SignInPage', '/repo/apps/web/src/lib/features/goals/GoalCard.svelte'],
+      ['WorkspaceShellHost', '/repo/apps/web/src/lib/features/goals/GoalsWorkspace.svelte'],
+      ['BoardPage', '/repo/apps/web/src/lib/api/goals.ts'],
+      ['WikiPage', '/repo/apps/web/src/lib/state/goals.svelte.ts'],
+      ['FileViewer', '/repo/apps/web/src/lib/features/goals/GoalSparkline.svelte'],
+    ];
+    for (const [hostStem, leakedModule] of mutations) {
+      const mutated = baseChunks.map((chunk) =>
+        chunkStem(chunk.fileName) === hostStem
+          ? { ...chunk, moduleIds: [...chunk.moduleIds, leakedModule] }
+          : chunk,
+      );
+      const problems = verifyChunkIsolation(mutated);
+      expect(problems.length, `${hostStem} leaking ${leakedModule}`).toBeGreaterThan(0);
+      expect(problems.some((p) => p.includes(hostStem))).toBe(true);
     }
   });
 });

@@ -22,6 +22,9 @@ use crate::api::mcp::journals::{
     CreateJournalEntryArguments, GetJournalEntryArguments, ListJournalEntriesArguments,
     ListJournalsArguments, UpdateJournalEntryArguments,
 };
+use crate::api::mcp::papers::{
+    PaperIngestIdentifierArguments, PaperReadPagesArguments, PaperSearchArguments,
+};
 
 impl Tool {
     /// What a person reads it as.
@@ -44,6 +47,8 @@ impl Tool {
             Self::ListDueReviewCards => "List due FSRS review cards",
             Self::GetStudyUnitLinks => "Read study unit links",
             Self::ListAutomations => "List automations of a board",
+            Self::PaperSearch => "Search papers and PDF pages",
+            Self::PaperReadPages => "Read pages of a paper",
             Self::ListJournals => "List journals",
             Self::ListJournalEntries => "List journal entries",
             Self::GetJournalEntry => "Read a journal entry",
@@ -56,6 +61,7 @@ impl Tool {
             Self::RecordUnitReview => "Record a unit review",
             Self::CreateReviewCard => "Create a source-anchored FSRS review card",
             Self::SetAutomationEnabled => "Turn an automation on or off",
+            Self::PaperIngestIdentifier => "Ingest a paper by DOI or arXiv",
             Self::CreateJournalEntry => "Create a journal entry",
             Self::UpdateJournalEntry => "Update a journal entry",
         }
@@ -149,21 +155,27 @@ impl Tool {
                  backlinks from boards, wikis, and courses, file attachments on the unit, and the \
                  caller's own personal FSRS review cards anchored to the unit or its files."
             }
-            Self::ListAutomations
-            | Self::ListJournals
-            | Self::ListJournalEntries
-            | Self::GetJournalEntry => self.extra_read_description(),
-            other => other.write_description(),
-        }
-    }
-
-    /// Descriptions for read tools split out to keep [`Self::description`] short.
-    fn extra_read_description(self) -> &'static str {
-        match self {
             Self::ListAutomations => {
                 "The automations of a board, for its admins: each rule's name, whether it is on \
                  (enabled) or paused and why, what fires it (trigger), what must hold of the card \
                  (conditions) and what it does (actions), in the order the rules run."
+            }
+            other => other.extra_description(),
+        }
+    }
+
+    /// Descriptions for paper RAG, journal and write tools.
+    fn extra_description(self) -> &'static str {
+        match self {
+            Self::PaperSearch => {
+                "Search the caller's own private library items and papers explicitly shared with \
+                 the workspace by page-level Korean/multilingual text and bibliographic metadata, \
+                 returning page numbers and original NFC snippets with character-offset highlights."
+            }
+            Self::PaperReadPages => {
+                "Read up to 10 pages (capped at 32 KiB total UTF-8) of original NFC text from a \
+                 visible paper or WebDAV PDF by itemKey or davNodeId, including permission-filtered \
+                 Lab Citation Backlinks from readable board cards and wiki pages."
             }
             Self::ListJournals => {
                 "List the journals (`kind: \"journal\"`) the caller can read in the workspace. \
@@ -178,7 +190,7 @@ impl Tool {
                 "Read one journal entry with its body rendered in Markdown (bodyMarkdown), tags, \
                  recordedAt timestamp, and hasComplexBlocks indicator."
             }
-            _ => unreachable!("only called for extra read tools"),
+            other => other.write_description(),
         }
     }
 
@@ -233,6 +245,12 @@ impl Tool {
                  the board as it is now and runs with the caller's rights from then on; turned \
                  off, it keeps its owner."
             }
+            Self::PaperIngestIdentifier => {
+                "Ingest an academic paper by DOI or arXiv identifier/URL from allowlisted Crossref \
+                 and arXiv endpoints (fetching bibliographic metadata and Open-Access PDF when \
+                 available into the caller's private library by default). Requires \
+                 can_ingest_doi_arxiv when entitlements are enabled."
+            }
             Self::CreateJournalEntry => {
                 "Create a new timestamped journal entry in a writable journal with optional title, \
                  recordedAt timestamp (defaults to now), up to 10 normalized tags, and initial \
@@ -265,6 +283,8 @@ impl Tool {
             Self::ListDueReviewCards => ListDueReviewCardsArguments::schema(),
             Self::GetStudyUnitLinks => GetStudyUnitLinksArguments::schema(),
             Self::ListAutomations => ListAutomationsArguments::schema(),
+            Self::PaperSearch => PaperSearchArguments::schema(),
+            Self::PaperReadPages => PaperReadPagesArguments::schema(),
             Self::ListJournals => ListJournalsArguments::schema(),
             Self::ListJournalEntries => ListJournalEntriesArguments::schema(),
             Self::GetJournalEntry => GetJournalEntryArguments::schema(),
@@ -277,6 +297,7 @@ impl Tool {
             Self::RecordUnitReview => RecordUnitReviewArguments::schema(),
             Self::CreateReviewCard => CreateReviewCardArguments::schema(),
             Self::SetAutomationEnabled => SetAutomationEnabledArguments::schema(),
+            Self::PaperIngestIdentifier => PaperIngestIdentifierArguments::schema(),
             Self::CreateJournalEntry => CreateJournalEntryArguments::schema(),
             Self::UpdateJournalEntry => UpdateJournalEntryArguments::schema(),
         };

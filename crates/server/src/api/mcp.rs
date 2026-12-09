@@ -17,6 +17,7 @@ mod arguments;
 mod automations;
 mod fsrs;
 mod journals;
+mod papers;
 mod reads;
 mod reviews;
 mod rpc;
