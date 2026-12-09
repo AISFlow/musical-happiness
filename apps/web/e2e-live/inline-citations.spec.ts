@@ -47,7 +47,7 @@ async function pointOf(page: Page, needle: string): Promise<{ x: number; y: numb
     }
     return null;
   }, needle);
-  const point = (await handle.jsonValue());
+  const point = await handle.jsonValue();
   if (!point) throw new Error(`no ${needle} on screen`);
   return point;
 }
