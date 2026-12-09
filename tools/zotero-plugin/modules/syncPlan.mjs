@@ -1,0 +1,135 @@
+// Cuts a sync delta into `POST /api/v1/library/sync` batches the server takes, and sends them.
+// A batch holds at most 100 papers, 500 annotations and 100 + 500 deleted keys
+// (`crates/model/src/library_sync/types.rs:12-21`) and 4 MiB of JSON
+// (`crates/server/src/api/library_sync.rs:36`); one annotation may carry 40,000 characters of
+// text and comment, so the count alone does not keep a batch under the size.
+export const MAX_ITEMS_PER_BATCH = 100;
+export const MAX_ANNOTATIONS_PER_BATCH = 500;
+export const MAX_DELETED_ITEMS_PER_BATCH = 100;
+export const MAX_DELETED_ANNOTATIONS_PER_BATCH = 500;
+// Leaves room under the 4 MiB limit for the envelope and the deleted keys riding along.
+export const MAX_BATCH_BYTES = 3.5 * 1024 * 1024;
+
+// The UTF-8 size of a string as the server will read it.
+export function utf8Length(text) {
+  let n = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      n += 4;
+      i += 1;
+    } else n += 3;
+  }
+  return n;
+}
+
+const emptyStep = () => ({ items: [], annotations: [], deletedItemKeys: [], deletedAnnotationKeys: [] });
+const chunk = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+// Papers first, then annotations, so no annotation arrives before its paper: the server checks
+// the parent inside the batch's transaction. A record bigger than a whole batch is left out,
+// and so are the annotations of a paper left out.
+function packUpserts(items, annotations, skip) {
+  const steps = [];
+  const leftOut = new Set();
+  let step = emptyStep();
+  let bytes = 0;
+  const flush = () => {
+    if (step.items.length || step.annotations.length) steps.push(step);
+    step = emptyStep();
+    bytes = 0;
+  };
+  for (const [field, list, max] of [["items", items, MAX_ITEMS_PER_BATCH], ["annotations", annotations, MAX_ANNOTATIONS_PER_BATCH]]) {
+    for (const rec of list) {
+      if (field === "annotations" && leftOut.has(rec.itemKey)) continue;
+      const size = utf8Length(JSON.stringify(rec)) + 1;
+      if (size > MAX_BATCH_BYTES) {
+        skip(field, rec, size);
+        if (field === "items") leftOut.add(rec.itemKey);
+        continue;
+      }
+      if (step[field].length >= max || bytes + size > MAX_BATCH_BYTES) flush();
+      step[field].push(rec);
+      bytes += size;
+    }
+  }
+  flush();
+  return steps;
+}
+
+// Deletions go first, or with the first batch when they fit in one: a paper's deletion takes
+// its annotations on the server, and an annotation moved to another paper is sent after it.
+// With nothing to send but a newer Zotero version (a changed note or attachment), one empty
+// batch still moves the server cursor.
+export function planFromDelta(delta, { cursor, finalCursor, skip }) {
+  const byVersion = (keyOf) => (a, b) => (a.itemVersion - b.itemVersion) || keyOf(a).localeCompare(keyOf(b));
+  const plan = packUpserts(
+    [...delta.items].sort(byVersion((r) => r.itemKey)),
+    [...delta.annotations].sort(byVersion((r) => r.annotationKey)),
+    skip,
+  );
+  const delItems = chunk([...new Set(delta.deletedItems)].sort(), MAX_DELETED_ITEMS_PER_BATCH);
+  const delAnns = chunk([...new Set(delta.deletedAnnotations)].sort(), MAX_DELETED_ANNOTATIONS_PER_BATCH);
+  const delCount = Math.max(delItems.length, delAnns.length);
+  const dels = Array.from({ length: delCount }, (_, i) => ({ ...emptyStep(), deletedItemKeys: delItems[i] ?? [], deletedAnnotationKeys: delAnns[i] ?? [] }));
+  if (delCount === 1 && plan.length) Object.assign(plan[0], { deletedItemKeys: dels[0].deletedItemKeys, deletedAnnotationKeys: dels[0].deletedAnnotationKeys });
+  else plan.unshift(...dels);
+  if (!plan.length && finalCursor > cursor) plan.push(emptyStep());
+  return plan;
+}
+
+// A proxy in front of the server may take less than 4 MiB: a batch it refuses with 413 is
+// halved, deletions staying in the first half, until one record alone is refused; that record
+// is left out (with its annotations, for a paper) and the rest goes on.
+function splitRefused(step, queue, skip) {
+  const records = [...step.items.map((r) => ["items", r]), ...step.annotations.map((r) => ["annotations", r])];
+  const deletes = step.deletedItemKeys.length + step.deletedAnnotationKeys.length > 0;
+  if (records.length > 1 || (records.length === 1 && deletes)) {
+    const half = records.length === 1 ? 0 : Math.ceil(records.length / 2);
+    const first = { ...emptyStep(), deletedItemKeys: step.deletedItemKeys, deletedAnnotationKeys: step.deletedAnnotationKeys };
+    const second = emptyStep();
+    records.forEach(([field, rec], i) => (i < half ? first : second)[field].push(rec));
+    return [first, second];
+  }
+  if (!records.length) return null;
+  const [field, rec] = records[0];
+  skip(field, rec, null);
+  if (field === "items") {
+    for (const later of queue) later.annotations = later.annotations.filter((a) => a.itemKey !== rec.itemKey);
+  }
+  return [];
+}
+
+// Sends the plan in order; only the last batch carries `cursorVersion`, so a failed batch
+// leaves the server cursor where it was. Each applied batch is recorded, so the next sync
+// sends again only what did not get through.
+export async function sendSyncPlan(client, { libraryId, plan, cursor, finalCursor, onSent, skip }) {
+  const totals = { cursorVersion: cursor, upsertedItems: 0, upsertedAnnotations: 0, deletedItems: 0, deletedAnnotations: 0 };
+  const queue = [...plan];
+  while (queue.length) {
+    const step = queue.shift();
+    const payload = { libraryId, items: step.items, annotations: step.annotations };
+    if (step.deletedItemKeys.length) payload.deletedItemKeys = step.deletedItemKeys;
+    if (step.deletedAnnotationKeys.length) payload.deletedAnnotationKeys = step.deletedAnnotationKeys;
+    if (!queue.length && finalCursor > cursor) payload.cursorVersion = finalCursor;
+    let res;
+    try {
+      res = await client.syncBatch(payload);
+    } catch (err) {
+      const pieces = err?.status === 413 ? splitRefused(step, queue, skip) : null;
+      if (!pieces) throw err;
+      queue.unshift(...pieces);
+      if (!queue.length && finalCursor > cursor) queue.push(emptyStep());
+      continue;
+    }
+    onSent(step);
+    totals.upsertedItems += Number(res.upsertedItems ?? step.items.length);
+    totals.upsertedAnnotations += Number(res.upsertedAnnotations ?? step.annotations.length);
+    totals.deletedItems += Number(res.deletedItems ?? step.deletedItemKeys.length);
+    totals.deletedAnnotations += Number(res.deletedAnnotations ?? step.deletedAnnotationKeys.length);
+    if (res.cursorVersion !== undefined && res.cursorVersion !== null) totals.cursorVersion = Number(res.cursorVersion);
+  }
+  return totals;
+}
