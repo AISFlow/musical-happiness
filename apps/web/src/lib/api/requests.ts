@@ -148,35 +148,21 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     ),
   );
   /** The intake forms of boards, fetched as their own chunk the first time (`board-forms.ts`). */
-  readonly boardForms = (): Promise<BoardForms> =>
-    (this.#boardForms ??= import('./board-forms.ts').then(
-      ({ ServerBoardForms }) => new ServerBoardForms(this.#http),
-      (error: unknown) => {
-        this.#boardForms = undefined;
-        throw error;
-      },
-    ));
-  #boardForms: Promise<BoardForms> | undefined;
+  readonly boardForms = lazyClient<BoardForms>(() =>
+    import('./board-forms.ts').then(({ ServerBoardForms }) => new ServerBoardForms(this.#http)),
+  );
   /** Database card templates of boards, fetched on demand (`board-card-templates.ts`). */
-  readonly boardCardTemplates = (): Promise<BoardCardTemplates> =>
-    (this.#boardCardTemplates ??= import('./board-card-templates.ts').then(
+  readonly boardCardTemplates = lazyClient<BoardCardTemplates>(() =>
+    import('./board-card-templates.ts').then(
       ({ ServerBoardCardTemplates }) => new ServerBoardCardTemplates(this.#http),
-      (error: unknown) => {
-        this.#boardCardTemplates = undefined;
-        throw error;
-      },
-    ));
-  #boardCardTemplates: Promise<BoardCardTemplates> | undefined;
+    ),
+  );
   /** The automations of boards, fetched as their own chunk the first time (`board-automations.ts`). */
-  readonly boardAutomations = (): Promise<BoardAutomations> =>
-    (this.#boardAutomations ??= import('./board-automations.ts').then(
+  readonly boardAutomations = lazyClient<BoardAutomations>(() =>
+    import('./board-automations.ts').then(
       ({ ServerBoardAutomations }) => new ServerBoardAutomations(this.#http),
-      (error: unknown) => {
-        this.#boardAutomations = undefined;
-        throw error;
-      },
-    ));
-  #boardAutomations: Promise<BoardAutomations> | undefined;
+    ),
+  );
   /** WebDAV device tokens, fetched as their own chunk when account settings open (`dav-tokens.ts`). */
   readonly davTokens = (): Promise<DavTokens> =>
     (this.#davTokens ??= import('./dav-tokens.ts').then(
