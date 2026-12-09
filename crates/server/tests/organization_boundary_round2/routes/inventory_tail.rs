@@ -1,5 +1,16 @@
 //! Continuation of workspace route inventory under `/w/{workspaceId}`.
 
+// The paths of a catalog's entries, of one entry and of its cover.
+const CATALOG_ENTRIES: &str = "/catalogs/{catalogId}/entries";
+const CATALOG_ENTRY: &str = "/catalogs/{catalogId}/entries/{entryId}";
+const CATALOG_COVER: &str = "/catalogs/{catalogId}/entries/{entryId}/cover";
+const UNIT_NOTES: &str = "/courses/{courseId}/units/{unitId}/notes";
+const COURSE_NOTE: &str = "/courses/{courseId}/notes/{noteId}";
+const FSRS_CARD: &str = "/learning/fsrs/cards/{fsrsCardId}";
+const TRIP_EXPENSE: &str = "/trips/{tripId}/expenses/{expenseId}";
+const TRIP_PACKING_ITEM: &str = "/trips/{tripId}/packing/{itemId}";
+const TRIP_CONTACT: &str = "/trips/{tripId}/contacts/{contactId}";
+
 pub(in super::super) const WORKSPACE_ROUTES_TAIL: &[(&str, &str, &str)] = &[
     ("GET", "/courses/{courseId}/progress", "getMyCourseProgress"),
     (
@@ -81,39 +92,15 @@ pub(in super::super) const WORKSPACE_ROUTES_TAIL: &[(&str, &str, &str)] = &[
         "/courses/{courseId}/reviews/{reviewId}",
         "deleteUnitReview",
     ),
-    (
-        "GET",
-        "/courses/{courseId}/units/{unitId}/notes",
-        "listMyUnitNotes",
-    ),
-    (
-        "POST",
-        "/courses/{courseId}/units/{unitId}/notes",
-        "createUnitNote",
-    ),
-    (
-        "PATCH",
-        "/courses/{courseId}/notes/{noteId}",
-        "patchUnitNote",
-    ),
-    (
-        "DELETE",
-        "/courses/{courseId}/notes/{noteId}",
-        "deleteUnitNote",
-    ),
+    ("GET", UNIT_NOTES, "listMyUnitNotes"),
+    ("POST", UNIT_NOTES, "createUnitNote"),
+    ("PATCH", COURSE_NOTE, "patchUnitNote"),
+    ("DELETE", COURSE_NOTE, "deleteUnitNote"),
     ("GET", "/learning/reviews/today", "getWorkspaceTodayReviews"),
     ("GET", "/learning/fsrs/cards", "listFsrsCards"),
     ("POST", "/learning/fsrs/cards", "createFsrsCard"),
-    (
-        "PATCH",
-        "/learning/fsrs/cards/{fsrsCardId}",
-        "patchFsrsCard",
-    ),
-    (
-        "DELETE",
-        "/learning/fsrs/cards/{fsrsCardId}",
-        "deleteFsrsCard",
-    ),
+    ("PATCH", FSRS_CARD, "patchFsrsCard"),
+    ("DELETE", FSRS_CARD, "deleteFsrsCard"),
     (
         "POST",
         "/learning/fsrs/cards/{fsrsCardId}/review",
@@ -149,6 +136,23 @@ pub(in super::super) const WORKSPACE_ROUTES_TAIL: &[(&str, &str, &str)] = &[
         "/goals/{goalId}/checkins/{checkinId}",
         "deleteGoalCheckin",
     ),
+    ("GET", "/catalogs", "listCatalogs"),
+    ("POST", "/catalogs", "createCatalog"),
+    ("GET", "/catalogs/{catalogId}", "getCatalog"),
+    ("PATCH", "/catalogs/{catalogId}", "updateCatalog"),
+    ("DELETE", "/catalogs/{catalogId}", "deleteCatalog"),
+    ("GET", "/catalogs/{catalogId}/recap", "getCatalogRecap"),
+    ("GET", "/catalog-recap", "getWorkspaceCatalogRecap"),
+    ("POST", "/catalog-location/parse", "parseCatalogLocation"),
+    ("GET", "/catalog-entries", "listWorkspaceCatalogEntries"),
+    ("GET", CATALOG_ENTRIES, "listCatalogEntries"),
+    ("POST", CATALOG_ENTRIES, "createCatalogEntry"),
+    ("GET", CATALOG_ENTRY, "getCatalogEntry"),
+    ("PATCH", CATALOG_ENTRY, "updateCatalogEntry"),
+    ("DELETE", CATALOG_ENTRY, "deleteCatalogEntry"),
+    ("PUT", CATALOG_COVER, "putCatalogEntryCover"),
+    ("GET", CATALOG_COVER, "getCatalogEntryCover"),
+    ("DELETE", CATALOG_COVER, "deleteCatalogEntryCover"),
     ("POST", "/reader/clips", "clipReaderUrl"),
     ("GET", "/reader/feeds", "listReaderFeeds"),
     ("POST", "/reader/feeds", "createReaderFeed"),
@@ -462,16 +466,8 @@ pub(in super::super) const WORKSPACE_ROUTES_TAIL: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/trips/{tripId}/expenses", "listTripExpenses"),
     ("POST", "/trips/{tripId}/expenses", "createTripExpense"),
-    (
-        "PATCH",
-        "/trips/{tripId}/expenses/{expenseId}",
-        "patchTripExpense",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/expenses/{expenseId}",
-        "deleteTripExpense",
-    ),
+    ("PATCH", TRIP_EXPENSE, "patchTripExpense"),
+    ("DELETE", TRIP_EXPENSE, "deleteTripExpense"),
     ("GET", "/trips/{tripId}/settlement", "getTripSettlement"),
     ("GET", "/trips/{tripId}/tasks", "listTripTasks"),
     ("POST", "/trips/{tripId}/tasks", "createTripTask"),
@@ -479,28 +475,12 @@ pub(in super::super) const WORKSPACE_ROUTES_TAIL: &[(&str, &str, &str)] = &[
     ("DELETE", "/trips/{tripId}/tasks/{taskId}", "deleteTripTask"),
     ("GET", "/trips/{tripId}/packing", "listTripPackingItems"),
     ("POST", "/trips/{tripId}/packing", "createTripPackingItem"),
-    (
-        "PATCH",
-        "/trips/{tripId}/packing/{itemId}",
-        "patchTripPackingItem",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/packing/{itemId}",
-        "deleteTripPackingItem",
-    ),
+    ("PATCH", TRIP_PACKING_ITEM, "patchTripPackingItem"),
+    ("DELETE", TRIP_PACKING_ITEM, "deleteTripPackingItem"),
     ("GET", "/trips/{tripId}/contacts", "listTripContacts"),
     ("POST", "/trips/{tripId}/contacts", "createTripContact"),
-    (
-        "PATCH",
-        "/trips/{tripId}/contacts/{contactId}",
-        "patchTripContact",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/contacts/{contactId}",
-        "deleteTripContact",
-    ),
+    ("PATCH", TRIP_CONTACT, "patchTripContact"),
+    ("DELETE", TRIP_CONTACT, "deleteTripContact"),
     (
         "POST",
         "/trips/{tripId}/geo/parse-location",
