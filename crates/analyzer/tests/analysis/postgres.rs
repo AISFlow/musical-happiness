@@ -337,3 +337,25 @@ async fn what_was_typed_reaches_postgres_only_as_lexemes() {
         "no operator of the typed text: {read}"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn negated_and_prefixed_queries_never_rank_plain_text_first_in_postgres() {
+    let mut connection = connect().await;
+    for (prefixed, plain) in super::golden::PREFIX_AND_NEGATION_PAIRS {
+        let prefixed_doc = format!("{prefixed} 문서 검토");
+        let plain_doc = format!("{plain} 문서 검토");
+        assert!(
+            found(&mut connection, prefixed, &prefixed_doc).await,
+            "{prefixed}: must match prefixed doc ({prefixed_doc})"
+        );
+        assert!(
+            !found(&mut connection, prefixed, &plain_doc).await,
+            "{prefixed}: plain doc ({plain_doc}) must not match negated/prefixed query"
+        );
+        let prefixed_rank = rank(&mut connection, prefixed, &prefixed_doc).await;
+        assert!(
+            prefixed_rank > 0.0,
+            "{prefixed}: matched prefixed doc must have positive rank ({prefixed_rank})"
+        );
+    }
+}

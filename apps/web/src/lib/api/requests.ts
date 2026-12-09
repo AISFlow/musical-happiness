@@ -29,6 +29,8 @@ import type { FsrsApi } from '../state/fsrs-types.ts';
 import type { InlineCommentsApi } from '../state/inline-comments-types.ts';
 import type { RoutinesApi } from '../state/routine-types.ts';
 import type { MigrationHubApi } from '../state/migration-types.ts';
+import type { LibraryApi } from '../state/library-types.ts';
+import type { GoalsApi } from '../state/goal-types.ts';
 import type { ReaderApi } from '../state/reader-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
@@ -148,35 +150,19 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     ),
   );
   /** The intake forms of boards, fetched as their own chunk the first time (`board-forms.ts`). */
-  readonly boardForms = (): Promise<BoardForms> =>
-    (this.#boardForms ??= import('./board-forms.ts').then(
-      ({ ServerBoardForms }) => new ServerBoardForms(this.#http),
-      (error: unknown) => {
-        this.#boardForms = undefined;
-        throw error;
-      },
-    ));
-  #boardForms: Promise<BoardForms> | undefined;
+  readonly boardForms = lazyClient<BoardForms>(() =>
+    import('./board-forms.ts').then(({ ServerBoardForms }) => new ServerBoardForms(this.#http)),
+  );
   /** The automations of boards, fetched as their own chunk the first time (`board-automations.ts`). */
-  readonly boardAutomations = (): Promise<BoardAutomations> =>
-    (this.#boardAutomations ??= import('./board-automations.ts').then(
+  readonly boardAutomations = lazyClient<BoardAutomations>(() =>
+    import('./board-automations.ts').then(
       ({ ServerBoardAutomations }) => new ServerBoardAutomations(this.#http),
-      (error: unknown) => {
-        this.#boardAutomations = undefined;
-        throw error;
-      },
-    ));
-  #boardAutomations: Promise<BoardAutomations> | undefined;
+    ),
+  );
   /** WebDAV device tokens, fetched as their own chunk when account settings open (`dav-tokens.ts`). */
-  readonly davTokens = (): Promise<DavTokens> =>
-    (this.#davTokens ??= import('./dav-tokens.ts').then(
-      ({ ServerDavTokens }) => new ServerDavTokens(this.#http),
-      (error: unknown) => {
-        this.#davTokens = undefined;
-        throw error;
-      },
-    ));
-  #davTokens: Promise<DavTokens> | undefined;
+  readonly davTokens = lazyClient<DavTokens>(() =>
+    import('./dav-tokens.ts').then(({ ServerDavTokens }) => new ServerDavTokens(this.#http)),
+  );
   /** Wiki revision line diffing & ELN sealing, fetched on demand (`wiki-revisions.ts`). */
   readonly wikiRevisions = lazyClient<WikiRevisions>(() =>
     import('./wiki-revisions.ts').then(
@@ -219,6 +205,10 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   readonly routines = lazyClient<RoutinesApi>(() =>
     import('./routines.ts').then(({ ServerRoutines }) => new ServerRoutines(this.#http)),
   );
+  /** The goals of a workspace, fetched as their own chunk on first use (`goals.ts`). */
+  readonly goals = lazyClient<GoalsApi>(() =>
+    import('./goals.ts').then(({ ServerGoals }) => new ServerGoals(this.#http)),
+  );
   /** The taste and place catalogs, fetched as their own chunk on first use (`catalogs.ts`). */
   readonly catalogs = lazyClient<CatalogsApi>(() =>
     import('./catalogs.ts').then(({ ServerCatalogs }) => new ServerCatalogs(this.#http)),
@@ -230,6 +220,10 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   /** The reader of a shared workspace, fetched as its own chunk on first use (`reader.ts`). */
   readonly reader = lazyClient<ReaderApi>(() =>
     import('./reader.ts').then(({ ServerReader }) => new ServerReader(this.#http)),
+  );
+  /** Paper RAG library & citations, fetched as their own chunk on first use (`library.ts`). */
+  readonly library = lazyClient<LibraryApi>(() =>
+    import('./library.ts').then(({ ServerLibrary }) => new ServerLibrary(this.#http)),
   );
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;

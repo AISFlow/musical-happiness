@@ -1309,6 +1309,7 @@ name = "fvoci-analyzer"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "fvoci-analyzer",
  "icu_properties",
  "icu_properties_data",
  "lindera",
@@ -1385,6 +1386,7 @@ dependencies = [
  "flate2",
  "form_urlencoded",
  "futures-util",
+ "fvoci-analyzer",
  "fvoci-collab",
  "fvoci-model",
  "fvoci-pdf-text",
@@ -1437,6 +1439,7 @@ name = "fvoci-store"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "fvoci-analyzer",
  "fvoci-model",
  "fvoci-store",
  "serde",

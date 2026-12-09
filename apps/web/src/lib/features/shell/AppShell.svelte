@@ -20,8 +20,8 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
-  import type { Container, ContainerKind } from '$lib/logic/wire.ts';
-  import { closeOnBack, overlayOpen } from '$lib/layout/back.svelte.ts';
+  import type { Container } from '$lib/logic/wire.ts';
+  import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { focusRevealed, Opener } from '$lib/focus.ts';
   import { sidebarShape } from '$lib/layout/presentation.ts';
   import { paneWidths, SIDEBAR_WIDTH } from '$lib/layout/pane-widths.svelte.ts';
@@ -39,7 +39,7 @@
   import type { AuditRecord } from '$lib/state/organization.ts';
 
   import { devReadout } from './dev.svelte.ts';
-  import { DrawerHandoff } from './drawer-handoff.ts';
+  import { DrawerHandoff, otherOverlayOpen } from './drawer-handoff.ts';
   import { shellLayout } from './layout.ts';
   import { makeNew } from './new-container.ts';
   import ShellDialogs from './ShellDialogs.svelte';
@@ -48,6 +48,7 @@
   import { togglesShortcuts } from './shortcuts-keys.ts';
   import { SidebarState } from './sidebar-state.svelte.ts';
   import Sidebar from './Sidebar.svelte';
+  import type { NavPage } from './SidebarPages.svelte';
   import type { FavoritePlaces } from './favorite-places.ts';
   import SidebarStrip from './SidebarStrip.svelte';
   import TopBar from './TopBar.svelte';
@@ -63,9 +64,11 @@
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     graph?: { active: boolean; onOpen: () => void } | undefined;
     routines?: { active: boolean; onOpen: () => void } | undefined;
+    goals?: { active: boolean; onOpen: () => void } | undefined;
     catalog?: { active: boolean; onOpen: () => void } | undefined;
     secretNav?: Snippet<[() => void]> | undefined;
     reader?: { active: boolean; onOpen: () => void } | undefined;
+    library?: { active: boolean; onOpen: () => void } | undefined;
     reviewsToday?: boolean;
     learningToday?: boolean;
     containerHref: (container: ContainerPlace) => string;
@@ -91,8 +94,7 @@
     readRecords?: (workspaceId: string) => Promise<AuditRecord[]>;
     search?: Snippet<[Workspace]>;
     /** Fetches ahead the page of a kind of container, of Today or of the graph. */
-    onWarm?:
-      ((page: ContainerKind | 'today' | 'graph' | 'routines' | 'reader') => void) | undefined;
+    onWarm?: ((page: NavPage) => void) | undefined;
     children: Snippet<[PaneTools]>;
   }
 
@@ -106,9 +108,11 @@
     todayHub,
     graph,
     routines,
+    goals,
     catalog,
     secretNav,
     reader,
+    library,
     reviewsToday = false,
     learningToday = false,
     containerHref,
@@ -221,16 +225,16 @@
   const todayHubEntry = $derived(sidebar.drawerEntry(todayHub));
   const graphEntry = $derived(sidebar.drawerEntry(graph));
   const routinesEntry = $derived(sidebar.drawerEntry(routines));
+  const goalsEntry = $derived(sidebar.drawerEntry(goals));
   const catalogEntry = $derived(sidebar.drawerEntry(catalog));
   const readerEntry = $derived(sidebar.drawerEntry(reader));
+  const libraryEntry = $derived(sidebar.drawerEntry(library));
 
   const handoff = new DrawerHandoff();
   onDestroy(() => void handoff.cancel());
 
-  /**
-   * Closes the drawer, then does `then` (`DrawerHandoff`) unless something
-   * else was opened while it waited; at once where the drawer is not out.
-   */
+  /** Closes the drawer, then does `then` (`DrawerHandoff`) unless something else was
+   * opened while it waited; at once where the drawer is not out. */
   function afterDrawerClosed(then: () => void): void {
     handoff.cancel();
     if (!drawerOut) {
@@ -278,12 +282,6 @@
       shortcutsOpen = false;
     }
   });
-
-  function otherOverlayOpen(): boolean {
-    const other =
-      '[aria-modal="true"]:not([data-card-dialog], [data-state="closed"]), [role="alertdialog"]:not([data-state="closed"])';
-    return overlayOpen() || document.querySelector(other) !== null;
-  }
 
   function onkeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape' && handoff.pending && !event.defaultPrevented) {
@@ -396,10 +394,12 @@
       todayHub={todayHubEntry}
       graph={graphEntry}
       routines={routinesEntry}
+      goals={goalsEntry}
       catalog={catalogEntry}
       {secretNav}
       onSecretNavOpened={() => void (sidebar.drawerOpen = false)}
       reader={readerEntry}
+      library={libraryEntry}
       {containerHref}
       favoritePlaces={favoritePlaces && {
         href: favoritePlaces.href,
@@ -466,9 +466,7 @@
         : undefined}
       inert={paneCovered()}
     />
-    {#if banner}
-      {@render banner()}
-    {/if}
+    {@render banner?.()}
     <div class="relative min-h-0 flex-1">
       {@render children({ workspace, addBoard: isGuest(workspace) ? undefined : addBoard })}
     </div>

@@ -52,8 +52,10 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n-fsrs',
   'i18n-routines',
   'i18n-accounting',
+  'i18n-goals',
   'i18n-catalog',
   'i18n-reader',
+  'i18n-library',
 ]);
 
 /** Source module suffixes forbidden inside any pre-authentication entry's static import closure. */
@@ -169,10 +171,15 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/accounting-data.ts',
   'src/lib/features/accounting-data/AccountingWorkbench.svelte',
   'src/lib/features/accounting-data/workbench.svelte.ts',
+  'src/lib/api/goals.ts',
+  'src/lib/state/goals.svelte.ts',
   'src/app/CatalogPage.svelte',
   'src/lib/api/catalogs.ts',
   'src/app/ReaderPage.svelte',
   'src/lib/api/reader.ts',
+  'src/app/LibraryPage.svelte',
+  'src/lib/api/library.ts',
+  'src/lib/state/library.svelte.ts',
 ] as const;
 
 /**
@@ -239,6 +246,8 @@ export const LAZY_FEATURES: readonly {
       'src/lib/api/accounting-data.ts',
     ],
   },
+  // The goals of a workspace: only their page opens them.
+  { directory: 'src/lib/features/goals/', opens: [] },
   // The taste and place catalogs: fetched with their page (`CatalogPage`), their client
   // with them (`ServerRequests.catalogs`), the vector map only when the map is shown.
   {
@@ -249,4 +258,5 @@ export const LAZY_FEATURES: readonly {
   // The reader (clips, feeds, highlights): its page is fetched when it is opened, its
   // client (`api/reader.ts`) on its first request.
   { directory: 'src/lib/features/reader/', opens: [], elsewhere: ['src/lib/api/reader.ts'] },
+  { directory: 'src/lib/features/library/', opens: [] },
 ];

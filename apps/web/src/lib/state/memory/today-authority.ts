@@ -200,5 +200,7 @@ export async function memoryAccountToday(ctx: MemoryContainerContext): Promise<A
         (a, b) => a.daysUntilStart - b.daysUntilStart || a.containerId.localeCompare(b.containerId),
       ),
     hasMoreTrips: perWs.some((w) => w.hasMoreTrips),
+    dueGoalCheckins: [],
+    hasMoreDueGoalCheckins: false,
   };
 }

@@ -256,8 +256,7 @@ async fn every_table_is_no_organizations_or_behind_the_wall() {
     test.teardown().await;
 }
 
-/// Stores, through `store`, an upload (with reservation), a blob, an object being written
-/// and a file's version.
+/// Stores an upload (with reservation), a blob, an object being written and a file's version.
 async fn in_the_files(store: &Store, user_id: &str, board_id: &str, username: &str) {
     let upload = Upload {
         id: new_id(),
@@ -451,6 +450,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     a_course_with_progress(store, &board.workspace_id, &user_id).await;
     told_and_to_be_told(store, &board_id, &user_id).await;
     a_time_entry(store, &board, &comment.parent_id, &user_id).await;
+    crate::goals::seed_tenancy(store, &board.workspace_id, &board, &user_id).await;
     a_card_assignee_and_due_notice(store, &board, &comment.parent_id, &user_id).await;
     let mut card = fvoci_model::Block {
         id: new_id(),
