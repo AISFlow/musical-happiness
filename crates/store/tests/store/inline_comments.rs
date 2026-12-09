@@ -487,7 +487,7 @@ async fn inline_comments_handle_account_erasure() {
         .expect("begin erasure");
     assert!(
         matches!(started, ErasureStart::Begun(_)),
-        "expected begun: {started:?}"
+        "the erasing begins"
     );
     for org_id in test
         .system()
