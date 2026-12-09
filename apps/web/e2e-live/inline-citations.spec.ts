@@ -128,10 +128,12 @@ test('a citation previews the paper its key names for the reader and opens it in
     await expect(preview).toContainText('10.48550/arXiv.1706.03762');
     await expect(preview).toContainText(`@${KEY}, p. 3`);
 
+    // Escape closes the preview alone: the card it is read in stays open.
     await page.keyboard.press('Escape');
     await expect(preview).toBeHidden();
     await restOn(page, 'nobody2020');
     await expect(page.getByTestId('citation-preview-unknown')).toContainText('nobody2020');
+    await expect(page.getByRole('dialog', { name: 'Transformer notes' })).toBeVisible();
 
     await restOn(page, KEY);
     await page.getByTestId('citation-preview-open').click();

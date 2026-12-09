@@ -52,6 +52,20 @@
 
   const label = $derived(cited.map((each) => `@${each.key}`).join('; '));
 
+  /**
+   * Moves the preview to the page's body: a card's dialog is above the workspace,
+   * and what is under one is out of reach (as ReaderScreen's notice). The dialog
+   * keeps the body from the pointer while it is open: the preview takes it back
+   * (`pointer-events`), and the card stays open when it is pressed
+   * (`data-citation-preview`, CardDialog.svelte).
+   */
+  function topLayer(node: HTMLElement): () => void {
+    document.body.append(node);
+    return () => {
+      node.remove();
+    };
+  }
+
   function byline(item: LibraryItemView): string {
     return [formatAuthors(item.authors), item.year ? String(item.year) : '', item.venue ?? '']
       .filter((part) => part !== '')
@@ -65,12 +79,14 @@
   {id}
   aria-label={m.library_citation_preview({ citation: label })}
   data-testid="citation-preview"
+  data-citation-preview
   style:left="{place.left}px"
   style:top="{place.top}px"
   style:width="{place.width}px"
   bind:clientHeight={height}
   onpointerenter={onEnter}
   onpointerleave={onLeave}
+  {@attach topLayer}
 >
   {#if status === 'loading'}
     <p class="muted" role="status">{m.library_citation_loading()}</p>
@@ -111,6 +127,7 @@
   .citation {
     position: fixed;
     z-index: 60;
+    pointer-events: auto;
     max-height: min(24rem, calc(100dvh - 1rem));
     overflow-y: auto;
     overscroll-behavior: contain;

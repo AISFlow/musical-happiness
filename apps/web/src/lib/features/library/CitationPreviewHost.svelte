@@ -5,8 +5,10 @@
   (CitationPreviewPopover.svelte) of what its keys name for the reader
   (`resolveCitekeys`, which names no paper the reader does not see). The
   pointer may go onto the preview to open a paper in the library; leaving
-  both, Escape, a press elsewhere and a scroll close it. What was read is
-  kept a little while for the workspace it was read in.
+  both, Escape, a press elsewhere and a scroll close it. Escape closes the
+  preview alone: it is taken before the card or the page under it hears it
+  (the dialog's own listener is on the document too, and older). What was read
+  is kept a little while for the workspace it was read in.
 -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
@@ -174,7 +176,10 @@
   }
 
   function keyed(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && shown) hide();
+    if (event.key !== 'Escape' || !shown) return;
+    event.preventDefault();
+    event.stopPropagation();
+    hide();
   }
 
   function scrolled(event: Event): void {
@@ -219,7 +224,7 @@
   onpointermove={moved}
   onselectionchange={selected}
   onpointerdowncapture={pressed}
-  onkeydown={keyed}
+  onkeydowncapture={keyed}
   onscrollcapture={scrolled}
 />
 
