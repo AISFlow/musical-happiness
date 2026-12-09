@@ -17,7 +17,6 @@ pub(super) fn all_env_keys() -> impl Iterator<Item = (&'static str, EnvKind)> {
         &smtp::ENV_KEYS,
         &mail::ENV_KEYS,
         &mail_events::ENV_KEYS,
-        &search::ENV_KEYS,
         &wiki::ENV_KEYS,
         &legal::ENV_KEYS,
         &ai::ENV_KEYS,

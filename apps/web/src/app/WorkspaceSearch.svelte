@@ -9,10 +9,9 @@
   courses, trips and diaries whose title holds what is typed; and the boards
   of every workspace the backend finds for it (`BoardSearch`, none for a
   guest). Then, where the server says it searches bodies (`searchEnabled`,
-  which every server does: on its search server, or on its database), the
-  cards, pages, units and, in the reader's own space, the diary entries that
-  say it; a search server that does not answer, or cannot hold its index,
-  answers each search 503, which the dialog says. Where bodies are not
+  which every server does, on its database), the cards, pages, units and, in
+  the reader's own space, the diary entries that say it; a search the
+  database does not answer in its time is answered 503, which the dialog says. Where bodies are not
   searched, or until that is known, the search still opens and goes to places
   by their titles: the sidebar has no search of its own.
 

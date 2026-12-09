@@ -9,7 +9,7 @@
  *
  * Told to wait (429), it says so and asks once more when the server said it
  * may; told again, it says so with the way to try again, as for a search
- * server that does not answer (503). A session that ended (401) is passed on
+ * the server could not answer in its time (503). A session that ended (401) is passed on
  * (`onRefused`) as well as said.
  *
  * Where bodies are not searched (`searches`: a backend that does not, or has
@@ -44,7 +44,7 @@ export type SearchStatus =
   | 'limited'
   /** Too many searches still, after trying again once: the reader tries again. */
   | 'stillLimited'
-  /** The search server does not answer. */
+  /** The server could not answer the search in its time. */
   | 'unavailable'
   /** Anything else went wrong. */
   | 'failed';
@@ -98,7 +98,7 @@ export class SearchSession {
     this.#schedule(0, true);
   }
 
-  /** Asks again, at once: after the search server did not answer. */
+  /** Asks again, at once: after the server could not answer. */
   retry(): void {
     this.#schedule(0, true);
   }

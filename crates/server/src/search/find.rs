@@ -1,4 +1,4 @@
-//! A search of a workspace's bodies, and the check of what the search server answers.
+//! A search of a workspace's bodies, and the check of what the database answers.
 
 use std::collections::{HashMap, HashSet};
 
@@ -7,11 +7,8 @@ use fvoci_store::SearchDocument;
 use tokio::time::Instant;
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::backend::ClientError;
 use super::database::MAX_BOUND_CONTAINERS;
-use super::query::{Containers, MatchBy, Scope, card_number_query};
-use super::snippet::decorate_engine_snippet;
-use super::{Engine, Way, document};
+use super::query::{Containers, card_number_query};
 use crate::app::App;
 use crate::error::{AppError, Reason};
 use crate::metrics::SearchAsked;
@@ -21,17 +18,13 @@ pub const MAX_LIMIT: usize = 50;
 /// The most characters a search takes.
 pub const MAX_TEXT_CHARS: usize = 200;
 
-/// The most containers a request to the search server lists. A user who reads more
-/// is searched for in the whole workspace, and what comes back is checked the same.
-const MAX_LISTED_CONTAINERS: usize = 1000;
 /// How many times the documents a search answers with a page asks for, where the
 /// request lists the user's containers and where it cannot: the check below drops few
 /// of the first, and may drop most of the second.
 const ASKED_FOR_LISTED: usize = 2;
 /// See [`ASKED_FOR_LISTED`].
 const ASKED_FOR_ALL: usize = 5;
-/// How far into what matches a search reads, a page after another: what both search
-/// servers page to by default.
+/// How far into what matches a search reads, a page after another.
 pub(super) const DEEPEST: usize = 10_000;
 
 /// What a search asks for: words, and at most so many of a kind.
@@ -98,17 +91,9 @@ impl Asked {
     }
 }
 
-/// The 503 of a search that was not answered in time, or that the search server did
-/// not answer.
+/// The 503 of a search that was not answered in time.
 pub(crate) fn unavailable() -> AppError {
     AppError::service_unavailable("the search is not available for now")
-        .with_reason(Reason::SearchUnavailable)
-}
-
-/// The 503 of a search server that cannot hold the index (why was said in the log when
-/// it was found), until it is put right and the server started again.
-pub(super) fn index_refused() -> AppError {
-    AppError::service_unavailable("the search server cannot hold the index")
         .with_reason(Reason::SearchUnavailable)
 }
 
@@ -121,19 +106,17 @@ impl App {
     /// own or a team's, and in the open boards and open wikis of a workspace they work
     /// in, joined or not.
     ///
-    /// The search server is asked where one is configured, and the database
-    /// otherwise (`search::database`); every card and page either answers with is then
-    /// asked of the database (`check_hits`): what the user does not read now is left
-    /// out. Where that leaves fewer than were asked for, what comes next is asked for,
+    /// The database is asked what matches (`search::database`); every card and page it
+    /// answers with is then asked of the database as the user reaches it
+    /// (`check_hits`): what the user does not read now is left out. Where that leaves fewer than were asked for, what comes next is asked for,
     /// until there are enough, or nothing more matches: how many an answer holds says
     /// nothing of what was left out. Words that are empty find nothing.
     ///
     /// # Errors
     ///
     /// Returns a 429 for a user who searches too often, a 503 with the reason
-    /// `search_unavailable` if the search server cannot hold the index, or if it or the
-    /// database does not
-    /// answer in time (three seconds), and the store's error if a fact cannot be read.
+    /// `search_unavailable` if the database does not answer in time (three seconds),
+    /// and the store's error if a fact cannot be read.
     pub async fn search_workspace(
         &self,
         user_id: &str,
@@ -141,10 +124,6 @@ impl App {
         asked: &Asked,
     ) -> Result<Vec<SearchHit>, AppError> {
         let search = self.search();
-        let Some(way) = search.way() else {
-            self.metrics().search_asked(SearchAsked::Unavailable);
-            return Err(index_refused());
-        };
         search
             .limiter
             .take(user_id, Instant::now())
@@ -179,7 +158,7 @@ impl App {
         }
         let started = Instant::now();
         let found = self
-            .execute_workspace_search(way, user_id, workspace_id, asked, &theirs, &trip_ids)
+            .execute_workspace_search(user_id, workspace_id, asked, &theirs, &trip_ids)
             .await;
         let took = started.elapsed();
         let found = found.inspect_err(|error| {
@@ -200,7 +179,6 @@ impl App {
 
     async fn execute_workspace_search(
         &self,
-        way: Way<'_>,
         user_id: &str,
         workspace_id: &str,
         asked: &Asked,
@@ -215,11 +193,7 @@ impl App {
             // In one order, whatever order the set has them in.
             let mut listed: Vec<String> = theirs.iter().cloned().collect();
             listed.sort_unstable();
-            let most_listed = match way {
-                Way::Engine(_) => MAX_LISTED_CONTAINERS,
-                Way::Database => MAX_BOUND_CONTAINERS,
-            };
-            let (containers, asked_for) = if listed.len() > most_listed {
+            let (containers, asked_for) = if listed.len() > MAX_BOUND_CONTAINERS {
                 (Containers::All, ASKED_FOR_ALL)
             } else {
                 (Containers::Listed(&listed), ASKED_FOR_LISTED)
@@ -238,13 +212,7 @@ impl App {
                 size: asked.limit.saturating_mul(asked_for),
                 by: Instant::now() + self.search().timeout,
             };
-            found = match way {
-                Way::Engine(engine) => {
-                    self.search_engine(engine, &mut check, asked, &pages)
-                        .await?
-                }
-                Way::Database => self.search_database(&mut check, asked, &pages).await?,
-            };
+            found = self.search_database(&mut check, asked, &pages).await?;
         }
         if want_trips && found.len() < asked.limit {
             // A statement names at most `MAX_BOUND_CONTAINERS` trips: a user who reads
@@ -268,66 +236,12 @@ impl App {
         Ok(found)
     }
 
-    /// The pages of a search on the search server, checked, until there are enough.
-    async fn search_engine(
-        &self,
-        engine: &Engine,
-        check: &mut Check<'_>,
-        asked: &Asked,
-        pages: &Pages<'_>,
-    ) -> Result<Vec<SearchHit>, AppError> {
-        let org_id = self
-            .store()
-            .tenant()
-            .org_id()
-            .ok_or_else(|| AppError::internal("a search outside an organization"))?;
-        let scope = Scope::Workspace {
-            org_id: &org_id,
-            workspace_id: check.workspace_id,
-            containers: pages.containers,
-            kind: asked.kind,
-        };
-        let match_by = match check.number {
-            Some(number) => MatchBy::CardNumber(number),
-            None => MatchBy::Text(&asked.text),
-        };
-        let size = pages.size;
-        let mut found = Vec::new();
-        let mut from = 0;
-        loop {
-            let left = pages.by.saturating_duration_since(Instant::now());
-            let hits = engine
-                .backend
-                .search(&scope, match_by, from, size, left)
-                .await
-                .map_err(|error| search_failed(engine, &error))?;
-            let more_may_match = hits.len() == size;
-            let kept = self.check_hits(check, hits, |hit| &hit.id).await?;
-            found.extend(kept.into_iter().map(|(hit, document)| {
-                let snippet = if matches!(match_by, MatchBy::CardNumber(_)) {
-                    Vec::new()
-                } else if hit.digest == document::digest(&document.title, &document.text) {
-                    decorate_engine_snippet(&document, hit.snippet, &asked.text)
-                } else {
-                    Vec::new()
-                };
-                found_hit(document, snippet)
-            }));
-            from += size;
-            if found.len() >= asked.limit || !more_may_match || from + size > DEEPEST {
-                break;
-            }
-        }
-        found.truncate(asked.limit);
-        Ok(found)
-    }
-
     /// What the user reads now of what a search answered, in its order, with the
     /// document of each.
     ///
-    /// The search server's index may be behind what is stored, and the database may
-    /// have changed since it was searched, so a hit is no more than an identifier to
-    /// ask about. A hit is kept if the database, as this handle reaches it, has a
+    /// The database may have changed since it was searched, and what matched may be no
+    /// more than a row of an index, so a hit is no more than an identifier to ask
+    /// about. A hit is kept if the database, as this handle reaches it, has a
     /// document of that identifier now ([`SearchDocument`]: a card or a page whose
     /// `isTemplate` is not `true`, that is no block of the trash, in a container that
     /// is no template), in this workspace, of the kind asked for, in a container the user
@@ -355,8 +269,7 @@ impl App {
                 continue;
             };
             // A container the user neither has a role on nor reads as an open wiki is
-            // asked nothing about: what the index answers of the containers of others
-            // costs the same as what it does not.
+            // asked nothing about.
             if document.workspace_id != check.workspace_id
                 || check.kind.is_some_and(|kind| kind != document.kind)
                 || check.number.is_some_and(|number| {
@@ -429,19 +342,6 @@ pub(super) struct Check<'a> {
     reads: HashMap<String, bool>,
     /// The identifiers answered already: a document comes back once.
     answered: HashSet<String>,
-}
-
-/// The 503 of a search that failed so, noted. An index that is gone is looked for
-/// again by the upkeep.
-fn search_failed(engine: &Engine, error: &ClientError) -> AppError {
-    // Said now and then: while the search server is away, every search fails so.
-    if engine.search_failure_is_news(Instant::now(), error) {
-        tracing::warn!(%error, "a search was not answered by the search server");
-    }
-    if error.is_missing_index() {
-        engine.lose_index();
-    }
-    unavailable()
 }
 
 #[cfg(test)]

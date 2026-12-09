@@ -110,10 +110,9 @@ cp docker/.env.example docker/.env
 #   POSTGRES_PASSWORD      = openssl rand -hex 24
 #   FVOCI_DB_PASSWORD      = openssl rand -hex 24
 #   FVOCI_SECRET_KEY       = openssl rand -base64 32   (seals OIDC / BYOK keys; back up separately!)
-#   FVOCI_SEARCH_PASSWORD  = openssl rand -hex 24
 #   FVOCI_METRICS_TOKEN    = openssl rand -hex 32
 
-# 2. Build & smoke-test full stack (server + web + PG18 + OpenSearch nori)
+# 2. Build & smoke-test full stack (server + web + PG18 with pgvector; search runs in PostgreSQL)
 cargo xtask docker
 
 # 3. Production boot with machine-sized Postgres override (see docs/configuration.md "PostgreSQL 컨테이너의 튜닝")
@@ -128,7 +127,7 @@ docker/backup.sh -f docker/compose.yaml -f override.yaml
 # With `~/.config/fvoci/offsite.conf` configured:
 # docker/backup.sh -f docker/compose.yaml -f override.yaml --offsite
 # Before updating: place the release's updated `docker/` files and set `FVOCI_IMAGE`
-# (and `FVOCI_SEARCH_IMAGE` if changed) in `docker/.env`; `--commit <sha>` verifies `/api/v1/ping` after pull/up.
+# in `docker/.env`; `--commit <sha>` verifies `/api/v1/ping` after pull/up.
 docker/update.sh -f docker/compose.yaml -f override.yaml --commit <sha>
 
 # 5. Clean-room restore into fresh volumes (refuses any existing fvoci container, non-empty DB, or non-empty volume):

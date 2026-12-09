@@ -1,7 +1,7 @@
 //! End-to-end API integration tests for pure-Rust attachment text extraction (`.hwp`,
 //! `.hwpx`, `.docx`, `.doc`, and all attachment filenames), parent-document unified search
-//! across DB search, `OpenSearch`, and Meilisearch, `[filename] …` snippets, version
-//! updates/restores, attachment removal, and tenant/private/diary isolation.
+//! in the database, `[filename] …` snippets, version updates/restores, attachment
+//! removal, and tenant/private/diary isolation.
 
 use fvoci_model::{
     Block, Card, Container, ContainerVisibility, OrgKind, SearchHit, SearchKind, Unit,
@@ -12,17 +12,14 @@ use fvoci_server::file_text::fixtures::{
     DocPiece, DocProtection, DocTable, build_doc, build_docx, build_hwp, build_simple_docx,
     build_simple_hwp, build_simple_hwpx, build_zip, hwp_para_text,
 };
-use fvoci_server::search::tend;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::boards::{duplicate_board, new_board};
 use crate::card_attachments::attachments_of;
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
-use crate::content_search::{search, started as started_opensearch};
+use crate::content_search::{search, started};
 use crate::export::import;
-use crate::fake_meilisearch::FakeMeilisearch;
-use crate::fake_search::FakeSearch;
 use crate::files::{upload, upload_in, uploaded_id};
 use crate::search_pages::{new_page, new_wiki};
 
@@ -486,10 +483,9 @@ async fn db_search_reflects_file_versions_restore_removal_and_sidebar_trash() {
     th.teardown().await;
 }
 
-/// Runs the full attachment upload -> index -> deep-snippet search -> new version reindex
-/// -> removal reindex lifecycle against an external search engine (`FakeSearch` or
-/// `FakeMeilisearch`).
-async fn verify_engine_attachment_lifecycle(th: &TestServer, engine_name: &str) {
+/// The full attachment lifecycle: upload, a deep-snippet search, a new version, and the
+/// removal of the files from the card, each found as it is right after it is written.
+async fn verify_attachment_lifecycle(th: &TestServer, engine_name: &str) {
     let board: Container = th
         .client
         .create_board(&new_board(
@@ -518,7 +514,6 @@ async fn verify_engine_attachment_lifecycle(th: &TestServer, engine_name: &str) 
         )
         .await
         .created_json();
-    tend(&th.app).await;
 
     let deep_hits = hits(&th.client, TEST_WS, "엔진심층키워드").await;
     assert_eq!(deep_hits.len(), 1, "{engine_name}: deep hwpx match");
@@ -554,7 +549,6 @@ async fn verify_engine_attachment_lifecycle(th: &TestServer, engine_name: &str) 
         )
         .await
         .check_created();
-    tend(&th.app).await;
 
     assert_eq!(
         hits(&th.client, TEST_WS, "엔진개정키워드").await.len(),
@@ -574,7 +568,6 @@ async fn verify_engine_attachment_lifecycle(th: &TestServer, engine_name: &str) 
         )
         .await
         .check_ok();
-    tend(&th.app).await;
 
     assert_eq!(
         hits(&th.client, TEST_WS, "엔진개정키워드").await,
@@ -589,25 +582,12 @@ async fn verify_engine_attachment_lifecycle(th: &TestServer, engine_name: &str) 
 }
 
 #[tokio::test]
-async fn opensearch_and_meilisearch_index_attachments_revisions_and_deep_snippets() {
-    let opensearch = FakeSearch::start().await;
-    let os_server = started_opensearch(&opensearch).await;
-    verify_engine_attachment_lifecycle(&os_server, "OpenSearch").await;
-    os_server.teardown().await;
-
-    let meilisearch = FakeMeilisearch::start().await;
-    let meili_server = Setup::native()
-        .search(meilisearch.settings())
-        .start()
-        .await
-        .init_basic()
-        .await;
-    tend(&meili_server.app).await;
-    verify_engine_attachment_lifecycle(&meili_server, "Meilisearch").await;
-    meili_server.teardown().await;
+async fn attachments_revisions_and_deep_snippets_are_found_as_they_are_written() {
+    let th = started().await;
+    verify_attachment_lifecycle(&th, "database").await;
+    th.teardown().await;
 }
 
-/// Uploads `bytes` under `name` and posts `POST /w/{workspace_id}/archive/import` with `format`.
 async fn import_with_format(
     client: &Client,
     workspace_id: &str,

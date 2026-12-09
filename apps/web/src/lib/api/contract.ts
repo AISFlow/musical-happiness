@@ -9866,31 +9866,26 @@ export interface paths {
          *     `12`) and `kind` is omitted or `card`, it matches non-template cards across every
          *     readable board of the workspace whose `number` equals that positive integer; any
          *     other text (including non-digits mixed in) or other `kind` runs ordinary word search. The
-         *     title of an entry is its day (`2026-11-21`). Chapters, comments, property values and
-         *     attached files are not searched, and neither are templates. How words match depends
-         *     on the server: with a search server, Korean is matched by its words, whatever
-         *     particles and endings they carry, and a compound by its parts too ("환불 규정" finds
-         *     "환불규정을"); without one, each word (what is between white space) is in the title
-         *     or the body as it is written there, ASCII letters in either case ("환불" finds
-         *     "환불규정을", "배포하다" does not find "배포합니다"). Each hit is the card, the page,
-         *     the entry or the unit as it is now: its `kind`, its `title`, the container it is in
-         *     (`containerId`, `containerKind`, and `containerTitle`, by which a client tells their
-         *     addresses and names apart),
-         *     and `snippet`, a piece of its body in stretches of plain text, those that matched
-         *     marked; the snippet is empty for a body that changed a moment ago, or has nothing to
-         *     show. The best match first (without a search server: those whose title holds every
-         *     word, then the most recently changed). Nothing says how many match in all: fewer than
-         *     `limit` means that no more of what the user reads matches (for a user with a role on
-         *     more containers than a search names, 1,000 with a search server and 10,000 without:
-         *     among the 10,000 best matches of the workspace).
+         *     title of an entry is its day (`2026-11-21`). Chapters, comments and property values
+         *     are not searched, and neither are templates; the names and the extracted text of the
+         *     files a card or a page shows are searched as part of it. Each word (what is between
+         *     white space) is in the title, the body or such a file as it is written there, ASCII
+         *     letters in either case ("환불" finds "환불규정을", "배포하다" does not find
+         *     "배포합니다"). Each hit is the card, the page, the entry or the unit as it is now: its
+         *     `kind`, its `title`, the container it is in (`containerId`, `containerKind`, and
+         *     `containerTitle`, by which a client tells their addresses and names apart), and
+         *     `snippet`, a piece of its body in stretches of plain text, those that matched marked;
+         *     the snippet is empty for a body that has nothing to show. Those whose title holds
+         *     every word come first, then the most recently changed. Nothing says how many match in
+         *     all: fewer than `limit` means that no more of what the user reads matches (for a user
+         *     with a role on more than 10,000 containers: among the 10,000 best matches of the
+         *     workspace).
          *
          *     A `q` of more than 200 characters, a `kind` that is none and a `limit` outside 1
          *     to 50 are 400; a `q` that is empty finds nothing. A user who searches more often
-         *     than the server lets one is told to wait (429, `Retry-After`). While the search
-         *     server does not answer, where it cannot hold its index, or where a search takes more
-         *     than three seconds, the answer is 503 with the reason `search_unavailable`: nothing
-         *     else of the server waits for it, and the database does not stand in for a search
-         *     server.
+         *     than the server lets one is told to wait (429, `Retry-After`). Where a search takes
+         *     more than three seconds, the database stops it and the answer is 503 with the reason
+         *     `search_unavailable`: nothing else of the server waits for it.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
@@ -13611,9 +13606,8 @@ export interface components {
             privacyVersion: string;
             /**
              * @description Whether what cards and pages say can be searched (`searchWorkspaceContent`):
-             *     always, on this server. It searches its search server, or its database where none
-             *     is configured; a search server that does not answer, or cannot hold the index,
-             *     answers each search 503 (`search_unavailable`).
+             *     always, on this server, which searches its database; a search the database does
+             *     not finish in its time is answered 503 (`search_unavailable`).
              */
             searchEnabled: boolean;
             /**

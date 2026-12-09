@@ -1,7 +1,6 @@
-//! The search of what cards and pages say on a server without a search server
-//! (`search_url` empty): the database is searched by the letters of the titles and the
-//! bodies, behind the same API. A server that has a search server is never searched
-//! so: while it does not answer, a search is a 503.
+//! The search of what cards and pages say in the database: by the letters of the titles
+//! and the bodies, behind the API; a search that runs past its time is a 503, and a user
+//! searches only so often.
 
 use std::time::{Duration, Instant};
 
@@ -11,8 +10,7 @@ use reqwest::StatusCode;
 
 use crate::boards::new_board;
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
-use crate::content_search::{new_card, search, search_with, started, stored_card};
-use crate::fake_search::FakeSearch;
+use crate::content_search::{new_card, search, search_with, stored_card};
 use crate::search_pages::{new_page, new_wiki};
 use fvoci_store::testing::time_sql;
 
@@ -52,7 +50,7 @@ fn shown(hit: &SearchHit) -> Vec<(&str, bool)> {
     clippy::too_many_lines,
     reason = "every way the letters are matched, on one board"
 )]
-async fn without_a_search_server_the_letters_of_titles_and_bodies_are_found() {
+async fn the_letters_of_titles_and_bodies_are_found() {
     // Many searches in a row: no limit to how often.
     let th = Setup::native()
         .search(SearchSettings {
@@ -209,31 +207,6 @@ async fn a_search_of_the_database_that_runs_past_its_time_is_a_503() {
     assert_eq!(problem["reason"], "search_unavailable", "{problem}");
     assert_eq!(problem["type"], "/problems/search-unavailable");
     me.check_ok();
-}
-
-#[tokio::test]
-async fn a_search_server_that_is_down_is_not_stood_in_for_by_the_database() {
-    let fake = FakeSearch::start().await;
-    let th = started(&fake).await;
-    let board: Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Open,
-            "Open",
-        ))
-        .await
-        .created_json();
-    new_card(&th.client, &board.id, "환불 안내", "환불규정").await;
-
-    fake.go_down();
-    let down = search(&th.client, TEST_WS, "환불").await;
-    let config = th.anonymous().get("/client-config").await.value();
-    th.teardown().await;
-
-    down.check_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(down.check_problem()["reason"], "search_unavailable");
-    assert_eq!(config["searchEnabled"], true, "{config}");
 }
 
 #[tokio::test]

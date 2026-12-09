@@ -28,7 +28,6 @@ use super::answer;
 use super::common::{
     ApiResponse, Client, PASSWORD, ROOT_WORKSPACE_ID, Setup, TestServer, UNKNOWN_ID, carried_out,
 };
-use super::fake_search::{FakeSearch, document};
 use super::fake_smtp::FakeSmtp;
 use super::routes::{
     Asker, Items, a_comment_on, a_page_in, archive_entries, compare_resource_routes,
@@ -258,7 +257,8 @@ async fn a_course_of(
 }
 
 /// A diary the owner makes in the workspace of their space by its route, and the entry
-/// of a day of it, whose weather has the word.
+/// of a day of it, whose weather and body have the word (the body is what a search of
+/// bodies reads of an entry).
 async fn a_diary_of(
     owner: &Client,
     store: &fvoci_store::Store,
@@ -276,6 +276,13 @@ async fn a_diary_of(
         .await;
     assert_eq!(entry.status, StatusCode::CREATED, "{}", entry.text());
     let entry_id = entry.value()["id"].as_str().expect("its id").to_owned();
+    let said = format!("{SECRET} entry");
+    let body = json!({"readAt": entry.value()["updatedAt"], "body": {
+        "type": "doc",
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": said}]}],
+    }});
+    let path = format!("{diaries}/{}/entries/{entry_id}", diary.id);
+    owner.patch(&path, &body).await.check_ok();
     let entry = store.get_block(&entry_id).await.expect("the entry");
     (diary, entry)
 }
@@ -334,7 +341,7 @@ async fn an_administrator_elsewhere(ts: &TestServer) -> (Client, String) {
         .add_workspace_member(&workspace.id, &user_id, WorkspaceRole::Admin)
         .await
         .expect("who administers its workspace");
-    // A board of theirs: the search of bodies asks the search server for who reads one.
+    // A board of theirs: the search of bodies asks the database for who reads one.
     let mut board = Container {
         id: new_id(),
         workspace_id: workspace.id.clone(),
@@ -426,25 +433,14 @@ async fn compare_organization_routes(client: &Client, space: &Space, own_org: &s
 /// the same under a workspace they share with the others: what is of the space is
 /// found in the space, on a database without a wall between organizations as on one
 /// with it.
-async fn compare_what_is_found(
-    client: &Client,
-    space: &Space,
-    workspace: &str,
-    index: &FakeSearch,
-) -> Vec<String> {
+async fn compare_what_is_found(client: &Client, space: &Space, workspace: &str) -> Vec<String> {
     let mut violations = Vec::new();
-    // The search of bodies asks the search server only for who reads a board of the
-    // workspace, and the server here answers every asker with the space's card: what
-    // comes back is what the server let through. An answer for which the search
-    // server was not asked says nothing, and is told as a failure of the test.
+    // The search of bodies: the space's card, entry and unit hold the word asked for,
+    // in the database the search reads.
     let path = format!("/w/{workspace}/search?q={SECRET}");
-    let asked_before = index.searches().len();
     let found = client.get(&path).await;
     if found.status != StatusCode::OK || space.named_in(&found.text()) {
         violations.push(format!("GET {path}: {}", found.text()));
-    }
-    if index.searches().len() == asked_before {
-        violations.push(format!("GET {path}: the search server was not asked"));
     }
     let paths = [
         format!("/w/{workspace}/boards/search?q={SECRET}"),
@@ -587,7 +583,7 @@ async fn compare_for_who_waits(client: &Client, space: &Space) -> Vec<String> {
 async fn compare_routes(
     (who, asker): (&str, Asker),
     client: &Client,
-    (space, index): (&Space, &FakeSearch),
+    space: &Space,
     workspace: &str,
 ) -> Vec<String> {
     let user_id = client.me().await.id;
@@ -600,7 +596,7 @@ async fn compare_routes(
     let mut violations = compare_workspace_routes(client, &user_id, asker, hidden).await;
     violations.extend(compare_resource_routes(client, workspace, &space.items()).await);
     violations.extend(compare_organization_routes(client, space, own_org).await);
-    violations.extend(compare_what_is_found(client, space, workspace, index).await);
+    violations.extend(compare_what_is_found(client, space, workspace).await);
     violations.extend(compare_own_lists(client, space, own_org).await);
     violations
         .into_iter()
@@ -717,15 +713,15 @@ async fn check_reached_by(space: &Space, client: &Client) {
 /// workspace they work in.
 #[tokio::test]
 async fn nobody_but_its_owner_reaches_a_space_by_a_route() {
-    // A search server that answers every search with what was planted in it, whoever
-    // asks: what a search answers is what the server lets through.
-    let (index, ts, space) = a_server_with_a_space().await;
+    // The space's card, entry and unit hold the word every search asks for: what a
+    // search answers is what the server lets through.
+    let (ts, space) = a_server_with_a_space().await;
     check_the_owner_reaches_it(&space).await;
     let root = ROOT_WORKSPACE_ID;
 
     let guest = a_guest(&ts).await;
     // A board under the root workspace that everybody asked there reads: without one
-    // their search of bodies is answered before the search server is asked.
+    // their search of bodies is answered before the database is asked.
     let read_by_all = ts.create_board(root, ContainerVisibility::Private).await;
     for client in [&ts.client2, &guest, &space.owner] {
         let member = ContainerMember {
@@ -748,14 +744,14 @@ async fn nobody_but_its_owner_reaches_a_space_by_a_route() {
         ("a member of the organization", Asker::Outsider, &ts.client2),
         ("a guest of the organization", Asker::GuestElsewhere, &guest),
     ] {
-        violations.extend(compare_routes((who, asker), client, (&space, &index), root).await);
+        violations.extend(compare_routes((who, asker), client, &space, root).await);
     }
     // The owner under the workspace they share with the others: what is of the space
     // is not there, on a database without a wall as on one with.
     let owner = &space.owner;
     let under_root = [
         compare_resource_routes(owner, root, &space.items()).await,
-        compare_what_is_found(owner, &space, root, &index).await,
+        compare_what_is_found(owner, &space, root).await,
     ];
     for violation in under_root.into_iter().flatten() {
         violations.push(format!("the owner under another workspace: {violation}"));
@@ -777,7 +773,7 @@ async fn nobody_but_its_owner_reaches_a_space_by_a_route() {
 
     let (elsewhere, workspace) = an_administrator_elsewhere(&ts).await;
     let who = ("an administrator of another organization", Asker::Outsider);
-    violations.extend(compare_routes(who, &elsewhere, (&space, &index), &workspace).await);
+    violations.extend(compare_routes(who, &elsewhere, &space, &workspace).await);
 
     check_the_owner_reaches_it(&space).await;
     ts.teardown().await;
@@ -1448,45 +1444,16 @@ async fn the_links_of_a_space_are_closed_while_its_account_waits() {
     ts.teardown().await;
 }
 
-/// A server whose search answers every asker with the card and the entry of a space,
-/// and the space: what a search answers of it is what the server lets through.
-async fn a_server_with_a_space() -> (FakeSearch, TestServer, Space) {
-    let index = FakeSearch::start().await;
-    let ts = Setup::local_mode().search(index.settings()).start().await;
-    fvoci_server::search::tend(&ts.app).await;
-    let ts = ts.init_basic().await;
+/// A server with the space of a new member, whose card, entry and unit hold the word
+/// every search of the test asks for.
+async fn a_server_with_a_space() -> (TestServer, Space) {
+    let ts = Setup::local_mode().start().await.init_basic().await;
     let space = Space::of_a_new_member(&ts).await;
-    let planted = document(
-        &space.workspace.org_id,
-        &space.workspace.id,
-        &space.board.id,
-        &space.card.title,
-        "",
-    );
-    index.plant(&space.card.id, planted);
-    let mut planted = document(
-        &space.workspace.org_id,
-        &space.workspace.id,
-        &space.diary.id,
-        &space.entry.title,
-        "",
-    );
-    planted["kind"] = json!("entry");
-    index.plant(&space.entry.id, planted);
-    let mut planted = document(
-        &space.workspace.org_id,
-        &space.workspace.id,
-        &space.course.id,
-        &space.unit.title,
-        "",
-    );
-    planted["kind"] = json!("unit");
-    index.plant(&space.unit.id, planted);
-    (index, ts, space)
+    (ts, space)
 }
 
 /// A board under the root workspace that `clients` read: without one their search of
-/// bodies is answered before the search server is asked.
+/// bodies is answered before the database is asked.
 async fn a_board_read_by(ts: &TestServer, clients: &[&Client]) {
     let board = ts
         .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Private)
@@ -1584,7 +1551,7 @@ async fn told_of_a_change(space: &Space, socket: &mut super::common::WebSocket) 
 /// who is no member of the space's workspace is not let into it.
 #[tokio::test]
 async fn a_role_on_a_board_of_a_space_opens_nothing_to_another_account() {
-    let (index, ts, space) = a_server_with_a_space().await;
+    let (ts, space) = a_server_with_a_space().await;
     let colleague = &ts.client2;
     let colleague_id = colleague.me().await.id;
     let boards = [&space.board.id, &space.managed.id];
@@ -1625,7 +1592,7 @@ async fn a_role_on_a_board_of_a_space_opens_nothing_to_another_account() {
 
     a_board_read_by(&ts, &[colleague]).await;
     let who = ("an account with a role on its boards", Asker::Outsider);
-    let mut violations = compare_routes(who, colleague, (&space, &index), ROOT_WORKSPACE_ID).await;
+    let mut violations = compare_routes(who, colleague, &space, ROOT_WORKSPACE_ID).await;
     let mut socket = colleague.connect_websocket().await;
     for told in told_of_a_change(&space, &mut socket).await {
         violations.push(format!("told over the websocket: {told}"));
@@ -1746,7 +1713,7 @@ async fn check_a_confirmed_session_reaches_it(space: &Space, session: &Client) {
 /// closed for want of that, and of nothing else.
 #[tokio::test]
 async fn a_provider_session_opens_nothing_of_a_space_whose_account_has_a_password() {
-    let (index, ts, space) = a_server_with_a_space().await;
+    let (ts, space) = a_server_with_a_space().await;
     let token = space
         .app
         .set_public_link(&space.board.id, PublicLinkChange::On, &space.owner_id)
@@ -1794,7 +1761,7 @@ async fn a_provider_session_opens_nothing_of_a_space_whose_account_has_a_passwor
         }
     }
     violations.extend(compare_resource_routes(&by_provider, root, &space.items()).await);
-    violations.extend(compare_what_is_found(&by_provider, &space, root, &index).await);
+    violations.extend(compare_what_is_found(&by_provider, &space, root).await);
     for path in ["/users/me/memberships", "/users/me/deletion"] {
         let found = by_provider.get(path).await;
         found.check_ok();
@@ -1851,7 +1818,7 @@ async fn a_provider_session_opens_nothing_of_a_space_whose_account_has_a_passwor
 /// route, no search, no list, no archive, no audit log and no change told.
 #[tokio::test]
 async fn a_confirmed_password_opens_nothing_of_the_space_of_another_account() {
-    let (index, ts, space) = a_server_with_a_space().await;
+    let (ts, space) = a_server_with_a_space().await;
     let colleague_id = ts.client2.me().await.id;
     let by_provider =
         a_provider_session_of(&ts, &colleague_id, super::common::USER2_USERNAME).await;
@@ -1864,7 +1831,7 @@ async fn a_confirmed_password_opens_nothing_of_the_space_of_another_account() {
 
     a_board_read_by(&ts, &[&confirmed]).await;
     let who = ("a colleague who confirmed their password", Asker::Outsider);
-    let mut violations = compare_routes(who, &confirmed, (&space, &index), ROOT_WORKSPACE_ID).await;
+    let mut violations = compare_routes(who, &confirmed, &space, ROOT_WORKSPACE_ID).await;
     let mut socket = confirmed.connect_websocket().await;
     for told in told_of_a_change(&space, &mut socket).await {
         violations.push(format!("told over the websocket: {told}"));

@@ -1,9 +1,8 @@
 /**
- * The search of what cards say on a server without a search server (the
- * organizations server, on PostgreSQL): the database finds a card by the
- * letters of a word of its body, the word with a particle after it, at once,
- * and the card opens from the dialog; a card template and another
- * organization's card are not found.
+ * The search of what cards say on the organizations server, on PostgreSQL:
+ * the database finds a card by the letters of a word of its body, the word
+ * with a particle after it, at once, and the card opens from the dialog; a
+ * card template and another organization's card are not found.
  */
 import { expect, test, type APIRequestContext } from '@playwright/test';
 
@@ -47,10 +46,7 @@ async function cardWithBody(
   return ((await answer.json()) as Schemas['Card']).id;
 }
 
-test('without a search server a card is found by the letters of its body and opened', async ({
-  page,
-  baseURL,
-}) => {
+test('a card is found by the letters of its body and opened', async ({ page, baseURL }) => {
   const base = baseURL ?? '';
   const errors = watchErrors(page);
   const owner = person('db-searcher');

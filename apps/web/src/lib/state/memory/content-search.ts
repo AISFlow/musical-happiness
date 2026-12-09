@@ -1,10 +1,10 @@
 /**
  * The search of the bodies of cards and pages, for the backend in memory: as
- * the server answers `searchWorkspaceContent`, and as its search server.
+ * the server answers `searchWorkspaceContent`.
  *
  * A word matches where its letters stand in the title or the body as they
- * are, whatever the case, as the tests' fake search server matches (not by
- * the words of a language, as the real one does). Found are the cards and
+ * are, whatever the case (not by the words of a language, as the server's
+ * database does). Found are the cards and
  * pages of the boards and wikis the reader reads (a role on it, or an open
  * wiki of the workspace they work in, as on the server), of no template,
  * and no card that is a template of its board. The snippet is one piece of
@@ -13,7 +13,7 @@
  *
  * A body is read as its room has it, written into the card first
  * (`bodyFlushed`): the words just typed are found at once. The server finds
- * them once it has written the body and sent it to its search server.
+ * them once it has written the body.
  */
 import { plainText } from '../../editor/body-text.ts';
 import { hashCardNumberOf } from '../../logic/card-numbers.ts';

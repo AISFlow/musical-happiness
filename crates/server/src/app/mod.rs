@@ -359,7 +359,7 @@ struct Inner {
     request_wall: request_wall::RequestWall,
     /// Who has which file open in the editor (`file_leases`).
     file_leases: file_leases::FileLeases,
-    /// The search of bodies, on the search server if one is configured.
+    /// The search of bodies, in the database.
     search: Search,
     /// The AI assistant's client of the provider, and its limits.
     assistant: crate::ai::Assistant,

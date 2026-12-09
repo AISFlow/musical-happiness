@@ -69,10 +69,11 @@ pub(crate) type Found = (String, Vec<Place>);
 pub(crate) type Entry = (Guard, fn(&Workspace) -> Result<Found>);
 
 /// The guards of the step "names".
-pub(crate) const TEXT_GUARDS: [Entry; 3] = [
+pub(crate) const TEXT_GUARDS: [Entry; 4] = [
     (crate::yap::GUARD, crate::yap::places),
     (crate::doc_links::GUARD, crate::doc_links::places),
     (crate::trailers::GUARD, crate::trailers::places),
+    (crate::search_engines::GUARD, crate::search_engines::places),
 ];
 
 /// The guards of the step "layers".

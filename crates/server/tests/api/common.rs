@@ -292,7 +292,7 @@ impl Setup {
         self
     }
 
-    /// Points the server at a search server.
+    /// Gives the server these settings of the search: its limit and its time.
     pub(crate) fn search(mut self, settings: fvoci_server::config::search::SearchSettings) -> Self {
         self.search = Some(settings);
         self

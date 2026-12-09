@@ -1,12 +1,11 @@
-//! The search of a workspace's bodies in the database, for a server without a search
-//! server (`search_url` empty).
+//! The search of a workspace's bodies in the database.
 //!
 //! A card or a page is found if every word asked for (what was typed, split at white
 //! space) is in its title or in its body as it is written there: "환불" finds
 //! "환불규정을", and "배포하다" does not find "배포합니다". ASCII letters match in either
 //! case, and no other letter does. Those whose title holds every word come first, then
-//! the most recently changed. What the database answers is checked as what a search
-//! server answers is ([`App::check_hits`]), and a search that takes longer than its
+//! the most recently changed. What the database answers is checked one by one
+//! ([`App::check_hits`]), and a search that takes longer than its
 //! time is stopped in the database and answered with a 503.
 
 use std::sync::Arc;

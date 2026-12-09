@@ -1,9 +1,8 @@
 /**
  * Finding cards and pages by what they say, part of the data boundary
- * (`backend.ts`): the server's `searchWorkspaceContent`, which its search
- * server answers, or its database where it has none (`searchEnabled` of the
- * client configuration says so). A search that is not answered in time, or
- * whose search server cannot hold its index, is 503 `search_unavailable`.
+ * (`backend.ts`): the server's `searchWorkspaceContent`, which its database
+ * answers (`searchEnabled` of the client configuration says so). A search that
+ * is not answered in time is 503 `search_unavailable`.
  */
 
 import type { ContainerKind } from '../logic/wire.ts';

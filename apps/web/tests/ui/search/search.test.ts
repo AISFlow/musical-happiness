@@ -144,7 +144,7 @@ describe('a search session', () => {
     expect(asked.map((one) => one.ask.query)).toEqual(['word', 'words']);
   });
 
-  it('says the search server does not answer, and tries again when asked', async () => {
+  it('says the server could not answer the search, and tries again when asked', async () => {
     const { session: search, asked } = session();
     search.type('word');
     await vi.advanceTimersByTimeAsync(TYPING_PAUSE);
@@ -158,7 +158,7 @@ describe('a search session', () => {
     expect(search.status).toBe('none');
   });
 
-  it('says that a search server that cannot hold its index cannot search now, and asks again', async () => {
+  it('says the search cannot be answered now, and asks again for the next words', async () => {
     const { session: search, asked } = session();
     search.type('word');
     await vi.advanceTimersByTimeAsync(TYPING_PAUSE);

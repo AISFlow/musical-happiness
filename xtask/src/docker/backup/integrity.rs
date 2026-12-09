@@ -1,8 +1,8 @@
 //! Post-restore integrity checks for PostgreSQL 18 security, extractable attachment
 //! search text, and PIPA immutable ledgers: seeds real rows across all four PIPA
 //! registers and a minimal `.docx` attachment before `backup.sh`, verifies that
-//! `operator_audit_log` preserved every pre-backup entry and gained only the two
-//! admin-socket entries recorded by `restore.sh` (`reindex_search`, `reconcile_files`),
+//! `operator_audit_log` preserved every pre-backup entry and gained only the
+//! admin-socket entry recorded by `restore.sh` (`reconcile_files`),
 //! verifies that the other three PIPA registers and `files.search_text` survived
 //! identically, re-runs `checks::database_role` on the restored volume, verifies all four
 //! PIPA immutability triggers block live `UPDATE`/`DELETE` as role `fvoci`, verifies
@@ -37,7 +37,7 @@ pub(super) const PIPA_EXACT_TABLES: [&str; 3] = [
 ];
 
 /// Expected actions appended to `operator_audit_log` by `restore.sh` via the admin socket.
-const RESTORE_AUDIT_ACTIONS: [&str; 2] = ["reconcile_files", "reindex_search"];
+const RESTORE_AUDIT_ACTIONS: [&str; 1] = ["reconcile_files"];
 
 /// Lower bound on `public` trigger functions in the baseline schema (currently 13); a
 /// smaller count after restore indicates trigger functions were dropped or skipped.
@@ -53,7 +53,7 @@ pub(super) const ATTACHMENT_KOREAN: &str = "보관규정";
 pub(super) const ATTACHMENT_TEXT: &str = "첨부문서 보관규정 DOCX_RESTORE_W10E 확인";
 
 /// Workspace search query splitting the Korean compound plus the ASCII token to verify
-/// both `files.search_text` survival and `OpenSearch` nori reindexing after `restore.sh`.
+/// that `files.search_text` survives `restore.sh` and the search finds it there.
 pub(super) const ATTACHMENT_QUERY: &str = "보관 규정 DOCX_RESTORE_W10E";
 
 /// Runs a superuser `psql` query against `dbname` and returns trimmed stdout.
@@ -360,13 +360,13 @@ fn parse_audit_rows(output: &str) -> Result<Vec<(String, String)>> {
 }
 
 /// Verifies that every pre-backup `operator_audit_log` entry survived intact and that the
-/// only rows appended during `restore.sh` are `reconcile_files` and `reindex_search`.
+/// only row appended during `restore.sh` is `reconcile_files`.
 ///
 /// # Errors
 ///
-/// Fails if the post-restore row count does not equal `before.len() + 2`, if any
+/// Fails if the post-restore row count does not equal `before.len() + 1`, if any
 /// pre-backup entry is missing or altered, or if the newly added actions differ from
-/// `["reconcile_files", "reindex_search"]`.
+/// `["reconcile_files"]`.
 pub(super) fn verify_operator_audit_after_restore(
     before: &[(String, String)],
     after: &[(String, String)],
@@ -581,13 +581,13 @@ mod tests {
 
     #[test]
     fn parse_audit_rows_reads_id_action_pairs() {
-        let rows = parse_audit_rows("id-1|update_policies\nid-2|reindex_search\n")
+        let rows = parse_audit_rows("id-1|update_policies\nid-2|reconcile_files\n")
             .expect("valid id|action lines");
         assert_eq!(
             rows,
             vec![
                 ("id-1".to_owned(), "update_policies".to_owned()),
-                ("id-2".to_owned(), "reindex_search".to_owned()),
+                ("id-2".to_owned(), "reconcile_files".to_owned()),
             ]
         );
         assert_eq!(
@@ -603,15 +603,14 @@ mod tests {
     }
 
     #[test]
-    fn restore_audit_delta_accepts_preserved_rows_plus_reindex_and_reconcile() {
+    fn restore_audit_delta_accepts_preserved_rows_plus_reconcile() {
         let before = vec![("id-1".to_owned(), "update_policies".to_owned())];
         let after = vec![
             ("id-1".to_owned(), "update_policies".to_owned()),
-            ("id-2".to_owned(), "reindex_search".to_owned()),
             ("id-3".to_owned(), "reconcile_files".to_owned()),
         ];
         verify_operator_audit_after_restore(&before, &after)
-            .expect("pre-backup rows plus reindex_search and reconcile_files pass");
+            .expect("pre-backup rows plus reconcile_files pass");
     }
 
     #[test]
@@ -619,7 +618,7 @@ mod tests {
         let before = vec![("id-1".to_owned(), "update_policies".to_owned())];
         // Missing pre-backup row
         let missing = vec![
-            ("id-2".to_owned(), "reindex_search".to_owned()),
+            ("id-2".to_owned(), "erase_user".to_owned()),
             ("id-3".to_owned(), "reconcile_files".to_owned()),
         ];
         assert!(verify_operator_audit_after_restore(&before, &missing).is_err());
@@ -627,23 +626,21 @@ mod tests {
         // Modified action on pre-backup row
         let altered = vec![
             ("id-1".to_owned(), "erase_user".to_owned()),
-            ("id-2".to_owned(), "reindex_search".to_owned()),
             ("id-3".to_owned(), "reconcile_files".to_owned()),
         ];
         assert!(verify_operator_audit_after_restore(&before, &altered).is_err());
 
-        // Only one restore action present
-        let partial = vec![
+        // Another action than the restore's
+        let other = vec![
             ("id-1".to_owned(), "update_policies".to_owned()),
-            ("id-2".to_owned(), "reindex_search".to_owned()),
+            ("id-2".to_owned(), "erase_user".to_owned()),
         ];
-        assert!(verify_operator_audit_after_restore(&before, &partial).is_err());
+        assert!(verify_operator_audit_after_restore(&before, &other).is_err());
 
         // Duplicate pre-backup ID with extra rows violates exact post-restore count
         let duplicated = vec![
             ("id-1".to_owned(), "update_policies".to_owned()),
             ("id-1".to_owned(), "update_policies".to_owned()),
-            ("id-2".to_owned(), "reindex_search".to_owned()),
             ("id-3".to_owned(), "reconcile_files".to_owned()),
         ];
         assert!(verify_operator_audit_after_restore(&before, &duplicated).is_err());

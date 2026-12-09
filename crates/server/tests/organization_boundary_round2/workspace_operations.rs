@@ -43,7 +43,6 @@ use serde_json::{Value, json};
 use super::common::{ApiResponse, Client, PASSWORD, Setup, TestServer};
 use super::fake_anthropic::FakeAnthropic;
 use super::fake_geo::FakeGeo;
-use super::fake_search::{FakeSearch, document};
 use super::open;
 use super::routes::workspace_routes;
 
@@ -347,24 +346,22 @@ const OPERATOR_STATUSES: [(&str, u16); 22] = [
 async fn every_contract_operation_is_exercised_by_both_founders() {
     let fake = super::fake_oidc::FakeProvider::start().await;
     let smtp = super::fake_smtp::FakeSmtp::start_on(0).await;
-    let index = FakeSearch::start().await;
     let anthropic = FakeAnthropic::start().await;
     let geo = FakeGeo::start().await;
     let sns = super::fake_sns::FakeSns::start().await;
     let bridge = super::fake_accounting::FakeAccounting::start().await;
     let settings = bridge.settings();
     let site = super::fake_web::FakeWeb::start().await;
-    let server = parity_setup(&fake, &smtp, &index, &anthropic, &geo, &sns)
+    let server = parity_setup(&fake, &smtp, &anthropic, &geo, &sns)
         .configure(move |config| {
             config.accounting_data = settings;
             config.webhooks.reader_allow_private_addresses = true;
         })
         .start()
         .await;
-    fvoci_server::search::tend(&server.app).await;
     let mut first = Case::founder(&server, &smtp, "parity-first", Vec::new()).await;
     actions::exercise(&mut first).await;
-    search_content(&mut first, &index).await;
+    search_content(&mut first).await;
     ask_the_assistant(&mut first).await;
     keep_a_diary(&mut first).await;
     keep_webhooks(&mut first).await;
@@ -383,9 +380,9 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     first.assert_complete();
     let mut second = Case::founder(&server, &smtp, "parity-other", first.identifiers).await;
     actions::exercise(&mut second).await;
-    // The index now answers every search with the cards of both founders: what is the
-    // first's is forbidden to the second, as everywhere here.
-    search_content(&mut second, &index).await;
+    // Both founders' cards hold the word searched for now: what is the first's is
+    // forbidden to the second, as everywhere here.
+    search_content(&mut second).await;
     ask_the_assistant(&mut second).await;
     keep_a_diary(&mut second).await;
     keep_webhooks(&mut second).await;
@@ -457,7 +454,6 @@ fn assert_operator_parity(
 fn parity_setup(
     fake: &super::fake_oidc::FakeProvider,
     smtp: &super::fake_smtp::FakeSmtp,
-    index: &FakeSearch,
     anthropic: &FakeAnthropic,
     geo: &FakeGeo,
     sns: &super::fake_sns::FakeSns,
@@ -465,7 +461,6 @@ fn parity_setup(
     Setup::local_mode()
         .trusting_oidc_provider(&fake.certificate_der)
         .smtp(smtp.settings())
-        .search(index.settings())
         .ai(anthropic.settings())
         .geo(geo.settings())
         .mail_events(mail_events::settings(sns))
@@ -479,9 +474,9 @@ fn parity_setup(
         .with_templates()
 }
 
-/// The founder searches what cards say, on a search server that answers every search
-/// with every card planted so far, of either organization.
-async fn search_content(case: &mut Case, index: &FakeSearch) {
+/// The founder searches what cards say, where the cards of either organization hold the
+/// word searched for (`secret`).
+async fn search_content(case: &mut Case) {
     let title = format!("{} secret", case.label);
     let board = case
         .run(
@@ -501,10 +496,6 @@ async fn search_content(case: &mut Case, index: &FakeSearch) {
         .await
         .value();
     let card = case.remember(&card, "id");
-    index.plant(
-        &card,
-        document(&case.org, &case.workspace, &board, &title, ""),
-    );
     case.present("searchWorkspaceContent", &[], &card).await;
 }
 

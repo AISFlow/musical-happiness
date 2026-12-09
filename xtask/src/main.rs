@@ -35,6 +35,7 @@ mod names;
 mod notices;
 mod openapi;
 mod production;
+mod search_engines;
 mod steps;
 mod swallowed;
 mod test;
@@ -108,10 +109,10 @@ enum Command {
     /// Lists every place of every guard of `check`, those that are off included: what
     /// the change that turns one on has to clean.
     Guards,
-    /// Builds the server's and the search server's images for this machine, and the
-    /// server's once more from a source older than the build cache, starts them with
-    /// docker/compose.yaml, signs up, writes a card and finds it by search, checks what
-    /// the installation must not do, and takes it down with its volumes.
+    /// Builds the server's image for this machine, and once more from a source older
+    /// than the build cache, starts it with docker/compose.yaml, signs up, writes a card
+    /// and finds it by search, checks what the installation must not do, and takes it
+    /// down with its volumes.
     Docker {
         /// Prints the commands that put the images of this commit on GHCR instead,
         /// and runs nothing.

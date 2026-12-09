@@ -1,8 +1,8 @@
-//! The two images and their names on GHCR: `ghcr.io/fvoci/fvoci-server` and
-//! `ghcr.io/fvoci/fvoci-search`, tagged `sha-<commit>` (and later the version of a
-//! release). Each machine builds and pushes its own processor's image under
-//! `sha-<commit>-<arch>`; one list of both (a manifest list) then goes under
-//! `sha-<commit>`. Nothing here pushes: [`print_push_plan`] prints the commands.
+//! The server's image and its name on GHCR: `ghcr.io/fvoci/fvoci-server`, tagged
+//! `sha-<commit>` (and later the version of a release). Each machine builds and pushes
+//! its own processor's image under `sha-<commit>-<arch>`; one list of both processors (a
+//! manifest list) then goes under `sha-<commit>`. Nothing here pushes:
+//! [`print_push_plan`] prints the commands.
 
 use std::path::Path;
 
@@ -23,11 +23,10 @@ pub(crate) struct Name {
     pub(crate) local: String,
 }
 
-/// The names of both images of one commit, and what the build stamps into them.
+/// The names of the image of one commit, and what the build stamps into it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Names {
     pub(crate) server: Name,
-    pub(crate) search: Name,
     /// The commit, in full, with `-dirty` for a tree with uncommitted changes: what the
     /// server reports as its `commit`.
     revision: String,
@@ -85,7 +84,6 @@ impl Names {
         };
         Self {
             server: name("fvoci-server"),
-            search: name("fvoci-search"),
             revision: match tree {
                 Tree::Committed => revision.to_owned(),
                 Tree::Changed => format!("{revision}-dirty"),
@@ -127,7 +125,7 @@ fn asked(program: &str, arguments: &[&str]) -> Result<String> {
     Ok(answer.output)
 }
 
-/// The build arguments of both images: the commit and its time, which the server reports
+/// The build arguments of the image: the commit and its time, which the server reports
 /// in ping and the labels carry, and the tag.
 fn build_arguments(names: &Names) -> Vec<String> {
     let given = [
@@ -142,7 +140,7 @@ fn build_arguments(names: &Names) -> Vec<String> {
         .collect()
 }
 
-/// Builds both images for this machine's processor, with the commit and the time in
+/// Builds the image for this machine's processor, with the commit and the time in
 /// their labels.
 ///
 /// # Errors
@@ -150,18 +148,11 @@ fn build_arguments(names: &Names) -> Vec<String> {
 /// Fails if a build fails.
 pub(crate) fn build(root: &Path, names: &Names) -> Result<()> {
     let common = build_arguments(names);
-    let builds: [(&str, &Name, &[&str]); 2] = [
-        (
-            "the server's image",
-            &names.server,
-            &["--file", "docker/fvoci/Dockerfile", "."],
-        ),
-        (
-            "the search server's image",
-            &names.search,
-            &["docker/search"],
-        ),
-    ];
+    let builds: [(&str, &Name, &[&str]); 1] = [(
+        "the server's image",
+        &names.server,
+        &["--file", "docker/fvoci/Dockerfile", "."],
+    )];
     for (what, name, rest) in builds {
         say(&format!("\n==> building {what}, {}", name.local));
         let mut arguments = vec!["build", "--tag", &name.local];
@@ -184,7 +175,7 @@ pub(crate) fn print_push_plan(root: &Path) -> Result<()> {
 }
 
 fn push_plan(names: &Names) -> String {
-    let both = [&names.server, &names.search];
+    let both = [&names.server];
     let mut lines = Vec::new();
     if names.tag.ends_with("-dirty") {
         lines.push(
@@ -232,11 +223,10 @@ mod tests {
             names.server.local,
             "ghcr.io/fvoci/fvoci-server:sha-0123456789ab-arm64"
         );
-        assert_eq!(names.search.repository, "ghcr.io/fvoci/fvoci-search");
         let dirty = Names::new("0123456789abcdef0123", "", Tree::Changed, "amd64");
         assert_eq!(
-            dirty.search.local,
-            "ghcr.io/fvoci/fvoci-search:sha-0123456789ab-dirty-amd64"
+            dirty.server.local,
+            "ghcr.io/fvoci/fvoci-server:sha-0123456789ab-dirty-amd64"
         );
         assert_eq!(names.revision(), "0123456789abcdef0123");
         assert_eq!(
@@ -256,9 +246,9 @@ mod tests {
         ));
         assert!(plan.contains("docker push ghcr.io/fvoci/fvoci-server:sha-0123456789ab-arm64"));
         assert!(plan.contains(
-            "imagetools create --tag ghcr.io/fvoci/fvoci-search:sha-0123456789ab \
-             ghcr.io/fvoci/fvoci-search:sha-0123456789ab-arm64 \
-             ghcr.io/fvoci/fvoci-search:sha-0123456789ab-amd64"
+            "imagetools create --tag ghcr.io/fvoci/fvoci-server:sha-0123456789ab \
+             ghcr.io/fvoci/fvoci-server:sha-0123456789ab-arm64 \
+             ghcr.io/fvoci/fvoci-server:sha-0123456789ab-amd64"
         ));
         assert!(!plan.lines().any(|line| line.starts_with("docker login")));
     }

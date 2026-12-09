@@ -25,9 +25,9 @@ use super::{Trial, no_secret_in, no_values_in, script_output, secrets_file};
 use crate::steps::{capture, say};
 
 /// What the tables hold, table by table, as PostgreSQL's superuser counts; excluding
-/// `search_outbox` (which the restore's new index fills and drains) and
-/// `operator_audit_log` (which gains the two fail-closed admin-socket entries written by
-/// `restore.sh` and is verified separately by [`integrity`]).
+/// `search_outbox` (which no server fills now) and `operator_audit_log` (which gains
+/// the fail-closed admin-socket entry written by `restore.sh` and is verified
+/// separately by [`integrity`]).
 const COUNT_ROWS: &str = "SELECT table_name || '=' || (xpath('/row/c/text()', \
      query_to_xml(format('SELECT count(*) AS c FROM public.%I', table_name), false, true, '')))[1]::text \
      FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' \
@@ -108,14 +108,6 @@ pub(super) fn round_trip(trial: &Trial, directory: &Path) -> Result<()> {
     take_volumes_away(trial)?;
     refuses_a_volume_with_files(trial, &backup)?;
     let restored = run_script(trial, "restore.sh", &[&backup.to_string_lossy()])?;
-    let indexed = restored
-        .split_once("made anew from ")
-        .and_then(|(_, rest)| rest.split_once(' '))
-        .and_then(|(count, _)| count.parse::<u32>().ok());
-    ensure!(
-        indexed.is_some_and(|count| count > 0),
-        "restore.sh did not make the search index anew from the boards: {restored}"
-    );
     ensure!(
         restored.contains("every file the records name is in the volume"),
         "restore.sh did not find every file: {restored}"
@@ -624,7 +616,7 @@ impl Kept {
     }
 
     /// Signs in anew and verifies the plain file, `files.search_text`, reaction, star,
-    /// card body search, and post-reindex `.docx` attachment search.
+    /// card body search, and the `.docx` attachment search after the restore.
     fn check(&self, trial: &Trial, directory: &Path) -> Result<()> {
         let client = Client::new(&trial.base, directory)?;
         client.expect(
