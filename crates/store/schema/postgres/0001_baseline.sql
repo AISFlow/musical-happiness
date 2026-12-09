@@ -4612,7 +4612,10 @@ CREATE POLICY org_wall ON goals USING (
 -- done, or done of all) or from the goal owner's time entries. `current_value` is the
 -- value last synced by someone who could read the source: what is shown to a reader
 -- who cannot. A board that goes (to the trash, or for good) leaves the key result
--- with its last value and no source.
+-- with its last value and no source, and a restore does not link it again.
+-- `source_whole_workspace` is the owner's hours of the whole workspace chosen
+-- (`time_hours` with no board): a board gone sets `source_container_id` to NULL and
+-- leaves it false, so that the hours of a board are never read as the workspace's.
 CREATE TABLE goal_key_results (
     id uuid NOT NULL,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
@@ -4630,6 +4633,7 @@ CREATE TABLE goal_key_results (
     sort_order bigint NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
+    source_whole_workspace boolean NOT NULL DEFAULT false,
     CONSTRAINT goal_key_results_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT goal_key_results_title_check CHECK (char_length(title) BETWEEN 1 AND 200),
     CONSTRAINT goal_key_results_unit_check CHECK (char_length(unit) <= 24),
@@ -4644,6 +4648,10 @@ CREATE TABLE goal_key_results (
         'manual', 'board_cards_done', 'board_cards_percent', 'time_hours')),
     CONSTRAINT goal_key_results_manual_check
         CHECK (source_kind <> 'manual' OR source_container_id IS NULL),
+    CONSTRAINT goal_key_results_whole_workspace_check CHECK (
+        NOT source_whole_workspace
+        OR (source_kind = 'time_hours' AND source_container_id IS NULL)
+    ),
     CONSTRAINT goal_key_results_workspace_org_fkey
         FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
     CONSTRAINT goal_key_results_goal_org_fkey

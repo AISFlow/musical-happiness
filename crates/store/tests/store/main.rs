@@ -72,6 +72,7 @@ mod foreign_key_indexes;
 mod fsrs_cards;
 mod goal_checkins;
 mod goal_lists;
+mod goal_sources;
 mod goals;
 mod handles;
 mod image_files;

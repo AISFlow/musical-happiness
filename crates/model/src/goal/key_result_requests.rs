@@ -59,6 +59,20 @@ pub struct NewKeyResult {
     pub source: KeyResultSource,
     /// The board it reads.
     pub source_container_id: Option<String>,
+    /// Whether it reads the hours of the whole workspace: `time_hours` with no board,
+    /// as chosen ([`KeyResult::whole_workspace`]).
+    pub whole_workspace: bool,
+}
+
+impl NewKeyResult {
+    /// Whether it reads another source than `current` does (another kind, board or
+    /// scope), whose value and time of reading say nothing of the new one.
+    #[must_use]
+    pub fn reads_another_source_than(&self, current: &KeyResult) -> bool {
+        self.source != current.source
+            || self.source_container_id != current.source_container_id
+            || self.whole_workspace != current.whole_workspace
+    }
 }
 
 impl CreateKeyResult {
@@ -89,6 +103,11 @@ impl CreateKeyResult {
                 &mut refused,
             )
         };
+        let source_container_id = identifier(
+            "sourceContainerId",
+            self.source_container_id.as_deref(),
+            &mut refused,
+        );
         let result = NewKeyResult {
             title: line("title", &self.title, GOAL_TITLE_MAX_CHARS, &mut refused),
             unit: optional_line("unit", &self.unit, KEY_RESULT_UNIT_MAX_CHARS, &mut refused),
@@ -101,11 +120,8 @@ impl CreateKeyResult {
             ),
             weight: weight(self.weight.unwrap_or(1.0), &mut refused),
             source,
-            source_container_id: identifier(
-                "sourceContainerId",
-                self.source_container_id.as_deref(),
-                &mut refused,
-            ),
+            whole_workspace: source == KeyResultSource::TimeHours && source_container_id.is_none(),
+            source_container_id,
         };
         result.check_whole(BoardCheck::MustNameBoard, &mut refused);
         refused.into_result().map(|()| result)
@@ -249,7 +265,9 @@ impl PatchKeyResult {
 
 impl KeyResultChange {
     /// The key result `current` with this change made. A change of source without a
-    /// board keeps the board for `time_hours` and drops it for `manual`.
+    /// board keeps the board for `time_hours` and drops it for `manual`. A new live source
+    /// starts from the start value until it is read: a value read from another says
+    /// nothing of it; a manual one keeps the value it had unless one is sent.
     ///
     /// # Errors
     ///
@@ -262,7 +280,13 @@ impl KeyResultChange {
             None if source == KeyResultSource::Manual => None,
             None => current.source_container_id.clone(),
         };
-        let next = NewKeyResult {
+        // The whole workspace is a scope chosen, by naming no board or by taking up
+        // `time_hours` without one; a board gone to the trash leaves none chosen.
+        let chosen_anew = self.source_container_id.is_some() || source != current.source;
+        let whole_workspace = source == KeyResultSource::TimeHours
+            && board.is_none()
+            && (chosen_anew || current.whole_workspace);
+        let mut next = NewKeyResult {
             title: self.title.clone().unwrap_or_else(|| current.title.clone()),
             unit: self.unit.clone().unwrap_or_else(|| current.unit.clone()),
             start_value: self.start_value.unwrap_or(current.start_value),
@@ -271,7 +295,14 @@ impl KeyResultChange {
             weight: self.weight.unwrap_or(current.weight),
             source,
             source_container_id: board,
+            whole_workspace,
         };
+        if self.current_value.is_none()
+            && next.source.is_live()
+            && next.reads_another_source_than(current)
+        {
+            next.current_value = next.start_value;
+        }
         let mut refused = Refusals::new();
         if next.source.is_live() && self.current_value.is_some() {
             refused.refuse(

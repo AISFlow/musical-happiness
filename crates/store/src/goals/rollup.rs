@@ -104,15 +104,17 @@ fn count_as_value(count: i64) -> f64 {
 }
 
 /// The span of `kr`'s hours, if it reads hours and `reader` is the goal's owner, who
-/// alone reads their own time, and reads the container it is on.
+/// alone reads their own time, and reads the container it is on. A key result whose board
+/// went (to the trash, or for good) reads no hours: its scope was that board, never the
+/// whole workspace, and it keeps the value last read.
 fn hours_span(goal: &Goal, kr: &KeyResult, reader: &GoalReader) -> Option<HoursSpan> {
     if kr.source != KeyResultSource::TimeHours || goal.owner_user_id != reader.user_id {
         return None;
     }
-    if let Some(container) = kr.source_container_id.as_deref()
-        && !reader.reads(container)
-    {
-        return None;
+    match kr.source_container_id.as_deref() {
+        Some(container) if !reader.reads(container) => return None,
+        None if !kr.whole_workspace => return None,
+        _ => {}
     }
     Some(HoursSpan {
         from: goal.start_date.as_deref().and_then(utc_day_start),
