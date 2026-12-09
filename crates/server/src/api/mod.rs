@@ -1,6 +1,4 @@
-//! The HTTP API, all of it under `/api/v1`.
-//!
-//! One module per area, each with a `routes()` function; [`router`] puts them together.
+//! The HTTP API under `/api/v1`: one module per area with `routes()`, assembled by [`router`].
 
 mod access;
 mod account_deletion;
@@ -67,6 +65,7 @@ mod operator_mail;
 mod org;
 mod org_admin;
 mod org_ai;
+mod org_deletion;
 mod org_geo;
 mod org_oidc_domains;
 mod org_webhooks;
@@ -74,6 +73,7 @@ mod organizations;
 mod overview;
 mod page_comments;
 mod page_versions;
+mod passkeys;
 mod password_reset;
 mod plans;
 mod public_links;
@@ -138,10 +138,9 @@ use limits::{
 use crate::app::{App, Device};
 use crate::error::{AppError, Reason};
 
-/// The header that shows a request was sent by a script of the server's own pages, and
-/// its value. A browser does not let another site's page set it, which is one half of
-/// the API's protection against cross-site request forgery; see
-/// [`guard_against_forgery`].
+/// The header that shows a request was sent by a script of the server's own pages, and its
+/// value. A browser does not let another site's page set it, which is one half of the API's
+/// protection against cross-site request forgery; see [`guard_against_forgery`].
 const HEADER_REQUESTED_WITH: &str = "X-Requested-With";
 const HEADER_REQUESTED_WITH_XML: &str = "XMLHttpRequest";
 
@@ -226,6 +225,8 @@ fn routes() -> Routes {
         .merge(onboarding::routes())
         .merge(org::routes())
         .merge(org_admin::routes())
+        .merge(org_deletion::routes())
+        .merge(passkeys::routes())
         .merge(org_ai::routes())
         .merge(org_geo::routes())
         .merge(org_oidc_domains::routes())
@@ -284,11 +285,10 @@ fn unauthenticated_routes() -> OpenApiRouter<App> {
 
 /// The routes under `/api/v1`.
 ///
-/// Every request that changes something is checked for cross-site request forgery, and
-/// responses are marked as not cacheable unless a handler set its own policy. Request bodies are limited: to
-/// `max_request_bytes` where a route takes JSON and the request has a session, to less
-/// where no session is needed, none is claimed, or the claimed one does not exist. The
-/// routes that take files are outside these limits.
+/// Every request that changes something is checked for cross-site request forgery, and a
+/// response is not cacheable unless its handler says so. Request bodies are limited: to
+/// `max_request_bytes` where a route takes JSON with a session, to less where no session is
+/// needed, none is claimed, or the claimed one does not exist. Uploads are outside them.
 pub fn router(app: &App) -> Router<App> {
     let session_limit = SessionBodyLimit {
         app: app.clone(),
