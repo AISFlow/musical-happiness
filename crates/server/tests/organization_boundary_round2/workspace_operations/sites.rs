@@ -1,6 +1,6 @@
 //! A wiki of the founder's published as a site: its settings, what anybody reads and
-//! finds of it, one of its files, and its copy into the founder's own workspace; all of
-//! this organization, and naming nobody.
+//! finds of it, the file its page shows, and its copy into the founder's own workspace;
+//! all of this organization, and naming nobody.
 
 use reqwest::multipart::{Form, Part};
 use serde_json::json;
@@ -33,6 +33,11 @@ pub(super) async fn exercise(case: &mut Case) {
     ));
     let uploaded = case.send("uploadFile", request).await.value();
     let file = case.remember(&uploaded, "fileId");
+    // The page shows the file: a site serves only the files its pages show.
+    let shown = json!({"type": "doc", "content": [{"type": "file", "attrs": {"fileId": file}}]});
+    let of_page = &[("wikiId", wiki.as_str()), ("pageId", page.as_str())];
+    let patch = json!({"readAt": made["updatedAt"], "body": shown});
+    case.run("patchPage", of_page, patch).await;
 
     case.run("getPublicSiteSettings", at, json!({})).await;
     let slug = format!("{}-site", case.label);
