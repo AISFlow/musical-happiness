@@ -18,6 +18,7 @@
  * mean is that sum over the count, taken from the scaled sum where the whole
  * is too large, so it is finite wherever the values are.
  */
+import { computedNumber } from '$lib/logic/computed.svelte.ts';
 import { cardProperty, plainPropertyValue, type Card } from '$lib/logic/wire.ts';
 
 import type { Bucket } from './insights-math.ts';
@@ -45,10 +46,13 @@ export interface NumberLine {
   stats: NumberStats;
 }
 
-/** The value of a card's number property; undefined where there is no finite one. */
+/**
+ * The value of a card's number property, or the number the server computed for a
+ * formula or a rollup; undefined where there is no finite one.
+ */
 export function numberOf(card: Card, propertyId: string): number | undefined {
   const plain = plainPropertyValue(cardProperty(card, propertyId));
-  if (typeof plain !== 'string' || plain.trim() === '') return undefined;
+  if (typeof plain !== 'string' || plain.trim() === '') return computedNumber(card.id, propertyId);
   const value = Number.parseFloat(plain);
   return Number.isFinite(value) ? value : undefined;
 }

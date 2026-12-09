@@ -4,10 +4,11 @@
 //! author could still make its card by hand, and what its body is. A run that is not let
 //! through, or whose card cannot be made, is skipped to the template's next run, so that
 //! it is not the first due row of every sweep after it, ahead of the templates that can
-//! run. A run that failed for a reason that passes (the database, or boards paired while
-//! the run waited for them) stays due for the next sweep.
+//! run. A run that failed for a reason that passes (the database did not answer in its
+//! time, a deadlock or a conflict rolled it back, or boards were paired while the run
+//! waited for them) stays due for the next sweep, and so do the later runs of its board.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Display;
 use std::future::Future;
 
@@ -17,18 +18,24 @@ use fvoci_model::{Block, Body, Container, ContainerKind, clear_values_of_another
 use super::row::{TEMPLATE_COLUMNS, build_card_block, template_from_row};
 use crate::Store;
 use crate::blocks::{self, Written};
-use crate::board_automations::settle_written;
 use crate::body_versions::BodyWrite;
 use crate::card_room;
 use crate::card_values;
 use crate::containers;
-use crate::db::{Id, OptTime, RowLock, Scope, Time};
+use crate::db::{Id, OptTime, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::Telling;
 use crate::relation_sync::{self, MAX_LOCK_ATTEMPTS, SyncAttempt};
 
-/// Maximum due recurring templates processed in a single sweep tick.
+/// The most characters of why a run was skipped that its template keeps.
+const SKIP_REASON_CHARS: usize = 300;
+
+/// Maximum due recurring templates processed in a single sweep tick. The server sweeps
+/// once a minute, so it makes at most 50 cards a minute, 72,000 a day, across every
+/// organization. A tick takes the due runs round-robin by organization, each one's
+/// oldest first: with `n` organizations due, the `k`-th run of one is made within
+/// `ceil(k * n / 50)` ticks, whatever another has due.
 pub const TEMPLATE_SWEEP_LIMIT: usize = 50;
 
 /// One card a template made in [`Store::sweep_due_card_templates`], with its tenant context
@@ -70,14 +77,15 @@ pub enum DueRun {
 
 impl Store {
     /// Materializes up to `limit.min(TEMPLATE_SWEEP_LIMIT)` due recurring board card
-    /// templates where `next_run_at <= now_millis`, oldest due first, each in its own
-    /// transaction that claims it with `FOR UPDATE SKIP LOCKED` and advances
-    /// `next_run_at` with the card it makes.
+    /// templates where `next_run_at <= now_millis`, round-robin by organization and each
+    /// one's oldest due first, each in its own transaction that claims it with
+    /// `FOR UPDATE SKIP LOCKED` and advances `next_run_at` with the card it makes.
     ///
     /// `admit` says of each whether its run makes its card ([`DueRun`]), with a future
     /// that holds what it needs of the template; a run it skips, and one whose card
     /// cannot be made, is skipped to the template's next run. A run `admit` fails, or
-    /// that fails for a reason that passes, stays due.
+    /// that fails for a reason that passes, stays due, and so do the later runs of its
+    /// board in this sweep: a board held past the lock's timeout is not waited for again.
     ///
     /// # Errors
     ///
@@ -99,10 +107,17 @@ impl Store {
         }
         let candidates = self.due_card_templates(now_millis, bounded).await?;
         let mut materialized = Vec::with_capacity(candidates.len());
+        let mut held_up = HashSet::new();
         for (org_id, template_id, board_id) in candidates {
+            if held_up.contains(&board_id) {
+                continue;
+            }
             let run = self
                 .run_due_card_template(&org_id, &board_id, &template_id, now_millis, &admit)
                 .await;
+            if matches!(&run, Err(error) if error.passes()) {
+                held_up.insert(board_id.clone());
+            }
             match run {
                 Ok(Some(item)) => materialized.push(item),
                 Ok(None) => {}
@@ -119,7 +134,8 @@ impl Store {
     }
 
     /// The organization, identifier and board of the recurring templates due at
-    /// `now_millis` on live boards, at most `limit`, oldest due first.
+    /// `now_millis` on live boards, at most `limit`: the oldest due of each organization
+    /// first, then the second oldest of each, and so on ([`TEMPLATE_SWEEP_LIMIT`]).
     async fn due_card_templates(
         &self,
         now_millis: i64,
@@ -127,7 +143,10 @@ impl Store {
     ) -> Result<Vec<(String, String, String)>, StoreError> {
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
-                "SELECT b.org_id, b.id, b.board_id FROM board_card_templates AS b \
+                "SELECT org_id, id, board_id FROM (SELECT b.org_id, b.id, b.board_id, \
+                 b.next_run_at, row_number() OVER \
+                 (PARTITION BY b.org_id ORDER BY b.next_run_at, b.id) AS turn \
+                 FROM board_card_templates AS b \
                  JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.board_id \
                  JOIN workspaces AS t ON t.org_id = c.org_id AND t.id = c.workspace_id \
                  JOIN organizations AS o ON o.id = t.org_id \
@@ -137,8 +156,8 @@ impl Store {
                 .push(
                     " AND c.kind = 'board' AND c.is_template = false \
                      AND t.deleted_at IS NULL AND o.deleted_at IS NULL \
-                     AND o.is_system = false AND t.is_system = false \
-                     ORDER BY b.next_run_at ASC, b.id ASC LIMIT ",
+                     AND o.is_system = false AND t.is_system = false) AS due \
+                     ORDER BY turn, next_run_at, id LIMIT ",
                 )
                 .bind(limit);
             scope
@@ -189,7 +208,7 @@ impl Store {
             Ok(DueRun::Skip(reason)) => {
                 skipped(&reason);
                 org_store
-                    .skip_due_run(board_id, template_id, now_millis)
+                    .skip_due_run(board_id, template_id, now_millis, &reason)
                     .await?;
                 return Ok(None);
             }
@@ -210,8 +229,13 @@ impl Store {
         {
             Err(error) if !error.passes() => {
                 skipped(&error);
+                // What the database refused is told to nobody but the log.
+                let reason = match error {
+                    StoreError::Database(_) => "its card could not be made".to_owned(),
+                    refused => refused.to_string(),
+                };
                 org_store
-                    .skip_due_run(board_id, template_id, now_millis)
+                    .skip_due_run(board_id, template_id, now_millis, &reason)
                     .await?;
                 Ok(None)
             }
@@ -245,16 +269,19 @@ impl Store {
         Err(StoreError::PairingsChanged)
     }
 
-    /// Skips the due run of a template to its next run, if it is still due.
+    /// Skips the due run of a template to its next run, if it is still due, and keeps
+    /// why on the template ([`BoardCardTemplate::skipped`]).
     async fn skip_due_run(
         &self,
         board_id: &str,
         template_id: &str,
         now_millis: i64,
+        reason: &str,
     ) -> Result<(), StoreError> {
         self.transaction(async |scope| {
             containers::lock_container(scope, board_id).await?;
-            claim_due_run(scope, board_id, template_id, now_millis, None).await?;
+            let run = (template_id, now_millis);
+            claim_due_run(scope, board_id, run, None, Some(reason)).await?;
             Ok(())
         })
         .await
@@ -263,14 +290,21 @@ impl Store {
 
 impl StoreError {
     /// Whether a run that failed with this may make its card when it is tried again: the
-    /// database did not answer, or boards were paired while the run waited for them.
+    /// database did not answer, or not in its time (SQLSTATE `08`, `53`, `57`: a lost
+    /// connection, a full server, a statement canceled; `55P03`: a lock not had within
+    /// the transaction's `lock_timeout`), a deadlock or a conflict rolled the run back
+    /// (`40`), or boards were paired while the run waited for them.
     fn passes(&self) -> bool {
-        self.is_busy()
-            || matches!(
-                self,
-                Self::PairingsChanged
-                    | Self::Database(sqlx::Error::PoolClosed | sqlx::Error::Io(_))
-            )
+        match self {
+            Self::PairingsChanged
+            | Self::Database(sqlx::Error::PoolClosed | sqlx::Error::Io(_)) => true,
+            Self::Database(sqlx::Error::Database(error)) => error.code().is_some_and(|code| {
+                ["08", "40", "53", "55P03", "57"]
+                    .iter()
+                    .any(|passing| code.starts_with(passing))
+            }),
+            other => other.is_busy(),
+        }
     }
 }
 
@@ -295,14 +329,8 @@ async fn claim_and_make(
         return Ok(SyncAttempt::Done(None));
     }
     // The template as it was let through: one written since waits for the next sweep.
-    let claimed = claim_due_run(
-        scope,
-        board_id,
-        &template.id,
-        now_millis,
-        Some(template.updated_at),
-    )
-    .await?;
+    let run = (template.id.as_str(), now_millis);
+    let claimed = claim_due_run(scope, board_id, run, Some(template.updated_at), None).await?;
     let Some((claimed, scheduled_at)) = claimed else {
         return Ok(SyncAttempt::Done(None));
     };
@@ -317,15 +345,16 @@ async fn claim_and_make(
         .map(SyncAttempt::Done)
 }
 
-/// Claims the due run of a template, if it is due at `now_millis` and nobody else holds
-/// it (and, given `updated_at`, it is as it was then), and advances it past
-/// `now_millis` and the time it was due: the template, and when its run was due.
+/// Claims the due run `(template, now_millis)` of a template, if it is due then and
+/// nobody else holds it (and, given `updated_at`, it is as it was then), and advances it
+/// past `now_millis` and the time it was due, keeping why it made no card where it was
+/// `skipped`: the template, and when its run was due.
 async fn claim_due_run(
     scope: &mut Scope<'_>,
     board_id: &str,
-    template_id: &str,
-    now_millis: i64,
+    (template_id, now_millis): (&str, i64),
     updated_at: Option<i64>,
+    skipped: Option<&str>,
 ) -> Result<Option<(BoardCardTemplate, i64)>, StoreError> {
     let mut claim_sql = scope.sql([
         "SELECT ",
@@ -354,9 +383,12 @@ async fn claim_due_run(
     let scheduled_at = template.next_run_at.unwrap_or(now_millis);
     let next_run_at = recurrence.next_run_after(now_millis.max(scheduled_at));
 
+    let reason: Option<String> = skipped.map(|why| why.chars().take(SKIP_REASON_CHARS).collect());
     let mut advance_sql = scope.sql("UPDATE board_card_templates SET next_run_at = ");
     advance_sql
         .bind(OptTime(next_run_at))
+        .push_bind(", skipped_at = ", OptTime(skipped.map(|_| now_millis)))
+        .push_bind(", skip_reason = ", Param::OptText(reason))
         .push_bind(", updated_at = ", Time(now_millis))
         .push_bind(" WHERE id = ", Id(template_id))
         .push_bind(" AND board_id = ", Id(board_id));
@@ -410,15 +442,9 @@ impl DueCard<'_> {
                 .await?;
         card_room::refresh_renumbered(scope, std::slice::from_mut(&mut card)).await?;
         card_values::check_named_cards(scope, &named).await?;
-        let synced = relation_sync::sync_cards_after_write(
-            scope,
-            &[(None, card.clone())],
-            locked,
-            &author_id,
-        )
-        .await?;
-        let mut extra_changed = settle_written(scope, std::slice::from_mut(&mut card)).await?;
-        extra_changed.extend(synced);
+        let written = std::slice::from_mut(&mut card);
+        let mut extra_changed =
+            relation_sync::settle_and_sync(scope, written, None, locked, &author_id).await?;
         extra_changed.extend(card_room::take_renumbered(scope, [card.id.as_str()]).await?);
 
         Ok(Some(SweptCard {

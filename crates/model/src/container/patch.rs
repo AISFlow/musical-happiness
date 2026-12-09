@@ -9,8 +9,9 @@ use super::{Container, ContainerVisibility, MinimumRole};
 use crate::JsonMap;
 use crate::board_ops::DoneWhen;
 use crate::card_property::{
-    CardPropertyDefinition, CardPropertyError, PropertyType, validate_card_property_definitions,
+    CardPropertyDefinition, CardPropertyError, PropertyType, validate_card_property_shapes,
 };
+use crate::formula::rename_references;
 
 /// A partial update of a `Container`. Absent members leave the board unchanged.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, utoipa::ToSchema)]
@@ -74,14 +75,16 @@ pub struct ContainerPatch {
 }
 
 impl ContainerPatch {
-    /// Checks the card property definitions the patch sets. Applying the patch would
-    /// drop a definition without an `id` silently; a client that sends one is told.
+    /// Checks the card property definitions the patch sets, each on its own. Applying
+    /// the patch would drop a definition without an `id` silently; a client that sends
+    /// one is told. What their formulas and rollups read is checked of the board the
+    /// patch makes, when it is stored.
     ///
     /// # Errors
     ///
-    /// Returns the error of [`validate_card_property_definitions`].
+    /// Returns the error of [`validate_card_property_shapes`].
     pub fn validate(&self) -> Result<(), CardPropertyError> {
-        validate_card_property_definitions(&self.updated_card_properties)
+        validate_card_property_shapes(&self.updated_card_properties)
     }
 
     /// Applies the patch to `container`.
@@ -147,12 +150,40 @@ impl ContainerPatch {
         for id in &self.deleted_card_properties {
             by_id.remove(id);
         }
+        let mut renamed: Vec<(String, String)> = Vec::new();
+        let mut supplied_formulas: HashSet<&str> = HashSet::new();
         for property in &self.updated_card_properties {
             if !property.id.is_empty() {
-                if !by_id.contains_key(&property.id) {
-                    order.push(property.id.clone());
+                match by_id.get(&property.id) {
+                    None => {
+                        order.push(property.id.clone());
+                        if property.formula.is_some() {
+                            supplied_formulas.insert(property.id.as_str());
+                        }
+                    }
+                    Some(before) => {
+                        if before.name != property.name {
+                            renamed.push((before.name.clone(), property.name.clone()));
+                        }
+                        if property.formula.is_some() && before.formula != property.formula {
+                            supplied_formulas.insert(property.id.as_str());
+                        }
+                    }
                 }
                 by_id.insert(property.id.clone(), property.clone());
+            }
+        }
+        // A formula names properties by their names: a renamed one is named anew, every
+        // rename at once, against the names from before the patch. Formulas added or
+        // edited in the same patch already target the post-patch names.
+        if !renamed.is_empty() {
+            for property in by_id.values_mut() {
+                if !supplied_formulas.contains(property.id.as_str())
+                    && let Some(text) = &property.formula
+                    && let Some(renamed) = rename_references(text, &renamed)
+                {
+                    property.formula = Some(renamed);
+                }
             }
         }
         // An identifier can be in `order` twice if the patch deletes it and adds it back.

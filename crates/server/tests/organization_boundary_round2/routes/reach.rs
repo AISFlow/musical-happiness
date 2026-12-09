@@ -7,12 +7,20 @@ use serde_json::json;
 use crate::answer;
 use crate::common::ApiResponse;
 
-/// Whether a workspace guest's empty FSRS list or TSV export matches expectations.
+/// Whether a workspace guest's empty FSRS list or TSV export, or the notes a question
+/// finds in the wikis the guest reads, none here, match expectations.
 pub(super) fn guest_fsrs_empty(
     operation: &str,
     hidden: &ApiResponse,
     absent_status: StatusCode,
 ) -> Option<bool> {
+    if operation == "queryNotes" {
+        return Some(
+            hidden.status == StatusCode::OK
+                && answer(hidden).1 == json!({"notes": [], "truncated": false})
+                && absent_status == StatusCode::NOT_FOUND,
+        );
+    }
     if operation == "listFsrsCards" {
         return Some(
             hidden.status == StatusCode::OK
@@ -58,6 +66,15 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "getPage",
     "patchPage",
     "deletePage",
+    "getPageProperties",
+    "putPageProperties",
+    "createPageFromStub",
+    "exportObsidianVault",
+    "importObsidianVault",
+    "getUnlinkedMentions",
+    "linkUnlinkedMention",
+    "exportCanvas",
+    "importCanvas",
     "getPageComments",
     "createPageComment",
     "patchPageComment",
@@ -227,6 +244,8 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "getBoardCardPreviews",
     "getBoardViews",
     "getBoardSnapshot",
+    "getBoardComputed",
+    "previewBoardFormula",
     "getBoardView",
     "patchBoardView",
     "deleteBoardView",

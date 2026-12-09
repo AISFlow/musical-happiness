@@ -2,8 +2,10 @@
 
 mod row;
 mod sweep;
+mod trash;
 
 pub use sweep::{DueCardTemplate, DueRun, SweptCard, TEMPLATE_SWEEP_LIMIT};
+pub(crate) use trash::{bring_back, keep_with_trashed};
 
 use std::collections::BTreeSet;
 
@@ -21,7 +23,6 @@ use row::{TEMPLATE_COLUMNS, build_card_block, recurrence_columns, template_from_
 
 use crate::Store;
 use crate::blocks::{self, Written};
-use crate::board_automations::settle_written;
 use crate::body_versions::BodyWrite;
 use crate::card_room;
 use crate::card_values;
@@ -129,7 +130,8 @@ impl Store {
                 .push_bind(", ", OptId(user_id))
                 .push_bind(", ", Time(now_millis))
                 .push_bind(", ", Time(now_millis))
-                .push(")");
+                // A template made anew has skipped no run.
+                .push(", NULL, NULL)");
             scope.execute(sql).await?;
             find_template(scope, board_id, &id)
                 .await?
@@ -138,7 +140,9 @@ impl Store {
         .await
     }
 
-    /// Applies `patch` to `template_id` on `board_id` under board lock.
+    /// Applies `patch` to `template_id` on `board_id` under board lock, saved by
+    /// `user_id`: its author from now on, in whose name its runs make their cards, and a
+    /// run skipped before is forgotten.
     ///
     /// # Errors
     ///
@@ -149,6 +153,7 @@ impl Store {
         board_id: &str,
         template_id: &str,
         patch: &BoardCardTemplatePatch,
+        user_id: &str,
         now_millis: i64,
     ) -> Result<BoardCardTemplate, StoreError> {
         patch.check_request()?;
@@ -213,6 +218,8 @@ impl Store {
                 .push_bind(", recurrence_time = ", Param::OptText(rec_fields.2))
                 .push_bind(", recurrence_tz = ", Param::OptText(rec_fields.3))
                 .push_bind(", next_run_at = ", OptTime(next_run_at))
+                .push_bind(", created_by = ", OptId(user_id))
+                .push(", skipped_at = NULL, skip_reason = NULL")
                 .push_bind(", updated_at = ", Time(now_millis))
                 .push_bind(" WHERE id = ", Id(template_id))
                 .push_bind(" AND board_id = ", Id(board_id));
@@ -358,11 +365,9 @@ async fn instantiate_attempt(
     let named = blocks::insert_block_at(scope, &mut card, user_id, Some(now_millis), how).await?;
     card_room::refresh_renumbered(scope, std::slice::from_mut(&mut card)).await?;
     card_values::check_named_cards(scope, &named).await?;
-    let synced =
-        relation_sync::sync_cards_after_write(scope, &[(None, card.clone())], &locked, user_id)
-            .await?;
-    let mut extra_changed = settle_written(scope, std::slice::from_mut(&mut card)).await?;
-    extra_changed.extend(synced);
+    let written = std::slice::from_mut(&mut card);
+    let mut extra_changed =
+        relation_sync::settle_and_sync(scope, written, None, &locked, user_id).await?;
     extra_changed.extend(card_room::take_renumbered(scope, [card.id.as_str()]).await?);
     Ok(SyncAttempt::Done((card, extra_changed)))
 }

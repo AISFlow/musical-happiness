@@ -16,7 +16,7 @@ use fvoci_model::{Block, BlockType};
 use crate::Store;
 use crate::blocks::{LAST_COMMENT_AT_COLUMN, fetch_blocks, select_blocks};
 use crate::db::{Id, Param, Row, Scope};
-use crate::error::StoreError;
+use crate::error::{StoreError, Taken};
 
 /// Maximum board IDs bound per prefix lookup statement.
 const PREFIX_LOOKUP_CHUNK: usize = 500;
@@ -254,4 +254,17 @@ fn number_from(number: i64) -> Result<u32, StoreError> {
             column: "number",
             reason: format!("{number} is no card number"),
         })
+}
+
+/// Reads the violation of the unique index of a workspace's card ID prefixes, by a board
+/// stored, changed, or brought back from the trash after another took its prefix.
+pub(crate) fn prefix_taken(error: StoreError) -> StoreError {
+    match error {
+        StoreError::Database(sqlx::Error::Database(found))
+            if found.constraint() == Some("containers_workspace_card_id_prefix_idx") =>
+        {
+            StoreError::Conflict(Taken::CardIdPrefix)
+        }
+        other => other,
+    }
 }

@@ -513,14 +513,15 @@ async fn a_card_moved_to_another_column_has_one_line_of_its_property() {
         &board_id,
         &ContainerPatch {
             updated_card_properties: vec![CardPropertyDefinition {
-                id: "status".to_owned(),
-                name: "Status".to_owned(),
-                property_type: PropertyType::Select,
                 options: vec![
                     PropertyOption::new(todo.clone(), "Todo", PropertyColor::Gray),
                     PropertyOption::new(done.clone(), "Done", PropertyColor::Green),
                 ],
-                ..CardPropertyDefinition::default()
+                ..CardPropertyDefinition::new(
+                    "status".to_owned(),
+                    "Status".to_owned(),
+                    PropertyType::Select,
+                )
             }],
             ..ContainerPatch::default()
         },

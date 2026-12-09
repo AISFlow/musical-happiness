@@ -1,6 +1,7 @@
 //! Runs of recurring card templates that cannot make their card: one that fails is
-//! skipped, never retried every minute ahead of every other template, and nothing is
-//! made in the name of an author who may no longer make it.
+//! skipped, never retried every minute ahead of every other template, and told on the
+//! template; nothing is made in the name of an author who may no longer make it, and
+//! whoever saves the template next is its author.
 
 use fvoci_model::{Container, ContainerRole, new_id};
 use reqwest::StatusCode;
@@ -118,6 +119,30 @@ async fn a_template_makes_no_card_for_an_author_who_left_the_board() {
     assert!(
         after["nextRunAt"].as_i64().is_none_or(|next| next > due_at),
         "the run is not left due: {after}"
+    );
+    let reason = after["skipped"]["reason"].as_str().unwrap_or_default();
+    assert!(!reason.is_empty(), "the template tells of the run: {after}");
+
+    // Saved by an editor of the board, the template is theirs and runs in their name.
+    let me = ts.client.me().await;
+    let saved: Value = ts
+        .client
+        .patch(
+            &format!("{TEST_WS}/boards/{}/card-templates/{theirs}", shared.id),
+            &json!({"name": "Ours"}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(saved["createdBy"], json!(me.id), "{saved}");
+    assert_eq!(saved.get("skipped"), None, "{saved}");
+    let next = saved["nextRunAt"].as_i64().expect("still recurring");
+    assert_eq!(
+        ts.app
+            .sweep_due_card_templates(next)
+            .await
+            .expect("the sweep runs"),
+        1,
+        "the run makes its card in the name of whoever saved the template"
     );
     ts.teardown().await;
 }

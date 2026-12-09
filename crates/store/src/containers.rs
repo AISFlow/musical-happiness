@@ -18,7 +18,7 @@ use crate::Store;
 pub(crate) use crate::container_team_access::inherited_members_source;
 use crate::db::{FromRow, Id, LockRank, OptId, Param, Row, RowLock, Scope, Sql, Time};
 use crate::error::StoreError;
-use crate::{block_derived, container_kinds, members, subscriptions};
+use crate::{block_derived, card_numbers, container_kinds, members, subscriptions};
 
 /// The order of a list of boards read through the alias `b`: by when they were made,
 /// and by identifier where that is the same.
@@ -646,7 +646,12 @@ pub(crate) async fn insert_container(
             )
             .push_bind(", updated_at = ", Time(container.updated_at))
             .push_bind(" WHERE id = ", Id(&container.id));
-        if scope.execute(sql).await? == 0 {
+        if scope
+            .execute(sql)
+            .await
+            .map_err(card_numbers::prefix_taken)?
+            == 0
+        {
             return Err(StoreError::not_found(format_args!(
                 "board ID={}",
                 container.id
@@ -694,7 +699,10 @@ pub(crate) async fn insert_container_row(
         .push_bind(", ", Param::opt_jsonb(container.done_when.as_ref())?)
         .push_bind(", ", Param::OptText(container.card_id_prefix.clone()))
         .push(")");
-    scope.execute(sql).await?;
+    scope
+        .execute(sql)
+        .await
+        .map_err(card_numbers::prefix_taken)?;
     Ok(())
 }
 

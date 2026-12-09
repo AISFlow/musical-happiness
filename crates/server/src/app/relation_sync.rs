@@ -47,7 +47,9 @@ impl App {
     /// pairs, or one whose pairing it disconnects. A pairing that stays as it was asks
     /// nothing of its target, unless the patch names its reciprocal property anew; one
     /// disconnected from a board that is no longer there (in the trash, or gone) asks
-    /// nothing of it either, so that the board left behind stays its editors'.
+    /// nothing of it either, so that the board left behind stays its editors'. Which
+    /// boards those are is told from the board as read here, so a patch of its card
+    /// properties is applied only while its pairings are still those.
     ///
     /// Returns `(updated_board, reciprocally_updated_boards, cards_whose_links_were_mirrored)`:
     /// a pair made anew is two-way for the links its halves held before.
@@ -69,8 +71,12 @@ impl App {
             .await
             .or_missing("board")?;
         let (pairing, disconnecting) = touched_paired_boards(&before, patch);
-        let touches_self_pairing = touches_any_pairing(&before, patch);
-        if pairing.is_empty() && disconnecting.is_empty() && !touches_self_pairing {
+        let pairs = !(pairing.is_empty() && disconnecting.is_empty())
+            || touches_any_pairing(&before, patch);
+        if !pairs
+            && patch.updated_card_properties.is_empty()
+            && patch.deleted_card_properties.is_empty()
+        {
             let updated = self
                 .store()
                 .patch_container(container_id, patch, user_id)
@@ -78,7 +84,7 @@ impl App {
             return Ok((updated, Vec::new(), Vec::new()));
         }
 
-        if before.kind != ContainerKind::Board || before.is_template {
+        if pairs && (before.kind != ContainerKind::Board || before.is_template) {
             let mut refused = Refusals::new();
             refused.refuse(
                 "updatedCardProperties",
@@ -104,9 +110,12 @@ impl App {
             .await?;
         }
 
+        // Every patch of the board's properties is checked against its pairings as they
+        // were read here: one paired or unpaired since is refused (409), having written
+        // nothing of a board not checked.
         let result = self
             .store()
-            .patch_container_syncing_relations(container_id, patch, user_id)
+            .patch_container_syncing_relations(container_id, patch, user_id, Some(&before))
             .await?;
         Ok(result)
     }

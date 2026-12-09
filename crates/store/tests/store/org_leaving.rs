@@ -129,7 +129,7 @@ async fn course_with_progress(
                 title: "leaving exam".to_owned(),
                 exam_date: None,
                 max_score: 100.0,
-                description: String::new(),
+                ..NewCourseExam::default()
             }
             .check_request()
             .expect("valid exam"),

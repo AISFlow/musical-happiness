@@ -319,6 +319,11 @@ impl App {
                     .write_form_quota(mail)
                     .await
             }
+            MailKind::BookingConfirmation => {
+                self.in_mail_organization(mail)?
+                    .write_booking_confirmation(mail)
+                    .await
+            }
             MailKind::EduVerification => {
                 self.in_mail_organization(mail)?
                     .write_edu_verification(mail, fence)

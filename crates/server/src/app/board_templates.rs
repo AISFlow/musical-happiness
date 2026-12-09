@@ -13,11 +13,12 @@ use crate::error::{AppError, OrMissing};
 use crate::permissions::ContainerPermission;
 
 /// Refusal when the caller cannot manage board card templates.
-pub const MANAGE_CARD_TEMPLATES_DENIED: &str = "access denied to manage board card templates";
+pub(crate) const MANAGE_CARD_TEMPLATES_DENIED: &str =
+    "access denied to manage board card templates";
 /// Refusal when the caller cannot read board card templates.
-pub const VIEW_CARD_TEMPLATES_DENIED: &str = "access denied to board card templates";
+pub(crate) const VIEW_CARD_TEMPLATES_DENIED: &str = "access denied to board card templates";
 /// Refusal when the caller cannot instantiate a card from a template.
-pub const INSTANTIATE_CARD_TEMPLATE_DENIED: &str = "access denied to create card";
+pub(crate) const INSTANTIATE_CARD_TEMPLATE_DENIED: &str = "access denied to create card";
 
 impl App {
     /// Lists all card templates on `board_id`, default first then oldest first.
@@ -86,7 +87,8 @@ impl App {
         Ok(created)
     }
 
-    /// Updates an existing card template on `board_id`.
+    /// Updates an existing card template on `board_id`, which makes the caller its author:
+    /// its recurring runs make their cards in their name, as they could by hand.
     ///
     /// # Errors
     ///
@@ -114,7 +116,7 @@ impl App {
             self.check_template_body(board, markdown).await?;
         }
         self.store()
-            .update_board_card_template(&board.id, template_id, patch, now_millis())
+            .update_board_card_template(&board.id, template_id, patch, on.user_id(), now_millis())
             .await
             .or_missing("card template")
     }

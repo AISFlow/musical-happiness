@@ -30,15 +30,12 @@ const DONE: &str = "done";
 
 pub(crate) fn status() -> CardPropertyDefinition {
     CardPropertyDefinition {
-        id: STATUS.to_owned(),
-        name: "Status".to_owned(),
-        property_type: PropertyType::Select,
         options: vec![
             PropertyOption::new(DONE.to_owned(), "Done", PropertyColor::Green),
             PropertyOption::new(TODO.to_owned(), "Todo", PropertyColor::Gray),
             PropertyOption::new(DOING.to_owned(), "Doing", PropertyColor::Blue),
         ],
-        ..CardPropertyDefinition::default()
+        ..CardPropertyDefinition::new(STATUS.to_owned(), "Status".to_owned(), PropertyType::Select)
     }
 }
 
@@ -200,7 +197,7 @@ async fn the_next_card_is_linked_back_from_the_cards_its_two_way_links_name() {
         updated_card_properties: vec![paired],
         ..ContainerPatch::default()
     };
-    test.patch_container_syncing_relations(&board_id, &pairing, &user)
+    test.patch_container_syncing_relations(&board_id, &pairing, &user, None)
         .await
         .expect("the boards are paired");
     let mut fern = Block {

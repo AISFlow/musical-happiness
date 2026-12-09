@@ -13,8 +13,9 @@ use super::contract::params::{BoardId, CardTemplateId, MemberWorkspaceId};
 use super::contract::tag;
 use super::workspace::InWorkspace;
 use super::{ApiResult, created, decode_object, json_response, no_content};
-use crate::app::{
-    App, INSTANTIATE_CARD_TEMPLATE_DENIED, MANAGE_CARD_TEMPLATES_DENIED, VIEW_CARD_TEMPLATES_DENIED,
+use crate::app::App;
+use crate::app::board_templates::{
+    INSTANTIATE_CARD_TEMPLATE_DENIED, MANAGE_CARD_TEMPLATES_DENIED, VIEW_CARD_TEMPLATES_DENIED,
 };
 use crate::permissions::ContainerPermission;
 

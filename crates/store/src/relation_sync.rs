@@ -8,8 +8,8 @@ mod cards;
 
 use cards::backfill_pairing;
 pub(crate) use cards::{
-    lock_board_with_paired, lock_with_paired_boards, read_paired_boards, sync_cards_after_write,
-    with_next_cards,
+    lock_board_with_paired, lock_with_paired_boards, read_paired_boards, settle_and_sync,
+    sync_cards_after_write,
 };
 
 /// How often a write that spans paired boards tries to hold them all: each try that
@@ -43,7 +43,9 @@ impl Store {
     /// reciprocal two-way relation properties on linked boards inside one transaction.
     ///
     /// A pair made anew is two-way for the links its halves held before as well: they
-    /// are mirrored on the other half in the same transaction.
+    /// are mirrored on the other half in the same transaction. Given the board as
+    /// `checked` (the server read it to ask for the boards the patch writes), the patch
+    /// is applied only while the board's pairings are those of `checked`.
     ///
     /// Returns `(updated_board, reciprocally_updated_boards, cards_whose_links_were_mirrored)`.
     ///
@@ -53,12 +55,13 @@ impl Store {
     /// [`StoreError::Refused`] if a pairing target is missing, invalid or already paired
     /// elsewhere, [`StoreError::InvalidContainer`] if container validation fails, or
     /// [`StoreError::PairingsChanged`] if boards were paired with it while it waited for
-    /// them on every attempt.
+    /// them on every attempt, or its pairings are not those of `checked`.
     pub async fn patch_container_syncing_relations(
         &self,
         container_id: &str,
         patch: &ContainerPatch,
         user_id: &str,
+        checked: Option<&Container>,
     ) -> Result<(Container, Vec<Container>, Vec<Block>), StoreError> {
         patch.validate().map_err(ContainerError::from)?;
         let mut extra_boards: BTreeSet<String> = BTreeSet::new();
@@ -66,7 +69,8 @@ impl Store {
             let extra = extra_boards.clone();
             let attempt = self
                 .transaction(async |scope| {
-                    patch_container_attempt(scope, container_id, patch, user_id, &extra).await
+                    let board = (container_id, checked);
+                    patch_container_attempt(scope, board, patch, user_id, &extra).await
                 })
                 .await?;
             match attempt {
@@ -80,7 +84,7 @@ impl Store {
 
 async fn patch_container_attempt(
     scope: &mut Scope<'_>,
-    container_id: &str,
+    (container_id, checked): (&str, Option<&Container>),
     patch: &ContainerPatch,
     user_id: &str,
     extra_boards: &BTreeSet<String>,
@@ -109,6 +113,11 @@ async fn patch_container_attempt(
     }
     if !missing.is_empty() {
         return Ok(SyncAttempt::RetryWith(missing));
+    }
+    // Paired or unpaired since the server read it: what the patch writes of other boards
+    // was not asked of them.
+    if checked.is_some_and(|checked| pairings(checked) != pairings(&before)) {
+        return Err(StoreError::PairingsChanged);
     }
 
     let mut after = before.clone();
@@ -161,6 +170,20 @@ async fn reconcile_relation_pairings(
         }
     }
     Ok((saved, cards.into_values().collect()))
+}
+
+/// The pairings of a board's relations, `(property, board, its property)`: what tells the
+/// boards a patch of it writes.
+fn pairings(board: &Container) -> BTreeSet<(&str, &str, Option<&str>)> {
+    board
+        .card_properties
+        .iter()
+        .filter(|prop| prop.property_type == PropertyType::Relation)
+        .filter_map(|prop| {
+            let paired = prop.paired_board_id.as_deref()?;
+            Some((prop.id.as_str(), paired, prop.paired_property_id.as_deref()))
+        })
+        .collect()
 }
 
 async fn disconnect_removed_pairings(
@@ -435,12 +458,9 @@ fn ensure_reciprocal_property(
         }
     } else {
         target_props.push(CardPropertyDefinition {
-            id: target_prop_id.to_owned(),
-            name: name.as_str().to_owned(),
-            property_type: PropertyType::Relation,
-            options: Vec::new(),
             paired_board_id: Some(source_board_id.to_owned()),
             paired_property_id: Some(source_prop_id.to_owned()),
+            ..CardPropertyDefinition::new(target_prop_id, name.as_str(), PropertyType::Relation)
         });
     }
     Ok(())

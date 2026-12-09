@@ -4,9 +4,10 @@
 //! paired board as a patch's are.
 
 use fvoci_model::{Container, new_id};
+use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::common::{Setup, TEST_WS, TestServer};
+use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 
 /// A board paired with one that went to the trash stays in its editors' hands: the links
 /// of its cards are cleared, another of its properties is paired, and the property of
@@ -215,6 +216,103 @@ async fn a_card_set_back_is_linked_back_as_it_was() {
     ts.teardown().await;
 }
 
+/// A card that repeats, completed by a move to the column of done, makes its next card,
+/// which keeps the card's two-way links: the cards they name link back to it, as they do
+/// to the next card a patch makes. A rule that would complete it, on a change of the card
+/// or on a comment, is refused and makes none (`PlanRefusal::CompletesRepeating`): the links
+/// stay two-way.
+#[tokio::test]
+async fn a_next_card_made_by_a_move_is_linked_back_and_a_rule_makes_none() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let projects = board(&ts, "Projects").await;
+    let tasks = recurring_board(&ts).await;
+    let (prop_ab, prop_ba) = (new_id(), new_id());
+    pair(&ts, &tasks, &prop_ab, &projects.id, &prop_ba, "Projects")
+        .await
+        .check_ok();
+    for trigger in [
+        json!({"type": "propertyChanged", "propertyId": "kind", "to": "bug"}),
+        json!({"type": "commentAdded"}),
+    ] {
+        let rule = json!({"name": "Close", "trigger": trigger, "actions": [
+            {"type": "moveToColumn", "propertyId": "status", "optionId": "done"},
+        ]});
+        let rules = format!("{TEST_WS}/boards/{tasks}/automations");
+        ts.client.post(&rules, &rule).await.check_created();
+    }
+    let view = crate::card_moves::view_of(&ts.client, &tasks).await;
+    let moves = format!("{TEST_WS}/boards/{tasks}/views/{view}/card-moves");
+    for how in ["move", "rule", "comment"] {
+        let project = card(&ts, &projects.id).await;
+        let task = recurring_card(&ts, &tasks).await;
+        link(&ts, &task, &prop_ab, &[&project]).await;
+        match how {
+            "move" => {
+                let to_done =
+                    json!({"cardIds": [task], "groupPropertyId": "status", "groupValue": "done"});
+                ts.client.post(&moves, &to_done).await.check_ok();
+            }
+            "rule" => {
+                let bug = json!({"updatedProperties": {"kind": "bug"}});
+                let path = format!("{TEST_WS}/cards/{task}");
+                ts.client.patch(&path, &bug).await.check_ok();
+            }
+            _ => {
+                let said = json!({"body": {"type": "doc", "content": [{"type": "paragraph",
+                    "content": [{"type": "text", "text": "Done"}]}]}});
+                let comments = format!("{TEST_WS}/boards/{tasks}/cards/{task}/comments");
+                ts.client.post(&comments, &said).await.check_created();
+            }
+        }
+        let done: Value = ts
+            .client
+            .get(&format!("{TEST_WS}/cards/{task}"))
+            .await
+            .ok_json();
+        let mut linked = vec![task.clone()];
+        if how == "move" {
+            let next = done["recurredTo"]
+                .as_str()
+                .unwrap_or_else(|| panic!("the task names its next card: {done}"));
+            assert_eq!(links(&ts, next, &prop_ab).await, [project.as_str()]);
+            linked.push(next.to_owned());
+        } else {
+            assert_eq!(
+                done["recurredTo"],
+                Value::Null,
+                "{how}: no next card: {done}"
+            );
+        }
+        let mut back = links(&ts, &project, &prop_ba).await;
+        back.sort_unstable();
+        linked.sort_unstable();
+        assert_eq!(back, linked, "{how}: the project links back to each");
+    }
+    ts.teardown().await;
+}
+
+/// A move may not group cards by a relation: its value would be written without the
+/// checks of the boards a relation names, and a two-way one without its links back.
+#[tokio::test]
+async fn a_move_may_not_give_cards_a_relation_value() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let (epics, issues, prop_ab, prop_ba) = paired_boards(&ts).await;
+    let epic = card(&ts, &epics.id).await;
+    let issue = card(&ts, &issues.id).await;
+    let view = crate::card_moves::view_of(&ts.client, &epics.id).await;
+    ts.client
+        .post(
+            &format!("{TEST_WS}/boards/{}/views/{view}/card-moves", epics.id),
+            &json!({"cardIds": [epic], "groupPropertyId": prop_ab,
+                    "groupValue": [{"card": issue}]}),
+        )
+        .await
+        .check_status(StatusCode::BAD_REQUEST);
+    assert_eq!(links(&ts, &epic, &prop_ab).await, Vec::<String>::new());
+    assert_eq!(links(&ts, &issue, &prop_ba).await, Vec::<String>::new());
+    ts.teardown().await;
+}
+
 /// Turning a relation that holds links into a two-way one links them back: the pair is
 /// two-way for the links made before it as well.
 #[tokio::test]
@@ -318,6 +416,52 @@ async fn board(ts: &TestServer, title: &str) -> Container {
         )
         .await
         .created_json()
+}
+
+/// A board whose cards may repeat: `done` of its `status` completes them, and `due` is
+/// their due date. Its cards have a `kind` as well.
+async fn recurring_board(ts: &TestServer) -> String {
+    let options = |ids: &[&str]| -> Vec<Value> {
+        ids.iter()
+            .map(|id| json!({"id": id, "label": id}))
+            .collect()
+    };
+    let made: Value = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({
+                "workspaceId": TEST_WORKSPACE_ID, "visibility": "private", "title": "Tasks",
+                "cardProperties": [
+                    {"id": "status", "name": "Status", "type": "select",
+                     "options": options(&["todo", "done"])},
+                    {"id": "kind", "name": "Kind", "type": "select", "options": options(&["bug"])},
+                    {"id": "due", "name": "Due", "type": "date", "options": []},
+                ],
+                "doneWhen": {"propertyId": "status", "optionIds": ["done"]},
+                "dueDatePropertyId": "due",
+            }),
+        )
+        .await
+        .created_json();
+    made["id"]
+        .as_str()
+        .expect("the board's identifier")
+        .to_owned()
+}
+
+/// A card of [`recurring_board`] that repeats every week, to do.
+async fn recurring_card(ts: &TestServer, board_id: &str) -> String {
+    let card: Value = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{board_id}/cards"),
+            &json!({"title": "weekly", "recurrence": {"every": 1, "unit": "week", "anchor": "due"},
+                    "properties": {"status": "todo", "due": {"from": "2099-01-15"}}}),
+        )
+        .await
+        .created_json();
+    card["id"].as_str().expect("card id").to_owned()
 }
 
 async fn container(ts: &TestServer, id: &str) -> Container {

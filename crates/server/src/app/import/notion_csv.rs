@@ -262,8 +262,10 @@ fn build_column_plan(name: &str, kind: InferredKind, values: &[&str]) -> ColumnP
         }
     }
 
-    let mut definition = CardPropertyDefinition::new(prop_id.clone(), name, kind.property_type());
-    definition.options = options_list;
+    let definition = CardPropertyDefinition {
+        options: options_list,
+        ..CardPropertyDefinition::new(prop_id.clone(), name.to_owned(), kind.property_type())
+    };
     ColumnPlan {
         prop_id,
         kind,

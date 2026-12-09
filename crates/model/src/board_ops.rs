@@ -184,12 +184,14 @@ pub fn default_blank_board_scaffolding(locale: BoardLocale) -> BlankBoardScaffol
             )
         };
     let done_id = new_id();
-    let mut status = CardPropertyDefinition::new(new_id(), status_name, PropertyType::Select);
-    status.options = vec![
-        PropertyOption::new(new_id(), todo_label, PropertyColor::Gray),
-        PropertyOption::new(new_id(), doing_label, PropertyColor::Blue),
-        PropertyOption::new(done_id.clone(), done_label, PropertyColor::Green),
-    ];
+    let status = CardPropertyDefinition {
+        options: vec![
+            PropertyOption::new(new_id(), todo_label, PropertyColor::Gray),
+            PropertyOption::new(new_id(), doing_label, PropertyColor::Blue),
+            PropertyOption::new(done_id.clone(), done_label, PropertyColor::Green),
+        ],
+        ..CardPropertyDefinition::new(new_id(), status_name, PropertyType::Select)
+    };
     let done_when = DoneWhen {
         property_id: status.id.clone(),
         option_ids: vec![done_id],
