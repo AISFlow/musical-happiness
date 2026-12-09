@@ -18,6 +18,10 @@ use crate::auth::USERNAME_MAX_LENGTH;
 use crate::id::is_id;
 use crate::refusal::{RefusalReason, Refusals};
 
+/// The marks of Suggest Edits, the other half of inline review: whether a mark's `meta` is
+/// one, and whether a text node is a suggested insertion nobody accepted yet.
+pub use crate::allowlist::{is_suggested_insertion, is_suggestion_meta};
+
 /// Longest fallback quote stored on an inline comment thread, in Unicode scalar values.
 pub const INLINE_COMMENT_ANCHOR_MAX_CHARS: usize = 500;
 

@@ -12,7 +12,7 @@
 //! or the target of a link that holds one is named, as its own letters cannot be kept
 //! there. A board view, which Markdown has none of, is a link to its view, and named.
 
-use fvoci_model::{ComplexBlock, ComplexBlockReason, is_suggested_insertion};
+use fvoci_model::{ComplexBlock, ComplexBlockReason, inline_comment::is_suggested_insertion};
 use serde_json::Value;
 
 use super::{FILE_SCHEME, USER_SCHEME, VIEW_SCHEME};

@@ -260,9 +260,8 @@ fn describe_reason(reason: Reason) -> &'static str {
     }
 }
 
-/// The description of a reason of uploads and archives, of a spreadsheet's import, of the
-/// geo proxy, a plan, a page's seals, sharing, the search of bodies, a wiki's tree or
-/// editing together.
+/// The description of a reason of uploads and archives, a spreadsheet's import, the geo
+/// proxy, a plan, a page's seals, sharing, the search of bodies, a wiki's tree or co-editing.
 fn describe_the_rest(reason: Reason) -> &'static str {
     sign_in::describe_sign_in(reason)
         .or_else(|| geo::describe_geo(reason).or_else(|| geo::describe_reader(reason)))
