@@ -8,7 +8,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import WorkspaceAiDialog from '$lib/features/ai/WorkspaceAiDialog.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
-import type { Assistant, WorkspaceAiAskInput, WorkspaceAiCitation } from '$lib/state/assistant.ts';
+import type {
+  Assistant,
+  WorkspaceAiAskInput,
+  WorkspaceAiAskResult,
+  WorkspaceAiCitation,
+} from '$lib/state/assistant.ts';
+import { BackendError } from '$lib/state/backend.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { seedWorld } from '$lib/state/memory/seed.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -56,7 +62,57 @@ function makeWorkspace(aiEnabled: boolean, askSpy?: Assistant['askWorkspace']) {
   return { workspace };
 }
 
+function renderDialog(workspace: Workspace) {
+  render(WorkspaceAiDialog, {
+    props: { open: true, workspace, hrefOf: () => '#', onJump: vi.fn(), returnTo: () => undefined },
+  });
+}
+
 describe('WorkspaceAiDialog', () => {
+  it('asks once while an ask is under way, however often Enter is pressed', async () => {
+    const askSpy = vi.fn(
+      (_wsId: string, _input: WorkspaceAiAskInput) =>
+        new Promise<WorkspaceAiAskResult>(() => undefined),
+    );
+    const { workspace } = makeWorkspace(true, askSpy);
+    renderDialog(workspace);
+    const field = await screen.findByTestId('workspace-ai-input');
+    await fireEvent.input(field, { target: { value: '배포 일정' } });
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    await fireEvent.keyDown(field, { key: 'Enter', repeat: true });
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    await screen.findByTestId('workspace-ai-loading');
+    expect(askSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a picked container go when its kind is no longer asked about', async () => {
+    const askSpy = vi.fn((_wsId: string, _input: WorkspaceAiAskInput) =>
+      Promise.reject(new BackendError(503, { reason: 'search_unavailable' })),
+    );
+    const { workspace } = makeWorkspace(true, askSpy);
+    renderDialog(workspace);
+    const scope = await screen.findByTestId('workspace-ai-scope');
+    const boardChip = scope.querySelector('[data-scope-id="b-open"]');
+    if (boardChip) await fireEvent.click(boardChip);
+    const wikis = screen.getByTestId('workspace-ai-kinds').querySelector('[data-kind="wiki"]');
+    if (wikis) await fireEvent.click(wikis);
+    expect(scope.querySelector('[data-scope-id="b-open"]')).toBeNull();
+    expect(scope.querySelector('[data-scope="all"]')?.getAttribute('aria-pressed')).toBe('true');
+
+    await fireEvent.input(screen.getByTestId('workspace-ai-input'), {
+      target: { value: '운영 절차' },
+    });
+    await fireEvent.click(screen.getByTestId('workspace-ai-submit'));
+    await waitFor(() => {
+      expect(askSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(askSpy.mock.calls[0]?.[1]).not.toHaveProperty('scopeContainerIds');
+    expect(askSpy.mock.calls[0]?.[1]).toMatchObject({ includeKinds: ['wiki'] });
+    // A reading cut off at its time says to narrow the scope, not that nothing came.
+    const problem = await screen.findByTestId('workspace-ai-problem');
+    expect(problem.textContent.trim()).toBe(m.ai_qa_search_too_large());
+  });
+
   it('shows a calm unconfigured state when AI is unavailable for the organization', async () => {
     const { workspace } = makeWorkspace(false);
     render(WorkspaceAiDialog, {

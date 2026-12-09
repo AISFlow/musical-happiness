@@ -30,6 +30,7 @@
     applyAutofillResult,
     autofillableProperties,
     autofillValuesOf,
+    autofillWrittenSince,
   } from '$lib/state/board-autofill.svelte.ts';
   import { assistProblem } from './ai-problem.ts';
 
@@ -58,11 +59,21 @@
   let pickedPropertyId = $state<string | undefined>(undefined);
   let preset = $state<BoardAiAutofillPreset>('summary');
   let customInstruction = $state('');
+  /** What a run asked: its cards, its property, and what they held when it began. */
+  interface Asked {
+    cardIds: readonly string[];
+    propertyId: string;
+    before: Readonly<Record<string, string>>;
+  }
+
   let running = $state.raw<AbortController>();
   let result = $state.raw<BoardAiAutofillResult>();
+  /** The run stopped by the user: the server gives up its cards with the request. */
+  let stopped = $state.raw<Asked>();
   let problem = $state('');
   let disposed = false;
   let runSeq = 0;
+  let asked: Asked | undefined;
 
   const propertyId = $derived.by(() => {
     if (pickedPropertyId && properties.some((prop) => prop.id === pickedPropertyId)) {
@@ -77,6 +88,16 @@
   function stop(): void {
     running?.abort();
     running = undefined;
+  }
+
+  /**
+   * Stops the run and says what became of each card: none is written unless its commit
+   * had begun, and what it wrote then arrives as the board's change events.
+   */
+  function stopRun(): void {
+    if (running === undefined) return;
+    stopped = asked;
+    stop();
   }
 
   closeOnBack(
@@ -111,7 +132,9 @@
     running = control;
     problem = '';
     result = undefined;
+    stopped = undefined;
     const before = autofillValuesOf(board, effectiveCardIds, propertyId);
+    asked = { cardIds: effectiveCardIds, propertyId, before };
     try {
       const answered = await assistant.autofillBoard(
         workspaceId,
@@ -157,6 +180,8 @@
         return m.ai_autofill_reason_card_deleted();
       case 'timed_out':
         return m.ai_autofill_reason_timed_out();
+      case 'invalid_value':
+        return m.ai_autofill_reason_invalid_value();
       case 'ai_rate_limited':
         return m.ai_refused_rate_limited();
       case 'ai_refused':
@@ -188,6 +213,46 @@
     if (skipped === 0 && failed === 0) return m.ai_autofill_done({ updated });
     return m.ai_autofill_done_partial({ updated, skipped, failed });
   }
+
+  function statusText(item: BoardAiAutofillItem): string {
+    const reason = item.reason ? ` · ${reasonLabel(item)}` : '';
+    if (item.status === 'updated') return m.ai_autofill_status_updated();
+    if (item.status === 'skipped') return `${m.ai_autofill_status_skipped()}${reason}`;
+    return `${m.ai_autofill_status_failed()}${reason}`;
+  }
+
+  interface Report {
+    testId: string;
+    summary: string;
+    rows: { cardId: string; status: string; text: string }[];
+  }
+
+  /** What the last run did: its answer, or, once stopped, what the board shows it wrote. */
+  const report = $derived.by((): Report | undefined => {
+    if (result) {
+      const rows = result.items.map((item) => ({
+        cardId: item.cardId,
+        status: item.status,
+        text: statusText(item),
+      }));
+      return { testId: 'ai-autofill-result', summary: summaryText(result), rows };
+    }
+    if (!stopped) return undefined;
+    const { cardIds: ids, propertyId: id, before } = stopped;
+    const cards = autofillWrittenSince(board, ids, id, before);
+    const written = cards.filter((card) => card.written).length;
+    const unwritten = cards.length - written;
+    const rows = cards.map((card) => ({
+      cardId: card.cardId,
+      status: card.written ? 'updated' : 'not_written',
+      text: card.written ? m.ai_autofill_status_updated() : m.ai_autofill_status_not_written(),
+    }));
+    const summary =
+      written === 0
+        ? m.ai_autofill_stopped_none()
+        : m.ai_autofill_stopped_partial({ written, unwritten });
+    return { testId: 'ai-autofill-stopped', summary, rows };
+  });
 </script>
 
 <Dialog.Root
@@ -198,6 +263,7 @@
       else {
         pickedPropertyId = undefined;
         result = undefined;
+        stopped = undefined;
         problem = '';
       }
       open = next;
@@ -353,29 +419,21 @@
         </p>
       {/if}
 
-      {#if result}
+      {#if report}
         <div
           class="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3"
-          data-testid="ai-autofill-result"
+          data-testid={report.testId}
         >
-          <p class="text-sm font-medium" role="status">{summaryText(result)}</p>
+          <p class="text-sm font-medium" role="status">{report.summary}</p>
           <ul class="flex max-h-40 flex-col gap-1 overflow-y-auto text-xs">
-            {#each result.items as item (item.cardId)}
+            {#each report.rows as row (row.cardId)}
               <li
                 class="flex items-center justify-between gap-2 rounded px-1.5 py-1"
-                data-autofill-card={item.cardId}
-                data-autofill-status={item.status}
+                data-autofill-card={row.cardId}
+                data-autofill-status={row.status}
               >
-                <span class="min-w-0 truncate">{cardTitle(item.cardId)}</span>
-                <span class="shrink-0 text-muted-foreground">
-                  {#if item.status === 'updated'}
-                    {m.ai_autofill_status_updated()}
-                  {:else if item.status === 'skipped'}
-                    {m.ai_autofill_status_skipped()}{item.reason ? ` · ${reasonLabel(item)}` : ''}
-                  {:else}
-                    {m.ai_autofill_status_failed()}{item.reason ? ` · ${reasonLabel(item)}` : ''}
-                  {/if}
-                </span>
+                <span class="min-w-0 truncate">{cardTitle(row.cardId)}</span>
+                <span class="shrink-0 text-muted-foreground">{row.text}</span>
               </li>
             {/each}
           </ul>
@@ -389,7 +447,8 @@
             variant="outline"
             size="sm"
             class="roomy:min-h-touch"
-            onclick={stop}
+            data-testid="ai-autofill-stop"
+            onclick={stopRun}
           >
             <SquareIcon class="size-3 fill-current" aria-hidden="true" />
             {m.ai_assist_stop()}

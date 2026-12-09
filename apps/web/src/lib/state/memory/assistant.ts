@@ -212,6 +212,8 @@ export class MemoryAssistant implements Assistant {
     }
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     await Promise.resolve();
+    // A request given up while it runs writes nothing, as on the server.
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     // Every card is found before any is written, as the server reads them all first.
     const cards = input.cardIds.map((cardId) => {
       const card = this.#world.blocks.get(cardId);

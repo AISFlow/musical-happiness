@@ -44,10 +44,20 @@ export class WorkspaceQaSession {
     this.stop();
   }
 
-  toggleKind(kind: WorkspaceAiKind): void {
-    this.selectedKinds = this.selectedKinds.includes(kind)
+  /**
+   * Picks or unpicks a kind. A picked container of a kind no longer asked about is let
+   * go: the server reads what is both in the scope and of the kinds, which it is not.
+   */
+  toggleKind(kind: WorkspaceAiKind, kindOf: (containerId: string) => string | undefined): void {
+    const kinds = this.selectedKinds.includes(kind)
       ? this.selectedKinds.filter((item) => item !== kind)
       : [...this.selectedKinds, kind];
+    this.selectedKinds = kinds;
+    if (kinds.length === 0) return;
+    this.selectedContainerIds = this.selectedContainerIds.filter((id) => {
+      const of = kindOf(id);
+      return of !== undefined && kinds.some((item) => item === of);
+    });
   }
 
   toggleContainer(id: string): void {
@@ -90,8 +100,8 @@ export class WorkspaceQaSession {
   async submit(assistant: Assistant | undefined, language: string): Promise<void> {
     const workspaceId = this.#workspaceId;
     const trimmed = this.question.trim();
-    if (!trimmed || !workspaceId || !assistant?.askWorkspace) return;
-    this.stop();
+    // An ask under way is not asked again: each would take another turn of the hour.
+    if (this.asking || !trimmed || !workspaceId || !assistant?.askWorkspace) return;
     const seq = ++this.#askSeq;
     const control = new AbortController();
     this.asking = control;

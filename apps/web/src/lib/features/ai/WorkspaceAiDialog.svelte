@@ -123,8 +123,13 @@
     if (isComposing(event)) return;
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      submit();
+      // A held Enter asks once.
+      if (!event.repeat) submit();
     }
+  }
+
+  function kindOf(containerId: string): string | undefined {
+    return workspace.containers.find((container) => container.id === containerId)?.kind;
   }
 
   async function focusCitation(index: number): Promise<void> {
@@ -250,7 +255,7 @@
                     : 'border-border text-muted-foreground hover:bg-muted',
                 ]}
                 onclick={() => {
-                  session.toggleKind(item.kind);
+                  session.toggleKind(item.kind, kindOf);
                 }}
               >
                 {item.label()}
@@ -303,50 +308,49 @@
           </div>
         </div>
 
-        {#if scopeContainers.length > 0}
-          <div
-            class="flex max-h-28 flex-wrap items-center gap-1 overflow-y-auto"
-            role="group"
-            aria-label={m.ai_qa_scope_label()}
-            data-testid="workspace-ai-scope"
+        <!-- "All" stays when no container is of the kinds asked about: the way back. -->
+        <div
+          class="flex max-h-28 flex-wrap items-center gap-1 overflow-y-auto"
+          role="group"
+          aria-label={m.ai_qa_scope_label()}
+          data-testid="workspace-ai-scope"
+        >
+          <button
+            type="button"
+            aria-pressed={session.selectedContainerIds.length === 0}
+            data-scope="all"
+            class={[
+              'rounded-full border px-2.5 py-0.5 text-xs transition-colors roomy:min-h-touch',
+              session.selectedContainerIds.length === 0
+                ? 'border-primary bg-primary text-primary-foreground'
+                : 'border-border text-muted-foreground hover:bg-muted',
+            ]}
+            onclick={() => {
+              session.clearScope();
+            }}
           >
+            {m.ai_qa_scope_all()}
+          </button>
+          {#each scopeContainers as container (container.id)}
+            {@const picked = session.selectedContainerIds.includes(container.id)}
             <button
               type="button"
-              aria-pressed={session.selectedContainerIds.length === 0}
-              data-scope="all"
+              aria-pressed={picked}
+              data-scope-id={container.id}
               class={[
-                'rounded-full border px-2.5 py-0.5 text-xs transition-colors roomy:min-h-touch',
-                session.selectedContainerIds.length === 0
+                'max-w-44 truncate rounded-full border px-2.5 py-0.5 text-xs transition-colors roomy:min-h-touch',
+                picked
                   ? 'border-primary bg-primary text-primary-foreground'
                   : 'border-border text-muted-foreground hover:bg-muted',
               ]}
               onclick={() => {
-                session.clearScope();
+                session.toggleContainer(container.id);
               }}
             >
-              {m.ai_qa_scope_all()}
+              {containerLabel(container)}
             </button>
-            {#each scopeContainers as container (container.id)}
-              {@const picked = session.selectedContainerIds.includes(container.id)}
-              <button
-                type="button"
-                aria-pressed={picked}
-                data-scope-id={container.id}
-                class={[
-                  'max-w-44 truncate rounded-full border px-2.5 py-0.5 text-xs transition-colors roomy:min-h-touch',
-                  picked
-                    ? 'border-primary bg-primary text-primary-foreground'
-                    : 'border-border text-muted-foreground hover:bg-muted',
-                ]}
-                onclick={() => {
-                  session.toggleContainer(container.id);
-                }}
-              >
-                {containerLabel(container)}
-              </button>
-            {/each}
-          </div>
-        {/if}
+          {/each}
+        </div>
       </form>
 
       <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pr-0.5">

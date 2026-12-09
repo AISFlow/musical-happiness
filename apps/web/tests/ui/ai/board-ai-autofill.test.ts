@@ -7,8 +7,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import BoardAiAutofillDialog from '$lib/features/ai/BoardAiAutofillDialog.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import { createCard } from '$lib/logic/wire.ts';
-import type { Assistant, BoardAiAutofillInput } from '$lib/state/assistant.ts';
+import type {
+  Assistant,
+  BoardAiAutofillInput,
+  BoardAiAutofillResult,
+} from '$lib/state/assistant.ts';
 import { BackendError } from '$lib/state/backend.ts';
 import { BoardStore } from '$lib/state/board.svelte.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
@@ -147,5 +152,88 @@ describe('BoardAiAutofillDialog', () => {
     await fireEvent.click(await screen.findByTestId('ai-autofill-submit'));
     const alert = await screen.findByTestId('ai-autofill-problem');
     expect(alert.getAttribute('role')).toBe('alert');
+  });
+
+  it('says on Stop that nothing was written, and then what a commit under way wrote', async () => {
+    let signal: AbortSignal | undefined;
+    const autofillSpy = vi.fn(
+      (_wsId: string, _boardId: string, _input: BoardAiAutofillInput, given?: AbortSignal) => {
+        signal = given;
+        return new Promise<BoardAiAutofillResult>(() => undefined);
+      },
+    );
+    const { board } = makeBoard(autofillSpy);
+    render(BoardAiAutofillDialog, {
+      props: { open: true, board, cardIds: ['c1'], initialPropertyId: 'p-text' },
+    });
+    await fireEvent.click(await screen.findByTestId('ai-autofill-submit'));
+    await fireEvent.click(await screen.findByTestId('ai-autofill-stop'));
+    expect(signal?.aborted).toBe(true);
+    const stopped = await screen.findByTestId('ai-autofill-stopped');
+    expect(stopped.querySelector('[role="status"]')?.textContent).toBe(
+      m.ai_autofill_stopped_none(),
+    );
+    const row = () => stopped.querySelector('[data-autofill-card="c1"]');
+    expect(row()?.getAttribute('data-autofill-status')).toBe('not_written');
+
+    // The change event of a commit that had begun before the stop.
+    board.cards = board.cards.map((card) => ({
+      ...card,
+      fields: { ...card.fields, properties: { 'p-text': '이미 쓰던 요약' } },
+    }));
+    await waitFor(() => {
+      expect(row()?.getAttribute('data-autofill-status')).toBe('updated');
+    });
+    expect(stopped.querySelector('[role="status"]')?.textContent).toBe(
+      m.ai_autofill_stopped_partial({ written: 1, unwritten: 0 }),
+    );
+  });
+
+  it("says why a card was left out, in the reader's words", async () => {
+    const autofillSpy = vi.fn(() =>
+      Promise.resolve({
+        propertyId: 'p-text',
+        model: 'claude-opus-5-5',
+        provider: 'anthropic',
+        items: [{ cardId: 'c1', status: 'skipped' as const, value: null, reason: 'invalid_value' }],
+      }),
+    );
+    const { board } = makeBoard(autofillSpy);
+    render(BoardAiAutofillDialog, {
+      props: { open: true, board, cardIds: ['c1'], initialPropertyId: 'p-text' },
+    });
+    await fireEvent.click(await screen.findByTestId('ai-autofill-submit'));
+    const result = await screen.findByTestId('ai-autofill-result');
+    expect(result.querySelector('[data-autofill-card="c1"]')?.textContent).toContain(
+      m.ai_autofill_reason_invalid_value(),
+    );
+    expect(result.textContent).not.toContain('invalid_value');
+  });
+
+  it('keeps a value written while the run went on over its late answer', async () => {
+    let answer: (result: BoardAiAutofillResult) => void = () => undefined;
+    const autofillSpy = vi.fn(
+      () =>
+        new Promise<BoardAiAutofillResult>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const { board } = makeBoard(autofillSpy);
+    render(BoardAiAutofillDialog, {
+      props: { open: true, board, cardIds: ['c1'], initialPropertyId: 'p-text' },
+    });
+    await fireEvent.click(await screen.findByTestId('ai-autofill-submit'));
+    board.cards = board.cards.map((card) => ({
+      ...card,
+      fields: { ...card.fields, properties: { 'p-text': '사람이 쓴 값' } },
+    }));
+    answer({
+      propertyId: 'p-text',
+      model: 'claude-opus-5-5',
+      provider: 'anthropic',
+      items: [{ cardId: 'c1', status: 'updated', value: 'AI가 쓴 값' }],
+    });
+    await screen.findByTestId('ai-autofill-result');
+    expect(board.cards[0]?.fields.properties['p-text']).toBe('사람이 쓴 값');
   });
 });

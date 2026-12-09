@@ -88,6 +88,24 @@ export function autofillValuesOf(
 }
 
 /**
+ * Whether each of `cardIds` now holds something other than it held when its run began
+ * (`before`, from {@link autofillValuesOf}): after a run was stopped, what a commit already
+ * under way wrote, as its change events bring it.
+ */
+export function autofillWrittenSince(
+  board: BoardStore,
+  cardIds: readonly string[],
+  propertyId: string,
+  before: Readonly<Record<string, string>>,
+): { cardId: string; written: boolean }[] {
+  const now = autofillValuesOf(board, cardIds, propertyId);
+  return cardIds.map((cardId) => ({
+    cardId,
+    written: now[cardId] !== undefined && now[cardId] !== before[cardId],
+  }));
+}
+
+/**
  * Applies committed AI autofill values onto the board store at once, to the cards that
  * still hold what they held when the run began (`before`, from {@link autofillValuesOf}):
  * a card that changed meanwhile — the commit's own change event, a collaborator's newer
