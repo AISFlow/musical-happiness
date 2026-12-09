@@ -7,10 +7,13 @@ use std::time::{Duration, Instant};
 
 use fvoci_model::reader::IMPORT_MAX_BOOKMARKS;
 
-use super::bookmarks::{self, READING_TIME, noted};
+use super::bookmarks;
+use super::drafts::noted;
 use super::gmaps::{self, MOST_NESTING, NotPlaces, catalog_title, nests_within};
 use super::opml::{self, MOST_FEEDS, NotOpml};
-use super::{ColdStartWarningCode, MOST_FOLDER_DEPTH, bookmark_rows, reader_address, saved_at};
+use super::{
+    ColdStartWarningCode, MOST_FOLDER_DEPTH, READING_TIME, bookmark_rows, reader_address, saved_at,
+};
 use crate::egress::Addresses;
 
 const PUBLIC: Addresses = Addresses::PublicOnly;
@@ -85,7 +88,8 @@ fn outlines_nested_a_hundred_thousand_deep_are_counted_not_held_or_recursed() {
     file.push_str("<outline xmlUrl=\"https://example.com/deep.xml\"/>");
     file.push_str(&"</outline>".repeat(depth));
     file.push_str("<outline xmlUrl=\"https://example.com/shallow.xml\"/></body></opml>");
-    let read = opml::read(file.as_bytes()).expect("a deep OPML file is read");
+    // Read without the deadline, which a slow machine may reach first: the depth is measured.
+    let read = opml::read_until(file.as_bytes(), unhurried()).expect("a deep OPML file is read");
     assert_eq!(read.feeds.len(), 2, "both feeds are read");
     let deep = &read.feeds[0];
     assert!(deep.folder.starts_with("f0 / f1 / f2"), "{}", deep.folder);
@@ -136,8 +140,9 @@ fn feeds_past_a_thousand_are_counted_not_read() {
         .expect("a String takes any text");
     }
     file.push_str("</body></opml>");
-    let read = opml::read(file.as_bytes()).expect("a long OPML file");
+    let read = opml::read_until(file.as_bytes(), unhurried()).expect("a long OPML file");
     assert_eq!(read.feeds.len(), MOST_FEEDS);
+    assert_eq!(read.report.skipped, 1, "the one past them is counted");
     assert_eq!(
         codes(&read.report.warnings),
         [ColdStartWarningCode::LeftOut]
@@ -201,7 +206,7 @@ const NETSCAPE: &str = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
 
 #[test]
 fn a_browser_export_files_each_bookmark_under_its_folders_with_its_note() {
-    let read = bookmarks::read(NETSCAPE.as_bytes(), PUBLIC);
+    let read = bookmarks::read(NETSCAPE.as_bytes(), PUBLIC).expect("a bookmarks export");
     let kept = &read.bookmarks;
     assert_eq!(kept.len(), 2, "{kept:?}");
     let first = &kept[0];
@@ -249,7 +254,7 @@ fn pocket_html_files_its_archive_as_archived() {
 <h1>Unread</h1><ul><li><a href="https://example.com/new" time_added="1600000000" tags="go,tools">New</a></li></ul>
 <h1>Read Archive</h1><ul><li><a href="https://example.com/old" time_added="1500000000" tags="">Old</a></li></ul>
 </body></html>"#;
-    let read = bookmarks::read(pocket.as_bytes(), PUBLIC);
+    let read = bookmarks::read(pocket.as_bytes(), PUBLIC).expect("a bookmarks export");
     let states: Vec<(&str, bool, &[String])> = read
         .bookmarks
         .iter()
@@ -281,7 +286,8 @@ fn folders_nested_a_hundred_thousand_deep_are_counted_not_held() {
     file.push_str(&"</DL><p>".repeat(depth));
     file.push_str("<DT><A HREF=\"https://example.com/top\">Top</A>");
     // Read without the deadline, which a slow machine may reach first: the depth is measured.
-    let read = bookmarks::read_until(file.as_bytes(), PUBLIC, unhurried());
+    let read =
+        bookmarks::read_until(file.as_bytes(), PUBLIC, unhurried()).expect("a bookmarks export");
     assert_eq!(read.bookmarks.len(), 2);
     let deep = &read.bookmarks[0].item.tags;
     assert_eq!(deep.len(), 10, "at most 10 tags: {deep:?}");
@@ -298,7 +304,7 @@ fn a_bookmark_holding_nul_or_bytes_that_are_not_utf8_costs_itself_alone() {
     let mut file = b"<DT><A HREF=\"https://example.com/nul\">x\0y</A>".to_vec();
     file.extend_from_slice(b"<DT><A HREF=\"https://example.com/bytes\">caf\xE9</A>");
     file.extend_from_slice(b"<DT><A HREF=\"https://example.com/fine\">fine</A>");
-    let read = bookmarks::read(&file, PUBLIC);
+    let read = bookmarks::read(&file, PUBLIC).expect("a bookmarks export");
     let titles: Vec<&str> = read
         .bookmarks
         .iter()
@@ -318,7 +324,8 @@ fn bookmarks_past_five_thousand_are_counted_not_read() {
         )
         .expect("a String takes any text");
     }
-    let read = bookmarks::read_until(file.as_bytes(), PUBLIC, unhurried());
+    let read =
+        bookmarks::read_until(file.as_bytes(), PUBLIC, unhurried()).expect("a bookmarks export");
     assert_eq!(read.bookmarks.len(), IMPORT_MAX_BOOKMARKS);
     assert_eq!(read.report.skipped, 1);
     assert_eq!(
@@ -335,7 +342,7 @@ fn a_tag_of_ever_more_attributes_is_read_no_longer_than_the_reading_time() {
     }
     file.push_str("HREF=\"https://example.com/late\">late</A>");
     let started = Instant::now();
-    let read = bookmarks::read(file.as_bytes(), PUBLIC);
+    let read = bookmarks::read(file.as_bytes(), PUBLIC).expect("a bookmarks export");
     let took = started.elapsed();
     assert!(
         took < READING_TIME + Duration::from_secs(10),
@@ -546,7 +553,7 @@ fn a_catalog_is_titled_by_its_file() {
 fn what_an_export_noted_is_kept_as_written_not_as_markup() {
     let text = noted(
         "<script>alert(1)</script> [x](javascript:y)",
-        &["# not a heading".to_owned()],
+        "# not a heading",
     );
     assert!(!text.contains("<script>"), "{text}");
     assert!(text.contains("\\[x\\]\\(javascript:y\\)"), "{text}");
@@ -562,4 +569,116 @@ fn a_number_of_an_export_is_read_as_seconds_milliseconds_or_microseconds() {
     assert_eq!(saved_at("0"), None);
     assert_eq!(saved_at("99999999999999999999"), None);
     assert_eq!(saved_at("soon"), None);
+}
+
+#[tokio::test]
+async fn a_request_that_goes_away_holds_its_place_until_its_file_is_read() {
+    let slots = crate::app::slots::Slots::new(2);
+    let slot = slots.take("me").expect("a place");
+    let (started, reading) = tokio::sync::oneshot::channel::<()>();
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let request = tokio::spawn(super::read_holding(slot, move || {
+        started.send(()).expect("the test waits for the read");
+        wait.recv().expect("the test lets the read end");
+    }));
+    reading.await.expect("the read runs");
+    request.abort();
+    assert!(request.await.is_err_and(|ended| ended.is_cancelled()));
+    assert_eq!(
+        slots.take("me").err(),
+        Some(crate::app::slots::Busy::User),
+        "the request went away, and its file is still being read"
+    );
+    release.send(()).expect("the read waits");
+    let freed = tokio::time::timeout(Duration::from_secs(10), async {
+        while slots.held() > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    freed
+        .await
+        .expect("the place is given back once the file is read");
+}
+
+#[test]
+fn csv_folders_past_sixteen_file_a_bookmark_in_its_ancestor_of_that_depth() {
+    let folders: Vec<String> = (1..=17).map(|level| format!("f{level}")).collect();
+    let rows = format!(
+        "url,folder\nhttps://example.com/deep,{}\n",
+        folders.join("/")
+    );
+    let read = bookmark_rows::read(rows.as_bytes(), PUBLIC).expect("a CSV of bookmarks");
+    let tags = &read.bookmarks[0].item.tags;
+    assert_eq!(
+        tags[0], "f16",
+        "the innermost folder kept is the 16th: {tags:?}"
+    );
+    assert_eq!(
+        codes(&read.report.warnings),
+        [ColdStartWarningCode::TooDeep]
+    );
+}
+
+#[test]
+fn html_that_holds_no_bookmark_is_no_bookmarks_export() {
+    let feeds = br#"<?xml version="1.0"?><opml version="2.0"><body>
+<outline text="Feed" xmlUrl="https://example.com/feed"/></body></opml>"#;
+    assert!(
+        super::read_bookmarks(feeds, PUBLIC).is_err(),
+        "an OPML file chosen as bookmarks"
+    );
+    let empty = b"<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p></DL><p>";
+    assert!(super::read_bookmarks(empty, PUBLIC).is_err());
+}
+
+#[test]
+fn a_line_break_in_a_note_parts_its_words() {
+    let file =
+        b"<DL><p><DT><A HREF=\"https://example.com/a\">A</A><DD>first<br>second<p>third</DL>";
+    let read = super::read_bookmarks(file, PUBLIC).expect("a bookmarks export");
+    assert_eq!(read.bookmarks[0].item.excerpt, "first second third");
+}
+
+#[test]
+fn a_file_that_ends_in_a_note_keeps_it() {
+    let file = b"<DT><A HREF=\"https://example.com/a\">A</A><DD>the last note";
+    let read = super::read_bookmarks(file, PUBLIC).expect("a bookmarks export");
+    assert_eq!(read.bookmarks[0].item.excerpt, "the last note");
+}
+
+#[test]
+fn geojson_of_another_type_than_a_feature_collection_is_refused() {
+    let feature = br#"{"type":"Feature","features":[]}"#;
+    assert_eq!(
+        gmaps::read(feature).map(|_| ()),
+        Err(NotPlaces::NotCollection)
+    );
+    let untyped = br#"{"features":[]}"#;
+    assert_eq!(
+        gmaps::read(untyped).map(|_| ()),
+        Err(NotPlaces::NotCollection)
+    );
+    assert!(gmaps::read(br#"{"type":"FeatureCollection","features":[]}"#).is_ok());
+}
+
+#[test]
+fn a_place_off_the_map_is_skipped_and_said() {
+    let file = br#"{"type":"FeatureCollection","features":[
+      {"geometry":{"coordinates":[127,137]},"properties":{"Title":"Upside down"}},
+      {"geometry":{"coordinates":[0,0]},"properties":{"Title":"Nowhere known"}}]}"#;
+    let read = gmaps::read(file).expect("a collection");
+    let titles: Vec<&str> = read
+        .places
+        .iter()
+        .map(|place| place.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Nowhere known"], "(0, 0) is no spot, and kept");
+    assert_eq!(read.report.skipped, 1);
+    assert_eq!(
+        read.report.warnings,
+        [super::ColdStartWarning {
+            code: ColdStartWarningCode::RefusedEntry,
+            entry: "Upside down".to_owned(),
+        }]
+    );
 }

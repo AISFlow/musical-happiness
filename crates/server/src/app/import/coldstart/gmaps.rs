@@ -2,42 +2,36 @@
 //! `GeoJSON` `FeatureCollection` of points (`[lng, lat]`) whose properties name the place
 //! (as Takeout writes them now, `location.name`, `location.address`, `google_maps_url`,
 //! and as it wrote them before, `Title`, `Location.Address`, `Google Maps URL`); and a
-//! saved list's CSV (`즐겨찾기.csv`, `Want to go.csv`: `Title,Note,URL,Tags,Comment`),
-//! whose places are read from their links, offline ([`parse_location_text`]).
+//! saved list's CSV ([`super::place_rows`]).
 //!
 //! Each place becomes the entry a person would record by hand
 //! ([`CreateCatalogEntry::check`]), its texts first cut to what an entry holds. A file
 //! nested deeper than [`MOST_NESTING`] is refused before it is parsed; each feature is
 //! parsed on its own, so one that is not a place is skipped and counted, and the rest
-//! are read.
+//! are read. Decoding is typed throughout, and what a place takes is all that is held:
+//! the first [`IMPORT_MAX_PLACES`] features (the rest are counted, not held), the first
+//! two numbers of a position, and degrees that are a number or a text.
 
 use std::fmt;
+use std::marker::PhantomData;
 
-use csv::{ByteRecord, ReaderBuilder};
 use fvoci_model::catalog::{
     CATALOG_TITLE_MAX_CHARS, CatalogEntryDraft, CreateCatalogEntry, ENTRY_ADDRESS_MAX_CHARS,
-    ENTRY_MAPS_URL_MAX_CHARS, ENTRY_MAX_TAGS, ENTRY_NOTES_MAX_CHARS, ENTRY_ONE_LINER_MAX_CHARS,
+    ENTRY_MAPS_URL_MAX_CHARS, ENTRY_NOTES_MAX_CHARS, ENTRY_ONE_LINER_MAX_CHARS,
     ENTRY_PLACE_NAME_MAX_CHARS, ENTRY_TITLE_MAX_CHARS, IMPORT_MAX_PLACES,
 };
-use fvoci_model::parse_location_text;
 use fvoci_model::reader::plain_line;
 use serde::Deserialize;
+use serde::de::{self, Deserializer, IgnoredAny, SeqAccess, Visitor};
 use serde_json::value::RawValue;
 
-use super::{ColdStartWarningCode, Decoded, Report, push_tags, readable};
+use super::{ColdStartWarningCode, Decoded, Report, readable};
 
 /// The deepest a file of places nests its arrays and objects: a point of Takeout's is
 /// five deep.
 pub(crate) const MOST_NESTING: usize = 32;
 /// What a catalog of saved places is called when its file's name says nothing.
 const UNNAMED: &str = "Google Maps";
-
-/// The names of a saved list's columns, in lower case, in English and in Korean.
-const TITLE: &[&str] = &["title", "제목", "name"];
-const NOTE: &[&str] = &["note", "메모", "notes"];
-const ADDRESS: &[&str] = &["url", "link", "주소 url"];
-const TAGS: &[&str] = &["tags", "태그"];
-const COMMENT: &[&str] = &["comment", "댓글", "comments"];
 
 /// The places of a file, and what was skipped or noticed reading it.
 #[derive(Debug, Default)]
@@ -69,16 +63,19 @@ impl fmt::Display for NotPlaces {
 
 /// A place as a file says it, before it is checked.
 #[derive(Debug, Default)]
-struct Place {
-    title: String,
-    name: String,
-    address: String,
-    country: String,
-    url: String,
-    note: String,
-    comment: String,
-    tags: Vec<String>,
-    at: Option<(f64, f64)>,
+pub(super) struct Place {
+    pub(super) title: String,
+    pub(super) name: String,
+    pub(super) address: String,
+    pub(super) country: String,
+    pub(super) url: String,
+    pub(super) note: String,
+    pub(super) comment: String,
+    /// Its tags, each as an entry keeps it, at most ten.
+    pub(super) tags: Vec<String>,
+    pub(super) at: Option<(f64, f64)>,
+    /// Whether the file gives it a spot that is not on the map (past ±90° or ±180°).
+    pub(super) off_the_map: bool,
 }
 
 /// The title of a catalog of the places of the file `file_name`: its name without its
@@ -111,7 +108,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Places, NotPlaces> {
     if matches!(first, Some(b'{' | b'[')) {
         read_geojson(bytes)
     } else {
-        read_list(bytes)
+        super::place_rows::read(bytes)
     }
 }
 
@@ -146,8 +143,54 @@ pub(crate) fn nests_within(bytes: &[u8], most: usize) -> bool {
 
 #[derive(Deserialize)]
 struct Collection<'a> {
+    /// Read to refuse any other object: a `Feature`, or one of no `type`.
+    #[serde(rename = "type")]
+    _type: CollectionType,
     #[serde(borrow)]
-    features: Vec<&'a RawValue>,
+    features: Features<'a>,
+}
+
+/// The one `type` of a collection of features.
+#[derive(Deserialize)]
+enum CollectionType {
+    #[serde(rename = "FeatureCollection")]
+    Features,
+}
+
+/// The features of a collection: the first [`IMPORT_MAX_PLACES`], each as written, and
+/// how many more there are, passed over.
+struct Features<'a> {
+    kept: Vec<&'a RawValue>,
+    past: u32,
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for Features<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Each<'a>(PhantomData<&'a ()>);
+        impl<'de: 'a, 'a> Visitor<'de> for Each<'a> {
+            type Value = Features<'a>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an array of features")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut kept = Vec::new();
+                while kept.len() < IMPORT_MAX_PLACES {
+                    match seq.next_element::<&'a RawValue>()? {
+                        Some(raw) => kept.push(raw),
+                        None => return Ok(Features { kept, past: 0 }),
+                    }
+                }
+                let mut past = 0_u32;
+                while seq.next_element::<IgnoredAny>()?.is_some() {
+                    past = past.saturating_add(1);
+                }
+                Ok(Features { kept, past })
+            }
+        }
+        deserializer.deserialize_seq(Each(PhantomData))
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -163,6 +206,37 @@ struct Feature<'a> {
 struct Geometry<'a> {
     #[serde(borrow)]
     coordinates: Option<&'a RawValue>,
+}
+
+/// A position as `GeoJSON` writes it, `[lng, lat, …]`: its first two numbers, the rest
+/// passed over.
+struct Position {
+    lng: f64,
+    lat: f64,
+}
+
+impl<'de> Deserialize<'de> for Position {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Numbers;
+        impl<'de> Visitor<'de> for Numbers {
+            type Value = Position;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("[longitude, latitude]")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Position, A::Error> {
+                let lng = seq.next_element()?;
+                let lat = seq.next_element()?;
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                match (lng, lat) {
+                    (Some(lng), Some(lat)) => Ok(Position { lng, lat }),
+                    _ => Err(de::Error::invalid_length(lng.map_or(0, |_| 1), &self)),
+                }
+            }
+        }
+        deserializer.deserialize_seq(Numbers)
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -210,20 +284,44 @@ struct OldCoordinates {
     lng: Option<Degrees>,
 }
 
-/// Degrees written as a number, or as text.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Degrees {
-    Number(f64),
-    Text(String),
-}
+/// Degrees written as a number, or as text: `None` for a text that is no number.
+/// Anything else is refused as it is met, never held to be tried again.
+struct Degrees(Option<f64>);
 
 impl Degrees {
     fn value(&self) -> Option<f64> {
-        match self {
-            Self::Number(number) => Some(*number),
-            Self::Text(text) => text.trim().parse().ok(),
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for Degrees {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct NumberOrText;
+        impl Visitor<'_> for NumberOrText {
+            type Value = Degrees;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("degrees, as a number or as text")
+            }
+
+            fn visit_f64<E: de::Error>(self, number: f64) -> Result<Degrees, E> {
+                Ok(Degrees(Some(number)))
+            }
+
+            // Whole degrees are within ±180: a number past `i32` is no spot.
+            fn visit_i64<E: de::Error>(self, number: i64) -> Result<Degrees, E> {
+                Ok(Degrees(i32::try_from(number).ok().map(f64::from)))
+            }
+
+            fn visit_u64<E: de::Error>(self, number: u64) -> Result<Degrees, E> {
+                Ok(Degrees(u32::try_from(number).ok().map(f64::from)))
+            }
+
+            fn visit_str<E: de::Error>(self, text: &str) -> Result<Degrees, E> {
+                Ok(Degrees(text.trim().parse().ok()))
+            }
         }
+        deserializer.deserialize_any(NumberOrText)
     }
 }
 
@@ -234,12 +332,12 @@ fn read_geojson(bytes: &[u8]) -> Result<Places, NotPlaces> {
     let collection: Collection<'_> =
         serde_json::from_slice(bytes).map_err(|_| NotPlaces::NotCollection)?;
     let mut read = Places::default();
-    for raw in collection.features {
-        if read.places.len() >= IMPORT_MAX_PLACES {
-            read.report.skipped = read.report.skipped.saturating_add(1);
-            read.report.notice(ColdStartWarningCode::LeftOut);
-            continue;
-        }
+    let Features { kept, past } = collection.features;
+    if past > 0 {
+        read.report.skipped = read.report.skipped.saturating_add(past);
+        read.report.notice(ColdStartWarningCode::LeftOut);
+    }
+    for raw in kept {
         match serde_json::from_str::<Feature<'_>>(raw.get()) {
             Ok(feature) => keep(&place_of(feature), &mut read),
             Err(_) => read.report.skip(ColdStartWarningCode::RefusedEntry, ""),
@@ -256,14 +354,20 @@ fn place_of(feature: Feature<'_>) -> Place {
     let point = feature
         .geometry
         .and_then(|geometry| geometry.coordinates)
-        .and_then(|raw| serde_json::from_str::<Vec<f64>>(raw.get()).ok())
-        .and_then(|lng_lat| match lng_lat.as_slice() {
-            [lng, lat, ..] => Some((*lat, *lng)),
-            _ => None,
-        });
+        .and_then(|raw| serde_json::from_str::<Position>(raw.get()).ok())
+        .map(|Position { lng, lat }| (lat, lng));
     let old_point = old
         .coordinates
         .and_then(|at| Some((at.lat?.value()?, at.lng?.value()?)));
+    let at = point
+        .filter(|at| on_the_map(*at))
+        .or(old_point.filter(|at| on_the_map(*at)));
+    // (0, 0) is how Takeout says it knows no spot; any other spot off the map is an error.
+    let off_the_map = at.is_none()
+        && [point, old_point]
+            .into_iter()
+            .flatten()
+            .any(|spot| spot != (0.0, 0.0));
     Place {
         title: properties.title.unwrap_or_default(),
         name: new.name.or(old.name).unwrap_or_default(),
@@ -274,9 +378,8 @@ fn place_of(feature: Feature<'_>) -> Place {
             .or(properties.old_url)
             .unwrap_or_default(),
         comment: properties.comment.unwrap_or_default(),
-        at: point
-            .filter(|at| on_the_map(*at))
-            .or(old_point.filter(|at| on_the_map(*at))),
+        at,
+        off_the_map,
         ..Place::default()
     }
 }
@@ -291,71 +394,8 @@ fn on_the_map((lat, lng): (f64, f64)) -> bool {
         && (lat, lng) != (0.0, 0.0)
 }
 
-fn read_list(bytes: &[u8]) -> Result<Places, NotPlaces> {
-    let mut reader = ReaderBuilder::new().flexible(true).from_reader(bytes);
-    let headers = reader
-        .byte_headers()
-        .map_err(|_| NotPlaces::NoTitleColumn)?;
-    let names: Vec<String> = headers
-        .iter()
-        .map(|name| String::from_utf8_lossy(name).trim().to_lowercase())
-        .collect();
-    let find = |aliases: &[&str]| {
-        names
-            .iter()
-            .position(|name| aliases.contains(&name.as_str()))
-    };
-    let title = find(TITLE).ok_or(NotPlaces::NoTitleColumn)?;
-    let columns = [find(NOTE), find(ADDRESS), find(TAGS), find(COMMENT)];
-    let mut read = Places::default();
-    let mut record = ByteRecord::new();
-    loop {
-        match reader.read_byte_record(&mut record) {
-            Ok(true) => {}
-            Ok(false) => break,
-            Err(_) => {
-                read.report.notice(ColdStartWarningCode::Unfinished);
-                break;
-            }
-        }
-        if record
-            .iter()
-            .all(|field| field.iter().all(u8::is_ascii_whitespace))
-        {
-            continue;
-        }
-        if read.places.len() >= IMPORT_MAX_PLACES {
-            read.report.skipped = read.report.skipped.saturating_add(1);
-            read.report.notice(ColdStartWarningCode::LeftOut);
-            continue;
-        }
-        let field = |index: Option<usize>| match index.and_then(|index| record.get(index)) {
-            Some(bytes) => std::str::from_utf8(bytes).map(str::to_owned).ok(),
-            None => Some(String::new()),
-        };
-        let [note, url, tags, comment] = columns.map(field);
-        let (Some(title), Some(note), Some(url), Some(tags), Some(comment)) =
-            (field(Some(title)), note, url, tags, comment)
-        else {
-            read.report.skip(ColdStartWarningCode::Unreadable, "");
-            continue;
-        };
-        let place = Place {
-            at: parse_location_text(&url).map(|found| (found.lat, found.lng)),
-            tags: tags.split(',').map(str::to_owned).collect(),
-            title,
-            note,
-            url,
-            comment,
-            ..Place::default()
-        };
-        keep(&place, &mut read);
-    }
-    Ok(read)
-}
-
 /// Keeps the entry `place` is, or says why it is skipped.
-fn keep(place: &Place, read: &mut Places) {
+pub(super) fn keep(place: &Place, read: &mut Places) {
     let texts = [
         &place.title,
         &place.name,
@@ -369,6 +409,16 @@ fn keep(place: &Place, read: &mut Places) {
             .skip(ColdStartWarningCode::Unreadable, &place.title);
         return;
     }
+    if place.off_the_map {
+        let named = [&place.title, &place.name]
+            .into_iter()
+            .find(|text| !text.is_empty());
+        read.report.skip(
+            ColdStartWarningCode::RefusedEntry,
+            named.map_or("", String::as_str),
+        );
+        return;
+    }
     let title = [&place.title, &place.name, &place.address]
         .into_iter()
         .map(|text| plain_line(text, ENTRY_TITLE_MAX_CHARS))
@@ -380,12 +430,6 @@ fn keep(place: &Place, read: &mut Places) {
             .skip(ColdStartWarningCode::RefusedEntry, &place.url);
         return;
     }
-    let mut tags = Vec::new();
-    push_tags(
-        &mut tags,
-        place.tags.iter().map(String::as_str),
-        ENTRY_MAX_TAGS,
-    );
     let one_liner = plain_line(&place.comment, ENTRY_ONE_LINER_MAX_CHARS);
     let mut notes = place.note.trim().to_owned();
     if place.comment.trim() != one_liner {
@@ -397,7 +441,7 @@ fn keep(place: &Place, read: &mut Places) {
         title: title.clone(),
         one_liner,
         notes: note_text(&notes, ENTRY_NOTES_MAX_CHARS),
-        tags,
+        tags: place.tags.clone(),
         place_name: plain_line(&place.name, ENTRY_PLACE_NAME_MAX_CHARS),
         formatted_address: plain_line(&place.address, ENTRY_ADDRESS_MAX_CHARS),
         maps_url: maps_link(&place.url),

@@ -5,40 +5,35 @@
 //!
 //! The file is read by html5ever's tokenizer alone, with no tree: nothing it holds is
 //! nested in memory. The folders open are a stack at most [`MOST_FOLDER_DEPTH`] high and
-//! a count past it. The tokenizer is given the file a piece at a time and none once the
-//! time to read it is up ([`READING_TIME`]): a tag made to cost the square of its size
-//! costs that time.
-//!
-//! What every export's bookmark becomes is here too ([`Draft`], [`keep`]): its address
-//! checked as the reader checks one, its folders and tags its tags, and its note and
-//! highlights the text it is kept with until its page is read.
+//! a count past it, each folder cut to its tag as its name is read; the bookmarks of a
+//! folder share one [`FolderPath`]. The tokenizer is given the file a piece at a time
+//! and none once the time to read it is up ([`READING_TIME`]): a tag made to cost the
+//! square of its size costs that time. What the bookmarks read hold is counted as they
+//! are read: past [`MOST_HELD_BYTES`], the rest are left out.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::fmt;
+use std::rc::Rc;
+use std::time::Instant;
 
-use fvoci_model::reader::{
-    CONTENT_MAX_CHARS, EXCERPT_MAX_CHARS, IMPORT_MAX_BOOKMARKS, ImportedBookmark, MAX_TAGS,
-    NOTE_MAX_CHARS, NewReaderItem, QUOTE_MAX_CHARS, TITLE_MAX_CHARS, plain_line,
-};
+use fvoci_model::reader::{IMPORT_MAX_BOOKMARKS, ImportedBookmark, MAX_TAGS, NOTE_MAX_CHARS};
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
     BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
 };
 
-use super::super::super::reader::plain_markdown;
+use super::drafts::{Draft, FolderPath, MOST_HELD_BYTES, keep};
 use super::{
-    ColdStartWarningCode, Decoded, MOST_FOLDER_DEPTH, Report, push_tags, readable, reader_address,
-    saved_at, title_or_host,
+    ColdStartWarningCode, Decoded, MOST_FOLDER_DEPTH, READING_TIME, Report, readable, saved_at,
+    tag_of,
 };
 use crate::egress::Addresses;
 
 /// How much of a file the tokenizer is given at a time: the clock is read between.
 const PIECE_BYTES: usize = 16 * 1024;
-/// The longest a file is read: what is not read by then is left out, and said so.
-pub(crate) const READING_TIME: Duration = Duration::from_secs(3);
-/// The most characters of a bookmark's text (title, note) held while it is read.
+/// The most characters of a bookmark's text (title, note) or a folder's name held while
+/// it is read.
 const MOST_TEXT_CHARS: usize = NOTE_MAX_CHARS * 5;
 
 /// The bookmarks of a file, and what was skipped or noticed reading it.
@@ -48,23 +43,30 @@ pub(crate) struct Bookmarks {
     pub(crate) report: Report,
 }
 
-/// A bookmark as an export says it, before its address is checked.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Draft {
-    pub(crate) href: String,
-    pub(crate) title: String,
-    /// When it was saved, in milliseconds.
-    pub(crate) saved_at: Option<i64>,
-    /// Its own tags, as written.
-    pub(crate) tags: Vec<String>,
-    /// The folders it is filed in, outermost first.
-    pub(crate) folders: Vec<String>,
-    pub(crate) note: String,
-    pub(crate) highlights: Vec<String>,
-    pub(crate) starred: bool,
-    pub(crate) archived: bool,
-    /// Whether a text of it holds U+0000 or a character that was not UTF-8.
-    pub(crate) unreadable: bool,
+/// What reading one file may take: until when, and how many bytes of text its
+/// bookmarks may hold.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Budget {
+    pub(crate) ends: Instant,
+    pub(crate) held_bytes: usize,
+}
+
+/// Why a file is not read as bookmarks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotBookmarks {
+    /// It is HTML with no `<A>` in it (an OPML file, a page).
+    NoBookmark,
+    /// It is a CSV whose first row names no column of addresses.
+    NoAddressColumn,
+}
+
+impl fmt::Display for NotBookmarks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NoBookmark => "it holds no bookmark (<A HREF>)",
+            Self::NoAddressColumn => "its first row names no column of addresses (url)",
+        })
+    }
 }
 
 /// Whether `bytes` read as HTML: its first character, past white space and a byte order
@@ -79,18 +81,85 @@ pub(crate) fn looks_like_html(bytes: &[u8]) -> bool {
 
 /// The bookmarks of the HTML export `bytes`, their addresses as `addresses` lets the
 /// reader fetch, read for at most [`READING_TIME`].
-pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Bookmarks {
+///
+/// # Errors
+///
+/// Returns [`NotBookmarks::NoBookmark`] for HTML with no `<A>` in it.
+pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Result<Bookmarks, NotBookmarks> {
     read_until(bytes, addresses, Instant::now() + READING_TIME)
 }
 
 /// [`read`], stopping at `ends`: what was read by then is kept, and the rest is said to
 /// be left unread.
-pub(crate) fn read_until(bytes: &[u8], addresses: Addresses, ends: Instant) -> Bookmarks {
+///
+/// # Errors
+///
+/// As [`read`].
+pub(crate) fn read_until(
+    bytes: &[u8],
+    addresses: Addresses,
+    ends: Instant,
+) -> Result<Bookmarks, NotBookmarks> {
+    let budget = Budget {
+        ends,
+        held_bytes: MOST_HELD_BYTES,
+    };
+    read_within(bytes, addresses, budget)
+}
+
+/// [`read`], within `budget`.
+///
+/// # Errors
+///
+/// As [`read`].
+pub(crate) fn read_within(
+    bytes: &[u8],
+    addresses: Addresses,
+    budget: Budget,
+) -> Result<Bookmarks, NotBookmarks> {
+    let (walk, decoded) = walk(bytes, budget);
+    if walk.anchors == 0 {
+        return Err(NotBookmarks::NoBookmark);
+    }
+    let mut report = walk.report;
+    let bookmarks = keep(walk.drafts, (addresses, decoded), &mut report);
+    Ok(Bookmarks { bookmarks, report })
+}
+
+/// The bytes of text the drafts of `bytes` held while it was read: as counted, and as
+/// measured (a folder path shared by many once).
+#[cfg(test)]
+pub(crate) fn held_reading(bytes: &[u8], budget: Budget) -> (usize, usize) {
+    let (walk, _) = walk(bytes, budget);
+    let mut paths: Vec<*const FolderPath> = Vec::new();
+    let mut measured = 0;
+    for draft in &walk.drafts {
+        measured += draft.bytes();
+        if !paths.contains(&Rc::as_ptr(&draft.folders)) {
+            paths.push(Rc::as_ptr(&draft.folders));
+            measured += draft.folders.bytes();
+        }
+    }
+    (walk.held, measured)
+}
+
+/// Tokenizes `bytes` within `budget`: the walk it ends with, and how its text was decoded.
+fn walk(bytes: &[u8], budget: Budget) -> (Walk, Decoded) {
     let (text, decoded) = match std::str::from_utf8(bytes) {
         Ok(text) => (Cow::Borrowed(text), Decoded::Exact),
         Err(_) => (String::from_utf8_lossy(bytes), Decoded::Lossy),
     };
-    let tokenizer = Tokenizer::new(Sink::default(), TokenizerOpts::default());
+    let walk = Walk {
+        decoded,
+        most_held: budget.held_bytes,
+        ..Walk::default()
+    };
+    let tokenizer = Tokenizer::new(
+        Sink {
+            walk: RefCell::new(walk),
+        },
+        TokenizerOpts::default(),
+    );
     let queue = BufferQueue::default();
     let mut rest: &str = &text;
     let mut unfinished = false;
@@ -103,96 +172,19 @@ pub(crate) fn read_until(bytes: &[u8], addresses: Addresses, ends: Instant) -> B
         // The sink runs no script and names no encoding: the piece is read through.
         let _done = tokenizer.feed(&queue);
         rest = &rest[cut..];
-        if !rest.is_empty() && Instant::now() >= ends {
+        if !rest.is_empty() && Instant::now() >= budget.ends {
             unfinished = true;
             break;
         }
     }
     tokenizer.end();
-    let walk = tokenizer.sink.walk.into_inner();
-    let mut report = walk.report;
+    let mut walk = tokenizer.sink.walk.into_inner();
+    // A file may end in the note of its last bookmark.
+    walk.finish_note();
     if unfinished {
-        report.notice(ColdStartWarningCode::Unfinished);
+        walk.report.notice(ColdStartWarningCode::Unfinished);
     }
-    let bookmarks = keep(walk.drafts, (addresses, decoded), &mut report);
-    Bookmarks { bookmarks, report }
-}
-
-/// The bookmarks `drafts` are, each address once, and those skipped said in `report`.
-pub(crate) fn keep(
-    drafts: Vec<Draft>,
-    (addresses, decoded): (Addresses, Decoded),
-    report: &mut Report,
-) -> Vec<ImportedBookmark> {
-    let mut seen = HashSet::with_capacity(drafts.len());
-    let mut kept = Vec::with_capacity(drafts.len());
-    for draft in drafts {
-        let texts = [&draft.href, &draft.title, &draft.note];
-        let all_readable = texts.iter().all(|text| readable(text, decoded))
-            && draft.highlights.iter().all(|text| readable(text, decoded))
-            && draft
-                .tags
-                .iter()
-                .chain(&draft.folders)
-                .all(|text| readable(text, decoded));
-        if draft.unreadable || !all_readable {
-            report.skip(ColdStartWarningCode::Unreadable, &draft.href);
-            continue;
-        }
-        let url = match reader_address(&draft.href, addresses) {
-            Ok(url) => url,
-            Err(code) => {
-                report.skip(code, &draft.href);
-                continue;
-            }
-        };
-        if !seen.insert(url.to_string()) {
-            continue;
-        }
-        let mut tags = Vec::new();
-        push_tags(&mut tags, draft.tags.iter().map(String::as_str), MAX_TAGS);
-        push_tags(
-            &mut tags,
-            draft.folders.iter().rev().map(String::as_str),
-            MAX_TAGS,
-        );
-        let item = NewReaderItem {
-            title: title_or_host(&draft.title, &url, TITLE_MAX_CHARS),
-            excerpt: plain_line(&draft.note, EXCERPT_MAX_CHARS),
-            content_markdown: noted(&draft.note, &draft.highlights),
-            url: url.into(),
-            tags,
-            ..NewReaderItem::default()
-        };
-        kept.push(ImportedBookmark {
-            item,
-            saved_at: draft.saved_at,
-            is_starred: draft.starred,
-            is_archived: draft.archived,
-        });
-    }
-    kept
-}
-
-/// What an export noted of a bookmark, as the text it is kept with until its page is
-/// read: the note, then each highlight quoted, all of it read as written.
-pub(crate) fn noted(note: &str, highlights: &[String]) -> String {
-    let mut blocks = Vec::new();
-    let note = plain_markdown(note, NOTE_MAX_CHARS);
-    if !note.is_empty() {
-        blocks.push(note);
-    }
-    let mut chars = blocks.first().map_or(0, |note| note.chars().count());
-    for passage in highlights {
-        let quoted = plain_markdown(passage, QUOTE_MAX_CHARS);
-        let length = quoted.chars().count() + 4;
-        if quoted.is_empty() || chars + length > CONTENT_MAX_CHARS {
-            continue;
-        }
-        chars += length;
-        blocks.push(format!("> {quoted}"));
-    }
-    blocks.join("\n\n")
+    (walk, decoded)
 }
 
 /// What the tokenizer gives its tokens to.
@@ -232,23 +224,42 @@ enum Reading {
     Note,
 }
 
+/// A folder open, as its bookmarks are filed in it: its tag, cut when its name was read.
+#[derive(Debug, Clone, Default)]
+struct Folder {
+    /// Its tag; `None` for a folder that names none.
+    tag: Option<String>,
+    /// Whether its name holds a character that was not UTF-8.
+    unreadable: bool,
+}
+
 /// Where the reading of a file is.
 #[derive(Debug, Default)]
 struct Walk {
     drafts: Vec<Draft>,
     report: Report,
+    decoded: Decoded,
     reading: Reading,
     text: String,
     /// How many characters `text` has.
     text_chars: usize,
     /// Whether the last of the file read was a bookmark: a `<DD>` after it is its note.
     after_bookmark: bool,
+    /// How many `<A>` the file has, those left out too.
+    anchors: usize,
     /// How many `<DL>` are open.
     depth: usize,
-    /// The folder each `<DL>` open is, up to [`MOST_FOLDER_DEPTH`]; empty for none.
-    folders: Vec<String>,
+    /// The folder each `<DL>` open is, up to [`MOST_FOLDER_DEPTH`].
+    folders: Vec<Folder>,
     /// The folder the last `<H3>` named, for the `<DL>` after it.
-    named: Option<String>,
+    named: Option<Folder>,
+    /// The folders open as their bookmarks share them: made at the first bookmark after
+    /// a `<DL>` opens or closes, never at each `<DL>`.
+    path: Option<Rc<FolderPath>>,
+    /// The bytes of text the drafts hold, their folder paths once each.
+    held: usize,
+    /// The most bytes of text the drafts may hold: past them, no bookmark is read.
+    most_held: usize,
     /// Whether Pocket's list being read is its archive.
     archived: bool,
 }
@@ -270,6 +281,7 @@ impl Walk {
                     self.report.notice(ColdStartWarningCode::TooDeep);
                 } else {
                     self.folders.push(self.named.take().unwrap_or_default());
+                    self.path = None;
                 }
                 self.named = None;
             }
@@ -284,8 +296,14 @@ impl Walk {
             "h1" => self.start(Reading::List),
             "a" => self.start_bookmark(tag),
             "dd" if after_bookmark => self.start(Reading::Note),
-            // What closes nothing between a bookmark and its note: `<DT><A>…</A><DD>`.
-            "p" | "br" | "dt" => self.after_bookmark = after_bookmark,
+            // What closes nothing between a bookmark and its note: `<DT><A>…</A><DD>`. In
+            // a note, a line break or a paragraph parts its words.
+            "p" | "br" | "dt" => {
+                if self.reading == Reading::Note {
+                    self.text("\n");
+                }
+                self.after_bookmark = after_bookmark;
+            }
             _ => {}
         }
     }
@@ -296,6 +314,7 @@ impl Walk {
                 let title = std::mem::take(&mut self.text);
                 self.text_chars = 0;
                 if let Some(draft) = self.drafts.last_mut() {
+                    self.held += title.len();
                     draft.title = title;
                 }
                 self.reading = Reading::Nothing;
@@ -304,7 +323,14 @@ impl Walk {
             ("h3", Reading::Folder { root }) => {
                 let name = std::mem::take(&mut self.text);
                 self.text_chars = 0;
-                self.named = Some(if root { String::new() } else { name });
+                self.named = Some(if root {
+                    Folder::default()
+                } else {
+                    Folder {
+                        tag: tag_of(&name),
+                        unreadable: !readable(&name, self.decoded),
+                    }
+                });
                 self.reading = Reading::Nothing;
             }
             ("h1", Reading::List) => {
@@ -317,6 +343,7 @@ impl Walk {
                 self.finish_note();
                 if self.depth > 0 && self.depth <= MOST_FOLDER_DEPTH {
                     self.folders.pop();
+                    self.path = None;
                 }
                 self.depth = self.depth.saturating_sub(1);
             }
@@ -331,7 +358,8 @@ impl Walk {
     }
 
     fn start_bookmark(&mut self, tag: &Tag) {
-        if self.drafts.len() >= IMPORT_MAX_BOOKMARKS {
+        self.anchors += 1;
+        if self.drafts.len() >= IMPORT_MAX_BOOKMARKS || self.held >= self.most_held {
             self.report.skipped = self.report.skipped.saturating_add(1);
             self.report.notice(ColdStartWarningCode::LeftOut);
             self.reading = Reading::Nothing;
@@ -344,20 +372,36 @@ impl Walk {
                 .take(MAX_TAGS * 2)
                 .collect()
         });
-        self.drafts.push(Draft {
+        let draft = Draft {
             href: attribute(tag, "href").unwrap_or_default().to_owned(),
             saved_at: added.and_then(saved_at),
             tags,
-            folders: self
-                .folders
-                .iter()
-                .filter(|name| !name.is_empty())
-                .cloned()
-                .collect(),
+            folders: self.path(),
             archived: self.archived,
             ..Draft::default()
-        });
+        };
+        self.held += draft.bytes();
+        self.drafts.push(draft);
         self.start(Reading::Title);
+    }
+
+    /// The folders open, as the bookmarks in them share them.
+    fn path(&mut self) -> Rc<FolderPath> {
+        if let Some(path) = &self.path {
+            return Rc::clone(path);
+        }
+        let path = Rc::new(FolderPath {
+            tags: self
+                .folders
+                .iter()
+                .rev()
+                .filter_map(|folder| folder.tag.clone())
+                .collect(),
+            unreadable: self.folders.iter().any(|folder| folder.unreadable),
+        });
+        self.held += path.bytes();
+        self.path = Some(Rc::clone(&path));
+        path
     }
 
     fn text(&mut self, text: &str) {
@@ -390,7 +434,9 @@ impl Walk {
         let note = std::mem::take(&mut self.text);
         self.text_chars = 0;
         if let Some(draft) = self.drafts.last_mut() {
-            note.trim().clone_into(&mut draft.note);
+            let note = note.trim();
+            self.held += note.len();
+            note.clone_into(&mut draft.note);
         }
         self.reading = Reading::Nothing;
     }

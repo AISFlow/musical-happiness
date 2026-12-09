@@ -5,15 +5,19 @@
 //! is read all the same; a file without a column of addresses is no bookmarks export.
 //!
 //! Each row is read as bytes: a row that is not UTF-8 is skipped and counted, and the
-//! rest are read. Rows past [`IMPORT_MAX_BOOKMARKS`] are counted, not read.
+//! rest are read. Rows past [`IMPORT_MAX_BOOKMARKS`], or past what the bookmarks read may
+//! hold ([`MOST_HELD_BYTES`]), are counted, not read. A row's folders are cut to their
+//! tags as they are read, the first [`MOST_FOLDER_DEPTH`] of them, and its highlights
+//! are held as the one text they are, read a passage at a time when it is kept.
 
-use std::fmt;
+use std::rc::Rc;
 
 use csv::{ByteRecord, ReaderBuilder};
 use fvoci_model::reader::{IMPORT_MAX_BOOKMARKS, MAX_TAGS};
 
-use super::bookmarks::{Bookmarks, Draft, keep};
-use super::{ColdStartWarningCode, Decoded, Report, saved_at};
+use super::bookmarks::{Bookmarks, NotBookmarks};
+use super::drafts::{Draft, FolderPath, MOST_HELD_BYTES, keep};
+use super::{ColdStartWarningCode, Decoded, MOST_FOLDER_DEPTH, Report, readable, saved_at, tag_of};
 use crate::egress::Addresses;
 
 /// The names each column has in some export, in lower case.
@@ -39,19 +43,6 @@ const HIGHLIGHTS: &[&str] = &["highlights", "selection", "highlight"];
 /// is in its list, not what it is about.
 const LIST_FOLDERS: &[&str] = &["unread", "unsorted", "archive", "starred", "liked"];
 
-/// Why a file is not read as a CSV of bookmarks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NotRows {
-    /// Its first row names no column of addresses.
-    NoAddressColumn,
-}
-
-impl fmt::Display for NotRows {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("its first row names no column of addresses (url)")
-    }
-}
-
 /// Where each column the import reads is, by its index in a row.
 #[derive(Debug, Default)]
 struct Columns {
@@ -68,7 +59,7 @@ struct Columns {
 }
 
 impl Columns {
-    fn of(headers: &ByteRecord) -> Result<Self, NotRows> {
+    fn of(headers: &ByteRecord) -> Result<Self, NotBookmarks> {
         let names: Vec<String> = headers
             .iter()
             .map(|name| {
@@ -82,7 +73,7 @@ impl Columns {
                 .position(|name| aliases.contains(&name.as_str()))
         };
         Ok(Self {
-            address: find(ADDRESS).ok_or(NotRows::NoAddressColumn)?,
+            address: find(ADDRESS).ok_or(NotBookmarks::NoAddressColumn)?,
             title: find(TITLE),
             note: find(NOTE),
             excerpt: find(EXCERPT),
@@ -102,22 +93,24 @@ impl Columns {
 /// # Errors
 ///
 /// Returns why the file is no CSV of bookmarks: it has no column of addresses.
-pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Result<Bookmarks, NotRows> {
+pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Result<Bookmarks, NotBookmarks> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let mut reader = ReaderBuilder::new().flexible(true).from_reader(bytes);
     let headers = reader
         .byte_headers()
-        .map_err(|_| NotRows::NoAddressColumn)?;
+        .map_err(|_| NotBookmarks::NoAddressColumn)?;
     let columns = Columns::of(headers)?;
     let mut report = Report::default();
     let mut drafts = Vec::new();
+    let mut held = 0_usize;
     let mut record = ByteRecord::new();
     loop {
         match reader.read_byte_record(&mut record) {
             Ok(true) => {}
             Ok(false) => break,
+            // The csv crate reads a quote never closed to the end of the file; what it
+            // refuses (a row it cannot take) ends the file.
             Err(_) => {
-                // A row the CSV reader cannot take (a quote never closed) ends the file.
                 report.notice(ColdStartWarningCode::Unfinished);
                 break;
             }
@@ -128,12 +121,13 @@ pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Result<Bookmarks, NotR
         {
             continue;
         }
-        if drafts.len() >= IMPORT_MAX_BOOKMARKS {
+        if drafts.len() >= IMPORT_MAX_BOOKMARKS || held >= MOST_HELD_BYTES {
             report.skipped = report.skipped.saturating_add(1);
             report.notice(ColdStartWarningCode::LeftOut);
             continue;
         }
-        if let Some(draft) = draft(&record, &columns) {
+        if let Some(draft) = draft(&record, &columns, &mut report) {
+            held += draft.bytes() + draft.folders.bytes();
             drafts.push(draft);
         } else {
             let shown = record.get(columns.address).unwrap_or_default();
@@ -148,7 +142,7 @@ pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Result<Bookmarks, NotR
 }
 
 /// The bookmark a row says; `None` for a row with a field that is not UTF-8.
-fn draft(record: &ByteRecord, columns: &Columns) -> Option<Draft> {
+fn draft(record: &ByteRecord, columns: &Columns, report: &mut Report) -> Option<Draft> {
     let field = |index: Option<usize>| -> Option<&str> {
         match index.and_then(|index| record.get(index)) {
             Some(bytes) => std::str::from_utf8(bytes).ok().map(str::trim),
@@ -167,28 +161,22 @@ fn draft(record: &ByteRecord, columns: &Columns) -> Option<Draft> {
     } else {
         note
     };
+    let href = field(Some(columns.address))?;
+    let title = field(columns.title)?;
+    let saved = field(columns.saved)?;
+    let highlights = field(columns.highlights)?;
     Some(Draft {
-        href: field(Some(columns.address))?.to_owned(),
-        title: field(columns.title)?.to_owned(),
-        saved_at: saved_from(field(columns.saved)?),
+        href: href.to_owned(),
+        title: title.to_owned(),
+        saved_at: saved_from(saved),
         tags: tags_text
             .split(separator)
             .map(str::to_owned)
             .take(MAX_TAGS * 2)
             .collect(),
-        folders: folder
-            .split('/')
-            .map(str::trim)
-            .filter(|name| {
-                !name.is_empty()
-                    && !LIST_FOLDERS
-                        .iter()
-                        .any(|list| name.eq_ignore_ascii_case(list))
-            })
-            .map(str::to_owned)
-            .collect(),
+        folders: Rc::new(folder_path(folder, report)),
         note: note.to_owned(),
-        highlights: passages(field(columns.highlights)?),
+        highlights: highlights.to_owned(),
         starred: matches!(favorite.as_str(), "true" | "1" | "yes") || in_list("starred"),
         archived: matches!(status.as_str(), "archive" | "archived" | "read") || in_list("archive"),
         unreadable: false,
@@ -204,12 +192,25 @@ fn saved_from(text: &str) -> Option<i64> {
     })
 }
 
-/// The passages of a column of highlights, one a paragraph: they are apart by an empty line.
-fn passages(text: &str) -> Vec<String> {
-    text.replace("\r\n", "\n")
-        .split("\n\n")
-        .map(str::trim)
-        .filter(|passage| !passage.is_empty())
-        .map(str::to_owned)
-        .collect()
+/// The folders a column names (`Work/Rust`) as their tags, innermost first: the first
+/// [`MOST_FOLDER_DEPTH`], as a browser's export is read, those past them noticed. The
+/// lists Instapaper and Raindrop have for every user are no folder.
+fn folder_path(column: &str, report: &mut Report) -> FolderPath {
+    let mut path = FolderPath::default();
+    let names = column.split('/').map(str::trim).filter(|name| {
+        !name.is_empty()
+            && !LIST_FOLDERS
+                .iter()
+                .any(|list| name.eq_ignore_ascii_case(list))
+    });
+    for (depth, name) in names.enumerate() {
+        if depth == MOST_FOLDER_DEPTH {
+            report.notice(ColdStartWarningCode::TooDeep);
+            break;
+        }
+        path.unreadable |= !readable(name, Decoded::Exact);
+        path.tags.extend(tag_of(name));
+    }
+    path.tags.reverse();
+    path
 }

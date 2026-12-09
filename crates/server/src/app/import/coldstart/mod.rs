@@ -18,23 +18,27 @@
 
 pub(crate) mod bookmark_rows;
 pub(crate) mod bookmarks;
+mod drafts;
 pub(crate) mod gmaps;
+#[cfg(test)]
+mod held_tests;
 pub(crate) mod opml;
+mod place_rows;
+mod snapshots;
 #[cfg(test)]
 mod tests;
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use fvoci_model::CleanFilename;
 use fvoci_model::catalog::{Catalog, CatalogCategory, NewCatalog, PlacesTarget};
-use fvoci_model::reader::{
-    FEED_TITLE_MAX_CHARS, ImportedFeed, ReaderItem, ReaderSourceKind, plain_line,
-};
-use fvoci_store::StoreError;
+use fvoci_model::reader::{FEED_TITLE_MAX_CHARS, ImportedFeed, plain_line};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::super::reader::{PageFetched, TargetRefusal, first_target};
+pub(crate) use self::snapshots::ReaderSnapshots;
+use super::super::reader::{TargetRefusal, first_target};
 use crate::app::{App, Slot};
 use crate::auth::now_millis;
 use crate::error::AppError;
@@ -45,6 +49,8 @@ pub(crate) const OPML_MAX_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const BOOKMARKS_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// The most bytes of a file of saved places.
 pub(crate) const PLACES_MAX_BYTES: usize = 16 * 1024 * 1024;
+/// The longest a file is read: what is not read by then is left out, and said so.
+pub(crate) const READING_TIME: Duration = Duration::from_secs(3);
 /// The deepest folder an entry is filed under: one deeper is filed in its ancestor of
 /// this depth.
 pub(crate) const MOST_FOLDER_DEPTH: usize = 16;
@@ -94,7 +100,8 @@ pub struct ColdStartWarning {
 pub struct ReaderImported {
     /// Feeds subscribed to, or bookmarks kept, anew.
     pub added: u32,
-    /// Those of an address the workspace had already, left as they are.
+    /// Those of an address the workspace had already, or the file named before, left as
+    /// they are.
     pub existing: u32,
     /// Entries skipped: `warnings` says why, for the first 50.
     pub skipped: u32,
@@ -131,33 +138,12 @@ pub struct CatalogPlacesImported {
     pub warnings_left_out: u32,
 }
 
-/// An item whose snapshot was not made, and why.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ReaderSnapshotMissed {
-    /// The item.
-    pub item_id: String,
-    /// Why: `gone` (no such item), `busy` (past the fetches a user may ask for), or
-    /// what a feed's refresh says (`not_public`, `not_https`, `timeout`, `http_<status>`,
-    /// `too_large`, `not_html`, …).
-    pub code: String,
-}
-
-/// What a request for snapshots did.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ReaderSnapshots {
-    /// The items asked for that are there, as they are after: with their page read, or
-    /// as they were where it could not be.
-    pub items: Vec<ReaderItem>,
-    /// The items whose snapshot was not made, and why.
-    pub missed: Vec<ReaderSnapshotMissed>,
-}
-
 /// The warnings of an import, bounded, and how many entries it skipped.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Report {
     pub(crate) skipped: u32,
+    /// Entries of an address the file named before: counted with those already there.
+    pub(crate) repeated: u32,
     pub(crate) warnings: Vec<ColdStartWarning>,
     pub(crate) left_out: u32,
     noticed: HashSet<ColdStartWarningCode>,
@@ -189,9 +175,10 @@ impl Report {
 }
 
 /// How the text of a file was decoded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Decoded {
     /// The file is UTF-8: a U+FFFD in it is one it holds.
+    #[default]
     Exact,
     /// Bytes that were not UTF-8 were each read as U+FFFD.
     Lossy,
@@ -275,13 +262,32 @@ pub(crate) fn reader_address(
     })
 }
 
-/// Runs `read`, a reader of a file, off the runtime's workers.
-async fn read_off<T: Send + 'static>(
+/// Runs `read`, a reader of a file, off the runtime's workers, on a thread that holds
+/// `slot`, the import's place, until the read ends: a request that goes away meanwhile
+/// does not give the place back while its file is still being read. The place comes
+/// back with what was read.
+async fn read_holding<T: Send + 'static>(
+    slot: Slot,
     read: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, AppError> {
-    tokio::task::spawn_blocking(read).await.map_err(|error| {
-        AppError::internal(format_args!("an import's reading task failed: {error}"))
-    })
+) -> Result<(T, Slot), AppError> {
+    tokio::task::spawn_blocking(move || (read(), slot))
+        .await
+        .map_err(|error| {
+            AppError::internal(format_args!("an import's reading task failed: {error}"))
+        })
+}
+
+/// The bookmarks of an export: a browser's HTML, or a CSV of Pocket's, Raindrop's or
+/// Instapaper's.
+fn read_bookmarks(
+    bytes: &[u8],
+    addresses: crate::egress::Addresses,
+) -> Result<bookmarks::Bookmarks, bookmarks::NotBookmarks> {
+    if bookmarks::looks_like_html(bytes) {
+        bookmarks::read(bytes, addresses)
+    } else {
+        bookmark_rows::read(bytes, addresses)
+    }
 }
 
 /// The refusal of a file that is none of what an import reads.
@@ -294,7 +300,7 @@ fn unreadable_file(what: &str, why: impl std::fmt::Display) -> AppError {
 impl App {
     /// Subscribes the workspace to the feeds of an OPML file, none of them fetched: each
     /// is read at its first refresh. A feed of an address the reader does not fetch is
-    /// skipped, and so is one the file names twice.
+    /// skipped; one the file names again is counted as existing.
     ///
     /// # Errors
     ///
@@ -307,7 +313,7 @@ impl App {
         slot: Slot,
     ) -> Result<ReaderImported, AppError> {
         let addresses = self.reader_addresses();
-        let read = read_off(move || opml::read(&bytes)).await?;
+        let (read, slot) = read_holding(slot, move || opml::read(&bytes)).await?;
         let read = read.map_err(|why| unreadable_file("OPML", why))?;
         let mut report = read.report;
         let mut seen = HashSet::new();
@@ -321,6 +327,7 @@ impl App {
                 }
             };
             if !seen.insert(url.to_string()) {
+                report.repeated = report.repeated.saturating_add(1);
                 continue;
             }
             feeds.push(ImportedFeed {
@@ -352,14 +359,7 @@ impl App {
         slot: Slot,
     ) -> Result<ReaderImported, AppError> {
         let addresses = self.reader_addresses();
-        let read = read_off(move || {
-            if bookmarks::looks_like_html(&bytes) {
-                Ok(bookmarks::read(&bytes, addresses))
-            } else {
-                bookmark_rows::read(&bytes, addresses)
-            }
-        })
-        .await?;
+        let (read, slot) = read_holding(slot, move || read_bookmarks(&bytes, addresses)).await?;
         let read = read.map_err(|why| unreadable_file("bookmarks export", why))?;
         let kept = self
             .store()
@@ -367,62 +367,6 @@ impl App {
             .await?;
         drop(slot);
         Ok(reader_imported(kept, read.report))
-    }
-
-    /// Fetches the pages of items an import kept without one, at most five, each as a
-    /// clip is fetched and read, and keeps each after what the import noted of it. An
-    /// item whose page was read already is answered as it is, and so is one past the
-    /// fetches the user may ask for.
-    ///
-    /// # Errors
-    ///
-    /// Returns 429 when the user may ask for no fetch now, and the store's errors.
-    pub async fn snapshot_reader_items(
-        &self,
-        (workspace_id, user_id): (&str, &str),
-        item_ids: &[String],
-    ) -> Result<ReaderSnapshots, AppError> {
-        let store = self.store();
-        let mut answer = ReaderSnapshots::default();
-        let mut due = Vec::new();
-        for item_id in item_ids {
-            match store.reader_item_summary(workspace_id, item_id).await {
-                Ok(item) if wants_snapshot(&item) => due.push(item),
-                Ok(item) => answer.items.push(item),
-                Err(StoreError::NotFound(_)) => answer.missed.push(missed(item_id, "gone")),
-                Err(error) => return Err(error.into()),
-            }
-        }
-        if due.is_empty() {
-            return Ok(answer);
-        }
-        let allowed = self.allow_fetches(user_id, due.len())?;
-        for item in due.split_off(allowed) {
-            answer.missed.push(missed(&item.id, "busy"));
-            answer.items.push(item);
-        }
-        let fetches = due.iter().map(|item| self.fetch_article(&item.url));
-        let pages = futures_util::future::join_all(fetches).await;
-        for (item, page) in due.into_iter().zip(pages) {
-            let page = match page? {
-                PageFetched::Read(page) => page,
-                PageFetched::Missed(code) => {
-                    answer.missed.push(missed(&item.id, code));
-                    answer.items.push(item);
-                    continue;
-                }
-            };
-            let now = self.schedule_now_millis();
-            match store
-                .save_reader_snapshot(workspace_id, &item.id, &page, now)
-                .await
-            {
-                Ok(item) => answer.items.push(item),
-                Err(StoreError::NotFound(_)) => answer.missed.push(missed(&item.id, "gone")),
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Ok(answer)
     }
 
     /// Records the saved places of a Google Takeout file (`Saved Places.json`, or a saved
@@ -441,7 +385,7 @@ impl App {
         (catalog_id, category): (Option<String>, CatalogCategory),
         slot: Slot,
     ) -> Result<CatalogPlacesImported, AppError> {
-        let read = read_off(move || gmaps::read(&bytes)).await?;
+        let (read, slot) = read_holding(slot, move || gmaps::read(&bytes)).await?;
         let read = read.map_err(|why| unreadable_file("Google Maps saved places", why))?;
         let target = match catalog_id {
             Some(catalog_id) => PlacesTarget::Catalog(catalog_id),
@@ -472,23 +416,10 @@ impl App {
     }
 }
 
-/// Whether `item` is one an import kept with no page read: a clip without the address
-/// a page names as its own.
-fn wants_snapshot(item: &ReaderItem) -> bool {
-    item.source_kind == ReaderSourceKind::Clip && item.canonical_url.is_empty()
-}
-
-fn missed(item_id: &str, code: &str) -> ReaderSnapshotMissed {
-    ReaderSnapshotMissed {
-        item_id: item_id.to_owned(),
-        code: code.to_owned(),
-    }
-}
-
 fn reader_imported(kept: fvoci_model::reader::ImportKept, report: Report) -> ReaderImported {
     ReaderImported {
         added: kept.added,
-        existing: kept.existing,
+        existing: kept.existing.saturating_add(report.repeated),
         skipped: report.skipped,
         over_limit: kept.over_limit,
         warnings: report.warnings,
