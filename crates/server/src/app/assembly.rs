@@ -38,6 +38,8 @@ impl App {
         let config = settings.config();
         let metrics = store_metrics::set_up(config, &store)?;
         Self::configure_store(&store, &settings);
+        // The authenticator reads what is no organization's (sessions), and asks the
+        // directory whose a shared board is: it is given no organization to reach.
         let unscoped_store = store.scoped(Tenant::Unset);
         let auth = Authenticator::new(unscoped_store.clone(), &settings);
         let request_wall =
