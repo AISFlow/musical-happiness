@@ -27,6 +27,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import type { PackFolderError } from './folder-zip.ts';
+  import { ACCEPT_BY_FORMAT, FORMAT_LABELS, importHint } from './import-formats.ts';
   import { migrationOpener } from './migration-opener.ts';
   import SettingChoice from './SettingChoice.svelte';
 
@@ -73,52 +74,7 @@
     };
   }
 
-  const ACCEPT_BY_FORMAT: Record<ImportFormat, string> = {
-    fvoci: '.fvoci,.zip,application/zip',
-    trello: '.json,application/json',
-    notion: '.zip,application/zip',
-    evernote: '.enex,application/enex+xml,application/xml,text/xml',
-    keep: '.zip,application/zip',
-    bear: '.bear2bk,.textpack,.textbundle,.zip,application/zip',
-    applenotes: '.zip,application/zip',
-    logseq: '.zip,application/zip',
-    roam: '.json,.zip,application/json,application/zip',
-  };
-
-  const FORMAT_LABELS: Record<ImportFormat, () => string> = {
-    fvoci: m.shell_import_format_fvoci,
-    trello: m.shell_import_format_trello,
-    notion: m.shell_import_format_notion,
-    evernote: m.shell_import_format_evernote,
-    keep: m.shell_import_format_keep,
-    bear: m.shell_import_format_bear,
-    applenotes: m.shell_import_format_applenotes,
-    logseq: m.shell_import_format_logseq,
-    roam: m.shell_import_format_roam,
-  };
-
-  const hintText = $derived.by(() => {
-    switch (format) {
-      case 'trello':
-        return m.shell_import_hint_trello({ workspace: workspaceName });
-      case 'notion':
-        return m.shell_import_hint_notion({ workspace: workspaceName });
-      case 'evernote':
-        return m.shell_import_hint_evernote({ workspace: workspaceName });
-      case 'keep':
-        return m.shell_import_hint_keep({ workspace: workspaceName });
-      case 'bear':
-        return m.shell_import_hint_bear({ workspace: workspaceName });
-      case 'applenotes':
-        return m.shell_import_hint_applenotes({ workspace: workspaceName });
-      case 'logseq':
-        return m.shell_import_hint_logseq({ workspace: workspaceName });
-      case 'roam':
-        return m.shell_import_hint_roam({ workspace: workspaceName });
-      default:
-        return m.shell_import_hint({ workspace: workspaceName });
-    }
-  });
+  const hintText = $derived(importHint(format, workspaceName));
 
   const activeImport = $derived(
     workspace.transfers
