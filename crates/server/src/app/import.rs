@@ -1,6 +1,7 @@
 //! Importing boards and wikis from native `.fvoci` v1 archives (`super::export`) and
-//! external exports (Trello JSON, Notion Markdown & CSV ZIP, a Confluence space ZIP, and
-//! Jira, Linear, GitHub Issues or Asana issues).
+//! external exports (Trello JSON, Notion Markdown & CSV ZIP, a Confluence space ZIP,
+//! Jira, Linear, GitHub Issues or Asana issues, and the notes of Evernote, Google Keep,
+//! Bear, Apple Notes, Logseq and Roam: [`notes`]).
 //!
 //! Native `fvoci` imports stream each `container.jsonl` in two passes (`native_stream`)
 //! and commit across all boards in one database transaction (`native_atomic`). External
@@ -12,7 +13,7 @@ use std::sync::Arc;
 
 use fvoci_model::{
     CardPropertyDefinition, ContainerKind, ContainerMember, ContainersAndBlocks, PageLimits,
-    Upload, WorkspaceRole,
+    WorkspaceRole,
 };
 
 use super::App;
@@ -60,208 +61,6 @@ pub(crate) struct ImportOptions {
 }
 
 impl App {
-    /// Imports a completed TUS archive upload (`purpose == Import`) and always cleans up
-    /// the upload session and staged archive file afterward.
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`AppError`] when validation, parsing, or storage fails.
-    pub async fn import_upload_with_format(
-        &self,
-        upload: &Upload,
-        path: &Path,
-        format: ImportFormat,
-    ) -> Result<ImportSummary, AppError> {
-        self.import_upload_with_target(upload, path, format, None)
-            .await
-    }
-
-    /// Imports a completed TUS archive upload (`purpose == Import`), optionally appending
-    /// `.ics` / task-manager cards onto `board_id`, and cleans up the upload afterward.
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`AppError`] when validation, parsing, permission checks, or storage fails.
-    pub async fn import_upload_with_target(
-        &self,
-        upload: &Upload,
-        path: &Path,
-        format: ImportFormat,
-        board_id: Option<&str>,
-    ) -> Result<ImportSummary, AppError> {
-        if let Err(error) = format.validate_upload(&upload.name, upload.size) {
-            self.finish_import_upload(upload).await;
-            return Err(error);
-        }
-        let result = self
-            .import_external_archive_into(
-                path,
-                &upload.name,
-                format,
-                &upload.workspace_id,
-                &upload.user_id,
-                board_id,
-            )
-            .await;
-        self.finish_import_upload(upload).await;
-        result
-    }
-
-    /// Imports an archive or external export (`fvoci`, `trello`, `notion`, `obsidian`, `ics`,
-    /// `todoist`, `ticktick`, `mstodo`) at `path` into `workspace_id` on behalf of
-    /// `modified_by`, returning a structured summary of created items, skipped items, and
-    /// non-fatal warnings.
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`AppError`] when the archive is invalid, exceeds limits, or storage fails.
-    pub async fn import_external_archive(
-        &self,
-        path: &Path,
-        format: ImportFormat,
-        workspace_id: &str,
-        modified_by: &str,
-    ) -> Result<ImportSummary, AppError> {
-        let largest_file = self.file_limits().await?.largest_file;
-        let limits = BundleLimits::for_largest_file(largest_file);
-        self.import_external_archive_with_limits(path, format, workspace_id, modified_by, limits)
-            .await
-    }
-
-    /// Like [`App::import_external_archive`], optionally appending onto `board_id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`AppError`] when the export is invalid, exceeds limits, or target board access fails.
-    pub async fn import_external_archive_into(
-        &self,
-        path: &Path,
-        file_name: &str,
-        format: ImportFormat,
-        workspace_id: &str,
-        modified_by: &str,
-        board_id: Option<&str>,
-    ) -> Result<ImportSummary, AppError> {
-        let largest_file = self.file_limits().await?.largest_file;
-        let limits = BundleLimits::for_largest_file(largest_file);
-        self.import_external_with_target_and_limits(
-            path,
-            file_name,
-            format,
-            workspace_id,
-            modified_by,
-            board_id,
-            limits,
-        )
-        .await
-    }
-
-    /// Like [`App::import_external_archive`], with caller-supplied [`BundleLimits`].
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`AppError`] when the archive is invalid, exceeds `limits`, or storage fails.
-    pub async fn import_external_archive_with_limits(
-        &self,
-        path: &Path,
-        format: ImportFormat,
-        workspace_id: &str,
-        modified_by: &str,
-        limits: BundleLimits,
-    ) -> Result<ImportSummary, AppError> {
-        let file_name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("import");
-        self.import_external_with_target_and_limits(
-            path,
-            file_name,
-            format,
-            workspace_id,
-            modified_by,
-            None,
-            limits,
-        )
-        .await
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "internal import dispatch with optional board target and limits"
-    )]
-    async fn import_external_with_target_and_limits(
-        &self,
-        path: &Path,
-        file_name: &str,
-        format: ImportFormat,
-        workspace_id: &str,
-        modified_by: &str,
-        board_id: Option<&str>,
-        limits: BundleLimits,
-    ) -> Result<ImportSummary, AppError> {
-        if format == ImportFormat::Dayone {
-            return Err(AppError::forbidden(
-                "Day One imports are permitted only in a personal-space diary (`importDiaryDayOne`)",
-            ));
-        }
-        let target_board_id = board_id.map(str::trim).filter(|s| !s.is_empty());
-        if target_board_id.is_some() && !format.supports_target_board() {
-            return Err(AppError::bad_request(format_args!(
-                "import format `{format}` cannot append onto an existing board"
-            ))
-            .with_field("boardId"));
-        }
-        self.require_import_workspace(workspace_id, modified_by)
-            .await?;
-        let largest_file = self.file_limits().await?.largest_file;
-        let limits = BundleLimits {
-            max_file_bytes: limits.max_file_bytes.min(largest_file),
-            ..limits
-        };
-        let options = ImportOptions {
-            workspace_id: workspace_id.to_owned(),
-            modified_by: modified_by.to_owned(),
-            page_limits: self.limits().pages,
-            ..ImportOptions::default()
-        };
-        match format {
-            ImportFormat::Fvoci => self.import_native_summary(path, &options).await,
-            ImportFormat::Trello => {
-                let staged = trello::convert_trello_file(path, &limits).await?;
-                self.commit_staged_archive(staged, None, &options, &limits)
-                    .await
-            }
-            ImportFormat::Notion | ImportFormat::Obsidian => {
-                let temp_root = self.config().tmp_dir();
-                let bundle = bundle::SafeBundle::open(path, &temp_root, limits).await?;
-                let staged =
-                    obsidian::convert_bundle(format, &bundle, &limits, options.page_limits).await?;
-                self.commit_staged_archive(staged, Some(&bundle), &options, &limits)
-                    .await
-            }
-            ImportFormat::Ics
-            | ImportFormat::Todoist
-            | ImportFormat::Ticktick
-            | ImportFormat::MsTodo => {
-                self.import_personal_board(
-                    path,
-                    file_name,
-                    format,
-                    &options,
-                    target_board_id,
-                    &limits,
-                )
-                .await
-            }
-            ImportFormat::Confluence => self.import_confluence(path, &options, limits).await,
-            ImportFormat::Jira
-            | ImportFormat::Linear
-            | ImportFormat::Github
-            | ImportFormat::Asana => self.import_tracker(path, format, &options, &limits).await,
-            ImportFormat::Dayone => unreachable!("refused above"),
-        }
-    }
-
     /// Runs the native fvoci v1 archive import and wraps its outcome in [`ImportSummary`].
     pub(crate) async fn import_native_summary(
         &self,
@@ -438,6 +237,7 @@ mod bundle_path;
 mod bundle_stream;
 mod confluence;
 pub(crate) mod document;
+mod entry;
 #[cfg(test)]
 mod external_tests;
 mod files;
@@ -446,6 +246,7 @@ mod markdown_nodes;
 mod native_atomic;
 pub(crate) mod native_stream;
 mod native_stream_write;
+pub(super) mod notes;
 pub(crate) mod notion;
 pub(crate) mod notion_csv;
 mod obsidian;
@@ -464,11 +265,12 @@ pub(crate) mod trello;
 pub(crate) mod trello_wire;
 pub(crate) mod zip_name;
 
+pub use notes::NoteImport;
 pub use spreadsheet::{
     IMPORT_PROPERTIES_DENIED, IMPORT_SPREADSHEET_DENIED, SpreadsheetUpload,
     require_spreadsheet_board,
 };
 pub use summary::{
     BundleLimits, ImportCounts, ImportFormat, ImportSummary, ImportWarning, ImportWarningCode,
-    MAX_REPORTED_WARNINGS, ParseImportFormatError,
+    MAX_REPORTED_WARNINGS, NoteGrouping, ParseImportFormatError,
 };

@@ -145,6 +145,12 @@ pub(crate) const fn tracker_name(format: ImportFormat) -> &'static str {
         ImportFormat::MsTodo => "Microsoft To Do",
         ImportFormat::Dayone => "Day One",
         ImportFormat::Confluence => "Confluence",
+        ImportFormat::Evernote => "Evernote",
+        ImportFormat::Keep => "Google Keep",
+        ImportFormat::Bear => "Bear",
+        ImportFormat::AppleNotes => "Apple Notes",
+        ImportFormat::Logseq => "Logseq",
+        ImportFormat::Roam => "Roam Research",
     }
 }
 

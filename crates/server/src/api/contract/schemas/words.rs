@@ -64,6 +64,7 @@ pub(in crate::api::contract) const WORDS: &[(&str, Members)] = &[
     ("DavTokenScope", Members::AsWritten),
     ("FavoriteKind", Members::AsWritten),
     ("ImportFormat", Members::AsWritten),
+    ("NoteGrouping", Members::AsWritten),
     ("ImportWarningCode", Members::AsWritten),
     ("SearchKind", Members::AsWritten),
     ("BodyVersionCause", Members::AsWritten),

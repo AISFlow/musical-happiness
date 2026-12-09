@@ -8,7 +8,7 @@ use fvoci_model::CleanFilename;
 use crate::app::files::{FilePlace, file_record};
 use crate::app::import::bundle::{BundleEntry, SafeBundle, has_url_scheme};
 use crate::app::import::markdown::{AssetResolver, ResolvedTarget};
-use crate::app::import::staged::PreparedFile;
+use crate::app::import::staged::{FileSource, PreparedFile};
 use crate::error::{AppError, Reason};
 
 pub(super) struct PhotoCatalog {
@@ -114,7 +114,10 @@ impl PhotoCatalog {
         let stored_name = record.stored_name.clone();
         self.prepared_by_path
             .insert(entry.path.clone(), stored_name.clone());
-        self.prepared_files.push(PreparedFile { record, entry });
+        self.prepared_files.push(PreparedFile {
+            record,
+            source: FileSource::Entry(entry),
+        });
         Ok(Some(stored_name))
     }
 }

@@ -306,6 +306,7 @@ export async function importInParts(
     uploadId,
     ...(options.format ? { format: options.format } : {}),
     ...(options.boardId ? { boardId: options.boardId } : {}),
+    ...(options.grouping ? { grouping: options.grouping } : {}),
   };
   try {
     return await http.request<Schemas['ImportSummary']>(
