@@ -454,6 +454,183 @@ async fn assert_bounded_sweep_limit(
     assert_eq!(tick3.len(), 0, "third tick finds nothing due");
 }
 
+/// One sweep takes the due runs round-robin by organization: one organization with more
+/// runs due than a sweep takes does not hold up the single run of another, due later.
+#[tokio::test]
+async fn the_sweep_takes_due_runs_round_robin_by_organization() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "busy-owner").await;
+    let ws_id = common::workspace_of(&test, &[&user_id]).await;
+    let busy = sweep_board(&test, &ws_id, &user_id, Vec::new()).await;
+    let created = 1_775_433_600_000_i64;
+    for name in ["Busy 1", "Busy 2", "Busy 3"] {
+        daily_template(&test, &busy, &user_id, (name, "08:00"), created).await;
+    }
+    let (quiet_org, quiet_ws) = common::organization(&test, "Quiet").await;
+    let quiet = test.for_org(&quiet_org).expect("the quiet organization");
+    let quiet_user = common::user(&quiet, "quiet-owner").await;
+    common::works_in(&quiet, &quiet_ws, &quiet_user).await;
+    let quiet_board = sweep_board(&quiet, &quiet_ws, &quiet_user, Vec::new()).await;
+    let late = daily_template(
+        &quiet,
+        &quiet_board,
+        &quiet_user,
+        ("Quiet", "08:01"),
+        created,
+    )
+    .await
+    .next_run_at
+    .expect("due");
+
+    let swept = test
+        .system()
+        .sweep_due_card_templates(late, 2, run_as_written)
+        .await
+        .expect("swept");
+    let orgs: BTreeSet<&str> = swept.iter().map(|card| card.org_id.as_str()).collect();
+    assert_eq!(swept.len(), 2, "{swept:?}");
+    assert_eq!(
+        orgs,
+        BTreeSet::from([test.org_id.as_str(), quiet_org.as_str()])
+    );
+    test.teardown().await;
+}
+
+/// A run that a deadlock rolls back stays due, and the next sweep makes its card: a
+/// conflict that passes loses no run.
+#[tokio::test]
+async fn a_run_a_deadlock_rolls_back_stays_due() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "deadlock-owner").await;
+    let ws_id = common::workspace_of(&test, &[&user_id]).await;
+    let first = sweep_board(&test, &ws_id, &user_id, Vec::new()).await;
+    let second = sweep_board(&test, &ws_id, &user_id, Vec::new()).await;
+    // The run holds the board its template's links name first, as it sorts first.
+    let (paired, own) = if first < second {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let link = CardPropertyDefinition {
+        paired_board_id: Some(paired.clone()),
+        ..CardPropertyDefinition::new(new_id(), "Linked", PropertyType::Relation)
+    };
+    let linking = ContainerPatch {
+        updated_card_properties: vec![link],
+        ..ContainerPatch::default()
+    };
+    let linked = test.patch_container_syncing_relations(&own, &linking, &user_id, None);
+    linked.await.expect("linked");
+    let template =
+        daily_template(&test, &own, &user_id, ("Daily", "08:00"), 1_775_433_600_000).await;
+    let due = template.next_run_at.expect("due");
+
+    let mut admin = common::connect_past_the_store(&test.owner_database_connection()).await;
+    let held = format!(
+        "BEGIN; SET LOCAL deadlock_timeout = '30s'; \
+         SELECT id FROM containers WHERE id = '{own}' FOR NO KEY UPDATE"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(held))
+        .execute(&mut admin)
+        .await
+        .expect("the template's board is held");
+    let housekeeping = test.system();
+    let sweep = tokio::spawn(async move {
+        housekeeping
+            .sweep_due_card_templates(due, TEMPLATE_SWEEP_LIMIT, run_as_written)
+            .await
+    });
+    waits_for_a_lock(&test).await;
+    // Asked for the board the run holds, the admin closes the circle: PostgreSQL ends the
+    // run's transaction, whose `deadlock_timeout` (a second) runs out first.
+    let circle = format!("SELECT id FROM containers WHERE id = '{paired}' FOR NO KEY UPDATE");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("{circle}; COMMIT")))
+        .execute(&mut admin)
+        .await
+        .expect("the admin has the paired board once the run is rolled back, and is done");
+    let swept = sweep.await.expect("the sweep ran").expect("swept");
+    assert!(swept.is_empty(), "{swept:?}");
+    let kept = test
+        .get_board_card_template(&own, &template.id)
+        .await
+        .expect("read")
+        .expect("there");
+    assert_eq!(kept.next_run_at, Some(due), "the run stays due");
+    let again = test
+        .system()
+        .sweep_due_card_templates(due, TEMPLATE_SWEEP_LIMIT, run_as_written)
+        .await
+        .expect("swept again");
+    assert_eq!(again.len(), 1, "the next sweep makes the card");
+    test.teardown().await;
+}
+
+/// A board of the workspace with these card properties; its identifier.
+async fn sweep_board(
+    store: &Store,
+    workspace_id: &str,
+    user_id: &str,
+    card_properties: Vec<CardPropertyDefinition>,
+) -> String {
+    let mut board = Container {
+        id: new_id(),
+        workspace_id: workspace_id.to_owned(),
+        visibility: ContainerVisibility::Private,
+        kind: ContainerKind::Board,
+        title: "Sweep".to_owned(),
+        card_properties,
+        ..Container::default()
+    };
+    store
+        .insert_container_with_admin(&mut board, user_id)
+        .await
+        .expect("board");
+    board.id
+}
+
+/// A template of the board, `(name, time)`, made at `created`, that runs every day at
+/// `time` UTC.
+async fn daily_template(
+    store: &Store,
+    board_id: &str,
+    user_id: &str,
+    (name, time): (&str, &str),
+    created: i64,
+) -> fvoci_model::board_template::BoardCardTemplate {
+    let input = NewBoardCardTemplate {
+        name: name.to_owned(),
+        recurrence: Some(TemplateRecurrence {
+            kind: TemplateRecurrenceKind::Daily,
+            day: None,
+            time: time.to_owned(),
+            tz: "UTC".to_owned(),
+        }),
+        ..NewBoardCardTemplate::default()
+    };
+    store
+        .create_board_card_template(board_id, &input, user_id, created)
+        .await
+        .expect("daily template")
+}
+
+/// Waits until a transaction of the test's database waits for a lock.
+async fn waits_for_a_lock(test: &common::TestStore) {
+    for _ in 0..1000 {
+        let waiting = test
+            .texts_unchecked(
+                "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() \
+                 AND wait_event_type = 'Lock'",
+            )
+            .await
+            .expect("the activity");
+        if waiting != ["0"] {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("nothing waits for a lock");
+}
+
 #[tokio::test]
 async fn atomic_unique_card_ids_concurrent_allocation() {
     let test = common::setup().await;
