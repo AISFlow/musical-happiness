@@ -41,10 +41,9 @@
 
   import { avatarColor } from '$lib/components/avatar/avatar.ts';
   import BodyView from '$lib/editor/BodyView.svelte';
-  import type { InlineCommentSelection } from '$lib/editor/body-editor.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { searchedNames } from '$lib/logic/person-names.ts';
-  import type { BodyReferences } from '$lib/editor/body-editor.ts';
+  import type { BodyReferences, InlineCommentSelection } from '$lib/editor/body-editor.ts';
   import type { BoardViewHost } from '$lib/editor/board-view-read.ts';
   import type { TransclusionHost } from '$lib/editor/transclusion-read.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
@@ -372,6 +371,7 @@
         editor={currentEditor}
         {references}
         enabled={writable && of !== 'entry'}
+        suggesting={reviewEnabled && review.mode === 'suggest'}
         leaving={(flush: () => void, hasDraft?: () => boolean) =>
           card.beforeBodyCloses?.(flush, hasDraft)}
       >

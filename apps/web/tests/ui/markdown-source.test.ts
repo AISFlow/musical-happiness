@@ -308,4 +308,45 @@ describe('the switch between rich text and Markdown', () => {
     expect(screen.queryByTestId('markdown-source')).toBeNull();
     expect(host.parentElement?.hidden).toBe(false);
   });
+
+  it('is not offered while suggesting, and text shown then goes in as its edit', async () => {
+    let mode: 'edit' | 'suggest' = 'edit';
+    const editor = new Editor({
+      element: document.createElement('div'),
+      extensions: bodyExtensions({
+        suggest: {
+          getMode: () => mode,
+          getAuthorId: () => '01930000-0000-7000-8000-00000000c001',
+        },
+      }),
+      content: { type: 'doc', content: [paragraph(text('Mind it'))] },
+    });
+    editors.push(editor);
+    const props = {
+      editor,
+      enabled: true,
+      suggesting: false,
+      children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
+    };
+    const { rerender } = render(MarkdownSourceEditor, { props });
+    const host = screen.getByTestId('rich');
+    await fireEvent.keyDown(host, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
+    await tick();
+    const area = screen.getByTestId<HTMLTextAreaElement>('markdown-source');
+    await fireEvent.input(area, { target: { value: 'Mind it well' } });
+
+    // Suggesting starts with the text shown: it was written while editing.
+    mode = 'suggest';
+    await rerender({ ...props, suggesting: true });
+    await tick();
+    expect(screen.queryByTestId('markdown-source')).toBeNull();
+    expect(editor.getText()).toBe('Mind it well');
+    expect(JSON.stringify(editor.getJSON())).not.toContain('suggestion');
+
+    // While suggesting, neither the keys nor the switch goes to the text.
+    expect(screen.queryByTestId('body-mode-source')).toBeNull();
+    await fireEvent.keyDown(host, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
+    await tick();
+    expect(screen.queryByTestId('markdown-source')).toBeNull();
+  });
 });
