@@ -13,7 +13,12 @@
 
   let { format, href, onOpen }: Props = $props();
 
-  provideMigrationOpener({ href: () => href, open: () => onOpen() });
+  provideMigrationOpener({
+    href: () => href,
+    open: () => {
+      onOpen();
+    },
+  });
 </script>
 
 <QuickImportLink {format} />
