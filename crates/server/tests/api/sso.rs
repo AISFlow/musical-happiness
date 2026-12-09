@@ -23,8 +23,7 @@ use self::open_to_any_session::OPEN_TO_ANY_SESSION;
 /// The subject `user1` has at the fake providers of these tests.
 pub(crate) const ADMIN_SUBJECT: &str = "subject-of-user1";
 
-/// Ties what `fake` vouches for under `subject` to the account of `client`'s user, as
-/// linking does.
+/// Ties what `fake` vouches for under `subject` to the account of `client`'s user.
 pub(crate) async fn tie(ts: &TestServer, client: &Client, fake: &FakeProvider, subject: &str) {
     let me = client.me().await;
     ts.app
@@ -597,13 +596,15 @@ impl Named {
             .replace("{partNumber}", "1")
     }
 
-    /// A body the operation reads before it asks whose the request is, where it does.
+    /// Body read before asking whose the request is, where applicable.
     fn body(&self, operation: &str) -> Value {
         match operation {
             "getWorkspaceUsersById" => json!([self.user_id]),
             "reorderCardProperties" => json!([]),
             "reorderFavorites" => json!([self.card_id]),
-            "importArchive" => json!({ "uploadId": self.upload_id }),
+            "importArchive" | "inspectMigration" | "commitMigration" => {
+                json!({ "uploadId": self.upload_id })
+            }
             "acceptInvitation" | "previewInvitation" => json!({ "token": self.invitation }),
             "createDavToken" => json!({ "name": "device", "orgId": self.org_id }),
             "startTimeEntry" => json!({
@@ -1619,8 +1620,7 @@ async fn assert_sso_time_entries_hidden(client: &Client, manual_id: &str, active
         .await
         .check_not_found();
 
-    // Starting a timer in personal space with the password session stops the walled active
-    // timer in the DB (keeping the 1-active invariant) without leaking it in `stopped`.
+    // Starting a personal timer stops the walled active timer without leaking it in `stopped`.
     let own_started: Value = client
         .post("/users/me/time/start", &json!({"kind": "study"}))
         .await

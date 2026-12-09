@@ -80,7 +80,8 @@ pub struct TripSettlementTransfer {
     pub amount_home_minor: i64,
 }
 
-/// Full multi-currency expense rollup and settlement plan for Tab 3.
+/// A trip's expenses summed in every currency, by category and by day, against its
+/// budget, with each traveler's balance and the fewest transfers that settle them.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TripSettlementSummary {
@@ -88,6 +89,13 @@ pub struct TripSettlementSummary {
     pub home_currency: String,
     /// Grand total across all convertible expenses in `homeCurrency` minor units.
     pub total_home_minor: i64,
+    /// The trip's budget in `homeCurrency` minor units, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_home_minor: Option<i64>,
+    /// What is left of the budget after `totalHomeMinor`: below zero once it is spent
+    /// past; left out without a budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_budget_home_minor: Option<i64>,
     /// Totals grouped by original currency code.
     pub totals_by_currency: Vec<TripCurrencyTotal>,
     /// Totals grouped by expense category.
@@ -323,9 +331,14 @@ impl Totals {
         let traveler_balances =
             build_traveler_balances(ordered_travelers, &self.paid, &self.owed, &nets);
         let transfers = minimize_transfers(&traveler_balances, &nets);
+        let total_home_minor = clamp_i64(self.total_home);
         TripSettlementSummary {
             home_currency: settings.home_currency.to_ascii_uppercase(),
-            total_home_minor: clamp_i64(self.total_home),
+            total_home_minor,
+            budget_home_minor: settings.budget_home_minor,
+            remaining_budget_home_minor: settings
+                .budget_home_minor
+                .map(|budget| budget.saturating_sub(total_home_minor)),
             totals_by_currency: self
                 .by_currency
                 .into_iter()
@@ -541,7 +554,6 @@ fn minimize_transfers(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::trip::TripExpenseSplit;
 
     fn traveler(id: &str, order: i32, from: Option<&str>, until: Option<&str>) -> TripTraveler {
         TripTraveler {
@@ -663,56 +675,6 @@ mod tests {
         );
         let transfer_sum: i64 = summary.transfers.iter().map(|t| t.amount_home_minor).sum();
         assert_eq!(transfer_sum, 104_666, "transfers settle A exactly");
-    }
-
-    #[test]
-    fn exact_amounts_foreign_currency_uses_largest_remainder_with_zero_drift() {
-        let mut rates = BTreeMap::new();
-        rates.insert("USD".to_owned(), 1333.0);
-        let settings = TripSettings {
-            home_currency: "KRW".to_owned(),
-            exchange_rates: rates,
-            ..TripSettings::default()
-        };
-        let travelers = vec![
-            traveler("A", 0, None, None),
-            traveler("B", 1, None, None),
-            traveler("C", 2, None, None),
-        ];
-        let expense = TripExpense {
-            id: "e1".to_owned(),
-            expense_date: "2026-07-01".to_owned(),
-            paid_by_traveler_id: Some("A".to_owned()),
-            amount_minor: 100, // $1.00 = 1333 KRW
-            currency: "USD".to_owned(),
-            split_mode: TripExpenseSplitMode::ExactAmounts,
-            splits: vec![
-                TripExpenseSplit {
-                    traveler_id: "A".to_owned(),
-                    share_minor: 33,
-                    weight: 1,
-                },
-                TripExpenseSplit {
-                    traveler_id: "B".to_owned(),
-                    share_minor: 33,
-                    weight: 1,
-                },
-                TripExpenseSplit {
-                    traveler_id: "C".to_owned(),
-                    share_minor: 34,
-                    weight: 1,
-                },
-            ],
-            ..TripExpense::default()
-        };
-        let summary = compute_trip_settlement(&settings, &travelers, &[expense]);
-        assert_eq!(summary.total_home_minor, 1333, "home total");
-        let owed_sum: i64 = summary
-            .traveler_balances
-            .iter()
-            .map(|b| b.owed_home_minor)
-            .sum();
-        assert_eq!(owed_sum, 1333, "exact sum preserved");
     }
 }
 

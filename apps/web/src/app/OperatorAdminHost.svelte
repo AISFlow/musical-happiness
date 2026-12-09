@@ -46,6 +46,9 @@
           workspace.report(action, error);
         },
         onPoliciesUpdated,
+        onSecretModulesSwitched: () => {
+          void workspace.reloadWorkspaces();
+        },
       });
       store = made;
       await made.load();

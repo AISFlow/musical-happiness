@@ -1,4 +1,4 @@
-//! Shared validation helpers and size limits for Trip request bodies.
+//! Shared validation helpers and size limits of a trip's requests.
 
 use crate::date_value::is_calendar_date;
 use crate::refusal::{RefusalReason, Refusals};
@@ -7,17 +7,11 @@ use crate::refusal::{RefusalReason, Refusals};
 pub const TRIP_MAX_TITLE_CHARS: usize = 200;
 /// Maximum characters for short labels (roles, regions, codes, confirmation numbers).
 pub const TRIP_MAX_SHORT_CHARS: usize = 120;
-/// Maximum characters for URLs.
-pub const TRIP_MAX_URL_CHARS: usize = 2048;
 /// Maximum characters for long notes (tips, meals, policies, weather).
 pub const TRIP_MAX_NOTE_CHARS: usize = 4000;
-/// Maximum characters for an encoded Google route polyline.
-pub const TRIP_MAX_POLYLINE_CHARS: usize = 65_536;
 /// Maximum characters for an ISO currency code.
 pub const TRIP_MAX_CURRENCY_CHARS: usize = 8;
-/// Maximum number of trip principles.
-pub const TRIP_MAX_PRINCIPLES: usize = 30;
-/// Maximum number of attached file IDs per stop, booking, or expense.
+/// Maximum number of receipts attached to one expense.
 pub const TRIP_MAX_FILE_IDS: usize = 20;
 /// Maximum number of explicit split rows per expense.
 pub const TRIP_MAX_SPLITS_PER_EXPENSE: usize = 100;
@@ -37,20 +31,10 @@ pub const TRIP_MAX_SORT_ORDER: i32 = 1_000_000_000;
 pub enum TripList {
     /// Travelers (200).
     Travelers,
-    /// Itinerary stops (2,000).
-    Stops,
-    /// Plan B wishlist items (1,000).
-    Wishlist,
-    /// Bookings (500).
-    Bookings,
     /// Expenses (5,000).
     Expenses,
-    /// Pre-departure tasks (1,000).
-    Tasks,
-    /// Packing items (1,000).
-    Packing,
-    /// Emergency contacts (1,000).
-    Contacts,
+    /// Notes: the overview, the days and the Plan B (200).
+    Notes,
 }
 
 impl TripList {
@@ -58,11 +42,8 @@ impl TripList {
     #[must_use]
     pub const fn max_rows(self) -> usize {
         match self {
-            Self::Travelers => 200,
-            Self::Stops => 2_000,
-            Self::Bookings => 500,
+            Self::Travelers | Self::Notes => 200,
             Self::Expenses => 5_000,
-            Self::Wishlist | Self::Tasks | Self::Packing | Self::Contacts => 1_000,
         }
     }
 
@@ -71,13 +52,8 @@ impl TripList {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Travelers => "travelers",
-            Self::Stops => "stops",
-            Self::Wishlist => "wishlist",
-            Self::Bookings => "bookings",
             Self::Expenses => "expenses",
-            Self::Tasks => "tasks",
-            Self::Packing => "packingItems",
-            Self::Contacts => "contacts",
+            Self::Notes => "notes",
         }
     }
 
@@ -92,22 +68,6 @@ impl TripList {
         );
         refused
     }
-}
-
-/// Returns whether `text` is a valid 24-hour `HH:MM` clock string (`00:00`..=`23:59`).
-#[must_use]
-pub(crate) fn is_clock_hhmm(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    if bytes.len() != 5 || bytes[2] != b':' {
-        return false;
-    }
-    let Ok(hour) = text[0..2].parse::<u8>() else {
-        return false;
-    };
-    let Ok(min) = text[3..5].parse::<u8>() else {
-        return false;
-    };
-    hour < 24 && min < 60
 }
 
 /// Checks text length and absence of NUL bytes.
@@ -146,20 +106,6 @@ pub fn is_web_url(url: &str) -> bool {
         })
 }
 
-/// Checks a URL field: empty, or an `http`/`https` link within `TRIP_MAX_URL_CHARS`
-/// characters and without NUL.
-pub(super) fn check_url(refused: &mut Refusals, field: &'static str, value: &str) {
-    check_text(refused, field, value, TRIP_MAX_URL_CHARS);
-    let trimmed = value.trim();
-    if !trimmed.is_empty() && !is_web_url(trimmed) {
-        refused.refuse(
-            field,
-            RefusalReason::InvalidFormat,
-            format!("{field} must be an http or https URL"),
-        );
-    }
-}
-
 /// Checks an optional `sortOrder` against [`TRIP_MAX_SORT_ORDER`].
 pub(super) fn check_sort_order(refused: &mut Refusals, value: Option<i32>) {
     if let Some(order) = value
@@ -169,32 +115,6 @@ pub(super) fn check_sort_order(refused: &mut Refusals, value: Option<i32>) {
             "sortOrder",
             RefusalReason::Invalid,
             format!("sortOrder must be between -{TRIP_MAX_SORT_ORDER} and {TRIP_MAX_SORT_ORDER}"),
-        );
-    }
-}
-
-/// Whether `text` is `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`: the day a booking starts or ends,
-/// with its local time when it has one.
-#[must_use]
-pub fn is_trip_date_time(text: &str) -> bool {
-    match text.len() {
-        10 => is_calendar_date(text),
-        16 => {
-            text.as_bytes()[10] == b'T'
-                && text.get(..10).is_some_and(is_calendar_date)
-                && text.get(11..).is_some_and(is_clock_hhmm)
-        }
-        _ => false,
-    }
-}
-
-/// Checks a booking's `startAt` or `endAt`: empty, or [`is_trip_date_time`].
-pub(super) fn check_date_time(refused: &mut Refusals, field: &'static str, value: &str) {
-    if !value.is_empty() && !is_trip_date_time(value) {
-        refused.refuse(
-            field,
-            RefusalReason::InvalidFormat,
-            format!("{field} must be YYYY-MM-DD or YYYY-MM-DDTHH:MM"),
         );
     }
 }
@@ -235,18 +155,6 @@ pub(super) fn check_opt_date(refused: &mut Refusals, field: &'static str, value:
             field,
             RefusalReason::InvalidFormat,
             format!("{field} must be YYYY-MM-DD"),
-        );
-    }
-}
-
-pub(super) fn check_opt_clock(refused: &mut Refusals, field: &'static str, value: Option<&str>) {
-    if let Some(clock) = value
-        && !is_clock_hhmm(clock)
-    {
-        refused.refuse(
-            field,
-            RefusalReason::InvalidFormat,
-            format!("{field} must be HH:MM (00:00..23:59)"),
         );
     }
 }

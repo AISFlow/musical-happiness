@@ -33,8 +33,10 @@ const MAGIC_SNIFF_BYTES: usize = 16;
 const EDIT_DENIED: &str = "access denied to edit appearance";
 const VIEW_DENIED: &str = "access denied to view appearance";
 
+/// The routes of what dresses a page: its icon and cover, and the bookmark cards' unfurl.
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
+        .merge(super::bookmarks::routes())
         .routes(routes!(
             handle_get_appearance,
             handle_put_appearance,

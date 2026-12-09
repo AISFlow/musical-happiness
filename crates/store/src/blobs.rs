@@ -7,18 +7,21 @@
 //! doomed in `loose_objects` in the same transaction; callers also delete the object
 //! immediately after commit so storage is reclaimed without waiting for housekeeping.
 
+pub(crate) mod attach;
+
 use std::collections::BTreeSet;
 
 use fvoci_model::{BlobKey, BlobRef, FileRecord, Sha256Digest};
 
+pub use self::attach::BlobAttach;
+use self::attach::PrelockedBlob;
+
 use crate::Store;
 use crate::db::{Id, LockRank, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
-use crate::files;
 use crate::loose_objects::{self, LooseState};
 use crate::storage_quota;
 pub use crate::storage_quota::SettleReservation;
-use crate::uploads;
 
 mod refs;
 
@@ -39,14 +42,25 @@ pub struct CompleteTusUpload<'a> {
     pub completed_at: i64,
 }
 
-/// Optional `files` row (and completed TUS upload) committed atomically inside the
-/// same transaction as blob deduplication/insertion and storage-reservation settlement.
-#[derive(Debug, Clone, Copy)]
-pub struct CommitBlobFile<'a> {
-    /// File metadata to record (`path`, `size`, and `blob_id` are set from the committed blob).
-    pub file: &'a FileRecord,
-    /// Optional TUS upload session to fence and mark completed in the same transaction.
-    pub complete_upload: Option<CompleteTusUpload<'a>>,
+/// Settles `settle`, the reservation that held a written blob's `bytes`, in the
+/// transaction that commits the blob, giving back the `freed` bytes of what the blob
+/// replaced; with none, the reservation still holds the bytes for a later transaction to
+/// settle with the `files` row that refers to the blob, or to release with the blob's
+/// reference ([`Store::release_held_blob`]). Until then the bytes count as reserved, as
+/// they do when the counters are computed again from the rows, which know no file of the
+/// blob yet.
+pub(crate) async fn settle_written_blob_in_tx(
+    scope: &mut Scope<'_>,
+    settle: Option<SettleReservation<'_>>,
+    bytes: i64,
+    freed: i64,
+) -> Result<(), StoreError> {
+    match settle {
+        Some(res) => {
+            storage_quota::settle_replacing_in_tx(scope, res.id, bytes, freed, res.cap).await
+        }
+        None => storage_quota::adjust_used_bytes_in_tx(scope, None, -freed.max(0)).await,
+    }
 }
 
 /// Result of atomically deduplicating or registering a freshly uploaded blob.
@@ -84,43 +98,51 @@ impl BlobCommitOutcome {
     }
 }
 
-/// Looks up `(org_id, sha256)` under `FOR UPDATE` and increments `ref_count` on hit.
-pub(crate) async fn find_and_inc_in_tx(
+/// Increments `ref_count` on an existing `(org_id, sha256)` blob (reusing a row already
+/// locked by [`attach::hold`] in `blob_id` order, or locking it now under `LockRank::Blob`).
+async fn find_and_inc_in_tx(
     scope: &mut Scope<'_>,
     sha256: Sha256Digest,
+    prelocked: PrelockedBlob<'_>,
 ) -> Result<Option<BlobRef>, StoreError> {
-    let key = sha256.to_hex();
-    let mut sel = scope.sql("SELECT blob_id, size FROM blobs WHERE sha256 = ");
-    sel.bind(Param::Bytes(sha256.as_slice().to_vec()))
-        .push_lock(scope.row_lock(LockRank::Blob, &key, RowLock::Update));
-    let Some(row) = scope.fetch_optional(sel).await? else {
-        return Ok(None);
+    let existing = match prelocked {
+        PrelockedBlob::Hit(blob) => blob.clone(),
+        PrelockedBlob::Miss => return Ok(None),
+        PrelockedBlob::NotLocked => {
+            let mut sel = scope.sql("SELECT blob_id, size FROM blobs WHERE sha256 = ");
+            sel.bind(Param::Bytes(sha256.as_slice().to_vec()));
+            let Some((blob_id, size)) = scope
+                .first_held::<(String, i64)>(LockRank::Blob, sel, RowLock::Update)
+                .await?
+            else {
+                return Ok(None);
+            };
+            BlobRef {
+                blob_id,
+                sha256,
+                size,
+            }
+        }
     };
-    let blob_id = row.id(0)?;
-    let size = row.int(1)?;
     let mut upd = scope.sql("UPDATE blobs SET ref_count = ref_count + 1 WHERE blob_id = ");
-    upd.bind(Id(&blob_id));
+    upd.bind(Id(&existing.blob_id));
     scope.execute(upd).await?;
-    Ok(Some(BlobRef {
-        blob_id,
-        sha256,
-        size,
-    }))
+    Ok(Some(existing))
 }
 
 /// Atomically deduplicates or inserts `new_blob_id` for `(org_id, sha256)` inside `scope`.
 ///
-/// First locks any existing `(org_id, sha256)` row with `SELECT ... FOR UPDATE`; if none
-/// exists, uses `INSERT ... ON CONFLICT (org_id, sha256) DO UPDATE` so two concurrent
-/// uploads with the same digest never lose a reference count and never use subtransactions.
-pub(crate) async fn dedup_or_insert_in_tx(
+/// Uses `INSERT ... ON CONFLICT (org_id, sha256) DO UPDATE` after checking any existing
+/// row so concurrent uploads with the same digest never lose a refcount or use subtransactions.
+async fn dedup_or_insert_in_tx(
     scope: &mut Scope<'_>,
     new_blob_id: &str,
     sha256: Sha256Digest,
     size: i64,
+    prelocked: PrelockedBlob<'_>,
 ) -> Result<BlobCommitOutcome, StoreError> {
     let discard_path = BlobKey::for_id(new_blob_id);
-    if let Some(existing) = find_and_inc_in_tx(scope, sha256).await? {
+    if let Some(existing) = find_and_inc_in_tx(scope, sha256, prelocked).await? {
         loose_objects::doom(scope, &[(discard_path.clone(), None)]).await?;
         return Ok(BlobCommitOutcome::Deduplicated {
             existing,
@@ -227,9 +249,12 @@ pub(crate) async fn held_blob_paths(
 }
 
 /// Acquires or creates the 0-byte empty blob row (`size = 0`) without touching S3.
-pub(crate) async fn acquire_empty_blob_in_tx(scope: &mut Scope<'_>) -> Result<BlobRef, StoreError> {
+pub(crate) async fn acquire_empty_blob_in_tx(
+    scope: &mut Scope<'_>,
+    prelocked: PrelockedBlob<'_>,
+) -> Result<BlobRef, StoreError> {
     let sha256 = fvoci_model::dav::empty_blob_sha256();
-    if let Some(existing) = find_and_inc_in_tx(scope, sha256).await? {
+    if let Some(existing) = find_and_inc_in_tx(scope, sha256, prelocked).await? {
         return Ok(existing);
     }
     let new_id = fvoci_model::new_id();
@@ -301,35 +326,10 @@ pub(crate) async fn attach_staged_files_in_tx(
     }
 }
 
-/// Inserts the attached `files` row (bound to `blob`) and marks any completed TUS upload
-/// inside the caller's settle transaction.
-async fn commit_attached_file_in_tx(
-    scope: &mut Scope<'_>,
-    blob: &BlobRef,
-    attach: Option<CommitBlobFile<'_>>,
-) -> Result<(), StoreError> {
-    let Some(CommitBlobFile {
-        file,
-        complete_upload,
-    }) = attach
-    else {
-        return Ok(());
-    };
-    let mut record = file.clone();
-    record.path = blob.path();
-    record.size = blob.size;
-    record.blob_id = Some(blob.blob_id.clone());
-    files::check_new_path(&record.path)?;
-    files::save_file_record(scope, &record).await?;
-    if let Some(complete) = complete_upload {
-        uploads::mark_tus_upload_completed_in_tx(scope, complete, &record.stored_name).await?;
-    }
-    Ok(())
-}
-
 impl Store {
     /// Checks `(org_id, sha256)`, increments `ref_count` under `FOR UPDATE`, records any
-    /// attached `files` row, and settles `reservation_id` atomically (dedup hit).
+    /// attached `files` row, and settles `settle` atomically (dedup hit); with no
+    /// reservation to settle, the caller's still holds the bytes.
     ///
     /// # Errors
     ///
@@ -339,26 +339,24 @@ impl Store {
         &self,
         sha256: Sha256Digest,
         logical_bytes: i64,
-        reservation_id: &str,
-        cap: i64,
-        attach: Option<CommitBlobFile<'_>>,
+        settle: Option<SettleReservation<'_>>,
+        attach: Option<BlobAttach<'_>>,
     ) -> Result<Option<BlobRef>, StoreError> {
         self.transaction(async |scope| {
-            if let Some(complete) = attach.and_then(|a| a.complete_upload) {
-                uploads::lock_and_verify_tus_lease_in_tx(scope, complete).await?;
-            }
-            let Some(blob) = find_and_inc_in_tx(scope, sha256).await? else {
+            let held = attach::hold(scope, attach, sha256).await?;
+            let Some(blob) = find_and_inc_in_tx(scope, sha256, held.prelocked_blob()).await? else {
                 return Ok(None);
             };
-            commit_attached_file_in_tx(scope, &blob, attach).await?;
-            storage_quota::settle_in_tx(scope, reservation_id, logical_bytes, cap).await?;
+            let freed = attach::attach_in_tx(scope, &blob, held).await?;
+            settle_written_blob_in_tx(scope, settle, logical_bytes, freed).await?;
             Ok(Some(blob))
         })
         .await
     }
 
     /// Atomically deduplicates or inserts `new_blob_id`, clears its `writing` mark,
-    /// records any attached `files` row, and settles `reservation_id`.
+    /// records any attached `files` row, and settles `settle`; with no reservation to
+    /// settle, the caller's still holds the bytes.
     ///
     /// # Errors
     ///
@@ -369,14 +367,11 @@ impl Store {
         new_blob_id: &str,
         sha256: Sha256Digest,
         size: i64,
-        reservation_id: &str,
-        cap: i64,
-        attach: Option<CommitBlobFile<'_>>,
+        settle: Option<SettleReservation<'_>>,
+        attach: Option<BlobAttach<'_>>,
     ) -> Result<BlobCommitOutcome, StoreError> {
         self.transaction(async |scope| {
-            if let Some(complete) = attach.and_then(|a| a.complete_upload) {
-                uploads::lock_and_verify_tus_lease_in_tx(scope, complete).await?;
-            }
+            let held = attach::hold(scope, attach, sha256).await?;
             let path = BlobKey::for_id(new_blob_id);
             let mut clear_mark = scope.sql("DELETE FROM loose_objects WHERE path = ");
             clear_mark
@@ -385,9 +380,11 @@ impl Store {
             if scope.execute(clear_mark).await? == 0 {
                 return Err(StoreError::UploadGivenUp(path));
             }
-            let outcome = dedup_or_insert_in_tx(scope, new_blob_id, sha256, size).await?;
-            commit_attached_file_in_tx(scope, outcome.blob_ref(), attach).await?;
-            storage_quota::settle_in_tx(scope, reservation_id, size, cap).await?;
+            let outcome =
+                dedup_or_insert_in_tx(scope, new_blob_id, sha256, size, held.prelocked_blob())
+                    .await?;
+            let freed = attach::attach_in_tx(scope, outcome.blob_ref(), held).await?;
+            settle_written_blob_in_tx(scope, settle, size, freed).await?;
             Ok(outcome)
         })
         .await
@@ -430,6 +427,30 @@ impl Store {
                 storage_quota::adjust_used_bytes_in_tx(scope, None, -total_bytes).await?;
             }
             Ok(zeroed)
+        })
+        .await
+    }
+
+    /// Gives up a blob committed with its reservation held before any `files` row
+    /// came to refer to it: releases the reservation `reservation_id` and, only if it was
+    /// still held, the reference to `blob_id` it was held for, dooming the blob when that
+    /// was its last; answers with the paths doomed. Asked again, or after the reservation
+    /// was settled with the blob's file, it changes nothing: the reservation is gone, so
+    /// no reference is given back twice.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] on transaction failure.
+    pub async fn release_held_blob(
+        &self,
+        blob_id: &str,
+        reservation_id: &str,
+    ) -> Result<Vec<String>, StoreError> {
+        self.transaction(async |scope| {
+            if !storage_quota::release_in_tx(scope, reservation_id, None).await? {
+                return Ok(Vec::new());
+            }
+            dec_refs_in_tx(scope, &[(blob_id.to_owned(), None)]).await
         })
         .await
     }

@@ -1,9 +1,8 @@
 //! SQL storage for the fvoci server, on PostgreSQL 17 or later.
 //!
 //! [`Store`] is the one entry point. It is cheap to clone and safe to share between
-//! tasks. Every method that writes more than one statement runs in a transaction.
-//!
-//! The schema is this server's own: a list of migrations applied by sqlx's migrator.
+//! tasks. Every method that writes more than one statement runs in a transaction. The
+//! schema is this server's own: a list of migrations applied by sqlx's migrator.
 //!
 //! No `unsafe` here: what reaches the database as SQL text is held to `&'static str` by
 //! the types of `db.rs`, and `clippy.toml` refuses `leak`s that would make one at run
@@ -37,6 +36,7 @@ mod card_numbers;
 mod card_recurrence;
 mod card_room;
 mod card_values;
+mod catalogs;
 mod categories;
 mod category_containers;
 mod clock;
@@ -164,13 +164,13 @@ pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, Token
 pub use appearances::{AppearanceMutation, CommitCover, ResolvedAppearanceTarget, StoredCoverBlob};
 pub use audit::{AuditEntry, AuditPlace};
 pub use audit_export::AuditExportCutoff;
-pub use blobs::{BlobCommitOutcome, CommitBlobFile, CompleteTusUpload, SettleReservation};
+pub use blobs::{BlobAttach, BlobCommitOutcome, CompleteTusUpload, SettleReservation};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };
 pub use board_automations::{AutomationGate, AutomationStanding, DueFired};
 pub use board_forms::{FormCard, FormTaken};
-pub use board_ops::{MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
+pub use board_ops::{ExportedCardFile, MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
 pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend};
 pub use body_digest::body_digest;
@@ -282,7 +282,7 @@ pub use subscriptions::WatchedBlock;
 pub use time_entries::{NewStoredTimeEntry, TimeEntryFilter, TimeEntryPatchOutcome, TimeReader};
 pub use today::{DueReminderTitles, DueSoonCardCandidate, TodayWindow};
 pub use trash::{DeletedBlock, DeletedContainer, Purged};
-pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData};
+pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData, TripRead, is_trip_note};
 pub use unit_reviews::DueReviewCandidate;
 pub use uploads::{ClaimedImportUpload, OpenUploads, TusPatchAdvance, UploadUsage};
 pub use users::AdminChange;

@@ -46,11 +46,7 @@ impl App {
             request_wall::RequestWall::new(unscoped_store, auth.cached_reads_max_age().clone());
         let login_limiter =
             LoginLimiter::new(Limits::from_config(config)).with_metrics(metrics.clone());
-        let password_work = HashQueue::new(
-            usize::try_from(config.password_hash_concurrency).unwrap_or(usize::MAX),
-            usize::try_from(config.password_hash_queue).unwrap_or(usize::MAX),
-            std::time::Duration::from_secs(config.password_hash_queue_seconds),
-        );
+        let password_work = Self::build_password_work(config);
         let ws = Hub::new(
             Audience::new(store.clone()),
             auth.clone(),
@@ -71,6 +67,7 @@ impl App {
             .context("unable to set up the AI assistant")?;
         let geo = crate::geo::GeoProxy::new(config.geo.service()?)
             .context("unable to set up the Google Maps geo proxy")?;
+        let accounting = Self::build_accounting(config)?;
         let basemap = BasemapStore::from_plan(settings.map_tiles())
             .context("unable to initialize the basemap tiles storage")?;
         // From before the first request: what changes is noted for the search server.
@@ -123,6 +120,7 @@ impl App {
                 search,
                 assistant,
                 geo,
+                accounting,
                 reader,
                 bookmarks,
                 basemap,
@@ -145,6 +143,25 @@ impl App {
         store.set_file_versions_kept(config.max_file_versions);
         store.set_entitlement_mode(settings.entitlements());
         store.run_automations(automations::GATE);
+    }
+
+    fn build_password_work(config: &Configuration) -> HashQueue {
+        HashQueue::new(
+            usize::try_from(config.password_hash_concurrency).unwrap_or(usize::MAX),
+            usize::try_from(config.password_hash_queue).unwrap_or(usize::MAX),
+            std::time::Duration::from_secs(config.password_hash_queue_seconds),
+        )
+    }
+
+    fn build_accounting(
+        config: &Configuration,
+    ) -> anyhow::Result<Option<super::accounting_data::AccountingBridge>> {
+        config
+            .accounting_data
+            .service()?
+            .map(super::accounting_data::AccountingBridge::new)
+            .transpose()
+            .context("unable to set up the accounting data service's client")
     }
 
     fn build_mailer(
@@ -196,5 +213,25 @@ impl App {
         let bookmarks = super::bookmarks::BookmarkClient::new(reader_addr)
             .context("unable to set up the bookmark unfurl client")?;
         Ok((webhooks, oidc, reader, bookmarks))
+    }
+
+    /// Waits for the turn to create a user's default category.
+    pub(crate) async fn default_category_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner.default_category.lock().await
+    }
+
+    /// Waits for the turn to check pending-upload limits and open a new upload session.
+    pub(crate) async fn opening_upload_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner.opening_upload.lock().await
+    }
+
+    /// Per-IP rate limits on failed WebDAV device token guesses.
+    pub(crate) fn dav_token_limits(&self) -> &crate::auth::api_token::TokenLimits {
+        &self.inner.dav_token_limits
+    }
+
+    /// Bounded large-upload concurrency slots and in-flight S3 part semaphore.
+    pub(crate) fn upload_concurrency(&self) -> &super::upload_limits::UploadConcurrency {
+        &self.inner.upload_concurrency
     }
 }

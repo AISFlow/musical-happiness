@@ -82,8 +82,6 @@ test('a table is made, written in and changed with the keyboard alone', async ({
     'Board view',
     'Embed a note',
     'File or image',
-    'Academic table or citation',
-    'Compare filings (DART · 10-K)',
     'Tidy document',
   ]);
   await page.keyboard.press('Escape');

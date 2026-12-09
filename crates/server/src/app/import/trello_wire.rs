@@ -4,13 +4,18 @@
 //! JSON array is rejected immediately at element `N + 1` instead of allocating unbounded
 //! vectors before post-parse count checks run.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::marker::PhantomData;
 
 use serde::Deserialize;
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 
-use super::summary::BundleLimits;
+use super::staged_authors::{
+    AuthorCollector, MAX_AUTHOR_KEY_CHARS, MAX_DISPLAY_CHARS, StagedAuthor, StagedAuthors,
+};
+use super::summary::{BundleLimits, truncate_chars};
+use crate::error::{AppError, Reason};
 
 /// Prefix embedded in custom Serde errors when a streaming element ceiling is exceeded,
 /// allowing `convert_trello_bytes` to surface `413` (`Reason::ArchiveTooLarge`).
@@ -19,6 +24,12 @@ pub(super) const TRELLO_LIMIT_PREFIX: &str = "trello_limit_exceeded:";
 /// Hard streaming ceiling on total raw `actions` entries scanned in a Trello export
 /// (most of which are non-comment activity records discarded on the fly).
 pub(super) const MAX_ACTIONS_CEILING: usize = 100_000;
+
+/// Hard streaming ceiling on board-level `members` entries in a Trello JSON export.
+pub(crate) const MAX_TRELLO_MEMBERS: usize = 5_000;
+
+/// Hard streaming ceiling on per-card `idMembers` entries in a Trello JSON export.
+pub(crate) const MAX_CARD_MEMBERS: usize = 200;
 
 /// Maximum pre-allocated capacity trusted from a `SeqAccess::size_hint`.
 const INITIAL_SEQ_CAP: usize = 256;
@@ -138,6 +149,8 @@ pub(super) struct TrelloBoard {
     pub(super) checklists:
         Bounded<TrelloChecklist, { BundleLimits::DEFAULT_MAX_TRELLO_CHECKLISTS }>,
     #[serde(default)]
+    pub(super) members: Bounded<TrelloMember, MAX_TRELLO_MEMBERS>,
+    #[serde(default)]
     pub(super) actions: CommentActions,
 }
 
@@ -188,6 +201,8 @@ pub(super) struct TrelloCard {
     pub(super) labels: Bounded<TrelloLabel, { BundleLimits::DEFAULT_MAX_TRELLO_LABELS }>,
     #[serde(default)]
     pub(super) id_checklists: Bounded<String, { BundleLimits::DEFAULT_MAX_TRELLO_CHECKLISTS }>,
+    #[serde(default)]
+    pub(super) id_members: Bounded<String, MAX_CARD_MEMBERS>,
     #[serde(default)]
     pub(super) attachments:
         Bounded<TrelloAttachment, { BundleLimits::DEFAULT_MAX_TRELLO_ATTACHMENTS }>,
@@ -261,7 +276,162 @@ pub(super) struct TrelloActionCard {
 #[serde(rename_all = "camelCase")]
 pub(super) struct TrelloMember {
     #[serde(default)]
+    pub(super) id: String,
+    #[serde(default)]
     pub(super) full_name: Option<String>,
     #[serde(default)]
     pub(super) username: Option<String>,
+    #[serde(default)]
+    pub(super) email: Option<String>,
+}
+
+/// Collects exact `block.id`-keyed author attributions and kept attachment counts during
+/// Trello board conversion without re-parsing the export.
+#[derive(Debug, Default)]
+pub(super) struct TrelloAuthorBuilder {
+    collector: AuthorCollector,
+    key_by_member_id: HashMap<String, (String, String)>,
+}
+
+impl TrelloAuthorBuilder {
+    pub(super) fn from_members(members: &[TrelloMember]) -> Self {
+        let mut builder = Self::default();
+        for member in members {
+            if let Some(raw) = trello_member_to_author(member) {
+                let id = member.id.trim();
+                if !id.is_empty() {
+                    builder.key_by_member_id.insert(
+                        id.to_owned(),
+                        (raw.external_key.clone(), raw.display_name.clone()),
+                    );
+                }
+                builder.collector.record_author(raw);
+            }
+        }
+        builder
+    }
+
+    pub(super) fn record_card(&mut self, card_id: &str, card: &TrelloCard) {
+        let links = card
+            .attachments
+            .0
+            .iter()
+            .filter(|att| !att.url.trim().is_empty() || !att.name.trim().is_empty())
+            .count();
+        self.collector.add_external_attachments(links);
+        let pairs: Vec<(String, String)> = card
+            .id_members
+            .0
+            .iter()
+            .filter_map(|mid| self.key_by_member_id.get(mid.trim()).cloned())
+            .collect();
+        if !pairs.is_empty() {
+            self.collector.record_block_pairs(card_id, pairs);
+        }
+    }
+
+    pub(super) fn record_comment(&mut self, comment_id: &str, creator: Option<&TrelloMember>) {
+        if let Some(raw) = creator.and_then(trello_member_to_author) {
+            self.collector.record_block(comment_id, [raw]);
+        }
+    }
+
+    pub(super) fn finish(self) -> StagedAuthors {
+        self.collector.finish()
+    }
+}
+
+fn trello_member_to_author(member: &TrelloMember) -> Option<StagedAuthor> {
+    let display = member
+        .full_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            member
+                .username
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })?;
+    let raw_key = if !member.id.trim().is_empty() {
+        format!("trello:{}", member.id.trim())
+    } else if let Some(u) = member
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        format!("trello:{u}")
+    } else {
+        format!("trello:{display}")
+    };
+    let email = member
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.contains('@'))
+        .map(|s| truncate_chars(s, MAX_DISPLAY_CHARS));
+    Some(StagedAuthor {
+        external_key: truncate_chars(&raw_key, MAX_AUTHOR_KEY_CHARS),
+        display_name: truncate_chars(display, MAX_DISPLAY_CHARS),
+        email,
+    })
+}
+
+pub(super) fn check_trello_counts(
+    lists: &[TrelloList],
+    labels: &[TrelloLabel],
+    cards: &[TrelloCard],
+    checklists: &[TrelloChecklist],
+    actions: &[TrelloAction],
+    limits: &BundleLimits,
+) -> Result<(), AppError> {
+    if lists.len() > limits.max_trello_lists {
+        return Err(too_many("Trello lists", limits.max_trello_lists));
+    }
+    if labels.len() > limits.max_trello_labels {
+        return Err(too_many("Trello labels", limits.max_trello_labels));
+    }
+    if cards.len() > limits.max_trello_cards {
+        return Err(too_many("Trello cards", limits.max_trello_cards));
+    }
+    if checklists.len() > limits.max_trello_checklists {
+        return Err(too_many("Trello checklists", limits.max_trello_checklists));
+    }
+    let check_items: usize = checklists.iter().fold(0_usize, |acc, list| {
+        acc.saturating_add(list.check_items.0.len())
+    });
+    if check_items > limits.max_trello_check_items {
+        return Err(too_many(
+            "Trello checklist items",
+            limits.max_trello_check_items,
+        ));
+    }
+    let attachments: usize = cards.iter().fold(0_usize, |acc, card| {
+        acc.saturating_add(card.attachments.0.len())
+    });
+    if attachments > limits.max_trello_attachments {
+        return Err(too_many(
+            "Trello attachments",
+            limits.max_trello_attachments,
+        ));
+    }
+    let comments = actions
+        .iter()
+        .filter(|action| action.action_type == "commentCard")
+        .count();
+    if comments > limits.max_trello_comments {
+        return Err(too_many("Trello comments", limits.max_trello_comments));
+    }
+    Ok(())
+}
+
+pub(super) fn too_many(what: &str, limit: usize) -> AppError {
+    let limit_u64 = u64::try_from(limit).unwrap_or(u64::MAX);
+    AppError::too_large(
+        format_args!("Trello export has more than {limit} {what}"),
+        limit_u64,
+    )
+    .with_reason(Reason::ArchiveTooLarge)
 }
