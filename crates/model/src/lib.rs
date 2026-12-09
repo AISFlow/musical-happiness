@@ -65,11 +65,13 @@ mod notification;
 mod oidc;
 mod oidc_domains;
 mod org_admin;
+pub mod org_deletion;
 mod org_kind;
 mod organization;
 mod overview;
 mod page;
 mod page_tree;
+pub mod passkey;
 mod person_name;
 mod personal_data;
 mod problem;
@@ -395,6 +397,7 @@ pub use relation::{
     relation_links_to_value, relation_property_ids, tidy_copied_relations,
 };
 pub use search::{SearchHit, SearchKind, SnippetPart, UnknownSearchKind};
+pub use serde_util::JsonMap;
 pub use settings::{
     CLIENT_STATE_MAX_ENTRIES, CLIENT_STATE_MAX_NAME_LENGTH, CLIENT_STATE_MAX_VALUE_BYTES, CardOpen,
     ClientStateError, Density, HourCycle, Language, ParseSettingError, SettingName, SettingsError,
@@ -497,5 +500,3 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;
-/// A JSON object with free-form keys, as used for block fields and board properties.
-pub type JsonMap = serde_json::Map<String, serde_json::Value>;
