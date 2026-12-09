@@ -75,7 +75,7 @@
     bodyEditor = { cardId: id, editor };
     studios.adopt(id, editor);
   }}
-  {...studios.slash}
+  {...studios.slashFor(workspace.secretAccountingEnabled)}
 >
   {#snippet headerActions(card: CardStore)}
     {#if !isSharedRoute(router.route) && workspace.backend.time && workspace.me?.id && !board.board?.isTemplate && card.summary && !card.summary.fields.isTemplate && !card.missing}
@@ -116,7 +116,7 @@
   {/snippet}
 </CardDialog>
 
-<BodyStudiosHost {studios} />
+<BodyStudiosHost {studios} secret={workspace.secretAccountingEnabled} />
 
 {#if workspace.backend.fsrs && board.board?.workspaceId && flashcardCardId}
   {@const cardWorkspaceId = board.board.workspaceId}

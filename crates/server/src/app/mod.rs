@@ -8,6 +8,7 @@ mod accept_language;
 mod access;
 mod account_deletion;
 mod account_erasure;
+mod accounting_data;
 mod ai;
 mod api_tokens;
 mod assembly;
@@ -69,6 +70,7 @@ mod loose_objects;
 mod mail;
 mod mail_events;
 mod mail_upkeep;
+mod migration_hub;
 mod notification_triage;
 mod notifications;
 mod oidc;
@@ -83,6 +85,7 @@ mod onboarding;
 mod operator_compliance;
 mod operator_mail;
 mod operator_plans;
+mod operator_secret_modules;
 mod org_admin;
 mod org_deletion;
 mod organizations;
@@ -103,6 +106,7 @@ mod readiness;
 mod reconcile;
 mod references;
 mod request_wall;
+mod routines;
 mod search;
 mod server_lock;
 mod slots;
@@ -134,6 +138,7 @@ pub use notifications::tend as tend_notifications;
 pub(crate) use presence::PresenceAccess;
 pub use privacy_notice::NOTICES_WAITING_MOST;
 pub use reader::Refreshing;
+pub(crate) use routines::RoutineReader;
 pub(crate) use server_lock::{HeldLock, take_server_lock};
 pub use slots::Slot;
 pub use stamped::{MAX_AGE as CACHED_READS_MAX_AGE, Reuse};
@@ -159,8 +164,10 @@ mod today;
 mod trash;
 mod tree;
 mod trip_exports;
+pub use trip_exports::TripExport;
 mod trip_xlsx;
 mod trips;
+pub use trips::TripStart;
 mod unit_progress;
 mod unit_reviews;
 mod upload_limits;
@@ -213,6 +220,14 @@ pub use invitations::{Accepting, Admission, Inviting};
 pub use limits::OrgLimits;
 pub use list_page::{DEFAULT_PER_PAGE, ListPage, MAX_PER_PAGE};
 pub use loose_objects::{RemovedObjects, WRITING_GRACE_MILLIS};
+pub(crate) use migration_hub::InspectScratch;
+pub use migration_hub::{
+    CommitMigrationRequest, CommitMigrationResponse, ConceptBridgeKey, CreatedMigrationContainer,
+    DetectedMigrationAuthor, InspectMigrationRequest, InspectMigrationResponse,
+    MAX_INSPECT_MULTIPART_BYTES, MIGRATION_REGISTRY, MigrationFormat, MigrationFormatDescriptor,
+    MigrationSummary, MigrationTargetModule, MigrationWorkspaceMember, ParseMigrationFormatError,
+    container_route_path,
+};
 pub use oidc::{
     BackTo, CALLBACK_PATH, Callback, FinishedLogin, LOGIN_FLOW_LIFETIME_MILLIS, LoginFailure,
     Returned, StartedLogin,
@@ -238,7 +253,7 @@ pub use signups::{ConfirmedSignup, Registrant, SignupMarker};
 pub use sso::{Asker, SessionKept, SessionMade};
 pub use teams::members_as_told;
 pub use time_entries::TimeEntryQuery;
-pub use trip_xlsx::MAX_XLSX_UPLOAD_BYTES;
+pub use trip_xlsx::{MAX_XLSX_UPLOAD_BYTES, trip_template_xlsx};
 pub use unit_progress::{PROGRESS_DENIED, require_progress_recorder};
 pub(crate) use upload_limits::LargeUploadSlot;
 pub use uploads::{
@@ -307,17 +322,14 @@ struct Inner {
     metrics: Metrics,
     /// Work that continues after a response was sent: websocket broadcasts and webhooks.
     background: TaskTracker,
-    /// Held while a user's default category is looked for and created, so that two
-    /// requests of a new user do not each create one.
+    /// Held while a user's default category is found or made: two requests make one.
     default_category: tokio::sync::Mutex<()>,
     /// Held while an upload session is opened (`uploads::create_tus_upload`) so pending
     /// session-count and byte-share checks stay serialized with row insertion.
     opening_upload: tokio::sync::Mutex<()>,
-    /// Held while the list of whom to tell is worked off (`notifications::tend`): one
-    /// run at a time.
+    /// Held while whom to tell is worked off (`notifications::tend`): one run at a time.
     telling: tokio::sync::Mutex<()>,
-    /// The turns of telling the reactions to a block (`reactions::TellingTurns`): what
-    /// is read last of a block is told last.
+    /// The turns of telling a block's reactions: what is read last is told last.
     telling_reactions: reactions::TellingTurns,
     /// Per-server & per-org large upload caps, in-flight S3 part semaphore, and active sink tracking.
     upload_concurrency: upload_limits::UploadConcurrency,
@@ -351,6 +363,8 @@ struct Inner {
     assistant: crate::ai::Assistant,
     /// The server-side Google Maps Platform proxy and operator-key hourly limits.
     geo: crate::geo::GeoProxy,
+    /// The client of the operator's accounting data service, if one is configured.
+    accounting: Option<accounting_data::AccountingBridge>,
     /// The client of the reader: the pages and feeds the workspaces' members name.
     reader: reader::ReaderClient,
     /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
@@ -398,8 +412,7 @@ impl App {
         self.store.clock().now_millis()
     }
 
-    /// Overrides the clock used by course schedule "today" calculations in tests.
-    /// Pass `None` to restore the real system clock.
+    /// Overrides the clock of course schedules' "today" in tests; `None` restores the real one.
     ///
     /// # Panics
     ///
@@ -476,25 +489,5 @@ impl App {
     /// Isolated read-only basemap object store for `/api/geo/*`, if configured.
     pub fn basemap(&self) -> Option<&BasemapStore> {
         self.inner.basemap.as_ref()
-    }
-
-    /// Waits for the turn to create a user's default category.
-    pub(crate) async fn default_category_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.inner.default_category.lock().await
-    }
-
-    /// Waits for the turn to check pending-upload limits and open a new upload session.
-    pub(crate) async fn opening_upload_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.inner.opening_upload.lock().await
-    }
-
-    /// Per-IP rate limits on failed WebDAV device token guesses.
-    pub(crate) fn dav_token_limits(&self) -> &crate::auth::api_token::TokenLimits {
-        &self.inner.dav_token_limits
-    }
-
-    /// Bounded large-upload concurrency slots and in-flight S3 part semaphore.
-    pub(crate) fn upload_concurrency(&self) -> &upload_limits::UploadConcurrency {
-        &self.inner.upload_concurrency
     }
 }

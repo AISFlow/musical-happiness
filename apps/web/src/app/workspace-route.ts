@@ -1,6 +1,22 @@
-/** What follows `/w/{workspace}` in an address: a board, wiki, diary, course, trip, graph, reader or studio (`route-path.ts`). */
+/** What follows `/w/{workspace}` in an address: a board, wiki, diary, course, trip, graph, routines, reader, module or studio (`route-path.ts`). */
 import type { Route } from './route-path.ts';
 import { tripAddress } from './trip-route.ts';
+
+/** Built-in single-segment workspace sections that have dedicated parsers above. */
+const RESERVED_SECTIONS = new Set([
+  'boards',
+  'wikis',
+  'diaries',
+  'courses',
+  'trips',
+  'learning',
+  'containers',
+  'graph',
+  'routines',
+  'migrate',
+  'catalog',
+  'reader',
+]);
 
 /** A four-digit year (`0001`–`9999`) for a diary page's `?year=YYYY` query; undefined for anything else. */
 export function diaryYear(raw: string | null | undefined): string | undefined {
@@ -59,7 +75,13 @@ export function workspaceRoute(segments: readonly string[], search: string): Rou
     return { kind: 'learningToday', workspaceId };
   }
   if (section === 'containers') return studioRoute(workspaceId, segments.slice(3));
-  if ((section === 'graph' || section === 'catalog') && boardId === undefined) {
+  if (
+    (section === 'graph' ||
+      section === 'catalog' ||
+      section === 'routines' ||
+      section === 'migrate') &&
+    boardId === undefined
+  ) {
     return { kind: section, workspaceId };
   }
   if (section === 'reader' && boardId === undefined) {
@@ -73,6 +95,14 @@ export function workspaceRoute(segments: readonly string[], search: string): Rou
     cardId === undefined
   ) {
     return { kind: 'reviewsToday', workspaceId };
+  }
+  if (
+    section !== undefined &&
+    !RESERVED_SECTIONS.has(section) &&
+    boardId === undefined &&
+    rest.length === 0
+  ) {
+    return { kind: 'workspaceModule', workspaceId, slug: section };
   }
   if ((section !== undefined && section !== 'boards') || rest.length > 0) {
     return { kind: 'unknown' };

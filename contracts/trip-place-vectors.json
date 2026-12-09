@@ -1,0 +1,99 @@
+{
+  "about": "The places a trip note's body names, as the server (fvoci_model::extract_note_places) and the web app (apps/web/src/lib/logic/trip-places.ts) read them. Each case is a body and the places expected of it, in reading order; coordinates are compared to 1e-6.",
+  "cases": [
+    {
+      "name": "a decimal pair with a time and a label",
+      "body": { "type": "doc", "content": [
+        { "type": "paragraph", "content": [{ "type": "text", "text": "10:30 시부야 스크램블 35.6595, 139.7005" }] }
+      ] },
+      "places": [
+        { "ordinal": 1, "line": 0, "label": "시부야 스크램블", "time": "10:30", "lat": 35.6595, "lng": 139.7005, "source": "decimal_coords" }
+      ]
+    },
+    {
+      "name": "a Google Maps link takes the text of its link as its label",
+      "body": { "type": "doc", "content": [
+        { "type": "paragraph", "content": [
+          { "type": "text", "text": "점심: " },
+          { "type": "text", "text": "이치란 라멘", "marks": [{ "type": "link", "attrs": { "href": "https://www.google.com/maps/place/Ichiran/@35.6604,139.6989,17z" } }] }
+        ] }
+      ] },
+      "places": [
+        { "ordinal": 1, "line": 0, "label": "이치란 라멘", "lat": 35.6604, "lng": 139.6989, "source": "google_maps_url", "url": "https://www.google.com/maps/place/Ichiran/@35.6604,139.6989,17z" }
+      ]
+    },
+    {
+      "name": "a bare Google Maps URL with nothing else takes the place name of the URL",
+      "body": { "type": "doc", "content": [
+        { "type": "paragraph", "content": [{ "type": "text", "text": "https://www.google.com/maps/place/Senso-ji/@35.7148,139.7967,17z." }] }
+      ] },
+      "places": [
+        { "ordinal": 1, "line": 0, "label": "Senso-ji", "lat": 35.7148, "lng": 139.7967, "source": "google_maps_url", "url": "https://www.google.com/maps/place/Senso-ji/@35.7148,139.7967,17z" }
+      ]
+    },
+    {
+      "name": "an Apple Maps link, DMS coordinates and a checklist item, line by line",
+      "body": { "type": "doc", "content": [
+        { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "오전" }] },
+        { "type": "paragraph", "content": [{ "type": "text", "text": "9:05 - 숙소 https://maps.apple.com/?ll=35.6812,139.7671&q=Tokyo%20Station" }] },
+        { "type": "codeBlock", "content": [{ "type": "text", "text": "35.0000, 139.0000" }] },
+        { "type": "taskList", "content": [
+          { "type": "taskItem", "attrs": { "checked": true }, "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "도쿄 타워 35°39'31\"N 139°44'44\"E" }] }
+          ] }
+        ] }
+      ] },
+      "places": [
+        { "ordinal": 1, "line": 1, "label": "숙소", "time": "09:05", "lat": 35.6812, "lng": 139.7671, "source": "apple_maps_url", "url": "https://maps.apple.com/?ll=35.6812,139.7671&q=Tokyo%20Station" },
+        { "ordinal": 2, "line": 3, "label": "도쿄 타워", "lat": 35.658611, "lng": 139.745556, "source": "dms_coords" }
+      ]
+    },
+    {
+      "name": "prices, versions and times are no places",
+      "body": { "type": "doc", "content": [
+        { "type": "paragraph", "content": [{ "type": "text", "text": "택시 12.50, 3.20 달러 · v1.2.3 · 25:61 출발 · 2026.123, 45.678" }] }
+      ] },
+      "places": []
+    },
+    {
+      "name": "two places on one line share its words",
+      "body": { "type": "doc", "content": [
+        { "type": "paragraph", "content": [{ "type": "text", "text": "14:00 이동 -33.8568, 151.2153 → -33.8523, 151.2108" }] }
+      ] },
+      "places": [
+        { "ordinal": 1, "line": 0, "label": "이동", "time": "14:00", "lat": -33.8568, "lng": 151.2153, "source": "decimal_coords" },
+        { "ordinal": 2, "line": 0, "label": "이동", "time": "14:00", "lat": -33.8523, "lng": 151.2108, "source": "decimal_coords" }
+      ]
+    },
+    {
+      "name": "inline-formatted map link emits one place with its full label",
+      "body": { "type": "doc", "content": [
+        { "type": "paragraph", "content": [
+          { "type": "text", "text": "12:00 " },
+          { "type": "text", "text": "Ichiran ", "marks": [{ "type": "link", "attrs": { "href": "https://maps.google.com/?q=35.6595,139.7005" } }] },
+          { "type": "text", "text": "Ramen", "marks": [{ "type": "link", "attrs": { "href": "https://maps.google.com/?q=35.6595,139.7005" } }, { "type": "bold" }] }
+        ] }
+      ] },
+      "places": [
+        { "ordinal": 1, "line": 0, "label": "Ichiran Ramen", "time": "12:00", "lat": 35.6595, "lng": 139.7005, "source": "google_maps_url", "url": "https://maps.google.com/?q=35.6595,139.7005" }
+      ]
+    },
+    {
+      "name": "inline-formatted bare coordinates and URL stay whole",
+      "body": { "type": "doc", "content": [
+        { "type": "paragraph", "content": [
+          { "type": "text", "text": "10:30 시부야 35.6595, " },
+          { "type": "text", "text": "139.7005", "marks": [{ "type": "bold" }] }
+        ] },
+        { "type": "paragraph", "content": [
+          { "type": "text", "text": "https://www.google.com/maps/place/Senso-ji/@35.7148," },
+          { "type": "text", "text": "139.7967,17z", "marks": [{ "type": "italic" }] }
+        ] }
+      ] },
+      "places": [
+        { "ordinal": 1, "line": 0, "label": "시부야", "time": "10:30", "lat": 35.6595, "lng": 139.7005, "source": "decimal_coords" },
+        { "ordinal": 2, "line": 1, "label": "Senso-ji", "lat": 35.7148, "lng": 139.7967, "source": "google_maps_url", "url": "https://www.google.com/maps/place/Senso-ji/@35.7148,139.7967,17z" }
+      ]
+    }
+  ]
+}

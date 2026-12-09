@@ -15,6 +15,7 @@ mod ledger;
 mod plans;
 mod retention;
 mod rows;
+mod secret_modules;
 
 use std::sync::atomic::Ordering;
 

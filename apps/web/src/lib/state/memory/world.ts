@@ -185,6 +185,8 @@ export class World {
   readonly privacyDestructionLog: PrivacyDestructionEntry[] = [];
   /** Shared organizations with SSO enforcement enabled (for operator `release-sso`). */
   readonly orgSsoRequired = new Map<string, boolean>();
+  /** Shared organizations the operator turned the secret accounting data module on for. */
+  readonly secretAccountingOrgs = new Set<string>();
   /** Email verification timestamps by user ID. */
   readonly userEmailVerifiedAt = new Map<string, number>();
   /** Active PIPA Art. 37 processing suspension reason by user ID. */

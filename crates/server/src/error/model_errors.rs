@@ -71,7 +71,10 @@ impl From<BlockError> for AppError {
             | BlockError::UnitByBlocks
             | BlockError::UnitOffCourse
             | BlockError::NotUnitOnCourse
-            | BlockError::BlockOnTrip => Self::bad_request(error).with_field("type"),
+            | BlockError::NotNoteOnTrip => Self::bad_request(error).with_field("type"),
+            BlockError::InvalidNoteField { field, .. } => {
+                Self::bad_request(error).with_field(field)
+            }
             BlockError::ParentNotOnContainer
             | BlockError::ParentBelowBlock
             | BlockError::CommentNotOnCardOrPage
@@ -82,6 +85,7 @@ impl From<BlockError> for AppError {
             | BlockError::ParentIsAttachment
             | BlockError::PageNotBelowPage
             | BlockError::EntryBelowBlock
+            | BlockError::NoteBelowBlock
             | BlockError::UnitParentNotChapter
             | BlockError::ChapterBelowBlock
             | BlockError::CardNotBelowCard

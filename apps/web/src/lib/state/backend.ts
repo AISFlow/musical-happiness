@@ -14,6 +14,7 @@ import type {
   ContainerPatch,
 } from '../logic/wire.ts';
 
+import type { AccountingDataOfBackend } from './accounting-types.ts';
 import type { CardActivityOfBackend } from './activity-types.ts';
 import type { ContainerPermissions, ServerAuthorityOfBackend } from './authority-types.ts';
 import type {
@@ -51,9 +52,11 @@ import type { CatalogsOfBackend } from './catalog-types.ts';
 import type { FsrsOfBackend } from './fsrs-types.ts';
 import type { ReaderOfBackend } from './reader-types.ts';
 import type { GraphOfBackend } from './graph-types.ts';
+import type { RoutinesOfBackend } from './routine-types.ts';
 import type { VersionsOfFiles } from './file-versions.ts';
 import type { ImportOptions, ImportSummary } from './import-types.ts';
 import type { MarkdownOfBackend } from './markdown-types.ts';
+import type { MigrationsOfBackend } from './migration-types.ts';
 import type { NotificationsOfBackend } from './notification-types.ts';
 import type { PresenceOfContainers } from './presence.ts';
 import type { ReactionsOfBackend, WithReactions } from './reaction-types.ts';
@@ -94,6 +97,7 @@ export {
   type WorkspaceInfo,
 } from './workspace-types.ts';
 export type * from './import-types.ts';
+export type * from './migration-types.ts';
 export type * from './spreadsheet-import-types.ts';
 export * from './problems.ts';
 
@@ -124,6 +128,7 @@ export interface Backend
     DiariesOfBackend,
     CoursesOfBackend,
     FsrsOfBackend,
+    RoutinesOfBackend,
     CatalogsOfBackend,
     ReaderOfBackend,
     ContentSearchOfBackend,
@@ -131,6 +136,7 @@ export interface Backend
     WatchesOfBackend,
     FavoritesOfBackend,
     GraphOfBackend,
+    AccountingDataOfBackend,
     MarkdownOfBackend,
     ReactionsOfBackend,
     TimeOfBackend,
@@ -144,6 +150,7 @@ export interface Backend
     BookingsOfBackend,
     WikiRevisionsOfBackend,
     StarterTemplatesOfBackend,
+    MigrationsOfBackend,
     ServerAuthorityOfBackend {
   // The reader and the people around them.
   me(): Promise<User>;
