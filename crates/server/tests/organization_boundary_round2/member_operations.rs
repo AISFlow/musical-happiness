@@ -2,10 +2,14 @@
 //! workspace or of the organization) of the first organization and of one made later by
 //! signing up: each is answered with the same status in both.
 
+#[path = "member_operations/catalog.rs"]
+mod catalog;
 #[path = "member_operations/lists.rs"]
 mod lists;
 #[path = "member_operations/reader.rs"]
 mod reader;
+#[path = "member_operations/routines.rs"]
+mod routines;
 
 use std::collections::BTreeMap;
 
@@ -53,6 +57,9 @@ struct Named {
     fsrs_card: String,
     /// A routine of the workspace the member made, with a day of today.
     routine: String,
+    /// A catalog the member made, and an entry of it with a cover photo.
+    catalog: String,
+    catalog_entry: String,
     /// A trip for everybody in the workspace, which the member joined, with seeded items.
     trip: TripFixtures,
     file: String,
@@ -115,12 +122,15 @@ fn operations() -> Vec<(String, String, String)> {
             }
         }
     }
-    // What takes the member off the board, or a thing away, goes after the rest, then
-    // the member's leaving the organization, whose session stays, and what ends the
-    // member's session last, so that everything else is asked first.
+    // What takes the member off the board, or a thing away, goes after the rest (a
+    // catalog entry's cover before the entry, the entry before its catalog), then the
+    // member's leaving the organization, whose session stays, and what ends the member's
+    // session last, so that everything else is asked first.
     let rank = |id: &str| match id {
-        "logout" => 3,
-        "changePassword" | "leaveOrganization" => 2,
+        "logout" => 5,
+        "changePassword" | "leaveOrganization" => 4,
+        "deleteCatalog" => 3,
+        "deleteCatalogEntry" => 2,
         "leaveContainer"
         | "deleteContainer"
         | "deleteBoardView"
@@ -132,6 +142,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteUnitReview"
         | "deleteUnitNote"
         | "deleteFsrsCard"
+        | "deleteCatalogEntryCover"
         | "deleteReaderFeed"
         | "deleteReaderItem"
         | "deleteReaderHighlight"
@@ -159,13 +170,6 @@ fn operations() -> Vec<(String, String, String)> {
     operations
 }
 
-/// Today in UTC, the time zone of a member who set none and whose device says none.
-fn today_in_utc() -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    let millis = i64::try_from(now.expect("after 1970").as_millis()).expect("millis");
-    fvoci_model::day_at(millis, &fvoci_model::TimeZone::default()).expect("a day")
-}
-
 impl Named {
     fn path(&self, template: &str) -> String {
         // The pages of a link are read by the wiki's link, the units by the course's link,
@@ -188,11 +192,12 @@ impl Named {
         };
         let entry_id = if template.starts_with("/api/v1/users/me/time/") {
             &self.time_entry
+        } else if template.contains("/catalogs/") {
+            &self.catalog_entry
         } else {
             &self.card
         };
-        template
-            .trim_start_matches("/api/v1")
+        routines::routine_path(template.trim_start_matches("/api/v1"), &self.routine)
             .replace("{workspaceId}", &self.workspace)
             .replace("{orgId}", &self.org)
             .replace("{containerId}", &self.board)
@@ -202,11 +207,10 @@ impl Named {
             .replace("{automationId}", &self.automation)
             .replace("{cardId}", &self.card)
             .replace("{fsrsCardId}", &self.fsrs_card)
+            .replace("{catalogId}", &self.catalog)
             .replace("{readerFeedId}", &self.reader.feed)
             .replace("{readerItemId}", self.reader.item_of(&template))
             .replace("{highlightId}", &self.reader.highlight)
-            .replace("{routineId}", &self.routine)
-            .replace("{logDate}", &today_in_utc())
             .replace("{attachmentId}", &self.attachment)
             .replace("{blockId}", &self.card)
             .replace("{targetId}", &self.card)
@@ -449,13 +453,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         course_with_a_unit(&founder, &at, name).await;
     let trip = trip_with_items(&founder, &at, name).await;
     write_a_body(&founder, &at, &card).await;
-    let file = Client::send(
-        founder
-            .request(Method::POST, &format!("{at}/containers/{board}/files"))
-            .multipart(Form::new().part("file", Part::bytes(b"of it".to_vec()).file_name("a.txt"))),
-    )
-    .await
-    .value();
+    let file = file_on(&founder, &at, &board).await;
     let attachment = attached(&founder, &at, &board, &card, &file).await;
     let (invitation, member) = invited_member(server, &founder, &at, name).await;
     let token = text(&invitation, "token");
@@ -473,8 +471,9 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
             .check_ok();
     }
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
+    let (catalog, catalog_entry) = catalog::member_catalog(&member, &at).await;
     let reader = reader::ReaderFixtures::kept_by(&member, &at, site, name).await;
-    let routine = routine_of(&member, &at).await;
+    let routine = routines::routine_of(&member, &at).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
     let (upload, time_entry) =
@@ -515,6 +514,8 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         note,
         fsrs_card,
         routine,
+        catalog,
+        catalog_entry,
         team,
         notification,
         time_entry,
@@ -522,11 +523,15 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     }
 }
 
-/// A habit `member` makes in the workspace at `at`: its identifier.
-async fn routine_of(member: &Client, at: &str) -> String {
-    let routine = json!({"title": "R", "kind": "check"});
-    let made = member.post(&format!("{at}/routines"), &routine).await;
-    text(&made.value(), "id")
+/// A file `founder` puts on the board: the answer that names it.
+async fn file_on(founder: &Client, at: &str, board: &str) -> Value {
+    Client::send(
+        founder
+            .request(Method::POST, &format!("{at}/containers/{board}/files"))
+            .multipart(Form::new().part("file", Part::bytes(b"of it".to_vec()).file_name("a.txt"))),
+    )
+    .await
+    .value()
 }
 
 async fn member_card_activity(

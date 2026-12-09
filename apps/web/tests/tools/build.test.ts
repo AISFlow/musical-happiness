@@ -322,6 +322,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       'i18n-forms',
       'i18n-fsrs',
       'i18n-routines',
+      'i18n-catalog',
       'i18n-reader',
       'i18n-board',
     ]);

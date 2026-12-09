@@ -14,6 +14,7 @@
   the graph, or the focus coming to it, fetches its page ahead (`onWarm`).
 -->
 <script lang="ts">
+  import BookHeartIcon from '@lucide/svelte/icons/book-heart';
   import LockIcon from '@lucide/svelte/icons/lock';
   import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
   import PlusIcon from '@lucide/svelte/icons/plus';
@@ -62,6 +63,8 @@
     graph?: { active: boolean; onOpen: () => void } | undefined;
     /** The routines of the workspace, own space included. */
     routines?: { active: boolean; onOpen: () => void } | undefined;
+    /** The taste and place catalogs of the workspace, the own space's too. */
+    catalog?: { active: boolean; onOpen: () => void } | undefined;
     /** The reader of the workspace; none of an own space, none for a guest. */
     reader?: { active: boolean; onOpen: () => void } | undefined;
     containerHref: (container: ContainerPlace) => string;
@@ -94,6 +97,7 @@
     todayHub,
     graph,
     routines,
+    catalog,
     reader,
     containerHref,
     favoritePlaces,
@@ -330,6 +334,17 @@
   {#if hubShown}<div class="shrink-0 px-2 pb-1">{@render hub()}</div>{/if}
   {#if graphShown}<div class="shrink-0 px-2 pb-1">{@render graphButton()}</div>{/if}
   {#if routinesShown}<div class="shrink-0 px-2 pb-1">{@render routinesButton()}</div>{/if}
+{/if}
+{#if catalog && workspace.me?.id && !isGuest(workspace)}
+  <div class="shrink-0 px-2 pb-1">
+    <SidebarNavButton
+      testId="open-catalog"
+      active={catalog.active}
+      label={m.shell_catalog()}
+      onclick={catalog.onOpen}
+      icon={BookHeartIcon}
+    />
+  </div>
 {/if}
 {#if reader && readerShown}
   <div class="shrink-0 px-2 pb-1">

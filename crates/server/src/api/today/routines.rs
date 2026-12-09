@@ -16,14 +16,14 @@ use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::contract::params::{
+use crate::api::contract::params::{
     DeviceTimeZone, PeopleWorkspaceId, RoutineFrom, RoutineId, RoutineLogDate, RoutineTo,
     WorkspaceId,
 };
-use super::contract::tag;
-use super::query::QueryParams;
-use super::workspace::InWorkspace;
-use super::{ApiResult, created, decode_object, device, json_response, no_content};
+use crate::api::contract::tag;
+use crate::api::query::QueryParams;
+use crate::api::workspace::InWorkspace;
+use crate::api::{ApiResult, created, decode_object, device, json_response, no_content};
 use crate::app::{App, RoutineReader};
 
 #[derive(Debug, Default, Deserialize)]
