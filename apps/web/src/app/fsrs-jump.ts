@@ -1,7 +1,8 @@
 /**
  * 1-click source jump handler for FSRS flashcards: navigates to the exact wiki
  * page + section heading, course unit + section heading, board card, or opens
- * a PDF/document attachment directly on its anchored page in `FileViewer`.
+ * a PDF/document attachment directly on its anchored page in `FileViewer`, or
+ * a reader's article at the highlight a card was made of.
  */
 import { viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
 import type { FsrsSourceJump } from '$lib/state/fsrs-types.ts';
@@ -40,11 +41,22 @@ function findMatchingHeading(anchor: string): HTMLElement | undefined {
 
 /** Scrolls to the matching `.doc-body` heading once the target page finishes rendering. */
 export function scrollToSectionAnchor(anchor: string): void {
+  const trimmed = anchor.trim();
+  scrollWhenFound(trimmed === '' ? undefined : () => findMatchingHeading(trimmed));
+}
+
+/** Scrolls to a reader's highlight (`hl-{id}`) once its article is drawn. */
+function scrollToHighlight(anchor: string): void {
+  const id = anchor.trim();
+  scrollWhenFound(
+    id.startsWith('hl-') ? () => document.getElementById(id) ?? undefined : undefined,
+  );
+}
+
+function scrollWhenFound(find: (() => HTMLElement | undefined) | undefined): void {
   pendingAnchorCleanup?.();
   pendingAnchorCleanup = undefined;
-
-  const trimmed = anchor.trim();
-  if (trimmed === '') return;
+  if (!find) return;
 
   const focusAndScroll = (heading: HTMLElement): void => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -55,7 +67,7 @@ export function scrollToSectionAnchor(anchor: string): void {
     }, 2000);
   };
 
-  const immediate = findMatchingHeading(trimmed);
+  const immediate = find();
   if (immediate) {
     focusAndScroll(immediate);
     return;
@@ -70,7 +82,7 @@ export function scrollToSectionAnchor(anchor: string): void {
     if (pendingAnchorCleanup === stop) pendingAnchorCleanup = undefined;
   };
   const observer = new MutationObserver(() => {
-    const hit = findMatchingHeading(trimmed);
+    const hit = find();
     if (hit) {
       stop();
       focusAndScroll(hit);
@@ -136,6 +148,12 @@ export function jumpToFsrsSource(
       containerId: jump.containerId,
       workspaceId,
     });
+    return;
+  }
+
+  if (jump.sourceKind === 'reader') {
+    router.go({ kind: 'reader', workspaceId, readerItemId: jump.targetId });
+    if (jump.sectionAnchor) scrollToHighlight(jump.sectionAnchor);
     return;
   }
 

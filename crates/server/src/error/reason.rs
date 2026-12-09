@@ -382,6 +382,19 @@ reasons! {
     EduNotEligible => "edu_not_eligible", "Organization not eligible for EDU";
     /// The verified account or academic email address has reached the active EDU organization cap.
     EduLimitReached => "edu_limit_reached", "EDU organization limit reached";
+    /// The session has not shown its password or a passkey recently enough for what it
+    /// asks.
+    StepUpRequired => "step_up_required", "Step-up required";
+    /// The organization takes a passkey, and no password, to step up its administration.
+    PasskeyStepUpRequired => "passkey_step_up_required", "Passkey step-up required";
+    /// The answer of a passkey's ceremony does not hold.
+    PasskeyRefused => "passkey_refused", "Passkey refused";
+    /// The server is at an address browsers make no passkeys for.
+    PasskeysUnavailable => "passkeys_unavailable", "Passkeys unavailable";
+    /// The account has as many passkeys as one may.
+    TooManyPasskeys => "too_many_passkeys", "Too many passkeys";
+    /// The organization is not one its administrators delete themselves.
+    OrgDeletionRefused => "org_deletion_refused", "Organization deletion refused";
 }
 
 impl Reason {
