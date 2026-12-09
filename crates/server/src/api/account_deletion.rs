@@ -1,28 +1,37 @@
 //! Deleting the account of the session: what it comes to, asking for it, and taking
 //! the asking back while the account waits.
 
-use axum::body::Bytes;
-use axum::extract::{Extension, State};
-use axum::http::header::SET_COOKIE;
-use fvoci_model::{AccountDeletion, AccountDeletionAsked, DeleteAccountRequest, Problem};
+use axum::body::{Body, Bytes};
+use axum::extract::{ConnectInfo, Extension, State};
+use axum::http::HeaderValue;
+use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, SET_COOKIE};
+use axum::response::IntoResponse as _;
+use fvoci_model::{
+    AccountDeletion, AccountDeletionAsked, CleanFilename, DeleteAccountRequest, Problem,
+};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::auth::address_of;
+use super::contract::bodies::Binary;
 use super::contract::tag;
+use super::disposition::{Disposition, content_disposition};
 use super::session::{AccountSession, RightsSession};
 use super::{ApiResult, decode_object, json_response, no_content};
-use crate::app::App;
+use crate::app::{App, download, utc_day};
 use crate::client_address::ClientAddress;
+use crate::connection::Connection;
 use crate::error::AppError;
 use crate::http_credentials;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
-    OpenApiRouter::new().routes(routes!(
-        handle_get_account_deletion,
-        handle_request_account_deletion,
-        handle_cancel_account_deletion
-    ))
+    OpenApiRouter::new()
+        .routes(routes!(
+            handle_get_account_deletion,
+            handle_request_account_deletion,
+            handle_cancel_account_deletion
+        ))
+        .routes(routes!(handle_export_my_personal_data))
 }
 
 /// What deleting the account comes to
@@ -159,4 +168,66 @@ async fn handle_cancel_account_deletion(
     app.cancel_account_deletion(&account.session.user_id)
         .await?;
     Ok(no_content())
+}
+
+/// Download own portable personal data archive (PIPA Article 35)
+///
+/// Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in
+/// bounded memory (`profile/personal-data.json`, readable live boards/cards JSON, live
+/// wikis Markdown, personal time/study records JSON, and owner-only personal Diary
+/// Markdown entries). Requires recent password confirmation (`confirmPassword`) or a
+/// fresh SSO sign-in for passwordless accounts, and is rate-limited per user (429 with
+/// reason `personal_export_rate_limited`).
+#[utoipa::path(
+    get,
+    path = "/users/me/personal-data/export",
+    operation_id = "exportMyPersonalData",
+    tag = tag::USERS,
+    responses(
+        (
+            status = 200,
+            description = "Streaming UTF-8 NFC ZIP archive of the caller's personal data.",
+            body = inline(Binary),
+            content_type = "application/zip",
+            headers(
+                ("Content-Length" = u64, description = "The size of the ZIP archive in bytes."),
+                ("Content-Disposition" = String, description = "`attachment; filename=\"fvoci-my-data-YYYY-MM-DD.zip\"; filename*=UTF-8''fvoci-my-data-YYYY-MM-DD.zip`."),
+            ),
+        ),
+        (
+            status = 429,
+            description = "Export slot busy or per-user personal export rate limit reached.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait before retrying.")),
+        ),
+    ),
+)]
+async fn handle_export_my_personal_data(
+    State(app): State<App>,
+    RightsSession(session): RightsSession,
+    connection: Option<Extension<ConnectInfo<Connection>>>,
+) -> ApiResult {
+    let (archive, slot) = app.export_my_personal_data(&session).await?;
+    let name = format!("fvoci-my-data-{}.zip", utc_day(crate::auth::now_millis()));
+    let filename = CleanFilename::parse(&name)
+        .map_err(|e| AppError::internal(format_args!("invalid export filename: {e}")))?;
+    let disposition = content_disposition(Disposition::Attachment, &filename)?;
+    let size = archive.size;
+    let breaker = connection.and_then(|Extension(ConnectInfo(c))| c.breaker);
+    let stream = download(archive, slot, app.config().export_stall(), move || {
+        if let Some(breaker) = breaker {
+            breaker.cut();
+        }
+    });
+    Ok((
+        [
+            (CONTENT_TYPE, HeaderValue::from_static("application/zip")),
+            (CONTENT_LENGTH, HeaderValue::from(size)),
+            disposition,
+            (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response())
 }

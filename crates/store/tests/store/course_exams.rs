@@ -1,16 +1,17 @@
 //! Store tests for course exams, strictly personal exam scores, aggregate averages,
 //! bounds checking, and cleanup on purge, workspace removal, org leave, and erasure.
 
+use fvoci_model::scheduling::deadline::DeadlineTzMode;
 use fvoci_model::{
     Container, ContainerKind, ContainerMember, ContainerVisibility, CourseExamChange,
-    ExamDateChange, NewCourseExam, ValidatedMyExamScore, new_id,
+    ExamDateChange, ValidatedMyExamScore, new_id,
 };
 use fvoci_store::{ExamPublishError, ExamScoreOutcome, ExamViewer, Store};
 
 use crate::account_erasure::{T0, erase, founder};
 use crate::common;
 
-async fn create_course(store: &Store, workspace_id: &str, admin: &str) -> String {
+pub(crate) async fn create_course(store: &Store, workspace_id: &str, admin: &str) -> String {
     let mut course = Container {
         id: new_id(),
         workspace_id: workspace_id.to_owned(),
@@ -40,14 +41,13 @@ async fn enroll(store: &Store, course_id: &str, user_id: &str) {
 }
 
 fn new_exam(title: &str, exam_date: Option<&str>, max_score: f64) -> fvoci_model::ValidatedNewExam {
-    NewCourseExam {
+    fvoci_model::ValidatedNewExam {
         title: title.to_owned(),
         exam_date: exam_date.map(str::to_owned),
+        deadline_tz_mode: DeadlineTzMode::Local,
         max_score,
         description: "Covers weeks 1-4".to_owned(),
     }
-    .check_request()
-    .expect("valid exam")
 }
 
 /// Exam CRUD, ordering (dated first, undated last), score bounds, per-caller isolation,
@@ -436,7 +436,7 @@ async fn verify_exam_patch_and_deletions(
                 title: Some("Midterm Revised".to_owned()),
                 exam_date: ExamDateChange::Clear,
                 max_score: Some(80.0),
-                description: None,
+                ..CourseExamChange::default()
             },
         )
         .await

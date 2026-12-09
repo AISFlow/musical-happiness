@@ -51,7 +51,28 @@ export type PropertyType =
   | 'createdBy'
   | 'updatedTime'
   | 'updatedBy'
-  | 'relation';
+  | 'relation'
+  | 'formula'
+  | 'rollup';
+
+/** Where the whole days of a `date` property end as deadlines: the reader's, UTC or AoE. */
+export type DeadlineTzMode = 'local' | 'utc' | 'aoe';
+
+/** What a `rollup` property gathers, from the sub-cards or the time entries of a card. */
+export interface RollupSettings {
+  source: 'subCards' | 'timeEntries';
+  aggregate:
+    | 'count'
+    | 'completedPercent'
+    | 'sum'
+    | 'average'
+    | 'min'
+    | 'max'
+    | 'loggedHours'
+    | 'remainingHours'
+    | 'varianceHours';
+  propertyId?: string;
+}
 
 export interface PropertyOption {
   id: string;
@@ -64,6 +85,12 @@ export interface PropertyTemplate {
   name: string;
   type: PropertyType;
   options: PropertyOption[];
+  /** The expression of a `formula` property, which the server computes. */
+  formula?: string;
+  /** What a `rollup` property gathers, which the server computes. */
+  rollup?: RollupSettings;
+  /** Where a `date` property's whole days end as deadlines; the reader's if left out. */
+  deadlineTzMode?: DeadlineTzMode;
 }
 
 export type DoneRule =

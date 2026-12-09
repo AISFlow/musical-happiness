@@ -1,8 +1,10 @@
 //! The schema member-presence table for the OpenAPI contract document.
 
 mod accounting;
+mod boards;
 mod catalog;
 mod goals;
+mod knowledge;
 mod learning;
 mod library;
 mod operator;
@@ -109,8 +111,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("CompactCard", Members::All),
     ("ComplexBlock", Members::All),
     ("ComplexBlockReason", Members::AsWritten),
-    ("CardPropertyDefinition", Members::All),
-    ("PropertyOption", Members::All),
     ("Category", Members::AllBut(&["deletedAt"])),
     ("CategoryContainerMetadata", Members::All),
     ("CategoryContainers", Members::All),
@@ -413,10 +413,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("Page", Members::All),
     ("PageWithReactions", Members::AllBut(&["reactions"])),
     ("PageNode", Members::All),
-    (
-        "LinkedBlock",
-        Members::AllBut(&["number", "containerTitle", "viewType"]),
-    ),
     ("SpreadsheetBoardImported", Members::All),
     ("SpreadsheetCardsImported", Members::All),
     ("SpreadsheetPreview", Members::All),
@@ -550,7 +546,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
         Members::Only(&["kind", "startedAt", "endedAt"]),
     ),
     ("TimeEntryPatch", Members::Only(&[])),
-    ("ReferenceIds", Members::AsWritten),
     ("UserIds", Members::AsWritten),
     ("ClientStatePatch", Members::Only(&[])),
 ];

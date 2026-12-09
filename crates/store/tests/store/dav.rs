@@ -338,6 +338,7 @@ async fn dav_tree_dedup_copy_move_delete_and_reconciliation() {
     assert_eq!(drift.total_abs_drift_bytes, 0, "drift: {drift:?}");
     verify_move_and_delete(
         &test,
+        &user_id,
         &root.id,
         &report_id,
         &copied_node.id,
@@ -348,8 +349,17 @@ async fn dav_tree_dedup_copy_move_delete_and_reconciliation() {
     test.teardown().await;
 }
 
+/// The references of `blob_id` and the organization's bytes are `refs` and `bytes`.
+async fn assert_held(store: &Store, blob_id: &str, refs: i64, bytes: i64, after: &str) {
+    let rc = store.blob_ref_count(blob_id).await.expect("rc");
+    assert_eq!(rc, Some(refs), "references after {after}");
+    let used = store.org_storage_counters().await.expect("cnt").used_bytes;
+    assert_eq!(used, bytes, "bytes after {after}");
+}
+
 async fn verify_move_and_delete(
     store: &Store,
+    user_id: &str,
     root_id: &str,
     report_id: &str,
     copied_id: &str,
@@ -362,6 +372,7 @@ async fn verify_move_and_delete(
             dest_parent_id: root_id,
             dest_name: "duplicate.pdf",
             overwrite: true,
+            actor_id: user_id,
             guard: FREE,
         })
         .await
@@ -370,37 +381,84 @@ async fn verify_move_and_delete(
         matches!(moved, CopyMoveOutcome::Done { created: false, .. }),
         "move overwriting existing file must report created=false"
     );
+    // The replaced file went to the Trash, as a DELETE sends it: its reference and its
+    // bytes stay until it is purged.
+    let target = fvoci_store::dav::DavTrashTarget::Personal(user_id);
+    let trashed = store
+        .list_deleted_dav_nodes(target, None)
+        .await
+        .expect("trash");
+    let [replaced] = trashed.as_slice() else {
+        panic!("the replaced duplicate is in the trash: {trashed:?}");
+    };
     assert_eq!(
-        store.blob_ref_count(blob_id).await.expect("rc"),
-        Some(2),
-        "move replacing duplicate drops ref_count to 2"
+        replaced.name, "duplicate.pdf",
+        "the trash holds the replaced file"
+    );
+    assert_held(
+        store,
+        blob_id,
+        3,
+        12_288,
+        "move replacing duplicate, kept in the trash",
+    )
+    .await;
+    let del1 = store
+        .delete_dav_node(report_id, user_id, &FREE)
+        .await
+        .expect("del1");
+    assert!(
+        del1.zeroed_blob_paths.is_empty(),
+        "soft-delete retains blob"
+    );
+    assert_held(store, blob_id, 3, 12_288, "soft-delete").await;
+    let del2 = store
+        .delete_dav_node(copied_id, user_id, &FREE)
+        .await
+        .expect("del2");
+    assert!(
+        del2.zeroed_blob_paths.is_empty(),
+        "soft-delete retains blob"
     );
     assert_eq!(
         store.org_storage_counters().await.expect("cnt").used_bytes,
-        8192,
-        "move replacing duplicate frees 4096 bytes"
+        12_288,
+        "second soft-delete retains org storage quota"
     );
-    let del1 = store.delete_dav_node(report_id, &FREE).await.expect("del1");
-    assert_eq!(
-        del1.zeroed_blob_paths,
-        Vec::<String>::new(),
-        "blob still referenced by second node"
+    let p0 = store
+        .purge_deleted_dav_node(target, &replaced.id)
+        .await
+        .expect("p0")
+        .expect("p0 some");
+    assert!(p0.zeroed_blob_paths.is_empty(), "two nodes still hold blob");
+    let p1 = store
+        .purge_deleted_dav_node(target, report_id)
+        .await
+        .expect("p1")
+        .expect("p1 some");
+    assert!(
+        p1.zeroed_blob_paths.is_empty(),
+        "second node still holds blob"
     );
-    let del2 = store.delete_dav_node(copied_id, &FREE).await.expect("del2");
+    let p2 = store
+        .purge_deleted_dav_node(target, copied_id)
+        .await
+        .expect("p2")
+        .expect("p2 some");
     assert_eq!(
-        del2.zeroed_blob_paths,
+        p2.zeroed_blob_paths,
         vec![blob_path.to_owned()],
-        "last node deletion dooms the blob"
+        "last purge dooms blob"
     );
     assert_eq!(
         store.blob_ref_count(blob_id).await.expect("rc"),
         None,
-        "blob row removed at ref_count 0"
+        "blob removed at ref 0"
     );
     assert_eq!(
         store.org_storage_counters().await.expect("cnt").used_bytes,
         0,
-        "all logical bytes freed"
+        "all bytes freed"
     );
 }
 
@@ -778,6 +836,8 @@ pub(crate) fn moving<'a>(
         dest_parent_id,
         dest_name,
         overwrite: false,
+        // It replaces nothing, so nobody deletes anything by it.
+        actor_id: "",
         guard: FREE,
     }
 }
