@@ -47,6 +47,7 @@ mod card_hierarchy;
 mod card_numbers;
 mod card_recurrence;
 mod card_room;
+mod catalogs;
 mod categories;
 mod category_boards;
 mod common;
