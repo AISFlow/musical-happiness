@@ -212,6 +212,79 @@ fn jira_json_reads_adf_links_and_custom_fields() {
     );
 }
 
+/// An ADF paragraph of `text`.
+fn para(text: &str) -> Value {
+    json!({"type": "paragraph", "content": [{"type": "text", "text": text}]})
+}
+
+fn item(content: &[Value]) -> Value {
+    json!({"type": "listItem", "content": content})
+}
+
+fn cell_of(content: &[Value]) -> Value {
+    json!({"type": "tableCell", "content": content})
+}
+
+#[test]
+fn an_ordinary_adf_document_is_written_as_markdown_reads_it() {
+    let hard_break = json!({"type": "paragraph", "content": [
+        {"type": "text", "text": "a|b"}, {"type": "hardBreak"}, {"type": "text", "text": "c"}]});
+    let code = json!({"type": "codeBlock", "attrs": {"language": "rust"},
+        "content": [{"type": "text", "text": "fn a() {}\n\nfn b() {}\n"}]});
+    let doc = json!({"type": "doc", "content": [
+        {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "Goal"}]},
+        {"type": "bulletList", "content": [
+            item(&[para("first"), para("second"), json!({"type": "bulletList", "content": [item(&[para("nested")])]})]),
+            item(&[para("code below"), code]),
+            item(&[json!({"type": "blockquote", "content": [para("quoted first")]}), para("after")]),
+        ]},
+        {"type": "blockquote", "content": [para("q one"), para("q two"),
+            {"type": "bulletList", "content": [item(&[para("in quote")])]}]},
+        {"type": "panel", "attrs": {"panelType": "warning"}, "content": [para("careful")]},
+        {"type": "panel", "attrs": {"panelType": "info"}, "content": []},
+        {"type": "expand", "attrs": {"title": "More (details)"}, "content": [{"type": "table", "content": [
+            {"type": "tableRow", "content": [cell_of(&[para("h1")]), cell_of(&[para("h2")]), cell_of(&[para("h3")])]},
+            {"type": "tableRow", "content": [cell_of(&[]), cell_of(&[hard_break]), cell_of(&[para("x")])]},
+            {"type": "tableRow", "content": [cell_of(&[para("short")])]},
+        ]}]},
+        {"type": "taskList", "content": [
+            {"type": "taskItem", "attrs": {"state": "DONE"}, "content": [{"type": "text", "text": "done"}]},
+            {"type": "taskItem", "attrs": {"state": "TODO"}, "content": [{"type": "text", "text": "todo"}]},
+        ]},
+        {"type": "paragraph", "content": [
+            {"type": "text", "text": "bold link", "marks": [{"type": "strong"}, {"type": "em"},
+                {"type": "link", "attrs": {"href": "https://x.y/z"}}]},
+            {"type": "text", "text": " "},
+            {"type": "text", "text": "a`b", "marks": [{"type": "code"}]},
+            {"type": "hardBreak"},
+            {"type": "mention", "attrs": {"text": "@Kim"}},
+            {"type": "text", "text": " "},
+            {"type": "emoji", "attrs": {"shortName": ":smile:", "text": ""}},
+            {"type": "status", "attrs": {"text": "IN PROGRESS"}},
+            {"type": "date", "attrs": {"timestamp": "1717372800000"}},
+        ]},
+        {"type": "rule"},
+        {"type": "orderedList", "content": [item(&[para("one")]), item(&[para("two")])]},
+        {"type": "mediaSingle", "content": [{"type": "media"}]},
+        {"type": "blockCard", "attrs": {"url": "https://x.y/block"}},
+    ]});
+    let text: RichText = serde_json::from_str(&doc.to_string()).expect("an ADF document");
+    let written = text.to_markdown(limits().deadline).expect("converted");
+    let expected = "## Goal\n\n\
+        - first\n\n    second\n\n    - nested\n\
+        - code below\n\n    ```rust\n    fn a() {}\n\n    fn b() {}\n    ```\n\
+        - > quoted first\n\n    after\n\n\
+        > q one\n>\n> q two\n>\n> - in quote\n\n\
+        > [!WARNING]\n> careful\n\n\
+        > [!NOTE]\n\n\
+        <details>\n<summary>More \\(details\\)</summary>\n\n\
+        | h1 | h2 | h3 |\n| --- | --- | --- |\n|  | a\\|b c | x |\n| short |\n\n</details>\n\n\
+        - [x] done\n- [ ] todo\n\n\
+        [***bold link***](<https://x.y/z>) `` a`b ``\\\n\\@Kim \\:smile\\:IN PROGRESS2024-06-03\n\n\
+        ---\n\n1. one\n1. two\n\n<https://x.y/block>";
+    assert_eq!(written, expected);
+}
+
 #[test]
 fn linear_csv_and_json_read_their_shapes() {
     let csv = "ID,Team,Title,Description,Status,Priority,Labels,Assignee,Due Date,Parent issue\n\

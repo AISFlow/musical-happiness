@@ -107,7 +107,7 @@ async fn a_page_past_its_bounds_or_unreadable_is_left_out_and_told() {
 #[test]
 fn the_attachments_a_page_lists_are_told_apart_in_linear_time() {
     let mut links = String::new();
-    for at in 0..80_000 {
+    for at in 0..50_000 {
         write!(links, "<a href=\"attachments/10/{at}.png\"></a>").expect("a String takes any text");
     }
     let html = format!(

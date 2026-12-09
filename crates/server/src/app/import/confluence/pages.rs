@@ -57,13 +57,15 @@ impl ReadPage {
 }
 
 /// Whether `error`, met reading one page or comment before `deadline`, leaves out that
-/// one instead of refusing the space: one past its bounds or unreadable is, but not the
-/// deadline or a fault of the server.
+/// one instead of refusing the space: one past its own bounds or unreadable is, but not
+/// one past the export's (all it unpacks to, its compression overall), the deadline, or
+/// a fault of the server.
 pub(crate) fn leaves_out(error: &AppError, deadline: Instant) -> bool {
     matches!(
         error.kind(),
         ErrorKind::BadRequest | ErrorKind::PayloadTooLarge
-    ) && Instant::now() < deadline
+    ) && error.reason() != Some(Reason::ArchiveTooLarge)
+        && Instant::now() < deadline
 }
 
 /// Reads the page `text`, written as `written`, within `time`.
