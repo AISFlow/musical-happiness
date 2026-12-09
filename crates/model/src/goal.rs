@@ -271,6 +271,8 @@ pub struct KeyResult {
     pub source: KeyResultSource,
     /// The board it reads; `None` for a manual one, a workspace's hours, or a board gone.
     pub source_container_id: Option<String>,
+    /// Whether it reads the whole workspace's hours, as chosen: never a board gone.
+    pub whole_workspace: bool,
     /// When `current_value` was last read from the source, in ms.
     pub synced_at: Option<i64>,
     /// Its place among the key results of its goal.

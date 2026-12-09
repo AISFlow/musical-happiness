@@ -71,6 +71,7 @@ impl Store {
                 weight: new.weight,
                 source: new.source,
                 source_container_id: new.source_container_id.clone(),
+                whole_workspace: new.whole_workspace,
                 synced_at: None,
                 sort_order: order,
                 created_at: now,
@@ -109,6 +110,7 @@ impl Store {
                 check_board(&next, writer)?;
             }
             let goal = find_goal(scope, workspace_id, &current.goal_id).await?;
+            let reads_another = next.reads_another_source_than(&current);
             let kr = KeyResult {
                 title: next.title,
                 unit: next.unit,
@@ -118,7 +120,8 @@ impl Store {
                 weight: next.weight,
                 source: next.source,
                 source_container_id: next.source_container_id,
-                synced_at: if change.moves_source() {
+                whole_workspace: next.whole_workspace,
+                synced_at: if reads_another {
                     None
                 } else {
                     current.synced_at
@@ -248,7 +251,7 @@ async fn insert(
     let mut sql = scope.sql(
         "INSERT INTO goal_key_results (id, org_id, workspace_id, goal_id, title, unit, \
          start_value, current_value, target_value, weight, source_kind, source_container_id, \
-         synced_at, sort_order, created_at, updated_at) VALUES (",
+         synced_at, sort_order, created_at, updated_at, source_whole_workspace) VALUES (",
     );
     sql.changing_no_access()
         .bind(Id(&kr.id))
@@ -267,6 +270,7 @@ async fn insert(
         .push_bind(", ", kr.sort_order)
         .push_bind(", ", Time(kr.created_at))
         .push_bind(", ", Time(kr.updated_at))
+        .push_bind(", ", kr.whole_workspace)
         .push(")");
     scope.execute(sql).await?;
     Ok(())
@@ -286,6 +290,7 @@ async fn save(scope: &mut Scope<'_>, workspace_id: &str, kr: &KeyResult) -> Resu
             ", source_container_id = ",
             OptId(kr.source_container_id.as_deref().unwrap_or("")),
         )
+        .push_bind(", source_whole_workspace = ", kr.whole_workspace)
         .push_bind(", synced_at = ", OptTime(kr.synced_at))
         .push_bind(", sort_order = ", kr.sort_order)
         .push_bind(", updated_at = ", Time(kr.updated_at))

@@ -13,7 +13,7 @@ pub(super) const GOAL_COLUMNS: &str = "g.id, g.workspace_id, g.parent_goal_id, g
 /// The columns of a key result, of the alias `k`, in the order [`KeyResult`] reads them.
 pub(super) const KEY_RESULT_COLUMNS: &str = "k.id, k.goal_id, k.title, k.unit, k.start_value, \
      k.current_value, k.target_value, k.weight, k.source_kind, k.source_container_id, \
-     k.synced_at, k.sort_order, k.created_at, k.updated_at";
+     k.synced_at, k.sort_order, k.created_at, k.updated_at, k.source_whole_workspace";
 
 /// The columns of a check-in, of the alias `c`, in the order [`GoalCheckin`] reads them.
 pub(super) const CHECKIN_COLUMNS: &str = "c.id, c.goal_id, c.author_id, c.status, \
@@ -74,6 +74,7 @@ impl FromRow for KeyResult {
             sort_order: row.int(11)?,
             created_at: row.time(12)?,
             updated_at: row.time(13)?,
+            whole_workspace: row.bool(14)?,
         })
     }
 }

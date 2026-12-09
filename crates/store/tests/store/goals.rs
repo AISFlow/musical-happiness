@@ -15,8 +15,8 @@ use fvoci_store::{Store, StoreError};
 
 use crate::common::{self, TestStore};
 
-const HOUR: i64 = 3_600_000;
-const FEB_1: i64 = 1_769_904_000_000;
+pub(crate) const HOUR: i64 = 3_600_000;
+pub(crate) const FEB_1: i64 = 1_769_904_000_000;
 const DEC_1: i64 = 1_764_547_200_000;
 
 /// Seeds a goal with a key result reading `board_id` and a check-in, by `user_id`, so
@@ -136,7 +136,7 @@ pub(crate) async fn cards(
     }
 }
 
-async fn hours(
+pub(crate) async fn hours(
     test: &TestStore,
     user_id: &str,
     workspace_id: &str,
@@ -160,7 +160,7 @@ async fn hours(
     .expect("a time entry");
 }
 
-fn only(views: &[KeyResultView], source: KeyResultSource) -> &KeyResultView {
+pub(crate) fn only(views: &[KeyResultView], source: KeyResultSource) -> &KeyResultView {
     views
         .iter()
         .find(|view| view.source_kind == source)

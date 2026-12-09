@@ -256,6 +256,138 @@ fn a_change_of_source_keeps_the_board_where_it_is_still_read() {
 }
 
 #[test]
+fn a_new_live_source_starts_from_the_start_and_a_kept_one_keeps_its_value() {
+    let board = crate::new_id();
+    let synced = KeyResult {
+        title: "Cards".to_owned(),
+        start_value: 1.0,
+        current_value: 7.0,
+        target_value: 10.0,
+        weight: 1.0,
+        source: KeyResultSource::BoardCardsDone,
+        source_container_id: Some(board.clone()),
+        synced_at: Some(5),
+        ..KeyResult::default()
+    };
+    let value_after = |patch: PatchKeyResult| {
+        patch
+            .check_request()
+            .expect("a change")
+            .apply(&synced)
+            .expect("applied")
+            .current_value
+    };
+    let to_hours = PatchKeyResult {
+        source_kind: Some(KeyResultSource::TimeHours),
+        ..PatchKeyResult::default()
+    };
+    assert_eq!(
+        value_after(to_hours),
+        1.0,
+        "seven cards are not seven hours"
+    );
+    let other_board = PatchKeyResult {
+        source_container_id: Some(Some(crate::new_id())),
+        ..PatchKeyResult::default()
+    };
+    assert_eq!(value_after(other_board), 1.0, "another board's cards");
+    let same_again = PatchKeyResult {
+        title: Some("Done".to_owned()),
+        source_kind: Some(KeyResultSource::BoardCardsDone),
+        source_container_id: Some(Some(board)),
+        ..PatchKeyResult::default()
+    };
+    assert_eq!(value_after(same_again), 7.0, "the same source sent again");
+    let to_manual = PatchKeyResult {
+        source_kind: Some(KeyResultSource::Manual),
+        ..PatchKeyResult::default()
+    };
+    assert_eq!(
+        value_after(to_manual),
+        7.0,
+        "counted by hand from where it stood"
+    );
+}
+
+#[test]
+fn the_whole_workspace_is_chosen_and_never_a_board_gone() {
+    let hours = |board: Option<String>| CreateKeyResult {
+        title: "Hours".to_owned(),
+        unit: String::new(),
+        start_value: None,
+        current_value: None,
+        target_value: Some(10.0),
+        weight: None,
+        source_kind: Some(KeyResultSource::TimeHours),
+        source_container_id: board,
+    };
+    let whole = hours(None).check_request().expect("hours");
+    let on_board = hours(Some(crate::new_id())).check_request().expect("hours");
+    assert_eq!(
+        (whole.whole_workspace, on_board.whole_workspace),
+        (true, false)
+    );
+
+    // Its board went to the trash: no board, and no whole workspace chosen.
+    let removed = KeyResult {
+        title: "Hours".to_owned(),
+        current_value: 2.0,
+        target_value: 10.0,
+        weight: 1.0,
+        source: KeyResultSource::TimeHours,
+        source_container_id: None,
+        whole_workspace: false,
+        ..KeyResult::default()
+    };
+    let apply = |patch: PatchKeyResult| {
+        patch
+            .check_request()
+            .expect("a change")
+            .apply(&removed)
+            .expect("applied")
+    };
+    let renamed = apply(PatchKeyResult {
+        title: Some("Focus".to_owned()),
+        ..PatchKeyResult::default()
+    });
+    assert_eq!(
+        (renamed.whole_workspace, renamed.current_value),
+        (false, 2.0),
+        "an edit leaves the board gone"
+    );
+    let resent = apply(PatchKeyResult {
+        source_kind: Some(KeyResultSource::TimeHours),
+        ..PatchKeyResult::default()
+    });
+    assert!(!resent.whole_workspace, "the same source names no scope");
+    let chosen = apply(PatchKeyResult {
+        source_container_id: Some(None),
+        ..PatchKeyResult::default()
+    });
+    assert_eq!(
+        (chosen.whole_workspace, chosen.current_value),
+        (true, 0.0),
+        "no board named: the whole workspace, read anew"
+    );
+    let from_manual = KeyResult {
+        source: KeyResultSource::Manual,
+        ..removed.clone()
+    };
+    let taken_up = PatchKeyResult {
+        source_kind: Some(KeyResultSource::TimeHours),
+        ..PatchKeyResult::default()
+    }
+    .check_request()
+    .expect("a change")
+    .apply(&from_manual)
+    .expect("applied");
+    assert!(
+        taken_up.whole_workspace,
+        "time_hours taken up without a board"
+    );
+}
+
+#[test]
 fn sort_order_is_bounded_and_patch_owner_trims() {
     for bad in [-1, GOAL_SORT_ORDER_MAX + 1, i64::MAX] {
         let refused_goal = PatchGoal {
