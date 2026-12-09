@@ -19,22 +19,24 @@ let SITE = '';
 let site: Server | undefined;
 /** The paths the site was asked for, in order. */
 const asked: string[] = [];
+/** The one page of the site: the bookmark's. */
+const ARTICLE_PATH = '/article/slow-reading';
+const ARTICLE =
+  '<!doctype html><html><head><title>Slow reading</title></head><body><article>' +
+  `<h1>Slow reading</h1><p>${'A page kept to read offline, long enough to be its article. '.repeat(12)}</p>` +
+  '</article></body></html>';
 
 test.beforeAll(async () => {
   site = createServer((request, response) => {
     const path = request.url ?? '/';
     asked.push(path);
-    const name = /^\/article\/([\w-]+)$/.exec(path)?.[1];
-    if (!name) {
+    // One page, written whole: nothing of the request is written back into it.
+    if (path !== ARTICLE_PATH) {
       response.writeHead(404).end();
       return;
     }
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    response.end(
-      `<!doctype html><html><head><title>${name}</title></head><body><article><h1>${name}</h1>` +
-        `<p>${'A page kept to read offline, long enough to be its article. '.repeat(12)}</p>` +
-        `</article></body></html>`,
-    );
+    response.end(ARTICLE);
   });
   const listening = site;
   await new Promise<void>((resolve, reject) => {
@@ -104,11 +106,12 @@ test('a cold start: feeds, bookmarks and saved places imported, nothing fetched 
   await page.getByTestId('open-reader').click();
   await expect(page.getByTestId('reader-list-empty')).toBeVisible();
 
-  // Feeds of an OPML file: subscribed to, none read; the one that is not public skipped.
+  // Feeds of an OPML file: subscribed to, none read; one the reader never fetches skipped
+  // (this server lets the reader reach private addresses, for the site of this test).
   await page.getByTestId('reader-import-open').click();
   const opml = `<?xml version="1.0"?><opml version="2.0"><body><outline text="Tech">
     <outline type="rss" text="Calm" xmlUrl="${SITE}/feed.xml"/>
-    <outline type="rss" text="Cloud" xmlUrl="https://169.254.169.254/latest/meta-data/"/>
+    <outline type="rss" text="Files" xmlUrl="ftp://feeds.example.org/rss"/>
   </outline></body></opml>`;
   await page.getByTestId('reader-import-opml').setInputFiles({
     name: 'feedly.opml',
@@ -118,12 +121,14 @@ test('a cold start: feeds, bookmarks and saved places imported, nothing fetched 
   await expect(page.getByTestId('reader-import-result')).toHaveText(
     '1 added, 0 already here, 1 skipped.',
   );
-  await expect(page.getByTestId('reader-import-warnings')).toContainText('169.254.169.254');
+  await expect(page.getByTestId('reader-import-warnings')).toContainText(
+    'ftp://feeds.example.org/rss',
+  );
 
   // Bookmarks of a browser: kept as articles, their pages not fetched.
   const bookmarks = `<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p>
     <DT><H3>Read Later</H3><DL><p>
-      <DT><A HREF="${SITE}/article/slow-reading" ADD_DATE="1700000000">Slow reading</A>
+      <DT><A HREF="${SITE}${ARTICLE_PATH}" ADD_DATE="1700000000">Slow reading</A>
       <DD>Why I kept it
     </DL><p></DL>`;
   await page.getByTestId('reader-import-bookmarks').setInputFiles({
@@ -146,7 +151,7 @@ test('a cold start: feeds, bookmarks and saved places imported, nothing fetched 
   await expect(page.getByTestId('reader-snapshot-pending')).toBeHidden();
   await expect(page.getByTestId('reader-body')).toContainText('A page kept to read offline');
   await expect(page.getByTestId('reader-body')).toContainText('Why I kept it');
-  expect(asked).toEqual(['/article/slow-reading']);
+  expect(asked).toEqual([ARTICLE_PATH]);
 
   // Saved places of Google Maps: a catalog named after the file, on the map, read offline.
   const fetched: string[] = [];
