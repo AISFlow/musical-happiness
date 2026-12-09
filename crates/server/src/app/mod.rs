@@ -200,10 +200,8 @@ pub use ai::{Assisting, Suggesting, ai_key_context};
 pub use audience::{Audience, Former, UnsaidByLink};
 pub use blob_sink::{BlobCapture, DavPutTarget, SinkOutcome, StreamingBlobSink};
 pub use blocks::ChangeNotification;
-pub use board_forms::OpenBoardForm;
 pub(crate) use body_markdown::comment_text_of_markdown;
 pub use body_markdown::{BodyInMarkdown, MarkdownReader, body_of_markdown};
-pub use booking_pages::PageOfHost;
 pub use caller::{Caller, CallerAuth};
 pub use card_filters::{CardsFilter, CardsOrder, CardsUnder};
 pub use cards::CardPreviews;
@@ -283,6 +281,7 @@ pub(crate) use uploads::{PART_IDLE_TIMEOUT, TusPatchAt};
 pub use users::sanitize;
 pub use workspace_graph::{GraphAsked, GraphFocus};
 pub use workspaces::Entered;
+pub use {board_forms::OpenBoardForm, booking_pages::PageOfHost};
 
 use std::sync::Arc;
 
