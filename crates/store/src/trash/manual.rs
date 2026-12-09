@@ -73,12 +73,14 @@ impl Store {
             if containers.is_empty() {
                 return Ok(None);
             }
-            // The covers of the container and of its pages go with it, as at a due purge.
+            let left = remove_what_they_left(scope).await?;
+            // The covers of the container and of its pages go with them, as at a due
+            // purge: taken once neither is left in the trash.
             let (covers, cover_bytes) = crate::appearances::take_orphaned_in_tx(scope).await?;
             let mut purged =
                 release_deleted_container_rows(scope, &containers, org, covers, cover_bytes)
                     .await?;
-            purged.records += remove_what_they_left(scope).await?;
+            purged.records += left;
             Ok(Some(purged))
         })
         .await
@@ -114,17 +116,18 @@ impl Store {
                 Some(target) => take_dav_trash_in_tx(scope, target).await?,
                 None => (0, Vec::new(), 0),
             };
-            let (mut deltas, mut freed) = crate::appearances::take_orphaned_in_tx(scope).await?;
-            deltas.extend(dav_deltas);
-            freed.push((None, dav_bytes));
-            let purged =
-                release_deleted_container_rows(scope, &containers, org, deltas, freed).await?;
             let mut purged_blocks = remove_what_they_left(scope).await?;
             if only_admin_of.is_none() {
                 purged_blocks +=
                     delete_workspace_trashed_blocks(scope, workspace_id, kinds).await?;
                 purged_blocks += remove_what_they_left(scope).await?;
             }
+            // The covers of what went, taken once none of it is left in the trash.
+            let (mut deltas, mut freed) = crate::appearances::take_orphaned_in_tx(scope).await?;
+            deltas.extend(dav_deltas);
+            freed.push((None, dav_bytes));
+            let purged =
+                release_deleted_container_rows(scope, &containers, org, deltas, freed).await?;
             Ok(EmptyWorkspaceTrash {
                 purged_containers: purged.records,
                 purged_blocks,

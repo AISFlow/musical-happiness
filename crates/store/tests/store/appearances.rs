@@ -402,7 +402,8 @@ async fn a_manual_purge_releases_the_covers_of_what_it_takes() {
     let workspace_id = common::workspace_of(&test, &[&user_id]).await;
     let (one, _, one_blobs) = covered_wiki(&test, &workspace_id, &user_id, 0x51).await;
     let (other, _, other_blobs) = covered_wiki(&test, &workspace_id, &user_id, 0x61).await;
-    assert_eq!(used_bytes(&test).await, 3000);
+    let (_, third_page, third_blobs) = covered_wiki(&test, &workspace_id, &user_id, 0x71).await;
+    assert_eq!(used_bytes(&test).await, 4500);
 
     test.delete_container(&one.id, &user_id)
         .await
@@ -417,21 +418,28 @@ async fn a_manual_purge_releases_the_covers_of_what_it_takes() {
         let path = BlobKey::for_id(blob);
         assert!(purged.zeroed_blob_paths.contains(&path), "{path} is kept");
     }
-    assert_eq!(used_bytes(&test).await, 1500);
+    assert_eq!(used_bytes(&test).await, 3000);
 
+    // A wiki in the trash, and a page of a wiki that stays, trashed on its own.
     test.delete_container(&other.id, &user_id)
         .await
         .expect("trash the other");
+    test.delete_block(&third_page.id, &user_id)
+        .await
+        .expect("trash the third's page");
     let emptied = test
         .empty_workspace_trash(&workspace_id, None, ContainerKinds::EVERY, None)
         .await
         .expect("empty the trash");
-    for blob in &other_blobs {
+    let [third_wiki_blob, third_page_blob] = third_blobs;
+    for blob in other_blobs.iter().chain([&third_page_blob]) {
         assert_eq!(test.blob_ref_count(blob).await.expect("ref"), None);
         let path = BlobKey::for_id(blob);
         assert!(emptied.zeroed_blob_paths.contains(&path), "{path} is kept");
     }
-    assert_eq!(used_bytes(&test).await, 0);
+    let kept = test.blob_ref_count(&third_wiki_blob).await.expect("ref");
+    assert_eq!(kept, Some(1), "the cover of a wiki that stays");
+    assert_eq!(used_bytes(&test).await, 1000);
     test.teardown().await;
 }
 
