@@ -1,5 +1,4 @@
 //! Wire types of the fvoci server and web client: no I/O, times in ms, [`new_id`] the clock.
-
 #[macro_use]
 mod words;
 mod account_deletion;
@@ -30,6 +29,7 @@ mod client_config;
 mod collection_source;
 mod comment_version;
 mod compliance;
+pub mod computed;
 mod container;
 mod container_copy;
 mod container_teams;
@@ -46,10 +46,12 @@ mod digest;
 mod edu;
 mod entitlements;
 mod favorite;
+pub mod feedback;
 mod file_lease;
 mod file_version;
 mod filename;
 mod files;
+pub mod formula;
 pub mod fsrs;
 mod geo;
 pub mod goal;
@@ -58,6 +60,7 @@ mod handle;
 mod hidden;
 mod id;
 mod invitation;
+pub mod knowledge;
 mod linked;
 mod mail_outbox;
 mod mail_suppression;
@@ -86,9 +89,11 @@ mod recurrence;
 mod refusal;
 mod relation;
 pub mod routine;
+pub mod scheduling;
 mod search;
 mod serde_util;
 mod settings;
+pub mod signup_valve;
 mod spreadsheet_import;
 pub mod starter_template;
 mod subscription;
@@ -114,7 +119,7 @@ mod workspace;
 mod workspace_entry;
 pub use account_deletion::{
     ACCOUNT_DELETION_GRACE_DAYS, AccountDeletion, AccountDeletionAsked, DeleteAccountRequest,
-    DeletionProof, Leaving, LeavingOrganization, OrganizationName,
+    DeleteOrganizationRequest, DeletionProof, Leaving, LeavingOrganization, OrganizationName,
 };
 pub use ai::{
     AI_KEY_HINT_CHARS, AI_MAX_API_KEY_CHARS, AI_MAX_ATTACHMENTS_BYTES, AI_MAX_CONTEXT_CHARS,
@@ -125,7 +130,6 @@ pub use ai::{
 };
 pub use allowlist::{
     NodeRule, body_node_types, check_node_attributes, check_text_node, is_allowed_href, is_file_id,
-    node_rule,
 };
 pub use api_token::{
     API_TOKEN_DEFAULT_DAYS, API_TOKEN_MAX_DAYS, API_TOKEN_MAX_LIVE, API_TOKEN_NAME_MAX_CHARS,
@@ -194,7 +198,6 @@ pub use card::{
 };
 pub use card_event::{
     CardChange, CardEvent, CardEventAutomation, CardEventKind, ParseCardEventKindError,
-    card_changes,
 };
 pub use card_order::{
     CARD_ORDER_MAX_CHARS, CARD_ORDER_STORED_MAX_CHARS, CardPlacing, PlacedCard, card_order_of,
@@ -205,7 +208,7 @@ pub use card_property::{
     ParsePropertyTypeError, PersonProperties, PropertyColor, PropertyOption, PropertyType,
     assigned_users, clear_values_of_another_kind, validate_block_properties,
     validate_card_property_definitions, validate_card_property_kinds,
-    validate_card_property_values,
+    validate_card_property_shapes, validate_card_property_values,
 };
 pub use card_revert::{CardRevertBatch, CardRevertItem, RevertedCards, TakeBackNext};
 pub use category::{
@@ -273,13 +276,13 @@ pub use date_value::{
     DateValueError, add_days, check_date_value, date_property_ids, day_at, days_between,
     is_calendar_date, move_dates, utc_date,
 };
+pub use deleted_item::{DeletedDavItem, EmptyTrashResult};
 pub use diary::{
     DAYS_PER_LIST, DIARIES_PER_SPACE, DeletedDiaryEntry, DiaryDate, DiaryDay, DiaryEntry,
     DiaryEntryPatch, DiaryMaking, DiaryRun, ENTRIES_PER_DIARY, ENTRY_BODY_UPDATED_AT_FIELD,
     ENTRY_DATE_FIELD, ENTRY_DAYS_AHEAD, ENTRY_MOOD_FIELD, ENTRY_NOTE_MAX_CHARS, ENTRY_PLACE_FIELD,
     ENTRY_WEATHER_FIELD, MonthDay, Mood, MoodChange, NewDiaryEntry, ParseDiaryDateError,
     ParseMonthDayError, ParseMoodError, entry_body_updated_at, entry_date, entry_mood,
-    is_empty_entry,
 };
 pub use digest::{lower_hex, sha256_hex};
 pub use edu::{
@@ -301,7 +304,6 @@ pub use file_version::{
 };
 pub use filename::{
     CleanFilename, MAX_FILENAME_BYTES, MAX_SENT_FILENAME_BYTES, UnfitFilename, is_portable_path,
-    split_extension,
 };
 pub use files::{
     BLOB_PART_BYTES, BlobKey, BlobRef, FileKey, FileRecord, ListedFile, ParseSha256Error,
@@ -313,7 +315,6 @@ pub use geo::{
     OrgGeoSettingsView, TripComputeRouteRequest, TripComputeRouteResponse, TripGeoStatus,
     TripLocationParseRequest, TripLocationSource, TripParsedLocation, TripPlaceCandidate,
     TripPlacesSearchRequest, TripPlacesSearchResponse, TripRouteSource, geo_key_hint,
-    is_geo_api_key,
 };
 pub use graph::{
     GRAPH_DEFAULT_LIMIT, GRAPH_LOCAL_MAX_NODES, GRAPH_MAX_LIMIT, GraphContainerKind, GraphDepth,
@@ -323,7 +324,6 @@ pub use graph::{
 pub use handle::{
     FALLBACK_HANDLE, HANDLE_BASE_MAX_LENGTH, LAST_NUMBERED_HANDLE, chooses_handle,
     derive_handle_base, handle, handle_member, made_handle_in_password, numbered_handles,
-    random_handle,
 };
 pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
@@ -354,7 +354,6 @@ pub use oidc_domains::{
 pub use org_admin::{
     AuditAction, AuditPerson, AuditRecord, AuditRecordActor, MAX_NAME_CHARS, OrgMember,
     OrgRoleChange, OrgWorkspace, Organization, OrganizationPatch, UnknownAuditAction,
-    WorkspaceName,
 };
 pub use org_kind::{OrgKind, UnknownOrgKind};
 pub use organization::{
@@ -396,7 +395,6 @@ pub use relation::{
     relation_links_to_value, relation_property_ids, tidy_copied_relations,
 };
 pub use search::{SearchHit, SearchKind, SnippetPart, UnknownSearchKind};
-pub use serde_util::JsonMap;
 pub use settings::{
     CLIENT_STATE_MAX_ENTRIES, CLIENT_STATE_MAX_NAME_LENGTH, CLIENT_STATE_MAX_VALUE_BYTES, CardOpen,
     ClientStateError, Density, HourCycle, Language, ParseSettingError, SettingName, SettingsError,
@@ -495,6 +493,8 @@ pub use webhook::{
     WebhookPayload, WebhookPayloadFormat, WebhookTest,
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
+pub use {allowlist::node_rule, diary::is_empty_entry, geo::is_geo_api_key, handle::random_handle};
+pub use {card_event::card_changes, filename::split_extension, org_admin::WorkspaceName};
 pub use {client_config::ClientConfig, comment_version::CommentVersion, deleted_item::DeletedItem};
-pub use {hidden::is_invisible_or_control, id::is_id, id::new_id};
+pub use {hidden::is_invisible_or_control, id::is_id, id::new_id, serde_util::JsonMap};
 pub use {public_containers::PublicContainers, workspace_entry::WorkspaceEntry};

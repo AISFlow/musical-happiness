@@ -15,9 +15,11 @@
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
+  import DeadlineBadge from '$lib/components/deadline/DeadlineBadge.svelte';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { parseCalendarDate } from '$lib/logic/dates.ts';
+  import { dayDeadline, isFixedDeadline } from '$lib/logic/deadline.ts';
   import { displayCalendarDate } from '$lib/logic/format.ts';
   import type { CourseExam } from '$lib/state/course-types.ts';
   import type { CourseStore } from '$lib/state/course.svelte.ts';
@@ -122,6 +124,7 @@
     <div class="flex flex-col gap-4">
       {#each exams as exam (exam.id)}
         {@const maxLabel = formatScore(exam.maxScore, locale)}
+        {@const day = exam.examDate ? parseCalendarDate(exam.examDate) : undefined}
         <article
           class="flex flex-col gap-3 rounded-lg border bg-card p-4 text-card-foreground"
           data-testid="exam-card"
@@ -139,6 +142,15 @@
                   <CalendarIcon class="size-3.5 shrink-0" aria-hidden="true" />
                   {formatExamDate(exam.examDate)}
                 </span>
+                {#if day && isFixedDeadline(exam.deadlineTzMode)}
+                  <DeadlineBadge
+                    mode={exam.deadlineTzMode}
+                    end={dayDeadline(day, exam.deadlineTzMode)}
+                    {locale}
+                    timeZone={course.workspace.regional.timeZone}
+                    hourCycle={course.workspace.regional.hourCycle}
+                  />
+                {/if}
                 <span class="tabular-nums" data-testid="exam-max-score">
                   {m.course_exams_max_score({ max: maxLabel })}
                 </span>

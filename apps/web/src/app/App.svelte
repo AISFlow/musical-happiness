@@ -29,6 +29,7 @@
     isSignedOut,
     type AcceptedInvitation,
     type Account,
+    type JoinWaitlistRequest,
     type NewAccount,
     type OperatorAdminApi,
     type Registration,
@@ -364,6 +365,10 @@
           return made;
         }}
         onResend={resendLink}
+        onJoinWaitlist={accounts.joinWaitlist
+          ? (request: JoinWaitlistRequest) =>
+              accounts.joinWaitlist?.(request) ?? Promise.reject(new Error('Waitlist unavailable'))
+          : undefined}
         forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
         {...signInWays(accounts, (orgId: string) => toProvider(orgId), router.href({}))}
       />

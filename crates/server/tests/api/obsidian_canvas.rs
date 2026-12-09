@@ -1,0 +1,228 @@
+//! A board's canvas view as JSON Canvas and back (`exportCanvas`, `importCanvas`): the
+//! cards where the view placed them or draws them, their relations as edges, read back
+//! onto another board as cards placed where their nodes were and related as the edges
+//! say; and what an import refuses, of what size and of whom.
+
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+
+use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
+use crate::references_to::card_of;
+use crate::rooms::Peer;
+
+/// A board with a property of relations (`rel`) and a canvas view: the board and the view.
+async fn board_with_canvas(client: &Client, title: &str) -> (String, String) {
+    let board = client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({"visibility": "private", "title": title,
+                    "cardProperties": [{"id": "rel", "name": "After", "type": "relation", "options": []}]}),
+        )
+        .await;
+    board.check_created();
+    let board = board.value()["id"].as_str().expect("a board").to_owned();
+    let view = client
+        .post(
+            &format!("{TEST_WS}/boards/{board}/views"),
+            &json!({"title": "Plane", "viewType": "canvas"}),
+        )
+        .await;
+    view.check_created();
+    let view = view.value()["view"]["id"]
+        .as_str()
+        .expect("a view")
+        .to_owned();
+    (board, view)
+}
+
+fn node<'a>(canvas: &'a Value, id: &str) -> &'a Value {
+    canvas["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .find(|node| node["id"] == id)
+        .unwrap_or_else(|| panic!("{id} in {canvas}"))
+}
+
+#[tokio::test]
+async fn a_canvas_goes_out_and_comes_back_onto_another_board() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let client = &th.client;
+    let (board, view) = board_with_canvas(client, "Plan").await;
+    let first = card_of(client, TEST_WS, &board, "First").await;
+    let second = card_of(client, TEST_WS, &board, "Second").await;
+    let mut peer = Peer::connect(client, 1).await;
+    peer.join(TEST_WORKSPACE_ID, &first).await;
+    peer.write_acked("unflushed collab note").await;
+    client
+        .patch(
+            &format!("{TEST_WS}/cards/{second}"),
+            &json!({"updatedProperties": {"rel": [{"card": first, "kind": "fs"}]}}),
+        )
+        .await
+        .check_ok();
+    let view_path = format!("{TEST_WS}/boards/{board}/views/{view}");
+    client
+        .patch(
+            &view_path,
+            &json!({"updatedFields": {"canvasPositions": {first.clone(): {"x": 10, "y": -20}}}}),
+        )
+        .await
+        .check_ok();
+
+    let exported = client.get(&format!("{view_path}/export-canvas")).await;
+    exported.check_ok();
+    let saved_as = exported.header("content-disposition");
+    assert!(saved_as.contains("Plane.canvas"), "{saved_as}");
+    let canvas = exported.value();
+    let placed = node(&canvas, &first);
+    assert_eq!(
+        (&placed["x"], &placed["y"], &placed["type"]),
+        (&json!(10), &json!(-20), &json!("text"))
+    );
+    assert_eq!(placed["text"], "# First\n\nunflushed collab note");
+    // The second was placed nowhere: it is drawn in the second slot of the grid.
+    let drawn = node(&canvas, &second);
+    assert_eq!(
+        (&drawn["x"], &drawn["y"]),
+        (&json!(252), &json!(0)),
+        "{canvas}"
+    );
+    let edges = canvas["edges"].as_array().expect("edges");
+    assert_eq!(edges.len(), 1, "{canvas}");
+    assert_eq!(
+        (
+            &edges[0]["fromNode"],
+            &edges[0]["toNode"],
+            &edges[0]["label"]
+        ),
+        (&json!(first), &json!(second), &json!("After"))
+    );
+
+    let (copy, copy_view) = board_with_canvas(client, "Copy").await;
+    let imported = client
+        .post(
+            &format!("{TEST_WS}/boards/{copy}/import-canvas?viewId={copy_view}"),
+            &canvas,
+        )
+        .await;
+    imported.check_ok();
+    let imported = imported.value();
+    assert_eq!(
+        (
+            &imported["relations"],
+            &imported["skippedEdges"],
+            &imported["placed"]
+        ),
+        (&json!(1), &json!(0), &json!(true)),
+        "{imported}"
+    );
+    let made: Vec<&str> = imported["createdCardIds"]
+        .as_array()
+        .expect("cards")
+        .iter()
+        .map(|card| card.as_str().expect("an id"))
+        .collect();
+    let [copied_first, copied_second] = made.as_slice() else {
+        panic!("two cards: {imported}");
+    };
+    let again = client
+        .get(&format!(
+            "{TEST_WS}/boards/{copy}/views/{copy_view}/export-canvas"
+        ))
+        .await
+        .value();
+    let first_again = node(&again, copied_first);
+    assert_eq!(
+        (&first_again["x"], &first_again["y"]),
+        (&json!(10), &json!(-20))
+    );
+    assert_eq!(first_again["text"], "# First\n\nunflushed collab note");
+    let edges = again["edges"].as_array().expect("edges");
+    assert_eq!(
+        (&edges[0]["fromNode"], &edges[0]["toNode"]),
+        (&json!(copied_first), &json!(copied_second)),
+        "{again}"
+    );
+    th.teardown().await;
+}
+
+#[tokio::test]
+async fn an_import_is_refused_past_its_limits_and_to_whom_may_not_add_cards() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let client = &th.client;
+    let (board, view) = board_with_canvas(client, "Plan").await;
+    let import = format!("{TEST_WS}/boards/{board}/import-canvas");
+    let nodes: Vec<Value> = (0..501)
+        .map(|n| json!({"id": format!("n{n}"), "type": "text", "x": 0, "y": 0, "width": 1, "height": 1, "text": "a"}))
+        .collect();
+    let many = client.post(&import, &json!({"nodes": nodes})).await;
+    assert_eq!(many.status, StatusCode::BAD_REQUEST, "{}", many.text());
+    assert!(many.text().contains("/nodes"), "{}", many.text());
+    let twice = json!({"nodes": [
+        {"id": "a", "type": "text", "x": 0, "y": 0, "width": 1, "height": 1, "text": "a"},
+        {"id": "a", "type": "text", "x": 0, "y": 0, "width": 1, "height": 1, "text": "b"},
+    ]});
+    let refused = client.post(&import, &twice).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        refused.text()
+    );
+    assert!(refused.text().contains("/nodes/1/id"), "{}", refused.text());
+    assert_eq!(
+        client.post(&import, &json!([[], []])).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let huge = json!({"nodes": [], "padding": "x".repeat(5 * 1024 * 1024)});
+    let too_large = client.post(&import, &huge).await;
+    let fits = json!({"nodes": [], "padding": "x".repeat(5 * 1024 * 1024 - 64)});
+    client.post(&import, &fits).await.check_ok();
+    assert_eq!(
+        too_large.status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "{}",
+        too_large.text()
+    );
+
+    // The second member is on no board of the first's.
+    let theirs = th.client2.post(&import, &twice).await;
+    assert!(!theirs.status.is_success(), "{}", theirs.text());
+    let unread = th
+        .client2
+        .get(&format!(
+            "{TEST_WS}/boards/{board}/views/{view}/export-canvas"
+        ))
+        .await;
+    assert!(!unread.status.is_success(), "{}", unread.text());
+    // A view of another board is none of this one's.
+    let (other, other_view) = board_with_canvas(client, "Other").await;
+    let elsewhere = client
+        .get(&format!(
+            "{TEST_WS}/boards/{board}/views/{other_view}/export-canvas"
+        ))
+        .await;
+    assert_eq!(
+        elsewhere.status,
+        StatusCode::NOT_FOUND,
+        "{}",
+        elsewhere.text()
+    );
+    let placed_elsewhere = client
+        .post(
+            &format!("{import}?viewId={other_view}"),
+            &json!({"nodes": []}),
+        )
+        .await;
+    assert_eq!(placed_elsewhere.status, StatusCode::NOT_FOUND, "{other}");
+    // Nothing was made by any of them.
+    let left = client
+        .get(&format!(
+            "{TEST_WS}/boards/{board}/views/{view}/export-canvas"
+        ))
+        .await
+        .value();
+    assert_eq!(left["nodes"], json!([]), "{left}");
+    th.teardown().await;
+}

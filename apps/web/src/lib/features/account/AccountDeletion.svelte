@@ -37,7 +37,7 @@
     /** What deleting the account comes to, as things are now. */
     read: () => Promise<AccountDeletion>;
     /** Asks for the deletion; a refusal rejects. */
-    onDelete: (username: string, password: string) => Promise<void>;
+    onDelete: (username: string, password: string, immediate?: boolean) => Promise<void>;
   }
 
   let { username, read, onDelete }: Props = $props();
@@ -49,6 +49,7 @@
   let unread = $state(false);
   let typed = $state('');
   let password = $state('');
+  let immediate = $state(false);
   let working = $state(false);
   let problem = $state.raw<DeletionProblem | undefined>(undefined);
   let toggle = $state<HTMLElement | null>(null);
@@ -70,6 +71,7 @@
     unread = false;
     typed = '';
     password = '';
+    immediate = false;
     problem = undefined;
   }
 
@@ -102,7 +104,7 @@
     problem = undefined;
     try {
       // The page starts again signed out: the form stays as it is until then.
-      await onDelete(typed.trim(), password);
+      await (immediate ? onDelete(typed.trim(), password, true) : onDelete(typed.trim(), password));
     } catch (error) {
       problem = deletionProblemOf(error);
       working = false;
@@ -231,6 +233,15 @@
           {#if problem}
             <p id="{uid}-problem" class="text-sm text-destructive" role="alert">{problem.text}</p>
           {/if}
+          <label class="flex items-start gap-2 text-sm text-muted-foreground">
+            <input
+              type="checkbox"
+              bind:checked={immediate}
+              data-testid="account-delete-immediate"
+              class="mt-0.5"
+            />
+            <span>{m.account_delete_immediate_label({ days: standing.graceDays })}</span>
+          </label>
           <Button
             bind:ref={submitButton}
             type="submit"

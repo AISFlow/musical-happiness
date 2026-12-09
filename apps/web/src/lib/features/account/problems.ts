@@ -70,6 +70,10 @@ export function problemOf(error: unknown): string {
       return m.account_email_taken();
     case 'invitation_required':
       return m.account_invitation_required();
+    case 'edu_or_invitation_required':
+      return m.account_valve_edu_required();
+    case 'waitlist_only':
+      return m.account_valve_waitlist_only();
     case 'invitation_unavailable':
       return m.invite_unavailable_title();
     case 'plan_limit':

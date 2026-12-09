@@ -61,6 +61,12 @@ pub enum PrivacyDestructionKind {
     AccountErasedGrace,
     /// Immediate account erasure triggered by an operator.
     AccountErasedOperator,
+    /// Immediate self-service statutory PIPA account erasure.
+    AccountErasedSelf,
+    /// Immediate organization hard-purge triggered by an organization administrator.
+    OrganizationErased,
+    /// Waitlist email erasure triggered by an operator under PIPA.
+    WaitlistErased,
     /// Cleanup of an unconfirmed registration whose expiration passed.
     ExpiredSignupPurged,
     /// An organization removed for good after the 30-day wait its administrator asked
@@ -78,6 +84,9 @@ impl PrivacyDestructionKind {
         match self {
             Self::AccountErasedGrace => "account_erased_grace",
             Self::AccountErasedOperator => "account_erased_operator",
+            Self::AccountErasedSelf => "account_erased_self",
+            Self::OrganizationErased => "organization_erased",
+            Self::WaitlistErased => "waitlist_erased",
             Self::ExpiredSignupPurged => "expired_signup_purged",
             Self::OrgPurgedGrace => "org_purged_grace",
             Self::OrgPurgedOperator => "org_purged_operator",
@@ -92,6 +101,9 @@ impl FromStr for PrivacyDestructionKind {
         match s {
             "account_erased_grace" => Ok(Self::AccountErasedGrace),
             "account_erased_operator" => Ok(Self::AccountErasedOperator),
+            "account_erased_self" => Ok(Self::AccountErasedSelf),
+            "organization_erased" => Ok(Self::OrganizationErased),
+            "waitlist_erased" => Ok(Self::WaitlistErased),
             "expired_signup_purged" => Ok(Self::ExpiredSignupPurged),
             "org_purged_grace" => Ok(Self::OrgPurgedGrace),
             "org_purged_operator" => Ok(Self::OrgPurgedOperator),
@@ -113,6 +125,10 @@ pub enum PrivacyDestructionChannel {
     WebAdmin,
     /// Local Unix administration socket.
     UnixSocket,
+    /// Self-service data subject request.
+    SelfService,
+    /// Organization administrator hard-purge request.
+    OrgAdmin,
 }
 
 impl PrivacyDestructionChannel {
@@ -123,6 +139,8 @@ impl PrivacyDestructionChannel {
             Self::Housekeeping => "housekeeping",
             Self::WebAdmin => "web_admin",
             Self::UnixSocket => "unix_socket",
+            Self::SelfService => "self_service",
+            Self::OrgAdmin => "org_admin",
         }
     }
 }
@@ -135,6 +153,8 @@ impl FromStr for PrivacyDestructionChannel {
             "housekeeping" => Ok(Self::Housekeeping),
             "web_admin" => Ok(Self::WebAdmin),
             "unix_socket" => Ok(Self::UnixSocket),
+            "self_service" => Ok(Self::SelfService),
+            "org_admin" => Ok(Self::OrgAdmin),
             other => Err(ParseComplianceValueError::new(
                 "privacy destruction channel",
                 other,

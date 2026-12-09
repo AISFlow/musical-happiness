@@ -336,10 +336,12 @@ async fn board_with_status(ts: &TestServer, visibility: ContainerVisibility) -> 
         visibility,
         title: "Team".to_owned(),
         card_properties: vec![CardPropertyDefinition {
-            id: "status".to_owned(),
-            name: "Status".to_owned(),
-            property_type: PropertyType::Select,
             options: vec![PropertyOption::new("todo", "Todo", PropertyColor::Gray)],
+            ..CardPropertyDefinition::new(
+                "status".to_owned(),
+                "Status".to_owned(),
+                PropertyType::Select,
+            )
         }],
         ..Container::default()
     };

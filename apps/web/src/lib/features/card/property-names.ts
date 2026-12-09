@@ -19,6 +19,8 @@ const NAMES: Record<PropertyType, () => string> = {
   updatedTime: m['PropertyType.UpdatedTime'],
   updatedBy: m['PropertyType.UpdatedBy'],
   relation: m.property_type_relation,
+  formula: m.property_type_formula,
+  rollup: m.property_type_rollup,
   file: m['PropertyType.Unknown'],
 };
 

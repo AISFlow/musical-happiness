@@ -373,6 +373,12 @@ pub struct OperatorOverview {
     /// When policy versions were last updated, if ever.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub policy_updated_at: Option<i64>,
+    /// Active instance signup valve mode.
+    #[serde(default)]
+    pub signup_valve: crate::signup_valve::SignupValve,
+    /// Current number of emails recorded on the signup waitlist.
+    #[serde(default)]
+    pub waitlist_count: i64,
 }
 
 /// Request carrying a mandatory operator reason (1-500 chars after trimming).
@@ -627,87 +633,4 @@ pub struct PrivacyDestructionPage {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn operator_reason_trims_and_enforces_bounds() {
-        assert_eq!(
-            operator_reason("  PIPA Art. 35 request #12  ").expect("valid reason"),
-            "PIPA Art. 35 request #12"
-        );
-        assert_eq!(
-            operator_reason("   ").expect_err("blank").reason(),
-            RefusalReason::Required
-        );
-        let too_long = "가".repeat(OPERATOR_REASON_MAX_CHARS + 1);
-        assert_eq!(
-            operator_reason(&too_long).expect_err("too long").reason(),
-            RefusalReason::TooLong
-        );
-        assert_eq!(
-            operator_reason("bad\0reason")
-                .expect_err("control char")
-                .reason(),
-            RefusalReason::InvalidCharacters
-        );
-    }
-
-    #[test]
-    fn compliance_enums_round_trip() {
-        for source in [
-            ConsentSource::Signup,
-            ConsentSource::InviteAccept,
-            ConsentSource::Reconsent,
-        ] {
-            assert_eq!(source.as_str().parse::<ConsentSource>(), Ok(source));
-        }
-        for channel in [
-            OperatorAuditChannel::WebAdmin,
-            OperatorAuditChannel::UnixSocket,
-        ] {
-            assert_eq!(
-                channel.as_str().parse::<OperatorAuditChannel>(),
-                Ok(channel)
-            );
-        }
-        for outcome in [
-            OperatorAuditOutcome::Succeeded,
-            OperatorAuditOutcome::Refused,
-            OperatorAuditOutcome::Failed,
-        ] {
-            assert_eq!(
-                outcome.as_str().parse::<OperatorAuditOutcome>(),
-                Ok(outcome)
-            );
-        }
-        for channel in [
-            AdminPrivilegeChannel::Bootstrap,
-            AdminPrivilegeChannel::WebAdmin,
-            AdminPrivilegeChannel::UnixSocket,
-            AdminPrivilegeChannel::Erasure,
-        ] {
-            assert_eq!(
-                channel.as_str().parse::<AdminPrivilegeChannel>(),
-                Ok(channel)
-            );
-        }
-        for kind in [
-            PrivacyDestructionKind::AccountErasedGrace,
-            PrivacyDestructionKind::AccountErasedOperator,
-            PrivacyDestructionKind::ExpiredSignupPurged,
-        ] {
-            assert_eq!(kind.as_str().parse::<PrivacyDestructionKind>(), Ok(kind));
-        }
-        for channel in [
-            PrivacyDestructionChannel::Housekeeping,
-            PrivacyDestructionChannel::WebAdmin,
-            PrivacyDestructionChannel::UnixSocket,
-        ] {
-            assert_eq!(
-                channel.as_str().parse::<PrivacyDestructionChannel>(),
-                Ok(channel)
-            );
-        }
-    }
-}
+mod tests;

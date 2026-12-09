@@ -24,6 +24,12 @@ const REVIEW_NOTIFY_MAX_ROUNDS: usize = 10;
 /// Maximum notifications kept per person (matches `notifications.rs`).
 const MOST_NOTIFICATIONS_PER_USER: i64 = 10_000;
 
+/// Statutory PIPA retention TTL for uninvited waitlist entries (180 days).
+const WAITLIST_RETENTION_MILLIS: i64 = 180 * 24 * 60 * 60 * 1000;
+
+/// Maximum expired waitlist rows purged per housekeeping sweep.
+const WAITLIST_PURGE_BATCH: i64 = 500;
+
 impl App {
     /// The server as its housekeeping uses it: reaching the rows of every organization.
     /// What the server throws away on nobody's behalf (sessions, uploads and temporary
@@ -85,6 +91,7 @@ impl App {
             };
             match purged {
                 Ok(purged) => {
+                    self.remove_zeroed_blobs(&purged.zeroed_blob_paths).await;
                     done.records += purged.records;
                     done.files += purged.files.len();
                 }
@@ -120,13 +127,15 @@ impl App {
     ///
     /// Returns the store's error if the trash cannot be purged; nothing went then.
     pub async fn purge_trash(&self, now: i64) -> Result<TrashPurged, AppError> {
-        let purged = self
-            .store()
-            .purge_trash_due(now, self.config().trash_retention_millis())
-            .await?;
+        let fallback = self.config().trash_retention_millis();
+        let purged = self.store().purge_trash_due(now, fallback).await?;
+        self.remove_zeroed_blobs(&purged.zeroed_blob_paths).await;
+        let dav_purged = self.store().purge_dav_trash_due(now, fallback, 200).await?;
+        self.remove_zeroed_blobs(&dav_purged.zeroed_blob_paths)
+            .await;
         Ok(TrashPurged {
-            records: purged.records,
-            files: purged.files.len(),
+            records: purged.records + dav_purged.deleted_nodes,
+            files: purged.files.len() + dav_purged.zeroed_blob_paths.len(),
             failed: 0,
         })
     }
@@ -359,12 +368,43 @@ impl App {
         }
     }
 
-    /// Runs the periodic course-meeting, due-review, and daily product statistics upkeep.
+    /// Purges expired `signup_waitlist` rows past the 180-day PIPA retention TTL in a
+    /// bounded batch and logs a 0%-PII summary to `privacy_destruction_log`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `503` if this process does not hold the server lock, or store errors.
+    pub async fn purge_expired_waitlist(&self, now: i64) -> Result<u64, AppError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "scheduled PIPA waitlist retention"
+        )]
+        let app = self.housekeeping();
+        app.require_server_lock()?;
+        Ok(app
+            .store()
+            .purge_waitlist_due(now, WAITLIST_RETENTION_MILLIS, WAITLIST_PURGE_BATCH)
+            .await?)
+    }
+
+    async fn purge_expired_waitlist_upkeep(&self) {
+        if !self.holds_server_lock() {
+            return;
+        }
+        match self.purge_expired_waitlist(now_millis()).await {
+            Ok(0) => {}
+            Ok(purged) => tracing::info!(purged, "purged expired waitlist entries past PIPA TTL"),
+            Err(error) => tracing::error!(%error, "unable to purge expired waitlist entries"),
+        }
+    }
+
+    /// Runs the periodic course-meeting, due-review, waitlist TTL, and daily product stats upkeep.
     pub(crate) async fn run_periodic_upkeep(&self) {
         if let Err(error) = self.notify_upcoming_meetings(now_millis()).await {
             tracing::warn!(%error, "upcoming course meeting notifications were not sent");
         }
         self.notify_due_reviews_upkeep().await;
+        self.purge_expired_waitlist_upkeep().await;
         self.refresh_product_daily_stats_upkeep().await;
     }
 }
@@ -419,7 +459,7 @@ async fn remove_entry(path: &Path) -> bool {
 /// What a purge of the trash came to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TrashPurged {
-    /// The boards and blocks that went for good.
+    /// The boards, blocks, and WebDAV nodes that went for good.
     pub records: u64,
     /// The files whose objects were doomed.
     pub files: usize,
