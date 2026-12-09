@@ -4581,8 +4581,9 @@ export interface paths {
          *     (`windows`, in `timeZone`, each `slotMinutes` long, up to `daysAhead` days ahead)
          *     that overlap no slot booked of the caller's pages. Each slot booked becomes a card on
          *     the board, made by nobody, due at the slot where the board has a due date property.
-         *     For a member who may make cards on the board (403 for anybody else who sees it); a
-         *     guest, a template and a user's own space have none (404). A member hosts at most 10
+         *     For a member who may share the board, its admins, as for its forms: an enabled page
+         *     is a public link of the board (403 for anybody else who sees it); a guest, a template
+         *     and a user's own space have none (404). A member hosts at most 10
          *     pages. A page that offers slots (`enabled`) is refused with 403 and the reason
          *     `public_links_off` while the organization has its public links off, and with 403
          *     and the reason `sharing_disabled` where the server is configured without them.
