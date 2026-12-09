@@ -294,7 +294,8 @@ pub struct PaperCitationView {
     pub item_key: Option<String>,
     /// Linked DAV node UUID (present only when `can_open_file` is `true`).
     pub dav_node_id: Option<String>,
-    /// Citation title visible to every reader of the card/wiki page.
+    /// Citation title, for every reader of the card or wiki page; a file cited alone
+    /// has none for a reader who may not open the file (its title is its name).
     pub title: Option<String>,
     /// Citation authors visible to every reader of the card/wiki page.
     pub authors: Option<Vec<LibraryAuthor>>,
