@@ -277,6 +277,7 @@ mod search_versions;
 mod server_authority;
 mod server_lock;
 mod shared;
+mod shared_as_accepted;
 mod shared_blocks;
 mod shared_course;
 mod shared_wiki;
