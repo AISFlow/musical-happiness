@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use fvoci_model::Body;
 use fvoci_model::board_template::BoardCardTemplate;
-use fvoci_store::{DueCardTemplate, DueRun, MaterializedTemplateCard, TEMPLATE_SWEEP_LIMIT};
+use fvoci_store::{DueCardTemplate, DueRun, SweptCard, TEMPLATE_SWEEP_LIMIT};
 
 use super::App;
 use super::board_templates::{INSTANTIATE_CARD_TEMPLATE_DENIED, template_body};
@@ -65,7 +65,7 @@ impl App {
             })
             .await?;
         let count = created.len();
-        for MaterializedTemplateCard {
+        for SweptCard {
             org_id,
             workspace_id,
             card,

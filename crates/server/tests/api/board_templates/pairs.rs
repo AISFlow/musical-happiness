@@ -122,6 +122,44 @@ async fn the_reciprocal_property_of_a_pair_is_renamed_as_asked() {
     ts.teardown().await;
 }
 
+/// A card whose two-way links name cards of a board in the trash is still duplicated and
+/// set back: the board that is not there is asked nothing and written nothing.
+#[tokio::test]
+async fn a_card_paired_with_a_trashed_board_is_duplicated_and_set_back() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let (epics, issues, prop_ab, _) = paired_boards(&ts).await;
+    let epic = card(&ts, &epics.id).await;
+    let issue = card(&ts, &issues.id).await;
+    link(&ts, &epic, &prop_ab, &[&issue]).await;
+    ts.client
+        .delete(&format!("{TEST_WS}/containers/{}", issues.id))
+        .await
+        .check_no_content();
+
+    let copy: Value = ts
+        .client
+        .post_empty(&format!(
+            "{TEST_WS}/boards/{}/cards/{epic}/duplicate",
+            epics.id
+        ))
+        .await
+        .created_json();
+    assert_eq!(
+        links(&ts, copy["id"].as_str().expect("an id"), &prop_ab).await,
+        [issue.as_str()]
+    );
+    ts.client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards/batch-revert", epics.id),
+            &json!({"cards": [
+                {"cardId": epic, "updatedProperties": { &prop_ab: [{"card": issue}] }},
+            ]}),
+        )
+        .await
+        .check_ok();
+    ts.teardown().await;
+}
+
 /// A duplicated card is linked back from the cards its two-way links name, as the card
 /// it copies is.
 #[tokio::test]

@@ -31,10 +31,10 @@ use crate::relation_sync::{self, MAX_LOCK_ATTEMPTS, SyncAttempt};
 /// Maximum due recurring templates processed in a single sweep tick.
 pub const TEMPLATE_SWEEP_LIMIT: usize = 50;
 
-/// One card materialized by [`Store::sweep_due_card_templates`], with its tenant context
+/// One card a template made in [`Store::sweep_due_card_templates`], with its tenant context
 /// so the server can broadcast it via WebSocket behind the organization's wall.
 #[derive(Debug, Clone, PartialEq)]
-pub struct MaterializedTemplateCard {
+pub struct SweptCard {
     /// Organization owning the board.
     pub org_id: String,
     /// Workspace owning the board.
@@ -88,7 +88,7 @@ impl Store {
         now_millis: i64,
         limit: usize,
         admit: impl Fn(&DueCardTemplate) -> F,
-    ) -> Result<Vec<MaterializedTemplateCard>, StoreError>
+    ) -> Result<Vec<SweptCard>, StoreError>
     where
         E: Display,
         F: Future<Output = Result<DueRun, E>>,
@@ -159,7 +159,7 @@ impl Store {
         template_id: &str,
         now_millis: i64,
         admit: &impl Fn(&DueCardTemplate) -> F,
-    ) -> Result<Option<MaterializedTemplateCard>, StoreError>
+    ) -> Result<Option<SweptCard>, StoreError>
     where
         E: Display,
         F: Future<Output = Result<DueRun, E>>,
@@ -227,7 +227,7 @@ impl Store {
         template: &BoardCardTemplate,
         now_millis: i64,
         body: Option<Body>,
-    ) -> Result<Option<MaterializedTemplateCard>, StoreError> {
+    ) -> Result<Option<SweptCard>, StoreError> {
         let mut extra_boards = BTreeSet::new();
         for _ in 0..MAX_LOCK_ATTEMPTS {
             let extra = extra_boards.clone();
@@ -281,7 +281,7 @@ async fn claim_and_make(
     now_millis: i64,
     body: Option<Body>,
     extra_boards: &BTreeSet<String>,
-) -> Result<SyncAttempt<Option<MaterializedTemplateCard>>, StoreError> {
+) -> Result<SyncAttempt<Option<SweptCard>>, StoreError> {
     let board_id = template.board_id.as_str();
     let locked =
         match relation_sync::lock_with_paired_boards(scope, &[board_id], extra_boards).await? {
@@ -381,7 +381,7 @@ impl DueCard<'_> {
         board: Container,
         body: Option<Body>,
         locked: &BTreeSet<String>,
-    ) -> Result<Option<MaterializedTemplateCard>, StoreError> {
+    ) -> Result<Option<SweptCard>, StoreError> {
         let template = self.template;
         let author_id = live_author_id(scope, &template.created_by).await?;
         // Titled for when it was due, not for when the sweep came to it.
@@ -421,7 +421,7 @@ impl DueCard<'_> {
         extra_changed.extend(synced);
         extra_changed.extend(card_room::take_renumbered(scope, [card.id.as_str()]).await?);
 
-        Ok(Some(MaterializedTemplateCard {
+        Ok(Some(SweptCard {
             org_id: self.org_id.to_owned(),
             workspace_id: board.workspace_id,
             board_id: board.id,

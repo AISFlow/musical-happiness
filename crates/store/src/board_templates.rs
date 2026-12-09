@@ -3,7 +3,7 @@
 mod row;
 mod sweep;
 
-pub use sweep::{DueCardTemplate, DueRun, MaterializedTemplateCard, TEMPLATE_SWEEP_LIMIT};
+pub use sweep::{DueCardTemplate, DueRun, SweptCard, TEMPLATE_SWEEP_LIMIT};
 
 use std::collections::BTreeSet;
 
