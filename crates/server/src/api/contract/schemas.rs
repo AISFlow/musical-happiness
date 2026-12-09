@@ -8,7 +8,9 @@ use {knowledge::KNOWLEDGE, learning::LEARNING, passkeys::PASSKEYS, words::WORDS}
 
 /// Every schema table combined for [`super::document`].
 pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
-    [SCHEMAS, WORDS, LEARNING, KNOWLEDGE, PASSKEYS].into_iter().flatten()
+    [SCHEMAS, WORDS, LEARNING, KNOWLEDGE, PASSKEYS]
+        .into_iter()
+        .flatten()
 }
 
 /// Which members of a schema are always there.
