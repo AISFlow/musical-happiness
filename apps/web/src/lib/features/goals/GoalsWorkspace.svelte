@@ -73,9 +73,7 @@
   const dropped = $derived(detail?.view.goal.status === 'dropped');
   /** The progress a check-in sets: a goal's own where no key results make it. */
   const manualPercent = $derived(
-    detail && detail.view.keyResults.length === 0
-      ? wholePercent(detail.view.progressPercent)
-      : undefined,
+    detail?.view.keyResults.length === 0 ? wholePercent(detail.view.progressPercent) : undefined,
   );
   const canDeleteGoal = $derived(
     detail !== undefined &&
