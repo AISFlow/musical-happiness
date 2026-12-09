@@ -1,15 +1,7 @@
 //! SQL storage for the fvoci server, on PostgreSQL 17 or later.
-//!
-//! [`Store`] is the one entry point. It is cheap to clone and safe to share between
-//! tasks. Every method that writes more than one statement runs in a transaction.
-//!
-//! The schema is this server's own: a list of migrations applied by sqlx's migrator.
-//!
-//! No `unsafe` here: what reaches the database as SQL text is held to `&'static str` by
-//! the types of `db.rs`, and `clippy.toml` refuses the `leak`s that would make one of a
-//! string at run time. One door stays open to safe code: a string borrowed from a
-//! `static` filled at run time (`LazyLock`, `OnceLock`) is `&'static` too, and no lint
-//! refuses it; none is here, and review keeps it so.
+//! [`Store`] is the one entry point (cheap to clone, safe to share); multi-statement
+//! writes run in a transaction, and the schema is applied by sqlx's migrator.
+//! No `unsafe` here: all SQL text stays `&'static str` via `db.rs`.
 #![forbid(unsafe_code)]
 
 mod account_deletion;
@@ -38,6 +30,7 @@ mod card_numbers;
 mod card_recurrence;
 mod card_room;
 mod card_values;
+mod catalogs;
 mod categories;
 mod category_containers;
 mod clock;
@@ -69,9 +62,11 @@ mod email_revert;
 mod entitlements;
 mod error;
 mod favorites;
+mod feedback;
 mod file_refs;
 mod file_versions;
 mod files;
+pub mod goals;
 mod handles;
 mod invitations;
 mod invited_signups;
@@ -101,14 +96,19 @@ mod operator_compliance;
 mod operator_records;
 mod org_admin;
 mod org_ai;
+mod org_deletion;
+mod org_erasure;
 mod org_geo;
 mod org_leaving;
 mod page_copies;
 mod page_places;
 mod page_trash;
 mod pages;
+pub mod paper;
+mod passkeys;
 mod password_reset;
 mod person_names;
+pub mod personal_export;
 mod privacy_notices;
 mod product_stats;
 mod public_links;
@@ -120,6 +120,7 @@ mod search_outbox;
 mod search_text;
 mod server_lock;
 mod sessions;
+mod signup_valve;
 mod signups;
 mod snapshot;
 mod sql_writes;
@@ -148,8 +149,7 @@ mod workspace_graph;
 mod workspace_membership;
 mod workspaces;
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use sqlx::Connection as _;
 use sqlx::postgres::{PgPool, Postgres};
@@ -162,13 +162,13 @@ pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
 pub use audit::{AuditEntry, AuditPlace};
 pub use audit_export::AuditExportCutoff;
-pub use blobs::{BlobCommitOutcome, CommitBlobFile, CompleteTusUpload, SettleReservation};
+pub use blobs::{BlobAttach, BlobCommitOutcome, CompleteTusUpload, SettleReservation};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };
 pub use board_automations::{AutomationGate, AutomationStanding, DueFired};
-pub use board_forms::{FormCard, FormTaken};
-pub use board_ops::{MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
+pub use board_forms::{BookingTaken, FormCard, FormTaken, HostPage, OpenBooking, SlotClaim};
+pub use board_ops::{ExportedCardFile, MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
 pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend};
 pub use body_digest::body_digest;
@@ -248,9 +248,15 @@ pub use operator_compliance::{
 };
 pub use org_admin::{Joining, OrgRoleChange, WorkspaceTrashing};
 pub use org_ai::{AI_PROVIDER_ANTHROPIC, ApiKeyChange, OrgAiChange, OrgAiSettings};
+pub use org_deletion::{OrgDeletionAsked, OrgPasskeyRequirement, OrgPurger};
+pub use org_erasure::OrgErasureOutcome;
 pub use org_geo::{GeoApiKeyChange, OrgGeoChange, OrgGeoSettings};
 pub use org_leaving::{Departure, DepartureRefused, MemberRemoval, RemovalRefused};
-pub use pages::Written;
+pub use pages::{Written, notes::MentionCandidate, title_links::StubOutcome};
+pub use passkeys::{
+    ChallengeHolder, ChallengePurpose, NewChallenge, PasskeyAdded, PasskeyRemoved, PasskeyStanding,
+    PasskeyToAdd, PasskeyUse, StoredPasskey, TakenChallenge,
+};
 pub use password_reset::PASSWORD_RESET_LIFETIME_MILLIS;
 pub use person_names::ChangedName;
 pub use privacy_notices::{NOTICE_WINDOW_MOST, NoticeBatch, NoticeClaim, NoticeRecipient};
@@ -274,8 +280,8 @@ pub use storage_quota::{
 pub use subscriptions::WatchedBlock;
 pub use time_entries::{NewStoredTimeEntry, TimeEntryFilter, TimeEntryPatchOutcome, TimeReader};
 pub use today::{DueReminderTitles, DueSoonCardCandidate, TodayWindow};
-pub use trash::{DeletedBlock, DeletedContainer, Purged};
-pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData};
+pub use trash::{DeletedBlock, DeletedContainer, EmptyWorkspaceTrash, Purged};
+pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData, TripRead, is_trip_note};
 pub use unit_reviews::DueReviewCandidate;
 pub use uploads::{ClaimedImportUpload, OpenUploads, TusPatchAdvance, UploadUsage};
 pub use users::AdminChange;
@@ -796,49 +802,4 @@ async fn finish<T>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_transaction_begins_by_saying_whose_rows_it_reaches() {
-        let limits = "set_config('lock_timeout', '60000ms', true), set_config('idle_in_transaction_session_timeout', '60000ms', true)";
-        for (tenant, org, sys) in [
-            (Tenant::Unset, "", "off"),
-            (
-                Tenant::org("01890000-0000-7000-8000-000000000001").expect("id"),
-                "01890000-0000-7000-8000-000000000001",
-                "off",
-            ),
-            (Tenant::System, "", "on"),
-        ] {
-            assert_eq!(
-                tenant.begin_on_postgres().0,
-                format!(
-                    "BEGIN; SELECT set_config('fvoci.org', '{org}', true), set_config('fvoci.system', '{sys}', true), {limits}"
-                )
-            );
-        }
-        assert_eq!(
-            Tenant::System.begin_read_snapshot_on_postgres().0,
-            format!(
-                "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT set_config('fvoci.org', '', true), set_config('fvoci.system', 'on', true), {limits}"
-            ),
-            "a snapshot is held to the same limits"
-        );
-    }
-
-    #[test]
-    fn only_an_identifier_names_an_organization() {
-        for text in [
-            "",
-            "o1",
-            "00000000-0000-0000-0000-000000000000",
-            "'; DROP TABLE boards; --",
-        ] {
-            assert!(
-                matches!(Tenant::org(text), Err(StoreError::InvalidId(_))),
-                "{text:?}"
-            );
-        }
-    }
-}
+mod tests;

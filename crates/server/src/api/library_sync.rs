@@ -4,9 +4,10 @@
 use axum::body::Bytes;
 use axum::extract::{FromRequestParts, Path, State};
 use axum::http::request::Parts;
+use axum::middleware::from_fn_with_state;
 use fvoci_model::dav::DavTokenScope;
 use fvoci_model::dav::library_item::{ZoteroItemKey, ZoteroLibraryId};
-use fvoci_model::library_sync::{
+use fvoci_model::dav::library_sync::{
     LIBRARY_SYNC_LIST_DEFAULT_LIMIT, LIBRARY_SYNC_LIST_MAX_LIMIT, LibraryAnnotationsPage,
     LibrarySyncBatch, LibrarySyncCardsResponse, LibrarySyncCursor, LibrarySyncResult,
     LibrarySyncWorkspacesResponse, OwnerAnnotationCursor, SyncedLibraryItemCursor,
@@ -21,7 +22,7 @@ use super::contract::params::{
     LibrarySyncListLimit, LibrarySyncWorkspaceId, OptionalLibraryIdParam, WorkerWorkspaceId,
 };
 use super::contract::tag;
-use super::limits::BodyLimit;
+use super::limits::{BodyLimit, limit_request_body};
 use super::query::{QueryParams, int_param};
 use super::workspace::InWorkspace;
 use super::{ApiResult, decode_object, json_response};
@@ -33,10 +34,11 @@ use crate::error::AppError;
 use crate::http_credentials::bearer_token;
 
 /// Maximum JSON request body accepted by `POST /api/v1/library/sync` (4 MiB).
-pub(super) const BODY_LIMIT: BodyLimit = BodyLimit(4 * 1024 * 1024);
+const BODY_LIMIT: BodyLimit = BodyLimit(4 * 1024 * 1024);
 
 /// Routes authenticated exclusively by a `fvoci_dav_…` device token carrying the
-/// `library_sync` scope (`Authorization: Bearer fvoci_dav_…`; browser cookies are never read).
+/// `library_sync` scope (`Authorization: Bearer fvoci_dav_…`; browser cookies are never read),
+/// their bodies held to [`BODY_LIMIT`].
 pub(super) fn device_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_cursor))
@@ -45,6 +47,7 @@ pub(super) fn device_routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_list_synced_items))
         .routes(routes!(handle_list_my_annotations))
         .routes(routes!(handle_search_sync_cards))
+        .layer(from_fn_with_state(BODY_LIMIT, limit_request_body))
 }
 
 /// Session-authenticated workspace library annotation routes behind `InWorkspace`.

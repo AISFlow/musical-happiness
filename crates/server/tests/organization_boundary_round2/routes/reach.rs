@@ -7,10 +7,11 @@ use serde_json::json;
 use crate::answer;
 use crate::common::ApiResponse;
 
-/// Special-case checks for workspace routes with non-404 parity:
+/// Special-case checks for workspace routes whose parity is not a 404:
 /// - `searchLibrarySyncCards` authenticates solely with a `library_sync` device token and
 ///   refuses every browser session identically with `401 Unauthorized`.
-/// - `listFsrsCards` and `exportAnkiTsv` return empty payloads for a workspace guest.
+/// - For a workspace guest, the empty FSRS list or TSV export, and the notes a question
+///   finds in the wikis the guest reads, none here.
 pub(super) fn special_route_check(
     operation: &str,
     asker: super::Asker,
@@ -22,6 +23,13 @@ pub(super) fn special_route_check(
     }
     if asker != super::Asker::Guest {
         return None;
+    }
+    if operation == "queryNotes" {
+        return Some(
+            hidden.status == StatusCode::OK
+                && answer(hidden).1 == json!({"notes": [], "truncated": false})
+                && absent.status == StatusCode::NOT_FOUND,
+        );
     }
     if operation == "listFsrsCards" {
         return Some(
@@ -68,6 +76,15 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "getPage",
     "patchPage",
     "deletePage",
+    "getPageProperties",
+    "putPageProperties",
+    "createPageFromStub",
+    "exportObsidianVault",
+    "importObsidianVault",
+    "getUnlinkedMentions",
+    "linkUnlinkedMention",
+    "exportCanvas",
+    "importCanvas",
     "getPageComments",
     "createPageComment",
     "patchPageComment",
@@ -231,6 +248,8 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "getBoardCardPreviews",
     "getBoardViews",
     "getBoardSnapshot",
+    "getBoardComputed",
+    "previewBoardFormula",
     "getBoardView",
     "patchBoardView",
     "deleteBoardView",
@@ -239,44 +258,32 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "appendCardMarkdown",
     "createTrip",
     "importTripXlsx",
+    "downloadTripTemplateXlsx",
     "getTrip",
     "putTripSettings",
     "listTripTravelers",
     "createTripTraveler",
     "patchTripTraveler",
     "deleteTripTraveler",
-    "listTripStops",
-    "createTripStop",
-    "patchTripStop",
-    "deleteTripStop",
-    "shiftTripDay",
-    "demoteTripStop",
-    "listTripWishlist",
-    "createTripWishlistItem",
-    "patchTripWishlistItem",
-    "deleteTripWishlistItem",
-    "promoteTripWishlistItem",
-    "listTripBookings",
-    "createTripBooking",
-    "patchTripBooking",
-    "deleteTripBooking",
+    "createTripNote",
+    "getTripNote",
+    "patchTripNote",
+    "deleteTripNote",
+    "getTripNoteComments",
+    "createTripNoteComment",
+    "patchTripNoteComment",
+    "deleteTripNoteComment",
+    "restoreTripNoteComment",
+    "getTripNoteCommentVersions",
+    "getTripNoteBodyVersions",
+    "keepTripNoteBodyVersion",
+    "getTripNoteBodyVersion",
+    "restoreTripNoteBodyVersion",
     "listTripExpenses",
     "createTripExpense",
     "patchTripExpense",
     "deleteTripExpense",
     "getTripSettlement",
-    "listTripTasks",
-    "createTripTask",
-    "patchTripTask",
-    "deleteTripTask",
-    "listTripPackingItems",
-    "createTripPackingItem",
-    "patchTripPackingItem",
-    "deleteTripPackingItem",
-    "listTripContacts",
-    "createTripContact",
-    "patchTripContact",
-    "deleteTripContact",
     "parseTripLocation",
     "searchTripPlaces",
     "computeTripRoute",
@@ -284,4 +291,61 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "exportTripGpx",
     "exportTripGeoJson",
     "exportTripIcs",
+    "exportTripXlsx",
+    "replaceTripFromXlsx",
+    "listCardCitations",
+    "createCardCitation",
+    "deleteCardCitation",
+    "listBlockCitations",
+    "createBlockCitation",
+    "deleteBlockCitation",
+];
+
+/// The paper library and citation operations under `/w/{workspaceId}`.
+pub(super) const LIBRARY_ROUTES: &[(&str, &str, &str)] = &[
+    ("GET", "/library/items", "listLibraryItems"),
+    ("GET", "/library/items/{itemKey}", "getLibraryItemDetail"),
+    (
+        "POST",
+        "/library/visibility",
+        "batchUpdateLibraryVisibility",
+    ),
+    ("GET", "/library/search?q=secret", "searchLibraryPapers"),
+    ("GET", "/library/pages", "readLibraryPages"),
+    ("GET", "/library/files/{davNodeId}", "downloadLibraryFile"),
+    (
+        "POST",
+        "/library/ingest/identifier",
+        "ingestPaperIdentifier",
+    ),
+    ("POST", "/library/import/bibliography", "importBibliography"),
+    ("GET", "/library/backlinks", "listPaperBacklinks"),
+    ("GET", "/cards/{cardId}/citations", "listCardCitations"),
+    ("POST", "/cards/{cardId}/citations", "createCardCitation"),
+    (
+        "DELETE",
+        "/cards/{cardId}/citations/{citationId}",
+        "deleteCardCitation",
+    ),
+    (
+        "GET",
+        "/containers/{containerId}/blocks/{blockId}/citations",
+        "listBlockCitations",
+    ),
+    (
+        "POST",
+        "/containers/{containerId}/blocks/{blockId}/citations",
+        "createBlockCitation",
+    ),
+    (
+        "DELETE",
+        "/containers/{containerId}/blocks/{blockId}/citations/{citationId}",
+        "deleteBlockCitation",
+    ),
+    ("GET", "/library/sync/cards", "searchLibrarySyncCards"),
+    (
+        "GET",
+        "/library/annotations",
+        "listWorkspaceLibraryAnnotations",
+    ),
 ];

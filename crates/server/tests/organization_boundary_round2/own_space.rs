@@ -31,8 +31,8 @@ use super::common::{
 use super::fake_search::{FakeSearch, document};
 use super::fake_smtp::FakeSmtp;
 use super::routes::{
-    Asker, Items, WORKSPACE_ROUTES, a_comment_on, a_page_in, archive_entries,
-    compare_resource_routes, compare_workspace_routes, fill_with_nothing,
+    Asker, Items, a_comment_on, a_page_in, archive_entries, compare_resource_routes,
+    compare_workspace_routes, fill_with_nothing, workspace_routes,
 };
 use fvoci_store::testing::time_sql;
 
@@ -528,7 +528,7 @@ async fn compare_own_lists(client: &Client, space: &Space, own_org: &str) -> Vec
 async fn compare_without_a_session(ts: &TestServer, space: &Space, token: &str) -> Vec<String> {
     let anonymous = ts.anonymous();
     let mut violations = Vec::new();
-    for (method, suffix, operation) in WORKSPACE_ROUTES {
+    for (method, suffix, operation) in super::routes::refusing_routes() {
         let suffix = fill_with_nothing(suffix);
         let ask = async |workspace: &str| {
             let method = method.parse().expect("an HTTP method");
@@ -1718,10 +1718,11 @@ async fn check_a_confirmed_session_reaches_it(space: &Space, session: &Client) {
     let mut socket = session.connect_websocket().await;
     let told = told_of_a_change(space, &mut socket).await;
     assert!(!told.is_empty(), "its connection is told of the space");
-    // No session route under it asks for the password (device-token routes excluded).
-    for (method, suffix, operation) in WORKSPACE_ROUTES
-        .iter()
-        .filter(|(_, _, op)| *op != "searchLibrarySyncCards")
+    // Last, as some of these change the space: no session route under it asks for the
+    // password any more, whatever else it answers a request of nothing. The one route a
+    // device token alone opens answers every session the same 401.
+    for (method, suffix, operation) in
+        workspace_routes().filter(|(_, _, op)| *op != "searchLibrarySyncCards")
     {
         let method = method.parse().expect("an HTTP method");
         let path = format!("/w/{}{}", space.workspace.id, fill_with_nothing(suffix));
@@ -1762,7 +1763,7 @@ async fn a_provider_session_opens_nothing_of_a_space_whose_account_has_a_passwor
     assert_eq!(closed[0].id, space.workspace.id, "{listed:?}");
     by_provider.get(&format!("/w/{root}")).await.check_ok();
 
-    for (method, suffix, operation) in WORKSPACE_ROUTES {
+    for (method, suffix, operation) in super::routes::refusing_routes() {
         let parsed_method: reqwest::Method = method.parse().expect("an HTTP method");
         let path = format!("/w/{}{}", space.workspace.id, fill_with_nothing(suffix));
         let refused =

@@ -6,6 +6,7 @@
 //! at its `expires_at` whatever its use. All times are milliseconds since the Unix
 //! epoch; the callers pass the current time and the limits.
 
+use fvoci_model::passkey::{StepUp, StepUpMethod};
 use fvoci_model::{LoginOrigin, Session};
 use sqlx::types::Uuid;
 
@@ -13,7 +14,7 @@ use crate::Store;
 use crate::api_tokens;
 use crate::db::{Id, LockRank, OptId, Param, PgTime, RowLock, Scope, Sql, Time, checked_select};
 use crate::error::StoreError;
-use crate::oidc::{Identity, StoredProvider};
+use crate::oidc::Identity;
 
 /// The columns a session is stored with, in the order it is stored in.
 const STORED_COLUMNS: &str = "id, user_id, created_at, last_used_at, expires_at, user_agent, login_provider_id, \
@@ -26,70 +27,8 @@ const CONFIRMED_COLUMN: &str = "password_confirmed_at";
 
 pub use fvoci_model::EndedSessionScope;
 
-/// The witness of the sessions an operation of the store ended, returned by every
-/// operation that ends any, so that its caller closes the connections made with them
-/// (`Hub::close`). Only the store makes one.
-#[must_use = "close the connections of the sessions it ended with Hub::close"]
-#[derive(Debug, PartialEq, Eq)]
-pub struct SessionsEnded(Option<Box<EndedSessionScope>>);
-
-/// The account whose password was set anew, and its sessions that ended with the old
-/// password.
-#[must_use = "close the connections of the sessions it ended with Hub::close"]
-#[derive(Debug, PartialEq, Eq)]
-pub struct PasswordSet {
-    /// The account.
-    pub user_id: String,
-    /// Its sessions, all of which ended.
-    pub ended: SessionsEnded,
-}
-
-/// A provider as it was stored in place of the one before, and the sessions that ended
-/// with the one before: those made through it, when the issuer changed.
-#[must_use = "close the connections of the sessions it ended with Hub::close"]
-#[derive(Debug, PartialEq, Eq)]
-pub struct ProviderPut {
-    /// The provider as stored.
-    pub provider: StoredProvider,
-    /// The sessions that ended with the provider before.
-    pub ended: SessionsEnded,
-}
-
-impl SessionsEnded {
-    /// The witness of the sessions of `scope`.
-    pub(crate) fn new(scope: EndedSessionScope) -> Self {
-        match scope {
-            EndedSessionScope::None => Self(None),
-            other => Self(Some(Box::new(other))),
-        }
-    }
-
-    /// The witness that no session ended.
-    pub(crate) const fn none() -> Self {
-        Self(None)
-    }
-
-    /// The sessions that ended.
-    #[must_use]
-    pub fn scope(&self) -> &EndedSessionScope {
-        self.0.as_deref().unwrap_or(&EndedSessionScope::None)
-    }
-
-    /// The sessions that ended, for closing their connections.
-    #[must_use]
-    pub fn into_scope(self) -> EndedSessionScope {
-        self.0.map_or(EndedSessionScope::None, |boxed| *boxed)
-    }
-
-    /// The identifiers of the sessions that ended, when they are named one by one.
-    #[must_use]
-    pub fn session_ids(&self) -> &[String] {
-        match self.scope() {
-            EndedSessionScope::Sessions(ids) => ids,
-            _ => &[],
-        }
-    }
-}
+mod ended;
+pub use ended::{PasswordSet, ProviderPut, SessionsEnded};
 
 impl Store {
     /// Stores a new session under the digest of its token, provided the password hash of
@@ -159,11 +98,15 @@ impl Store {
             let held =
                 hold_unchanged_account(scope, confirmed.user_id, confirmed.seen_password_hash)
                     .await?;
-            if held != Some(SignedInto::InUse) {
+            if !matches!(held, Some(SignedInto::InUse | SignedInto::Suspended)) {
                 return Ok(false);
             }
             let mut sql = scope.sql(["UPDATE sessions SET ", CONFIRMED_COLUMN, " = "]);
+            // The password shown is a step-up of the session as well.
             sql.bind(Time(now))
+                .push_bind(", stepped_up_at = ", Time(now))
+                .push_bind(", step_up_method = ", StepUpMethod::Password.as_str())
+                .push(", step_up_passkey_id = NULL")
                 .push_bind(", token_hash = ", token_digest)
                 .push_bind(" WHERE id = ", Id(confirmed.session_id))
                 .push_bind(" AND user_id = ", Id(confirmed.user_id));
@@ -190,6 +133,7 @@ impl Store {
                 SessionRow,
                 "SELECT id, user_id, created_at, last_used_at, expires_at, user_agent, \
                  login_provider_id, login_org_id, login_issuer, login_subject, login_revision, \
+                 stepped_up_at, step_up_method, step_up_passkey_id, \
                  password_confirmed_at, (SELECT users.processing_suspended_at FROM users \
                  WHERE users.id = sessions.user_id) AS processing_suspended_at \
                  FROM sessions WHERE token_hash = $1 AND expires_at > $2 AND last_used_at > $3 \
@@ -316,6 +260,7 @@ impl Store {
                 .push_bind(" OR last_used_at <= ", Time(idle_since))
                 .push(" RETURNING id");
             let ended: Vec<String> = scope.all(sql).await?;
+            crate::passkeys::delete_ended_challenges(scope, now).await?;
             Ok(if ended.is_empty() {
                 SessionsEnded::none()
             } else {
@@ -353,6 +298,9 @@ struct SessionRow {
     login_subject: Option<String>,
     login_revision: Option<i64>,
     password_confirmed_at: Option<PgTime>,
+    stepped_up_at: Option<PgTime>,
+    step_up_method: Option<String>,
+    step_up_passkey_id: Option<Uuid>,
     processing_suspended_at: Option<PgTime>,
 }
 
@@ -376,6 +324,17 @@ impl From<SessionRow> for Session {
                 revision: row.login_revision,
             }),
             password_confirmed_at: row.password_confirmed_at.map(|PgTime(millis)| millis),
+            // The schema holds the two together and the method to its two words.
+            step_up: row
+                .stepped_up_at
+                .zip(row.step_up_method)
+                .and_then(|(at, method)| {
+                    Some(StepUp {
+                        at: at.0,
+                        method: method.parse().ok()?,
+                    })
+                }),
+            step_up_passkey_id: row.step_up_passkey_id.map(|id| id.to_string()),
             processing_suspended_at: row.processing_suspended_at.map(|PgTime(millis)| millis),
         }
     }
@@ -575,6 +534,7 @@ pub(crate) async fn session_by_digest(
         SessionRow,
         "SELECT id, user_id, created_at, last_used_at, expires_at, user_agent, \
          login_provider_id, login_org_id, login_issuer, login_subject, login_revision, \
+         stepped_up_at, step_up_method, step_up_passkey_id, \
          password_confirmed_at, (SELECT users.processing_suspended_at FROM users \
          WHERE users.id = sessions.user_id) AS processing_suspended_at \
          FROM sessions WHERE token_hash = $1",

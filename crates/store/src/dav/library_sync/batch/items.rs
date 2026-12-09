@@ -1,7 +1,7 @@
 //! In-transaction item delete and version-guarded upsert helpers for atomic library sync.
 
 use fvoci_model::dav::library_item::{LibraryVisibility, ZoteroItemKey, ZoteroLibraryId};
-use fvoci_model::library_sync::{SyncLibraryItemInput, ZoteroVersion};
+use fvoci_model::dav::library_sync::{SyncLibraryItemInput, ZoteroVersion};
 
 use super::{DavAttachmentMap, SortedBatch};
 use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Time};

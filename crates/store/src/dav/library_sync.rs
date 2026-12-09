@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use fvoci_model::WorkspaceRole;
 use fvoci_model::dav::library_item::{LibraryAuthor, ZoteroItemKey, ZoteroLibraryId};
-use fvoci_model::library_sync::{
+use fvoci_model::dav::library_sync::{
     LibraryCollection, LibrarySyncWorkspace, LibraryTag, SyncedLibraryItem,
     SyncedLibraryItemCursor, SyncedLibraryItemsPage, SyncedLibraryVisibility, ZoteroVersion,
 };
@@ -86,7 +86,7 @@ impl FromRow for SyncedLibraryItem {
             .transpose()
             .map_err(|e| corrupt("attachment_key", e.to_string()))?;
         let visibility: SyncedLibraryVisibility = row.text(5)?.parse().map_err(
-            |e: fvoci_model::library_sync::ParseSyncedLibraryVisibilityError| {
+            |e: fvoci_model::dav::library_sync::ParseSyncedLibraryVisibilityError| {
                 corrupt("visibility", e.to_string())
             },
         )?;

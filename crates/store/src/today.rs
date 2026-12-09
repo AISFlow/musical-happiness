@@ -1,21 +1,22 @@
 //! Workspace and account-wide `'Today'` queries (`workspace_today`) plus background
 //! `D-1` / due-day card reminder candidates and idempotent delivery (`due_reminder_sent`).
 
-use fvoci_model::BlockFields;
 use fvoci_model::{
     BlockType, ContainerKind, ContainerKinds, ContainerVisibility, DiaryDate, DueReminderKind,
-    OrgKind, Recurrence, TODAY_SECTION_LIMIT, TodayCardItem, TodayMeetingItem, TodayReviewEntry,
-    TodayUnitEntry, TodayWorkspaceMeta, WorkspaceRole, WorkspaceToday, days_between, new_id,
+    OrgKind, TODAY_SECTION_LIMIT, TodayCardItem, TodayMeetingItem, TodayReviewEntry,
+    TodayUnitEntry, TodayWorkspaceMeta, WorkspaceRole, WorkspaceToday, new_id,
 };
 
 use crate::Store;
-use crate::card_numbers;
 use crate::containers::inherited_members_source;
-use crate::db::{Id, OptTime, Row, Scope, Sql, SqlFragment, Time};
-use crate::directory::org_kind;
+use crate::db::{Id, OptTime, Scope, Sql, SqlFragment, Time};
 use crate::error::StoreError;
 use crate::mail_outbox::{self, NewMail};
 use crate::notification_outbox::keep_newest;
+
+mod rows;
+
+use rows::{candidate_from_row, today_card_from_row};
 
 /// The titles and live recipient settings a reminder's message uses when it is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,8 +177,6 @@ impl Store {
             has_more_meetings,
             trips: trip_today.trips,
             has_more_trips: trip_today.has_more_trips,
-            trip_cancel_warnings: trip_today.cancel_warnings,
-            has_more_trip_cancel_warnings: trip_today.has_more_cancel_warnings,
         })
     }
 
@@ -198,7 +197,7 @@ impl Store {
             let inherited = inherited_members_source(scope);
             let mut sql = scope.sql(
                 "SELECT b.id, b.number, b.title, b.fields, c.id, c.title, c.icon, \
-                 b.due_date, b.due_at, b.updated_at \
+                 b.due_date, b.due_at, b.updated_at, c.card_properties, c.due_date_property_id \
                  FROM card_assignees AS ca \
                  JOIN blocks AS b ON b.id = ca.card_id AND b.container_id = ca.container_id \
                  JOIN containers AS c ON c.id = ca.container_id \
@@ -747,70 +746,4 @@ fn push_not_reminded_on_due_day(sql: &mut Sql, scope: &Scope<'_>) {
     )
     .push(&scope.same_organization(&[("dr", "b")]))
     .push(")");
-}
-
-fn candidate_from_row(row: &Row) -> Result<DueSoonCardCandidate, StoreError> {
-    Ok(DueSoonCardCandidate {
-        org_id: row.id(0)?,
-        org_kind: org_kind(row, 1)?,
-        workspace_id: row.id(2)?,
-        board_id: row.id(3)?,
-        board_title: row.text(4)?,
-        card_id: row.id(5)?,
-        card_title: row.text(6)?,
-        user_id: row.id(7)?,
-        user_email: row.text(8)?,
-        due_date: row.text(9)?,
-        due_millis: row.opt_time(10)?,
-        user_time_zone: row.text(11)?,
-        user_language: row.text(12)?,
-    })
-}
-
-fn today_card_from_row<F>(
-    row: &Row,
-    workspace: &TodayWorkspaceMeta,
-    today_str: &str,
-    soon_date: &str,
-    day_of_millis: &F,
-) -> Result<Option<TodayCardItem>, StoreError>
-where
-    F: Fn(i64) -> Option<String>,
-{
-    let fields = row.json_map(3, "fields")?;
-    if fields.says_template() {
-        return Ok(None);
-    }
-    let stored_due_date = row.text(7)?;
-    let due_at_millis = row.opt_time(8)?;
-    let due_date = match due_at_millis {
-        Some(ms) => day_of_millis(ms).unwrap_or(stored_due_date),
-        None => stored_due_date,
-    };
-    if due_date.as_str() > soon_date {
-        return Ok(None);
-    }
-    let delta = days_between(&due_date, today_str).unwrap_or(0);
-    let overdue_days = i32::try_from(delta).unwrap_or(if delta > 0 { i32::MAX } else { i32::MIN });
-    let icon = fields
-        .get("icon")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let recurrence = Recurrence::of_fields(&fields);
-    Ok(Some(TodayCardItem {
-        card_id: row.id(0)?,
-        card_number: card_numbers::number_from_row(row, 1)?,
-        title: row.text(2)?,
-        icon,
-        board_id: row.id(4)?,
-        board_title: row.text(5)?,
-        board_icon: row.text(6)?,
-        due_date,
-        due_at_millis,
-        overdue_days,
-        recurrence,
-        updated_at: row.time(9)?,
-        workspace: workspace.clone(),
-    }))
 }

@@ -32,6 +32,9 @@
   While that organization moves to another provider, a sign-in of somebody the
   new provider does not know yet comes back with `oidc_held`: the page then asks
   whether they had an account before it shows any form (`SignInChoice.svelte`).
+
+  Where the server takes passkeys, a button under the form signs in with one of
+  this device (`PasskeySignIn.svelte`).
 -->
 <script lang="ts">
   import { tick } from 'svelte';
@@ -42,6 +45,7 @@
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import type { Registered } from '$lib/state/account-types.ts';
   import { isBackendError, type LoginOptions, type Registration } from '$lib/state/backend.ts';
+  import type { JoinWaitlistRequest } from '$lib/state/compliance-types.ts';
   import type { WaitingAccount } from '$lib/state/email-verification.ts';
   import type { LegalLinks as Links } from '$lib/logic/legal-links.ts';
   import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
@@ -54,6 +58,7 @@
   import AccountFields from './AccountFields.svelte';
   import CheckMailPage from './CheckMailPage.svelte';
   import LegalLinks from './LegalLinks.svelte';
+  import PasskeySignIn from './PasskeySignIn.svelte';
   import RegisterUse from './RegisterUse.svelte';
   import ResendLink from './ResendLink.svelte';
   import SignInChoice from './SignInChoice.svelte';
@@ -70,6 +75,8 @@
   interface Props {
     /** Signs in at the email address. */
     onSignIn: (email: string, password: string) => Promise<void>;
+    /** Signs in with a passkey of this device, where the server takes them. */
+    onPasskeySignIn?: () => Promise<void>;
     /** Makes the account, or nothing yet where its address is to be confirmed (`waiting`). */
     onRegister: (registration: Registration) => Promise<Registered>;
     /** Mails a registration that waits for its address a new link (`EmailVerification.resend`). */
@@ -100,10 +107,13 @@
      * account waits, said above the form, for the sign-out is not unexplained.
      */
     leavingDays?: number;
+    /** Records an email address on the signup waitlist when the valve restricts open signup. */
+    onJoinWaitlist?: ((request: JoinWaitlistRequest) => Promise<void>) | undefined;
   }
 
   let {
     onSignIn,
+    onPasskeySignIn,
     onRegister,
     onResend,
     optionsOf,
@@ -113,6 +123,7 @@
     onStartAnew,
     forgotHref,
     leavingDays,
+    onJoinWaitlist,
   }: Props = $props();
 
   /** What the page's address says: the organization, and what went wrong. */
@@ -324,148 +335,164 @@
   />
 {:else}
   <main class="grid min-h-dvh place-items-center p-4">
-    <form
-      class="grid w-full max-w-sm gap-4"
-      onsubmit={(event) => void submit(event)}
-      data-testid={mode === 'signIn' ? 'sign-in-form' : 'register-form'}
-    >
-      <div class="text-center">
-        <p class="text-2xl font-semibold tracking-tight" translate="no">{m.app_name()}</p>
-        <h1 class="mt-2 text-lg font-medium">
-          {mode === 'signIn' ? m.account_sign_in_title() : m.account_register_title()}
-        </h1>
-      </div>
+    <div class="grid w-full max-w-sm gap-4">
+      <form
+        class="grid gap-4"
+        onsubmit={(event) => void submit(event)}
+        data-testid={mode === 'signIn' ? 'sign-in-form' : 'register-form'}
+      >
+        <div class="text-center">
+          <p class="text-2xl font-semibold tracking-tight" translate="no">{m.app_name()}</p>
+          <h1 class="mt-2 text-lg font-medium">
+            {mode === 'signIn' ? m.account_sign_in_title() : m.account_register_title()}
+          </h1>
+        </div>
 
-      {#if mode === 'signIn' && onOidcStart}
-        {#await organization then found}
-          {#if found}
-            <Button
-              type="button"
-              onclick={() => void startOidc(found.id)}
-              disabled={working}
-              variant="outline"
-              class="roomy:min-h-touch"
-              data-testid="oidc-continue"
-            >
-              {found.name
-                ? m.account_oidc_continue({ name: found.name })
-                : m.account_oidc_continue_unnamed()}
-            </Button>
-            <p class="text-center text-sm text-muted-foreground">{m.account_oidc_or()}</p>
+        {#if mode === 'signIn' && onOidcStart}
+          {#await organization then found}
+            {#if found}
+              <Button
+                type="button"
+                onclick={() => void startOidc(found.id)}
+                disabled={working}
+                variant="outline"
+                class="roomy:min-h-touch"
+                data-testid="oidc-continue"
+              >
+                {found.name
+                  ? m.account_oidc_continue({ name: found.name })
+                  : m.account_oidc_continue_unnamed()}
+              </Button>
+              <p class="text-center text-sm text-muted-foreground">{m.account_oidc_or()}</p>
+            {/if}
+          {/await}
+        {/if}
+
+        {#if mode === 'signIn'}
+          <div class="grid gap-1.5">
+            <Label for="account-login">{m.account_login()}</Label>
+            <Input
+              id="account-login"
+              type="email"
+              name="email"
+              bind:value={login}
+              autocomplete="email"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck={false}
+              required
+              aria-invalid={fieldProblems.login ? 'true' : undefined}
+              aria-describedby={fieldProblems.login ? 'account-login-problem' : undefined}
+              class="roomy:h-touch roomy:text-base"
+            />
+            {@render fieldProblem('login')}
+          </div>
+          <div class="grid gap-1.5">
+            <Label for="account-password">{m.account_password()}</Label>
+            <PasswordInput
+              id="account-password"
+              name="password"
+              bind:value={password}
+              autocomplete="current-password"
+              required
+              ariaInvalid={fieldProblems.password ? 'true' : undefined}
+              ariaDescribedby={fieldProblems.password ? 'account-password-problem' : undefined}
+            />
+            {@render fieldProblem('password')}
+          </div>
+        {:else}
+          {#await options then read}
+            <RegisterUse
+              bind:together
+              bind:name={organizationName}
+              required={read?.organizationRequired === true}
+              problem={fieldProblems.organizationName}
+            />
+          {/await}
+          <AccountFields
+            bind:this={accountFields}
+            bind:displayName
+            bind:email
+            bind:password
+            problems={fieldProblems}
+          />
+          {#await options then read}
+            {#if read?.emailVerification}
+              <p class="text-xs text-muted-foreground" data-testid="verify-hint">
+                {m.verify_register_hint()}
+              </p>
+            {/if}
+          {/await}
+          <TermsConsent {terms} />
+        {/if}
+
+        {#if problem}
+          <p class="text-sm text-destructive" role="alert">{problem}</p>
+        {:else if leavingDays !== undefined && mode === 'signIn'}
+          <p
+            class="text-sm text-muted-foreground"
+            role="status"
+            data-testid="account-leaving-asked"
+          >
+            {m.account_delete_asked({ days: leavingDays })}
+          </p>
+        {/if}
+        {#if unconfirmed !== undefined && onResend}
+          {@const named = unconfirmed}
+          <ResendLink onResend={() => onResend({ email: named })} />
+        {/if}
+
+        <SubmitButton {working} testId="account-submit">
+          {#if working}
+            {m.account_working()}
+          {:else}
+            {mode === 'signIn' ? m.account_sign_in() : m.account_register()}
           {/if}
-        {/await}
-      {/if}
+        </SubmitButton>
+        {#if mode === 'signIn' && onPasskeySignIn}
+          <PasskeySignIn {options} disabled={working} onSignIn={onPasskeySignIn} />
+        {/if}
 
-      {#if mode === 'signIn'}
-        <div class="grid gap-1.5">
-          <Label for="account-login">{m.account_login()}</Label>
-          <Input
-            id="account-login"
-            type="email"
-            name="email"
-            bind:value={login}
-            autocomplete="email"
-            autocapitalize="none"
-            autocorrect="off"
-            spellcheck={false}
-            required
-            aria-invalid={fieldProblems.login ? 'true' : undefined}
-            aria-describedby={fieldProblems.login ? 'account-login-problem' : undefined}
-            class="roomy:h-touch roomy:text-base"
-          />
-          {@render fieldProblem('login')}
-        </div>
-        <div class="grid gap-1.5">
-          <Label for="account-password">{m.account_password()}</Label>
-          <PasswordInput
-            id="account-password"
-            name="password"
-            bind:value={password}
-            autocomplete="current-password"
-            required
-            ariaInvalid={fieldProblems.password ? 'true' : undefined}
-            ariaDescribedby={fieldProblems.password ? 'account-password-problem' : undefined}
-          />
-          {@render fieldProblem('password')}
-        </div>
-      {:else}
+        {#if mode === 'signIn' && forgotHref}
+          {#await options then read}
+            {#if read?.mailEnabled}
+              <a
+                href={withRecoveryEmail(forgotHref, login)}
+                class="text-center text-sm underline underline-offset-4"
+                data-testid="forgot-password"
+              >
+                {m.reset_forgot()}
+              </a>
+            {/if}
+          {/await}
+        {/if}
+
+        <!-- Until the server has said whether it takes an account, neither is offered. -->
         {#await options then read}
-          <RegisterUse
-            bind:together
-            bind:name={organizationName}
-            required={read?.organizationRequired === true}
-            problem={fieldProblems.organizationName}
-          />
-        {/await}
-        <AccountFields
-          bind:this={accountFields}
-          bind:displayName
-          bind:email
-          bind:password
-          problems={fieldProblems}
-        />
-        {#await options then read}
-          {#if read?.emailVerification}
-            <p class="text-xs text-muted-foreground" data-testid="verify-hint">
-              {m.verify_register_hint()}
+          {#if mode === 'register' || read?.registrationOpen !== false}
+            <Button
+              variant="link"
+              class="roomy:min-h-touch"
+              disabled={working}
+              onclick={() => void turnTo(mode === 'signIn' ? 'register' : 'signIn')}
+            >
+              {mode === 'signIn' ? m.account_to_register() : m.account_to_sign_in()}
+            </Button>
+          {:else if read.signupValve !== 'waitlist'}
+            <p class="text-center text-sm text-muted-foreground" data-testid="invitation-needed">
+              {m.account_invitation_needed()}
             </p>
           {/if}
         {/await}
-        <TermsConsent {terms} />
-      {/if}
-
-      {#if problem}
-        <p class="text-sm text-destructive" role="alert">{problem}</p>
-      {:else if leavingDays !== undefined && mode === 'signIn'}
-        <p class="text-sm text-muted-foreground" role="status" data-testid="account-leaving-asked">
-          {m.account_delete_asked({ days: leavingDays })}
-        </p>
-      {/if}
-      {#if unconfirmed !== undefined && onResend}
-        {@const named = unconfirmed}
-        <ResendLink onResend={() => onResend({ email: named })} />
-      {/if}
-
-      <SubmitButton {working} testId="account-submit">
-        {#if working}
-          {m.account_working()}
-        {:else}
-          {mode === 'signIn' ? m.account_sign_in() : m.account_register()}
-        {/if}
-      </SubmitButton>
-
-      {#if mode === 'signIn' && forgotHref}
-        {#await options then read}
-          {#if read?.mailEnabled}
-            <a
-              href={withRecoveryEmail(forgotHref, login)}
-              class="text-center text-sm underline underline-offset-4"
-              data-testid="forgot-password"
-            >
-              {m.reset_forgot()}
-            </a>
-          {/if}
-        {/await}
-      {/if}
-
-      <!-- Until the server has said whether it takes an account, neither is offered. -->
+      </form>
       {#await options then read}
-        {#if mode === 'register' || read?.registrationOpen !== false}
-          <Button
-            variant="link"
-            class="roomy:min-h-touch"
-            disabled={working}
-            onclick={() => void turnTo(mode === 'signIn' ? 'register' : 'signIn')}
-          >
-            {mode === 'signIn' ? m.account_to_register() : m.account_to_sign_in()}
-          </Button>
-        {:else}
-          <p class="text-center text-sm text-muted-foreground" data-testid="invitation-needed">
-            {m.account_invitation_needed()}
-          </p>
+        {#if onJoinWaitlist && (read?.signupValve === 'waitlist' || read?.signupValve === 'edu_and_invite')}
+          {#await import('./WaitlistPanel.svelte') then { default: WaitlistPanel }}
+            <WaitlistPanel valve={read.signupValve} onJoin={onJoinWaitlist} />
+          {/await}
         {/if}
       {/await}
       <LegalLinks links={terms.links} class="mt-2" />
-    </form>
+    </div>
   </main>
 {/if}

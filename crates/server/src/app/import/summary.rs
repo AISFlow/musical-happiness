@@ -32,6 +32,8 @@ pub enum ImportFormat {
     Trello,
     /// Notion Markdown and CSV ZIP export.
     Notion,
+    /// An Obsidian vault as a ZIP: its notes become a wiki.
+    Obsidian,
 }
 
 impl ImportFormat {
@@ -42,6 +44,7 @@ impl ImportFormat {
             Self::Fvoci => "fvoci",
             Self::Trello => "trello",
             Self::Notion => "notion",
+            Self::Obsidian => "obsidian",
         }
     }
 
@@ -49,7 +52,7 @@ impl ImportFormat {
     ///
     /// - `fvoci`: requires `.fvoci` or `.zip` and non-empty bytes.
     /// - `trello`: requires `.json` and non-empty bytes.
-    /// - `notion`: requires `.zip` and non-empty bytes.
+    /// - `notion` and `obsidian`: require `.zip` and non-empty bytes.
     ///
     /// # Errors
     ///
@@ -66,13 +69,13 @@ impl ImportFormat {
         let ok = match self {
             Self::Fvoci => matches!(ext.as_deref(), Some("fvoci" | "zip")),
             Self::Trello => matches!(ext.as_deref(), Some("json")),
-            Self::Notion => matches!(ext.as_deref(), Some("zip")),
+            Self::Notion | Self::Obsidian => matches!(ext.as_deref(), Some("zip")),
         };
         if !ok {
             let expected = match self {
                 Self::Fvoci => ".fvoci or .zip",
                 Self::Trello => ".json",
-                Self::Notion => ".zip",
+                Self::Notion | Self::Obsidian => ".zip",
             };
             return Err(AppError::bad_request(format_args!(
                 "import format `{self}` requires a {expected} file"
@@ -101,6 +104,7 @@ impl FromStr for ImportFormat {
             "fvoci" => Ok(Self::Fvoci),
             "trello" => Ok(Self::Trello),
             "notion" => Ok(Self::Notion),
+            "obsidian" => Ok(Self::Obsidian),
             other => Err(ParseImportFormatError(other.to_owned())),
         }
     }

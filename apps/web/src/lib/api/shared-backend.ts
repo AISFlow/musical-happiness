@@ -87,6 +87,8 @@ export class SharedBackend implements Backend {
   readonly graph = undefined;
   /** Nothing is taken out in Markdown through a public link: the board is read where it is. */
   readonly markdown = undefined;
+  /** Nor what its pages say of each other. */
+  readonly knowledge = undefined;
   /** A reaction names who reacted, which a reader by the link is not told. */
   readonly reactions = undefined;
   /** Personal time tracking is strictly owner-only and never available on public links. */
@@ -433,8 +435,8 @@ export class SharedBackend implements Backend {
       hasMoreMeetings: false,
       trips: [],
       hasMoreTrips: false,
-      tripCancelWarnings: [],
-      hasMoreTripCancelWarnings: false,
+      dueGoalCheckins: [],
+      hasMoreDueGoalCheckins: false,
     });
   workspaceToday: Backend['workspaceToday'] = refused;
 

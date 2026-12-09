@@ -14,6 +14,7 @@ import type {
   ContainerPatch,
 } from '../logic/wire.ts';
 
+import type { AccountingDataOfBackend } from './accounting-types.ts';
 import type { CardActivityOfBackend } from './activity-types.ts';
 import type { ContainerPermissions, ServerAuthorityOfBackend } from './authority-types.ts';
 import type {
@@ -42,16 +43,27 @@ import type {
 import type { DocRooms } from './body-doc.ts';
 import type { Category, CategoryDraft, CategoryPatch } from './category-types.ts';
 import type { ChangeListener } from './changes.ts';
-import type { PrivacyOfBackend } from './compliance-types.ts';
+import type {
+  FeedbackSubmissionRequest,
+  FeedbackSubmitted,
+  PrivacyOfBackend,
+} from './compliance-types.ts';
 import type { ContentSearchOfBackend } from './content-search.ts';
 import type { CoursesOfBackend } from './course-types.ts';
 import type { DiariesOfBackend } from './diary-types.ts';
 import type { FavoritesOfBackend } from './favorite-types.ts';
+import type { CatalogsOfBackend } from './catalog-types.ts';
 import type { FsrsOfBackend } from './fsrs-types.ts';
+import type { GoalsOfBackend } from './goal-types.ts';
+import type { ReaderOfBackend } from './reader-types.ts';
 import type { GraphOfBackend } from './graph-types.ts';
+import type { KnowledgeOfBackend } from './knowledge-types.ts';
+import type { RoutinesOfBackend } from './routine-types.ts';
+import type { LibraryOfBackend } from './library-types.ts';
 import type { VersionsOfFiles } from './file-versions.ts';
 import type { ImportOptions, ImportSummary } from './import-types.ts';
 import type { MarkdownOfBackend } from './markdown-types.ts';
+import type { MigrationsOfBackend } from './migration-types.ts';
 import type { NotificationsOfBackend } from './notification-types.ts';
 import type { PresenceOfContainers } from './presence.ts';
 import type { ReactionsOfBackend, WithReactions } from './reaction-types.ts';
@@ -63,6 +75,8 @@ import type { TrashReads } from './trash-reads.ts';
 import type { TripsOfBackend } from './trip-types.ts';
 import type { BoardAutomationsOfBackend } from './board-automation-types.ts';
 import type { BoardFormsOfBackend } from './board-form-types.ts';
+import type { BookingsOfBackend } from './booking-types.ts';
+import type { ComputedOfBackend } from './computed-types.ts';
 import type { WatchesOfBackend } from './watch-types.ts';
 import type { StarterTemplatesOfBackend, WikiRevisionsOfBackend } from './wiki-revisions-types.ts';
 import type { WikisOfBackend } from './wiki-types.ts';
@@ -72,7 +86,14 @@ export * from './authority-types.ts';
 export type * from './account-types.ts';
 export type * from './backend-model.ts';
 export type * from './compliance-types.ts';
-export type { DeletedItem, Paging, TrashReads } from './trash-reads.ts';
+export type {
+  DavTrashScope,
+  DeletedDavItem,
+  DeletedItem,
+  EmptyTrashResult,
+  Paging,
+  TrashReads,
+} from './trash-reads.ts';
 export * from './content-search.ts';
 export type * from './notification-types.ts';
 export type { BodyDoc, BodyDocHears, BodyDocState, BodyDocStatus, DocRooms } from './body-doc.ts';
@@ -90,6 +111,7 @@ export {
   type WorkspaceInfo,
 } from './workspace-types.ts';
 export type * from './import-types.ts';
+export type * from './migration-types.ts';
 export type * from './spreadsheet-import-types.ts';
 export * from './problems.ts';
 
@@ -120,11 +142,18 @@ export interface Backend
     DiariesOfBackend,
     CoursesOfBackend,
     FsrsOfBackend,
+    RoutinesOfBackend,
+    GoalsOfBackend,
+    CatalogsOfBackend,
+    ReaderOfBackend,
     ContentSearchOfBackend,
     NotificationsOfBackend,
     WatchesOfBackend,
     FavoritesOfBackend,
     GraphOfBackend,
+    KnowledgeOfBackend,
+    AccountingDataOfBackend,
+    LibraryOfBackend,
     MarkdownOfBackend,
     ReactionsOfBackend,
     TimeOfBackend,
@@ -134,8 +163,11 @@ export interface Backend
     TripsOfBackend,
     BoardFormsOfBackend,
     BoardAutomationsOfBackend,
+    ComputedOfBackend,
+    BookingsOfBackend,
     WikiRevisionsOfBackend,
     StarterTemplatesOfBackend,
+    MigrationsOfBackend,
     ServerAuthorityOfBackend {
   // The reader and the people around them.
   me(): Promise<User>;
@@ -375,6 +407,8 @@ export interface Backend
   enter?(workspaceId: string): void;
   /** Self-hosted same-origin vector basemap routing metadata (`ClientConfig`). */
   mapBasemap?(): Promise<MapBasemapConfig>;
+  /** Submits zero-script native in-app feedback directly to fvoci's backend. */
+  submitFeedback?(request: FeedbackSubmissionRequest): Promise<FeedbackSubmitted>;
 }
 
 export interface MapBasemapConfig {

@@ -5,6 +5,7 @@
  */
 import type {
   AdminPrivilegePage,
+  FeedbackPage,
   MailSuppression,
   MailSuppressionLookup,
   MailSuppressionPage,
@@ -20,11 +21,16 @@ import type {
   OperatorUserSearchResponse,
   PersonalDataPackage,
   PrivacyDestructionPage,
+  SignupValve,
+  SignupValveState,
+  WaitlistPage,
 } from '../state/compliance-types.ts';
 import type {
   EntitlementGrantRequest,
   OperatorOrgEntitlements,
   OperatorProductStats,
+  OperatorSecretModules,
+  OperatorSecretModulesRequest,
 } from '../state/plan-types.ts';
 
 import type { Schemas } from './convert.ts';
@@ -122,6 +128,25 @@ export class ServerOperatorAdmin implements OperatorAdminApi {
     );
   }
 
+  orgSecretModules(orgId: string): Promise<OperatorSecretModules> {
+    return this.#http.request<Schemas['OperatorSecretModules']>(
+      '/api/v1/operator/orgs/{orgId}/secret-modules',
+      { orgId },
+    );
+  }
+
+  setOrgSecretModules(
+    orgId: string,
+    request: OperatorSecretModulesRequest,
+  ): Promise<OperatorSecretModules> {
+    const json: Schemas['OperatorSecretModulesRequest'] = request;
+    return this.#http.request<Schemas['OperatorSecretModules']>(
+      '/api/v1/operator/orgs/{orgId}/secret-modules',
+      { orgId },
+      { method: 'PUT', json },
+    );
+  }
+
   productStats(days = 30): Promise<OperatorProductStats> {
     return this.#http.request<Schemas['OperatorProductStats']>(
       '/api/v1/operator/stats',
@@ -210,6 +235,53 @@ export class ServerOperatorAdmin implements OperatorAdminApi {
       '/api/v1/operator/mail-suppressions/{suppressionId}/lift',
       { suppressionId },
       { method: 'POST', json },
+    );
+  }
+
+  signupValve(): Promise<SignupValveState> {
+    return this.#http.request<Schemas['SignupValveState']>('/api/v1/operator/signup-valve');
+  }
+
+  updateSignupValve(valve: SignupValve, reason: string): Promise<SignupValveState> {
+    const json: Schemas['UpdateSignupValveRequest'] = { valve, reason };
+    return this.#http.request<Schemas['SignupValveState']>(
+      '/api/v1/operator/signup-valve',
+      {},
+      { method: 'PUT', json },
+    );
+  }
+
+  listWaitlist(query: OperatorRegisterQuery = {}): Promise<WaitlistPage> {
+    return this.#http.request<Schemas['WaitlistPage']>(
+      '/api/v1/operator/waitlist',
+      {},
+      { query: { limit: query.limit, before: query.before } },
+    );
+  }
+
+  async eraseWaitlistEntry(entryId: string, reason: string): Promise<void> {
+    const json: Schemas['OperatorReasonRequest'] = { reason };
+    await this.#http.request(
+      '/api/v1/operator/waitlist/{waitlistEntryId}',
+      { waitlistEntryId: entryId },
+      { method: 'DELETE', json },
+    );
+  }
+
+  listFeedback(query: OperatorRegisterQuery = {}): Promise<FeedbackPage> {
+    return this.#http.request<Schemas['FeedbackPage']>(
+      '/api/v1/operator/feedback',
+      {},
+      { query: { limit: query.limit, before: query.before } },
+    );
+  }
+
+  async deleteFeedbackEntry(feedbackId: string, reason: string): Promise<void> {
+    const json: Schemas['OperatorReasonRequest'] = { reason };
+    await this.#http.request(
+      '/api/v1/operator/feedback/{feedbackId}',
+      { feedbackId },
+      { method: 'DELETE', json },
     );
   }
 }

@@ -29,8 +29,10 @@
   import DavTokensSection from '$lib/features/account/DavTokensSection.svelte';
   import LinkedSignIns from '$lib/features/account/LinkedSignIns.svelte';
   import OrganizationLeaving from '$lib/features/account/OrganizationLeaving.svelte';
+  import PasskeysSection from '$lib/features/account/PasskeysSection.svelte';
   import { leavableOrganizations } from '$lib/features/account/organization-leaving.ts';
   import PersonalPrivacySection from '$lib/features/account/PersonalPrivacySection.svelte';
+  import { confirmPassword } from '$lib/state/account.ts';
   import type { NewApiToken } from '$lib/state/api-tokens.ts';
   import type { NewDavToken } from '$lib/state/dav-tokens.ts';
   import {
@@ -65,8 +67,10 @@
     linkedAsked: boolean;
     /** The privacy part was asked for by name (the yearly privacy notice's link). */
     privacyAsked?: boolean;
+    /** The security part (the passkeys) was asked for by name (`/?settings=security`). */
+    securityAsked?: boolean;
     /** Asks for the account to be deleted. */
-    onDelete: (username: string, password: string) => Promise<void>;
+    onDelete: (username: string, password: string, immediate?: boolean) => Promise<void>;
     /** The reader left the organization. */
     onLeft: (orgId: string) => void;
   }
@@ -82,6 +86,7 @@
     justLinked,
     linkedAsked,
     privacyAsked = false,
+    securityAsked = false,
     onDelete,
     onLeft,
   }: Props = $props();
@@ -158,6 +163,12 @@
     {justLinked}
     reveal={linkedAsked}
   />
+  <PasskeysSection
+    security={() => currentAccount.security()}
+    {signedIn}
+    confirmPassword={(password: string) => signedIn(() => confirmPassword(workspace, password))}
+    reveal={securityAsked}
+  />
   <ApiTokensSection
     read={() => signedIn(() => currentAccount.apiTokens.list())}
     issue={(token: NewApiToken) => signedIn(() => currentAccount.apiTokens.issue(token))}
@@ -197,13 +208,23 @@
   />
 {/if}
 {#if workspace.me && privacy}
+  {@const currentPrivacy = privacy}
   <PersonalPrivacySection
     me={workspace.me}
     locale={workspace.locale}
     timeZone={workspace.regional.timeZone}
-    exportPersonalData={() => signedIn(() => privacy.personalData())}
+    exportPersonalData={() => signedIn(() => currentPrivacy.personalData())}
+    exportPersonalArchive={currentPrivacy.exportPersonalArchive
+      ? () =>
+          signedIn(
+            () =>
+              currentPrivacy.exportPersonalArchive?.() ??
+              Promise.reject(new Error('Personal archive export unavailable')),
+          )
+      : undefined}
+    confirmPassword={(pw: string) => signedIn(() => confirmPassword(workspace, pw))}
     readCollectionNotice={() =>
-      signedIn(() => privacy.personalData()).then((pkg) => pkg.collectionNotice)}
+      signedIn(() => currentPrivacy.personalData()).then((pkg) => pkg.collectionNotice)}
     reveal={privacyAsked}
   />
 {/if}

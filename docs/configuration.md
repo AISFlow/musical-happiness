@@ -245,6 +245,7 @@ Cloudflare R2는 같은 규칙이 기본으로 7일이다. 다른 S3 호환 저�
 | 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
 |---|---|---|---|---|
 | `allow_public_links` | `FVOCI_ALLOW_PUBLIC_LINKS` | 참·거짓 | `false` | 참이면 보드와 위키를 읽기 토큰으로 공개 공유할 수 있다. 거짓이면 어느 읽기 토큰도 맞지 않는다 |
+| `feedback_form_token` | `FVOCI_FEEDBACK_FORM_TOKEN` | 문자열 | `""` | 비어 있지 않으면 앱 안의 네이티브 피드백(`POST /api/v1/feedback`)을 저장하면서 해당 보드 접수 폼으로도 함께 전달한다 |
 | `feature_flags` | — | 문자열에서 문자열로의 객체 | `{}` | 웹앱에 넘기는 기능 표시(`getClientConfig`의 `featureFlags`) |
 | `name_display` | `FVOCI_NAME_DISPLAY` | 문자열 | `"username"` | 웹앱이 다른 사용자의 이름을 보이는 방식(`getClientConfig`의 `nameDisplay`) |
 | `show_email_addresses` | `FVOCI_SHOW_EMAIL_ADDRESSES` | 참·거짓 | `false` | 사용자 목록에 이메일을 싣는지 |
@@ -400,6 +401,15 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 | `google_static_maps_api_url` | `FVOCI_GOOGLE_STATIC_MAPS_API_URL` | 문자열 | `"https://maps.googleapis.com"` | Google Maps Static API 기준 주소(`https://호스트[:포트]`, `http`는 루프백 IP만 허용) |
 | `geo_requests_per_user_hour` | `FVOCI_GEO_REQUESTS_PER_USER_HOUR` | 정수 | `60` | 운영자 키 사용 시 한 사람이 한 시간에 할 수 있는 지리 프록시 요청 수. 넘으면 429와 `Retry-After`. `0`이면 한도가 없다 |
 | `geo_requests_per_org_hour` | `FVOCI_GEO_REQUESTS_PER_ORG_HOUR` | 정수 | `300` | 운영자 키 사용 시 한 조직이 함께 한 시간에 할 수 있는 지리 프록시 요청 수. `0`이면 한도가 없다 |
+
+## 키: 회계 데이터 서비스 (운영자 전용 비밀 모듈)
+
+회계 데이터 모듈은 서버 운영자가 조직마다 켜는 비밀 모듈이다(`PUT /api/v1/operator/orgs/{orgId}/secret-modules`, 단계 인증과 사유, `operator_audit_log`). 요금제의 기능이 아니며 어느 등급도 켜지 않는다. 꺼진 조직에는 `/api/v1/w/{workspaceId}/accounting-data/*`가 없는 경로와 같은 404이고, 작업 공간·조직 목록에도 아무 표시가 없다. 데이터는 이 서버가 아니라 운영자가 따로 돌리는 읽기 전용 서비스에 있고, 서버는 그 서비스의 일반 HTTP 클라이언트일 뿐이다: 데이터셋·변수·표의 규칙은 이 저장소에 없다. 서버는 요청의 추출 명세만 보내고(작업 공간·보드·위키·개인 공간·일기의 내용, 사용자·조직의 식별자는 보내지 않는다), 리다이렉트를 따르지 않으며 프록시 환경 변수를 쓰지 않고, 연결 시마다 DNS 해석 결과를 검사해 링크 로컬·IMDS·미지정·멀티캐스트·브로드캐스트 주소를 막는다. 동시 요청은 전역·조직·사용자별 상한으로 제한하고(초과 시 429 `Retry-After`), 시간 제한은 상태·사전·계보 5초, 미리 보기 15초, 내보내기 30초이며 JSON 응답은 최대 4 MiB, 내보내기는 50 MiB까지다. 서비스가 답하지 않거나 이상한 답을 주면 503이며 서비스의 주소·토큰·오류 본문은 응답과 로그에 나오지 않는다.
+
+| 키 | 환경 변수 | 형 | 기본값 | 뜻 |
+|---|---|---|---|---|
+| `accounting_data_url` | `FVOCI_ACCOUNTING_DATA_URL` | 문자열 | `""` | 회계 데이터 서비스의 주소(`https://호스트[:포트]`, 로컬 루프백 `127.0.0.1`·`[::1]`·`localhost`에 한해 `http://` 허용; 경로·질의·자격 및 링크 로컬/미지정/멀티캐스트/브로드캐스트 주소 금지). 시작할 때 한 번 읽고 검사하며 요청이 바꾸지 못한다. 비우면 모듈의 상태가 `configured: false`다 |
+| `accounting_data_token` | `FVOCI_ACCOUNTING_DATA_TOKEN` | 문자열 | `""` | 서비스에 `Authorization: Bearer`로 보내는 토큰. 주소와 함께만 쓴다(한쪽만 있으면 시작 오류). 공백 없는 출력 가능 ASCII 32–4096자(서비스가 요구하는 길이)이며 로그·오류·`Debug`에 남기지 않는다 |
 
 ## 키: 조직의 요금제
 

@@ -151,12 +151,11 @@ impl Server {
         // Before any request: what is left over from a run that stopped is nobody's.
         clean_up_uploads(&app).await;
         search::settle_at_start(&app).await?;
-        // The bodies of documents that a run that ended did not write to their cards,
-        // in the background: each takes the worker's time, which a start does not wait
-        // for.
+        // Warm the Korean analyzer dictionary and recover interrupted collab docs in background.
         #[expect(clippy::disallowed_methods, reason = "startup cross-org recovery")]
         let everyone = app.housekeeping();
         app.spawn_background(async move {
+            app::ready_papers(&everyone).await;
             everyone.collab().recover(&everyone).await;
         });
         #[expect(clippy::disallowed_methods, reason = "startup temp sweep")]
@@ -209,15 +208,12 @@ impl Server {
     pub fn router(&self) -> Router {
         let measured = self.app.metrics().is_kept();
         let api = api::router(&self.app)
-            .route_layer(middleware::from_fn_with_state(
-                self.app.clone(),
-                api::run_to_completion,
-            ))
             // Under the API prefix nothing is ever answered with the web app's page.
             .fallback(api_not_found)
             .method_not_allowed_fallback(method_not_allowed)
-            // Nor with an error in the framework's words.
-            .layer(middleware::from_fn(error_response::problems_only));
+            // Nor with an error in the framework's words, nor kept in any cache.
+            .layer(middleware::from_fn(error_response::problems_only))
+            .layer(middleware::from_fn(api::mark_not_cacheable));
         let api = if self.app.config().compress_responses {
             api.layer(compression())
                 .layer(middleware::from_fn(identity_is_always_acceptable))
@@ -231,7 +227,7 @@ impl Server {
         let routes = Router::new()
             .nest(api::PREFIX, api)
             .nest(api::geo_tiles::PREFIX, geo_tiles)
-            .merge(api::non_api_routes())
+            .merge(api::zotero_downloads::beside_api())
             .route("/ws", get(handle_websocket))
             .merge(problems::routes())
             .method_not_allowed_fallback(method_not_allowed)
@@ -369,6 +365,7 @@ impl Server {
         let telling = app::start_notification_upkeep(&self.app);
         let stop = CancellationToken::new();
         let posting = app::start_webhook_upkeep(&self.app, &stop);
+        let papers = app::start_paper_ingest_upkeep(self.app.clone(), stop.clone());
         let mail_upkeep = app::start_mail_upkeep(&self.app);
 
         let service = self
@@ -439,7 +436,7 @@ impl Server {
         uploads.cancel().await;
         restock.cancel().await;
         search::stop_upkeep(search).await;
-        for upkeep in [telling, posting].into_iter().flatten() {
+        for upkeep in [telling, posting, Some(papers)].into_iter().flatten() {
             upkeep.cancel().await;
         }
         mail_upkeep.cancel().await;

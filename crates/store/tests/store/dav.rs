@@ -7,18 +7,14 @@ use fvoci_model::dav::library_item::{
 use fvoci_model::dav::{
     DAV_MAX_PROPS_BYTES_PER_NODE, DavNodeKind, DavTokenScope, DavTokenScopes, DavWriteGuard,
 };
-use fvoci_model::library_sync::{
-    AnnotationColor, AnnotationPosition, AnnotationType, LibraryCollection, LibraryTag,
-    SyncAnnotationInput, ZoteroVersion,
-};
-use fvoci_model::{BlobKey, Sha256Digest, Workspace, new_id};
-use fvoci_store::dav::library_sync::UpsertLibraryItemSync;
+use fvoci_model::{BlobKey, Block, BlockType, Sha256Digest, Workspace, WorkspaceRole, new_id};
 use fvoci_store::dav::props::DavLivePropPatch;
 use fvoci_store::dav::{
     CommitDavShortHit, CommitDavUploaded, CopyDavParams, CopyMoveOutcome, DavLockOutcome,
     DavLockPlace, DavPropOp, DavTokenIssuance, MoveDavParams, NewDavLock, NewDavTokenRow,
     PutEmptyDav,
 };
+use fvoci_store::paper::{IngestJobKind, NewPaperCitation, prepare_pages_for_storage};
 use fvoci_store::{Departure, LooseState, Store, StoreError, WorkspaceTrashing};
 
 use crate::common;
@@ -64,10 +60,8 @@ pub(crate) async fn seed_for_tenancy(
         )
         .await
         .expect("dav token stored");
-    assert!(
-        matches!(issued, DavTokenIssuance::Issued(_)),
-        "seed dav token must be issued"
-    );
+    let issued = matches!(issued, DavTokenIssuance::Issued(_));
+    assert!(issued, "the token is issued");
 
     let root = store
         .ensure_workspace_root(workspace_id, user_id)
@@ -86,6 +80,7 @@ pub(crate) async fn seed_for_tenancy(
         })
         .await
         .expect("empty dav resource");
+    the_pages_of(store, &put.node.id, &put.node.etag, username).await;
     store
         .proppatch_dav_node(
             &put.node.id,
@@ -118,22 +113,11 @@ pub(crate) async fn seed_for_tenancy(
     );
 
     common::works_in(store, workspace_id, user_id).await;
-    seed_library_for_tenancy(store, workspace_id, user_id, username, put.node.id).await;
-}
-
-async fn seed_library_for_tenancy(
-    store: &Store,
-    workspace_id: &str,
-    user_id: &str,
-    username: &str,
-    dav_node_id: String,
-) {
-    let item_key = ZoteroItemKey::parse("ABCD2345").expect("key");
     store
         .upsert_library_item(&UpsertLibraryItem {
             owner_id: user_id.to_owned(),
             library_id: ZoteroLibraryId::User(1),
-            item_key: item_key.clone(),
+            item_key: ZoteroItemKey::parse("ABCD2345").expect("key"),
             visibility: LibraryVisibility::Workspace(workspace_id.to_owned()),
             title: Some(format!("Paper by {username}")),
             authors: Some(vec![LibraryAuthor {
@@ -145,55 +129,48 @@ async fn seed_library_for_tenancy(
             doi: Some("10.1000/test".to_owned()),
             venue: Some("ICML".to_owned()),
             citekey: Some("kim2026".to_owned()),
-            dav_node_id: Some(dav_node_id),
+            dav_node_id: Some(put.node.id),
         })
         .await
         .expect("library item stored");
-    let att_key = ZoteroItemKey::parse("WXYZ6789").expect("att key");
-    let ann_key = ZoteroItemKey::parse("ANNT2345").expect("ann key");
-    let v1 = ZoteroVersion::try_from(1_i64).expect("v1");
+    a_card_citing(store, workspace_id, user_id).await;
+    crate::library_sync::seed_for_tenancy(store, user_id).await;
+}
+
+/// The papers' tables of a file: its pages, and its job in the queue.
+async fn the_pages_of(store: &Store, file: &str, etag: &str, username: &str) {
+    let pages = prepare_pages_for_storage(&[(1, format!("연구 보고서 {username}"))]);
+    let stored = store.replace_library_pages(file, etag, &pages).await;
+    assert!(stored.expect("pages"), "the file's pages are stored");
+    let queued = store.enqueue_library_ingest_job(file, etag, IngestJobKind::Reindex);
+    queued.await.expect("the file's job is queued");
+}
+
+/// A card of a new board citing the user's paper `ABCD2345`.
+async fn a_card_citing(store: &Store, workspace_id: &str, user_id: &str) {
+    let key = ZoteroItemKey::parse("ABCD2345").expect("key");
+    let board = &common::create_test_boards(store, workspace_id, user_id, 1).await[0];
+    let mut card = Block {
+        id: new_id(),
+        container_id: board.id.clone(),
+        block_type: BlockType::Card,
+        ..Block::default()
+    };
+    common::insert_blocks(store, std::slice::from_mut(&mut card), user_id).await;
     store
-        .advance_library_sync_cursor(user_id, ZoteroLibraryId::User(1), v1)
-        .await
-        .expect("cursor stored");
-    let collections = [LibraryCollection::try_new(
-        ZoteroItemKey::parse("COLL2345").expect("col key"),
-        "Reading",
-    )
-    .expect("collection")];
-    let tags = [LibraryTag::parse("ml").expect("tag")];
-    store
-        .upsert_library_item_sync(&UpsertLibraryItemSync {
-            owner_id: user_id,
-            library_id: ZoteroLibraryId::User(1),
-            item_key: &item_key,
-            item_version: v1,
-            attachment_key: Some(&att_key),
-            collections: &collections,
-            tags: &tags,
+        .create_paper_citation(&NewPaperCitation {
+            container_id: &board.id,
+            block_id: &card.id,
+            item_ref: Some((user_id, ZoteroLibraryId::User(1), &key)),
+            dav_node_id: None,
+            page_number: Some(1),
+            quote: Some("핵심 인용 문장"),
+            actor_id: user_id,
+            workspace_id,
+            actor_role: WorkspaceRole::Member,
         })
         .await
-        .expect("item sync stored");
-    store
-        .upsert_library_annotations(
-            user_id,
-            ZoteroLibraryId::User(1),
-            &[SyncAnnotationInput {
-                item_key,
-                annotation_key: ann_key,
-                attachment_key: Some(att_key),
-                annotation_type: AnnotationType::Highlight,
-                text: Some("Important theorem".to_owned()),
-                comment: None,
-                color: Some(AnnotationColor::parse("#ffd400").expect("color")),
-                page_label: Some("3".to_owned()),
-                sort_index: Some("00002|000100|00001".to_owned()),
-                position: AnnotationPosition::try_new(2, Vec::new(), None, None).expect("pos"),
-                item_version: v1,
-            }],
-        )
-        .await
-        .expect("annotation stored");
+        .expect("paper citation");
 }
 
 async fn seed_uploaded_pdf(
@@ -362,6 +339,7 @@ async fn dav_tree_dedup_copy_move_delete_and_reconciliation() {
     assert_eq!(drift.total_abs_drift_bytes, 0, "drift: {drift:?}");
     verify_move_and_delete(
         &test,
+        &user_id,
         &root.id,
         &report_id,
         &copied_node.id,
@@ -372,8 +350,17 @@ async fn dav_tree_dedup_copy_move_delete_and_reconciliation() {
     test.teardown().await;
 }
 
+/// The references of `blob_id` and the organization's bytes are `refs` and `bytes`.
+async fn assert_held(store: &Store, blob_id: &str, refs: i64, bytes: i64, after: &str) {
+    let rc = store.blob_ref_count(blob_id).await.expect("rc");
+    assert_eq!(rc, Some(refs), "references after {after}");
+    let used = store.org_storage_counters().await.expect("cnt").used_bytes;
+    assert_eq!(used, bytes, "bytes after {after}");
+}
+
 async fn verify_move_and_delete(
     store: &Store,
+    user_id: &str,
     root_id: &str,
     report_id: &str,
     copied_id: &str,
@@ -386,6 +373,7 @@ async fn verify_move_and_delete(
             dest_parent_id: root_id,
             dest_name: "duplicate.pdf",
             overwrite: true,
+            actor_id: user_id,
             guard: FREE,
         })
         .await
@@ -394,37 +382,84 @@ async fn verify_move_and_delete(
         matches!(moved, CopyMoveOutcome::Done { created: false, .. }),
         "move overwriting existing file must report created=false"
     );
+    // The replaced file went to the Trash, as a DELETE sends it: its reference and its
+    // bytes stay until it is purged.
+    let target = fvoci_store::dav::DavTrashTarget::Personal(user_id);
+    let trashed = store
+        .list_deleted_dav_nodes(target, None)
+        .await
+        .expect("trash");
+    let [replaced] = trashed.as_slice() else {
+        panic!("the replaced duplicate is in the trash: {trashed:?}");
+    };
     assert_eq!(
-        store.blob_ref_count(blob_id).await.expect("rc"),
-        Some(2),
-        "move replacing duplicate drops ref_count to 2"
+        replaced.name, "duplicate.pdf",
+        "the trash holds the replaced file"
+    );
+    assert_held(
+        store,
+        blob_id,
+        3,
+        12_288,
+        "move replacing duplicate, kept in the trash",
+    )
+    .await;
+    let del1 = store
+        .delete_dav_node(report_id, user_id, &FREE)
+        .await
+        .expect("del1");
+    assert!(
+        del1.zeroed_blob_paths.is_empty(),
+        "soft-delete retains blob"
+    );
+    assert_held(store, blob_id, 3, 12_288, "soft-delete").await;
+    let del2 = store
+        .delete_dav_node(copied_id, user_id, &FREE)
+        .await
+        .expect("del2");
+    assert!(
+        del2.zeroed_blob_paths.is_empty(),
+        "soft-delete retains blob"
     );
     assert_eq!(
         store.org_storage_counters().await.expect("cnt").used_bytes,
-        8192,
-        "move replacing duplicate frees 4096 bytes"
+        12_288,
+        "second soft-delete retains org storage quota"
     );
-    let del1 = store.delete_dav_node(report_id, &FREE).await.expect("del1");
-    assert_eq!(
-        del1.zeroed_blob_paths,
-        Vec::<String>::new(),
-        "blob still referenced by second node"
+    let p0 = store
+        .purge_deleted_dav_node(target, &replaced.id)
+        .await
+        .expect("p0")
+        .expect("p0 some");
+    assert!(p0.zeroed_blob_paths.is_empty(), "two nodes still hold blob");
+    let p1 = store
+        .purge_deleted_dav_node(target, report_id)
+        .await
+        .expect("p1")
+        .expect("p1 some");
+    assert!(
+        p1.zeroed_blob_paths.is_empty(),
+        "second node still holds blob"
     );
-    let del2 = store.delete_dav_node(copied_id, &FREE).await.expect("del2");
+    let p2 = store
+        .purge_deleted_dav_node(target, copied_id)
+        .await
+        .expect("p2")
+        .expect("p2 some");
     assert_eq!(
-        del2.zeroed_blob_paths,
+        p2.zeroed_blob_paths,
         vec![blob_path.to_owned()],
-        "last node deletion dooms the blob"
+        "last purge dooms blob"
     );
     assert_eq!(
         store.blob_ref_count(blob_id).await.expect("rc"),
         None,
-        "blob row removed at ref_count 0"
+        "blob removed at ref 0"
     );
     assert_eq!(
         store.org_storage_counters().await.expect("cnt").used_bytes,
         0,
-        "all logical bytes freed"
+        "all bytes freed"
     );
 }
 
@@ -802,6 +837,8 @@ pub(crate) fn moving<'a>(
         dest_parent_id,
         dest_name,
         overwrite: false,
+        // It replaces nothing, so nobody deletes anything by it.
+        actor_id: "",
         guard: FREE,
     }
 }
@@ -901,9 +938,6 @@ async fn a_member_who_leaves_takes_their_drive_and_device_tokens_along() {
         ("dav_tokens", "user_id"),
         ("dav_locks", "owner_user_id"),
         ("library_items", "owner_id"),
-        ("library_sync_cursors", "owner_id"),
-        ("library_item_sync", "owner_id"),
-        ("library_annotations", "owner_id"),
     ] {
         let left = test
             .texts_unchecked(&format!(

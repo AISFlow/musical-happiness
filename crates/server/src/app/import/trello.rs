@@ -33,10 +33,11 @@ use super::summary::{
     BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, truncate_chars,
 };
 use super::trello_wire::{
-    TRELLO_LIMIT_PREFIX, TrelloAction, TrelloAttachment, TrelloBoard, TrelloCard, TrelloCheckItem,
-    TrelloChecklist, TrelloLabel, TrelloList,
+    TRELLO_LIMIT_PREFIX, TrelloAction, TrelloAttachment, TrelloAuthorBuilder, TrelloBoard,
+    TrelloCard, TrelloCheckItem, TrelloChecklist, TrelloLabel, TrelloList, check_trello_counts,
+    too_many,
 };
-use crate::error::{AppError, Reason};
+use crate::error::AppError;
 
 /// Rotating option colors assigned to Trello lists.
 const LIST_COLORS: [PropertyColor; 9] = [
@@ -80,12 +81,16 @@ pub(crate) fn convert_trello_bytes(
     limits: &BundleLimits,
 ) -> Result<StagedArchive, AppError> {
     let board = decode_trello_board(bytes, limits)?;
-    let lists = board.lists.map_or_default(|b| b.0);
-    let cards = board.cards.map_or_default(|b| b.0);
-    let labels = board.labels.0;
-    let checklists = board.checklists.0;
-    let actions = board.actions.0;
+    let (lists, cards, labels, checklists, members, actions) = (
+        board.lists.map_or_default(|b| b.0),
+        board.cards.map_or_default(|b| b.0),
+        board.labels.0,
+        board.checklists.0,
+        board.members.0,
+        board.actions.0,
+    );
     check_trello_counts(&lists, &labels, &cards, &checklists, &actions, limits)?;
+    let mut authors = TrelloAuthorBuilder::from_members(&members);
 
     let mut summary = ImportSummary::new(ImportFormat::Trello);
     let mut body_budget = BodyBudget::default();
@@ -121,7 +126,14 @@ pub(crate) fn convert_trello_bytes(
         due_prop_id: due_prop_id.as_deref(),
         checklists: &checklists_by_card,
     };
-    let built_cards = build_cards(cards, &mapping, limits, &mut body_budget, &mut summary)?;
+    let built_cards = build_cards(
+        cards,
+        &mapping,
+        limits,
+        &mut body_budget,
+        &mut summary,
+        &mut authors,
+    )?;
 
     let comment_blocks = build_comments(
         &board_id,
@@ -130,6 +142,7 @@ pub(crate) fn convert_trello_bytes(
         limits,
         &mut body_budget,
         &mut summary,
+        &mut authors,
     )?;
 
     let view = build_board_view(
@@ -159,6 +172,7 @@ pub(crate) fn convert_trello_bytes(
             files: Vec::new(),
         }],
         summary,
+        authors: authors.finish(),
     })
 }
 
@@ -204,63 +218,6 @@ fn build_trello_container(
         card_properties,
         ..Container::default()
     }
-}
-
-fn check_trello_counts(
-    lists: &[TrelloList],
-    labels: &[TrelloLabel],
-    cards: &[TrelloCard],
-    checklists: &[TrelloChecklist],
-    actions: &[TrelloAction],
-    limits: &BundleLimits,
-) -> Result<(), AppError> {
-    if lists.len() > limits.max_trello_lists {
-        return Err(too_many("Trello lists", limits.max_trello_lists));
-    }
-    if labels.len() > limits.max_trello_labels {
-        return Err(too_many("Trello labels", limits.max_trello_labels));
-    }
-    if cards.len() > limits.max_trello_cards {
-        return Err(too_many("Trello cards", limits.max_trello_cards));
-    }
-    if checklists.len() > limits.max_trello_checklists {
-        return Err(too_many("Trello checklists", limits.max_trello_checklists));
-    }
-    let check_items: usize = checklists.iter().fold(0_usize, |acc, list| {
-        acc.saturating_add(list.check_items.0.len())
-    });
-    if check_items > limits.max_trello_check_items {
-        return Err(too_many(
-            "Trello checklist items",
-            limits.max_trello_check_items,
-        ));
-    }
-    let attachments: usize = cards.iter().fold(0_usize, |acc, card| {
-        acc.saturating_add(card.attachments.0.len())
-    });
-    if attachments > limits.max_trello_attachments {
-        return Err(too_many(
-            "Trello attachments",
-            limits.max_trello_attachments,
-        ));
-    }
-    let comments = actions
-        .iter()
-        .filter(|action| action.action_type == "commentCard")
-        .count();
-    if comments > limits.max_trello_comments {
-        return Err(too_many("Trello comments", limits.max_trello_comments));
-    }
-    Ok(())
-}
-
-fn too_many(what: &str, limit: usize) -> AppError {
-    let limit_u64 = u64::try_from(limit).unwrap_or(u64::MAX);
-    AppError::too_large(
-        format_args!("Trello export has more than {limit} {what}"),
-        limit_u64,
-    )
-    .with_reason(Reason::ArchiveTooLarge)
 }
 
 struct SelectProperty {
@@ -310,10 +267,8 @@ fn build_list_property(
     }
 
     let definition = CardPropertyDefinition {
-        id: prop_id.clone(),
-        name: "Status".to_owned(),
-        property_type: PropertyType::Select,
         options,
+        ..CardPropertyDefinition::new(prop_id.clone(), "Status".to_owned(), PropertyType::Select)
     };
     (
         SelectProperty {
@@ -380,10 +335,12 @@ fn build_label_property(
         options.push(PropertyOption::new(opt_id, display, color));
     }
     let definition = CardPropertyDefinition {
-        id: prop_id.clone(),
-        name: "Labels".to_owned(),
-        property_type: PropertyType::MultiSelect,
         options,
+        ..CardPropertyDefinition::new(
+            prop_id.clone(),
+            "Labels".to_owned(),
+            PropertyType::MultiSelect,
+        )
     };
     Ok((
         Some((prop_id.clone(), definition)),
@@ -467,6 +424,7 @@ fn build_cards(
     limits: &BundleLimits,
     body_budget: &mut BodyBudget,
     summary: &mut ImportSummary,
+    authors: &mut TrelloAuthorBuilder,
 ) -> Result<BuiltCards, AppError> {
     let CardMapping {
         board_id,
@@ -498,6 +456,7 @@ fn build_cards(
             continue;
         }
         let card_id = new_id();
+        authors.record_card(&card_id, &card);
         let title = normalize_title(&card.name, "Untitled card", summary);
         let properties = build_card_properties(
             &card,
@@ -761,6 +720,7 @@ fn build_comments(
     limits: &BundleLimits,
     body_budget: &mut BodyBudget,
     summary: &mut ImportSummary,
+    authors: &mut TrelloAuthorBuilder,
 ) -> Result<Vec<Block>, AppError> {
     let mut comments: Vec<(i64, TrelloAction)> = actions
         .into_iter()
@@ -803,10 +763,6 @@ fn build_comments(
                     })
             })
             .unwrap_or("알 수 없음");
-
-        // Never link external authors to fvoci accounts (prevents author spoofing and
-        // cross-workspace account enumeration); preserve the source display name as text
-        // only while the DB author is always the authenticated importer.
         let safe_author = truncate_chars(author, 100);
         let mut nodes = vec![text_paragraph(&format!("가져옴: {safe_author}"))];
         if !text.is_empty() {
@@ -824,8 +780,10 @@ fn build_comments(
         }
         let body = blocks_to_body(nodes)?;
         body_budget.charge(body.as_ref())?;
+        let comment_id = new_id();
+        authors.record_comment(&comment_id, action.member_creator.as_ref());
         blocks.push(Block {
-            id: new_id(),
+            id: comment_id,
             container_id: board_id.to_owned(),
             parent_id: parent_id.clone(),
             block_type: BlockType::Comment,

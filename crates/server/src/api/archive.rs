@@ -1,5 +1,7 @@
 //! Exporting and importing archives of boards and wikis.
 
+mod obsidian;
+
 use axum::Extension;
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Path, State};
@@ -46,6 +48,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_export_container_markdown))
         .routes(routes!(handle_export_workspace))
         .routes(routes!(handle_import))
+        .merge(obsidian::routes())
 }
 
 /// Export a board or a wiki
@@ -351,13 +354,19 @@ async fn handle_export_workspace(
 )]
 async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
     let ws = ws.require_no_guest()?;
-    let user_id = ws.caller.user_id.clone();
     // Membership is checked before reading the body; the upload belongs to this workspace.
     let ImportRequest { upload_id, format } = decode_object(&body)?;
+    import_uploaded(ws, &upload_id, format).await
+}
+
+/// Imports the upload `upload_id` of the caller, of `format`, into the workspace of `ws`,
+/// as `importArchive` does, and answers with what it made.
+async fn import_uploaded(ws: InWorkspace, upload_id: &str, format: ImportFormat) -> ApiResult {
+    let user_id = ws.caller.user_id.clone();
     // Verify ownership, workspace, liveness, and purpose BEFORE acquiring an import slot
     // so another user's upload is always 404 even when the server is busy, and a 429
     // refusal never closes the caller's uploaded archive.
-    let preview = ws.app.workspace_upload(&upload_id, &user_id).await?;
+    let preview = ws.app.workspace_upload(upload_id, &user_id).await?;
     if preview.closed_at.is_some() {
         return Err(AppError::not_found("upload"));
     }
@@ -371,7 +380,7 @@ async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
     let slot = ws.app.start_import(&user_id)?;
     let (upload, archive_path) = ws
         .app
-        .claim_import_upload(&upload_id, &user_id, &ws.workspace_id)
+        .claim_import_upload(upload_id, &user_id, &ws.workspace_id)
         .await?;
     let app = ws.app.clone();
     // Run inside `spawn_tracked` so a client disconnect mid-import never drops an

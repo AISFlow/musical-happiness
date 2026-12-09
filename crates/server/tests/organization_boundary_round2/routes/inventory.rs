@@ -1,10 +1,47 @@
 //! Inventory of every operation under `/w/{workspaceId}`.
 
+#[path = "inventory_tail.rs"]
+mod inventory_tail;
+
+pub(in super::super) fn workspace_routes()
+-> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
+    WORKSPACE_ROUTES_HEAD
+        .iter()
+        .chain(inventory_tail::WORKSPACE_ROUTES_TAIL.iter())
+        .chain(super::reach::LIBRARY_ROUTES.iter())
+}
+
+// The front matter of a page, and the mentions of a note that no link names.
+const PAGE_PROPERTIES: &str = "/wikis/{wikiId}/pages/{pageId}/properties";
+const UNLINKED_MENTIONS: &str = "/blocks/{blockId}/unlinked-mentions";
+const LINK_MENTION: &str = "/blocks/{blockId}/unlinked-mentions/link";
+
 // Method, path suffix, operation ID: every operation under `/w/{workspaceId}`, also
 // compared against the published contract. A parameter of the path is filled in with an
 // identifier of nothing; `{partNumber}` with 1, `{emoji}` with 👍.
-pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
+pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
     ("GET", "", "getWorkspace"),
+    ("GET", "/accounting-data/status", "getAccountingDataStatus"),
+    (
+        "GET",
+        "/accounting-data/dictionary",
+        "getAccountingDictionary",
+    ),
+    (
+        "POST",
+        "/accounting-data/preview",
+        "previewAccountingExtraction",
+    ),
+    (
+        "POST",
+        "/accounting-data/export-to-drive",
+        "exportAccountingExtraction",
+    ),
+    (
+        "POST",
+        "/accounting-data/lineage",
+        "resolveAccountingLineage",
+    ),
     (
         "GET",
         "/containers/{containerId}/teams",
@@ -33,6 +70,8 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/archive/export", "exportWorkspaceArchive"),
     ("POST", "/archive/import", "importArchive"),
+    ("POST", "/migrations/inspect", "inspectMigration"),
+    ("POST", "/migrations/commit", "commitMigration"),
     ("GET", "/audit", "getWorkspaceAudit"),
     ("POST", "/boards", "createBoard"),
     ("POST", "/boards/preview-spreadsheet", "previewSpreadsheet"),
@@ -262,6 +301,19 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/templates", "getTemplates"),
     ("POST", "/starter-templates", "createStarterTemplate"),
     ("GET", "/trash/containers", "getDeletedContainers"),
+    ("DELETE", "/trash", "emptyWorkspaceTrash"),
+    (
+        "DELETE",
+        "/trash/containers/{containerId}",
+        "purgeDeletedContainer",
+    ),
+    ("GET", "/trash/files", "getDeletedDavNodes"),
+    (
+        "POST",
+        "/trash/files/{nodeId}/restore",
+        "restoreDeletedDavNode",
+    ),
+    ("DELETE", "/trash/files/{nodeId}", "purgeDeletedDavNode"),
     ("OPTIONS", "/uploads", "tusOptions"),
     ("POST", "/uploads", "tusCreate"),
     ("DELETE", "/uploads/{uploadId}", "tusTerminate"),
@@ -278,6 +330,28 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/wikis/{wikiId}/pages/{pageId}", "getPage"),
     ("PATCH", "/wikis/{wikiId}/pages/{pageId}", "patchPage"),
     ("DELETE", "/wikis/{wikiId}/pages/{pageId}", "deletePage"),
+    ("GET", PAGE_PROPERTIES, "getPageProperties"),
+    ("PUT", PAGE_PROPERTIES, "putPageProperties"),
+    (
+        "POST",
+        "/wikis/{wikiId}/pages/from-stub",
+        "createPageFromStub",
+    ),
+    (
+        "GET",
+        "/wikis/{wikiId}/export-obsidian.zip",
+        "exportObsidianVault",
+    ),
+    ("POST", "/wikis/import-obsidian", "importObsidianVault"),
+    ("POST", "/notes/query", "queryNotes"),
+    ("GET", UNLINKED_MENTIONS, "getUnlinkedMentions"),
+    ("POST", LINK_MENTION, "linkUnlinkedMention"),
+    (
+        "GET",
+        "/boards/{boardId}/views/{viewId}/export-canvas",
+        "exportCanvas",
+    ),
+    ("POST", "/boards/{boardId}/import-canvas", "importCanvas"),
     (
         "GET",
         "/wikis/{wikiId}/pages/{pageId}/comments",
@@ -492,507 +566,5 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
         "POST",
         "/courses/{courseId}/units/{unitId}/restore",
         "restoreUnit",
-    ),
-    ("GET", "/courses/{courseId}/progress", "getMyCourseProgress"),
-    (
-        "PUT",
-        "/courses/{courseId}/units/{unitId}/progress",
-        "putUnitProgress",
-    ),
-    (
-        "GET",
-        "/courses/{courseId}/progress/summary",
-        "getCourseProgressSummary",
-    ),
-    ("GET", "/courses/{courseId}/meetings", "listCourseMeetings"),
-    (
-        "POST",
-        "/courses/{courseId}/meetings",
-        "createCourseMeeting",
-    ),
-    (
-        "PATCH",
-        "/courses/{courseId}/meetings/{meetingId}",
-        "patchCourseMeeting",
-    ),
-    (
-        "DELETE",
-        "/courses/{courseId}/meetings/{meetingId}",
-        "deleteCourseMeeting",
-    ),
-    (
-        "PUT",
-        "/courses/{courseId}/meetings/{meetingId}/attendance/{userId}",
-        "putMeetingAttendance",
-    ),
-    ("GET", "/courses/{courseId}/exams", "listCourseExams"),
-    ("POST", "/courses/{courseId}/exams", "createCourseExam"),
-    (
-        "PATCH",
-        "/courses/{courseId}/exams/{examId}",
-        "patchCourseExam",
-    ),
-    (
-        "DELETE",
-        "/courses/{courseId}/exams/{examId}",
-        "deleteCourseExam",
-    ),
-    (
-        "PUT",
-        "/courses/{courseId}/exams/{examId}/my-score",
-        "putMyExamScore",
-    ),
-    (
-        "DELETE",
-        "/courses/{courseId}/exams/{examId}/my-score",
-        "deleteMyExamScore",
-    ),
-    (
-        "POST",
-        "/courses/{courseId}/exams/{examId}/results-publication",
-        "publishCourseExamResults",
-    ),
-    (
-        "DELETE",
-        "/courses/{courseId}/exams/{examId}/results-publication",
-        "unpublishCourseExamResults",
-    ),
-    ("GET", "/courses/{courseId}/reviews", "listMyCourseReviews"),
-    (
-        "POST",
-        "/courses/{courseId}/units/{unitId}/reviews",
-        "scheduleUnitReview",
-    ),
-    (
-        "POST",
-        "/courses/{courseId}/reviews/{reviewId}/complete",
-        "completeUnitReview",
-    ),
-    (
-        "DELETE",
-        "/courses/{courseId}/reviews/{reviewId}",
-        "deleteUnitReview",
-    ),
-    (
-        "GET",
-        "/courses/{courseId}/units/{unitId}/notes",
-        "listMyUnitNotes",
-    ),
-    (
-        "POST",
-        "/courses/{courseId}/units/{unitId}/notes",
-        "createUnitNote",
-    ),
-    (
-        "PATCH",
-        "/courses/{courseId}/notes/{noteId}",
-        "patchUnitNote",
-    ),
-    (
-        "DELETE",
-        "/courses/{courseId}/notes/{noteId}",
-        "deleteUnitNote",
-    ),
-    ("GET", "/learning/reviews/today", "getWorkspaceTodayReviews"),
-    ("GET", "/learning/fsrs/cards", "listFsrsCards"),
-    ("POST", "/learning/fsrs/cards", "createFsrsCard"),
-    (
-        "PATCH",
-        "/learning/fsrs/cards/{fsrsCardId}",
-        "patchFsrsCard",
-    ),
-    (
-        "DELETE",
-        "/learning/fsrs/cards/{fsrsCardId}",
-        "deleteFsrsCard",
-    ),
-    (
-        "POST",
-        "/learning/fsrs/cards/{fsrsCardId}/review",
-        "reviewFsrsCard",
-    ),
-    (
-        "GET",
-        "/learning/fsrs/cards/{fsrsCardId}/source",
-        "resolveFsrsCardSource",
-    ),
-    ("POST", "/learning/fsrs/import/tsv", "importAnkiTsv"),
-    ("GET", "/learning/fsrs/export/tsv", "exportAnkiTsv"),
-    ("POST", "/reader/clips", "clipReaderUrl"),
-    ("GET", "/reader/feeds", "listReaderFeeds"),
-    ("POST", "/reader/feeds", "createReaderFeed"),
-    ("PATCH", "/reader/feeds/{readerFeedId}", "patchReaderFeed"),
-    ("DELETE", "/reader/feeds/{readerFeedId}", "deleteReaderFeed"),
-    (
-        "POST",
-        "/reader/feeds/{readerFeedId}/refresh",
-        "refreshReaderFeed",
-    ),
-    ("POST", "/reader/refresh", "refreshReaderFeeds"),
-    ("GET", "/reader/items", "listReaderItems"),
-    ("GET", "/reader/items/{readerItemId}", "getReaderItem"),
-    ("PATCH", "/reader/items/{readerItemId}", "patchReaderItem"),
-    ("DELETE", "/reader/items/{readerItemId}", "deleteReaderItem"),
-    (
-        "POST",
-        "/reader/items/{readerItemId}/highlights",
-        "createReaderHighlight",
-    ),
-    (
-        "PATCH",
-        "/reader/items/{readerItemId}/highlights/{highlightId}",
-        "patchReaderHighlight",
-    ),
-    (
-        "DELETE",
-        "/reader/items/{readerItemId}/highlights/{highlightId}",
-        "deleteReaderHighlight",
-    ),
-    (
-        "POST",
-        "/reader/items/{readerItemId}/highlights/{highlightId}/fsrs-card",
-        "createReaderHighlightCard",
-    ),
-    ("GET", "/courses/{courseId}/schedule", "getCourseSchedule"),
-    ("PUT", "/courses/{courseId}/schedule", "putCourseSchedule"),
-    (
-        "DELETE",
-        "/courses/{courseId}/schedule",
-        "deleteCourseSchedule",
-    ),
-    (
-        "POST",
-        "/courses/{courseId}/schedule/redistribute",
-        "redistributeCourseSchedule",
-    ),
-    (
-        "POST",
-        "/courses/{courseId}/my-schedule/redistribute",
-        "redistributeMyCourseSchedule",
-    ),
-    (
-        "PUT",
-        "/courses/{courseId}/units/{unitId}/schedule",
-        "putUnitSchedule",
-    ),
-    ("GET", "/learning/today", "getWorkspaceLearningToday"),
-    ("GET", "/today", "getWorkspaceToday"),
-    (
-        "GET",
-        "/containers/{containerId}/my-permissions",
-        "getMyContainerPermissions",
-    ),
-    (
-        "POST",
-        "/containers/{containerId}/copy-to-workspace",
-        "copyContainerToWorkspace",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/{cardId}/duplicate",
-        "duplicateCard",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/batch-delete",
-        "batchDeleteCards",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/batch-restore",
-        "batchRestoreCards",
-    ),
-    ("POST", "/boards/{boardId}/views", "createBoardView"),
-    (
-        "POST",
-        "/boards/{boardId}/views/{viewId}/move",
-        "moveBoardView",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/views/{viewId}/duplicate",
-        "duplicateBoardView",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/views/{viewId}/card-moves",
-        "moveViewCards",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/cards/{cardId}/comments",
-        "getCardComments",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/{cardId}/comments",
-        "createCardComment",
-    ),
-    (
-        "PATCH",
-        "/boards/{boardId}/cards/{cardId}/comments/{commentId}",
-        "patchCardComment",
-    ),
-    (
-        "DELETE",
-        "/boards/{boardId}/cards/{cardId}/comments/{commentId}",
-        "deleteCardComment",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/{cardId}/comments/{commentId}/restore",
-        "restoreCardComment",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/cards/{cardId}/comments/{commentId}/versions",
-        "getCardCommentVersions",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/{cardId}/attachments",
-        "createCardAttachment",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/cards/{cardId}/attachments",
-        "getCardAttachments",
-    ),
-    (
-        "DELETE",
-        "/boards/{boardId}/cards/{cardId}/attachments/{attachmentId}",
-        "deleteCardAttachment",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/{cardId}/attachments/{attachmentId}/restore",
-        "restoreCardAttachment",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/batch-patch",
-        "batchPatchCards",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/cards/batch-revert",
-        "revertCards",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/card-previews",
-        "getBoardCardPreviews",
-    ),
-    ("GET", "/boards/{boardId}/views", "getBoardViews"),
-    ("GET", "/boards/{boardId}/snapshot", "getBoardSnapshot"),
-    ("GET", "/boards/{boardId}/forms", "listBoardForms"),
-    ("POST", "/boards/{boardId}/forms", "createBoardForm"),
-    (
-        "PATCH",
-        "/boards/{boardId}/forms/{formId}",
-        "updateBoardForm",
-    ),
-    (
-        "DELETE",
-        "/boards/{boardId}/forms/{formId}",
-        "deleteBoardForm",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/forms/{formId}/rotate-token",
-        "rotateBoardFormToken",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/cards/{cardId}/form-consent",
-        "getCardFormConsent",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/automations",
-        "listBoardAutomations",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/automations",
-        "createBoardAutomation",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/automations/dry-run",
-        "dryRunBoardAutomations",
-    ),
-    (
-        "PATCH",
-        "/boards/{boardId}/automations/{automationId}",
-        "updateBoardAutomation",
-    ),
-    (
-        "DELETE",
-        "/boards/{boardId}/automations/{automationId}",
-        "deleteBoardAutomation",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/automations/{automationId}/enable",
-        "enableBoardAutomation",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/automations/{automationId}/disable",
-        "disableBoardAutomation",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/automations/{automationId}/runs",
-        "listBoardAutomationRuns",
-    ),
-    ("GET", "/boards/{boardId}/views/{viewId}", "getBoardView"),
-    (
-        "PATCH",
-        "/boards/{boardId}/views/{viewId}",
-        "patchBoardView",
-    ),
-    (
-        "DELETE",
-        "/boards/{boardId}/views/{viewId}",
-        "deleteBoardView",
-    ),
-    (
-        "POST",
-        "/boards/{boardId}/views/{viewId}/restore",
-        "restoreBoardView",
-    ),
-    ("PATCH", "/categories/{categoryId}", "patchCategory"),
-    (
-        "PUT",
-        "/categories/{categoryId}/containers/{containerId}",
-        "putCategoryContainer",
-    ),
-    ("GET", "/trips", "listTrips"),
-    ("POST", "/trips", "createTrip"),
-    ("POST", "/trips/import-xlsx", "importTripXlsx"),
-    ("GET", "/trips/{tripId}", "getTrip"),
-    ("PUT", "/trips/{tripId}/settings", "putTripSettings"),
-    ("GET", "/trips/{tripId}/travelers", "listTripTravelers"),
-    ("POST", "/trips/{tripId}/travelers", "createTripTraveler"),
-    (
-        "PATCH",
-        "/trips/{tripId}/travelers/{travelerId}",
-        "patchTripTraveler",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/travelers/{travelerId}",
-        "deleteTripTraveler",
-    ),
-    ("GET", "/trips/{tripId}/stops", "listTripStops"),
-    ("POST", "/trips/{tripId}/stops", "createTripStop"),
-    ("PATCH", "/trips/{tripId}/stops/{stopId}", "patchTripStop"),
-    ("DELETE", "/trips/{tripId}/stops/{stopId}", "deleteTripStop"),
-    (
-        "POST",
-        "/trips/{tripId}/days/{dayDate}/shift",
-        "shiftTripDay",
-    ),
-    (
-        "POST",
-        "/trips/{tripId}/stops/{stopId}/demote",
-        "demoteTripStop",
-    ),
-    ("GET", "/trips/{tripId}/wishlist", "listTripWishlist"),
-    ("POST", "/trips/{tripId}/wishlist", "createTripWishlistItem"),
-    (
-        "PATCH",
-        "/trips/{tripId}/wishlist/{itemId}",
-        "patchTripWishlistItem",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/wishlist/{itemId}",
-        "deleteTripWishlistItem",
-    ),
-    (
-        "POST",
-        "/trips/{tripId}/wishlist/{itemId}/promote",
-        "promoteTripWishlistItem",
-    ),
-    ("GET", "/trips/{tripId}/bookings", "listTripBookings"),
-    ("POST", "/trips/{tripId}/bookings", "createTripBooking"),
-    (
-        "PATCH",
-        "/trips/{tripId}/bookings/{bookingId}",
-        "patchTripBooking",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/bookings/{bookingId}",
-        "deleteTripBooking",
-    ),
-    ("GET", "/trips/{tripId}/expenses", "listTripExpenses"),
-    ("POST", "/trips/{tripId}/expenses", "createTripExpense"),
-    (
-        "PATCH",
-        "/trips/{tripId}/expenses/{expenseId}",
-        "patchTripExpense",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/expenses/{expenseId}",
-        "deleteTripExpense",
-    ),
-    ("GET", "/trips/{tripId}/settlement", "getTripSettlement"),
-    ("GET", "/trips/{tripId}/tasks", "listTripTasks"),
-    ("POST", "/trips/{tripId}/tasks", "createTripTask"),
-    ("PATCH", "/trips/{tripId}/tasks/{taskId}", "patchTripTask"),
-    ("DELETE", "/trips/{tripId}/tasks/{taskId}", "deleteTripTask"),
-    ("GET", "/trips/{tripId}/packing", "listTripPackingItems"),
-    ("POST", "/trips/{tripId}/packing", "createTripPackingItem"),
-    (
-        "PATCH",
-        "/trips/{tripId}/packing/{itemId}",
-        "patchTripPackingItem",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/packing/{itemId}",
-        "deleteTripPackingItem",
-    ),
-    ("GET", "/trips/{tripId}/contacts", "listTripContacts"),
-    ("POST", "/trips/{tripId}/contacts", "createTripContact"),
-    (
-        "PATCH",
-        "/trips/{tripId}/contacts/{contactId}",
-        "patchTripContact",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/contacts/{contactId}",
-        "deleteTripContact",
-    ),
-    (
-        "POST",
-        "/trips/{tripId}/geo/parse-location",
-        "parseTripLocation",
-    ),
-    (
-        "POST",
-        "/trips/{tripId}/geo/places-search",
-        "searchTripPlaces",
-    ),
-    (
-        "POST",
-        "/trips/{tripId}/geo/compute-route",
-        "computeTripRoute",
-    ),
-    ("GET", "/trips/{tripId}/geo/static-map", "getTripStaticMap"),
-    ("GET", "/trips/{tripId}/export.gpx", "exportTripGpx"),
-    ("GET", "/trips/{tripId}/export.geojson", "exportTripGeoJson"),
-    ("GET", "/trips/{tripId}/export.ics", "exportTripIcs"),
-    ("GET", "/library/sync/cards", "searchLibrarySyncCards"),
-    (
-        "GET",
-        "/library/annotations",
-        "listWorkspaceLibraryAnnotations",
     ),
 ];

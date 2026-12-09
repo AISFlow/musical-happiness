@@ -2,7 +2,7 @@
 //! workspace/card discovery for `library_sync` device tokens.
 
 use fvoci_model::dav::library_item::{ZoteroItemKey, ZoteroLibraryId};
-use fvoci_model::library_sync::{
+use fvoci_model::dav::library_sync::{
     LibraryAnnotationsPage, LibrarySyncBatch, LibrarySyncCardHit, LibrarySyncCardsResponse,
     LibrarySyncCursor, LibrarySyncResult, LibrarySyncWorkspacesResponse, OwnerAnnotationCursor,
     SyncedLibraryItemCursor, SyncedLibraryItemsPage, WorkspaceAnnotationCursor, ZoteroVersion,

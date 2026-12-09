@@ -771,9 +771,7 @@ impl AppError {
             ContainerError::InvalidCardProperty(_)
             | ContainerError::PropertyNamedTwice { .. }
             | ContainerError::PropertyUnknown { .. }
-            | ContainerError::PropertiesLeftOut { .. } => {
-                Self::bad_request(StoreError::InvalidContainer(refused))
-            }
+            | ContainerError::PropertiesLeftOut { .. } => Self::refused_card_properties(refused),
             ContainerError::InvalidDueDateProperty | ContainerError::InvalidDoneWhen => {
                 let mut error = Self::bad_request(StoreError::InvalidContainer(refused))
                     .with_field("properties");
@@ -849,15 +847,14 @@ impl From<StoreError> for AppError {
                 ..
             }
             | StoreError::InvalidContainersAndBlocks(_)
-            | StoreError::BlockNotInDeletedContainers { .. } => Self::bad_request(error),
+            | StoreError::BlockNotInDeletedContainers { .. }
+            | StoreError::InvalidInput(_) => Self::bad_request(error),
             StoreError::InvalidCategory(refused) => Self::from(refused),
             StoreError::InvalidSubscription(refused) => Self::from(refused),
             StoreError::Refused(refused) => Self::from(refused),
             StoreError::InvalidContainer(refused) => Self::from_container_error(refused),
-            // Whatever else the store refuses of a block names the member at fault and
-            // the block. A parent that is no block of the board, whether it is none at all
-            // or another board's: the answer does not tell the two apart. A block without a
-            // board is no request's mistake.
+            // Other block refusals name the member and block; a missing/foreign parent
+            // answers alike, and a block without a board is no request's mistake.
             StoreError::InvalidBlock { id, source }
                 if !matches!(source, BlockError::EmptyContainerId) =>
             {

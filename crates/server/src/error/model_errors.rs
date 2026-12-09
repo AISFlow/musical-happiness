@@ -2,8 +2,8 @@
 //! problems the API answers with.
 
 use fvoci_model::{
-    AuthParamError, BlockError, CardError, CategoryError, ContainerError, RELATION_LIMIT, Refusal,
-    Refusals, RelationError, RelationProblem, SubscriptionError,
+    AuthParamError, BlockError, CardError, CardPropertyError, CategoryError, ContainerError,
+    RELATION_LIMIT, Refusal, Refusals, RelationError, RelationProblem, SubscriptionError,
 };
 
 use super::{AppError, MAX_ENTRIES, Place, Reason, Refused, Subject};
@@ -71,7 +71,10 @@ impl From<BlockError> for AppError {
             | BlockError::UnitByBlocks
             | BlockError::UnitOffCourse
             | BlockError::NotUnitOnCourse
-            | BlockError::BlockOnTrip => Self::bad_request(error).with_field("type"),
+            | BlockError::NotNoteOnTrip => Self::bad_request(error).with_field("type"),
+            BlockError::InvalidNoteField { field, .. } => {
+                Self::bad_request(error).with_field(field)
+            }
             BlockError::ParentNotOnContainer
             | BlockError::ParentBelowBlock
             | BlockError::CommentNotOnCardOrPage
@@ -82,6 +85,7 @@ impl From<BlockError> for AppError {
             | BlockError::ParentIsAttachment
             | BlockError::PageNotBelowPage
             | BlockError::EntryBelowBlock
+            | BlockError::NoteBelowBlock
             | BlockError::UnitParentNotChapter
             | BlockError::ChapterBelowBlock
             | BlockError::CardNotBelowCard
@@ -196,5 +200,35 @@ impl From<Refusals> for AppError {
             })
             .collect();
         error
+    }
+}
+
+impl AppError {
+    /// A board's card properties the model refuses (400), with the reason of a refused
+    /// formula, rollup or circle of computed properties.
+    pub(super) fn refused_card_properties(refused: ContainerError) -> Self {
+        if let ContainerError::InvalidCardProperty(CardPropertyError::TooManyComputedProperties {
+            limit,
+        }) = &refused
+        {
+            let limit = u64::try_from(*limit).unwrap_or(u64::MAX);
+            return Self::bad_request(fvoci_store::StoreError::InvalidContainer(refused))
+                .with_field("cardProperties")
+                .with_limit(limit);
+        }
+        let reason = match &refused {
+            ContainerError::InvalidCardProperty(property) => match property {
+                CardPropertyError::InvalidFormula { .. } => Some(Reason::InvalidFormula),
+                CardPropertyError::InvalidRollup { .. } => Some(Reason::InvalidRollup),
+                CardPropertyError::ComputedCycle { .. } => Some(Reason::ComputedCycle),
+                _ => None,
+            },
+            _ => None,
+        };
+        let error = Self::bad_request(fvoci_store::StoreError::InvalidContainer(refused));
+        match reason {
+            Some(reason) => error.with_reason(reason).with_field("cardProperties"),
+            None => error,
+        }
     }
 }

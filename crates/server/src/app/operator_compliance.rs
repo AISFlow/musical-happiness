@@ -21,8 +21,8 @@ use super::App;
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
 
-/// Maximum age of `sessions.password_confirmed_at` for `/api/v1/operator/*` step-up
-/// authentication (15 minutes, in milliseconds).
+/// Maximum age of a session's step-up (its password or a passkey) for
+/// `/api/v1/operator/*` (15 minutes, in milliseconds).
 pub const OPERATOR_STEP_UP_WINDOW_MILLIS: i64 = 15 * 60 * 1_000;
 
 /// Sentinel recorded in `operator_audit_log.reason` when an operator request fails
@@ -71,15 +71,15 @@ impl<'a> OperatorRegisterQuery<'a> {
 /// Target identifiers attached to an `operator_audit_log` row.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct AuditTarget<'a> {
-    subject_user_id: Option<&'a str>,
-    target_org_id: Option<&'a str>,
+    pub(super) subject_user_id: Option<&'a str>,
+    pub(super) target_org_id: Option<&'a str>,
 }
 
 impl App {
     /// Verifies both operator authentication invariants for `/api/v1/operator/*`:
     /// 1. `users.is_admin == true` (otherwise `403 admin_required`), and
-    /// 2. `sessions.password_confirmed_at` is within [`OPERATOR_STEP_UP_WINDOW_MILLIS`]
-    ///    (otherwise `403 password_confirmation_required`).
+    /// 2. the session stepped up (its password or a passkey) within
+    ///    [`OPERATOR_STEP_UP_WINDOW_MILLIS`] (otherwise `403 password_confirmation_required`).
     ///
     /// # Errors
     ///
@@ -98,8 +98,8 @@ impl App {
         }
         let now = now_millis();
         let confirmed_recently = session
-            .password_confirmed_at
-            .is_some_and(|at| now.saturating_sub(at) <= OPERATOR_STEP_UP_WINDOW_MILLIS);
+            .step_up
+            .is_some_and(|step_up| step_up.within(now, OPERATOR_STEP_UP_WINDOW_MILLIS));
         if !confirmed_recently {
             return Err(AppError::password_confirmation_required());
         }

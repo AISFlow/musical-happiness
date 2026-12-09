@@ -1,6 +1,6 @@
 /**
  * Server body-version endpoints shared across cards, wiki pages, course units,
- * and diary entries via a single generic implementation (`ServerItemBodyVersions`).
+ * trip notes and diary entries via a single generic implementation (`ServerItemBodyVersions`).
  */
 import type {
   BodyVersion,
@@ -104,6 +104,14 @@ const UNIT_ENDPOINTS: VersionEndpoints = {
   itemKey: 'unitId',
 };
 
+const NOTE_ENDPOINTS: VersionEndpoints = {
+  list: '/trips/{tripId}/notes/{noteId}/body-versions',
+  one: '/trips/{tripId}/notes/{noteId}/body-versions/{version}',
+  restore: '/trips/{tripId}/notes/{noteId}/body-versions/{version}/restore',
+  containerKey: 'tripId',
+  itemKey: 'noteId',
+};
+
 const ENTRY_ENDPOINTS: VersionEndpoints = {
   list: '/diaries/{diaryId}/entries/{entryId}/body-versions',
   one: '/diaries/{diaryId}/entries/{entryId}/body-versions/{version}',
@@ -130,6 +138,16 @@ export class ServerPageVersions<T = unknown> extends ServerItemBodyVersions<Sche
 export class ServerUnitVersions<T = unknown> extends ServerItemBodyVersions<Schemas['Unit'], T> {
   constructor(ask: Ask, map?: (unit: Schemas['Unit']) => T) {
     super(ask, UNIT_ENDPOINTS, map);
+  }
+}
+
+/** The versions of a trip note's body on the server. */
+export class ServerNoteVersions<T = unknown> extends ServerItemBodyVersions<
+  Schemas['TripNote'],
+  T
+> {
+  constructor(ask: Ask, map?: (note: Schemas['TripNote']) => T) {
+    super(ask, NOTE_ENDPOINTS, map);
   }
 }
 

@@ -5,7 +5,7 @@
 
 use fvoci_model::dav::DavTokenScope;
 use fvoci_model::dav::library_item::ZoteroItemKey;
-use fvoci_model::library_sync::{
+use fvoci_model::dav::library_sync::{
     LibraryAnnotationsPage, LibrarySyncCursor, LibrarySyncResult, LibrarySyncWorkspacesResponse,
     SyncedLibraryItemsPage, SyncedLibraryVisibility,
 };

@@ -236,8 +236,16 @@ pub(crate) struct ZoteroUpdateTarget {
     pub(crate) strict_max_version: String,
 }
 
+/// The routers beside `/api/v1`, with their full paths: WebDAV, and at [`PREFIX`] the
+/// plugin that Zotero, a WebDAV client of the server, installs and updates from.
+pub(crate) fn beside_api() -> Router<App> {
+    Router::new()
+        .nest(super::dav::PREFIX, super::dav::router())
+        .nest(PREFIX, router())
+}
+
 /// Public router mounted at [`PREFIX`] (`/downloads/zotero`).
-pub(crate) fn router() -> Router<App> {
+fn router() -> Router<App> {
     Router::new()
         .route("/fvoci.xpi", get(handle_download_xpi))
         .route("/updates.json", get(handle_updates_json))

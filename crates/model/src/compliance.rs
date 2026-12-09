@@ -11,6 +11,9 @@ use crate::auth::AuthParamError;
 use crate::organization::OrgRole;
 use crate::refusal::RefusalReason;
 
+mod ledgers;
+pub use ledgers::{OperatorAuditChannel, PrivacyDestructionChannel, PrivacyDestructionKind};
+
 /// Maximum length in Unicode scalar values of an operator action `reason`.
 pub const OPERATOR_REASON_MAX_CHARS: usize = 500;
 
@@ -206,42 +209,6 @@ impl FromStr for ConsentSource {
     }
 }
 
-/// Channel through which an operator action was invoked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum OperatorAuditChannel {
-    /// Authenticated administrator over `/api/v1/operator/*` with recent password confirmation.
-    WebAdmin,
-    /// Local Unix administration socket command.
-    UnixSocket,
-}
-
-impl OperatorAuditChannel {
-    /// Canonical storage and wire spelling.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::WebAdmin => "web_admin",
-            Self::UnixSocket => "unix_socket",
-        }
-    }
-}
-
-impl FromStr for OperatorAuditChannel {
-    type Err = ParseComplianceValueError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "web_admin" => Ok(Self::WebAdmin),
-            "unix_socket" => Ok(Self::UnixSocket),
-            other => Err(ParseComplianceValueError::new(
-                "operator audit channel",
-                other,
-            )),
-        }
-    }
-}
-
 /// Outcome of an operator action recorded in `operator_audit_log`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -320,86 +287,6 @@ impl FromStr for AdminPrivilegeChannel {
             "erasure" => Ok(Self::Erasure),
             other => Err(ParseComplianceValueError::new(
                 "admin privilege channel",
-                other,
-            )),
-        }
-    }
-}
-
-/// Kind of personal data destruction event recorded in `privacy_destruction_log`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PrivacyDestructionKind {
-    /// Scheduled erasure after the 30-day account deletion grace period expired.
-    AccountErasedGrace,
-    /// Immediate account erasure triggered by an operator.
-    AccountErasedOperator,
-    /// Cleanup of an unconfirmed registration whose expiration passed.
-    ExpiredSignupPurged,
-}
-
-impl PrivacyDestructionKind {
-    /// Canonical storage and wire spelling.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::AccountErasedGrace => "account_erased_grace",
-            Self::AccountErasedOperator => "account_erased_operator",
-            Self::ExpiredSignupPurged => "expired_signup_purged",
-        }
-    }
-}
-
-impl FromStr for PrivacyDestructionKind {
-    type Err = ParseComplianceValueError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "account_erased_grace" => Ok(Self::AccountErasedGrace),
-            "account_erased_operator" => Ok(Self::AccountErasedOperator),
-            "expired_signup_purged" => Ok(Self::ExpiredSignupPurged),
-            other => Err(ParseComplianceValueError::new(
-                "privacy destruction kind",
-                other,
-            )),
-        }
-    }
-}
-
-/// Channel through which a personal data destruction event occurred.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PrivacyDestructionChannel {
-    /// Automated background housekeeping.
-    Housekeeping,
-    /// SaaS operator web API.
-    WebAdmin,
-    /// Local Unix administration socket.
-    UnixSocket,
-}
-
-impl PrivacyDestructionChannel {
-    /// Canonical storage and wire spelling.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Housekeeping => "housekeeping",
-            Self::WebAdmin => "web_admin",
-            Self::UnixSocket => "unix_socket",
-        }
-    }
-}
-
-impl FromStr for PrivacyDestructionChannel {
-    type Err = ParseComplianceValueError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "housekeeping" => Ok(Self::Housekeeping),
-            "web_admin" => Ok(Self::WebAdmin),
-            "unix_socket" => Ok(Self::UnixSocket),
-            other => Err(ParseComplianceValueError::new(
-                "privacy destruction channel",
                 other,
             )),
         }
@@ -486,6 +373,12 @@ pub struct OperatorOverview {
     /// When policy versions were last updated, if ever.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub policy_updated_at: Option<i64>,
+    /// Active instance signup valve mode.
+    #[serde(default)]
+    pub signup_valve: crate::signup_valve::SignupValve,
+    /// Current number of emails recorded on the signup waitlist.
+    #[serde(default)]
+    pub waitlist_count: i64,
 }
 
 /// Request carrying a mandatory operator reason (1-500 chars after trimming).
@@ -740,87 +633,4 @@ pub struct PrivacyDestructionPage {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn operator_reason_trims_and_enforces_bounds() {
-        assert_eq!(
-            operator_reason("  PIPA Art. 35 request #12  ").expect("valid reason"),
-            "PIPA Art. 35 request #12"
-        );
-        assert_eq!(
-            operator_reason("   ").expect_err("blank").reason(),
-            RefusalReason::Required
-        );
-        let too_long = "가".repeat(OPERATOR_REASON_MAX_CHARS + 1);
-        assert_eq!(
-            operator_reason(&too_long).expect_err("too long").reason(),
-            RefusalReason::TooLong
-        );
-        assert_eq!(
-            operator_reason("bad\0reason")
-                .expect_err("control char")
-                .reason(),
-            RefusalReason::InvalidCharacters
-        );
-    }
-
-    #[test]
-    fn compliance_enums_round_trip() {
-        for source in [
-            ConsentSource::Signup,
-            ConsentSource::InviteAccept,
-            ConsentSource::Reconsent,
-        ] {
-            assert_eq!(source.as_str().parse::<ConsentSource>(), Ok(source));
-        }
-        for channel in [
-            OperatorAuditChannel::WebAdmin,
-            OperatorAuditChannel::UnixSocket,
-        ] {
-            assert_eq!(
-                channel.as_str().parse::<OperatorAuditChannel>(),
-                Ok(channel)
-            );
-        }
-        for outcome in [
-            OperatorAuditOutcome::Succeeded,
-            OperatorAuditOutcome::Refused,
-            OperatorAuditOutcome::Failed,
-        ] {
-            assert_eq!(
-                outcome.as_str().parse::<OperatorAuditOutcome>(),
-                Ok(outcome)
-            );
-        }
-        for channel in [
-            AdminPrivilegeChannel::Bootstrap,
-            AdminPrivilegeChannel::WebAdmin,
-            AdminPrivilegeChannel::UnixSocket,
-            AdminPrivilegeChannel::Erasure,
-        ] {
-            assert_eq!(
-                channel.as_str().parse::<AdminPrivilegeChannel>(),
-                Ok(channel)
-            );
-        }
-        for kind in [
-            PrivacyDestructionKind::AccountErasedGrace,
-            PrivacyDestructionKind::AccountErasedOperator,
-            PrivacyDestructionKind::ExpiredSignupPurged,
-        ] {
-            assert_eq!(kind.as_str().parse::<PrivacyDestructionKind>(), Ok(kind));
-        }
-        for channel in [
-            PrivacyDestructionChannel::Housekeeping,
-            PrivacyDestructionChannel::WebAdmin,
-            PrivacyDestructionChannel::UnixSocket,
-        ] {
-            assert_eq!(
-                channel.as_str().parse::<PrivacyDestructionChannel>(),
-                Ok(channel)
-            );
-        }
-    }
-}
+mod tests;

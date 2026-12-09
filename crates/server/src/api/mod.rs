@@ -1,10 +1,8 @@
-//! The HTTP API, all of it under `/api/v1`.
-//!
-//! One module per area. Each module exposes a `routes()` function, and [`router`] puts
-//! them together.
+//! The HTTP API under `/api/v1`: one module per area with `routes()`, assembled by [`router`].
 
 mod access;
 mod account_deletion;
+mod accounting_data;
 mod admin;
 mod ai;
 mod api_tokens;
@@ -18,11 +16,13 @@ mod board_snapshot;
 mod board_spreadsheet;
 mod body;
 mod body_versions;
+mod booking_pages;
 mod calendar_feed;
 mod card_activity;
 mod card_comments;
 mod card_markdown;
 mod cards;
+mod catalogs;
 mod categories;
 mod comments;
 mod config;
@@ -44,31 +44,38 @@ mod email_change;
 mod email_verification;
 mod etag;
 mod favorites;
+mod feedback;
 mod file_leases;
 mod file_part;
 mod file_versions;
 mod files;
 mod fsrs;
 pub(crate) mod geo_tiles;
+mod goals;
 mod graph;
 mod invitation_mail;
 mod invitations;
 mod items;
+mod knowledge;
+mod library;
 mod library_sync;
 mod limits;
 mod lists;
 mod mail_events;
 mod mcp;
 mod members;
+mod migrations;
 mod notifications;
 mod oidc;
 mod oidc_held;
 mod onboarding;
 mod operator;
 mod operator_mail;
+mod operator_secret_modules;
 mod org;
 mod org_admin;
 mod org_ai;
+mod org_deletion;
 mod org_geo;
 mod org_oidc_domains;
 mod org_webhooks;
@@ -76,6 +83,7 @@ mod organizations;
 mod overview;
 mod page_comments;
 mod page_versions;
+mod passkeys;
 mod password_reset;
 mod plans;
 mod public_links;
@@ -84,11 +92,11 @@ mod reactions;
 mod reader;
 mod recovery;
 mod references;
-mod routes;
 mod search;
 mod session;
 mod shared;
 mod signup_cookie;
+mod signup_valve;
 mod subscriptions;
 mod system;
 mod teams;
@@ -96,8 +104,10 @@ mod templates;
 mod time_entries;
 mod today;
 mod trash;
+mod trip_expenses;
 mod trip_geo;
-mod trip_tabs;
+mod trip_notes;
+mod trip_xlsx;
 mod trips;
 mod unit_comments;
 mod unit_progress;
@@ -112,14 +122,12 @@ mod workspace;
 mod workspace_members;
 pub(crate) mod zotero_downloads;
 
-use axum::Json;
-use axum::Router;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
-use axum::http::header::CACHE_CONTROL;
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
-use axum::middleware::{self, Next};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
+use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use serde::Serialize;
+use axum::{Json, Router};
+use {serde::Serialize, utoipa_axum::router::OpenApiRouter};
 
 pub(crate) use access::{
     BlockAction, refusal, require_admin, require_container_permission, require_container_visible,
@@ -140,10 +148,9 @@ use limits::{
 use crate::app::{App, Device};
 use crate::error::{AppError, Reason};
 
-/// The header that shows a request was sent by a script of the server's own pages, and
-/// its value. A browser does not let another site's page set it, which is one half of
-/// the API's protection against cross-site request forgery; see
-/// [`guard_against_forgery`].
+/// The header that shows a request was sent by a script of the server's own pages, and its value. A
+/// browser does not let another site's page set it, which is one half of the API's protection
+/// against cross-site request forgery; see [`guard_against_forgery`].
 const HEADER_REQUESTED_WITH: &str = "X-Requested-With";
 const HEADER_REQUESTED_WITH_XML: &str = "XMLHttpRequest";
 
@@ -157,9 +164,158 @@ pub const PREFIX: &str = "/api/v1";
 /// `maxItems` of `UserIds` says the same).
 pub const MAX_USER_IDS: usize = 200;
 
-pub(super) use routes::contract_routes;
-pub(crate) use routes::non_api_routes;
-use routes::routes;
+/// The routes under [`PREFIX`] and their contract, apart by the limit on their bodies.
+struct Routes {
+    /// The routes that take JSON from a session.
+    json: OpenApiRouter<App>,
+    /// The secret accounting data routes, gated before any matched-route middleware runs.
+    accounting: OpenApiRouter<App>,
+    /// The routes anyone can send a body to: they come before there is a session.
+    unauthenticated: OpenApiRouter<App>,
+    /// The routes that take files.
+    uploads: OpenApiRouter<App>,
+    /// The routes of a shared board, read with its read token: they look at no session.
+    shared: OpenApiRouter<App>,
+    /// The routes the mail providers' events come to: signed, with no session.
+    mail_events: OpenApiRouter<App>,
+    /// The Zotero plugin's sync routes: a `library_sync` device token, under their own limit.
+    library_sync: OpenApiRouter<App>,
+}
+
+/// Every route under [`PREFIX`]. The router and the contract are both made from this.
+fn routes() -> Routes {
+    let json = OpenApiRouter::new()
+        .merge(account_deletion::routes())
+        .merge(operator::routes())
+        .merge(operator_mail::routes())
+        .merge(operator_secret_modules::routes())
+        .merge(plans::routes())
+        .merge(api_tokens::routes())
+        .merge(dav_tokens::routes())
+        .merge(calendar_feed::routes())
+        .merge(archive::routes())
+        .merge(migrations::routes())
+        .merge(auth::routes())
+        .merge(containers::routes())
+        .merge(wikis::routes())
+        .merge(page_comments::routes())
+        .merge(page_versions::routes())
+        .merge(wiki_seals::routes())
+        .merge(diaries::routes())
+        .merge(diary_versions::routes())
+        .merge(courses::routes())
+        .merge(course_events::routes())
+        .merge(course_schedules::routes())
+        .merge(unit_comments::routes())
+        .merge(unit_progress::routes())
+        .merge(unit_reviews::routes())
+        .merge(fsrs::routes())
+        .merge(goals::routes())
+        .merge(reader::routes())
+        .merge(library::routes())
+        .merge(library_sync::workspace_routes())
+        .merge(unit_versions::routes())
+        .merge(board_ops::routes())
+        .merge(views::routes())
+        .merge(board_snapshot::routes())
+        .merge(attachments::routes())
+        .merge(card_activity::routes())
+        .merge(card_comments::routes())
+        .merge(card_markdown::routes())
+        .merge(lists::routes())
+        .merge(mcp::routes())
+        .merge(cards::routes())
+        .merge(today::routes())
+        .merge(trash::routes())
+        .merge(categories::routes())
+        .merge(catalogs::routes())
+        .merge(favorites::routes())
+        .merge(feedback::routes())
+        .merge(signup_valve::operator_routes())
+        .merge(config::routes())
+        .merge(files::routes())
+        .merge(file_versions::routes())
+        .merge(file_leases::routes())
+        .merge(invitations::routes())
+        .merge(invitation_mail::routes())
+        .merge(members::routes())
+        .merge(notifications::routes())
+        .merge(workspace_members::routes())
+        .merge(teams::routes())
+        .merge(container_teams::routes())
+        .merge(onboarding::routes())
+        .merge(org::routes())
+        .merge(org_admin::routes())
+        .merge(org_deletion::routes())
+        .merge(passkeys::routes())
+        .merge(org_ai::routes())
+        .merge(org_geo::routes())
+        .merge(org_oidc_domains::routes())
+        .merge(org_webhooks::routes())
+        .merge(ai::routes())
+        .merge(trips::routes())
+        .merge(organizations::routes())
+        .merge(overview::routes())
+        .merge(references::routes())
+        .merge(knowledge::routes())
+        .merge(graph::routes())
+        .merge(search::routes())
+        .merge(content_search::routes())
+        .merge(public_links::routes())
+        .merge(board_forms::routes())
+        .merge(booking_pages::routes())
+        .merge(automations::routes())
+        .merge(reactions::routes())
+        .merge(subscriptions::routes())
+        .merge(templates::routes())
+        .merge(time_entries::routes())
+        .merge(users::routes())
+        .merge(workspace::routes());
+    Routes {
+        json,
+        accounting: accounting_data::routes(),
+        unauthenticated: unauthenticated_routes(),
+        uploads: upload_routes(),
+        shared: shared_routes(),
+        mail_events: mail_events::routes(),
+        library_sync: library_sync::device_routes(),
+    }
+}
+
+/// The routes read with a link's own token ([`Routes::shared`]).
+fn shared_routes() -> OpenApiRouter<App> {
+    shared::routes()
+        .merge(calendar_feed::feed_routes())
+        .merge(board_forms::public_routes())
+        .merge(booking_pages::public_routes())
+}
+
+/// The routes that take files ([`Routes::uploads`]).
+fn upload_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .merge(files::upload_routes())
+        .merge(uploads::routes())
+        .merge(migrations::upload_routes())
+        .merge(wikis::upload_routes())
+        .merge(board_spreadsheet::upload_routes())
+        .merge(trip_xlsx::upload_routes())
+        .merge(library::upload_routes())
+        .merge(catalogs::upload_routes())
+}
+
+/// The routes before a session: what asks whether the server is there needs none either.
+fn unauthenticated_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .merge(auth::unauthenticated_routes())
+        .merge(password_reset::routes())
+        .merge(email_verification::routes())
+        .merge(email_change::routes())
+        .merge(edu::unauthenticated_routes())
+        .merge(invitations::unauthenticated_routes())
+        .merge(oidc::unauthenticated_routes())
+        .merge(signup_valve::unauthenticated_routes())
+        .merge(system::routes())
+}
 
 /// The routes under `/api/v1`.
 ///
@@ -174,31 +330,19 @@ pub fn router(app: &App) -> Router<App> {
         limit: BodyLimit(app.config().max_request_bytes),
     };
     let routes = routes();
-    let json = Router::from(routes.json).layer(middleware::from_fn_with_state(
-        session_limit,
+    let unauth_limit = from_fn_with_state(UNAUTHENTICATED_BODY_LIMIT, limit_request_body);
+    let json = Router::from(routes.json).layer(from_fn_with_state(
+        session_limit.clone(),
         limit_session_request_body,
     ));
-    let unauthenticated = Router::from(routes.unauthenticated).layer(
-        middleware::from_fn_with_state(UNAUTHENTICATED_BODY_LIMIT, limit_request_body),
-    );
-    // Not behind the limits above. A file upload is limited to one part
-    // (`upload_part_bytes`) as it is read, and a part of an upload to its size. An
-    // archive comes as an upload in parts; its import is a JSON request.
+    let unauthenticated = Router::from(routes.unauthenticated).layer(unauth_limit.clone());
+    // Not behind the limits above: uploads and archives bound parts as they are read.
     let uploads = Router::from(routes.uploads);
-    // A shared board is read as anybody with its link reads it: a session that comes
-    // along is not looked at, not even to be renewed.
-    let shared = Router::from(routes.shared).layer(middleware::from_fn_with_state(
-        UNAUTHENTICATED_BODY_LIMIT,
-        limit_request_body,
-    ));
-    // The providers' events are posted by servers, with no session.
-    let mail_events = Router::from(routes.mail_events).layer(middleware::from_fn_with_state(
+    // Shared boards are read with their read token alone; any session is ignored.
+    let shared = Router::from(routes.shared).layer(unauth_limit);
+    // Mail provider webhooks are signed, with no session.
+    let mail_events = Router::from(routes.mail_events).layer(from_fn_with_state(
         mail_events::BODY_LIMIT,
-        limit_request_body,
-    ));
-    // Zotero library-sync endpoints authenticate exclusively via `library_sync` device tokens.
-    let library_sync = Router::from(routes.library_sync).layer(middleware::from_fn_with_state(
-        library_sync::BODY_LIMIT,
         limit_request_body,
     ));
 
@@ -206,23 +350,23 @@ pub fn router(app: &App) -> Router<App> {
         .merge(json)
         .merge(unauthenticated)
         .merge(uploads)
-        .route_layer(middleware::from_fn_with_state(
+        .route_layer(from_fn_with_state(
             app.clone(),
             session::renew_session_cookie,
         ))
         .merge(shared)
         .merge(mail_events)
-        .merge(library_sync)
-        // The limits above are the ones that count, and they answer in the API's own
-        // shape; the framework's limit of 2 MB on what an extractor reads would cut in
-        // below them with an answer of its own.
+        .merge(routes.library_sync)
+        // Enforce the limits above rather than Axum's default 2 MiB body cap.
         .layer(DefaultBodyLimit::disable())
-        .route_layer(middleware::from_fn_with_state(
-            app.clone(),
-            guard_against_forgery,
+        .route_layer(from_fn_with_state(app.clone(), guard_against_forgery))
+        .route_layer(from_fn(session::mark_safe_reads))
+        .route_layer(from_fn_with_state(app.clone(), run_to_completion))
+        .merge(accounting_data::gated_router(
+            app,
+            routes.accounting,
+            session_limit,
         ))
-        .route_layer(middleware::from_fn(mark_not_cacheable))
-        .route_layer(middleware::from_fn(session::mark_safe_reads))
 }
 
 /// The administration routes, with their full paths (`/api/v1/admin/...`).
@@ -233,36 +377,14 @@ pub fn admin_router() -> Router<App> {
     // The one body this socket takes is a password; it gets the small limit, and the
     // refusal in the API's own format.
     admin::routes()
-        .layer(middleware::from_fn_with_state(
+        .layer(from_fn_with_state(
             UNAUTHENTICATED_BODY_LIMIT,
             limit_request_body,
         ))
         .layer(DefaultBodyLimit::disable())
 }
 
-/// Refuses requests that another site's page may have made a browser send.
-///
-/// A browser sends the session cookie along by itself, so a request that comes with it
-/// must show that the server's own pages sent it. Two things show that, and a request
-/// that changes something needs both:
-///
-/// * If it has an `Origin` header, the origin is the server's own (or one of
-///   `allowed_origins`). Browsers set the header on such requests and scripts cannot
-///   change it.
-/// * It has the header `X-Requested-With: XMLHttpRequest`, which a page of another site
-///   cannot add without the server's leave, and no leave is given. A request with a
-///   token in its `Authorization` header needs none: no browser adds that header by
-///   itself.
-///
-/// `GET`, `HEAD` and `OPTIONS` requests change nothing and are not checked: an image or
-/// a link can point at the API. A request without any session is checked like one with the cookie:
-/// a forged login would sign the browser in to somebody else's account.
-///
-/// The MCP server ([`mcp`]) needs no header: it reads no cookie, so a browser sends it
-/// nothing a page of another site could use, and a client that sends no token is told
-/// so (401) as the transport has it. Its `Origin` is checked all the same.
-/// The endpoints of the mail providers' events ([`mail_events`]) read no cookie either:
-/// their requests are verified by their own signatures.
+/// Refuses cross-site forged state-changing requests (`Origin` + `X-Requested-With`).
 pub(crate) async fn guard_against_forgery(
     State(app): State<App>,
     request: Request,
@@ -303,19 +425,13 @@ fn is_safe(method: &Method) -> bool {
     matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
-/// The refusal of a request, or of a websocket handshake, that a page of another origin
-/// sent.
+/// Refusal of a request or websocket handshake sent by a foreign origin.
 pub(crate) fn foreign_origin() -> AppError {
     AppError::forbidden("requests from this origin are not accepted")
         .with_reason(Reason::ForeignOrigin)
 }
 
-/// Runs the rest of the request as a task of its own, so that it finishes even if the
-/// client disconnects.
-///
-/// The framework drops a handler when its connection closes. Spawning the handler ensures
-/// multi-step operations (such as storing a board and filing it under a category, or
-/// storing blocks and broadcasting to listeners) run to completion.
+/// Runs the rest of the request in a tracked task so multi-step mutations finish even on disconnect.
 pub(crate) async fn run_to_completion(
     State(app): State<App>,
     request: Request,
@@ -330,7 +446,7 @@ pub(crate) async fn run_to_completion(
 }
 
 /// API responses depend on who asks and change at any time, so no cache may keep them.
-async fn mark_not_cacheable(request: Request, next: Next) -> Response {
+pub(crate) async fn mark_not_cacheable(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     response
         .headers_mut()
@@ -344,8 +460,7 @@ pub(crate) fn json_response(value: &impl Serialize) -> Response {
     Json(value).into_response()
 }
 
-/// What an operation that made something new answers with: status 201 and what it
-/// made, as JSON.
+/// Status 201 and the created JSON value.
 pub(crate) fn created(value: &impl Serialize) -> Response {
     (StatusCode::CREATED, Json(value)).into_response()
 }
@@ -362,14 +477,10 @@ pub(crate) fn accept_language(headers: &HeaderMap) -> Option<&str> {
         .and_then(|value| value.to_str().ok())
 }
 
-/// The header in which a page tells the IANA time zone of its device
-/// (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
+/// Header carrying the device's IANA time zone.
 pub(crate) const TIME_ZONE_HEADER: &str = "X-Fvoci-Time-Zone";
 
-/// What the request says of the device it comes from: its `Accept-Language`, and its
-/// time zone ([`TIME_ZONE_HEADER`]). A time zone that is no zone of the database, or a
-/// header that is no text, is left out, and the request goes on: the device's word is
-/// a hint, never a reason to refuse.
+/// Device language and time zone hint from request headers (never a reason to refuse).
 pub(crate) fn device(headers: &HeaderMap) -> Device {
     Device::speaking(accept_language(headers)).in_time_zone(time_zone(headers))
 }

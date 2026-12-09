@@ -137,6 +137,7 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
     this.presence = this.#live.presence;
     this.privacy = {
       personalData: () => this.personalData(),
+      exportPersonalArchive: () => this.exportPersonalArchive(),
       reconsent: (request) => this.reconsent(request),
       legalPolicy: () => this.legalPolicy(),
     };
@@ -146,6 +147,12 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
     this.forgetCachedUser();
     const request: Schemas['LoginRequest'] = { email, password };
     await this.#http.request('/api/v1/login', {}, { method: 'POST', json: request });
+    this.#live.restart();
+  }
+
+  async signInWithPasskey(): Promise<void> {
+    await (await this.security()).signInWithPasskey();
+    this.forgetCachedUser();
     this.#live.restart();
   }
 

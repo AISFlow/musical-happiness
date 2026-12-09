@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::super::bundle_stream::check_parse_deadline;
 use super::super::staged::StagedContainer;
+use super::super::staged_authors::extract_frontmatter_author;
 use super::super::summary::{ImportSummary, ImportWarningCode};
 use super::bodies::convert_markdown_off_thread;
 use super::{
@@ -51,7 +52,7 @@ fn check_planned_wiki_pages(
 /// Builds the Wiki page hierarchy from unclaimed Markdown entries, synthesizing folder
 /// pages when a subfolder has no matching `<folder>.md` sibling, and enforcing item and
 /// wiki page count limits before any Markdown body is parsed.
-pub(super) fn build_wiki_plan<'a>(
+pub(in crate::app::import) fn build_wiki_plan<'a>(
     wiki_mds: &[&'a LogicalEntry<'a>],
     md_to_block_id: &mut HashMap<String, String>,
     summary: &mut ImportSummary,
@@ -163,6 +164,9 @@ pub(super) async fn build_wiki_container(
                     conversion.deadline,
                 )
                 .await?;
+            if let Some(author) = extract_frontmatter_author(&md_text) {
+                conversion.authors.record_block(&page.id, [author]);
+            }
             let base_dir = source
                 .logical_path
                 .rsplit_once('/')

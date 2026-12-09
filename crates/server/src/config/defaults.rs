@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use super::{
     Configuration, DEFAULT_MAX_REQUEST_BYTES, ENV_KEYS, EnvKind, ORG_CREATION_FIRST_USER_ONLY,
-    S3Config, UnreadKeys, ai, collab, edu, geo, legal, mail, mail_events, map_tiles, search, smtp,
-    webhooks, wiki,
+    S3Config, UnreadKeys, accounting_data, ai, collab, edu, geo, legal, mail, mail_events,
+    map_tiles, search, smtp, webhooks, wiki,
 };
 
 /// Every configuration key read from `FVOCI_*` environment variables, across all modules.
@@ -22,6 +22,7 @@ pub(super) fn all_env_keys() -> impl Iterator<Item = (&'static str, EnvKind)> {
         &legal::ENV_KEYS,
         &ai::ENV_KEYS,
         &geo::ENV_KEYS,
+        &accounting_data::ENV_KEYS,
         &map_tiles::ENV_KEYS,
         &webhooks::ENV_KEYS,
         &edu::ENV_KEYS,
@@ -77,6 +78,7 @@ impl Default for Configuration {
             serve_admin_socket: false,
             admin_socket_path: "/var/tmp/fvoci_local.socket".to_owned(),
             allow_public_links: false,
+            feedback_form_token: String::new(),
             feature_flags: BTreeMap::new(),
             name_display: "username".to_owned(),
             show_email_addresses: false,
@@ -123,6 +125,7 @@ impl Default for Configuration {
             legal: legal::LegalSettings::default(),
             ai: super::ai::AiSettings::default(),
             geo: super::geo::GeoSettings::default(),
+            accounting_data: accounting_data::AccountingDataSettings::default(),
             map_tiles: super::map_tiles::MapTilesSettings::default(),
             webhooks: super::webhooks::WebhookSettings::default(),
             uploads: super::upload_limits::UploadSettings::default(),

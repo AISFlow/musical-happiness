@@ -5,7 +5,7 @@ use fvoci_model::dav::IssuedDavToken;
 use fvoci_model::dav::library_item::{
     LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
 };
-use fvoci_model::library_sync::{
+use fvoci_model::dav::library_sync::{
     LibraryAnnotationsPage, LibrarySyncWorkspacesResponse, SyncedLibraryItemsPage,
 };
 use fvoci_model::{OrgRole, Workspace, WorkspaceRole, new_id};

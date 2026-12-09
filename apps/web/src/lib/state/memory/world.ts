@@ -6,7 +6,14 @@
  * "somebody else" change a card while the reader has it open.
  */
 import type { DocNode } from '../../editor/schema.ts';
-import type { Block, Container, ContainerMember, BoardView, Card } from '../../logic/wire.ts';
+import type {
+  Block,
+  Container,
+  ContainerMember,
+  BoardView,
+  Card,
+  DeadlineTzMode,
+} from '../../logic/wire.ts';
 import type {
   AccountSettings,
   AdminPrivilegeEntry,
@@ -15,11 +22,15 @@ import type {
   ChangeListener,
   CommentVersion,
   ConsentRecord,
+  DeletedDavItem,
+  FeedbackEntry,
   OperatorAuditEntry,
   OperatorPolicies,
   PrivacyDestructionEntry,
   PublicLink,
+  SignupValveState,
   UserOrganization,
+  WaitlistEntry,
   WorkspaceInfo,
   User,
 } from '../backend.ts';
@@ -48,6 +59,7 @@ export interface StoredCourseExam {
   containerId: string;
   title: string;
   examDate: string | null;
+  deadlineTzMode: DeadlineTzMode;
   maxScore: number;
   description: string;
   createdAt: number;
@@ -177,6 +189,8 @@ export class World {
   readonly privacyDestructionLog: PrivacyDestructionEntry[] = [];
   /** Shared organizations with SSO enforcement enabled (for operator `release-sso`). */
   readonly orgSsoRequired = new Map<string, boolean>();
+  /** Shared organizations the operator turned the secret accounting data module on for. */
+  readonly secretAccountingOrgs = new Set<string>();
   /** Email verification timestamps by user ID. */
   readonly userEmailVerifiedAt = new Map<string, number>();
   /** Active PIPA Art. 37 processing suspension reason by user ID. */
@@ -234,6 +248,14 @@ export class World {
   readonly examScores = new Map<string, Map<string, MyExamScore>>();
   /** Personal time entries, by user (`time.ts`). */
   readonly timeEntries = new Map<string, TimeEntry[]>();
+  /** Soft-deleted WebDAV items keyed by `<scope>:<workspaceId|userId>`. */
+  readonly deletedDavNodes = new Map<string, DeletedDavItem[]>();
+  /** Operator-configured signup valve state. */
+  signupValve: SignupValveState = { valve: 'open', updatedAt: null };
+  /** Recorded signup waitlist entries. */
+  readonly signupWaitlist: WaitlistEntry[] = [];
+  /** Recorded native in-app feedback entries. */
+  readonly feedbackSubmissions: FeedbackEntry[] = [];
 
   /**
    * The name of the channel the rooms of the bodies share with the worlds of

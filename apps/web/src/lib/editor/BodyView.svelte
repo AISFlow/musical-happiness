@@ -39,6 +39,7 @@
   import ImageLightbox from './ImageLightbox.svelte';
   import { zoomImagesOf, type LightboxImage } from './image-zoom.ts';
   import { attachReferences, type ReferenceDrawing } from './reference-chip.ts';
+  import { mountNoteQueries, type NoteQueryHost } from './note-query-read.ts';
   import { renderBody } from './render.ts';
   import { mountTransclusions, type TransclusionHost } from './transclusion-read.ts';
 
@@ -53,6 +54,8 @@
     references?: ReferenceDrawing;
     /** What draws the views of the board views of a card's, a page's or a unit's body. */
     boardViews?: BoardViewHost | undefined;
+    /** What the questions of the notes of the body ask; without it they are their text. */
+    notes?: NoteQueryHost | undefined;
     /** What draws what the transclusions of a card's, a page's or a unit's body show. */
     transclusions?: TransclusionHost | undefined;
     /** Optional file source override for images and file blocks from another container. */
@@ -72,6 +75,7 @@
     taskLabel,
     references,
     boardViews,
+    notes,
     transclusions,
     files,
     invalid,
@@ -117,6 +121,7 @@
     }}
     {@attach (element: HTMLElement) => attachReferences(element, references, nodes)}
     {@attach (element: HTMLElement) => mountBoardViews(element, boardViews?.mount, nodes)}
+    {@attach (element: HTMLElement) => mountNoteQueries(element, notes, nodes)}
     {@attach (element: HTMLElement) => mountTransclusions(element, transclusions?.mount, nodes)}
     {@attach (element: HTMLElement) => drawCodeBlocksLater(element, CODE_COPY_TEXTS, nodes)}
     {@attach (element: HTMLElement) => zoomImagesIn(element, zoomImages, nodes)}

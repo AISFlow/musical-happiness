@@ -214,11 +214,190 @@ fn the_next_reading_adds_a_noun_once_and_none_the_best_has_anywhere() {
         ("협력 2026 협력사", ""),
         ("협력사 1 협력사", "-0 협력"),
         (far.as_str(), ""),
+        ("협력사 2026 협력사는 2026 협력사도", "-0 사"),
     ] {
+        let analysis = analyze(text);
         assert_eq!(
-            analyze(text).added.as_str(),
+            analysis.added.as_str(),
             added,
             "what the next reading adds to {text}, whose Korean is in more than one span"
         );
+        let best_set: std::collections::HashSet<&str> = analysis
+            .best
+            .as_str()
+            .split_whitespace()
+            .filter(|lex| *lex != "-0")
+            .collect();
+        let mut seen_added = std::collections::HashSet::new();
+        for lex in analysis
+            .added
+            .as_str()
+            .split_whitespace()
+            .filter(|lex| *lex != "-0")
+        {
+            assert!(
+                !best_set.contains(lex),
+                "{text}: added repeats best lexeme {lex:?}"
+            );
+            assert!(
+                seen_added.insert(lex),
+                "{text}: added repeats lexeme {lex:?}"
+            );
+        }
+    }
+}
+
+/// 26 Korean prefix/negation/pronoun + noun pairs (R1 P2): the prefixed or negated query
+/// matches its own text and never matches the plain noun alone.
+pub(super) const PREFIX_AND_NEGATION_PAIRS: [(&str, &str); 26] = [
+    ("비공개", "공개"),
+    ("불가능", "가능"),
+    ("우리나라", "나라"),
+    ("비정상", "정상"),
+    ("무관심", "관심"),
+    ("불일치", "일치"),
+    ("비대면", "대면"),
+    ("불필요", "필요"),
+    ("비공식", "공식"),
+    ("불투명", "투명"),
+    ("비영리", "영리"),
+    ("미완성", "완성"),
+    ("부적합", "적합"),
+    ("비활성", "활성"),
+    ("미확인", "확인"),
+    ("무제한", "제한"),
+    ("미공개", "공개"),
+    ("불완전", "완전"),
+    ("무작위", "작위"),
+    ("불합격", "합격"),
+    ("부정확", "정확"),
+    ("미결제", "결제"),
+    ("우리말", "말"),
+    ("우리집", "집"),
+    ("자기소개", "소개"),
+    ("신제품", "제품"),
+];
+
+#[test]
+fn negation_prefixes_and_pronouns_do_not_collapse_into_plain_nouns() {
+    for (prefixed, plain) in PREFIX_AND_NEGATION_PAIRS {
+        let prefixed_doc = format!("{prefixed} 문서 안내");
+        let plain_doc = format!("{plain} 문서 안내");
+        assert!(
+            finds(prefixed, &prefixed_doc),
+            "{prefixed} finds {prefixed_doc}"
+        );
+        assert!(
+            !finds(prefixed, &plain_doc),
+            "{prefixed} must not match plain {plain_doc} (tsquery={:?})",
+            tsquery(prefixed)
+        );
+    }
+    // Spaced and hyphenated negating prefix keeps the negating prefix too.
+    for form in ["비 공개", "비-공개"] {
+        assert!(finds(form, "비공개 문서"), "{form} finds 비공개 문서");
+        assert!(!finds(form, "공개 문서"), "{form} must not match 공개 문서");
+    }
+}
+
+/// 20+ compound + particle benchmark (R2-F9): verifies particle-fused compounds such as
+/// `협력사는/도/만/이다` keep their parts and remain searchable across all 13 particle forms.
+#[test]
+fn compounds_with_particles_remain_searchable_across_benchmark_set() {
+    const VOWEL_ALL: &[&str] = &[
+        "",
+        "가",
+        "는",
+        "를",
+        "의",
+        "에",
+        "에서",
+        "로",
+        "도",
+        "만",
+        "이다",
+        "입니다",
+        "와",
+    ];
+    const VOWEL_NO_NEUN: &[&str] = &[
+        "",
+        "가",
+        "를",
+        "의",
+        "에",
+        "에서",
+        "로",
+        "도",
+        "이다",
+        "입니다",
+        "와",
+    ];
+    const VOWEL_NO_ESEO: &[&str] = &[
+        "",
+        "가",
+        "를",
+        "의",
+        "에",
+        "로",
+        "도",
+        "이다",
+        "입니다",
+        "와",
+    ];
+    const VOWEL_SHORT: &[&str] = &["", "가", "를", "의", "로", "도", "이다", "입니다", "와"];
+    const CONSONANT_ALL: &[&str] = &[
+        "",
+        "이",
+        "은",
+        "을",
+        "의",
+        "에",
+        "에서",
+        "으로",
+        "도",
+        "만",
+        "이다",
+        "입니다",
+        "과",
+    ];
+    for particle in VOWEL_ALL {
+        let text = format!("협력사{particle} 미팅 일정");
+        assert!(finds("협력사", &text), "협력사 must find {text}");
+        assert!(finds("협력", &text), "협력 must find {text}");
+    }
+    let benchmark: [(&str, &[&str]); 22] = [
+        ("협력사", VOWEL_ALL),
+        ("발행사", VOWEL_ALL),
+        ("공급사", VOWEL_ALL),
+        ("보고서", VOWEL_ALL),
+        ("신청서", VOWEL_ALL),
+        ("확인서", VOWEL_ALL),
+        ("설명서", VOWEL_ALL),
+        ("계획서", VOWEL_ALL),
+        ("제안서", VOWEL_ALL),
+        ("명세서", VOWEL_ALL),
+        ("회의록", CONSONANT_ALL),
+        ("연구실", CONSONANT_ALL),
+        ("대학교", VOWEL_ALL),
+        ("제조사", VOWEL_ALL),
+        ("대행사", VOWEL_ALL),
+        ("개발사", VOWEL_NO_NEUN),
+        ("운영사", VOWEL_NO_ESEO),
+        ("유통사", VOWEL_NO_NEUN),
+        ("운용사", VOWEL_NO_NEUN),
+        ("투자사", VOWEL_NO_NEUN),
+        ("고객사", VOWEL_SHORT),
+        ("파트너사", VOWEL_NO_NEUN),
+    ];
+    for (compound, particles) in benchmark {
+        for particle in particles {
+            let doc = format!("{compound}{particle} 관련 문서");
+            assert!(
+                finds(compound, &doc),
+                "{compound} must find {doc} (tsquery={:?}, analysis={:?})",
+                tsquery(compound),
+                analyze(&doc)
+            );
+        }
     }
 }

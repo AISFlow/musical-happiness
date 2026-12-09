@@ -10,6 +10,7 @@
 <script lang="ts">
   import BuildingIcon from '@lucide/svelte/icons/building-2';
   import ClockIcon from '@lucide/svelte/icons/clock';
+  import MessageSquareIcon from '@lucide/svelte/icons/message-square';
   import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
   import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
@@ -32,6 +33,7 @@
     orgHref: string | undefined;
     onOpenDiary: () => void;
     onOpenTrash: () => void;
+    onOpenFeedback?: (() => void) | undefined;
     onOpenPeople: () => void;
     onOpenTime: (() => void) | undefined;
     onOpenOperatorAdmin: (() => void) | undefined;
@@ -47,6 +49,7 @@
     orgHref,
     onOpenDiary,
     onOpenTrash,
+    onOpenFeedback,
     onOpenPeople,
     onOpenTime,
     onOpenOperatorAdmin,
@@ -130,6 +133,18 @@
       onclick={onOpenOperatorAdmin}
       icon={ShieldCheckIcon}
     />
+  {/if}
+  {#if workspace.backend.submitFeedback && onOpenFeedback}
+    <button
+      type="button"
+      data-testid="open-feedback"
+      aria-haspopup="dialog"
+      class={ROW}
+      onclick={onOpenFeedback}
+    >
+      <MessageSquareIcon class="size-5 shrink-0 p-0.5" aria-hidden="true" />
+      <span class="min-w-0 flex-1 truncate">{m.shell_feedback()}</span>
+    </button>
   {/if}
 {/snippet}
 

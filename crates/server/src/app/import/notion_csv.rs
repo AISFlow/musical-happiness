@@ -14,6 +14,7 @@ use fvoci_model::{
 use serde_json::{Map, Value};
 
 use super::markdown::is_allowed_href;
+use super::staged_authors::{StagedAuthor, find_csv_author_column, parse_csv_author_cell};
 use super::summary::BundleLimits;
 use crate::error::{AppError, Reason};
 
@@ -63,6 +64,7 @@ impl InferredKind {
 pub(crate) struct ParsedCsvRow {
     pub(crate) title: String,
     pub(crate) properties: JsonMap,
+    pub(crate) authors: Vec<StagedAuthor>,
 }
 
 /// Complete parsed CSV database ready to turn into a fvoci Board.
@@ -186,6 +188,11 @@ fn build_database(headers: &[String], raw_rows: &[Vec<String>]) -> ParsedCsvData
         plans.push(build_column_plan(&col_name, kind, &values));
     }
 
+    // The first column is the card's title, never its author.
+    let author_col = headers
+        .get(1..)
+        .and_then(find_csv_author_column)
+        .map(|idx| idx + 1);
     let mut rows = Vec::with_capacity(raw_rows.len());
     for raw_row in raw_rows {
         let title = raw_row
@@ -204,7 +211,14 @@ fn build_database(headers: &[String], raw_rows: &[Vec<String>]) -> ParsedCsvData
                 properties.insert(plan.prop_id.clone(), value);
             }
         }
-        rows.push(ParsedCsvRow { title, properties });
+        let authors = author_col
+            .and_then(|idx| raw_row.get(idx))
+            .map_or_else(Vec::new, |cell| parse_csv_author_cell(cell));
+        rows.push(ParsedCsvRow {
+            title,
+            properties,
+            authors,
+        });
     }
 
     let first_select = plans
@@ -249,10 +263,8 @@ fn build_column_plan(name: &str, kind: InferredKind, values: &[&str]) -> ColumnP
     }
 
     let definition = CardPropertyDefinition {
-        id: prop_id.clone(),
-        name: name.to_owned(),
-        property_type: kind.property_type(),
         options: options_list,
+        ..CardPropertyDefinition::new(prop_id.clone(), name.to_owned(), kind.property_type())
     };
     ColumnPlan {
         prop_id,

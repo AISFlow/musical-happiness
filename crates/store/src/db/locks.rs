@@ -51,9 +51,8 @@ pub(super) fn check_read(text: &str) {
     );
 }
 
-/// Why a lock has no place in the order of [`LockRank`]: as two orders of the store take
-/// it on either side of another lock, no rank fits it. A new one is a new variant, with
-/// its reason.
+/// Why a lock has no place in the order of [`LockRank`]: as two orders of the store take it on
+/// either side of another lock, no rank fits it. A new one is a new variant, with its reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unranked {
     /// The marks of a board's files (`file_refs::hold_marks`), taken only under the
@@ -101,9 +100,8 @@ pub(crate) enum RowLock {
 }
 
 impl RowLock {
-    /// Where the lock stands by what it waits for: each waits for all
-    /// that those weaker than it wait for, and more (`KEY SHARE` for an `UPDATE` alone,
-    /// `UPDATE` for any).
+    /// Where the lock stands by what it waits for: each waits for all that those weaker than it
+    /// wait for, and more (`KEY SHARE` for an `UPDATE` alone, `UPDATE` for any).
     #[cfg(debug_assertions)]
     const fn strength(self) -> u8 {
         match self {
@@ -206,10 +204,9 @@ impl Scope<'_> {
         lock.lock_clause()
     }
 
-    /// The clause by which the statement it ends holds, under `lock`, the rows it reads
-    /// that no other transaction holds, and leaves out those one does (`SKIP LOCKED`).
-    /// Such a statement waits for nobody, so the lock
-    /// has no place in the order of [`LockRank`] and is not recorded.
+    /// The clause by which the statement it ends holds, under `lock`, the rows it reads that no
+    /// other transaction holds, and leaves out those one does (`SKIP LOCKED`). Such a statement
+    /// waits for nobody, so the lock has no place in the order of [`LockRank`] and is not recorded.
     #[expect(
         clippy::unused_self,
         reason = "a statement is written in the scope that runs it"
@@ -247,15 +244,7 @@ impl Scope<'_> {
         Ok(())
     }
 
-    /// The first row `sql` reads, held under `lock` and recorded at `rank` under the
-    /// identifier its first column holds: for a row found through what it is joined
-    /// to, whose key is not known before the statement reads it. Nothing is recorded
-    /// if there is no row. The record comes after the lock is taken: a lock out of
-    /// order is waited for before it is seen.
-    ///
-    /// # Errors
-    ///
-    /// Returns what [`Scope::first`] returns.
+    /// First row `sql` reads, held under `lock` and recorded at `rank` by its first column.
     pub(crate) async fn first_held<T: FromRow>(
         &mut self,
         rank: LockRank,
@@ -270,6 +259,26 @@ impl Scope<'_> {
         let key: String = FromRow::from_row(&row)?;
         self.record_lock(rank, &key, lock.lock);
         T::from_row(&row).map(Some)
+    }
+
+    /// Every row `sql` reads, held under `lock` and recorded at `rank` by its first column
+    /// in returned order (which `ORDER BY` must guarantee).
+    pub(crate) async fn all_held<T: FromRow>(
+        &mut self,
+        rank: LockRank,
+        mut sql: Sql,
+        lock: impl Into<Locking>,
+    ) -> Result<Vec<T>, StoreError> {
+        let lock = lock.into();
+        sql.push_lock(lock.lock_clause());
+        let rows = self.fetch_all(sql).await?;
+        rows.iter()
+            .map(|row| {
+                let key: String = FromRow::from_row(row)?;
+                self.record_lock(rank, &key, lock.lock);
+                T::from_row(row)
+            })
+            .collect()
     }
 }
 
@@ -290,6 +299,9 @@ pub(crate) enum LockRank {
     /// its place, keyed by it, so that a write that spans boards takes each with its
     /// files in the order of the boards.
     Container,
+    /// The turn of a host's office hours (`board_forms::booking_claim`), under the page's
+    /// board and before its card: a host's pages on two boards book no overlapping slots.
+    BookingHost,
     /// A link into a workspace or a board, under the board it is of, before the trash
     /// and the membership of the workspace an acceptance reads.
     Invitation,
@@ -310,6 +322,11 @@ pub(crate) enum LockRank {
     /// The plan of an organization (`org_entitlements`), held by what is counted against
     /// it last, after the account, the session and the links that let a member in.
     OrgPlan,
+    /// A catalog of a workspace (`catalogs`), held under the workspace and the member who
+    /// writes it, before its entries.
+    Catalog,
+    /// An entry of a catalog (`catalog_entries`), held before the blob of its cover.
+    CatalogEntry,
     /// TUS upload session (`uploads`), held before WebDAV nodes, blob catalog, or storage counters.
     Upload,
     /// The root of a WebDAV tree (`dav_nodes` with no parent), held by every change of
@@ -320,8 +337,8 @@ pub(crate) enum LockRank {
     DavNode,
     /// WebDAV write lock (`dav_locks`), locked after its `dav_nodes` anchor and before `Blob`.
     DavLock,
-    /// Synced bibliographic item (`library_items`), locked in sorted `item_key` order after
-    /// [`Self::DavTree`] and before [`Self::LibraryAnnotation`].
+    /// Library item (`library_items`), sorted by `item_key`, after the tree of its file, as
+    /// `PUT` holds them, and before [`Self::LibraryAnnotation`].
     LibraryItem,
     /// Synced PDF annotation (`library_annotations`), locked in sorted `annotation_key` order
     /// after [`Self::LibraryItem`].

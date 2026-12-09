@@ -8,7 +8,7 @@ use fvoci_model::dav::DavTokenScope;
 use fvoci_model::dav::library_item::{
     LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
 };
-use fvoci_model::library_sync::{LibraryAnnotationsPage, LibrarySyncCardsResponse};
+use fvoci_model::dav::library_sync::{LibraryAnnotationsPage, LibrarySyncCardsResponse};
 use fvoci_model::{
     Block, BlockType, ContainerKind, ContainerKinds, ContainerVisibility, PublicContainers,
     Sha256Digest, Workspace, WorkspaceRole, new_id,

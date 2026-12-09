@@ -29,6 +29,7 @@
     isSignedOut,
     type AcceptedInvitation,
     type Account,
+    type JoinWaitlistRequest,
     type NewAccount,
     type OperatorAdminApi,
     type Registration,
@@ -52,7 +53,11 @@
   import Problems from './Problems.svelte';
   import { keepReturn, resume, takeReturn } from './return-to.ts';
   import { shownContainerId, workspaceIdOf, type Router } from './router.svelte.ts';
-  import { completePasswordSignIn } from './sign-in-flow.ts';
+  import {
+    completePasskeySignIn,
+    completePasswordSignIn,
+    type SignInFlowContext,
+  } from './sign-in-flow.ts';
   import { signInWays } from './sign-in-organizations.ts';
 
   let { router }: { router: Router } = $props();
@@ -208,6 +213,21 @@
     document.getElementById('app')?.replaceChildren();
   }
 
+  /** What the sign-in page's flow reads of the app, as it is when the reader signs in. */
+  function signInFlow(accounts: Account): SignInFlowContext {
+    return {
+      account: accounts,
+      workspace,
+      router,
+      registered,
+      clearRegistered: () => {
+        registered = undefined;
+      },
+      leaveAccount,
+      followsLanguage,
+    };
+  }
+
   async function signOut(): Promise<void> {
     try {
       await account?.signOut();
@@ -332,33 +352,23 @@
   </LazyView>
 {:else if workspace.status === 'signedOut' && account}
   {@const accounts = account}
-  {@const currentWorkspace = workspace}
   <LazyView chunk={signInPageChunk} fullPage>
     {#snippet children(SignInPage)}
       <SignInPage
         leavingDays={Number(cameBack.get('account_leaving')) || undefined}
         onSignIn={(email: string, password: string) =>
-          completePasswordSignIn(
-            {
-              account: accounts,
-              workspace: currentWorkspace,
-              router,
-              registered,
-              clearRegistered: () => {
-                registered = undefined;
-              },
-              leaveAccount,
-              followsLanguage,
-            },
-            email,
-            password,
-          )}
+          completePasswordSignIn(signInFlow(accounts), email, password)}
+        onPasskeySignIn={() => completePasskeySignIn(signInFlow(accounts))}
         onRegister={async (registration: Registration) => {
           const made = await accounts.register(registration, currentLocale());
           if (made === 'made') registered = { email: registration.email };
           return made;
         }}
         onResend={resendLink}
+        onJoinWaitlist={accounts.joinWaitlist
+          ? (request: JoinWaitlistRequest) =>
+              accounts.joinWaitlist?.(request) ?? Promise.reject(new Error('Waitlist unavailable'))
+          : undefined}
         forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
         {...signInWays(accounts, (orgId: string) => toProvider(orgId), router.href({}))}
       />
@@ -376,11 +386,13 @@
 {:else if router.route.kind === 'operatorAdmin' && workspace.me?.isAdmin === true && loadOperatorAdmin}
   {@const shownWorkspace = workspace}
   {@const loadApi = loadOperatorAdmin}
+  {@const accounts = account}
   <LazyView chunk={operatorAdminChunk} fullPage>
     {#snippet children(OperatorAdminHost)}
       <OperatorAdminHost
         workspace={shownWorkspace}
         {loadApi}
+        security={accounts && (() => accounts.security())}
         {router}
         onPoliciesUpdated={() => {
           onPoliciesUpdated?.();
@@ -397,6 +409,7 @@
     {#snippet children(OrgHost)}
       <OrgHost
         workspace={shownWorkspace}
+        {account}
         {organizations}
         {orgId}
         {router}

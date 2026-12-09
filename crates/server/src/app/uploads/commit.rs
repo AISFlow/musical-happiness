@@ -5,7 +5,7 @@ use fvoci_model::{
     BLOB_PART_BYTES, BlobRef, CleanFilename, FileRecord, Sha256Digest, UploadPartEtag,
     UploadPurpose, new_id,
 };
-use fvoci_store::{CommitBlobFile, CompleteTusUpload, TusPatchAdvance};
+use fvoci_store::{BlobAttach, CompleteTusUpload, SettleReservation, TusPatchAdvance};
 use sha2::{Digest as _, Sha256};
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt as _;
@@ -206,6 +206,7 @@ impl TusStreamState<'_> {
             .as_deref()
             .ok_or_else(|| AppError::internal("file upload missing reservation_id"))?;
         let cap = self.app.file_limits().await?.max_storage_bytes;
+        let res = SettleReservation::new(res_id, cap);
         let now = now_millis();
 
         let mut record = FileRecord {
@@ -227,7 +228,7 @@ impl TusStreamState<'_> {
         };
         apply_text_extraction(&mut record, extraction);
         let patch_lease = self.lease.clone();
-        let attach = CommitBlobFile {
+        let attach = BlobAttach::File {
             file: &record,
             complete_upload: Some(CompleteTusUpload {
                 upload_id: &self.upload.id,
@@ -238,13 +239,13 @@ impl TusStreamState<'_> {
         };
 
         let _blob: BlobRef = if self.upload.size <= part_i64 {
-            self.finalize_short_blob(blob_id, digest, res_id, cap, attach)
+            self.finalize_short_blob(blob_id, digest, res, attach)
                 .await?
         } else if self.app.files().multipart().is_some() {
-            self.finalize_s3_multipart_blob(blob_id, digest, res_id, cap, attach)
+            self.finalize_s3_multipart_blob(blob_id, digest, res, attach)
                 .await?
         } else {
-            self.finalize_local_long_blob(blob_id, digest, res_id, cap, attach)
+            self.finalize_local_long_blob(blob_id, digest, res, attach)
                 .await?
         };
         if let Some(old_lease) = self.upload.tail_lease.as_deref() {
@@ -276,7 +277,7 @@ impl TusStreamState<'_> {
             let mut spill =
                 CaptureSpill::with_declared_len(self.app.config().tmp_dir(), Some(size));
             spill.observe(&self.buffer).await;
-            return extract_captured_upload(spill.into_captured().await).await;
+            return extract_captured_upload(self.app, spill.into_captured().await).await;
         }
         if size > u64::try_from(MAX_EXTRACT_INPUT_BYTES).unwrap_or(u64::MAX) {
             return StoredTextExtraction::Completed(ExtractedText {
@@ -293,14 +294,13 @@ impl TusStreamState<'_> {
         &mut self,
         blob_id: &str,
         digest: Sha256Digest,
-        res_id: &str,
-        cap: i64,
-        attach: CommitBlobFile<'_>,
+        res: SettleReservation<'_>,
+        attach: BlobAttach<'_>,
     ) -> Result<BlobRef, AppError> {
         if let Some(existing) = self
             .app
             .store()
-            .commit_short_blob_hit(digest, self.upload.size, res_id, cap, Some(attach))
+            .commit_short_blob_hit(digest, self.upload.size, Some(res), Some(attach))
             .await?
         {
             self.buffer.clear();
@@ -321,7 +321,7 @@ impl TusStreamState<'_> {
         let outcome = match self
             .app
             .store()
-            .commit_uploaded_blob(blob_id, digest, self.upload.size, res_id, cap, Some(attach))
+            .commit_uploaded_blob(blob_id, digest, self.upload.size, Some(res), Some(attach))
             .await
         {
             Ok(outcome) => outcome,
@@ -339,9 +339,8 @@ impl TusStreamState<'_> {
         &mut self,
         blob_id: &str,
         digest: Sha256Digest,
-        res_id: &str,
-        cap: i64,
-        attach: CommitBlobFile<'_>,
+        res: SettleReservation<'_>,
+        attach: BlobAttach<'_>,
     ) -> Result<BlobRef, AppError> {
         self.app
             .assert_tus_lease_held(&self.upload.id, &self.lease)
@@ -401,7 +400,7 @@ impl TusStreamState<'_> {
         let outcome = match self
             .app
             .store()
-            .commit_uploaded_blob(blob_id, digest, self.upload.size, res_id, cap, Some(attach))
+            .commit_uploaded_blob(blob_id, digest, self.upload.size, Some(res), Some(attach))
             .await
         {
             Ok(outcome) => outcome,
@@ -419,9 +418,8 @@ impl TusStreamState<'_> {
         &mut self,
         blob_id: &str,
         digest: Sha256Digest,
-        res_id: &str,
-        cap: i64,
-        attach: CommitBlobFile<'_>,
+        res: SettleReservation<'_>,
+        attach: BlobAttach<'_>,
     ) -> Result<BlobRef, AppError> {
         self.app
             .assert_tus_lease_held(&self.upload.id, &self.lease)
@@ -440,7 +438,7 @@ impl TusStreamState<'_> {
         if let Some(existing) = self
             .app
             .store()
-            .commit_short_blob_hit(digest, self.upload.size, res_id, cap, Some(attach))
+            .commit_short_blob_hit(digest, self.upload.size, Some(res), Some(attach))
             .await?
         {
             return Ok(existing);
@@ -462,7 +460,7 @@ impl TusStreamState<'_> {
         let outcome = match self
             .app
             .store()
-            .commit_uploaded_blob(blob_id, digest, self.upload.size, res_id, cap, Some(attach))
+            .commit_uploaded_blob(blob_id, digest, self.upload.size, Some(res), Some(attach))
             .await
         {
             Ok(outcome) => outcome,

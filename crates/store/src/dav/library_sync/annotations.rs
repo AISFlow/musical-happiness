@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fvoci_model::dav::library_item::{ZoteroItemKey, ZoteroLibraryId};
-use fvoci_model::library_sync::{
+use fvoci_model::dav::library_sync::{
     AnnotationColor, AnnotationPosition, AnnotationType, LibraryAnnotation, LibraryAnnotationsPage,
     OwnerAnnotationCursor, SyncAnnotationInput, WorkspaceAnnotationCursor, ZoteroVersion,
 };
@@ -38,7 +38,7 @@ impl FromRow for LibraryAnnotation {
             .transpose()
             .map_err(|e| corrupt("attachment_key", e.to_string()))?;
         let annotation_type: AnnotationType = row.text(5)?.parse().map_err(
-            |e: fvoci_model::library_sync::ParseAnnotationTypeError| {
+            |e: fvoci_model::dav::library_sync::ParseAnnotationTypeError| {
                 corrupt("annotation_type", e.to_string())
             },
         )?;

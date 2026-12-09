@@ -8,9 +8,11 @@
 //! one other place that opens a transaction's wall: a registration's statement on the
 //! one link it was made by (`signups.rs`).
 
+use std::collections::BTreeSet;
+
 use fvoci_model::{OrgKind, UserOrganization, Workspace, new_id};
 
-use crate::db::{Id, Row, Scope, Sql};
+use crate::db::{Id, LockRank, Row, RowLock, Scope, Sql};
 use crate::error::StoreError;
 use crate::workspaces;
 
@@ -221,4 +223,160 @@ pub(crate) async fn space_of(
     let mut sql = scope.sql("SELECT id FROM organizations WHERE owner_id = ");
     sql.bind(Id(user_id));
     scope.first(sql).await
+}
+
+/// Runs `read` with `fvoci.system = 'on'` inside any transaction (global or
+/// organization-scoped) and restores the previous wall state afterward.
+async fn across_organizations<T>(
+    scope: &mut Scope<'_>,
+    read: impl AsyncFnOnce(&mut Scope<'_>) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    let wall = open_wall(scope).await?;
+    let result = read(scope).await;
+    let closed = close_wall(scope, wall).await;
+    match (result, closed) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), _) | (Ok(_), Err(error)) => Err(error),
+    }
+}
+
+/// How many organization or provider identifiers one `FOR SHARE` batch locks at once.
+const OIDC_LOCK_BATCH: usize = 300;
+
+/// Candidate OIDC providers whose rows and parent organizations are held under `FOR SHARE`
+/// (`LockRank::Organization` -> `LockRank::Provider`) before locking the account row,
+/// preventing write-skew with concurrent provider disable/delete or organization deletion.
+pub(crate) struct HeldOidcProviders {
+    provider_ids: Vec<String>,
+}
+
+/// Appends the joins and admission predicate for an OIDC provider that would actually
+/// admit `user_id` during sign-in (enabled, active shared organization, and either
+/// `auto_join` or active organization/workspace membership).
+fn push_admitting_oidc_query(sql: &mut Sql, user_id: &str) {
+    sql.push(
+        " FROM user_identities AS i \
+         JOIN oidc_providers AS p ON p.issuer = i.issuer AND p.enabled \
+         JOIN organizations AS o ON o.id = p.org_id AND o.deleted_at IS NULL \
+         AND o.is_system = false",
+    )
+    .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
+    .push_bind(" WHERE i.user_id = ", Id(user_id))
+    .push(
+        " AND (p.auto_join \
+         OR EXISTS (SELECT 1 FROM organization_members AS om \
+         WHERE om.org_id = o.id AND om.user_id = i.user_id) \
+         OR EXISTS (SELECT 1 FROM workspace_members AS wm \
+         JOIN workspaces AS w ON w.id = wm.workspace_id \
+         WHERE w.org_id = o.id AND wm.org_id = o.id \
+         AND w.deleted_at IS NULL AND wm.user_id = i.user_id))",
+    );
+}
+
+/// Holds candidate admitting organizations (`LockRank::Organization`) and OIDC providers
+/// (`LockRank::Provider`) for `user_id` under `FOR SHARE` in ascending identifier order,
+/// before the caller locks the account (`LockRank::Users`).
+pub(crate) async fn hold_active_oidc_providers(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+) -> Result<HeldOidcProviders, StoreError> {
+    across_organizations(scope, async |scope| {
+        let mut sql = scope.sql("SELECT DISTINCT o.id, p.id");
+        push_admitting_oidc_query(&mut sql, user_id);
+        let rows = scope.fetch_all(sql).await?;
+        if rows.is_empty() {
+            return Ok(HeldOidcProviders {
+                provider_ids: Vec::new(),
+            });
+        }
+        let mut org_ids = BTreeSet::new();
+        let mut provider_ids = BTreeSet::new();
+        for row in &rows {
+            org_ids.insert(row.id(0)?);
+            provider_ids.insert(row.id(1)?);
+        }
+        let org_ids: Vec<String> = org_ids.into_iter().collect();
+        for batch in org_ids.chunks(OIDC_LOCK_BATCH) {
+            let mut lock = scope.sql("SELECT id FROM organizations WHERE id IN (");
+            lock.bind_list(batch.iter().map(|id| Id(id)))
+                .push(") ORDER BY id");
+            let clause = scope.rows_lock(
+                LockRank::Organization,
+                batch.iter().map(String::as_str),
+                RowLock::Share,
+            );
+            lock.push_lock(clause);
+            scope.fetch_all(lock).await?;
+        }
+        let provider_ids: Vec<String> = provider_ids.into_iter().collect();
+        for batch in provider_ids.chunks(OIDC_LOCK_BATCH) {
+            let mut lock = scope.sql("SELECT id FROM oidc_providers WHERE id IN (");
+            lock.bind_list(batch.iter().map(|id| Id(id)))
+                .push(") ORDER BY id");
+            let clause = scope.rows_lock(
+                LockRank::Provider,
+                batch.iter().map(String::as_str),
+                RowLock::Share,
+            );
+            lock.push_lock(clause);
+            scope.fetch_all(lock).await?;
+        }
+        Ok(HeldOidcProviders { provider_ids })
+    })
+    .await
+}
+
+/// Whether `user_id` still has an OIDC identity among `held` backed by an enabled,
+/// admitting provider in an active shared organization, re-checked after holding both the
+/// provider/organization locks and the account lock.
+pub(crate) async fn has_active_oidc_identity(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+    held: &HeldOidcProviders,
+) -> Result<bool, StoreError> {
+    if held.provider_ids.is_empty() {
+        return Ok(false);
+    }
+    across_organizations(scope, async |scope| {
+        for batch in held.provider_ids.chunks(OIDC_LOCK_BATCH) {
+            let mut sql = scope.sql("SELECT 1");
+            push_admitting_oidc_query(&mut sql, user_id);
+            sql.push(" AND p.id IN (")
+                .bind_list(batch.iter().map(|id| Id(id)))
+                .push(")");
+            if scope.exists(sql).await? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })
+    .await
+}
+
+/// Whether `user_id` administers any active or scheduled-for-deletion organization whose
+/// `require_passkey` policy was already on before `passkey_created_at`: a password-minted
+/// passkey created after that time must not launder itself into an immediate passkey.
+pub(crate) async fn passkey_in_org_cooldown(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+    passkey_created_at: i64,
+) -> Result<bool, StoreError> {
+    across_organizations(scope, async |scope| {
+        let mut sql = scope.sql(
+            "SELECT 1 FROM organization_members AS om \
+             JOIN organizations AS o ON o.id = om.org_id \
+             WHERE om.user_id = ",
+        );
+        sql.bind(Id(user_id))
+            .push(
+                " AND om.role = 'admin' \
+                  AND (o.deleted_at IS NULL OR o.purge_after IS NOT NULL) \
+                  AND o.require_passkey \
+                  AND (o.require_passkey_at IS NULL OR o.require_passkey_at < ",
+            )
+            .bind(crate::db::Time(passkey_created_at))
+            .push(")");
+        scope.exists(sql).await
+    })
+    .await
 }

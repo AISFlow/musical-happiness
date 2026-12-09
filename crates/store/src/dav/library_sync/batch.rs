@@ -7,7 +7,7 @@ mod items;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use fvoci_model::dav::library_item::{LibraryVisibility, ZoteroItemKey, ZoteroLibraryId};
-use fvoci_model::library_sync::{
+use fvoci_model::dav::library_sync::{
     LibrarySyncBatch, LibrarySyncResult, SyncAnnotationInput, SyncLibraryItemInput, ZoteroVersion,
 };
 use fvoci_model::{RefusalReason, Refusals, WorkspaceRole};

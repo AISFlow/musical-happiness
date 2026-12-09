@@ -6,9 +6,15 @@ import type { LegalLinks, LegalPolicy } from '../logic/legal-links.ts';
 import type { ApiTokens } from './api-tokens.ts';
 import type { User } from './backend-model.ts';
 import type { CalendarFeed } from './calendar-feed.ts';
-import type { PersonalDataPackage, ReconsentRequest } from './compliance-types.ts';
+import type {
+  JoinWaitlistRequest,
+  PersonalDataPackage,
+  ReconsentRequest,
+  SignupValve,
+} from './compliance-types.ts';
 import type { DavTokens } from './dav-tokens.ts';
 import type { EmailChange } from './email-change.ts';
+import type { OrgDeletion, Security } from './security.ts';
 import type { OrgKind } from './workspace-types.ts';
 
 /** What an account is made with. */
@@ -81,6 +87,10 @@ export interface LoginOptions {
    * account may start in its own space alone.
    */
   organizationRequired?: boolean;
+  /** Operator-configured signup valve mode (`open | edu_and_invite | waitlist`). */
+  signupValve?: SignupValve;
+  /** Whether accounts sign in with passkeys here (a server browsers make them for). */
+  passkeys?: boolean;
 }
 
 /**
@@ -165,6 +175,12 @@ export interface AccountDeletion {
 export interface Account {
   /** Signs in at the account's email address, in any letter case. */
   signIn(email: string, password: string): Promise<void>;
+  /** Signs in with a passkey of this device, naming no account (`Security.signInWithPasskey`). */
+  signInWithPasskey(): Promise<void>;
+  /** Passkeys, the session's step-up and organizations' deletion, fetched as their own chunk. */
+  security(): Promise<Security>;
+  /** The organizations the reader administers that wait to be deleted, the soonest first. */
+  orgDeletionsWaiting(): Promise<OrgDeletion[]>;
   /**
    * Makes an account and the organization it starts. It does not sign in.
    * Where the server confirms addresses it makes nothing yet (`waiting`): the
@@ -216,6 +232,10 @@ export interface Account {
   legalPolicy(): Promise<LegalPolicy>;
   /** Exports the caller's PIPA Article 35 personal data package. */
   personalData(): Promise<PersonalDataPackage>;
+  /** Streams the caller's PIPA Article 35 portable ZIP archive. */
+  exportPersonalArchive?(): Promise<Blob>;
+  /** Records an email address on the PIPA-consented signup waitlist. */
+  joinWaitlist?(request: JoinWaitlistRequest): Promise<void>;
   /** Records explicit re-consent to active policies and returns the updated `Me`. */
   reconsent(request: ReconsentRequest): Promise<User>;
   /**
@@ -260,7 +280,7 @@ export interface Account {
    * is when the account is deleted at the earliest. 409 with `last_admin` or
    * `last_org_admin` for the only administrator.
    */
-  requestDeletion(username: string, password: string): Promise<number>;
+  requestDeletion(username: string, password: string, immediate?: boolean): Promise<number>;
   /**
    * Takes the account out of the organization `orgId` that people work in
    * together: out of its workspaces, boards and wikis; what it wrote stays,
