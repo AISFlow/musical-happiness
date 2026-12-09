@@ -200,7 +200,7 @@ async fn the_next_card_is_linked_back_from_the_cards_its_two_way_links_name() {
         updated_card_properties: vec![paired],
         ..ContainerPatch::default()
     };
-    test.patch_container_syncing_relations(&board_id, &pairing, &user)
+    test.patch_container_syncing_relations(&board_id, &pairing, &user, None)
         .await
         .expect("the boards are paired");
     let mut fern = Block {

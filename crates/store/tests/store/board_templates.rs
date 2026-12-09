@@ -555,6 +555,7 @@ async fn two_way_relations_sync_and_deadlock_free_concurrent_writes() {
                 ..ContainerPatch::default()
             },
             &user_id,
+            None,
         )
         .await
         .expect("pair boards");
@@ -753,6 +754,7 @@ async fn assert_clear_and_disconnect(
                 ..ContainerPatch::default()
             },
             user_id,
+            None,
         )
         .await
         .expect("disconnect pairing");
