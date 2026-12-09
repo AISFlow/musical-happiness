@@ -180,7 +180,8 @@ test('an arrow button that begins under the titles opens its editor where it is 
   await scroller(page).evaluate((element, px) => {
     element.scrollLeft += px;
   }, by);
-  await expect.poll(under).toBeCloseTo(tucked, 0);
+  // Within a pixel: an engine may scroll by whole pixels only.
+  await expect.poll(async () => Math.abs((await under()) - tucked)).toBeLessThan(1);
 
   // A press on the first point of it in sight: the focus it gives the button
   // does not scroll the button out from under the finger.

@@ -290,7 +290,8 @@ test('a bar that begins under the titles opens its card where it is pressed, and
     await scroller(page).evaluate((element, px) => {
       element.scrollLeft += px;
     }, by);
-    await expect.poll(under).toBeCloseTo(40, 0);
+    // Within a pixel: an engine may scroll by whole pixels only.
+    await expect.poll(async () => Math.abs((await under()) - 40)).toBeLessThan(1);
   };
 
   // A press on the first point of the bar in sight, next to the titles (on
