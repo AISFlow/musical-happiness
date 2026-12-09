@@ -5236,6 +5236,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/computed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a board reads to its reader is computed from (the formulas and rollups)
+         * @description For each card of the board, the values of its `formula` and `rollup` properties as
+         *     the server computes them for the user, by card and by property: a property that comes
+         *     to nothing for a card is left out of it, and a card without any is left out. Dates
+         *     count in the user's time zone as `getAccountToday` reads it; a rollup of time entries
+         *     counts the user's own finished entries alone, as time entries are their owner's. A
+         *     value that cannot be computed tells why (`{"type": "error", "value":
+         *     "divisionByZero"}`). The cards are those `getCards` gives, without templates.
+         *
+         *     What is computed was checked when the board was stored: making or changing a board
+         *     (`createBoard`, `patchContainer`) is 400 at the property for a formula that cannot be
+         *     read or checked (the reason `invalid_formula`), a rollup of what it cannot gather
+         *     (`invalid_rollup`), and formulas and rollups that read each other in a circle
+         *     (`computed_cycle`).
+         *
+         *     For whoever may read the board, as `getCards` decides it (404 or 403 otherwise).
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["getBoardComputed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/boards/{boardId}/forms": {
         parameters: {
             query?: never;
@@ -5320,6 +5356,34 @@ export interface paths {
          *     then on (404). For the board's admins; a form of another board is not there (404).
          */
         post: operations["rotateBoardFormToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/formula-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What a formula would come to on a board
+         * @description Checks `formula` as the board would store it, as the formula of the property
+         *     `propertyId` (a formula property of the board) or of a new one, and answers the type
+         *     it comes to and its values on the board's 20 oldest cards (those where it comes to
+         *     something), computed as `getBoardComputed` computes them; or, for a formula that would
+         *     be refused, what is wrong and the character it is at (`error`). Nothing is stored.
+         *
+         *     For whoever may read the board, as `getBoardComputed` decides it.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        post: operations["previewBoardFormula"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12265,6 +12329,19 @@ export interface components {
          * @enum {string}
          */
         BlockType: "card" | "view" | "comment" | "attachment" | "page" | "entry" | "unit" | "chapter";
+        /**
+         * @description The values a board's server computes for its cards: by card, by property, each card's
+         *     formulas and rollups that come to something (a property that comes to nothing for a
+         *     card is left out of it, and a card without any is left out).
+         */
+        BoardComputed: {
+            /** @description By card identifier, by property identifier. */
+            cards: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["ComputedValue"];
+                };
+            };
+        };
         /** @description A form as the admins of its board read it. */
         BoardForm: {
             /** @description Whether the form is not sent without agreeing to `consentText`. */
@@ -13093,12 +13170,24 @@ export interface components {
         };
         /** @description A property definition of a board's cards (`Container::card_properties`). */
         CardPropertyDefinition: {
+            /**
+             * @description Where the whole days of a `date` property end as deadlines: `local` (the reader's,
+             *     left out), `utc`, or `aoe` (Anywhere on Earth, UTC−12). Only on a `date` property.
+             */
+            deadlineTzMode?: components["schemas"]["DeadlineTzMode"];
+            /**
+             * @description The expression of a `formula` property (`prop("Budget") - prop("Spent")`), which
+             *     the server computes for every card; only on a `formula` property.
+             */
+            formula?: string;
             /** @description The property's identifier on its board; non-empty and unique on the board. */
             id: string;
             /** @description The property's display name. Left out in a request, empty. */
             name: string;
             /** @description Selectable options when `type` is `select` or `multiSelect`. Left out, empty. */
             options: components["schemas"]["PropertyOption"][];
+            /** @description What a `rollup` property gathers; only on a `rollup` property. */
+            rollup?: components["schemas"]["RollupSettings"];
             /** @description The kind of values cards hold for this property. Left out in a request, `text`. */
             type: components["schemas"]["PropertyType"];
         };
@@ -13729,6 +13818,46 @@ export interface components {
          * @enum {string}
          */
         ComplexBlockReason: "merged_cell" | "cell_with_blocks" | "uneven_table" | "unwritten_formula" | "heading_with_break" | "markup_in_summary" | "board_view" | "transclusion_heading";
+        /** @description A computed date, as a date value of one point. */
+        ComputedDate: {
+            /** @description The day (`YYYY-MM-DD`) or the moment (milliseconds since the Unix epoch). */
+            from: components["schemas"]["DateMark"];
+        };
+        /**
+         * @description A computed value as the client reads it: `{"type": "number", "value": 42}`; a date
+         *     is a date value of its `from` alone (`{"type": "date", "value": {"from":
+         *     "2026-03-05"}}`), and a value that could not be computed tells why (`{"type":
+         *     "error", "value": "divisionByZero"}`). A card's property without one is left out.
+         */
+        ComputedValue: {
+            /** @enum {string} */
+            type: "number";
+            /**
+             * Format: double
+             * @description A finite number.
+             */
+            value: number;
+        } | {
+            /** @enum {string} */
+            type: "text";
+            /** @description A non-empty text. */
+            value: string;
+        } | {
+            /** @enum {string} */
+            type: "bool";
+            /** @description True or false. */
+            value: boolean;
+        } | {
+            /** @enum {string} */
+            type: "date";
+            /** @description A day or a moment, as a date value. */
+            value: components["schemas"]["ComputedDate"];
+        } | {
+            /** @enum {string} */
+            type: "error";
+            /** @description Why there is no value. */
+            value: components["schemas"]["FormulaFault"];
+        };
         /**
          * @description Mental-model concept bridge group highlighted in the Soft-Landing Wizard UI.
          * @enum {string}
@@ -14396,6 +14525,8 @@ export interface components {
          * @enum {string}
          */
         Credential: "phd" | "md" | "dds" | "jd" | "edd" | "mba" | "ms" | "ma" | "cpa" | "cfa" | "pe" | "rn" | "kr_attorney" | "kr_patent_attorney" | "kr_tax_accountant" | "kr_cpa" | "kr_architect" | "kr_professional_engineer" | "kr_pharmacist" | "kr_korean_medicine_doctor";
+        /** @description A day or a moment of a `ComputedDate`. */
+        DateMark: string | number;
         /** @description A WebDAV device token as listed in user settings (never carries the raw secret). */
         DavToken: {
             /**
@@ -14440,6 +14571,11 @@ export interface components {
          * @enum {string}
          */
         DavTokenScope: "dav" | "library_sync";
+        /**
+         * @description The time zone the whole days of a `date` property end in as deadlines.
+         * @enum {string}
+         */
+        DeadlineTzMode: "local" | "utc" | "aoe";
         /** @description A request to delete the account of the session. */
         DeleteAccountRequest: {
             /**
@@ -15231,6 +15367,58 @@ export interface components {
             /** @description What to show; empty, the client's own. */
             thankYouMessage: string;
         };
+        /**
+         * @description Why a formula is refused: what, where (the character it starts at, counted from 0),
+         *     and in English words.
+         */
+        FormulaError: {
+            /** @description The character it is at, counted from 0. */
+            at: number;
+            /** @description What is wrong, in English. */
+            detail: string;
+            /** @description What is wrong. */
+            kind: components["schemas"]["FormulaErrorKind"];
+        };
+        /**
+         * @description What is wrong with a formula, as its editor shows it.
+         * @enum {string}
+         */
+        FormulaErrorKind: "tooLong" | "syntax" | "tooDeep" | "tooManyNodes" | "unknownFunction" | "arity" | "unknownProperty" | "ambiguousProperty" | "unsupportedProperty" | "typeMismatch" | "cycle";
+        /**
+         * @description Why a formula has no value for a card, though it is well-formed.
+         * @enum {string}
+         */
+        FormulaFault: "divisionByZero" | "notFinite" | "textTooLong";
+        /**
+         * @description What a formula comes to on a board: its type and its value on the board's oldest
+         *     cards (`FORMULA_PREVIEW_CARDS` of them, those where it comes to something), or what
+         *     is wrong with it.
+         */
+        FormulaPreview: {
+            /** @description What is wrong with it, and where; left out where nothing is. */
+            error?: components["schemas"]["FormulaError"];
+            /** @description The type the formula comes to; left out where it is refused. */
+            valueType?: components["schemas"]["FormulaType"];
+            /** @description Its value by card identifier, for the cards where it comes to something. */
+            values: {
+                [key: string]: components["schemas"]["ComputedValue"];
+            };
+        };
+        /**
+         * @description A formula to preview on a board: the text, and the property it would be the formula
+         *     of (left out for a property that is not there yet).
+         */
+        FormulaPreviewRequest: {
+            /** @description The formula, as it is written. */
+            formula: string;
+            /** @description The formula property whose formula it would be; left out for a new property. */
+            propertyId?: string;
+        };
+        /**
+         * @description The type of what a formula, or a property it reads, comes to.
+         * @enum {string}
+         */
+        FormulaType: "number" | "text" | "bool" | "date";
         /** @description Stored per-user FSRS flashcard. */
         FsrsCard: {
             /** @description Back answer or extra cloze explanation. */
@@ -18822,10 +19010,10 @@ export interface components {
             label: string;
         };
         /**
-         * @description The kind of values cards hold for a `CardPropertyDefinition`.
+         * @description The kind of values cards hold for a `super::CardPropertyDefinition`.
          * @enum {string}
          */
-        PropertyType: "text" | "number" | "select" | "multiSelect" | "date" | "person" | "multiPerson" | "file" | "checkbox" | "url" | "email" | "phone" | "createdTime" | "createdBy" | "updatedTime" | "updatedBy" | "relation";
+        PropertyType: "text" | "number" | "select" | "multiSelect" | "date" | "person" | "multiPerson" | "file" | "checkbox" | "url" | "email" | "phone" | "createdTime" | "createdBy" | "updatedTime" | "updatedBy" | "relation" | "formula" | "rollup";
         /**
          * @description A form as whoever holds its address reads it: what it asks and says, and nothing of
          *     the board, its organization or its people, nor what the form sets unasked.
@@ -19492,6 +19680,32 @@ export interface components {
             /** @description Persisted review log entry. */
             log: components["schemas"]["FsrsReviewLog"];
         };
+        /**
+         * @description What a rollup comes to.
+         * @enum {string}
+         */
+        RollupAggregate: "count" | "completedPercent" | "sum" | "average" | "min" | "max" | "loggedHours" | "remainingHours" | "varianceHours";
+        /** @description What a `rollup` property gathers. */
+        RollupSettings: {
+            /**
+             * @description What it comes to: `count`, `completedPercent`, `sum`, `average`, `min` and `max`
+             *     of sub-cards; `loggedHours`, `remainingHours` and `varianceHours` of time entries.
+             */
+            aggregate: components["schemas"]["RollupAggregate"];
+            /**
+             * @description The property it reads, by identifier: of the sub-cards for `sum`, `average`
+             *     (a number), `min` and `max` (a number or a date); the card's estimate in hours for
+             *     `remainingHours` and `varianceHours` (a number). Left out for the others.
+             */
+            propertyId?: string;
+            /** @description Where it gathers from. */
+            source: components["schemas"]["RollupSource"];
+        };
+        /**
+         * @description Where a rollup gathers from.
+         * @enum {string}
+         */
+        RollupSource: "subCards" | "timeEntries";
         /**
          * @description The color of a routine: the key of a semantic token of the web's palette.
          * @enum {string}
@@ -30023,6 +30237,43 @@ export interface operations {
             };
         };
     };
+    getBoardComputed: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The computed values of the board's cards. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardComputed"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listBoardForms: {
         parameters: {
             query?: never;
@@ -30192,6 +30443,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BoardForm"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewBoardFormula: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FormulaPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description What the formula comes to, or what is wrong with it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormulaPreview"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
