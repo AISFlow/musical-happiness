@@ -12,6 +12,7 @@ import {
   chunkStem,
   findChunkCycles,
   lazyFeatureLeaks,
+  PREAUTH_ENTRIES,
   verifyChunkIsolation,
   type ChunkGraphNode,
 } from '../../tools/build/chunk-isolation.ts';
@@ -26,15 +27,8 @@ import {
   zstdWindowSize,
 } from '../../tools/build/output.ts';
 
-/** The pre-auth pages a mailed link, the sign-in form, a form's link or a site's address opens, each a chunk of its own. */
-const LINK_PAGES = [
-  'ResetPasswordApp',
-  'VerifyEmailApp',
-  'RevertEmailApp',
-  'ConfirmEmailApp',
-  'FormEntry',
-  'PublicSitePage',
-];
+/** The pre-auth pages a link opens (mail, a form's, a site's), each a chunk of its own: those of `PREAUTH_ENTRIES` from the first on. */
+const LINK_PAGES = PREAUTH_ENTRIES.slice(PREAUTH_ENTRIES.indexOf('ResetPasswordApp'));
 
 /** Those pages as chunks of a graph, numbered from `first` on. */
 function linkPageChunks(first: number): ChunkGraphNode[] {

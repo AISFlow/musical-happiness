@@ -8,6 +8,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { SITE_SEARCH_MAX_CHARS } from '$lib/state/site-reader.ts';
+  import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
   import type { SiteView } from './site-view.svelte.ts';
@@ -81,6 +82,16 @@
     <div aria-live="polite" class="results">
       {#if query.trim() === ''}
         <p class="note">{m.site_search_hint()}</p>
+      {:else if view.searchFailed}
+        <p class="note" role="alert">{m.site_search_failed()}</p>
+        <Button
+          variant="outline"
+          class="roomy:min-h-touch"
+          data-testid="site-search-retry"
+          onclick={() => void view.search(slug, query)}
+        >
+          {m.site_retry()}
+        </Button>
       {:else if view.searching && view.hits.length === 0}
         <p class="note">{m.site_loading()}</p>
       {:else if view.hits.length === 0}

@@ -96,7 +96,8 @@ const MARK_TAGS: Record<string, string> = {
   strike: 's',
   code: 'code',
 };
-const HEADING_TAGS: Record<number, string> = { 1: 'h1', 2: 'h2', 3: 'h3' };
+/** The element a heading of each level is drawn as; one of any other level is a paragraph. */
+export const HEADING_TAGS: Record<number, string> = { 1: 'h1', 2: 'h2', 3: 'h3' };
 /**
  * What became of a piece of a body compared with another (logic/body-diff.ts):
  * a mark no stored body has (the validator refuses it), drawn as the element

@@ -10,7 +10,7 @@
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
-  import type { SiteView } from './site-view.svelte.ts';
+  import { cloneFailureOf, type CloneFailure, type SiteView } from './site-view.svelte.ts';
 
   interface Props {
     open: boolean;
@@ -30,6 +30,8 @@
   let targets = $state.raw<SiteTarget[]>([]);
   let chosen = $state('');
   let made = $state('');
+  /** Why the last copy or read failed. */
+  let failure = $state<Exclude<CloneFailure, 'signedOut'>>('other');
   let readings = 0;
 
   closeOnBack(
@@ -64,7 +66,9 @@
       chosen = found.find((one) => one.kind === 'shared')?.id ?? found[0]?.id ?? '';
       step = 'choose';
     } catch {
-      if (reading === readings) step = 'failed';
+      if (reading !== readings) return;
+      failure = 'other';
+      step = 'failed';
     }
   }
 
@@ -76,7 +80,13 @@
       const containerId = await view.clone(slug, chosen);
       made = copyHref(chosen, containerId);
       step = 'done';
-    } catch {
+    } catch (error) {
+      const why = cloneFailureOf(error);
+      if (why === 'signedOut') {
+        step = 'signedOut';
+        return;
+      }
+      failure = why;
       step = 'failed';
     }
   }
@@ -140,7 +150,13 @@
           </fieldset>
         {/if}
         {#if step === 'failed'}
-          <p class="text-destructive" role="alert">{m.site_clone_failed()}</p>
+          <p class="keep text-destructive" role="alert">
+            {failure === 'storageFull'
+              ? m.site_clone_storage_full()
+              : failure === 'gone'
+                ? m.site_clone_gone()
+                : m.site_clone_failed()}
+          </p>
         {/if}
         <Dialog.Footer>
           <Button

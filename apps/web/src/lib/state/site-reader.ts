@@ -33,6 +33,8 @@ export interface SiteShell {
   allowIndexing: boolean;
   pages: SiteListed[];
   cards: SiteCard[];
+  /** Whether `cards` are all the board's; the first 500 are listed. */
+  cardsComplete: boolean;
 }
 
 /** A page of the site, or a card of it, with its body. */

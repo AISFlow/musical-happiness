@@ -33,6 +33,17 @@ export function entriesOf(shell: SiteShell): SiteEntry[] {
   }));
 }
 
+/** Why a copy of a site was not made, for the text that says so. */
+export type CloneFailure = 'signedOut' | 'storageFull' | 'gone' | 'other';
+
+/** What a refused copy means to the reader: sign in, no room left, nothing to copy, or else. */
+export function cloneFailureOf(error: unknown): CloneFailure {
+  if (!isBackendError(error)) return 'other';
+  if (error.status === 401) return 'signedOut';
+  if (error.reason === 'storage_full') return 'storageFull';
+  return error.status === 404 ? 'gone' : 'other';
+}
+
 /** The status a failed read leaves: an address that opens nothing, or a failure. */
 function statusOf(error: unknown): SiteStatus {
   return isBackendError(error) && error.status === 404 ? 'missing' : 'failed';
@@ -45,6 +56,8 @@ export class SiteView {
   pageStatus = $state<SiteStatus>('loading');
   hits = $state.raw<SiteHit[]>([]);
   searching = $state(false);
+  /** Whether the last search failed (busy, too often, or no connection), not found nothing. */
+  searchFailed = $state(false);
 
   readonly #reader: Promise<SiteReader>;
   /** The reader once it is there: the addresses of the site's files are made by it. */
@@ -104,6 +117,7 @@ export class SiteView {
   /** Searches the site for `q`; an empty `q` finds nothing and asks nothing. */
   async search(slug: string, q: string): Promise<void> {
     const searching = ++this.#searches;
+    this.searchFailed = false;
     if (q.trim() === '') {
       this.hits = [];
       this.searching = false;
@@ -114,7 +128,10 @@ export class SiteView {
       const hits = await (await this.#reader).search(slug, q);
       if (searching === this.#searches) this.hits = hits;
     } catch {
-      if (searching === this.#searches) this.hits = [];
+      if (searching === this.#searches) {
+        this.hits = [];
+        this.searchFailed = true;
+      }
     } finally {
       if (searching === this.#searches) this.searching = false;
     }

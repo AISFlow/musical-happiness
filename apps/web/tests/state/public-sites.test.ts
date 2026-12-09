@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { PublicSiteReader } from '$lib/api/public-sites.ts';
 import { Http } from '$lib/api/http.ts';
-import { SiteView } from '$lib/features/public-site/site-view.svelte.ts';
+import { cloneFailureOf, SiteView } from '$lib/features/public-site/site-view.svelte.ts';
 import { isBackendError } from '$lib/state/backend.ts';
 import { NO_SITE, slugFrom, slugProblem } from '$lib/state/public-site.ts';
 import type { SiteReader, SiteShell } from '$lib/state/site-reader.ts';
@@ -154,6 +154,7 @@ const SHELL: SiteShell = {
     { id: 'p1', parentId: '', order: 'a', title: 'Top', icon: '' },
   ],
   cards: [],
+  cardsComplete: true,
 };
 
 describe('the view of a site', () => {
@@ -185,6 +186,33 @@ describe('the view of a site', () => {
     answerSlow({ id: 'p1', title: 'Top', icon: '', body: null });
     await first;
     expect(view.page?.id).toBe('p2');
+  });
+
+  it('says a search failed, not that it found nothing, until one is done', async () => {
+    const search = '/api/v1/public/sites/handbook/search';
+    serve({ [search]: { status: 503, body: { status: 503, title: 'Service Unavailable' } } });
+    const view = new SiteView(Promise.resolve(reader()));
+    await view.search('handbook', 'guide');
+    expect([view.searchFailed, view.hits]).toEqual([true, []]);
+    serve({ [search]: { body: [{ id: 'p1', title: 'Guide', snippet: '' }] } });
+    await view.search('handbook', 'guide');
+    expect([view.searchFailed, view.hits.length]).toEqual([false, 1]);
+  });
+
+  it('tells why a copy was not made: sign in, no room, nothing to copy, or else', async () => {
+    const why = async (status: number, reason?: string): Promise<string> => {
+      serve({
+        '/api/v1/public/sites/handbook/clone': { status, body: { status, title: 'No', reason } },
+      });
+      return new SiteView(Promise.resolve(reader()))
+        .clone('handbook', 'w1')
+        .then(() => 'copied', cloneFailureOf);
+    };
+    expect(await why(401)).toBe('signedOut');
+    expect(await why(507, 'storage_full')).toBe('storageFull');
+    expect(await why(404)).toBe('gone');
+    expect(await why(500)).toBe('other');
+    expect(cloneFailureOf(new Error('offline'))).toBe('other');
   });
 
   it('says a site that is not there is missing', async () => {

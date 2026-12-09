@@ -11,6 +11,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { SiteShell } from '$lib/state/site-reader.ts';
 
+  import { headingElement, headingsOf, type OutlineHeading } from './site-outline.ts';
   import type { SiteEntry, SiteView } from './site-view.svelte.ts';
 
   interface Props {
@@ -25,7 +26,8 @@
 
   let { view, slug, shell, entries, current, hrefOf, onopen }: Props = $props();
 
-  let article = $state<HTMLElement>();
+  /** The element the page's body is drawn into, below its title. */
+  let body = $state<HTMLElement>();
 
   const byId = $derived(new Map(entries.map((entry) => [entry.id, entry])));
   const headings = $derived(headingsOf(view.page?.body));
@@ -44,47 +46,14 @@
     },
   };
 
-  interface Heading {
-    text: string;
-    level: number;
-  }
-
-  /** The headings of a body, in their order, with their text. */
-  function headingsOf(doc: unknown): Heading[] {
-    const found: Heading[] = [];
-    const textOf = (node: unknown): string => {
-      if (typeof node !== 'object' || node === null) return '';
-      const { text, content } = node as { text?: unknown; content?: unknown };
-      if (typeof text === 'string') return text;
-      return Array.isArray(content) ? content.map(textOf).join('') : '';
-    };
-    const walk = (node: unknown): void => {
-      if (typeof node !== 'object' || node === null) return;
-      const { type, attrs, content } = node as {
-        type?: unknown;
-        attrs?: unknown;
-        content?: unknown;
-      };
-      if (type === 'heading') {
-        const level = (attrs as { level?: unknown } | undefined)?.level;
-        const text = textOf(node).trim();
-        if (text) found.push({ text, level: typeof level === 'number' ? level : 1 });
-        return;
-      }
-      if (Array.isArray(content)) content.forEach(walk);
-    };
-    walk(doc);
-    return found;
-  }
-
-  function goToHeading(at: number): void {
-    const shown = article?.querySelectorAll('h1, h2, h3, h4, h5, h6')[at];
-    shown?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  /** Scrolls to the heading of the body that `heading` of the outline is. */
+  function goToHeading(heading: OutlineHeading): void {
+    headingElement(body, heading)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 </script>
 
 <div class="columns">
-  <article class="article" bind:this={article} data-testid="site-article">
+  <article class="article" data-testid="site-article">
     {#if current === undefined && shell.containerKind === 'board'}
       <h1 class="page-title">{shell.siteTitle}</h1>
       {#if shell.siteDescription}<p class="lead">{shell.siteDescription}</p>{/if}
@@ -107,6 +76,9 @@
           </li>
         {/each}
       </ul>
+      {#if !shell.cardsComplete}
+        <p class="lead more" role="note">{m.site_cards_more({ count: shell.cards.length })}</p>
+      {/if}
     {:else if view.pageStatus === 'missing'}
       <p class="lead" role="status">{m.site_page_missing()}</p>
     {:else if view.pageStatus === 'failed'}
@@ -116,11 +88,13 @@
         {#if view.page.icon}<span aria-hidden="true">{view.page.icon}</span>{/if}
         {view.page.title || m.site_untitled()}
       </h1>
-      <BodyView doc={view.page.body} {references} {files}>
-        {#snippet empty()}
-          <p class="lead">{m.site_empty_page()}</p>
-        {/snippet}
-      </BodyView>
+      <div bind:this={body}>
+        <BodyView doc={view.page.body} {references} {files}>
+          {#snippet empty()}
+            <p class="lead">{m.site_empty_page()}</p>
+          {/snippet}
+        </BodyView>
+      </div>
     {:else if current === undefined}
       <p class="lead" role="status">{m.site_no_pages()}</p>
     {:else}
@@ -131,12 +105,12 @@
     <aside class="site-outline" aria-label={m.site_on_this_page()}>
       <p class="site-outline-title">{m.site_on_this_page()}</p>
       <ul role="list">
-        {#each headings as heading, at (at)}
+        {#each headings as heading (heading.at)}
           <li style:--indent={Math.max(0, heading.level - 1)}>
             <button
               type="button"
               onclick={() => {
-                goToHeading(at);
+                goToHeading(heading);
               }}
             >
               {heading.text}
@@ -155,7 +129,7 @@
   }
   .article {
     inline-size: 100%;
-    max-inline-size: 46rem;
+    max-inline-size: 52rem;
     margin-inline: auto;
     padding: 2rem 1.25rem 6rem;
   }
@@ -170,6 +144,9 @@
   .lead {
     margin-block-end: 1.5rem;
     color: var(--muted-foreground);
+  }
+  .more {
+    margin-block: 1.5rem 0;
   }
   .cards {
     display: grid;
