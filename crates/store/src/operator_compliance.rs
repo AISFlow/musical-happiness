@@ -1,10 +1,14 @@
 //! Korean PIPA legal registers, instance policy versions, data subject consent/portability,
 //! and SaaS operator compliance metadata queries.
-//! Strict boundary invariant: org queries filter to `o.kind = 'shared' AND o.is_system = false AND o.deleted_at IS NULL`.
-//! Personal spaces, diaries, boards, wikis, courses, blocks, comments, and files are never read here.
+//!
+//! Strict boundary invariant: every query touching organization tables filters to
+//! `o.kind = 'shared' AND o.is_system = false AND o.deleted_at IS NULL`. Personal spaces,
+//! diaries, boards, wikis, courses, blocks, comments, and file contents are never read here.
 
 mod package;
 mod registers;
+
+pub use registers::canonical_destruction_reason;
 
 use std::collections::HashMap;
 
@@ -172,21 +176,6 @@ pub struct ErasureAudit<'a> {
     pub actor_user_id: Option<&'a str>,
     /// Whether the personal space was destroyed.
     pub personal_space_destroyed: bool,
-}
-
-/// Fixed zero-PII canonical reason code stored in `privacy_destruction_log.reason`.
-#[must_use]
-pub const fn canonical_destruction_reason(kind: PrivacyDestructionKind) -> &'static str {
-    use PrivacyDestructionKind as K;
-    match kind {
-        K::AccountErasedGrace => "grace_period_expired",
-        K::AccountErasedOperator | K::OrgPurgedOperator => "operator_erasure",
-        K::AccountErasedSelf => "self_statutory_erasure",
-        K::OrganizationErased => "organization_erasure",
-        K::WaitlistErased => "waitlist_erasure",
-        K::ExpiredSignupPurged => "expired_signup_purged",
-        K::OrgPurgedGrace => "org_deletion_grace_expired",
-    }
 }
 
 /// Counts of destroyed user records captured during `finish_account_erasure`.
