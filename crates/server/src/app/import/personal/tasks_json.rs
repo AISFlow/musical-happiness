@@ -449,8 +449,10 @@ fn push_ms_todo_json_task(
     let (due_dt, due_tz) = extract_ms_datetime(task.get("dueDateTime"))
         .unwrap_or_else(|| (str_of(task, &["dueDate", "due"]), None));
     let (start_dt, _) = extract_ms_datetime(task.get("startDateTime")).unwrap_or((None, None));
-    // To Do has no time of day: its dates are days, written as midnight of `timeZone`.
-    let date_value = build_task_date_value(start_dt, due_dt, due_tz, Some(true));
+    // To Do has no time: midnight of `timeZone` is a day, Seoul's midnight in UTC an instant.
+    let at_midnight = |dt: Option<&str>| dt.is_none_or(|dt| dt.contains("T00:00:00"));
+    let days = at_midnight(due_dt) && at_midnight(start_dt);
+    let date_value = build_task_date_value(start_dt, due_dt, due_tz, Some(days));
     let recurrence = extract_ms_recurrence(task.get("recurrence"));
     let is_done = str_of(task, &["status"]).is_some_and(is_truthy_done)
         || bool_of(task, &["isChecked", "completed"]).unwrap_or(false);

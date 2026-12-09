@@ -292,9 +292,14 @@ fn a_done_task_appended_takes_the_done_option_of_the_board_whatever_its_name() {
 
 #[test]
 fn a_utf16_ms_todo_export_is_read_and_its_due_dates_are_days() {
+    // A due date at midnight of its zone is that day; one at Seoul's midnight in UTC is
+    // that instant, 2 June where the user is.
     let json = r#"{"lists": [{"displayName": "Errands", "tasks": [{
         "id": "m1", "title": "Pay", "status": "notStarted",
         "dueDateTime": {"dateTime": "2026-06-01T00:00:00.0000000", "timeZone": "UTC"}
+    }, {
+        "id": "m2", "title": "Call", "status": "notStarted",
+        "dueDateTime": {"dateTime": "2026-06-01T15:00:00.0000000", "timeZone": "UTC"}
     }]}]}"#;
     let mut utf16 = vec![0xFF, 0xFE];
     for unit in json.encode_utf16() {
@@ -307,6 +312,12 @@ fn a_utf16_ms_todo_export_is_read_and_its_due_dates_are_days() {
         &BundleLimits::default(),
     )
     .expect("UTF-16 To Do JSON");
-    let due = draft.cards[0].date_value.as_ref().expect("a due date");
-    assert_eq!(due.get("from"), Some(&Value::from("2026-06-01")), "{due:?}");
+    let due = |at: usize| {
+        draft.cards[at]
+            .date_value
+            .as_ref()
+            .and_then(|map| map.get("from"))
+    };
+    assert_eq!(due(0), Some(&Value::from("2026-06-01")), "a day");
+    assert_eq!(due(1), Some(&millis("2026-06-01T15:00:00Z")), "an instant");
 }

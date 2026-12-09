@@ -129,6 +129,11 @@ test('imports .ics with UID deduplication, Todoist CSV tasks, and Day One (.zip)
     buffer: Buffer.from(icsContent, 'utf8'),
   });
   await dialog.getByTestId('import-external-submit').click();
+  // The board had no due date or done rule, which a repeating event needs: the import
+  // sets them, and says so before the dialog closes.
+  await expect(dialog.getByTestId('import-external-result-count')).toContainText('1');
+  await expect(dialog.getByTestId('import-external-warnings')).toContainText('done rule');
+  await dialog.getByTestId('import-external-done').click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(() => cardTitles(api, place)).toEqual(['Quarterly Planning']);
 
