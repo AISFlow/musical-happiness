@@ -84,12 +84,13 @@ pub struct VisibleLibraryItemRow {
 
 pub(crate) const VISIBLE_SELECT: &str = "SELECT li.org_id, li.owner_id, li.library_id, \
     li.item_key, li.visibility, li.workspace_id, li.title, li.authors, li.year::bigint, li.doi, \
-    li.venue, li.citekey, li.dav_node_id, li.created_at, li.updated_at, n.name, j.status, \
+    li.venue, li.citekey, n.id, li.created_at, li.updated_at, n.name, j.status, \
     j.skip_reason, COALESCE(j.page_count, (SELECT count(*) FROM library_pages AS p \
-    WHERE p.org_id = li.org_id AND p.dav_node_id = li.dav_node_id))::bigint \
+    WHERE p.org_id = li.org_id AND p.dav_node_id = n.id))::bigint \
     FROM library_items AS li \
     LEFT JOIN dav_nodes AS n ON n.org_id = li.org_id AND n.id = li.dav_node_id \
-    LEFT JOIN library_ingest_jobs AS j ON j.org_id = li.org_id AND j.dav_node_id = li.dav_node_id ";
+    AND n.deleted_at IS NULL \
+    LEFT JOIN library_ingest_jobs AS j ON j.org_id = li.org_id AND j.dav_node_id = n.id ";
 
 pub(crate) fn decode_visible_item_row(row: &Row) -> Result<VisibleLibraryItemRow, StoreError> {
     let item = LibraryItem::from_row(row)?;
@@ -354,7 +355,11 @@ impl Store {
         dav_node_id: &str,
     ) -> Result<Option<DavNode>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = scope.sql(["SELECT ", DAV_NODE_COLUMNS, " FROM dav_nodes WHERE id = "]);
+            let mut sql = scope.sql([
+                "SELECT ",
+                DAV_NODE_COLUMNS,
+                " FROM dav_nodes WHERE deleted_at IS NULL AND id = ",
+            ]);
             sql.bind(Id(dav_node_id))
                 .push(" AND kind = 'resource' AND NOT is_metadata_hidden AND (")
                 .push_bind("(root_kind = 'personal' AND owner_id = ", Id(caller_id))

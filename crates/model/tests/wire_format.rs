@@ -229,10 +229,12 @@ fn container_json_members() {
         template_version: 6,
         properties: serde_json::from_value(json!({ "k": "v" })).expect("object"),
         card_properties: vec![CardPropertyDefinition {
-            id: "p1".to_owned(),
-            name: "Status".to_owned(),
-            property_type: PropertyType::Select,
             options: vec![PropertyOption::new("o1", "Open", PropertyColor::Blue)],
+            ..CardPropertyDefinition::new(
+                "p1".to_owned(),
+                "Status".to_owned(),
+                PropertyType::Select,
+            )
         }],
         due_date_property_id: None,
         done_when: None,

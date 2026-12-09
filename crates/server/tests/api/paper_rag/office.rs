@@ -239,6 +239,9 @@ async fn dav(ts: &TestServer, token: &str, method: &str, path: &str, headers: &[
     );
 }
 
+/// An overwrite and a move to a name that is no office document take the passages
+/// away; a delete puts the file in the Trash, out of the search, a restore brings it
+/// back, and a purge takes its passages for good.
 #[tokio::test]
 async fn an_overwrite_a_move_out_and_a_delete_take_the_passages_with_them() {
     let ts = Setup::native().start().await.init_basic().await;
@@ -269,12 +272,33 @@ async fn an_overwrite_a_move_out_and_a_delete_take_the_passages_with_them() {
     );
 
     let third = [("again.hwpx", build_simple_hwpx(&["셋째판 문장"]))];
-    put_and_settle(&ts, &token, ids, &third).await;
+    let trashed = put_and_settle(&ts, &token, ids, &third).await;
     assert_eq!(hits(&ts.client, "셋째판").await.len(), 1);
     dav(&ts, &token, "DELETE", "/dav/personal/again.hwpx", &[]).await;
     assert!(
         hits(&ts.client, "셋째판").await.is_empty(),
-        "a delete purges"
+        "a file in the Trash is out of the search"
+    );
+    let in_trash = format!("{TEST_WS}/trash/files/{}", trashed[0]);
+    ts.client
+        .post(&format!("{in_trash}/restore?scope=personal"), &json!({}))
+        .await
+        .check_no_content();
+    assert_eq!(
+        hits(&ts.client, "셋째판").await.len(),
+        1,
+        "a restore brings it back"
+    );
+    dav(&ts, &token, "DELETE", "/dav/personal/again.hwpx", &[]).await;
+    ts.client
+        .delete(&format!("{in_trash}?scope=personal"))
+        .await
+        .check_no_content();
+    let store = ts.app.store().for_org(&org_id).expect("org store");
+    assert_eq!(
+        store.count_rows("library_pages").await.expect("count"),
+        0,
+        "a purge takes the passages"
     );
     ts.teardown().await;
 }

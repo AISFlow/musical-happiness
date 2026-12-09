@@ -20,6 +20,14 @@ const LIBRARY_ITEM_COLUMNS: &str = "org_id, owner_id, library_id, item_key, visi
     workspace_id, title, authors, year::bigint, doi, venue, citekey, dav_node_id, created_at, \
     updated_at";
 
+const LIBRARY_ITEM_LIVE_COLUMNS: &str = "li.org_id, li.owner_id, li.library_id, li.item_key, \
+    li.visibility, li.workspace_id, li.title, li.authors, li.year::bigint, li.doi, li.venue, \
+    li.citekey, dn.id, li.created_at, li.updated_at";
+
+const LIBRARY_ITEM_LIVE_FROM: &str = " FROM library_items AS li \
+    LEFT JOIN dav_nodes AS dn ON dn.org_id = li.org_id AND dn.id = li.dav_node_id \
+    AND dn.deleted_at IS NULL ";
+
 impl FromRow for LibraryItem {
     fn from_row(row: &Row) -> Result<Self, StoreError> {
         let corrupt = |column: &'static str, reason: String| StoreError::Corrupt { column, reason };
@@ -102,7 +110,8 @@ async fn check_item_in_tx(
     };
     tree::lock_trees_in_tx(scope, &[node_id]).await?;
     let mut sql = scope.sql(
-        "SELECT 1 FROM dav_nodes WHERE kind = 'resource' AND NOT is_metadata_hidden AND id = ",
+        "SELECT 1 FROM dav_nodes WHERE deleted_at IS NULL AND kind = 'resource' \
+         AND NOT is_metadata_hidden AND id = ",
     );
     sql.bind(Id(node_id));
     match &item.visibility {
@@ -429,12 +438,13 @@ impl Store {
         self.with_conn(async |scope| {
             let mut sql = scope.sql([
                 "SELECT ",
-                LIBRARY_ITEM_COLUMNS,
-                " FROM library_items WHERE owner_id = ",
+                LIBRARY_ITEM_LIVE_COLUMNS,
+                LIBRARY_ITEM_LIVE_FROM,
+                "WHERE li.owner_id = ",
             ]);
             sql.bind(Id(owner_id))
-                .push_bind(" AND library_id = ", library_id.to_string())
-                .push_bind(" AND item_key = ", item_key.as_str());
+                .push_bind(" AND li.library_id = ", library_id.to_string())
+                .push_bind(" AND li.item_key = ", item_key.as_str());
             scope.first(sql).await
         })
         .await
@@ -452,11 +462,12 @@ impl Store {
         self.with_conn(async |scope| {
             let mut sql = scope.sql([
                 "SELECT ",
-                LIBRARY_ITEM_COLUMNS,
-                " FROM library_items WHERE owner_id = ",
+                LIBRARY_ITEM_LIVE_COLUMNS,
+                LIBRARY_ITEM_LIVE_FROM,
+                "WHERE li.owner_id = ",
             ]);
             sql.bind(Id(owner_id))
-                .push(" ORDER BY updated_at DESC, library_id, item_key");
+                .push(" ORDER BY li.updated_at DESC, li.library_id, li.item_key");
             scope.all(sql).await
         })
         .await
@@ -475,11 +486,12 @@ impl Store {
         self.with_conn(async |scope| {
             let mut sql = scope.sql([
                 "SELECT ",
-                LIBRARY_ITEM_COLUMNS,
-                " FROM library_items WHERE visibility = 'workspace' AND workspace_id = ",
+                LIBRARY_ITEM_LIVE_COLUMNS,
+                LIBRARY_ITEM_LIVE_FROM,
+                "WHERE li.visibility = 'workspace' AND li.workspace_id = ",
             ]);
             sql.bind(Id(workspace_id))
-                .push(" ORDER BY updated_at DESC, library_id, item_key");
+                .push(" ORDER BY li.updated_at DESC, li.library_id, li.item_key");
             scope.all(sql).await
         })
         .await

@@ -133,6 +133,19 @@ impl App {
             }
             DeletionProof::SignIn => require_fresh_sign_in(session, now, "delete the account")?,
         }
+        if request.immediate {
+            let own_space_id = standing.own_space.as_ref().map(|space| space.id.as_str());
+            self.erase_account_immediately_by_self(&user.id).await?;
+            self.end_readers_of_own_space(&user.id, own_space_id).await;
+            tracing::info!(
+                user_id = %user.id,
+                "an account was immediately erased under statutory PIPA request"
+            );
+            return Ok(AccountDeletionAsked {
+                delete_after: now,
+                erased: true,
+            });
+        }
         let asking = self
             .store()
             .request_account_deletion(
@@ -155,6 +168,7 @@ impl App {
                 );
                 Ok(AccountDeletionAsked {
                     delete_after: leaving.delete_after,
+                    erased: false,
                 })
             }
             DeletionAsking::Refused(standing) => Err(refused(&standing)),

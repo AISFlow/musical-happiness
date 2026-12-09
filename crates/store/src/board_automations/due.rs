@@ -16,9 +16,10 @@ use std::collections::HashSet;
 
 use fvoci_model::{
     AUTOMATION_ACTIONS_PER_CARD, AutomationRunOutcome, AutomationRunReason, Block, TimeZone,
-    day_at, new_id, utc_date,
+    day_at, new_id, scheduling::deadline::deadline_key, utc_date,
 };
 
+use super::due_key::DUE_KEY_OF_B;
 use super::engine;
 use super::rows::{self, RunLine};
 use crate::Store;
@@ -641,10 +642,10 @@ pub(crate) async fn candidates_sql(
     sql.push(
         ") AS r (id, today) WHERE (b.due_at IS NOT NULL OR b.due_date <= r.today) \
          AND NOT EXISTS (SELECT 1 FROM board_automation_due_fired AS f \
-         WHERE f.automation_id = r.id AND f.card_id = b.id AND f.due_key = \
-         COALESCE(((extract(epoch FROM b.due_at) * 1000)::bigint)::text, b.due_date) \
-         OFFSET 0)) ORDER BY b.due_date, b.id",
+         WHERE f.automation_id = r.id AND f.card_id = b.id AND f.due_key = ",
     )
+    .push(DUE_KEY_OF_B)
+    .push(" OFFSET 0)) ORDER BY b.due_date, b.id")
     .push_bind(" LIMIT ", CARDS_PER_SWEEP);
     Ok(Some(sql))
 }
@@ -668,8 +669,7 @@ impl Due {
 
     /// What tells the deadline apart from another of the same card.
     pub(super) fn key(&self) -> String {
-        self.at
-            .map_or_else(|| self.day.clone(), |at| at.to_string())
+        deadline_key(&self.day, self.at)
     }
 }
 
