@@ -3884,7 +3884,7 @@
             "type": "integer"
           },
           "placed": {
-            "description": "How many of the places read have a spot on the map.",
+            "description": "Of the entries recorded anew, how many have a spot on the map.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -8742,7 +8742,7 @@
             "description": "What a new catalog collects (`other` unless given)."
           },
           "file": {
-            "description": "The Takeout file: `Saved Places.json` (GeoJSON) or a saved list's CSV.",
+            "description": "The Takeout file: `Saved Places.json` (`GeoJSON`) or a saved list's CSV.",
             "format": "binary",
             "type": "string"
           }
@@ -36432,7 +36432,7 @@
     },
     "/api/v1/w/{workspaceId}/catalogs/import-places": {
       "post": {
-        "description": "Records the places of a Google Takeout file (at most 16 MiB and 5,000 places) as\nentries of a catalog: `Saved Places.json`, a GeoJSON `FeatureCollection` whose points\nare `[lng, lat]`, or a saved list's CSV (`Title,Note,URL,Tags,Comment`), whose places\nare read from their Google Maps links offline, as `parseCatalogLocation` reads them.\nA place the catalog has already (the same title within about a meter) is counted in\n`existing`, and one past the catalog's 10,000 entries in `overLimit`; one that is no\nentry is skipped and said in `warnings`. Nothing is asked of any map service. A file\nnested deeper than 32, or that is neither, is 422. A user runs one import at a time.",
+        "description": "Records the places of a Google Takeout file (at most 16 MiB and 5,000 places) as\nentries of a catalog: `Saved Places.json`, a `GeoJSON` `FeatureCollection` whose points\nare `[lng, lat]`, or a saved list's CSV (`Title,Note,URL,Tags,Comment`), whose places\nare read from their Google Maps links offline, as `parseCatalogLocation` reads them.\nA place the catalog has already (the same title within about a meter) is counted in\n`existing`, and one past the catalog's 10,000 entries in `overLimit`; one that is no\nentry is skipped and said in `warnings`. Nothing is asked of any map service. A file\nnested deeper than 32, or that is neither, is 422. A user runs one import at a time.",
         "operationId": "importCatalogPlaces",
         "parameters": [
           {
@@ -46453,7 +46453,7 @@
     },
     "/api/v1/w/{workspaceId}/reader/import-opml": {
       "post": {
-        "description": "Subscribes the workspace to the feeds of an OPML file (Feedly, Inoreader,\nNetNewsWire; at most 4 MiB), each filed in a folder named by the outlines around it\n(`Tech / Rust`, at most 60 characters), without reading any: a feed is read at its\nfirst refresh (`refreshReaderFeeds`). A feed of an address the reader does not fetch\n(`createReaderFeed`) is skipped and said in `warnings`, nothing being sent to it; a\nfeed the workspace subscribes to already is counted in `existing`, and one past the\nworkspace's 200 in `overLimit`. A file that declares a document type, or is no OPML,\nis 422. A user runs one import at a time (429 `import_running`).",
+        "description": "Subscribes the workspace to the feeds of an OPML file (Feedly, Inoreader,\n`NetNewsWire`; at most 4 MiB), each filed in a folder named by the outlines around it\n(`Tech / Rust`, at most 60 characters), without reading any: a feed is read at its\nfirst refresh (`refreshReaderFeeds`). A feed of an address the reader does not fetch\n(`createReaderFeed`) is skipped and said in `warnings`, nothing being sent to it; a\nfeed the workspace subscribes to already is counted in `existing`, and one past the\nworkspace's 200 in `overLimit`. A file that declares a document type, or is no OPML,\nis 422. A user runs one import at a time (429 `import_running`).",
         "operationId": "importReaderOpml",
         "parameters": [
           {

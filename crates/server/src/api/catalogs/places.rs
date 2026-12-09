@@ -35,7 +35,7 @@ pub(super) fn upload_routes() -> OpenApiRouter<App> {
 #[schema(rename_all = "camelCase")]
 #[expect(dead_code, reason = "describes the multipart upload body in OpenAPI")]
 pub(crate) struct ImportCatalogPlacesForm {
-    /// The Takeout file: `Saved Places.json` (GeoJSON) or a saved list's CSV.
+    /// The Takeout file: `Saved Places.json` (`GeoJSON`) or a saved list's CSV.
     #[schema(value_type = String, format = Binary)]
     file: Vec<u8>,
     /// The catalog the places go to; without it, the workspace's catalog titled as the
@@ -50,7 +50,7 @@ pub(crate) struct ImportCatalogPlacesForm {
 /// Import saved places from Google Maps
 ///
 /// Records the places of a Google Takeout file (at most 16 MiB and 5,000 places) as
-/// entries of a catalog: `Saved Places.json`, a GeoJSON `FeatureCollection` whose points
+/// entries of a catalog: `Saved Places.json`, a `GeoJSON` `FeatureCollection` whose points
 /// are `[lng, lat]`, or a saved list's CSV (`Title,Note,URL,Tags,Comment`), whose places
 /// are read from their Google Maps links offline, as `parseCatalogLocation` reads them.
 /// A place the catalog has already (the same title within about a meter) is counted in

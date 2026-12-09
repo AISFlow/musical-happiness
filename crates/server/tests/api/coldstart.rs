@@ -102,9 +102,12 @@ async fn opml_feeds_are_kept_unread_each_once_and_none_that_is_not_public() {
         (Some(0), Some(1))
     );
 
-    let many: String = (0..205)
-        .map(|n| format!("<outline xmlUrl=\"https://feeds.example.org/{n}.xml\"/>"))
-        .collect();
+    let many = (0..205).fold(String::new(), |mut all, n| {
+        all.push_str("<outline xmlUrl=\"https://feeds.example.org/");
+        all.push_str(&n.to_string());
+        all.push_str(".xml\"/>");
+        all
+    });
     let full: Value = import(&ts.client, path, ("many.opml", opml(&many)), &[])
         .await
         .ok_json();
@@ -291,7 +294,8 @@ async fn saved_places_land_on_the_map_once_whether_shared_or_personal() {
         (Some(true), Some(3))
     );
     assert_eq!(
-        first["catalog"]["placedCount"], 2,
+        (first["placed"].as_u64(), &first["catalog"]["placedCount"]),
+        (Some(2), &Value::from(2)),
         "two of them have a spot"
     );
     let again: Value = import(&ts.client, path, ("Saved Places.json", TAKEOUT.into()), &[])
@@ -301,9 +305,10 @@ async fn saved_places_land_on_the_map_once_whether_shared_or_personal() {
         (
             again["catalogCreated"].as_bool(),
             again["added"].as_u64(),
+            again["placed"].as_u64(),
             again["existing"].as_u64()
         ),
-        (Some(false), Some(0), Some(3))
+        (Some(false), Some(0), Some(0), Some(3))
     );
     let catalog_id = first["catalog"]["id"].as_str().expect("an id");
     let list = "Title,Note,URL,Tags,Comment\n\
@@ -369,10 +374,6 @@ async fn saved_places_land_on_the_map_once_whether_shared_or_personal() {
     )
     .await
     .check_status(StatusCode::NOT_FOUND);
-    let deep = format!("{{\"features\":{}{}}}", "[".repeat(64), "]".repeat(64));
-    import(&ts.client, path, ("deep.json", deep.into()), &[])
-        .await
-        .check_status(StatusCode::UNPROCESSABLE_ENTITY);
     ts.teardown().await;
 }
 
@@ -404,6 +405,15 @@ async fn an_import_past_its_bounds_is_refused_before_it_is_kept() {
     )
     .await
     .check_status(StatusCode::BAD_REQUEST);
+    let deep = format!("{{\"features\":{}{}}}", "[".repeat(64), "]".repeat(64));
+    import(
+        &ts.client,
+        (TEST_WS, "/catalogs/import-places"),
+        ("deep.json", deep.into()),
+        &[],
+    )
+    .await
+    .check_status(StatusCode::UNPROCESSABLE_ENTITY);
     ts.teardown().await;
 }
 

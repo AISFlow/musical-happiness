@@ -5849,7 +5849,7 @@ export interface paths {
         /**
          * Import saved places from Google Maps
          * @description Records the places of a Google Takeout file (at most 16 MiB and 5,000 places) as
-         *     entries of a catalog: `Saved Places.json`, a GeoJSON `FeatureCollection` whose points
+         *     entries of a catalog: `Saved Places.json`, a `GeoJSON` `FeatureCollection` whose points
          *     are `[lng, lat]`, or a saved list's CSV (`Title,Note,URL,Tags,Comment`), whose places
          *     are read from their Google Maps links offline, as `parseCatalogLocation` reads them.
          *     A place the catalog has already (the same title within about a meter) is counted in
@@ -9149,7 +9149,7 @@ export interface paths {
         /**
          * Import feeds from an OPML file
          * @description Subscribes the workspace to the feeds of an OPML file (Feedly, Inoreader,
-         *     NetNewsWire; at most 4 MiB), each filed in a folder named by the outlines around it
+         *     `NetNewsWire`; at most 4 MiB), each filed in a folder named by the outlines around it
          *     (`Tech / Rust`, at most 60 characters), without reading any: a feed is read at its
          *     first refresh (`refreshReaderFeeds`). A feed of an address the reader does not fetch
          *     (`createReaderFeed`) is skipped and said in `warnings`, nothing being sent to it; a
@@ -13059,7 +13059,7 @@ export interface components {
             overLimit: number;
             /**
              * Format: int32
-             * @description How many of the places read have a spot on the map.
+             * @description Of the entries recorded anew, how many have a spot on the map.
              */
             placed: number;
             /**
@@ -15387,7 +15387,7 @@ export interface components {
             category?: components["schemas"]["CatalogCategory"];
             /**
              * Format: binary
-             * @description The Takeout file: `Saved Places.json` (GeoJSON) or a saved list's CSV.
+             * @description The Takeout file: `Saved Places.json` (`GeoJSON`) or a saved list's CSV.
              */
             file: string;
         };

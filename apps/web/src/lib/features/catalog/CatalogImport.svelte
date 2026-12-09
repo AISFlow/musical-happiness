@@ -10,6 +10,7 @@
 
   import ImportWarnings from '$lib/components/import-warnings/ImportWarnings.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { isBackendError } from '$lib/state/backend.ts';
   import type { CatalogCategory, CatalogPlacesImported } from '$lib/state/catalog-types.ts';
   import { Button } from '$lib/ui/button/index.js';
 
@@ -33,8 +34,10 @@
   const uid = $props.id();
   const formId = `${uid}-form`;
 
-  /** What one file came to: the catalog's answer, or that it failed. */
-  type Outcome = { name: string; imported: CatalogPlacesImported | undefined };
+  /** What one file came to: the catalog's answer, or why it failed. */
+  type Outcome = { name: string } & (
+    { imported: CatalogPlacesImported; why?: never } | { imported?: never; why: string }
+  );
 
   let files = $state.raw<File[]>([]);
   let target = $state('');
@@ -43,18 +46,29 @@
   let outcomes = $state.raw<Outcome[]>([]);
   let session = 0;
 
+  // Each opening starts afresh, its target the catalog shown then; a closing ends the
+  // files still being sent.
   $effect.pre(() => {
     const isOpen = open;
-    const shown = selected;
     untrack(() => {
       session += 1;
       if (!isOpen) return;
       files = [];
-      target = shown ?? '';
+      target = selected ?? '';
       working = '';
       outcomes = [];
     });
   });
+
+  /** Why a file was not imported, as its reader can act on it. */
+  function whyFailed(failure: unknown, intoNew: boolean): string {
+    if (!isBackendError(failure)) return m.app_problem_network();
+    if (failure.reason === 'import_running') return m.import_problem_busy();
+    if (failure.status === 413) return m.import_problem_too_large();
+    if (failure.status === 422) return m.import_problem_unreadable();
+    if (failure.status === 400 && intoNew) return m.catalog_limit_reached();
+    return m.import_problem_failed();
+  }
 
   async function run(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -62,20 +76,23 @@
     const mySession = session;
     const chosen = files;
     outcomes = [];
+    const into = target;
     for (const file of chosen) {
       working = file.name;
-      let imported: CatalogPlacesImported | undefined;
+      let outcome: Outcome;
       try {
-        imported = await hub.api.importPlaces(hub.workspaceId, file, {
-          catalogId: target || undefined,
+        const imported = await hub.api.importPlaces(hub.workspaceId, file, {
+          catalogId: into || undefined,
           category,
         });
-      } catch {
-        imported = undefined;
+        // The places are kept whether or not the drawer is still open: the screen follows.
+        onImported(imported.catalog.id);
+        outcome = { name: file.name, imported };
+      } catch (failure) {
+        outcome = { name: file.name, why: whyFailed(failure, into === '') };
       }
       if (mySession !== session) return;
-      outcomes = [...outcomes, { name: file.name, imported }];
-      if (imported) onImported(imported.catalog.id);
+      outcomes = [...outcomes, outcome];
     }
     working = '';
   }
@@ -136,7 +153,7 @@
             testId="catalog-import-warnings"
           />
         {:else}
-          <p class="failed">{m.catalog_import_failed({ name: outcome.name })}</p>
+          <p class="failed">{m.catalog_import_failed({ name: outcome.name, why: outcome.why })}</p>
         {/if}
       {/each}
       {#if working}

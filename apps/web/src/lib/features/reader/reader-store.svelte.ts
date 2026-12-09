@@ -38,6 +38,9 @@ export function readerProblem(error: unknown): string {
   if (error.reason === 'reader_url_refused') return m.reader_problem_refused();
   if (error.reason === 'reader_fetch_failed') return m.reader_problem_unreadable();
   if (error.reason === 'plan_limit') return m.reader_problem_plan();
+  if (error.reason === 'import_running') return m.import_problem_busy();
+  if (error.status === 413) return m.import_problem_too_large();
+  if (error.status === 422) return m.import_problem_unreadable();
   if (error.status === 429) return m.reader_problem_busy();
   if (error.status === 400) return m.reader_problem_invalid();
   if (error.status === 403) return m.reader_problem_forbidden();
@@ -435,8 +438,9 @@ export class ReaderStore {
     );
     if (!done || this.#isLeft()) return false;
     for (const item of done.items) this.#replace(item);
+    // The article read is shown again unless another is being opened: that one wins.
     const openId = this.open?.item.id;
-    if (openId && ids.includes(openId)) {
+    if (openId && ids.includes(openId) && !this.opening) {
       this.open = undefined;
       await this.show(openId);
     }

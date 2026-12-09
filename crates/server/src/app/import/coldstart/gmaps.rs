@@ -1,5 +1,5 @@
 //! Saved places of Google Maps as Google Takeout exports them: `Saved Places.json`, a
-//! GeoJSON `FeatureCollection` of points (`[lng, lat]`) whose properties name the place
+//! `GeoJSON` `FeatureCollection` of points (`[lng, lat]`) whose properties name the place
 //! (as Takeout writes them now, `location.name`, `location.address`, `google_maps_url`,
 //! and as it wrote them before, `Title`, `Location.Address`, `Google Maps URL`); and a
 //! saved list's CSV (`즐겨찾기.csv`, `Want to go.csv`: `Title,Note,URL,Tags,Comment`),
@@ -24,7 +24,7 @@ use fvoci_model::reader::plain_line;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use super::{ColdStartWarningCode, Report, push_tags, readable};
+use super::{ColdStartWarningCode, Decoded, Report, push_tags, readable};
 
 /// The deepest a file of places nests its arrays and objects: a point of Takeout's is
 /// five deep.
@@ -100,7 +100,7 @@ pub(crate) fn catalog_title(file_name: &str) -> String {
     }
 }
 
-/// The places of the Takeout file `bytes`: GeoJSON, or a saved list's CSV.
+/// The places of the Takeout file `bytes`: `GeoJSON`, or a saved list's CSV.
 ///
 /// # Errors
 ///
@@ -241,7 +241,7 @@ fn read_geojson(bytes: &[u8]) -> Result<Places, NotPlaces> {
             continue;
         }
         match serde_json::from_str::<Feature<'_>>(raw.get()) {
-            Ok(feature) => keep(place_of(feature), &mut read),
+            Ok(feature) => keep(&place_of(feature), &mut read),
             Err(_) => read.report.skip(ColdStartWarningCode::RefusedEntry, ""),
         }
     }
@@ -349,13 +349,13 @@ fn read_list(bytes: &[u8]) -> Result<Places, NotPlaces> {
             comment,
             ..Place::default()
         };
-        keep(place, &mut read);
+        keep(&place, &mut read);
     }
     Ok(read)
 }
 
 /// Keeps the entry `place` is, or says why it is skipped.
-fn keep(place: Place, read: &mut Places) {
+fn keep(place: &Place, read: &mut Places) {
     let texts = [
         &place.title,
         &place.name,
@@ -364,7 +364,7 @@ fn keep(place: Place, read: &mut Places) {
         &place.note,
         &place.comment,
     ];
-    if !texts.iter().all(|text| readable(text, false)) {
+    if !texts.iter().all(|text| readable(text, Decoded::Exact)) {
         read.report
             .skip(ColdStartWarningCode::Unreadable, &place.title);
         return;
@@ -389,10 +389,8 @@ fn keep(place: Place, read: &mut Places) {
     let one_liner = plain_line(&place.comment, ENTRY_ONE_LINER_MAX_CHARS);
     let mut notes = place.note.trim().to_owned();
     if place.comment.trim() != one_liner {
-        notes = [notes.as_str(), place.comment.trim()]
-            .join("\n\n")
-            .trim()
-            .to_owned();
+        let joined = [notes.as_str(), place.comment.trim()].join("\n\n");
+        joined.trim().clone_into(&mut notes);
     }
     let country = place.country.trim().to_ascii_uppercase();
     let body = CreateCatalogEntry {

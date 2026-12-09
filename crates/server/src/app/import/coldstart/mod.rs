@@ -1,5 +1,5 @@
 //! Imports that fill an empty reader and an empty catalog in one go: the feeds of an
-//! OPML file (Feedly, Inoreader, NetNewsWire), the bookmarks of a browser's HTML export
+//! OPML file (Feedly, Inoreader, `NetNewsWire`), the bookmarks of a browser's HTML export
 //! or of Pocket's, Raindrop's and Instapaper's ([`bookmarks`], [`bookmark_rows`]), and
 //! the saved places of Google Takeout ([`gmaps`]).
 //!
@@ -117,7 +117,7 @@ pub struct CatalogPlacesImported {
     pub catalog_created: bool,
     /// Entries recorded anew.
     pub added: u32,
-    /// How many of the places read have a spot on the map.
+    /// Of the entries recorded anew, how many have a spot on the map.
     pub placed: u32,
     /// Places the catalog had already (the same title at the same spot).
     pub existing: u32,
@@ -188,10 +188,20 @@ impl Report {
     }
 }
 
+/// How the text of a file was decoded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Decoded {
+    /// The file is UTF-8: a U+FFFD in it is one it holds.
+    Exact,
+    /// Bytes that were not UTF-8 were each read as U+FFFD.
+    Lossy,
+}
+
 /// Whether `text` may be kept: no U+0000 in it (the database refuses it in text), and no
-/// U+FFFD where it stands for bytes that were not UTF-8 (`lossy`).
-pub(crate) fn readable(text: &str, lossy: bool) -> bool {
-    !text.contains('\0') && !(lossy && text.contains(char::REPLACEMENT_CHARACTER))
+/// U+FFFD where it stands for bytes that were not UTF-8.
+pub(crate) fn readable(text: &str, decoded: Decoded) -> bool {
+    !(text.contains('\0')
+        || (decoded == Decoded::Lossy && text.contains(char::REPLACEMENT_CHARACTER)))
 }
 
 /// A folder's name or a word as a tag: its runs of white space a `-`, without control
@@ -392,9 +402,9 @@ impl App {
             answer.items.push(item);
         }
         let fetches = due.iter().map(|item| self.fetch_article(&item.url));
-        let fetched = futures_util::future::join_all(fetches).await;
-        for (item, fetched) in due.into_iter().zip(fetched) {
-            let page = match fetched? {
+        let pages = futures_util::future::join_all(fetches).await;
+        for (item, page) in due.into_iter().zip(pages) {
+            let page = match page? {
                 PageFetched::Read(page) => page,
                 PageFetched::Missed(code) => {
                     answer.missed.push(missed(&item.id, code));
@@ -448,16 +458,11 @@ impl App {
             .await
             .map_err(|error| AppError::from(error).context("catalog"))?;
         drop(slot);
-        let placed = read
-            .places
-            .iter()
-            .filter(|place| place.location.is_some())
-            .count();
         Ok(CatalogPlacesImported {
             catalog: kept.catalog,
             catalog_created: kept.created,
             added: kept.added,
-            placed: u32::try_from(placed).unwrap_or(u32::MAX),
+            placed: kept.placed,
             existing: kept.existing,
             skipped: read.report.skipped,
             over_limit: kept.over_limit,

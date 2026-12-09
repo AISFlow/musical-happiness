@@ -30,6 +30,8 @@ pub struct PlacesKept {
     pub created: bool,
     /// Entries kept anew.
     pub added: u32,
+    /// Of those kept anew, how many have a spot on the map.
+    pub placed: u32,
     /// Places the catalog had already (the same title at the same spot), left as they are.
     pub existing: u32,
     /// Places left out because the catalog, or the workspace, had no room for them.
@@ -41,7 +43,7 @@ pub struct PlacesKept {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PlaceKey {
     title: String,
-    at: Option<(i64, i64)>,
+    at: Option<(u64, u64)>,
     maps_url: String,
 }
 
@@ -50,15 +52,8 @@ impl PlaceKey {
     /// the link `maps_url`.
     #[must_use]
     pub fn new(title: &str, at: Option<(f64, f64)>, maps_url: &str) -> Self {
-        let grid = |degrees: f64| {
-            // Degrees are within ±180, so the rounded grid fits an i64 with room to spare.
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "a degree within ±180 times 1e5 is far inside i64"
-            )]
-            let cell = (degrees * PLACE_GRID).round() as i64;
-            cell
-        };
+        // The cell's whole number as its bits: `+ 0.0` makes a rounded -0 the 0 it is.
+        let grid = |degrees: f64| ((degrees * PLACE_GRID).round() + 0.0).to_bits();
         Self {
             title: title.trim().to_lowercase(),
             at: at.map(|(lat, lng)| (grid(lat), grid(lng))),
@@ -92,6 +87,9 @@ mod tests {
         assert_eq!(seoul, again, "within a meter, case and spaces aside");
         let moved = PlaceKey::new("Cafe Onion", Some((37.544_7, 127.055_961)), "");
         assert_ne!(seoul, moved, "about 13 meters away is another place");
+        let south = PlaceKey::new("Equator", Some((-0.000_001, 9.0)), "");
+        let north = PlaceKey::new("Equator", Some((0.000_001, 9.0)), "");
+        assert_eq!(south, north, "either side of the equator within a meter");
         let other = PlaceKey::new("Cafe Layered", Some((37.544_581, 127.055_961)), "");
         assert_ne!(
             seoul, other,

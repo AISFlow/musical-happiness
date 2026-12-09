@@ -2,6 +2,7 @@
 //! read to, the entries and the bytes of time a file is read for, what an entry that
 //! cannot be kept costs (itself alone), and what each export's columns become.
 
+use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use fvoci_model::reader::IMPORT_MAX_BOOKMARKS;
@@ -74,7 +75,7 @@ fn outlines_nested_a_hundred_thousand_deep_are_counted_not_held_or_recursed() {
     let depth = 100_000;
     let mut file = String::from("<opml><body>");
     for level in 0..depth {
-        file.push_str(&format!("<outline text=\"f{level}\">"));
+        write!(file, "<outline text=\"f{level}\">").expect("a String takes any text");
     }
     file.push_str("<outline xmlUrl=\"https://example.com/deep.xml\"/>");
     file.push_str(&"</outline>".repeat(depth));
@@ -123,9 +124,11 @@ fn an_unreadable_outline_is_skipped_and_the_rest_are_read() {
 fn feeds_past_a_thousand_are_counted_not_read() {
     let mut file = String::from("<opml><body>");
     for index in 0..=MOST_FEEDS {
-        file.push_str(&format!(
+        write!(
+            file,
             "<outline xmlUrl=\"https://example.com/{index}.xml\"/>"
-        ));
+        )
+        .expect("a String takes any text");
     }
     file.push_str("</body></opml>");
     let read = opml::read(file.as_bytes()).expect("a long OPML file");
@@ -267,7 +270,7 @@ fn folders_nested_a_hundred_thousand_deep_are_counted_not_held() {
     let depth = 100_000;
     let mut file = String::new();
     for level in 0..depth {
-        file.push_str(&format!("<DT><H3>f{level}</H3><DL><p>"));
+        write!(file, "<DT><H3>f{level}</H3><DL><p>").expect("a String takes any text");
     }
     file.push_str("<DT><A HREF=\"https://example.com/deep\">Deep</A>");
     file.push_str(&"</DL><p>".repeat(depth));
@@ -303,9 +306,11 @@ fn a_bookmark_holding_nul_or_bytes_that_are_not_utf8_costs_itself_alone() {
 fn bookmarks_past_five_thousand_are_counted_not_read() {
     let mut file = String::new();
     for index in 0..=IMPORT_MAX_BOOKMARKS {
-        file.push_str(&format!(
-            "<DT><A HREF=\"https://example.com/{index}\">{index}</A>\n"
-        ));
+        writeln!(
+            file,
+            "<DT><A HREF=\"https://example.com/{index}\">{index}</A>"
+        )
+        .expect("a String takes any text");
     }
     let read = bookmarks::read(file.as_bytes(), PUBLIC);
     assert_eq!(read.bookmarks.len(), IMPORT_MAX_BOOKMARKS);
@@ -320,7 +325,7 @@ fn bookmarks_past_five_thousand_are_counted_not_read() {
 fn a_tag_of_ever_more_attributes_is_read_no_longer_than_the_reading_time() {
     let mut file = String::from("<DT><A HREF=\"https://example.com/first\">first</A><DT><A ");
     for index in 0..400_000 {
-        file.push_str(&format!("a{index} "));
+        write!(file, "a{index} ").expect("a String takes any text");
     }
     file.push_str("HREF=\"https://example.com/late\">late</A>");
     let started = Instant::now();
@@ -508,7 +513,7 @@ fn a_saved_list_csv_reads_each_place_from_its_link_offline() {
 fn places_past_five_thousand_are_counted_not_read() {
     let mut list = String::from("Title,URL\n");
     for index in 0..=fvoci_model::catalog::IMPORT_MAX_PLACES {
-        list.push_str(&format!("Place {index},\n"));
+        writeln!(list, "Place {index},").expect("a String takes any text");
     }
     let read = gmaps::read(list.as_bytes()).expect("a long list");
     assert_eq!(read.places.len(), fvoci_model::catalog::IMPORT_MAX_PLACES);

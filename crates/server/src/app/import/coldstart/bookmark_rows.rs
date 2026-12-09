@@ -13,7 +13,7 @@ use csv::{ByteRecord, ReaderBuilder};
 use fvoci_model::reader::{IMPORT_MAX_BOOKMARKS, MAX_TAGS};
 
 use super::bookmarks::{Bookmarks, Draft, keep};
-use super::{ColdStartWarningCode, Report, saved_at};
+use super::{ColdStartWarningCode, Decoded, Report, saved_at};
 use crate::egress::Addresses;
 
 /// The names each column has in some export, in lower case.
@@ -133,18 +133,17 @@ pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Result<Bookmarks, NotR
             report.notice(ColdStartWarningCode::LeftOut);
             continue;
         }
-        match draft(&record, &columns) {
-            Some(draft) => drafts.push(draft),
-            None => {
-                let shown = record.get(columns.address).unwrap_or_default();
-                report.skip(
-                    ColdStartWarningCode::Unreadable,
-                    &String::from_utf8_lossy(shown),
-                );
-            }
+        if let Some(draft) = draft(&record, &columns) {
+            drafts.push(draft);
+        } else {
+            let shown = record.get(columns.address).unwrap_or_default();
+            report.skip(
+                ColdStartWarningCode::Unreadable,
+                &String::from_utf8_lossy(shown),
+            );
         }
     }
-    let bookmarks = keep(drafts, (addresses, false), &mut report);
+    let bookmarks = keep(drafts, (addresses, Decoded::Exact), &mut report);
     Ok(Bookmarks { bookmarks, report })
 }
 

@@ -66,6 +66,10 @@ impl Store {
                     fresh.push(place);
                 }
             }
+            let on_the_map = fresh
+                .iter()
+                .filter(|place| place.location.is_some())
+                .count();
             let mut added = 0_u32;
             for rows in fresh.chunks(ENTRIES_A_STATEMENT) {
                 let at = (workspace_id, catalog_id.as_str(), user_id);
@@ -76,6 +80,7 @@ impl Store {
                 catalog,
                 created,
                 added,
+                placed: u32::try_from(on_the_map).unwrap_or(u32::MAX),
                 existing,
                 over_limit,
             })

@@ -190,6 +190,35 @@ describe('the reader store', () => {
     expect(await store.snapshot([item('read')])).toBe(false);
     expect(snapshot).toHaveBeenCalledOnce();
   });
+
+  it('leaves an article being opened alone when a snapshot of the one shown ends', async () => {
+    let answer: (read: { items: ReaderItem[]; missed: [] }) => void = () => undefined;
+    const snapshot = vi.fn(
+      () =>
+        new Promise<{ items: ReaderItem[]; missed: [] }>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const opened: string[] = [];
+    const itemOf = vi.fn((_ws: string, id: string) => {
+      opened.push(id);
+      return new Promise<never>(() => undefined);
+    });
+    const store = new ReaderStore('ws', () => Promise.resolve(api({ snapshot, item: itemOf })));
+    store.open = { item: imported('a'), contentMarkdown: 'noted', highlights: [] };
+    const reading = store.snapshot([imported('a')]);
+    await vi.waitFor(() => {
+      expect(snapshot).toHaveBeenCalledOnce();
+    });
+    void store.show('b');
+    await vi.waitFor(() => {
+      expect(opened).toEqual(['b']);
+    });
+    answer({ items: [item('a')], missed: [] });
+    await reading;
+    expect(opened).toEqual(['b']);
+    expect(store.opening).toBe(true);
+  });
 });
 
 describe('the reader import panel', () => {

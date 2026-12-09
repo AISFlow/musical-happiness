@@ -1,4 +1,4 @@
-//! The feeds of an OPML file, as Feedly, Inoreader and NetNewsWire export them: each
+//! The feeds of an OPML file, as Feedly, Inoreader and `NetNewsWire` export them: each
 //! `<outline>` with an `xmlUrl` is a feed, filed under the `<outline>`s around it.
 //!
 //! Read as XML without a document type (a file that declares one is refused, so no

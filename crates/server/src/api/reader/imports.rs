@@ -59,7 +59,7 @@ fn ready_to_import(linked: InLinked) -> Result<(InWorkspace, Slot), AppError> {
 /// Import feeds from an OPML file
 ///
 /// Subscribes the workspace to the feeds of an OPML file (Feedly, Inoreader,
-/// NetNewsWire; at most 4 MiB), each filed in a folder named by the outlines around it
+/// `NetNewsWire`; at most 4 MiB), each filed in a folder named by the outlines around it
 /// (`Tech / Rust`, at most 60 characters), without reading any: a feed is read at its
 /// first refresh (`refreshReaderFeeds`). A feed of an address the reader does not fetch
 /// (`createReaderFeed`) is skipped and said in `warnings`, nothing being sent to it; a

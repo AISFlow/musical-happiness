@@ -29,8 +29,8 @@ use html5ever::tokenizer::{
 
 use super::super::super::reader::plain_markdown;
 use super::{
-    ColdStartWarningCode, MOST_FOLDER_DEPTH, Report, push_tags, readable, reader_address, saved_at,
-    title_or_host,
+    ColdStartWarningCode, Decoded, MOST_FOLDER_DEPTH, Report, push_tags, readable, reader_address,
+    saved_at, title_or_host,
 };
 use crate::egress::Addresses;
 
@@ -80,9 +80,9 @@ pub(crate) fn looks_like_html(bytes: &[u8]) -> bool {
 /// The bookmarks of the HTML export `bytes`, their addresses as `addresses` lets the
 /// reader fetch.
 pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Bookmarks {
-    let (text, lossy) = match std::str::from_utf8(bytes) {
-        Ok(text) => (Cow::Borrowed(text), false),
-        Err(_) => (String::from_utf8_lossy(bytes), true),
+    let (text, decoded) = match std::str::from_utf8(bytes) {
+        Ok(text) => (Cow::Borrowed(text), Decoded::Exact),
+        Err(_) => (String::from_utf8_lossy(bytes), Decoded::Lossy),
     };
     let tokenizer = Tokenizer::new(Sink::default(), TokenizerOpts::default());
     let queue = BufferQueue::default();
@@ -109,27 +109,27 @@ pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Bookmarks {
     if unfinished {
         report.notice(ColdStartWarningCode::Unfinished);
     }
-    let bookmarks = keep(walk.drafts, (addresses, lossy), &mut report);
+    let bookmarks = keep(walk.drafts, (addresses, decoded), &mut report);
     Bookmarks { bookmarks, report }
 }
 
 /// The bookmarks `drafts` are, each address once, and those skipped said in `report`.
 pub(crate) fn keep(
     drafts: Vec<Draft>,
-    (addresses, lossy): (Addresses, bool),
+    (addresses, decoded): (Addresses, Decoded),
     report: &mut Report,
 ) -> Vec<ImportedBookmark> {
     let mut seen = HashSet::with_capacity(drafts.len());
     let mut kept = Vec::with_capacity(drafts.len());
     for draft in drafts {
         let texts = [&draft.href, &draft.title, &draft.note];
-        let all_readable = texts.iter().all(|text| readable(text, lossy))
-            && draft.highlights.iter().all(|text| readable(text, lossy))
+        let all_readable = texts.iter().all(|text| readable(text, decoded))
+            && draft.highlights.iter().all(|text| readable(text, decoded))
             && draft
                 .tags
                 .iter()
                 .chain(&draft.folders)
-                .all(|text| readable(text, lossy));
+                .all(|text| readable(text, decoded));
         if draft.unreadable || !all_readable {
             report.skip(ColdStartWarningCode::Unreadable, &draft.href);
             continue;
@@ -385,7 +385,7 @@ impl Walk {
         let note = std::mem::take(&mut self.text);
         self.text_chars = 0;
         if let Some(draft) = self.drafts.last_mut() {
-            draft.note = note.trim().to_owned();
+            note.trim().clone_into(&mut draft.note);
         }
         self.reading = Reading::Nothing;
     }
