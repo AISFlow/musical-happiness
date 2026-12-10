@@ -318,7 +318,7 @@ describe('persistent role="status" containers in PickList and InviteEmail', () =
     await fireEvent.input(field, { target: { value: 'ada@example.test' } });
     await fireEvent.submit(screen.getByTestId('invite-email-form'));
     await waitFor(() => {
-      expect(status).toHaveTextContent('The invitation mail is on its way');
+      expect(status).toHaveTextContent('The invitation mail will be sent shortly');
     });
     expect(screen.getByRole('status')).toBe(status);
     expect(status).not.toHaveClass('sr-only');
