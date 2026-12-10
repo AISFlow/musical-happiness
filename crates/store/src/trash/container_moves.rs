@@ -116,7 +116,7 @@ pub(crate) async fn undelete_container(
         crate::synced_blocks::KeptSyncedBlocks::from_stored(row.json(6, "synced_blocks")?)?;
 
     let now = scope.now_millis();
-    container.deleted_at = None;
+    let trashed_at = container.deleted_at.take();
     container.updated_at = now;
     user_id.clone_into(&mut container.modified_by);
     let mut known_users = KnownUsers::default();
@@ -170,7 +170,7 @@ pub(crate) async fn undelete_container(
     }
     take_blocks_out_of_trash(scope, &deletion_id, user_id, now, |_| {}).await?;
     // After its blocks: those of them that embedded its synced blocks embed them again.
-    crate::synced_blocks::bring_back(scope, &container, synced_blocks).await?;
+    crate::synced_blocks::bring_back(scope, &container, synced_blocks, trashed_at).await?;
     // The trash kept no marks: a file that no block of the board shows is counted from
     // now, as at a file's upload, and one that a block shows has none.
     let mut sql = scope.sql("UPDATE files SET unreferenced_at = NULL WHERE container_id = ");

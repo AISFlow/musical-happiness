@@ -111,16 +111,21 @@ pub(crate) async fn keep_for_trash(
 }
 
 /// Brings back the synced blocks `container`, just restored with its blocks, kept in
-/// the trash, each as it went, by whoever made it if that account is still there. A
-/// block that embedded one embeds it again if it is among the blocks, of the container's
-/// workspace, and its body still embeds it; a block in the trash comes back to it later,
-/// through its own body. They come back past the cap of the workspace, and past the
-/// share of whoever made them.
+/// the trash since `trashed_at`, each as it went, by whoever made it if that account is
+/// still there. A block that embedded one embeds it again if it is among the blocks, of
+/// the container's workspace, and its body still embeds it; a block in the trash comes
+/// back to it later, through its own body. So does a block of the workspace whose body
+/// came to embed one while it was away, which no row could say then. They come back past
+/// the cap of the workspace, and past the share of whoever made them.
 pub(crate) async fn bring_back(
     scope: &mut Scope<'_>,
     container: &Container,
     kept: KeptSyncedBlocks,
+    trashed_at: Option<i64>,
 ) -> Result<(), StoreError> {
+    if kept.0.is_empty() {
+        return Ok(());
+    }
     for synced in kept.0 {
         let mut sql = scope.sql(
             "INSERT INTO synced_blocks (id, workspace_id, source_container_id, title, \
@@ -145,6 +150,35 @@ pub(crate) async fn bring_back(
             embed_again(scope, &synced.id, batch).await?;
         }
     }
+    embed_where_written_since(scope, &container.id, trashed_at).await
+}
+
+/// Puts down that the blocks of the workspace written since `trashed_at` embed the synced
+/// blocks of `container_id` their bodies embed: only those bodies can have come to embed
+/// one while it was in the trash, so only they are read.
+async fn embed_where_written_since(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    trashed_at: Option<i64>,
+) -> Result<(), StoreError> {
+    let mut sql = scope.sql(
+        "INSERT INTO synced_block_usages (org_id, synced_block_id, block_id, embedded_at) \
+         SELECT sb.org_id, sb.id, b.id, b.updated_at FROM synced_blocks AS sb \
+         JOIN containers AS c ON c.org_id = sb.org_id AND c.workspace_id = sb.workspace_id \
+         JOIN blocks AS b ON b.org_id = c.org_id AND b.container_id = c.id \
+         WHERE c.kind <> 'diary' AND sb.source_container_id = ",
+    );
+    sql.bind(Id(container_id));
+    if let Some(at) = trashed_at {
+        sql.push_bind(" AND b.updated_at >= ", Time(at));
+    }
+    sql.push(
+        " AND jsonb_path_exists(b.body, \
+         '$.** ? (@.type == \"syncedBlock\" && @.attrs.id == $id)', \
+         jsonb_build_object('id', sb.id::text)) \
+         ON CONFLICT DO NOTHING",
+    );
+    scope.execute(sql).await?;
     Ok(())
 }
 

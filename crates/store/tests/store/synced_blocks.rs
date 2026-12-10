@@ -521,6 +521,45 @@ async fn a_host_in_the_trash_keeps_its_synced_block_through_a_restore_of_its_sou
 }
 
 #[tokio::test]
+async fn a_body_that_came_to_embed_a_synced_block_while_its_source_was_in_the_trash_keeps_it() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "sync-host-later").await;
+    let ws = test.workspace_id.clone();
+    let (board, _) =
+        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
+    let (_, page) =
+        make_container_and_block(&test, &ws, ContainerKind::Wiki, BlockType::Page, &user_id).await;
+    let synced = make_synced(&test, &board, Some(&doc_body("Later")), &user_id)
+        .await
+        .id;
+    test.delete_container(&board.id, &user_id)
+        .await
+        .expect("source trashed");
+    write_body(&test, &page.id, embedding(&synced), &user_id).await;
+    test.undelete_container(&board.id, &user_id)
+        .await
+        .expect("source restored");
+    assert_eq!(
+        embedders(&test, &ws, &synced).await,
+        sorted(&[&page.id]),
+        "the page that came to embed it while it was away embeds it"
+    );
+    test.execute_unchecked(&format!(
+        "UPDATE synced_blocks SET updated_at = updated_at - interval '2 hours' \
+         WHERE id = '{synced}'"
+    ))
+    .await
+    .expect("aged");
+    assert_eq!(
+        test.delete_unused_synced_block(&ws, &synced)
+            .await
+            .expect("asked"),
+        None,
+        "so it is not removed as unused"
+    );
+}
+
+#[tokio::test]
 async fn db_triggers_refuse_diary_source_and_usage() {
     let test = common::setup().await;
     let user_id = common::user(&test, "diary-guard").await;
