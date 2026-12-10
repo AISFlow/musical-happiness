@@ -26,10 +26,6 @@ use crate::search_text::{TextSearch, block_types, push_where};
 /// The most papers like one that are answered.
 pub const MAX_SIMILAR_PAPERS: usize = 10;
 
-/// How many pages are read for each paper like one asked for: pages of one paper come
-/// once.
-const PAGES_A_SIMILAR_PAPER: usize = 8;
-
 /// A query's vector, of the organization's active model.
 #[derive(Debug, Clone, Copy)]
 pub struct VectorQuery<'a> {
@@ -145,7 +141,6 @@ impl Store {
         by: Instant,
     ) -> Result<Option<Vec<PaperSearchHit>>, StoreError> {
         let limit = limit.clamp(1, MAX_SIMILAR_PAPERS);
-        let pages = limit * PAGES_A_SIMILAR_PAPER;
         self.with_conn(async |scope| {
             let mut sql = scope.sql("SELECT * FROM paper_search_similar(");
             sql.bind(Id(caller_id))
@@ -153,72 +148,16 @@ impl Store {
                 .push_bind(", ", Id(dav_node_id))
                 .push_bind(", ", model.provider.as_str())
                 .push_bind(", ", model.model.as_str())
-                .push_bind(", ", i64::try_from(pages).unwrap_or(80))
+                .push_bind(", ", i64::try_from(limit).unwrap_or(10))
                 .push("::integer)");
             let Some(raw) = decode_by(scope, sql, by).await? else {
                 return Ok(None);
             };
-            let mut hits = one_page_a_paper(finalize_hits(raw, &[], pages), limit);
+            // One page a paper: the helper reads the papers like one so.
+            let mut hits = finalize_hits(raw, &[], limit);
             let marked = mark_piece_kinds(scope, &mut hits, by).await?;
             Ok(marked.then_some(hits))
         })
         .await
-    }
-}
-
-/// The first `limit` papers of `pages`, each at its first page: a page names its paper
-/// by its file.
-fn one_page_a_paper(pages: Vec<PaperSearchHit>, limit: usize) -> Vec<PaperSearchHit> {
-    let mut seen = std::collections::HashSet::new();
-    pages
-        .into_iter()
-        .filter(|page| seen.insert(page.dav_node_id.clone()))
-        .take(limit)
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use fvoci_model::paper::PaperVisibilityKind;
-
-    use super::*;
-
-    fn page(node: &str, page_number: u32) -> PaperSearchHit {
-        PaperSearchHit {
-            owner_id: None,
-            library_id: None,
-            item_key: None,
-            dav_node_id: Some(node.to_owned()),
-            visibility: PaperVisibilityKind::Workspace,
-            title: node.to_owned(),
-            authors: None,
-            year: None,
-            doi: None,
-            venue: None,
-            citekey: None,
-            page_number: Some(page_number),
-            piece_kind: None,
-            snippet: String::new(),
-            highlights: Vec::new(),
-            score: 1.0,
-            can_open_file: true,
-        }
-    }
-
-    #[test]
-    fn a_paper_like_another_comes_once_at_its_nearest_page_and_no_more_than_asked() {
-        let pages = vec![
-            page("a", 3),
-            page("b", 1),
-            page("a", 1),
-            page("c", 2),
-            page("d", 9),
-        ];
-        let papers = one_page_a_paper(pages, 3);
-        let shown: Vec<_> = papers
-            .iter()
-            .map(|p| (p.dav_node_id.as_deref().unwrap_or_default(), p.page_number))
-            .collect();
-        assert_eq!(shown, [("a", Some(3)), ("b", Some(1)), ("c", Some(2))]);
     }
 }

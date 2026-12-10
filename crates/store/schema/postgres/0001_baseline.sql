@@ -6638,8 +6638,14 @@ CREATE POLICY org_wall ON synced_block_usages USING (
 -- start (`backfill_stage`, `backfill_after`, `backfill_page`: a cursor over the blocks,
 -- then the files, then the pages of the library). The job takes the organization that
 -- it served the longest ago first (`served_at`), and leaves one whose provider refuses
--- or fails alone until `paused_until`, saying why (`pause_reason`). A personal space has
--- no row that is ever active: the server refuses it, and nothing of it is queued.
+-- or fails alone until `paused_until`, saying why (`pause_reason`). It resolves an
+-- organization with nothing to do again, the one resolved the longest ago first
+-- (`resolved_at`; a plan written again forgets it, below), so that one left lexical
+-- comes to a model once its plan or the server's lanes let it. A change of endpoint
+-- takes the active model away and purges all: two endpoints may serve two models under
+-- one name. No index of `resolved_at`: its few reads go over the organizations, and
+-- each turn writes it. A personal space has no row that is ever active: the server
+-- refuses it, and nothing of it is queued.
 CREATE TABLE org_embeddings (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     provider text NOT NULL DEFAULT 'hosted',
@@ -6657,6 +6663,7 @@ CREATE TABLE org_embeddings (
     backfill_after uuid,
     backfill_page integer,
     served_at timestamptz,
+    resolved_at timestamptz,
     paused_until timestamptz,
     pause_reason text,
     updated_at timestamptz NOT NULL,
@@ -6690,6 +6697,24 @@ ALTER TABLE org_embeddings FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON org_embeddings USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- A plan written (an operator's grant, a change of tier): the organization's embeddings
+-- are resolved again at the job's next run, its capabilities perhaps changed. As the
+-- writer, behind its wall: a writer of another organization's plan changes nothing here,
+-- and the job resolves it again in its time all the same.
+CREATE FUNCTION org_entitlements_resolve_embeddings() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    UPDATE org_embeddings SET resolved_at = NULL
+    WHERE org_id = NEW.org_id AND resolved_at IS NOT NULL;
+    RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION org_entitlements_resolve_embeddings() FROM PUBLIC;
+CREATE TRIGGER org_entitlements_resolve_embeddings
+    AFTER INSERT OR UPDATE ON org_entitlements
+    FOR EACH ROW EXECUTE FUNCTION org_entitlements_resolve_embeddings();
 
 -- The vectors of one source, a chunk of at most 512 tokens of its text each (`chunk`,
 -- from 0), L2-normalized and of 1,024 dimensions, each with the model that made it
@@ -6791,10 +6816,15 @@ CREATE POLICY org_wall ON page_vectors USING (
 -- source, and by the backfill of an organization whose model changed. Its source is the
 -- one key of the three that is set (`source_id`, with `page` 0 for a block or a file).
 -- `due_at` NULL is owed now; the job's backoff sets it later after a failure, and past
--- the most attempts it gives the row up (`dead_at`, the dead letter) with why
--- (`failure`). A write of the source again bumps `generation`, so that a vector made of
--- the text as it was is not written over the new one, and owes it anew. The source's
--- removal takes the row with it.
+-- the most attempts it gives the row up (`dead_at`, the dead letter) with why. The job
+-- takes a retry whose time came before what is owed since (`due_at` before NULLs): a
+-- large import, or writes that never stop, never keep it waiting.
+-- (`failure`). A write of the source again gives the row a new `generation`, so that a
+-- vector made of the text as it was is not written over the new one, and owes it anew;
+-- the generations come from one sequence, so that a source removed and written again
+-- at the same key (a page of the library replaced) never has a generation it had before.
+-- The source's removal takes the row with it.
+CREATE SEQUENCE embedding_job_generations AS bigint;
 CREATE TABLE embedding_jobs (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     block_id uuid,
@@ -6803,7 +6833,7 @@ CREATE TABLE embedding_jobs (
     page_number integer,
     source_id uuid GENERATED ALWAYS AS (COALESCE(block_id, file_id, dav_node_id)) STORED,
     page integer GENERATED ALWAYS AS (COALESCE(page_number, 0)) STORED,
-    generation bigint NOT NULL DEFAULT 1,
+    generation bigint NOT NULL DEFAULT nextval('embedding_job_generations'),
     attempts smallint NOT NULL DEFAULT 0,
     due_at timestamptz,
     failure text,
@@ -6825,7 +6855,8 @@ CREATE TABLE embedding_jobs (
         FOREIGN KEY (org_id, dav_node_id, page_number)
         REFERENCES library_pages (org_id, dav_node_id, page_number) ON DELETE CASCADE
 ) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
-CREATE INDEX embedding_jobs_due_idx ON embedding_jobs (org_id, due_at NULLS FIRST)
+ALTER SEQUENCE embedding_job_generations OWNED BY embedding_jobs.generation;
+CREATE INDEX embedding_jobs_due_idx ON embedding_jobs (org_id, due_at, source_id, page)
     WHERE dead_at IS NULL;
 CREATE INDEX embedding_jobs_block_idx ON embedding_jobs (org_id, block_id)
     WHERE block_id IS NOT NULL;
@@ -6840,7 +6871,7 @@ CREATE POLICY org_wall ON embedding_jobs USING (
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
 -- The text of a block's row of the search changed, or the row came (a new block, one
--- back from the trash): its vectors go in this transaction, and it is owed again, where
+-- back from the trash): it is owed again, and its vectors go in this transaction, where
 -- the organization is shared (a personal space sends nothing out) and has an active
 -- model, and the container is no diary (a diary is never embedded, whatever
 -- organization it were in). The predicate is the one of the job's reading of the text
@@ -6851,9 +6882,6 @@ CREATE FUNCTION search_blocks_owe_embedding() RETURNS trigger
     SET search_path FROM CURRENT
     AS $$
 BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        DELETE FROM block_vectors WHERE org_id = NEW.org_id AND block_id = NEW.block_id;
-    END IF;
     IF EXISTS (SELECT 1 FROM org_embeddings AS e
                JOIN organizations AS o ON o.id = e.org_id
                WHERE e.org_id = NEW.org_id AND e.active_model IS NOT NULL
@@ -6864,8 +6892,12 @@ BEGIN
                          AND c.kind = 'diary') THEN
         INSERT INTO embedding_jobs (org_id, block_id) VALUES (NEW.org_id, NEW.block_id)
         ON CONFLICT (org_id, source_id, page) DO UPDATE
-            SET generation = embedding_jobs.generation + 1, attempts = 0, due_at = NULL,
+            SET generation = nextval('embedding_job_generations'), attempts = 0, due_at = NULL,
                 failure = NULL, dead_at = NULL;
+    END IF;
+    -- After the queue's row: the job holds it, then the vectors.
+    IF TG_OP = 'UPDATE' THEN
+        DELETE FROM block_vectors WHERE org_id = NEW.org_id AND block_id = NEW.block_id;
     END IF;
     RETURN NULL;
 END $$;
@@ -6885,9 +6917,6 @@ CREATE FUNCTION files_owe_embedding() RETURNS trigger
     SET search_path FROM CURRENT
     AS $$
 BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        DELETE FROM file_vectors WHERE org_id = NEW.org_id AND file_id = NEW.id;
-    END IF;
     IF EXISTS (SELECT 1 FROM org_embeddings AS e
                JOIN organizations AS o ON o.id = e.org_id
                WHERE e.org_id = NEW.org_id AND e.active_model IS NOT NULL
@@ -6897,8 +6926,12 @@ BEGIN
                          AND c.kind = 'diary') THEN
         INSERT INTO embedding_jobs (org_id, file_id) VALUES (NEW.org_id, NEW.id)
         ON CONFLICT (org_id, source_id, page) DO UPDATE
-            SET generation = embedding_jobs.generation + 1, attempts = 0, due_at = NULL,
+            SET generation = nextval('embedding_job_generations'), attempts = 0, due_at = NULL,
                 failure = NULL, dead_at = NULL;
+    END IF;
+    -- After the queue's row: the job holds it, then the vectors.
+    IF TG_OP = 'UPDATE' THEN
+        DELETE FROM file_vectors WHERE org_id = NEW.org_id AND file_id = NEW.id;
     END IF;
     RETURN NULL;
 END $$;
@@ -6921,10 +6954,6 @@ CREATE FUNCTION library_pages_owe_embedding() RETURNS trigger
     SET search_path FROM CURRENT
     AS $$
 BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        DELETE FROM page_vectors WHERE org_id = NEW.org_id AND dav_node_id = NEW.dav_node_id
-            AND page_number = NEW.page_number;
-    END IF;
     IF EXISTS (SELECT 1 FROM org_embeddings AS e
                JOIN organizations AS o ON o.id = e.org_id
                WHERE e.org_id = NEW.org_id AND e.active_model IS NOT NULL
@@ -6932,8 +6961,13 @@ BEGIN
         INSERT INTO embedding_jobs (org_id, dav_node_id, page_number)
         VALUES (NEW.org_id, NEW.dav_node_id, NEW.page_number)
         ON CONFLICT (org_id, source_id, page) DO UPDATE
-            SET generation = embedding_jobs.generation + 1, attempts = 0, due_at = NULL,
+            SET generation = nextval('embedding_job_generations'), attempts = 0, due_at = NULL,
                 failure = NULL, dead_at = NULL;
+    END IF;
+    -- After the queue's row: the job holds it, then the vectors.
+    IF TG_OP = 'UPDATE' THEN
+        DELETE FROM page_vectors WHERE org_id = NEW.org_id AND dav_node_id = NEW.dav_node_id
+            AND page_number = NEW.page_number;
     END IF;
     RETURN NULL;
 END $$;
@@ -6958,7 +6992,11 @@ CREATE TRIGGER library_pages_text_owes_embedding
 -- organization, or of another workspace, never starve this one's of their places, and
 -- an organization of few rows is read exactly through its key. `relaxed_order` gives
 -- the rows nearly in order; the last step orders them. A block comes once, at its
--- nearest chunk of its own or of a file it shows.
+-- nearest chunk of its own or of a file it shows, and the limit counts blocks: where the
+-- rows read (four a block asked) are of fewer blocks, one long card's chunks or one shown
+-- file's, the window is read again four times as wide, until it holds enough blocks or
+-- every row there is, up to 32 rows a block asked: a source's most chunks, so that k
+-- long cards never hide the k + 1st; a file a block shows many times counts each time.
 CREATE FUNCTION workspace_search_nearest(
     p_workspace_id uuid,
     p_containers uuid[],
@@ -6981,55 +7019,71 @@ CREATE FUNCTION workspace_search_nearest(
 DECLARE
     v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
     v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
+    v_window integer := v_lim * 4;
+    v_read integer;
+    v_ids uuid[];
+    v_ds double precision[];
 BEGIN
     IF v_org IS NULL OR p_workspace_id IS NULL OR p_types IS NULL OR p_own IS NULL
        OR p_provider IS NULL OR p_model IS NULL OR p_embedding IS NULL THEN
         RETURN;
     END IF;
+    LOOP
+        WITH own AS MATERIALIZED (
+            SELECT v.block_id AS id, (v.embedding <=> p_embedding)::double precision AS d
+            FROM block_vectors AS v
+            JOIN blocks AS b ON b.org_id = v.org_id AND b.id = v.block_id
+            JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
+            WHERE p_own
+              AND v.org_id = v_org
+              AND v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
+              AND c.workspace_id = p_workspace_id
+              AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
+              AND b.type = ANY (p_types)
+              AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
+              AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
+            ORDER BY v.embedding <=> p_embedding
+            LIMIT v_window
+        ),
+        shown AS MATERIALIZED (
+            SELECT b.id, (v.embedding <=> p_embedding)::double precision AS d
+            FROM file_vectors AS v
+            JOIN files AS f ON f.org_id = v.org_id AND f.id = v.file_id
+            JOIN file_refs AS r
+              ON r.org_id = f.org_id AND r.container_id = f.container_id AND r.name = f.name
+            JOIN blocks AS holder ON holder.org_id = r.org_id AND holder.id = r.block_id
+            JOIN blocks AS b
+              ON b.org_id = holder.org_id AND b.container_id = holder.container_id
+             AND b.id = CASE WHEN holder.type = 'attachment' THEN holder.parent_id ELSE holder.id END
+            JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
+            WHERE v.org_id = v_org
+              AND v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
+              AND r.in_block
+              AND c.workspace_id = p_workspace_id
+              AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
+              AND b.type = ANY (p_types)
+              AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
+              AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
+            ORDER BY v.embedding <=> p_embedding
+            LIMIT v_window
+        ),
+        near AS MATERIALIZED (
+            SELECT n.id, min(n.d) AS d
+            FROM (SELECT * FROM own UNION ALL SELECT * FROM shown) AS n
+            GROUP BY n.id
+            ORDER BY min(n.d), n.id
+            LIMIT v_lim
+        )
+        SELECT GREATEST((SELECT count(*) FROM own), (SELECT count(*) FROM shown))::integer,
+               (SELECT array_agg(near.id ORDER BY near.d, near.id) FROM near),
+               (SELECT array_agg(near.d ORDER BY near.d, near.id) FROM near)
+        INTO v_read, v_ids, v_ds;
+        EXIT WHEN COALESCE(cardinality(v_ids), 0) >= v_lim OR v_read < v_window
+            OR v_window >= v_lim * 32;
+        v_window := LEAST(v_window * 4, v_lim * 32);
+    END LOOP;
     RETURN QUERY
-    WITH own AS MATERIALIZED (
-        SELECT v.block_id AS id, (v.embedding <=> p_embedding)::double precision AS d
-        FROM block_vectors AS v
-        JOIN blocks AS b ON b.org_id = v.org_id AND b.id = v.block_id
-        JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
-        WHERE p_own
-          AND v.org_id = v_org
-          AND v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
-          AND c.workspace_id = p_workspace_id
-          AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
-          AND b.type = ANY (p_types)
-          AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
-          AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
-        ORDER BY v.embedding <=> p_embedding
-        LIMIT v_lim * 4
-    ),
-    shown AS MATERIALIZED (
-        SELECT b.id, (v.embedding <=> p_embedding)::double precision AS d
-        FROM file_vectors AS v
-        JOIN files AS f ON f.org_id = v.org_id AND f.id = v.file_id
-        JOIN file_refs AS r
-          ON r.org_id = f.org_id AND r.container_id = f.container_id AND r.name = f.name
-        JOIN blocks AS holder ON holder.org_id = r.org_id AND holder.id = r.block_id
-        JOIN blocks AS b
-          ON b.org_id = holder.org_id AND b.container_id = holder.container_id
-         AND b.id = CASE WHEN holder.type = 'attachment' THEN holder.parent_id ELSE holder.id END
-        JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
-        WHERE v.org_id = v_org
-          AND v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
-          AND r.in_block
-          AND c.workspace_id = p_workspace_id
-          AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
-          AND b.type = ANY (p_types)
-          AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
-          AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
-        ORDER BY v.embedding <=> p_embedding
-        LIMIT v_lim * 4
-    )
-    SELECT n.id, min(n.d)
-    FROM (SELECT * FROM own UNION ALL SELECT * FROM shown) AS n
-    GROUP BY n.id
-    ORDER BY min(n.d), n.id
-    LIMIT v_lim;
+    SELECT u.id, u.d FROM unnest(v_ids, v_ds) WITH ORDINALITY AS u(id, d, o) ORDER BY u.o;
 END $$;
 REVOKE ALL ON FUNCTION workspace_search_nearest(uuid, uuid[], text[], boolean, text, text, halfvec, integer) FROM PUBLIC;
 
@@ -7109,9 +7163,13 @@ REVOKE ALL ON FUNCTION paper_node_is_read(uuid, uuid, uuid, uuid, text) FROM PUB
 
 -- The pages of the library nearest a vector that `p_caller_id` reads in
 -- `p_workspace_id` under `p_scope` (`paper_node_is_read`), in the columns of
--- `paper_search_pages_fts`, the cosine similarity for a score; none of the file
--- `p_except_node_id` or of a copy of its blob (the paper whose like is asked for). Bound
--- and set as `workspace_search_nearest` is. A page comes once, at its nearest chunk.
+-- `paper_search_pages_fts`, the cosine similarity for a score. Bound and set as
+-- `workspace_search_nearest` is, and read as it is: a page comes once, at its nearest
+-- chunk, and the limit counts pages, the window widened while its chunks are of fewer.
+-- Asked for the papers like the file `p_like_node_id`, none of it or of a copy of its
+-- blob is read (before the window, which they would fill otherwise), a file comes once,
+-- at its nearest page, and the limit counts files; the window widens up to 2,048
+-- chunks, past which a few long PDFs nearer than all else may still fill the list.
 CREATE FUNCTION paper_search_pages_nearest(
     p_caller_id uuid,
     p_workspace_id uuid,
@@ -7119,7 +7177,7 @@ CREATE FUNCTION paper_search_pages_nearest(
     p_provider text,
     p_model text,
     p_embedding halfvec(1024),
-    p_except_node_id uuid,
+    p_like_node_id uuid,
     p_limit integer
 ) RETURNS TABLE (
     owner_id uuid,
@@ -7150,30 +7208,57 @@ CREATE FUNCTION paper_search_pages_nearest(
 DECLARE
     v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
     v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
-    v_except_blob uuid;
+    v_window integer := v_lim * 4;
+    v_cap integer := CASE WHEN p_like_node_id IS NULL THEN v_lim * 32 ELSE 2048 END;
+    v_like_blob uuid;
+    v_read integer;
+    v_nodes uuid[];
+    v_pages integer[];
+    v_ds double precision[];
 BEGIN
     IF v_org IS NULL OR p_caller_id IS NULL OR p_provider IS NULL OR p_model IS NULL
        OR p_embedding IS NULL OR p_scope NOT IN ('all', 'mine', 'shared') THEN
         RETURN;
     END IF;
-    SELECT d.blob_id INTO v_except_blob FROM dav_nodes AS d
-    WHERE d.org_id = v_org AND d.id = p_except_node_id;
+    SELECT d.blob_id INTO v_like_blob FROM dav_nodes AS d
+    WHERE d.org_id = v_org AND d.id = p_like_node_id;
+    LOOP
+        WITH chunks AS MATERIALIZED (
+            SELECT v.dav_node_id, v.page_number,
+                   (v.embedding <=> p_embedding)::double precision AS d
+            FROM page_vectors AS v
+            WHERE v.org_id = v_org
+              AND v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
+              AND v.dav_node_id IS DISTINCT FROM p_like_node_id
+              AND (v_like_blob IS NULL OR NOT EXISTS (
+                  SELECT 1 FROM dav_nodes AS twin
+                  WHERE twin.org_id = v.org_id AND twin.id = v.dav_node_id
+                    AND twin.blob_id = v_like_blob))
+              AND paper_node_is_read(v_org, v.dav_node_id, p_caller_id, p_workspace_id, p_scope)
+            ORDER BY v.embedding <=> p_embedding
+            LIMIT v_window
+        ),
+        near AS MATERIALIZED (
+            SELECT DISTINCT ON (c.dav_node_id,
+                                CASE WHEN p_like_node_id IS NULL THEN c.page_number END)
+                   c.dav_node_id, c.page_number, c.d
+            FROM chunks AS c
+            ORDER BY c.dav_node_id, CASE WHEN p_like_node_id IS NULL THEN c.page_number END,
+                     c.d, c.page_number
+        ),
+        kept AS MATERIALIZED (
+            SELECT * FROM near ORDER BY near.d, near.dav_node_id, near.page_number LIMIT v_lim
+        )
+        SELECT (SELECT count(*) FROM chunks)::integer,
+               (SELECT array_agg(k.dav_node_id ORDER BY k.d, k.dav_node_id, k.page_number) FROM kept AS k),
+               (SELECT array_agg(k.page_number ORDER BY k.d, k.dav_node_id, k.page_number) FROM kept AS k),
+               (SELECT array_agg(k.d ORDER BY k.d, k.dav_node_id, k.page_number) FROM kept AS k)
+        INTO v_read, v_nodes, v_pages, v_ds;
+        EXIT WHEN COALESCE(cardinality(v_nodes), 0) >= v_lim OR v_read < v_window
+            OR v_window >= v_cap;
+        v_window := LEAST(v_window * 4, v_cap);
+    END LOOP;
     RETURN QUERY
-    WITH chunks AS MATERIALIZED (
-        SELECT v.dav_node_id, v.page_number, (v.embedding <=> p_embedding)::double precision AS d
-        FROM page_vectors AS v
-        WHERE v.org_id = v_org
-          AND v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
-          AND v.dav_node_id IS DISTINCT FROM p_except_node_id
-          AND paper_node_is_read(v_org, v.dav_node_id, p_caller_id, p_workspace_id, p_scope)
-        ORDER BY v.embedding <=> p_embedding
-        LIMIT v_lim * 4
-    ),
-    pages AS (
-        SELECT c.dav_node_id, c.page_number, min(c.d) AS d
-        FROM chunks AS c
-        GROUP BY c.dav_node_id, c.page_number
-    )
     SELECT
         COALESCE(li.owner_id, n.owner_id),
         li.library_id,
@@ -7192,19 +7277,17 @@ BEGIN
         p.content_text,
         1.0 - g.d,
         false
-    FROM pages AS g
+    FROM unnest(v_nodes, v_pages, v_ds) WITH ORDINALITY AS g(dav_node_id, page_number, d, o)
     JOIN dav_nodes AS n ON n.org_id = v_org AND n.id = g.dav_node_id
     JOIN library_pages AS p
       ON p.org_id = v_org AND p.dav_node_id = g.dav_node_id AND p.page_number = g.page_number
     LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
-    WHERE v_except_blob IS NULL OR n.blob_id IS DISTINCT FROM v_except_blob
-    ORDER BY g.d, n.id, g.page_number
-    LIMIT v_lim;
+    ORDER BY g.o;
 END $$;
 REVOKE ALL ON FUNCTION paper_search_pages_nearest(uuid, uuid, text, text, text, halfvec, uuid, integer) FROM PUBLIC;
 
--- The pages of the papers like the file of the library `p_node_id`, nearest first, as
--- `paper_search_pages_nearest` answers them: nearest to the paper's own vector, the
+-- The papers like the file of the library `p_node_id`, each at its nearest page, nearest
+-- first, as `paper_search_pages_nearest` answers them: nearest to the paper's own vector, the
 -- mean of its first 256 chunks' vectors of the active model, normalized. Vectors
 -- already made, nothing asked of a provider. None where `p_caller_id` does not read
 -- the paper in `p_workspace_id`, or it has no vector of the model.
@@ -7262,7 +7345,8 @@ END $$;
 REVOKE ALL ON FUNCTION paper_search_similar(uuid, uuid, uuid, text, text, integer) FROM PUBLIC;
 
 -- EXECUTE on the three helpers by vectors only to the server role(s) that read
--- `search_blocks` (and `fvoci` if there is one), never to PUBLIC, as for the others.
+-- `search_blocks` (and `fvoci` if there is one), never to PUBLIC, as for the others; and
+-- to them the queue's sequence of generations, as the roles' default privileges would.
 DO $$
 DECLARE
     tbl regclass := to_regclass(format('%I.search_blocks', current_schema()));
@@ -7290,6 +7374,11 @@ BEGIN
         );
         EXECUTE format(
             'GRANT EXECUTE ON FUNCTION %I.paper_search_similar(uuid, uuid, uuid, text, text, integer) TO %s',
+            current_schema(), grantee
+        );
+        -- The triggers that owe an embedding draw the queue's generations as the writer.
+        EXECUTE format(
+            'GRANT USAGE ON SEQUENCE %I.embedding_job_generations TO %s',
             current_schema(), grantee
         );
     END LOOP;

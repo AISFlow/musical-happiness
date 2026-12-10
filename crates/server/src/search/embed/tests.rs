@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use fvoci_model::search::embedding::{DIMENSIONS, ModelId, Provider};
 use serde_json::json;
 
+use super::batch::{Embedded, Still, embed_jobs};
 use super::call::{self, Failure, Target};
 use super::route::{Lexical, Route, TenantEndpoint};
 use super::{Embedder, Fallback, QUERIES_AT_ONCE};
@@ -28,6 +29,16 @@ static ONE_VECTOR: LazyLock<Vec<u8>> = LazyLock::new(|| {
     serde_json::to_vec(&json!({"data": [{"index": 0, "embedding": components}]})).expect("JSON")
 });
 
+/// An answer of eight vectors, a call's most.
+static EIGHT_VECTORS: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let mut components = vec![0.0_f32; DIMENSIONS];
+    components[0] = 1.0;
+    let data: Vec<_> = (0..8)
+        .map(|index| json!({"index": index, "embedding": components}))
+        .collect();
+    serde_json::to_vec(&json!({"data": data})).expect("JSON")
+});
+
 /// An answer longer than the bound of one vector's.
 static TOO_LONG: LazyLock<Vec<u8>> = LazyLock::new(|| vec![b' '; call::answer_cap(1) + 1]);
 
@@ -43,6 +54,7 @@ fn answer(path: &str) -> Answer {
         "/endless/v1/embeddings" => Answer::Endless,
         "/long/v1/embeddings" => Answer::Body("application/json", TOO_LONG.as_slice()),
         "/refused/v1/embeddings" => Answer::Status(401),
+        "/slow/v1/embeddings" => Answer::Slow(Duration::from_millis(80), EIGHT_VECTORS.as_slice()),
         _ => Answer::Status(404),
     }
 }
@@ -373,4 +385,86 @@ fn each_fallback_is_said_by_a_word_of_its_own() {
     assert_eq!(words.len(), all.len());
     assert_eq!(Fallback::of(&Failure::Status(429)), Fallback::RateLimited);
     assert_eq!(Fallback::of(&Failure::Status(500)), Fallback::Failed);
+}
+
+/// Says yes the first `times` times it is asked, and no after.
+struct Holds(std::sync::atomic::AtomicUsize);
+
+impl Still for Holds {
+    fn still(&self) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send + '_>> {
+        let left = self
+            .0
+            .try_update(
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+                |left| left.checked_sub(1),
+            )
+            .is_ok();
+        Box::pin(std::future::ready(left))
+    }
+}
+
+/// A taken block of `text`.
+fn taken(id: &str, text: &str) -> fvoci_store::embeddings::TakenJob {
+    fvoci_store::embeddings::TakenJob {
+        source: fvoci_store::embeddings::EmbeddingSource::Block(id.to_owned()),
+        generation: 1,
+        attempts: 1,
+        text: text.to_owned(),
+    }
+}
+
+/// What became of each source, by a word.
+fn became(each: &[Embedded]) -> Vec<String> {
+    each.iter()
+        .map(|what| match what {
+            Embedded::Vectors(vectors) => format!("{} vectors", vectors.len()),
+            Embedded::Failed(failure) => format!("failed {failure:?}"),
+            Embedded::Left => "left".to_owned(),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_source_begun_in_the_turns_time_goes_on_past_it_to_its_end_and_no_other_is_begun() {
+    let receiver = Receiver::start(answer).await;
+    let embedder = embedder(
+        service(receiver.port, "/slow", Duration::from_secs(5)),
+        "127.0.0.1".parse().expect("loopback"),
+        Addresses::Any,
+    );
+    let route = platform();
+    let target = Target::index(&route, embedder.service(), "org").expect("a target");
+    let model = route.model().expect("a model");
+    // Thirty-two chunks, four calls of 80 ms each, in a turn of 100 ms.
+    let long = "낱말 ".repeat(20_000);
+    let jobs = [taken("long", &long), taken("next", "짧은 글")];
+    let by = Instant::now() + Duration::from_millis(100);
+    let holds = Holds(usize::MAX.into());
+    let (each, stopped) = embed_jobs(&embedder, &target, model, &jobs, by, &holds).await;
+    assert_eq!(became(&each), ["32 vectors", "left"]);
+    assert_eq!(stopped, None);
+    assert_eq!(receiver.count("/slow/v1/embeddings"), 4);
+}
+
+#[tokio::test]
+async fn a_turn_whose_route_changed_sends_nothing_more_and_keeps_nothing_answered() {
+    let receiver = Receiver::start(answer).await;
+    let embedder = embedder(
+        service(receiver.port, "/slow", Duration::from_secs(5)),
+        "127.0.0.1".parse().expect("loopback"),
+        Addresses::Any,
+    );
+    let route = platform();
+    let target = Target::index(&route, embedder.service(), "org").expect("a target");
+    let model = route.model().expect("a model");
+    let long = "낱말 ".repeat(20_000);
+    let jobs = [taken("long", &long)];
+    let by = Instant::now() + Duration::from_secs(5);
+    // The route holds for the first call alone.
+    let holds = Holds(1.into());
+    let (each, stopped) = embed_jobs(&embedder, &target, model, &jobs, by, &holds).await;
+    assert_eq!(became(&each), ["left"]);
+    assert_eq!(stopped, None, "no failure of the provider: no pause");
+    assert_eq!(receiver.count("/slow/v1/embeddings"), 1);
 }

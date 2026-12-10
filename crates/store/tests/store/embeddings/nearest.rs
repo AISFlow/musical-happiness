@@ -2,7 +2,10 @@
 //! beside one of ten thousand, gets its full top-k at k = 10 and k = 50 and nothing of
 //! the other; a page of a file in the trash is no hit, and is once the file is back; and
 //! a member's own papers are never another member's nearest pages, nor among the papers
-//! like one, nor give the vector those are found by.
+//! like one, nor give the vector those are found by; and a page replaced at its key while
+//! its vectors are made is owed anew, its text before never written over it. A long card
+//! or a file shown many times fills no list of blocks, nor a long PDF or copies of the
+//! paper the list of papers like one.
 
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -10,12 +13,14 @@ use std::time::{Duration, Instant};
 use fvoci_model::paper::PaperScope;
 use fvoci_store::Store;
 use fvoci_store::TextSearch;
-use fvoci_store::dav::{DavRestoreOutcome, DavTrashTarget};
+use fvoci_store::dav::{CopyDavParams, CopyMoveOutcome, DavRestoreOutcome, DavTrashTarget};
 use fvoci_store::embeddings::{EmbeddingSource, VectorFound, VectorQuery};
 use fvoci_store::paper::{PaperSearchInput, prepare_pages_for_storage};
 
+use fvoci_store::embeddings::{TakenJob, Written};
+
 use super::{activate, embed, model, take_all, vector};
-use crate::attachment_search::insert_card_with_files;
+use crate::attachment_search::{insert_card_with_files, save_doc_file};
 use crate::common::{self, TestStore};
 use crate::paper_rag::{FREE, upload_dav_file};
 
@@ -330,6 +335,205 @@ async fn a_members_own_papers_are_never_anothers_nearest_nor_like_one() {
     assert!(
         like(&test, &bob, &private).await.is_empty(),
         "a paper Bob does not read gives him nothing"
+    );
+    test.teardown().await;
+}
+
+/// The job of the first page of `dav_node_id`, taken.
+async fn page_job(test: &TestStore, dav_node_id: &str) -> TakenJob {
+    take_all(test, &test.org_id)
+        .await
+        .into_iter()
+        .find(|job| matches!(&job.source, EmbeddingSource::Page { dav_node_id: of, .. } if of == dav_node_id))
+        .expect("the page is owed")
+}
+
+#[tokio::test]
+async fn a_page_replaced_at_its_key_while_it_is_embedded_is_owed_anew_and_never_written_over() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    let active = model("BAAI/bge-m3");
+    activate(&test, &test.org_id, &active).await;
+    let root = test.ensure_personal_root(&alice).await.expect("a root");
+    let file = upload_dav_file(&test, &root.id, "replaced.pdf", &alice, 21).await;
+    let read = |text: &str| prepare_pages_for_storage(&[(1, text.to_owned())]);
+    let first = test
+        .replace_library_pages(&file.id, &file.etag, &read("첫 판의 본문"))
+        .await;
+    assert!(first.expect("pages"), "first read");
+    let taken = page_job(&test, &file.id).await;
+    // Read again while the page's vectors are made: its pages are deleted and written
+    // again, at the same keys.
+    let again = test
+        .replace_library_pages(&file.id, &file.etag, &read("둘째 판의 본문"))
+        .await;
+    assert!(again.expect("pages"), "read again");
+    assert_eq!(
+        embed(&test, &test.org_id, &taken, &active, &[5]).await,
+        Written::Stale,
+        "the vectors of the text before are never written"
+    );
+    let owed = page_job(&test, &file.id).await;
+    assert_eq!(
+        owed.text, "둘째 판의 본문",
+        "and the page is owed as it is now"
+    );
+    assert_eq!(
+        embed(&test, &test.org_id, &owed, &active, &[6]).await,
+        Written::Written
+    );
+    test.teardown().await;
+}
+
+/// Embeds each job `org_id` owes with the seeds `seeds_of` gives it, until none is owed:
+/// one of none is left taken.
+async fn embed_each(
+    store: &Store,
+    org_id: &str,
+    seeds_of: impl Fn(&EmbeddingSource) -> Option<Vec<u64>>,
+) {
+    let active = model("BAAI/bge-m3");
+    loop {
+        let jobs = take_all(store, org_id).await;
+        if jobs.is_empty() {
+            return;
+        }
+        for job in &jobs {
+            if let Some(seeds) = seeds_of(&job.source) {
+                embed(store, org_id, job, &active, &seeds).await;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_long_card_or_a_file_shown_fills_no_list_of_the_nearest_blocks() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "writer").await;
+    common::works_in(&test, &test.workspace_id, &user_id).await;
+    activate(&test, &test.org_id, &model("BAAI/bge-m3")).await;
+    let board = common::create_test_boards(&test, &test.workspace_id, &user_id, 1)
+        .await
+        .remove(0);
+    let shown = save_doc_file(
+        &test,
+        &test.org_id,
+        &board.id,
+        "long.pdf",
+        "긴 보고서.pdf",
+        ".pdf",
+        "보고서",
+    )
+    .await;
+    let card = async |title: &str, files: &[&str]| {
+        insert_card_with_files(&test, &board.id, &user_id, title, "본문", files)
+            .await
+            .id
+    };
+    let long = card("긴 카드", &[]).await;
+    let showing = card("보여 주는 카드", &[&shown.stored_name]).await;
+    let mut short = Vec::new();
+    for at in 0..4 {
+        short.push(card(&format!("짧은 {at}"), &[]).await);
+    }
+    // Twenty chunks of the long card and of the file, all nearer the query than any
+    // short card.
+    embed_each(&test, &test.org_id, |source| match source {
+        EmbeddingSource::Block(id) if *id == long => Some(vec![7; 20]),
+        EmbeddingSource::File(id) if *id == shown.id => Some(vec![7; 20]),
+        EmbeddingSource::Block(id) => short
+            .iter()
+            .position(|of| of == id)
+            .map(|at| vec![50 + u64::try_from(at).expect("small")]),
+        _ => None,
+    })
+    .await;
+
+    let (found, _) = nearest(&test, &test.workspace_id, 7, 5).await;
+    assert_eq!(
+        found.len(),
+        5,
+        "five blocks, not the two long ones alone: {found:?}"
+    );
+    assert!(
+        found.contains(&long) && found.contains(&showing),
+        "{found:?}"
+    );
+    assert_eq!(
+        found.iter().filter(|id| short.contains(id)).count(),
+        3,
+        "and the short cards after them"
+    );
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn a_long_pdf_or_copies_of_the_paper_fill_no_list_of_the_papers_like_it() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    activate(&test, &test.org_id, &model("BAAI/bge-m3")).await;
+    let root = test.ensure_personal_root(&alice).await.expect("a root");
+    let paper = a_paper(&test, &root.id, "paper.pdf", &alice, 31).await;
+    let pages = |count| {
+        let texts: Vec<_> = (1..=count)
+            .map(|page| (page, format!("{page}쪽")))
+            .collect();
+        prepare_pages_for_storage(&texts)
+    };
+    // Three copies of the paper, of its blob and its vectors, nearer than any other.
+    let mut copies = Vec::new();
+    for at in 0..3 {
+        let name = format!("copy {at}.pdf");
+        let outcome = test
+            .copy_dav_subtree(CopyDavParams {
+                source_id: &paper,
+                dest_parent_id: &root.id,
+                dest_name: &name,
+                actor_id: &alice,
+                depth_zero: false,
+                overwrite: false,
+                storage_cap: i64::MAX,
+                guard: FREE,
+            })
+            .await
+            .expect("copied");
+        let CopyMoveOutcome::Done { node, .. } = outcome else {
+            panic!("a copy: {outcome:?}");
+        };
+        let read = test
+            .replace_library_pages(&node.id, &node.etag, &pages(60))
+            .await;
+        assert!(read.expect("pages"), "read");
+        copies.push(node.id);
+    }
+    // A long PDF, each of its 170 pages nearer than any other paper.
+    let long = upload_dav_file(&test, &root.id, "long.pdf", &alice, 77).await;
+    let read = test
+        .replace_library_pages(&long.id, &long.etag, &pages(170))
+        .await;
+    assert!(read.expect("pages"), "read");
+    embed_each(&test, &test.org_id, |source| match source {
+        EmbeddingSource::Page { dav_node_id, .. } if copies.contains(dav_node_id) => {
+            Some(vec![31, 32])
+        }
+        EmbeddingSource::Page { dav_node_id, .. } if *dav_node_id == long.id => Some(vec![31]),
+        _ => None,
+    })
+    .await;
+    let mut others = Vec::new();
+    for at in 0..5 {
+        let name = format!("other {at}.pdf");
+        others.push(a_paper(&test, &root.id, &name, &alice, 90 + 2 * at).await);
+    }
+
+    let found = like(&test, &alice, &paper).await;
+    assert_eq!(found.len(), 5, "five papers: {found:?}");
+    assert_eq!(found[0], long.id, "the long PDF once, the likest");
+    assert!(
+        found[1..].iter().all(|id| others.contains(id)),
+        "then the others, never the paper or a copy of it: {found:?}"
     );
     test.teardown().await;
 }

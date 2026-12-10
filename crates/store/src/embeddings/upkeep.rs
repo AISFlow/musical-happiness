@@ -298,7 +298,7 @@ async fn queue_after(
     }
     sql.push(order).push_bind(" LIMIT ", limit).push(
         " ON CONFLICT (org_id, source_id, page) DO UPDATE SET \
-         generation = embedding_jobs.generation + 1, attempts = 0, due_at = NULL, \
+         generation = nextval('embedding_job_generations'), attempts = 0, due_at = NULL, \
          failure = NULL, dead_at = NULL RETURNING source_id, page_number::bigint",
     );
     let rows = scope.fetch_all(sql).await?;

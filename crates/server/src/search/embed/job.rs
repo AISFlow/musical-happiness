@@ -10,7 +10,15 @@
 //! [`TURN_TIME`]. The organization is noted served before its turn begins, and the turn
 //! runs as a task of its own: a turn that fails, or panics, lets the others go first
 //! next, and the sources it took are owed again once their lease is up, their take
-//! counted.
+//! counted. A turn asks the organization's route again before each call it makes, and
+//! stops where it changed (`super::batch`).
+//!
+//! An organization with nothing owed is resolved again all the same, a few a run, the
+//! one resolved the longest ago first: once after the server starts (its own lanes may
+//! be new), every [`RESOLVE_EVERY`] after, and at the next run after its plan is written
+//! (the schema forgets when it was resolved). A model of the same name over another
+//! endpoint is another model: its settings' change takes the active one away, and every
+//! vector of before goes before a model is active again.
 //!
 //! What fails of a source's text (a vector that is not a number, or has no direction,
 //! or a refusal of it: see `super::batch`) is recorded on it, owed again later each time ([`FIRST_RETRY`], doubling to
@@ -18,7 +26,7 @@
 //! the provider (a status, the network, its time, a refused address, an answer that is
 //! not its vectors) gives the sources back uncounted and leaves the organization alone,
 //! longer each time in a row. Organizations never resolved are resolved first, a few a
-//! run (`Store::embedding_orgs_unresolved`).
+//! run (`Store::embedding_orgs_to_resolve`).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,7 +35,7 @@ use fvoci_model::search::embedding::ModelId;
 use fvoci_store::embeddings::{EmbeddingOrg, TakenJob, Written};
 use tracing::Instrument as _;
 
-use super::batch::{Embedded, embed_jobs};
+use super::batch::{Embedded, Still, embed_jobs, overrun};
 use super::call::{Failure, Target};
 use super::{Embedder, Route, RunHeld};
 use crate::app::App;
@@ -36,6 +44,10 @@ use crate::metrics::{Job, JobOutcome};
 
 /// How many organizations one run serves.
 const ORGS_A_RUN: i64 = 8;
+/// How many organizations one run resolves again, besides those it serves.
+const RESOLVES_A_RUN: i64 = 32;
+/// How long an organization's route stands before the job resolves it again.
+pub(crate) const RESOLVE_EVERY: Duration = Duration::from_mins(15);
 /// How many owed sources one turn embeds.
 pub(crate) const SOURCES_A_TURN: i64 = 8;
 /// How many vectors of a former model one turn deletes, of each kind.
@@ -44,8 +56,9 @@ const PURGE_BATCH: i64 = 1_000;
 const BACKFILL_BATCH: i64 = 1_000;
 /// How long a turn may embed: past it, what is left is given back for the next.
 pub(crate) const TURN_TIME: Duration = Duration::from_secs(90);
-/// How long a taken source is held: longer than a turn.
-const LEASE: Duration = Duration::from_secs(150);
+/// How long a taken source is held past the longest a turn may take (its time, and a
+/// source begun going on past it: `super::batch::overrun`).
+const LEASE_PAST_TURN: Duration = Duration::from_secs(30);
 /// How long a source whose text failed waits the first time.
 pub(crate) const FIRST_RETRY: Duration = Duration::from_secs(30);
 /// See [`FIRST_RETRY`].
@@ -111,6 +124,13 @@ impl Embedder {
         pause
     }
 
+    /// Before when a route stored is resolved again at `now`: before this server's
+    /// first run, or [`RESOLVE_EVERY`] before `now`, whichever is later.
+    fn resolved_before(&self, now: i64) -> i64 {
+        let first = *self.first_run.get_or_init(|| now);
+        first.max(now.saturating_sub(millis(RESOLVE_EVERY)))
+    }
+
     /// `org_id`'s provider answered: its next failure is the first in a row.
     fn served(&self, org_id: &str) {
         self.pauses
@@ -150,8 +170,11 @@ async fn run(app: &App, _held: RunHeld) -> EmbedRun {
     let everyone = app.housekeeping();
     let now = app.store().now_millis();
     let store = everyone.store();
+    let stale_before = app.search().embedder().resolved_before(now);
     let (unresolved, due) = match (
-        store.embedding_orgs_unresolved(ORGS_A_RUN).await,
+        store
+            .embedding_orgs_to_resolve(stale_before, RESOLVES_A_RUN)
+            .await,
         store.embedding_orgs_due(now, ORGS_A_RUN).await,
     ) {
         (Ok(unresolved), Ok(due)) => (unresolved, due),
@@ -164,7 +187,7 @@ async fn run(app: &App, _held: RunHeld) -> EmbedRun {
     let mut done = EmbedRun::default();
     let mut outcome = JobOutcome::Done;
     for org_id in unresolved {
-        match contained(app, &org_id, resolve_first).await {
+        match contained(app, &org_id, |scoped| resolve(scoped, now)).await {
             Some(resolved) => done.add(resolved),
             None => outcome = JobOutcome::Failed,
         }
@@ -218,16 +241,39 @@ async fn alone<T: Send + 'static>(
     }
 }
 
-/// Resolves the embeddings of the handle's organization for the first time, and stores
-/// what they resolve to, a model or none: a turn of it.
-async fn resolve_first(app: App) -> Result<EmbedRun, AppError> {
-    let org = app.store().embedding_org().await?;
+/// Resolves the embeddings of the handle's organization again, and stores what they
+/// resolve to, a model or none, where it changed; noted resolved at `now`. A turn of it
+/// where something changed. One whose model was taken away and whose vectors are still
+/// to go is left to its turns, which delete them first.
+async fn resolve(app: App, now: i64) -> Result<EmbedRun, AppError> {
+    let store = app.store();
+    let org = store.embedding_org().await?;
     let route = app.embedding_route(&org).await?;
-    app.store().activate_embeddings(route.model()).await?;
+    let purging = org.settings.active.is_none() && org.settings.purge_pending;
+    let changed = !purging && store.activate_embeddings(route.model()).await?;
+    store.note_embeddings_resolved(now).await?;
     Ok(EmbedRun {
-        orgs: 1,
+        orgs: usize::from(changed),
         ..EmbedRun::default()
     })
+}
+
+/// Whether the route of the handle's organization is still `route`, read again now.
+struct RouteHolds<'a> {
+    app: &'a App,
+    route: &'a Route,
+}
+
+impl Still for RouteHolds<'_> {
+    fn still(&self) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send + '_>> {
+        Box::pin(async move {
+            let now = match self.app.store().embedding_org().await {
+                Ok(org) => self.app.embedding_route(&org).await,
+                Err(error) => Err(error.into()),
+            };
+            matches!(now, Ok(now) if now == *self.route)
+        })
+    }
 }
 
 /// One organization's turn, as the module says.
@@ -241,6 +287,17 @@ async fn turn(app: App, org: EmbeddingOrg) -> Result<EmbedRun, AppError> {
         ..EmbedRun::default()
     };
     if route.model() != active {
+        // Taken away by a change of endpoint, or of plan: every vector of before goes
+        // first, as a model of the same name may be another's that no label tells apart.
+        if active.is_none()
+            && org.settings.purge_pending
+            && store
+                .purge_embeddings(&org.org_id, None, PURGE_BATCH)
+                .await?
+                > 0
+        {
+            return Ok(done);
+        }
         let why = match &route {
             Route::Lexical(why) => why.as_str(),
             Route::Platform { .. } | Route::Tenant { .. } => "a model",
@@ -266,14 +323,19 @@ async fn turn(app: App, org: EmbeddingOrg) -> Result<EmbedRun, AppError> {
         return Ok(done);
     };
     let now = store.now_millis();
-    let lease = i64::try_from(LEASE.as_millis()).unwrap_or(i64::MAX);
+    let lease = millis(TURN_TIME + overrun(&target) + LEASE_PAST_TURN);
     let jobs = store
         .take_embedding_jobs(&org.org_id, now, now.saturating_add(lease), SOURCES_A_TURN)
         .await?;
     if jobs.is_empty() {
         return Ok(done);
     }
-    let outcome = embed_jobs(&embedder, &target, model, &jobs, Instant::now() + TURN_TIME).await;
+    let still = RouteHolds {
+        app: &app,
+        route: &route,
+    };
+    let by = Instant::now() + TURN_TIME;
+    let outcome = embed_jobs(&embedder, &target, model, &jobs, by, &still).await;
     done.add(record(&app, &embedder, &org.org_id, model, &jobs, outcome).await?);
     Ok(done)
 }

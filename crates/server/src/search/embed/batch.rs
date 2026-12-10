@@ -1,5 +1,12 @@
 //! The calls of a turn: the chunks of the sources it took, sent
-//! [`MAX_INPUTS`] at a time, by the turn's time.
+//! [`MAX_INPUTS`] at a time, one source's after another's.
+//!
+//! Past the turn's time no source is begun, but the one begun goes on to its end, each
+//! of its calls in its own time ([`overrun`]): a source whose calls take longer than
+//! a turn is embedded all the same, never begun again from its first chunk each turn.
+//! Before each call the turn's route is asked again: where it is no longer the one the
+//! turn began with (the plan took the capability away, the settings changed), nothing
+//! more is sent, and nothing that was answered is kept.
 //!
 //! A call that fails for what was sent is made again for each of its sources alone, so
 //! that one source's text fails no other. A refusal of what was sent (a 400, 413 or 422)
@@ -10,13 +17,22 @@
 //! provider refuses whatever is sent moves on to the dead letter rather than holding the
 //! queue.
 
-use std::time::Instant;
+use std::future::Future;
+use std::pin::Pin;
+use std::time::{Duration, Instant};
 
-use fvoci_model::search::embedding::{Chunk, Embedding, ModelId, chunks};
+use fvoci_model::search::embedding::{Chunk, Embedding, MAX_CHUNKS, ModelId, chunks};
 use fvoci_store::embeddings::TakenJob;
 
 use super::Embedder;
 use super::call::{Blame, Failure, MAX_INPUTS, Target};
+
+/// How long past the turn's time a source begun may go on: its every call (its most
+/// chunks, [`MAX_INPUTS`] a call) in the target's own time.
+pub(super) fn overrun(target: &Target<'_>) -> Duration {
+    let calls = u32::try_from(MAX_CHUNKS.div_ceil(MAX_INPUTS)).unwrap_or(u32::MAX);
+    target.timeout().saturating_mul(calls)
+}
 
 /// What became of each taken source in a turn.
 #[derive(Debug)]
@@ -41,6 +57,10 @@ struct Calls {
     answered: bool,
     /// Why the provider stopped, if it did.
     stopped: Option<Failure>,
+    /// The sources of which a chunk was sent.
+    begun: Vec<bool>,
+    /// Whether the turn's route changed under it.
+    revoked: bool,
 }
 
 impl Calls {
@@ -51,6 +71,8 @@ impl Calls {
             doubtful: Vec::new(),
             answered: false,
             stopped: None,
+            begun: vec![false; sources],
+            revoked: false,
         }
     }
 
@@ -62,6 +84,9 @@ impl Calls {
     /// What became of each source of `chunked`, as the module says, and why the provider
     /// stopped.
     fn settle(mut self, chunked: &[Vec<Chunk>]) -> (Vec<Embedded>, Option<Failure>) {
+        if self.revoked {
+            return (chunked.iter().map(|_| Embedded::Left).collect(), None);
+        }
         if self.answered {
             for (source, failure) in self.doubtful {
                 self.failed[source] = Some(failure);
@@ -84,14 +109,55 @@ impl Calls {
     }
 }
 
-/// The vectors of `jobs`' chunks from `target`, as the module says, by `by`; and why
-/// the provider stopped, if it did.
+/// Whether a turn may still send: its route is still the organization's.
+pub(super) trait Still: Sync {
+    /// Asks it now.
+    fn still(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>>;
+}
+
+/// How a turn asks: whom, by when, and whether it still may.
+struct Sending<'a, 't, S> {
+    embedder: &'a Embedder,
+    target: &'a Target<'t>,
+    /// Past it, nothing is asked.
+    last: Instant,
+    /// Whether the route is still the turn's.
+    still: &'a S,
+}
+
+impl<S: Still> Sending<'_, '_, S> {
+    /// The vectors of `texts`; `None` where the turn may ask no more: its time is up,
+    /// or its route changed (`calls` says so).
+    async fn ask(
+        &self,
+        calls: &mut Calls,
+        texts: &[&str],
+    ) -> Option<Result<Vec<Embedding>, Failure>> {
+        if Instant::now() >= self.last {
+            return None;
+        }
+        if !self.still.still().await {
+            calls.revoked = true;
+            return None;
+        }
+        Some(
+            self.embedder
+                .embed_index(self.target, texts, self.last)
+                .await,
+        )
+    }
+}
+
+/// The vectors of `jobs`' chunks from `target`, as the module says: no source begun
+/// past `by`, nothing asked once `still` says no. And why the provider stopped, if it
+/// did.
 pub(super) async fn embed_jobs(
     embedder: &Embedder,
     target: &Target<'_>,
     model: &ModelId,
     jobs: &[TakenJob],
     by: Instant,
+    still: &impl Still,
 ) -> (Vec<Embedded>, Option<Failure>) {
     let unit = model.token_unit();
     let chunked: Vec<Vec<Chunk>> = jobs.iter().map(|job| chunks(&job.text, unit)).collect();
@@ -100,21 +166,36 @@ pub(super) async fn embed_jobs(
         .enumerate()
         .flat_map(|(job, chunks)| chunks.iter().map(move |chunk| (job, chunk.as_str())))
         .collect();
+    let sending = Sending {
+        embedder,
+        target,
+        last: by + overrun(target),
+        still,
+    };
     let mut calls = Calls::new(jobs.len());
     for batch in flat.chunks(MAX_INPUTS) {
+        // Past the turn's time only a source begun goes on: one at most, its chunks
+        // next to each other, so that a batch with none of it ends the turn.
+        let late = Instant::now() >= by;
         let live: Vec<(usize, &str)> = batch
             .iter()
             .copied()
-            .filter(|(job, _)| calls.open(*job))
+            .filter(|(job, _)| calls.open(*job) && (!late || calls.begun[*job]))
             .collect();
         if live.is_empty() {
+            if late {
+                break;
+            }
             continue;
         }
-        if Instant::now() >= by {
-            break;
+        for (job, _) in &live {
+            calls.begun[*job] = true;
         }
         let texts: Vec<&str> = live.iter().map(|(_, text)| *text).collect();
-        match embedder.embed_index(target, &texts, by).await {
+        let Some(answer) = sending.ask(&mut calls, &texts).await else {
+            break;
+        };
+        match answer {
             Ok(got) => {
                 calls.answered = true;
                 for ((job, _), vector) in live.iter().zip(got) {
@@ -126,7 +207,7 @@ pub(super) async fn embed_jobs(
                 break;
             }
             Err(_) => {
-                if !each_alone(embedder, target, &live, by, &mut calls).await {
+                if !each_alone(&sending, &live, &mut calls).await {
                     break;
                 }
             }
@@ -137,25 +218,23 @@ pub(super) async fn embed_jobs(
 
 /// Asks again for the chunks of `live` of each of its sources alone, after a call of
 /// them all failed for what was sent; whether the turn goes on.
-async fn each_alone(
-    embedder: &Embedder,
-    target: &Target<'_>,
+async fn each_alone<S: Still>(
+    sending: &Sending<'_, '_, S>,
     live: &[(usize, &str)],
-    by: Instant,
     calls: &mut Calls,
 ) -> bool {
     let mut sources: Vec<usize> = live.iter().map(|(job, _)| *job).collect();
     sources.dedup();
     for source in sources {
-        if Instant::now() >= by {
-            return false;
-        }
         let alone: Vec<&str> = live
             .iter()
             .filter(|(of, _)| *of == source)
             .map(|(_, text)| *text)
             .collect();
-        match embedder.embed_index(target, &alone, by).await {
+        let Some(answer) = sending.ask(calls, &alone).await else {
+            return false;
+        };
+        match answer {
             Ok(got) => {
                 calls.answered = true;
                 calls.vectors[source].extend(got);

@@ -1,5 +1,5 @@
-//! Which organizations the embedding job serves: those never resolved
-//! ([`Store::embedding_orgs_unresolved`]), and those with something to do, the one served
+//! Which organizations the embedding job serves: those to resolve again
+//! ([`Store::embedding_orgs_to_resolve`]), and those with something to do, the one served
 //! the longest ago first ([`Store::embedding_orgs_due`]); and what the job notes of one,
 //! served or left alone for a while.
 
@@ -71,29 +71,56 @@ impl Store {
         .await
     }
 
-    /// Up to `limit` shared organizations whose embeddings were never resolved (no row
-    /// of theirs in `org_embeddings`), by identifier: the job resolves them once, and
-    /// from then on as their settings, their plan or their searches ask. A space of a
-    /// person is none of them: it is never resolved, and sends nothing out.
+    /// Up to `limit` shared organizations whose embeddings the job is to resolve again:
+    /// never resolved (no row of theirs in `org_embeddings`) first, then those resolved
+    /// before `stale_before` or never since their plan was written, the longest ago
+    /// first. A space of a person is none of them: it is never resolved, and sends
+    /// nothing out.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
-    pub async fn embedding_orgs_unresolved(&self, limit: i64) -> Result<Vec<String>, StoreError> {
+    pub async fn embedding_orgs_to_resolve(
+        &self,
+        stale_before: i64,
+        limit: i64,
+    ) -> Result<Vec<String>, StoreError> {
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
-                "SELECT o.id FROM organizations AS o WHERE o.kind = 'shared' \
-                 AND NOT o.is_system AND NOT EXISTS \
-                 (SELECT 1 FROM org_embeddings AS e WHERE e.org_id = o.id) ORDER BY o.id LIMIT ",
+                "SELECT o.id FROM organizations AS o \
+                 LEFT JOIN org_embeddings AS e ON e.org_id = o.id \
+                 WHERE o.kind = 'shared' AND NOT o.is_system \
+                 AND (e.org_id IS NULL OR e.resolved_at IS NULL OR e.resolved_at < ",
             );
-            sql.bind(limit);
+            sql.bind(Time(stale_before)).push_bind(
+                ") ORDER BY e.org_id IS NOT NULL, e.resolved_at NULLS FIRST, o.id LIMIT ",
+                limit,
+            );
             let rows = scope.fetch_all(sql).await?;
             rows.iter().map(|row| row.id(0)).collect()
         })
         .await
     }
 
-    /// Notes that the job served `org_id` at `now`: the others come before it next.
+    /// Notes that the job resolved the embeddings of the handle's organization at `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] if the handle names none, and
+    /// [`StoreError::Database`] if the statement fails.
+    pub async fn note_embeddings_resolved(&self, now: i64) -> Result<(), StoreError> {
+        self.with_write_conn(async |scope| {
+            let mut sql = scope.sql("UPDATE org_embeddings SET resolved_at = ");
+            sql.changing_no_access()
+                .bind(Time(now))
+                .push_bind(" WHERE org_id = ", scope.org()?);
+            scope.execute(sql).await.map(drop)
+        })
+        .await
+    }
+
+    /// Notes that the job served `org_id` at `now`, and resolved it (a turn resolves its
+    /// route first): the others come before it next.
     ///
     /// # Errors
     ///
@@ -103,6 +130,7 @@ impl Store {
             let mut sql = scope.sql("UPDATE org_embeddings SET served_at = ");
             sql.changing_no_access()
                 .bind(Time(now))
+                .push_bind(", resolved_at = ", Time(now))
                 .push_bind(" WHERE org_id = ", Id(org_id));
             scope.execute(sql).await.map(drop)
         })

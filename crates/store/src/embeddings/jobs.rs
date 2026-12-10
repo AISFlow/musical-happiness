@@ -152,7 +152,10 @@ impl Store {
     /// Writes `vectors`, the chunks of `job`'s text in order, made by `model`, as the
     /// vectors of its source, and removes it from the queue, if it is still owed by the
     /// write it was taken for and `model` is still the organization's: otherwise
-    /// nothing is written ([`Written::Stale`]).
+    /// nothing is written ([`Written::Stale`]). The source is held first, then its row
+    /// of the queue, the order its deletion takes them in: a source being deleted is
+    /// not waited for (its vectors are not written), and the two never wait on each
+    /// other.
     ///
     /// # Errors
     ///
@@ -165,6 +168,9 @@ impl Store {
         vectors: &[Embedding],
     ) -> Result<Written, StoreError> {
         self.transaction(async |scope| {
+            if !hold_source(scope, org_id, &job.source).await? {
+                return Ok(Written::Stale);
+            }
             let held = held_generation(scope, org_id, &job.source).await?;
             if held != Some(job.generation) || !is_active(scope, org_id, model).await? {
                 return Ok(Written::Stale);
@@ -275,7 +281,7 @@ async fn claim(
             Time(now),
         )
         .push_bind(
-            ") ORDER BY q.due_at NULLS FIRST, q.source_id, q.page LIMIT ",
+            ") ORDER BY q.due_at, q.source_id, q.page LIMIT ",
             limit.clamp(1, 64),
         )
         .push_lock(skipping)
@@ -337,6 +343,41 @@ async fn source_text(
     };
     sql.push(" LIMIT 1");
     scope.first(sql).await
+}
+
+/// Whether `source` (its row of the search, its file, its page of the library) is
+/// there, held against its deletion until the transaction ends as the foreign key of
+/// its vectors would hold it; no if a deletion holds it already.
+async fn hold_source(
+    scope: &mut Scope<'_>,
+    org_id: &str,
+    source: &EmbeddingSource,
+) -> Result<bool, StoreError> {
+    let lock = scope.skipping_held(RowLock::KeyShare);
+    let mut sql = match source {
+        EmbeddingSource::Block(id) => {
+            let mut sql = scope.sql("SELECT 1 FROM search_blocks WHERE org_id = ");
+            sql.bind(Id(org_id)).push_bind(" AND block_id = ", Id(id));
+            sql
+        }
+        EmbeddingSource::File(id) => {
+            let mut sql = scope.sql("SELECT 1 FROM files WHERE org_id = ");
+            sql.bind(Id(org_id)).push_bind(" AND id = ", Id(id));
+            sql
+        }
+        EmbeddingSource::Page {
+            dav_node_id,
+            page_number,
+        } => {
+            let mut sql = scope.sql("SELECT 1 FROM library_pages WHERE org_id = ");
+            sql.bind(Id(org_id))
+                .push_bind(" AND dav_node_id = ", Id(dav_node_id))
+                .push_bind(" AND page_number = ", *page_number);
+            sql
+        }
+    };
+    sql.push_lock(lock);
+    Ok(scope.fetch_optional(sql).await?.is_some())
 }
 
 /// The generation of `source`'s row of the queue, held against any write until the
