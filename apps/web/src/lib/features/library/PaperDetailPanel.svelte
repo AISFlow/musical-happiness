@@ -3,6 +3,16 @@
   toggle (private by default ↔ shared to workspace), bounded page reader,
   permission-filtered Lab Citation Backlinks, and inline "Cite to Card" picker.
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  /**
+   * The button that copies a citation, fetched apart: a module the library's page held
+   * that another chunk holds too would be named beside the page in the shell.
+   */
+  const citationCopyChunk = new LazyChunk(() => import('./CitationCopy.svelte'));
+</script>
+
 <script lang="ts">
   import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
   import DownloadIcon from '@lucide/svelte/icons/download';
@@ -19,7 +29,7 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import { formatAuthors } from './snippet.ts';
+  import { formatAuthors, pieceLabel } from './snippet.ts';
 
   interface Props {
     workspace: Workspace;
@@ -41,6 +51,17 @@
       (store.selected?.kind === 'file' ? store.selected.title : item?.itemKey) ||
       m.library_untitled(),
   );
+  /** Whether the pieces of the indexed file are pages or passages, as the server read it. */
+  const pieceKind = $derived(
+    item?.pieceKind ?? (store.selected?.kind === 'file' ? store.selected.pieceKind : undefined),
+  );
+  $effect(() => {
+    if (item?.citekey) citationCopyChunk.load();
+  });
+
+  /** The citation the browser last refused to copy: said until one is copied, for it alone. */
+  let copyRefused = $state<string | undefined>(undefined);
+
   const canShareToWorkspace = $derived(Boolean(item?.isOwner && !isOwnSpace(workspace.info)));
   const boards = $derived(workspace.containers.filter((c) => c.kind === 'board' && !c.isTemplate));
 
@@ -166,7 +187,30 @@
             </p>
             <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               {#if item.doi}<span>DOI: {item.doi}</span>{/if}
-              {#if item.citekey}<span>@{item.citekey}</span>{/if}
+              {#if item.citekey}
+                {@const cite = `[@${item.citekey}]`}
+                <span class="flex items-center gap-1">
+                  <code class="rounded bg-muted px-1.5 py-0.5" data-testid="library-citation">
+                    {cite}
+                  </code>
+                  {#if citationCopyChunk.value}
+                    {@const CitationCopy = citationCopyChunk.value}
+                    <CitationCopy
+                      {cite}
+                      onCopied={() => {
+                        copyRefused = undefined;
+                      }}
+                      onFailed={() => {
+                        copyRefused = cite;
+                      }}
+                    />
+                  {/if}
+                </span>
+                <!-- In the page with the citation: a live region that appears with its words is often not read. -->
+                <span role="alert" class="text-destructive empty:hidden">
+                  {copyRefused === cite ? m.library_copy_citation_failed({ citation: cite }) : ''}
+                </span>
+              {/if}
               <span data-testid="library-detail-visibility">
                 {item.visibility === 'workspace'
                   ? m.library_visibility_shared()
@@ -201,6 +245,11 @@
               {/if}
             </Button>
           {/if}
+          {#each store.rekeyed.filter((each) => each.itemKey === item?.itemKey) as each (each.itemKey)}
+            <p class="text-xs text-muted-foreground" role="status" data-testid="library-rekeyed">
+              {m.library_rekeyed({ from: each.from, to: each.to })}
+            </p>
+          {/each}
 
           {#if (item?.canOpenFile && item.davNodeId) || store.selected.kind === 'file'}
             <Button
@@ -215,6 +264,22 @@
             >
               <DownloadIcon class="size-4" />
               <span>{m.library_download()}</span>
+            </Button>
+          {/if}
+
+          {#if item}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              class="roomy:min-h-touch"
+              data-testid="library-export-item"
+              onclick={() => {
+                void store.exportBibliography('bibtex', item);
+              }}
+            >
+              <DownloadIcon class="size-4" />
+              <span>{m.library_export_bibtex()}</span>
             </Button>
           {/if}
 
@@ -329,7 +394,8 @@
                   </span>
                   <span class="text-xs text-muted-foreground">
                     {link.containerTitle}
-                    {#if link.pageNumber}· p.{link.pageNumber}{/if}
+                    {#if link.inline}· {m.library_backlink_inline()}{/if}
+                    {#if link.pageNumber}· {pieceLabel(pieceKind, link.pageNumber)}{/if}
                     {#if link.quote}· “{link.quote}”{/if}
                   </span>
                 </button>
@@ -378,7 +444,9 @@
           </div>
           {#each store.pages.pages as page (page.pageNumber)}
             <article class="rounded-md border bg-card p-3" data-testid="library-page-block">
-              <p class="mb-1 text-xs font-medium text-muted-foreground">p.{page.pageNumber}</p>
+              <p class="mb-1 text-xs font-medium text-muted-foreground">
+                {pieceLabel(pieceKind, page.pageNumber)}
+              </p>
               <p class="text-sm whitespace-pre-wrap text-foreground">{page.text}</p>
             </article>
           {/each}

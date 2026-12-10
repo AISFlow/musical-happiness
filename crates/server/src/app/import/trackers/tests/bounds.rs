@@ -16,8 +16,8 @@ use super::super::links::{Keys, predecessors};
 use super::super::table::ROW_ITEMS;
 use super::super::text::markdown_bound;
 use super::super::{Deadline, Issue, TrackerLimits, convert_export};
-use super::heap::peak_of;
 use super::{card, convert, limits, property, value};
+use crate::app::import::heap::peak_of;
 use crate::app::import::summary::{ImportFormat, ImportSummary, ImportWarningCode};
 use crate::error::ErrorKind;
 

@@ -112,6 +112,7 @@ impl App {
         match granted {
             Ok(plan) => {
                 self.forget_plans();
+                super::paper_ingest::requeue_plan_limited(self, org_id).await;
                 tracing::info!(
                     org_id,
                     tier = %plan.tier,

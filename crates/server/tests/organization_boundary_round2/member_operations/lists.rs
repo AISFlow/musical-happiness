@@ -238,6 +238,8 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "downloadLibraryFile",
     "listCardCitations",
     "listBlockCitations",
+    "resolveCitekeys",
+    "exportBlockOverleaf",
     "listGoals",
     "getGoal",
     "listGoalCheckins",

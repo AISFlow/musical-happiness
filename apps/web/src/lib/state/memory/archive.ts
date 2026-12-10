@@ -194,7 +194,13 @@ function parseCourseScheduleLine(
 }
 
 const ALLOWED_LINE_TYPES = new Set(['container', 'block', 'containerMember', 'courseSchedule']);
-const ALLOWED_CONTAINER_KINDS: ReadonlySet<string> = new Set(['board', 'wiki', 'diary', 'course']);
+const ALLOWED_CONTAINER_KINDS: ReadonlySet<string> = new Set([
+  'board',
+  'wiki',
+  'diary',
+  'journal',
+  'course',
+]);
 
 /** Reads an archive file into its containers, blocks, and optional course schedules (`importArchive`). */
 export async function readArchive(file: File): Promise<{
@@ -412,6 +418,8 @@ export function summarizeImport(
     pages: 0,
     units: 0,
     entries: 0,
+    journals: 0,
+    journalEntries: 0,
     comments: 0,
     files: 0,
     flashcards: 0,
@@ -422,11 +430,13 @@ export function summarizeImport(
     if (kind === 'wiki') counts.wikis += 1;
     else if (kind === 'course') counts.courses += 1;
     else if (kind === 'board') counts.boards += 1;
+    else if (kind === 'journal') counts.journals += 1;
   }
   for (const block of blocks) {
     if (block.type === 'card') counts.cards += 1;
     else if (block.type === 'page') counts.pages += 1;
     else if (block.type === 'unit') counts.units += 1;
+    else if (block.type === 'journal_entry') counts.journalEntries += 1;
     else if (block.type === 'comment') counts.comments += 1;
   }
   return {

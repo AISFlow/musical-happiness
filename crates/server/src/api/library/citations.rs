@@ -26,7 +26,7 @@ const READ_DENIED: &str = "you cannot read citations in this container";
 const WRITE_DENIED: &str = "you cannot edit citations in this container";
 
 /// The workspace reaching the containers whose blocks may cite: boards and wikis.
-fn citing(ws: InWorkspace) -> InWorkspace {
+pub(super) fn citing(ws: InWorkspace) -> InWorkspace {
     ws.reaching(ContainerKinds::BOARDS.union(ContainerKinds::WIKIS))
 }
 

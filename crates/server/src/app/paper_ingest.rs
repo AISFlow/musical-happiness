@@ -10,11 +10,12 @@ use fvoci_model::dav::library_item::{
     LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
 };
 use fvoci_model::dav::{DavNode, DavRootKind};
+use fvoci_model::paper::passages::PieceKind;
 use fvoci_model::paper::{SkipReason, is_os_junk_filename};
 use fvoci_pdf_text::ExtractError;
 use fvoci_store::Tenant;
 use fvoci_store::paper::{
-    ClaimedIngestJob, IngestFailure, IngestJobKind, prepare_pages_for_storage,
+    ClaimedIngestJob, IngestFailure, IngestJobKind, ReadPieces, prepare_pages_for_storage,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -25,8 +26,10 @@ use super::paper_zotero::{
 use crate::auth::now_millis;
 use crate::error::AppError;
 
+mod office;
 mod upkeep;
 
+pub(crate) use office::requeue_plan_limited;
 pub(crate) use upkeep::{Upkeep, start_upkeep};
 
 /// Jobs claimed per batch (matches `fvoci_pdf_text::Limits::concurrent_children = 2` so no
@@ -79,6 +82,7 @@ pub async fn tend(app: &App, stop: &CancellationToken) -> Result<usize, AppError
     let Ok(_turn) = app.inner.paper_upkeep.turn.try_lock() else {
         return Ok(0);
     };
+    office::requeue_when_unbounded(app).await;
     #[expect(
         clippy::disallowed_methods,
         reason = "cross-org background job queue drain"
@@ -126,7 +130,21 @@ async fn process_job(app: App, job: ClaimedIngestJob, stop: CancellationToken) {
     };
     let store = org_app.store();
     let settled = match outcome {
-        JobResult::Done(page_count) => store.complete_library_ingest_job(&job, page_count).await,
+        JobResult::Done(page_count) => {
+            // A PDF's pages, read now; a reindex keeps what its file's reading said.
+            let read = (job.job_kind == IngestJobKind::Extract).then_some(ReadPieces {
+                kind: PieceKind::Page,
+                truncated: false,
+            });
+            store
+                .complete_library_ingest_job(&job, page_count, read)
+                .await
+        }
+        JobResult::Read(count, read) => {
+            store
+                .complete_library_ingest_job(&job, count, Some(read))
+                .await
+        }
         JobResult::Skip(reason) => store.skip_library_ingest_job(&job, reason).await,
         JobResult::DeadLetter(reason) => {
             let at = IngestFailure::DeadLetter(now_millis());
@@ -165,6 +183,8 @@ async fn requeue_moved_on(org_app: &App, job: &ClaimedIngestJob) {
 
 enum JobResult {
     Done(u32),
+    /// An office document read into this many passages.
+    Read(u32, ReadPieces),
     Skip(SkipReason),
     DeadLetter(String),
     Retry(String),
@@ -232,6 +252,10 @@ async fn run_extract_job(org_app: &App, job: &ClaimedIngestJob) -> JobResult {
         Err(ReadBlobErr::OverSize) => return JobResult::Skip(SkipReason::OverSize),
         Err(ReadBlobErr::NotFound) => return JobResult::Stale,
         Err(ReadBlobErr::Io(msg)) => return JobResult::Retry(msg),
+    };
+    let raw = match office::extract_if_office(org_app, job, &node, raw).await {
+        Ok(result) => return result,
+        Err(raw) => raw,
     };
 
     let (pdf_bytes, zotero_item_hint) = match resolve_pdf_payload(org_app, &node, raw).await {
@@ -318,7 +342,15 @@ async fn resolve_pdf_payload(
         };
     }
     if !crate::file_text::is_pdf_prefix(&raw) {
-        return Err(JobResult::Skip(SkipReason::NotAPdf));
+        let named_pdf = std::path::Path::new(&node.name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"));
+        let reason = if named_pdf {
+            SkipReason::NotAPdf
+        } else {
+            SkipReason::UnsupportedFormat
+        };
+        return Err(JobResult::Skip(reason));
     }
     Ok((raw, None))
 }

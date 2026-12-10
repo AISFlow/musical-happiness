@@ -19,7 +19,6 @@ use crate::app::import::summary::{BundleLimits, ImportFormat, ImportWarningCode}
 use crate::error::ErrorKind;
 
 mod bounds;
-mod heap;
 mod left_out;
 
 fn limits() -> TrackerLimits {

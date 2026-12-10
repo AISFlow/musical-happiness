@@ -12,7 +12,7 @@ publish = false
 [workspace.dependencies]
 mail-parser = "1.0.2"
 mail-builder = { version = "2.0.1", default-features = false }
-lettre = { version = "0.11.24", default-features = false, features = ["smtp-transport", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] }
+lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] }
 fvoci-analyzer = { path = "crates/analyzer" }
 fvoci-anki-collection = { path = "crates/anki-collection" }
 fvoci-collab = { path = "crates/collab" }
@@ -38,6 +38,9 @@ brotli = "9"
 bytes = "1"
 # Streaming RFC 4180 CSV reader, for Notion database and spreadsheet imports. License: Unlicense OR MIT.
 csv = "1"
+# The parser under `csv`, read a field at a time, for the CSV files of the cold-start imports.
+# License: Unlicense OR MIT.
+csv-core = "0.1"
 # Character encodings besides UTF-8 (CP949/EUC-KR, UTF-16), for spreadsheet imports.
 # License: (Apache-2.0 OR MIT) AND BSD-3-Clause.
 encoding_rs = "0.8"
@@ -135,6 +138,12 @@ percent-encoding = "2"
 # (`calamine`). License: MIT.
 quick-xml = { version = "0.41", default-features = false }
 object_store = { version = "0.14", default-features = false, features = ["aws"] }
+# The parser behind axum's `Multipart`, at axum's version: the boundary of a form read
+# as axum reads it, and the parser in the tests of the bound on its header sections
+# (`api/bounded_form.rs`). License: MIT. Its search, in the tree already (multer,
+# regex): License: Unlicense OR MIT.
+multer = "3"
+memchr = "2"
 rcgen = "0.14"
 reqwest = { version = "0.13", default-features = false, features = ["form", "json", "multipart", "rustls"] }
 # SQLite, for the collection of an Anki deck (`.apkg`), named by `fvoci-anki-collection`
