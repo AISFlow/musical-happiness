@@ -139,9 +139,9 @@ mod tests {
         )
     }
 
-    #[tokio::test]
-    async fn every_kind_has_its_status_type_and_title() {
-        let cases = [
+    /// An error of each kind, with its status, the name of its problem and its detail.
+    fn one_of_each_kind() -> Vec<(AppError, u16, &'static str, &'static str)> {
+        vec![
             (
                 AppError::bad_request("bad field"),
                 400,
@@ -171,6 +171,12 @@ mod tests {
                 405,
                 "method-not-allowed",
                 "method not allowed",
+            ),
+            (
+                AppError::new(ErrorKind::RequestTimeout, "slow"),
+                408,
+                "request-timeout",
+                "slow",
             ),
             (AppError::conflict("taken"), 409, "conflict", "taken"),
             (
@@ -227,7 +233,12 @@ mod tests {
                 "insufficient-storage",
                 "storage full",
             ),
-        ];
+        ]
+    }
+
+    #[tokio::test]
+    async fn every_kind_has_its_status_type_and_title() {
+        let cases = one_of_each_kind();
         assert_eq!(cases.len(), ErrorKind::ALL.len(), "a case for every kind");
         for (error, status, name, detail) in cases {
             let kind = error.kind();

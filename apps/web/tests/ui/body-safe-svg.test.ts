@@ -476,6 +476,18 @@ describe('style rules', () => {
     ]);
   });
 
+  it('takes after the picture id only what stays on it or inside it', () => {
+    const kept = ['#pic', '#pic .a', '#pic\t.a', '#pic.a', '#pic>g', '#pic:hover'];
+    const keptToo = ['#pic::before', '#pic[data-a="1"]'];
+    const dropped = ['#picture', '#pic-a', '#pic_a', '#pic#a', '#pic+g', '#pic~g', '#pic*'];
+    const droppedToo = ['#pic|g', '#pic(a)', '#pic]', '#pic{'];
+    const rules = [...kept, ...keptToo, ...dropped, ...droppedToo];
+    const sheet = safeStyleSheet(rules.map((selector) => `${selector}{fill:red}`).join(''), '#pic');
+    expect(sheet.split('\n')).toEqual(
+      [...kept, ...keptToo].map((selector) => `${selector}{fill:red}`),
+    );
+  });
+
   it('drops the declarations that could fetch and keeps the rest of the rule', () => {
     expect(
       safeStyleSheet(

@@ -337,3 +337,52 @@ async fn a_copy_of_a_site_takes_no_synced_block_nor_a_button_that_acts_elsewhere
     assert_eq!(page.value()["body"]["content"][2], label, "{text}");
     th.teardown().await;
 }
+
+/// A copy of a site takes none of its container's own description, which the site
+/// never shows: a board's or a wiki's description is for its members.
+#[tokio::test]
+async fn a_copy_of_a_site_takes_none_of_its_containers_own_description() {
+    let th = Setup::local_mode()
+        .configure(|config| "open".clone_into(&mut config.org_creation))
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let owner = &th.client;
+    let mine = made(owner, TEST_WS, "private", "Described guide").await;
+    let said = json!({"description": "INTERNAL-PRICING of client X", "showDescription": true});
+    owner
+        .patch(&format!("{TEST_WS}/containers/{}", mine.wiki), &said)
+        .await
+        .check_ok();
+    owner
+        .put(
+            &format!("{TEST_WS}/containers/{}/public-site", mine.wiki),
+            &json!({"slug": "described-guide", "enabled": true, "allowTemplateClone": true,
+                "siteDescription": "A public guide"}),
+        )
+        .await
+        .check_ok();
+
+    let reader = &th.client2;
+    let theirs = reader.post("/org", &json!({"name": "Readers"})).await;
+    theirs.check_created();
+    let theirs = theirs.value()["id"]
+        .as_str()
+        .expect("a workspace")
+        .to_owned();
+    let into = json!({"workspaceId": theirs});
+    let copied = reader
+        .post("/public/sites/described-guide/clone", &into)
+        .await;
+    copied.check_created();
+    let copy = &copied.value()["container"];
+    assert_eq!(copy["description"], "", "{copy}");
+    assert_eq!(copy["showDescription"], false, "{copy}");
+    assert!(
+        !copied.text().contains("INTERNAL-PRICING"),
+        "{}",
+        copied.text()
+    );
+    th.teardown().await;
+}

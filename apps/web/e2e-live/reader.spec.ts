@@ -14,6 +14,8 @@ import { createServer, type Server } from 'node:http';
 
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
+import { clipboardPermissions, engineOf } from '../e2e/keyboard.support.ts';
+
 import { person, register, signedIn, signInOnPage, watchErrors, type Schemas } from './support.ts';
 
 test.use({ locale: 'en-US', timezoneId: 'UTC' });
@@ -193,7 +195,10 @@ test('the reader: clip, read, highlight, card, quote, feed, and its panes', asyn
   const api = await signedIn(base, reader);
   const workspaceId = await sharedWorkspace(api);
   const errors = watchErrors(page);
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+  // WebKit grants no `clipboard-write`: asked for, it refuses every permission of the call.
+  await context.grantPermissions(clipboardPermissions(engineOf(page) ?? 'chromium'), {
+    origin: base,
+  });
 
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('/');
@@ -292,6 +297,12 @@ test('the reader on a phone: the list, then the article, a sheet, and room for a
   );
   expect(overflow).toBeLessThanOrEqual(0);
   await page.getByTestId('reader-back').tap();
+  await expect(page.getByTestId('reader-card').first()).toBeVisible();
+  // An article that cannot be read covers the list: the way back is on the first screen.
+  await page.goto(`/w/${workspaceId}/reader?item=00000000-0000-7000-8000-00000000dead`);
+  const failedBack = page.getByTestId('reader-failed-back');
+  await expect(failedBack).toBeInViewport();
+  await failedBack.tap();
   await expect(page.getByTestId('reader-card').first()).toBeVisible();
   expect(errors).toEqual([]);
   await context.close();

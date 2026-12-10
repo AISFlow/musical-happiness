@@ -131,6 +131,7 @@ pub(crate) const LAYERS: &[Layer] = &[
             "fvoci_server::storage",
             "fvoci_server::webhook",
             "csv",
+            "csv_core",
             "encoding_rs",
             "lettre",
             "mail_builder",
@@ -417,8 +418,7 @@ impl Sources {
         Ok(sources)
     }
 
-    /// Adds the file `file`, which is the module `module`, and answers the modules it
-    /// declares.
+    /// Adds the file `file`, which is the module `module`, and answers the modules it declares.
     fn add(&mut self, file: &str, module: &[String], source: &str) -> Result<Vec<Declared>> {
         let handles: Vec<&str> = LAYERS
             .iter()

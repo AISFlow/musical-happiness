@@ -512,6 +512,91 @@ async fn an_answer_not_done_by_the_deadline_is_what_was_written_marked_truncated
     fake.stop();
 }
 
+/// An ask whose reader goes away (Stop, a dialog or tab closed) while the provider answers
+/// closes the request to the provider then, not at the deadline of a question.
+#[tokio::test]
+async fn an_ask_given_up_while_it_is_answered_closes_the_request_to_the_provider() {
+    let fake = FakeAnthropic::start().await;
+    let settings = AiSettings {
+        ask_deadline: Duration::from_secs(60),
+        ..fake.settings()
+    };
+    let (ts, org_id) = server_with(settings).await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true})).await;
+    let _ = create_card(admin, ROOT_WS, "open", "보드", "회의", "화요일 회의 안건").await;
+    fake.set_mode(Mode::Stall);
+
+    let question = json!({"question": "화요일 회의"});
+    tokio::select! {
+        resp = ask(admin, ROOT_WS, &question) => {
+            panic!("answered before it was given up: {}", resp.text());
+        }
+        () = async {
+            while fake.count() == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        } => {}
+    }
+    let closed = tokio::time::timeout(Duration::from_secs(10), async {
+        while fake.stalls_ended() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        closed.is_ok(),
+        "the request to the provider was closed with its reader"
+    );
+
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
+/// A question given up while the provider answers keeps its turn of the hour spent, as
+/// every ask's is: a client that asks and goes away does not ask past its limit.
+#[tokio::test]
+async fn an_ask_given_up_keeps_its_turn_spent() {
+    let fake = FakeAnthropic::start().await;
+    let settings = AiSettings {
+        ai_requests_per_user_hour: 1,
+        ask_deadline: Duration::from_secs(60),
+        ..fake.settings()
+    };
+    let (ts, org_id) = server_with(settings).await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true})).await;
+    let _ = create_card(admin, ROOT_WS, "open", "보드", "회의", "화요일 회의 안건").await;
+    fake.set_mode(Mode::Stall);
+
+    let question = json!({"question": "화요일 회의"});
+    tokio::select! {
+        resp = ask(admin, ROOT_WS, &question) => {
+            panic!("answered before it was given up: {}", resp.text());
+        }
+        () = async {
+            while fake.count() == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        } => {}
+    }
+    let closed = tokio::time::timeout(Duration::from_secs(10), async {
+        while fake.stalls_ended() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the question was given up");
+
+    let again = ask(admin, ROOT_WS, &question).await;
+    again.check_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(again.error_reason(), "ai_rate_limited");
+    assert_eq!(fake.count(), 1, "the provider was asked once");
+
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
 /// Adversarial PG18 Diary Zero-Egress Proof:
 /// A Diary entry holding a unique canary token is NEVER retrieved by SQL, NEVER accepted
 /// in `scopeContainerIds`, and NEVER transmitted to the AI provider (even if personal-space

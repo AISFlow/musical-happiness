@@ -103,6 +103,7 @@ function slowApi(asked: Asked[]): CatalogsApi {
     removeCover: never,
     coverUrl: () => undefined,
     recap: never,
+    importPlaces: never,
   };
 }
 

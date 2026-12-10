@@ -221,6 +221,7 @@
   $effect(() => {
     review.syncEnabled(reviewEnabled);
   });
+  $effect(() => review.showSuggesting(blockId));
 
   // The room is the card's while this is shown; going away leaves it. Only
   // another card (or the workspace becoming known) opens another room:

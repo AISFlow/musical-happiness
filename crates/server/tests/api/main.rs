@@ -14,6 +14,7 @@ mod automations_told;
 mod batch_last_comments;
 mod block_insert;
 mod catalogs;
+mod coldstart;
 mod common;
 
 mod account_deletion;
@@ -153,6 +154,7 @@ mod invitation_mail;
 mod invitation_mail_children;
 mod invitations;
 mod journals;
+mod large_bodies;
 mod library_sync;
 mod library_sync_access;
 mod limits;
