@@ -153,7 +153,7 @@ pub(crate) use presence::PresenceAccess;
 pub use privacy_notice::NOTICES_WAITING_MOST;
 pub(crate) use routines::RoutineReader;
 pub(crate) use server_lock::{HeldLock, take_server_lock};
-pub use slots::Slot;
+pub use slots::{Claim, Slot};
 pub use stamped::{MAX_AGE as CACHED_READS_MAX_AGE, Reuse};
 pub use startup::{check_database, migrate_database};
 pub(crate) use startup::{open_store, prepare_store};

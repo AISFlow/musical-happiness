@@ -18,6 +18,7 @@
 
 pub(crate) mod bookmark_rows;
 pub(crate) mod bookmarks;
+mod csv_rows;
 mod drafts;
 pub(crate) mod gmaps;
 #[cfg(test)]
@@ -39,7 +40,8 @@ use utoipa::ToSchema;
 
 pub(crate) use self::snapshots::ReaderSnapshots;
 use super::super::reader::{TargetRefusal, first_target};
-use crate::app::{App, Slot};
+use crate::app::background::start_claimed;
+use crate::app::{App, Claim, Slot};
 use crate::auth::now_millis;
 use crate::error::AppError;
 
@@ -100,13 +102,13 @@ pub struct ColdStartWarning {
 pub struct ReaderImported {
     /// Feeds subscribed to, or bookmarks kept, anew.
     pub added: u32,
-    /// Those of an address the workspace had already, or the file named before, left as
-    /// they are.
+    /// Those of an address the workspace had already, or the file named before and was
+    /// kept, left as they are.
     pub existing: u32,
     /// Entries skipped: `warnings` says why, for the first 50.
     pub skipped: u32,
     /// Entries left out because the workspace had no room for them (200 feeds, 20,000
-    /// items).
+    /// items), each time the file names them.
     pub over_limit: u32,
     /// What was skipped or noticed, the first 50.
     pub warnings: Vec<ColdStartWarning>,
@@ -142,8 +144,6 @@ pub struct CatalogPlacesImported {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Report {
     pub(crate) skipped: u32,
-    /// Entries of an address the file named before: counted with those already there.
-    pub(crate) repeated: u32,
     pub(crate) warnings: Vec<ColdStartWarning>,
     pub(crate) left_out: u32,
     noticed: HashSet<ColdStartWarningCode>,
@@ -192,19 +192,44 @@ pub(crate) fn readable(text: &str, decoded: Decoded) -> bool {
 }
 
 /// A folder's name or a word as a tag: its runs of white space a `-`, without control
-/// characters or a leading `#`, at most 40 characters; `None` when nothing is left.
+/// characters or a leading `#`, at most 40 characters; `None` when nothing is left. Its
+/// words are read until the tag is full, never more of them.
 pub(crate) fn tag_of(raw: &str) -> Option<String> {
-    let line = plain_line(raw, usize::MAX);
-    let tag: String = line
-        .trim_start_matches('#')
-        .split(' ')
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
-        .chars()
-        .take(TAG_CHARS)
-        .collect();
+    let tag: String = tag_chars(raw).take(TAG_CHARS).map(|(_, ch)| ch).collect();
     (!tag.is_empty()).then_some(tag)
+}
+
+/// What [`tag_of`] reads of `raw`: the text up to the last character its tag takes, so
+/// that a tag written longer, or padded, is kept no longer than its tag.
+pub(crate) fn tag_source(raw: &str) -> &str {
+    tag_chars(raw)
+        .take(TAG_CHARS)
+        .last()
+        .map_or("", |(end, _)| &raw[..end])
+}
+
+/// The characters of the tag of `raw`, each with the byte of `raw` it is read up to: a
+/// word's first character and the `-` before it are read up to the same byte.
+fn tag_chars(raw: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    // Whether a character other than white space has been read, a character given, the
+    // leading `#`s are still to be left out, and a `-` is due before the next given.
+    let (mut read, mut given, mut leading, mut gap) = (false, false, true, false);
+    raw.char_indices().flat_map(move |(at, ch)| {
+        let mut out = [None, None];
+        let end = at + ch.len_utf8();
+        if ch.is_whitespace() || ch.is_control() {
+            leading &= !read;
+            gap = given;
+        } else if !(leading && ch == '#') {
+            read = true;
+            leading = false;
+            out = [gap.then_some((end, '-')), Some((end, ch))];
+            (given, gap) = (true, false);
+        } else {
+            read = true;
+        }
+        out.into_iter().flatten()
+    })
 }
 
 /// Adds the tags of `raws` to `tags`, each once, while it has fewer than `most`.
@@ -265,7 +290,9 @@ pub(crate) fn reader_address(
 /// Runs `read`, a reader of a file, off the runtime's workers, on a thread that holds
 /// `slot`, the import's place, until the read ends: a request that goes away meanwhile
 /// does not give the place back while its file is still being read. The place comes
-/// back with what was read.
+/// back with what was read. An import claims the user's place before its file arrives,
+/// and takes one of the server's ([`start_claimed`]) only once the file is here: a file
+/// sent slowly holds no place of anyone else's.
 async fn read_holding<T: Send + 'static>(
     slot: Slot,
     read: impl FnOnce() -> T + Send + 'static,
@@ -300,23 +327,23 @@ fn unreadable_file(what: &str, why: impl std::fmt::Display) -> AppError {
 impl App {
     /// Subscribes the workspace to the feeds of an OPML file, none of them fetched: each
     /// is read at its first refresh. A feed of an address the reader does not fetch is
-    /// skipped; one the file names again is counted as existing.
+    /// skipped; one the file names again is counted as the store counts its first.
     ///
     /// # Errors
     ///
-    /// Returns 422 for a file that is no OPML (or declares a document type), and the
-    /// store's errors.
+    /// Returns 422 for a file that is no OPML (or declares a document type), 429 when the
+    /// server runs as many imports as it may, and the store's errors.
     pub async fn import_reader_opml(
         &self,
         (workspace_id, user_id): (&str, &str),
         bytes: Vec<u8>,
-        slot: Slot,
+        claim: Claim,
     ) -> Result<ReaderImported, AppError> {
         let addresses = self.reader_addresses();
+        let slot = start_claimed(claim)?;
         let (read, slot) = read_holding(slot, move || opml::read(&bytes)).await?;
         let read = read.map_err(|why| unreadable_file("OPML", why))?;
         let mut report = read.report;
-        let mut seen = HashSet::new();
         let mut feeds = Vec::with_capacity(read.feeds.len());
         for feed in read.feeds {
             let url = match reader_address(&feed.url, addresses) {
@@ -326,10 +353,6 @@ impl App {
                     continue;
                 }
             };
-            if !seen.insert(url.to_string()) {
-                report.repeated = report.repeated.saturating_add(1);
-                continue;
-            }
             feeds.push(ImportedFeed {
                 title: title_or_host(&feed.title, &url, FEED_TITLE_MAX_CHARS),
                 feed_url: url.into(),
@@ -351,14 +374,16 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 422 for a file that is neither, and the store's errors.
+    /// Returns 422 for a file that is neither, 429 when the server runs as many imports
+    /// as it may, and the store's errors.
     pub async fn import_reader_bookmarks(
         &self,
         (workspace_id, user_id): (&str, &str),
         bytes: Vec<u8>,
-        slot: Slot,
+        claim: Claim,
     ) -> Result<ReaderImported, AppError> {
         let addresses = self.reader_addresses();
+        let slot = start_claimed(claim)?;
         let (read, slot) = read_holding(slot, move || read_bookmarks(&bytes, addresses)).await?;
         let read = read.map_err(|why| unreadable_file("bookmarks export", why))?;
         let kept = self
@@ -377,14 +402,16 @@ impl App {
     /// # Errors
     ///
     /// Returns 422 for a file that is neither, 404 for a catalog that is not there for
-    /// the user, and 400 for a new catalog in a workspace that has as many as it may.
+    /// the user, 400 for a new catalog in a workspace that has as many as it may, and 429
+    /// when the server runs as many imports as it may.
     pub async fn import_catalog_places(
         &self,
         (workspace_id, user_id): (&str, &str),
         (file_name, bytes): (&CleanFilename, Vec<u8>),
         (catalog_id, category): (Option<String>, CatalogCategory),
-        slot: Slot,
+        claim: Claim,
     ) -> Result<CatalogPlacesImported, AppError> {
+        let slot = start_claimed(claim)?;
         let (read, slot) = read_holding(slot, move || gmaps::read(&bytes)).await?;
         let read = read.map_err(|why| unreadable_file("Google Maps saved places", why))?;
         let target = match catalog_id {
@@ -419,7 +446,7 @@ impl App {
 fn reader_imported(kept: fvoci_model::reader::ImportKept, report: Report) -> ReaderImported {
     ReaderImported {
         added: kept.added,
-        existing: kept.existing.saturating_add(report.repeated),
+        existing: kept.existing,
         skipped: report.skipped,
         over_limit: kept.over_limit,
         warnings: report.warnings,

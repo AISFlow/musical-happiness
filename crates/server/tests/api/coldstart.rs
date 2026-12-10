@@ -5,10 +5,15 @@
 //! made stays through its workspace going to the Trash and back.
 
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
 
-use reqwest::StatusCode;
+use bytes::Bytes;
+use futures_util::stream;
+use fvoci_model::new_id;
 use reqwest::multipart::{Form, Part};
+use reqwest::{Body, Method, StatusCode};
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 
 use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
 use crate::fake_web::FakeWeb;
@@ -121,6 +126,22 @@ async fn opml_feeds_are_kept_unread_each_once_and_none_that_is_not_public() {
         (full["added"].as_u64(), full["overLimit"].as_u64()),
         (Some(199), Some(6)),
         "a workspace subscribes to at most 200: {full}"
+    );
+    let twice = opml(
+        "<outline xmlUrl=\"https://feeds.example.org/new.xml\"/>\
+         <outline xmlUrl=\"https://feeds.example.org/new.xml\"/>",
+    );
+    let past: Value = import(&ts.client, path, ("twice.opml", twice), &[])
+        .await
+        .ok_json();
+    assert_eq!(
+        (
+            past["added"].as_u64(),
+            past["existing"].as_u64(),
+            past["overLimit"].as_u64()
+        ),
+        (Some(0), Some(0), Some(2)),
+        "never kept, so never already there: {past}"
     );
     let doctype = b"<!DOCTYPE opml [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><opml/>".to_vec();
     import(&ts.client, path, ("x.opml", doctype), &[])
@@ -663,5 +684,91 @@ async fn a_place_past_a_full_catalog_named_twice_is_past_it_twice() {
         (Some(0), Some(0), Some(2)),
         "never there, so never already there: {past}"
     );
+    ts.teardown().await;
+}
+
+/// The boundary of the bodies built here by hand.
+const BOUNDARY: &str = "----fvociColdStartBoundary";
+
+/// The cold-start imports that take a file of a user's export, under the workspace.
+const FILE_IMPORTS: [&str; 2] = ["/reader/import-bookmarks", "/catalogs/import-places"];
+
+/// What stands before a file named `b.csv` in a body built by hand.
+fn file_head() -> Bytes {
+    Bytes::from(format!(
+        "\r\n--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; \
+         filename=\"b.csv\"\r\nContent-Type: text/csv\r\n\r\n"
+    ))
+}
+
+/// A request to the import at `to` whose body, built by hand, is `body`, of no length
+/// said beforehand.
+fn by_hand(client: &Client, to: &str, body: Body) -> reqwest::RequestBuilder {
+    client
+        .request(Method::POST, &format!("{TEST_WS}{to}"))
+        .header(
+            "Content-Type",
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .body(body)
+}
+
+#[tokio::test]
+async fn a_body_that_says_no_length_is_too_large_past_the_routes_limit() {
+    let ts = Setup::native().start().await.init_basic().await;
+    // What stands before the first boundary is no part, and counts toward the body's
+    // limit (16 MiB and 64 KiB): the file stays within its own 16 MiB.
+    let body = || {
+        let preamble = Bytes::from(vec![b'x'; 66 * 1024]);
+        let file = Bytes::from(vec![b'a'; 16 * 1024 * 1024 - 1024]);
+        let tail = Bytes::from(format!("\r\n--{BOUNDARY}--\r\n"));
+        let chunks = [preamble, file_head(), file, tail];
+        Body::wrap_stream(stream::iter(chunks.map(Ok::<_, std::io::Error>)))
+    };
+    for to in FILE_IMPORTS {
+        let refused = Client::send(by_hand(&ts.client, to, body())).await;
+        refused.check_status(StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(refused.error_reason(), "file_too_large", "{to}");
+    }
+    ts.teardown().await;
+}
+
+/// A file still arriving holds its user's place and none of the server's: while one
+/// trickles in, two other users' imports start, as many as the server runs at once.
+#[tokio::test]
+async fn a_file_still_arriving_holds_no_place_of_the_servers() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let me = ts.client.me().await;
+    for to in FILE_IMPORTS {
+        let (sender, chunks) = mpsc::channel::<Result<Bytes, std::io::Error>>(1);
+        let body = Body::wrap_stream(stream::unfold(chunks, |mut chunks| async move {
+            chunks.recv().await.map(|chunk| (chunk, chunks))
+        }));
+        let arriving = tokio::spawn(Client::send(by_hand(&ts.client, to, body)));
+        sender
+            .send(Ok(file_head()))
+            .await
+            .expect("the head is sent");
+        // The import has claimed the user's place once a place of theirs is refused; a
+        // place taken here to see is given back at once.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while ts.app.start_import(&me.id).is_ok() {
+            assert!(
+                Instant::now() < deadline,
+                "{to}: the user's place is claimed"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // Both are held at once: the server runs two imports.
+        let others = [new_id(), new_id()].map(|user| ts.app.start_import(&user));
+        let started = others.each_ref().map(Result::is_ok);
+        assert_eq!(started, [true, true], "{to}: the server's places are free");
+        drop(others);
+        // The body ends with its file unfinished: the import is refused and gives the
+        // user's place back.
+        drop(sender);
+        let ended = arriving.await.expect("the request is answered");
+        assert!(ended.status.is_client_error(), "{to}: {}", ended.status);
+    }
     ts.teardown().await;
 }

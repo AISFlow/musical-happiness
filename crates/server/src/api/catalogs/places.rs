@@ -71,8 +71,10 @@ async fn handle_import_catalog_places(
     headers: HeaderMap,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> ApiResult {
-    let slot = match ws.app.start_import(&ws.caller.user_id) {
-        Ok(slot) => slot,
+    // The user's place is claimed before the file is read; one of the server's, once
+    // it is here.
+    let claim = match ws.app.claim_import(&ws.caller.user_id) {
+        Ok(claim) => claim,
         Err(refused) => return Err(refuse_unread(&headers, multipart, refused).await),
     };
     let parts = [CATALOG_PART, CATEGORY_PART];
@@ -98,7 +100,7 @@ async fn handle_import_catalog_places(
             (&ws.workspace_id, &ws.caller.user_id),
             (&form.file_name, form.bytes),
             (catalog_id, category),
-            slot,
+            claim,
         )
         .await?;
     Ok(json_response(&imported))

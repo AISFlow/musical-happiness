@@ -21104,13 +21104,13 @@
             "type": "integer"
           },
           "existing": {
-            "description": "Those of an address the workspace had already, or the file named before, left as\nthey are.",
+            "description": "Those of an address the workspace had already, or the file named before and was\nkept, left as they are.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
           },
           "overLimit": {
-            "description": "Entries left out because the workspace had no room for them (200 feeds, 20,000\nitems).",
+            "description": "Entries left out because the workspace had no room for them (200 feeds, 20,000\nitems), each time the file names them.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"

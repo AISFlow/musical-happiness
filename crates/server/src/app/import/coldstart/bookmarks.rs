@@ -17,24 +17,21 @@ use std::fmt;
 use std::rc::Rc;
 use std::time::Instant;
 
-use fvoci_model::reader::{IMPORT_MAX_BOOKMARKS, ImportedBookmark, MAX_TAGS, NOTE_MAX_CHARS};
+use fvoci_model::reader::{IMPORT_MAX_BOOKMARKS, ImportedBookmark, MAX_TAGS};
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
     BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
 };
 
-use super::drafts::{Draft, FolderPath, MOST_HELD_BYTES, keep};
+use super::drafts::{Draft, FolderPath, MOST_HELD_BYTES, MOST_TEXT_CHARS, keep};
 use super::{
     ColdStartWarningCode, Decoded, MOST_FOLDER_DEPTH, READING_TIME, Report, readable, saved_at,
-    tag_of,
+    tag_of, tag_source,
 };
 use crate::egress::Addresses;
 
 /// How much of a file the tokenizer is given at a time: the clock is read between.
 const PIECE_BYTES: usize = 16 * 1024;
-/// The most characters of a bookmark's text (title, note) or a folder's name held while
-/// it is read.
-const MOST_TEXT_CHARS: usize = NOTE_MAX_CHARS * 5;
 
 /// The bookmarks of a file, and what was skipped or noticed reading it.
 #[derive(Debug, Default)]
@@ -368,7 +365,7 @@ impl Walk {
         let added = attribute(tag, "add_date").or_else(|| attribute(tag, "time_added"));
         let tags = attribute(tag, "tags").map_or_else(Vec::new, |tags| {
             tags.split(',')
-                .map(str::to_owned)
+                .map(|tag| tag_source(tag).to_owned())
                 .take(MAX_TAGS * 2)
                 .collect()
         });

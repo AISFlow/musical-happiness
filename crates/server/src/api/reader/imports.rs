@@ -22,7 +22,7 @@ use super::reading;
 use crate::app::import::coldstart::{
     BOOKMARKS_MAX_BYTES, OPML_MAX_BYTES, ReaderImported, ReaderSnapshots,
 };
-use crate::app::{App, Slot};
+use crate::app::{App, Claim};
 use crate::error::AppError;
 
 /// The route that takes JSON.
@@ -50,12 +50,12 @@ pub(crate) struct ImportReaderFileForm {
     file: Vec<u8>,
 }
 
-/// The workspace of an import and the user's place among the imports running, or why
-/// not: told before the file is read.
-fn ready_to_import(linked: InLinked) -> Result<(InWorkspace, Slot), AppError> {
+/// The workspace of an import and the user's place among the imports, or why not:
+/// told before the file is read. The import takes a place on the server once it has it.
+fn ready_to_import(linked: InLinked) -> Result<(InWorkspace, Claim), AppError> {
     let ws = reading(linked)?;
-    let slot = ws.app.start_import(&ws.caller.user_id)?;
-    Ok((ws, slot))
+    let claim = ws.app.claim_import(&ws.caller.user_id)?;
+    Ok((ws, claim))
 }
 
 /// Import feeds from an OPML file
@@ -82,14 +82,14 @@ async fn handle_import_reader_opml(
     headers: HeaderMap,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> ApiResult {
-    let (ws, slot) = match ready_to_import(linked) {
+    let (ws, claim) = match ready_to_import(linked) {
         Ok(ready) => ready,
         Err(refused) => return Err(refuse_unread(&headers, multipart, refused).await),
     };
     let form = import_form::read(&headers, multipart, OPML_MAX_BYTES, &[]).await?;
     let imported = ws
         .app
-        .import_reader_opml((&ws.workspace_id, &ws.caller.user_id), form.bytes, slot)
+        .import_reader_opml((&ws.workspace_id, &ws.caller.user_id), form.bytes, claim)
         .await?;
     Ok(json_response(&imported))
 }
@@ -119,14 +119,14 @@ async fn handle_import_reader_bookmarks(
     headers: HeaderMap,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> ApiResult {
-    let (ws, slot) = match ready_to_import(linked) {
+    let (ws, claim) = match ready_to_import(linked) {
         Ok(ready) => ready,
         Err(refused) => return Err(refuse_unread(&headers, multipart, refused).await),
     };
     let form = import_form::read(&headers, multipart, BOOKMARKS_MAX_BYTES, &[]).await?;
     let imported = ws
         .app
-        .import_reader_bookmarks((&ws.workspace_id, &ws.caller.user_id), form.bytes, slot)
+        .import_reader_bookmarks((&ws.workspace_id, &ws.caller.user_id), form.bytes, claim)
         .await?;
     Ok(json_response(&imported))
 }

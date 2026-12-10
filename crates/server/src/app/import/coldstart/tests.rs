@@ -208,7 +208,12 @@ const NETSCAPE: &str = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
 fn a_browser_export_files_each_bookmark_under_its_folders_with_its_note() {
     let read = bookmarks::read(NETSCAPE.as_bytes(), PUBLIC).expect("a bookmarks export");
     let kept = &read.bookmarks;
-    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!(kept.len(), 3, "{kept:?}");
+    // The address named again goes on to the store, which keeps the first it is given.
+    assert_eq!(
+        (kept[2].item.url.as_str(), kept[2].item.title.as_str()),
+        ("https://example.com/a", "Again")
+    );
     let first = &kept[0];
     assert_eq!(
         first.item.url, "https://example.com/a",
@@ -751,4 +756,37 @@ fn a_folder_named_by_bytes_that_are_not_utf8_keeps_none_of_its_bookmarks() {
         codes(&read.report.warnings),
         [ColdStartWarningCode::Unreadable]
     );
+}
+
+#[test]
+fn a_tag_is_kept_from_no_more_of_its_text_than_it_takes() {
+    let words = "a ".repeat(30);
+    let accents = "é".repeat(50);
+    let padded = format!("{}rust{}", " ".repeat(100), "\u{1}".repeat(100));
+    for raw in [
+        "## Read  later",
+        "# #b",
+        "   ",
+        "",
+        "x\u{1}y",
+        "#",
+        &words,
+        &accents,
+        &padded,
+    ] {
+        let source = super::tag_source(raw);
+        assert_eq!(super::tag_of(source), super::tag_of(raw), "{raw:?}");
+        assert!(raw.starts_with(source), "{raw:?}");
+    }
+    assert_eq!(
+        super::tag_source(&words).len(),
+        41,
+        "up to the 21st word, whose `-` is the 40th character"
+    );
+    assert_eq!(
+        super::tag_source(&accents).len(),
+        80,
+        "40 characters of two bytes"
+    );
+    assert_eq!(super::tag_source(&padded), &padded[..104], "up to the word");
 }

@@ -23165,14 +23165,14 @@ export interface components {
             added: number;
             /**
              * Format: int32
-             * @description Those of an address the workspace had already, or the file named before, left as
-             *     they are.
+             * @description Those of an address the workspace had already, or the file named before and was
+             *     kept, left as they are.
              */
             existing: number;
             /**
              * Format: int32
              * @description Entries left out because the workspace had no room for them (200 feeds, 20,000
-             *     items).
+             *     items), each time the file names them.
              */
             overLimit: number;
             /**

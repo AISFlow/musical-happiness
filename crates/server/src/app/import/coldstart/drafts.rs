@@ -7,7 +7,6 @@
 //! ([`FolderPath`]), never copied for each. What the drafts of one file hold is counted
 //! as it is read, and bounded ([`MOST_HELD_BYTES`]).
 
-use std::collections::HashSet;
 use std::rc::Rc;
 
 use fvoci_model::reader::{
@@ -23,6 +22,9 @@ use crate::egress::Addresses;
 /// past them are left out, and said so. A file of at most 16 MiB holds less, unless what
 /// it holds is copied for each bookmark.
 pub(crate) const MOST_HELD_BYTES: usize = 32 * 1024 * 1024;
+/// The most characters of a bookmark's text (title, note) or a folder's name held while
+/// it is read.
+pub(crate) const MOST_TEXT_CHARS: usize = NOTE_MAX_CHARS * 5;
 
 /// The folders a bookmark is filed in, as its tags: one value for all the bookmarks of
 /// a folder.
@@ -71,14 +73,13 @@ impl Draft {
     }
 }
 
-/// The bookmarks `drafts` are, each address once (one named again is counted in
-/// `report.repeated`), and those skipped said in `report`.
+/// The bookmarks `drafts` are, and those skipped said in `report`. An address named
+/// again is kept for the store to count, as it counts the first.
 pub(crate) fn keep(
     drafts: Vec<Draft>,
     (addresses, decoded): (Addresses, Decoded),
     report: &mut Report,
 ) -> Vec<ImportedBookmark> {
-    let mut seen = HashSet::with_capacity(drafts.len());
     let mut kept = Vec::with_capacity(drafts.len());
     for draft in drafts {
         let texts = [&draft.href, &draft.title, &draft.note, &draft.highlights];
@@ -95,10 +96,6 @@ pub(crate) fn keep(
                 continue;
             }
         };
-        if !seen.insert(url.to_string()) {
-            report.repeated = report.repeated.saturating_add(1);
-            continue;
-        }
         let mut tags = Vec::new();
         push_tags(&mut tags, draft.tags.iter().map(String::as_str), MAX_TAGS);
         for tag in &draft.folders.tags {

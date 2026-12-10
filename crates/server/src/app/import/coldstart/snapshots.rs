@@ -2,7 +2,7 @@
 //! a few at a time, as a clip's page is fetched: within the fetches a user may ask for,
 //! through the reader's checks, and kept after what the import noted of each.
 
-use fvoci_model::reader::{ReaderItem, ReaderSourceKind};
+use fvoci_model::reader::{NewReaderItem, ReaderItem, ReaderSourceKind};
 use fvoci_store::StoreError;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -70,17 +70,10 @@ impl App {
         let fetches = due.iter().map(|item| self.fetch_article(&item.url));
         let pages = futures_util::future::join_all(fetches).await;
         for (item, page) in due.into_iter().zip(pages) {
-            let page = match page {
-                Ok(PageFetched::Read(page)) => page,
-                Ok(PageFetched::Missed(code)) => {
+            let page = match page_of(&item.id, page) {
+                Ok(page) => page,
+                Err(code) => {
                     answer.missed.push(missed(&item.id, code));
-                    answer.items.push(item);
-                    continue;
-                }
-                // One page's task failing fails that page alone: the others were read.
-                Err(error) => {
-                    tracing::warn!(item = %item.id, %error, "a snapshot's page was not read");
-                    answer.missed.push(missed(&item.id, "failed"));
                     answer.items.push(item);
                     continue;
                 }
@@ -99,6 +92,22 @@ impl App {
     }
 }
 
+/// The page fetched for the item `item_id`, or the code of why it was not read: a page
+/// whose task failed is `failed`, and fails that page alone.
+fn page_of(
+    item_id: &str,
+    fetched: Result<PageFetched, AppError>,
+) -> Result<NewReaderItem, &'static str> {
+    match fetched {
+        Ok(PageFetched::Read(page)) => Ok(page),
+        Ok(PageFetched::Missed(code)) => Err(code),
+        Err(error) => {
+            tracing::warn!(item = %item_id, %error, "a snapshot's page was not read");
+            Err("failed")
+        }
+    }
+}
+
 /// Whether `item` is one an import kept with no page read: a clip without the address
 /// a page names as its own.
 fn wants_snapshot(item: &ReaderItem) -> bool {
@@ -109,5 +118,26 @@ fn missed(item_id: &str, code: &str) -> ReaderSnapshotMissed {
     ReaderSnapshotMissed {
         item_id: item_id.to_owned(),
         code: code.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_whose_task_failed_is_missed_as_failed_and_the_others_are_read() {
+        let pages = [
+            Err(AppError::internal(
+                "the reader's page task failed: panicked",
+            )),
+            Ok(PageFetched::Missed("timeout")),
+            Ok(PageFetched::Read(NewReaderItem::default())),
+        ];
+        let codes: Vec<_> = pages
+            .into_iter()
+            .map(|page| page_of("item", page).err())
+            .collect();
+        assert_eq!(codes, [Some("failed"), Some("timeout"), None]);
     }
 }

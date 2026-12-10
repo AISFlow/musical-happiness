@@ -205,3 +205,74 @@ fn bookmarks_past_what_their_drafts_may_hold_are_counted_not_read() {
     let codes: Vec<_> = read.report.warnings.iter().map(|one| one.code).collect();
     assert_eq!(codes, [super::ColdStartWarningCode::LeftOut]);
 }
+
+/// What reading the CSV `file` of bookmarks held at most, asserted under four times its
+/// size, and what was read.
+fn bookmark_rows_held(file: &str) -> bookmarks::Bookmarks {
+    let (read, most) = peak_of(|| bookmark_rows::read(file.as_bytes(), PUBLIC));
+    assert!(
+        most < 4 * file.len(),
+        "reading {} bytes of bookmarks held {most} at most",
+        file.len()
+    );
+    read.expect("a CSV of bookmarks")
+}
+
+/// What reading the saved list `file` held at most, asserted under four times its size,
+/// and what was read.
+fn place_rows_held(file: &str) -> gmaps::Places {
+    let (read, most) = peak_of(|| gmaps::read(file.as_bytes()));
+    assert!(
+        most < 4 * file.len(),
+        "reading {} bytes of places held {most} at most",
+        file.len()
+    );
+    read.expect("a saved list")
+}
+
+#[test]
+fn a_first_row_of_millions_of_columns_holds_none_past_those_an_export_has() {
+    let commas = ",".repeat(2 * 1024 * 1024);
+    let read = bookmark_rows_held(&format!("url{commas}\nhttps://e.com/1\n"));
+    assert_eq!(read.bookmarks.len(), 1);
+    let read = place_rows_held(&format!("Title{commas}\nPlace\n"));
+    assert_eq!(read.places.len(), 1);
+}
+
+#[test]
+fn a_row_of_millions_of_fields_holds_only_the_columns_read() {
+    let commas = ",".repeat(2 * 1024 * 1024);
+    let read = bookmark_rows_held(&format!("url,title\nhttps://e.com/1,a{commas}\n"));
+    assert_eq!(read.bookmarks[0].item.title, "a");
+    let read = place_rows_held(&format!("Title,Note\nPlace,a{commas}\n"));
+    assert_eq!(read.places[0].notes, "a");
+}
+
+#[test]
+fn a_link_longer_than_an_entry_keeps_is_not_read_for_a_spot() {
+    let commas = ",".repeat(2 * 1024 * 1024);
+    let read = place_rows_held(&format!(
+        "Title,URL\nPlace,\"https://maps.google.com/?q=37.5,127.0{commas}\"\n"
+    ));
+    let place = &read.places[0];
+    assert_eq!((place.location, place.maps_url.as_str()), (None, ""));
+}
+
+#[test]
+fn a_tag_holds_the_forty_characters_it_keeps_however_long_its_text() {
+    let words = "a ".repeat(1024 * 1024);
+    let read = place_rows_held(&format!("Title,Tags\nPlace,\"{words}\"\n"));
+    let tag = "a-".repeat(20);
+    assert_eq!(read.places[0].tags, [tag.as_str()]);
+    let file = format!("<DT><A HREF=\"https://e.com/\" TAGS=\"{words}\">x</A>");
+    let (read, most) = peak_of(|| bookmarks::read_until(file.as_bytes(), PUBLIC, unhurried()));
+    assert!(
+        most < 4 * file.len(),
+        "reading {} bytes held {most} at most",
+        file.len()
+    );
+    assert_eq!(
+        read.expect("a bookmarks export").bookmarks[0].item.tags,
+        [tag]
+    );
+}

@@ -4,21 +4,34 @@
 //! by any of the names those exports have given it, so an export that adds or moves one
 //! is read all the same; a file without a column of addresses is no bookmarks export.
 //!
-//! Each row is read as bytes: a row that is not UTF-8 is skipped and counted, and the
-//! rest are read. Rows past [`IMPORT_MAX_BOOKMARKS`], or past what the bookmarks read may
-//! hold ([`MOST_HELD_BYTES`]), are counted, not read. A row's folders are cut to their
-//! tags as they are read, the first [`MOST_FOLDER_DEPTH`] of them, and its highlights
-//! are held as the one text they are, read a passage at a time when it is kept.
+//! A row is read a field at a time ([`Rows`]): only the columns found are read, each to
+//! the bytes a bookmark keeps of it (an address past [`URL_MAX_CHARS`] is too long). A
+//! row that is not UTF-8 is skipped and counted, and the rest are read. Rows past
+//! [`IMPORT_MAX_BOOKMARKS`], or past what the bookmarks read may hold
+//! ([`MOST_HELD_BYTES`]), are counted, not read. A row's folders are cut to their tags as
+//! they are read, the first [`MOST_FOLDER_DEPTH`] of them, and its highlights are held as
+//! the one text they are, read a passage at a time when it is kept.
 
 use std::rc::Rc;
 
-use csv::{ByteRecord, ReaderBuilder};
-use fvoci_model::reader::{IMPORT_MAX_BOOKMARKS, MAX_TAGS};
+use fvoci_model::reader::{CONTENT_MAX_CHARS, IMPORT_MAX_BOOKMARKS, MAX_TAGS, URL_MAX_CHARS};
 
 use super::bookmarks::{Bookmarks, NotBookmarks};
-use super::drafts::{Draft, FolderPath, MOST_HELD_BYTES, keep};
-use super::{ColdStartWarningCode, Decoded, MOST_FOLDER_DEPTH, Report, readable, saved_at, tag_of};
+use super::csv_rows::Rows;
+use super::drafts::{Draft, FolderPath, MOST_HELD_BYTES, MOST_TEXT_CHARS, keep};
+use super::{
+    ColdStartWarningCode, Decoded, MOST_FOLDER_DEPTH, Report, readable, saved_at, tag_of,
+    tag_source,
+};
 use crate::egress::Addresses;
+
+/// The most bytes of an address that are read (characters of at most four bytes): one
+/// longer is too long.
+const ADDRESS_BYTES: usize = 4 * URL_MAX_CHARS;
+/// The most bytes of a row's highlights that are read: all the text an item keeps.
+const HIGHLIGHTS_BYTES: usize = 4 * CONTENT_MAX_CHARS;
+/// The most bytes of any other field that are read: a text as a browser's export is read.
+const TEXT_BYTES: usize = 4 * MOST_TEXT_CHARS;
 
 /// The names each column has in some export, in lower case.
 const ADDRESS: &[&str] = &["url", "link", "href", "address"];
@@ -59,14 +72,7 @@ struct Columns {
 }
 
 impl Columns {
-    fn of(headers: &ByteRecord) -> Result<Self, NotBookmarks> {
-        let names: Vec<String> = headers
-            .iter()
-            .map(|name| {
-                let name = String::from_utf8_lossy(name);
-                name.trim_start_matches('\u{feff}').trim().to_lowercase()
-            })
-            .collect();
+    fn of(names: &[String]) -> Result<Self, NotBookmarks> {
         let find = |aliases: &[&str]| {
             names
                 .iter()
@@ -85,6 +91,25 @@ impl Columns {
             highlights: find(HIGHLIGHTS),
         })
     }
+
+    /// Asks `rows` for each column found, to the bytes a bookmark keeps of it.
+    fn read_in(&self, rows: &mut Rows<'_>) {
+        rows.keep(Some(self.address), ADDRESS_BYTES);
+        rows.keep(self.highlights, HIGHLIGHTS_BYTES);
+        let texts = [
+            self.title,
+            self.note,
+            self.excerpt,
+            self.folder,
+            self.tags,
+            self.saved,
+            self.status,
+            self.favorite,
+        ];
+        for column in texts {
+            rows.keep(column, TEXT_BYTES);
+        }
+    }
 }
 
 /// The bookmarks of the CSV export `bytes`, their addresses as `addresses` lets the
@@ -94,31 +119,14 @@ impl Columns {
 ///
 /// Returns why the file is no CSV of bookmarks: it has no column of addresses.
 pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Result<Bookmarks, NotBookmarks> {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    let mut reader = ReaderBuilder::new().flexible(true).from_reader(bytes);
-    let headers = reader
-        .byte_headers()
-        .map_err(|_| NotBookmarks::NoAddressColumn)?;
-    let columns = Columns::of(headers)?;
+    let (mut rows, names) = Rows::new(bytes);
+    let columns = Columns::of(&names)?;
+    columns.read_in(&mut rows);
     let mut report = Report::default();
     let mut drafts = Vec::new();
     let mut held = 0_usize;
-    let mut record = ByteRecord::new();
-    loop {
-        match reader.read_byte_record(&mut record) {
-            Ok(true) => {}
-            Ok(false) => break,
-            // The csv crate reads a quote never closed to the end of the file; what it
-            // refuses (a row it cannot take) ends the file.
-            Err(_) => {
-                report.notice(ColdStartWarningCode::Unfinished);
-                break;
-            }
-        }
-        if record
-            .iter()
-            .all(|field| field.iter().all(u8::is_ascii_whitespace))
-        {
+    while rows.advance() {
+        if rows.is_blank() {
             continue;
         }
         if drafts.len() >= IMPORT_MAX_BOOKMARKS || held >= MOST_HELD_BYTES {
@@ -126,15 +134,15 @@ pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Result<Bookmarks, NotB
             report.notice(ColdStartWarningCode::LeftOut);
             continue;
         }
-        if let Some(draft) = draft(&record, &columns, &mut report) {
+        let address = rows.field(columns.address);
+        let shown = || String::from_utf8_lossy(address.bytes());
+        if address.is_cut() {
+            report.skip(ColdStartWarningCode::TooLong, &shown());
+        } else if let Some(draft) = draft(&rows, &columns, &mut report) {
             held += draft.bytes() + draft.folders.bytes();
             drafts.push(draft);
         } else {
-            let shown = record.get(columns.address).unwrap_or_default();
-            report.skip(
-                ColdStartWarningCode::Unreadable,
-                &String::from_utf8_lossy(shown),
-            );
+            report.skip(ColdStartWarningCode::Unreadable, &shown());
         }
     }
     let bookmarks = keep(drafts, (addresses, Decoded::Exact), &mut report);
@@ -142,12 +150,9 @@ pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Result<Bookmarks, NotB
 }
 
 /// The bookmark a row says; `None` for a row with a field that is not UTF-8.
-fn draft(record: &ByteRecord, columns: &Columns, report: &mut Report) -> Option<Draft> {
+fn draft(rows: &Rows<'_>, columns: &Columns, report: &mut Report) -> Option<Draft> {
     let field = |index: Option<usize>| -> Option<&str> {
-        match index.and_then(|index| record.get(index)) {
-            Some(bytes) => std::str::from_utf8(bytes).ok().map(str::trim),
-            None => Some(""),
-        }
+        index.map_or(Some(""), |index| rows.field(index).text().map(str::trim))
     };
     let folder = field(columns.folder)?;
     let status = field(columns.status)?.to_ascii_lowercase();
@@ -171,7 +176,7 @@ fn draft(record: &ByteRecord, columns: &Columns, report: &mut Report) -> Option<
         saved_at: saved_from(saved),
         tags: tags_text
             .split(separator)
-            .map(str::to_owned)
+            .map(|tag| tag_source(tag).to_owned())
             .take(MAX_TAGS * 2)
             .collect(),
         folders: Rc::new(folder_path(folder, report)),
