@@ -1,4 +1,5 @@
-use super::markdown_to_latex;
+use super::{LINE_BREAK_AFTER, markdown_to_latex};
+use crate::app::paper_library::bibliography::main_tex;
 
 /// The commands the writer writes.
 const WRITTEN: [&str; 28] = [
@@ -158,4 +159,89 @@ fn tables_lists_and_code_are_written_as_latex_of_their_own() {
         tex.contains("\\mbox{}\\newline\n\\mbox{}~~first\\newline\n"),
         "{tex}"
     );
+}
+
+/// The deepest `tex` nests LaTeX's lists and quotes, and its lists of one kind: LaTeX
+/// takes four of `itemize` or of `enumerate`, and six of them and quotes in all.
+fn nesting(tex: &str) -> (usize, usize) {
+    let mut open: Vec<&str> = Vec::new();
+    let (mut deepest, mut of_a_kind) = (0, 0);
+    for piece in tex.split('\\').skip(1) {
+        for kind in ["itemize", "enumerate", "quote"] {
+            if piece.starts_with(&format!("begin{{{kind}}}")) {
+                open.push(kind);
+                deepest = deepest.max(open.len());
+                if kind != "quote" {
+                    of_a_kind = of_a_kind.max(open.iter().filter(|each| **each == kind).count());
+                }
+            } else if piece.starts_with(&format!("end{{{kind}}}")) {
+                assert_eq!(open.pop(), Some(kind), "closed as opened in {tex}");
+            }
+        }
+    }
+    assert!(open.is_empty(), "all closed in {tex}");
+    (deepest, of_a_kind)
+}
+
+#[test]
+fn lists_and_quotes_nested_deeper_than_latex_takes_are_written_as_paragraphs() {
+    let bullets: String = (0..7)
+        .map(|depth| format!("{}- level {depth}\n", "  ".repeat(depth)))
+        .collect();
+    let quotes = format!("{} deep quote\n", "> ".repeat(9));
+    let mixed = "> > > - one\n>   - two\n>     - three\n>       - four\n";
+    for markdown in [bullets.as_str(), quotes.as_str(), mixed] {
+        let tex = markdown_to_latex(markdown, &no_cite);
+        only_written(&tex).expect("only the writer's TeX");
+        let (deepest, of_a_kind) = nesting(&tex);
+        assert!(deepest <= 6, "{deepest} deep: {tex}");
+        assert!(of_a_kind <= 4, "{of_a_kind} lists of a kind: {tex}");
+    }
+    let tex = markdown_to_latex(&bullets, &no_cite);
+    assert!(tex.contains("\\item\\relax level 3"), "{tex}");
+    assert!(tex.contains("\\par\\noindent -- level 4"), "{tex}");
+    assert!(tex.contains("\\par\\noindent -- level 6"), "{tex}");
+    assert!(markdown_to_latex(&quotes, &no_cite).contains("deep quote"));
+}
+
+#[test]
+fn no_line_is_longer_than_tex_reads_and_nothing_is_lost_by_breaking() {
+    let spaced = "word ".repeat(30_000);
+    let unspaced = format!("{}{}", "\\".repeat(20_000), "가".repeat(40_000));
+    let markdown = format!(
+        "{spaced}\nnext line\n\n{unspaced}\n\n```\n{}\n```\n",
+        "x".repeat(5_000)
+    );
+    let tex = markdown_to_latex(&markdown, &no_cite);
+    let longest = tex.lines().map(str::len).max().unwrap_or_default();
+    assert!(
+        longest <= 2 * LINE_BREAK_AFTER + 32,
+        "a line of {longest} bytes"
+    );
+    // TeX reads a `%` and the end of its line as nothing.
+    let read = tex.replace("%\n", "");
+    only_written(&read).expect("only the writer's TeX");
+    assert!(
+        read.contains(&format!("{}word\nnext line", "word ".repeat(29_999))),
+        "every word, and a new line where the text has one"
+    );
+    // Two backslashes in Markdown are one.
+    assert!(
+        read.contains(&"\\textbackslash{}".repeat(10_000)),
+        "no command is cut"
+    );
+    assert!(read.contains(&"가".repeat(40_000)));
+    assert!(read.contains(&format!("\\mbox{{}}{}\\newline", "x".repeat(5_000))));
+    // Never before a space, which TeX would skip at the start of a line.
+    assert!(!tex.contains("%\n "), "{}", &tex[..200]);
+}
+
+#[test]
+fn the_title_of_main_tex_has_no_character_tex_takes_for_its_own() {
+    let main = main_tex("Costs\r}\u{7}of 50%");
+    assert!(
+        main.contains("\\title{Costs \\textbraceright{} of 50\\%}"),
+        "{main}"
+    );
+    assert!(!main.contains('\r') && !main.contains('\u{7}'), "{main:?}");
 }

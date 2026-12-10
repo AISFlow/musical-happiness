@@ -121,7 +121,7 @@ fn main_tex(title: &str) -> String {
          \\title{{{}}}\n\\date{{}}\n\\begin{{document}}\n\\maketitle\n\
          \\input{{page}}\n\\bibliographystyle{{plain}}\n\
          \\bibliography{{references}}\n\\end{{document}}\n",
-        latex(title)
+        tex::escaped(title)
     )
 }
 
