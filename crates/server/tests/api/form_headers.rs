@@ -246,7 +246,7 @@ async fn an_upload_with_a_ninth_field_is_refused() {
 /// The first line of what the server answers a request of `token`'s to `path` that sends
 /// only its head: a form of `length` bytes with `boundary`, whose body it sends once the
 /// server asks for it (`Expect: 100-continue`).
-async fn first_answer_to_a_waiting_form(
+pub(crate) async fn first_answer_to_a_waiting_form(
     th: &TestServer,
     method: &Method,
     path: &str,
