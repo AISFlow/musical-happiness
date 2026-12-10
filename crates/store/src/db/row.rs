@@ -45,6 +45,11 @@ impl Row {
         Ok(self.0.try_get(index)?)
     }
 
+    /// Reads a 16-bit integer (`smallint`) column that may be `NULL`, as `None`.
+    pub(crate) fn opt_smallint(&self, index: usize) -> Result<Option<i16>, StoreError> {
+        Ok(self.0.try_get(index)?)
+    }
+
     /// Reads an identifier column, a `uuid`, in its canonical text. `NULL` reads as the
     /// empty string, which is how the model says "none".
     pub(crate) fn id(&self, index: usize) -> Result<String, StoreError> {

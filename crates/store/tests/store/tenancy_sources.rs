@@ -623,6 +623,8 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         "app/account_erasure.rs",
         // The start, which names no organization (`Tenant::Unset`).
         "app/assembly.rs",
+        // The cards of recurring templates: named from stored rows.
+        "app/board_templates_sweep.rs",
         // The organization of a booking page, as the store found it by its token.
         "app/booking_pages.rs",
         "app/dav/tokens.rs",

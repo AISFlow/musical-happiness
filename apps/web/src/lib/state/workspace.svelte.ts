@@ -22,6 +22,7 @@ import type {
   DownloadedFile,
   ImportFormat,
   ImportSummary,
+  NoteGrouping,
   User,
   WorkspaceInfo,
 } from './backend.ts';
@@ -327,7 +328,7 @@ export class Workspace {
   importArchive(
     file: File,
     format: ImportFormat = 'fvoci',
-    boardId?: string,
+    into: { boardId?: string; grouping?: NoteGrouping } = {},
   ): Promise<ImportSummary | undefined> {
     return importWorkspaceArchive(
       this.transfers,
@@ -337,7 +338,7 @@ export class Workspace {
       () => this.#refresh(),
       file,
       format,
-      boardId,
+      into,
     );
   }
   importDiaryDayOne(diaryId: string, file: File): Promise<ImportSummary | undefined> {

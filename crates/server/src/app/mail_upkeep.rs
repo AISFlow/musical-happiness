@@ -4,7 +4,7 @@
 use tokio_util::sync::CancellationToken;
 
 use super::App;
-use super::{due_automations, due_reminders, privacy_notice};
+use super::{board_templates_sweep, due_automations, due_reminders, privacy_notice};
 use crate::scheduler::RecurringTask;
 
 /// The server's scheduled mail and deadline upkeep jobs, each `None` where it does not run.
@@ -12,6 +12,7 @@ pub(crate) struct MailUpkeep {
     drain: Option<(CancellationToken, tokio::task::JoinHandle<()>)>,
     due_reminders: Option<RecurringTask>,
     due_automations: Option<RecurringTask>,
+    card_template_sweep: Option<RecurringTask>,
     privacy_notices: Option<RecurringTask>,
 }
 
@@ -30,6 +31,7 @@ impl MailUpkeep {
         for task in [
             self.due_reminders,
             self.due_automations,
+            self.card_template_sweep,
             self.privacy_notices,
         ]
         .into_iter()
@@ -64,6 +66,7 @@ pub(crate) fn start(app: &App) -> MailUpkeep {
         drain,
         due_reminders: due_reminders::start_upkeep(app),
         due_automations: due_automations::start_upkeep(app),
+        card_template_sweep: board_templates_sweep::start_upkeep(app),
         privacy_notices: privacy_notice::start_upkeep(app),
     }
 }

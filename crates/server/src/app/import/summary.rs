@@ -1,15 +1,13 @@
 //! Public import format, summary, warning, and security-limit types.
 
-use std::fmt;
-use std::path::Path;
-use std::str::FromStr;
+mod format;
+
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 use utoipa::ToSchema;
 
-use crate::error::AppError;
+pub use format::{ImportFormat, NoteGrouping, ParseImportFormatError};
 
 /// Maximum number of skipped items or warnings kept in [`ImportSummary`] to bound memory
 /// and response payload size.
@@ -20,159 +18,6 @@ const MAX_WARNING_ITEM_CHARS: usize = 200;
 
 /// Maximum characters stored in an [`ImportWarning::reason`] field.
 const MAX_WARNING_REASON_CHARS: usize = 500;
-
-/// The source format of an import.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum ImportFormat {
-    /// Native fvoci version 1 `.fvoci` ZIP archive.
-    #[default]
-    Fvoci,
-    /// Trello board JSON export.
-    Trello,
-    /// Notion Markdown and CSV ZIP export.
-    Notion,
-    /// An Obsidian vault as a ZIP: its notes become a wiki.
-    Obsidian,
-    /// RFC 5545 iCalendar `.ics` export (Google, Apple, or Outlook Calendar).
-    Ics,
-    /// Todoist CSV or JSON export.
-    Todoist,
-    /// `TickTick` CSV or JSON backup export.
-    Ticktick,
-    /// Microsoft To Do CSV or JSON export.
-    MsTodo,
-    /// Day One `.zip` journal export (personal-space diary only).
-    Dayone,
-    /// Confluence space export ZIP (HTML, storage-format XML or Markdown) into a wiki.
-    Confluence,
-    /// Jira issues (CSV or JSON) into a board.
-    Jira,
-    /// Linear issues (CSV or JSON) into a board.
-    Linear,
-    /// GitHub issues (JSON) into a board.
-    Github,
-    /// Asana tasks (CSV or JSON) into a board.
-    Asana,
-}
-
-impl ImportFormat {
-    /// Every format, in the order the import dialog offers them.
-    pub const ALL: [Self; 14] = [
-        Self::Fvoci,
-        Self::Trello,
-        Self::Notion,
-        Self::Obsidian,
-        Self::Ics,
-        Self::Todoist,
-        Self::Ticktick,
-        Self::MsTodo,
-        Self::Dayone,
-        Self::Confluence,
-        Self::Jira,
-        Self::Linear,
-        Self::Github,
-        Self::Asana,
-    ];
-
-    /// Wire representation of the import format.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Fvoci => "fvoci",
-            Self::Trello => "trello",
-            Self::Notion => "notion",
-            Self::Obsidian => "obsidian",
-            Self::Ics => "ics",
-            Self::Todoist => "todoist",
-            Self::Ticktick => "ticktick",
-            Self::MsTodo => "mstodo",
-            Self::Dayone => "dayone",
-            Self::Confluence => "confluence",
-            Self::Jira => "jira",
-            Self::Linear => "linear",
-            Self::Github => "github",
-            Self::Asana => "asana",
-        }
-    }
-
-    /// Whether this format can append cards directly onto an existing board (`boardId`).
-    #[must_use]
-    pub const fn supports_target_board(self) -> bool {
-        matches!(
-            self,
-            Self::Ics | Self::Todoist | Self::Ticktick | Self::MsTodo
-        )
-    }
-
-    /// The file extensions an upload of this format may have, in small letters.
-    #[must_use]
-    pub const fn extensions(self) -> &'static [&'static str] {
-        match self {
-            Self::Fvoci => &["fvoci", "zip"],
-            Self::Trello | Self::Github => &["json"],
-            Self::Notion | Self::Obsidian | Self::Dayone | Self::Confluence => &["zip"],
-            Self::Ics => &["ics", "ical"],
-            Self::Todoist
-            | Self::Ticktick
-            | Self::MsTodo
-            | Self::Jira
-            | Self::Linear
-            | Self::Asana => &["csv", "json"],
-        }
-    }
-
-    /// Validates that an uploaded file name and byte size match this import format: the
-    /// bytes are not empty and the name ends in one of [`Self::extensions`].
-    ///
-    /// # Errors
-    ///
-    /// Returns 400 Bad Request when the upload is empty or its extension does not match
-    /// this format.
-    pub fn validate_upload(self, file_name: &str, size: i64) -> Result<(), AppError> {
-        if size <= 0 {
-            return Err(AppError::bad_request("cannot import an empty file"));
-        }
-        let ext = Path::new(file_name)
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase);
-        if ext.is_some_and(|ext| self.extensions().contains(&ext.as_str())) {
-            return Ok(());
-        }
-        let expected = self
-            .extensions()
-            .iter()
-            .map(|ext| format!(".{ext}"))
-            .collect::<Vec<_>>()
-            .join(" or ");
-        Err(AppError::bad_request(format_args!(
-            "import format `{self}` requires a {expected} file"
-        )))
-    }
-}
-
-impl fmt::Display for ImportFormat {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// Error returned when a string names no supported [`ImportFormat`].
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("unsupported import format: {0:?}")]
-pub struct ParseImportFormatError(String);
-
-impl FromStr for ImportFormat {
-    type Err = ParseImportFormatError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .into_iter()
-            .find(|format| format.as_str() == value)
-            .ok_or_else(|| ParseImportFormatError(value.to_owned()))
-    }
-}
 
 /// Counts of entities created by an import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]

@@ -8,19 +8,24 @@
 
 use std::convert::Infallible;
 
+use axum::Extension;
 use axum::body::{Body, Bytes};
+use axum::extract::Path;
 use axum::http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse as _, Response};
+use fvoci_model::ai::{
+    BoardAiAutofillRequest, BoardAiAutofillResult, WorkspaceAiAskRequest, WorkspaceAiAskResult,
+};
 use fvoci_model::{AiAssistRequest, AiAssistResult, AiStatus};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::contract::params::MemberWorkspaceId;
+use super::contract::params::{BoardId, MemberWorkspaceId};
 use super::contract::tag;
-use super::workspace::InShared;
-use super::{ApiResult, decode_object, json_response};
+use super::workspace::{InShared, InWorkspace};
+use super::{ApiResult, ClientGone, decode_object, json_response};
 use crate::app::{App, Assisting, Suggesting};
 use crate::error::AppError;
 
@@ -36,6 +41,8 @@ pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_ai_status))
         .routes(routes!(handle_ai_assist))
+        .routes(routes!(handle_ai_ask_workspace))
+        .routes(routes!(handle_ai_autofill_board))
 }
 
 /// Whether the AI assistant is available
@@ -119,6 +126,83 @@ async fn handle_ai_assist(InShared(ws): InShared, headers: HeaderMap, body: Byte
         return Ok(event_stream(assisting));
     }
     Ok(json_response(&assisting.whole().await?))
+}
+
+/// Ask the AI assistant across readable workspace documents
+///
+/// Retrieves up to 8 highest-relevance snippets (each <= 1,500 chars, <= 12,000 chars total)
+/// in SQL from readable non-diary, non-template boards, wikis, and courses in the workspace,
+/// and returns a grounded Markdown answer with clickable `[1]..[N]` citations. Diaries and
+/// private containers the caller cannot read are excluded in SQL and rejected (404) if named
+/// in `scopeContainerIds`. Every ask counts against the caller's search allowance and the
+/// hourly AI limits before anything is read; the sources are read within the time of a
+/// search (503 `search_unavailable` otherwise). Returns an empty answer without citations,
+/// and without calling the external provider, when zero readable snippets match.
+#[utoipa::path(
+    post,
+    path = "/w/{workspaceId}/ai/ask",
+    operation_id = "aiAskWorkspace",
+    tag = tag::AI,
+    params(MemberWorkspaceId),
+    request_body = WorkspaceAiAskRequest,
+    responses((
+        status = 200,
+        description = "Grounded Markdown answer with numbered source citations.",
+        body = WorkspaceAiAskResult,
+    )),
+)]
+async fn handle_ai_ask_workspace(InShared(ws): InShared, body: Bytes) -> ApiResult {
+    let ws = ws.require_no_guest()?;
+    let request: WorkspaceAiAskRequest = decode_object(&body)?;
+    let result = ws
+        .app
+        .ai_ask_workspace(&ws.caller.user_id, &ws.workspace_id, ws.kind, &request)
+        .await?;
+    Ok(json_response(&result))
+}
+
+/// Autofill a writable text or multi-select board property with AI
+///
+/// Generates bounded values for one writable `text` or `multiSelect` property across 1..=20
+/// cards on `boardId` using each card's body and recent comments, then commits updated values
+/// atomically. Requires board edit permission (`ManageCards`), rejects guests, diaries,
+/// templates, and non-board containers (404), and reuses the organization's AI key and limits.
+/// A request given up (its connection closed) before the commit begins writes nothing and
+/// begins no further card; a commit that has begun is completed.
+#[utoipa::path(
+    post,
+    path = "/w/{workspaceId}/boards/{boardId}/ai-autofill",
+    operation_id = "aiAutofillBoard",
+    tag = tag::AI,
+    params(MemberWorkspaceId, BoardId),
+    request_body = BoardAiAutofillRequest,
+    responses((
+        status = 200,
+        description = "Per-card autofill statuses and atomically written property values.",
+        body = BoardAiAutofillResult,
+    )),
+)]
+async fn handle_ai_autofill_board(
+    ws: InWorkspace,
+    Path((_workspace_id, board_id)): Path<(String, String)>,
+    Extension(ClientGone(gone)): Extension<ClientGone>,
+    body: Bytes,
+) -> ApiResult {
+    let ws = ws.require_no_guest()?;
+    // The board before the body: what names no board the caller may edit answers alike,
+    // whatever is sent.
+    ws.app
+        .reach_autofill_board(&ws.caller.user_id, &board_id)
+        .await?;
+    let request: BoardAiAutofillRequest = decode_object(&body)?;
+    // Within the deadline of an autofill (under a proxy's own limit). A client that goes
+    // away (Stop, a dialog or tab closed) gives up its cards: nothing is written unless
+    // the commit had begun, which this request's task then completes.
+    let result = ws
+        .app
+        .ai_autofill_board(&ws.caller.user_id, ws.kind, &board_id, &request, &gone)
+        .await?;
+    Ok(json_response(&result))
 }
 
 /// Whether the request asks for server-sent events.

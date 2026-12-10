@@ -34,6 +34,9 @@ export function narrowCardsBySearch(
   filtered: readonly Card[],
   templates: readonly PropertyTemplate[],
   searchText: string,
+  boardPrefix?: string | null,
 ): Card[] {
-  return searchText ? searchFilterCards(filtered, templates, searchText) : [...filtered];
+  return searchText
+    ? searchFilterCards(filtered, templates, searchText, boardPrefix)
+    : [...filtered];
 }

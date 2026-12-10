@@ -1,41 +1,40 @@
 //! Cards moved in a view of their board: placed in the board's manual order after a card
 //! of the board (`Card.order`), and given a value of the property the view groups them
-//! by, all in one transaction.
+//! by, all in one transaction. A move gives no card a relation: the next card one makes
+//! by completing a card is linked back on the boards its two-way links pair, as a
+//! patch's is ([`crate::relation_sync`]).
 
 use std::collections::HashSet;
 
 use fvoci_model::BlockFields;
 use fvoci_model::{
-    Block, BlockError, BlockPatch, BlockType, CardMovesRequest, JsonMap, PropertyChanges,
-    RefusalReason, Refusals, is_id, place_cards_at,
+    Block, BlockError, BlockPatch, BlockType, CardMovesRequest, ContainerKind, JsonMap,
+    PropertyChanges, PropertyType, RefusalReason, Refusals, is_id, place_cards_at,
 };
 use serde_json::Value;
 
-use super::{blocks_in_order, find_board_view, lock_live_board, validate_card_id_batch};
+use super::{blocks_in_order, find_board_view, validate_card_id_batch};
 use crate::blocks::{self, OLDEST_FIRST, patch_block};
-use crate::board_automations::settle_written;
 use crate::body_versions::BodyWrite;
 use crate::card_room;
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
 use crate::notification_noting::Telling;
-use crate::webhook_outbox;
-use crate::{Store, containers};
+use crate::{Store, containers, relation_sync, webhook_outbox};
 
 /// What [`Store::move_cards_in_view`] wrote, and the moved cards as they were before.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MovedCards {
     /// The moved cards as they were before the move, read under the board's lock once
-    /// every one of them was found on the board, where the move may complete them: the
-    /// view groups them by the property of the board's rule of done. Empty otherwise,
-    /// for a move that cannot complete a card makes no next card.
+    /// every one of them was found on the board.
     pub before: Vec<Block>,
     /// The moved cards as the move left them, in the order of the request; empty where
     /// it changed nothing of them (no `afterCardId` and no `groupPropertyId`).
     pub updated: Vec<Block>,
     /// The other cards of the board whose place the move made anew to leave room.
     pub companions: Vec<Block>,
-    /// The comments the board's automations made on the moved cards.
+    /// The comments the board's automations made on the moved cards, and the cards of
+    /// paired boards that link back to the next cards the move made.
     pub made: Vec<Block>,
 }
 
@@ -56,11 +55,12 @@ impl Store {
     ///
     /// Returns [`StoreError::Refused`] for duplicate/out-of-range `cardIds`, a `cardId`
     /// that names no live non-template card of the board, a `readAt` of a card the move
-    /// does not name, an invalid `groupPropertyId`, or a deleted/foreign `afterCardId`,
-    /// [`StoreError::NotFound`] if the board or view does not exist,
-    /// [`StoreError::InvalidBlock`] if `groupValue` fails card property validation, and
-    /// [`StoreError::Stale`] if a card given its group's value changed since its
-    /// `readAt`.
+    /// does not name, an invalid `groupPropertyId` (a relation among them), or a
+    /// deleted/foreign `afterCardId`, [`StoreError::NotFound`] if the board or view does
+    /// not exist, [`StoreError::InvalidBlock`] if `groupValue` fails card property
+    /// validation, [`StoreError::Stale`] if a card given its group's value changed since
+    /// its `readAt`, and [`StoreError::PairingsChanged`] if the board was paired while
+    /// the move waited for it.
     pub async fn move_cards_in_view(
         &self,
         board_id: &str,
@@ -83,8 +83,11 @@ impl Store {
             return Err(refused.into());
         }
         self.transaction(async |scope| {
-            lock_live_board(scope, board_id).await?;
+            let locked = relation_sync::lock_board_with_paired(scope, board_id).await?;
             let board = containers::get_container(scope, board_id).await?;
+            if board.kind != ContainerKind::Board {
+                return Err(StoreError::not_found(format_args!("board ID={board_id}")));
+            }
             find_board_view(scope, board_id, view_id).await?;
             verify_after_card(
                 scope,
@@ -94,16 +97,7 @@ impl Store {
             )
             .await?;
             verify_live_board_cards(scope, board_id, &request.card_ids).await?;
-            // The rule of done as the lock holds it: moved to its column, a card that
-            // repeats makes its next one.
-            let completes = board.done_when.as_ref().is_some_and(|rule| {
-                request.group_property_id.as_deref() == Some(rule.property_id.as_str())
-            });
-            let before = if completes {
-                board_cards(scope, board_id, &request.card_ids).await?
-            } else {
-                Vec::new()
-            };
+            let before = board_cards(scope, board_id, &request.card_ids).await?;
 
             let mut updated =
                 update_moved_cards_group(scope, &board.card_properties, request, user_id).await?;
@@ -115,8 +109,16 @@ impl Store {
                 companions = blocks_in_order(scope, board_id, &renumbered).await?;
             }
             // What the board's rules did on the move: the moved cards they changed are
-            // read again, with the comments they made.
-            let made = settle_written(scope, &mut updated).await?;
+            // read again, with the comments they made. Then the next cards the move, or
+            // a rule, made by completing a card are linked back on the paired boards.
+            let made = relation_sync::settle_and_sync(
+                scope,
+                &mut updated,
+                before.iter().cloned(),
+                &locked,
+                user_id,
+            )
+            .await?;
             Ok(MovedCards {
                 before,
                 updated,
@@ -271,16 +273,27 @@ async fn update_moved_cards_group(
     };
     if matches!(
         def.property_type,
-        fvoci_model::PropertyType::CreatedTime
-            | fvoci_model::PropertyType::CreatedBy
-            | fvoci_model::PropertyType::UpdatedTime
-            | fvoci_model::PropertyType::UpdatedBy
+        PropertyType::CreatedTime
+            | PropertyType::CreatedBy
+            | PropertyType::UpdatedTime
+            | PropertyType::UpdatedBy
     ) {
         let mut refused = Refusals::new();
         refused.refuse(
             "groupPropertyId",
             RefusalReason::Invalid,
             "automatic metadata properties cannot be modified",
+        );
+        return Err(refused.into());
+    }
+    // A relation names cards of the boards it may pair, which a patch of the card checks
+    // and links back: a move does neither, and no view groups by one.
+    if def.property_type == PropertyType::Relation {
+        let mut refused = Refusals::new();
+        refused.refuse(
+            "groupPropertyId",
+            RefusalReason::Invalid,
+            "cards are not grouped by a relation",
         );
         return Err(refused.into());
     }
