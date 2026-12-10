@@ -182,9 +182,10 @@ fn plan_unit(
     })
 }
 
-/// The files of the resources `id` depends on, followed breadth first with each resource
-/// visited once (a dependency may name its dependent back) and at most
-/// [`MAX_DEPENDENCIES`] of them.
+/// The files of the resource `id` and of those it depends on, followed breadth first with
+/// each resource visited once (a dependency may name its dependent back) and at most
+/// [`MAX_DEPENDENCIES`] of them: no page or XML, which the unit reads itself. The unit
+/// attaches only those its body does not show already.
 fn dependency_files(
     manifest: &Manifest,
     entries: &Entries,
@@ -200,8 +201,8 @@ fn dependency_files(
         };
         if next != id {
             used.insert(next.to_owned());
-            files.extend(resource.files.iter().filter_map(|f| entries.find(f)));
         }
+        files.extend(resource.files.iter().filter_map(|f| entries.find(f)));
         for dependency in &resource.dependencies {
             if seen.len() < MAX_DEPENDENCIES && seen.insert(dependency.as_str()) {
                 queue.push_back(dependency.as_str());

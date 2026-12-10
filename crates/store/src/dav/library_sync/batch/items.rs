@@ -125,7 +125,9 @@ async fn settle_keys_in_tx(
             }
             Err(error) => return Err(error),
         };
-        let mut sql = scope.sql("UPDATE library_items SET citekey = ");
+        // A key the batch changes is one no bibliography's source gave.
+        let mut sql =
+            scope.sql("UPDATE library_items SET citekey_origin = 'generated', citekey = ");
         sql.bind(key.as_str())
             .push_bind(" WHERE owner_id = ", Id(owner_id))
             .push_bind(" AND library_id = ", library_id.to_string())
