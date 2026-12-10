@@ -389,6 +389,35 @@ fn each_fallback_is_said_by_a_word_of_its_own() {
     assert_eq!(Fallback::of(&Failure::Status(500)), Fallback::Failed);
 }
 
+#[test]
+fn every_word_a_search_says_of_its_vectors_is_a_value_of_the_metrics_label() {
+    use fvoci_model::search::embedding::VectorsUsed::{
+        BreakerOpen, Busy, Indexing, On, ProviderFailed, RateLimited, Timeout, VectorsOff,
+    };
+    let all = [
+        On,
+        VectorsOff,
+        Indexing,
+        Busy,
+        BreakerOpen,
+        Timeout,
+        RateLimited,
+        ProviderFailed,
+    ];
+    for used in all {
+        // A word added to the search's is named here before it is counted.
+        match used {
+            On | VectorsOff | Indexing | Busy | BreakerOpen | Timeout | RateLimited
+            | ProviderFailed => {}
+        }
+        assert!(
+            crate::metrics::VECTORS_USED.contains(&used.as_str()),
+            "{used:?} is no value of the label"
+        );
+    }
+    assert_eq!(crate::metrics::VECTORS_USED.len(), all.len());
+}
+
 /// Says yes the first `times` times it is asked, and no after.
 struct Holds(std::sync::atomic::AtomicUsize);
 
