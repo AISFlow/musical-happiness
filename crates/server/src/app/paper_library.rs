@@ -334,6 +334,7 @@ impl App {
             return Ok(PaperSearchResponse {
                 hits: Vec::new(),
                 query_cut: false,
+                vectors: None,
             });
         }
         let by = self
@@ -347,11 +348,8 @@ impl App {
             scope,
             limit,
         };
-        let res = self.papers_in_turn(asked, by).await?;
-        Ok(PaperSearchResponse {
-            hits: res.hits,
-            query_cut: res.query_cut,
-        })
+        // Boxed: the vectors' future is large, and so would the search's be.
+        Box::pin(self.papers_with_vectors(asked, by)).await
     }
 
     /// Reads bounded NFC pages (`<= 10` pages, `<= 32 KiB`) for a visible library item or

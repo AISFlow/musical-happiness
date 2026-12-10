@@ -236,7 +236,8 @@ impl App {
             })?;
         let hits = library_sync_card_search_app(verified, workspace_id)
             .search_workspace(&verified.user_id, workspace_id, &asked)
-            .await?;
+            .await?
+            .hits;
         let cards = hits
             .into_iter()
             .filter(|hit| hit.kind == HitKind::Card)

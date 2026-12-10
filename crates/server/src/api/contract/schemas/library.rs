@@ -53,7 +53,8 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
             "pieceKind",
         ]),
     ),
-    ("PaperSearchResponse", Members::All),
+    ("PaperSearchResponse", Members::AllBut(&["vectors"])),
+    ("VectorsUsed", Members::AsWritten),
     ("PaperPageView", Members::All),
     (
         "PaperPagesResponse",

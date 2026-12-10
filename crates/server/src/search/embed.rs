@@ -18,13 +18,6 @@
 //! why ([`Fallback`]). The job ([`job`]) is the index lane's one caller.
 
 mod batch;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the searches ask the query lane from the next layer of the stack, hybrid-search-t2"
-    )
-)]
 mod breaker;
 mod call;
 mod codec;
@@ -38,7 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use fvoci_model::search::embedding::Embedding;
+use fvoci_model::search::embedding::{Embedding, VectorsUsed};
 
 use crate::config::search::EmbedService;
 use crate::egress::{Addresses, CheckedResolver};
@@ -56,19 +49,10 @@ pub(crate) const QUERIES_AT_ONCE: usize = 8;
 const TENANT_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Why a search went on by its words alone, as its answer says it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the searches ask the query lane from the next layer of the stack, hybrid-search-t2"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fallback {
     /// The organization embeds nothing: a space of a person, no plan for it, no lane.
     Off,
-    /// Its text is still being embedded after a change of model.
-    Indexing,
     /// Every call the query lane may make at once was being made.
     Busy,
     /// The provider was failing, and is left alone for a while.
@@ -82,24 +66,16 @@ pub(crate) enum Fallback {
     Failed,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the searches ask the query lane from the next layer of the stack, hybrid-search-t2"
-    )
-)]
 impl Fallback {
-    /// The word the answer and the metric say it by.
-    pub(crate) const fn as_str(self) -> &'static str {
+    /// What the search says of its vectors for it.
+    pub(crate) const fn used(self) -> VectorsUsed {
         match self {
-            Self::Off => "vectors_off",
-            Self::Indexing => "indexing",
-            Self::Busy => "busy",
-            Self::BreakerOpen => "breaker_open",
-            Self::Timeout => "timeout",
-            Self::RateLimited => "rate_limited",
-            Self::Failed => "provider_failed",
+            Self::Off => VectorsUsed::VectorsOff,
+            Self::Busy => VectorsUsed::Busy,
+            Self::BreakerOpen => VectorsUsed::BreakerOpen,
+            Self::Timeout => VectorsUsed::Timeout,
+            Self::RateLimited => VectorsUsed::RateLimited,
+            Self::Failed => VectorsUsed::ProviderFailed,
         }
     }
 
@@ -123,22 +99,8 @@ pub(crate) struct Embedder {
     /// The client of the organizations' providers: the egress guard's, https alone.
     tenant: reqwest::Client,
     /// The query lane's calls at once ([`QUERIES_AT_ONCE`]).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the searches ask the query lane from the next layer of the stack, hybrid-search-t2"
-        )
-    )]
     queries: Arc<tokio::sync::Semaphore>,
     /// Whose query lane is failing.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the searches ask the query lane from the next layer of the stack, hybrid-search-t2"
-        )
-    )]
     breakers: breaker::Breakers,
     /// Whether a run of the job is under way: one at a time.
     running: AtomicBool,
@@ -189,13 +151,6 @@ impl Embedder {
     /// the lane's own second; why not, where it is not: the caller goes on by the words.
     /// Holds one of the lane's calls at once while it waits for the answer, and gives it
     /// back however the wait ends (a dropped request too).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the searches ask the query lane from the next layer of the stack, hybrid-search-t2"
-        )
-    )]
     pub(crate) async fn embed_query(
         &self,
         org_id: &str,

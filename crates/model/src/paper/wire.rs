@@ -209,6 +209,10 @@ pub struct PaperSearchResponse {
     /// more matched than are ranked (400 pages or items by their words, four times the
     /// limit by their letters, taken in no order of relevance).
     pub query_cut: bool,
+    /// What became of the search's vectors: `on` where the pages nearest what was typed
+    /// ranked with those its words found, else why it went by its words alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vectors: Option<crate::search::embedding::VectorsUsed>,
 }
 
 /// One page of NFC text returned by `paper_read_pages`.

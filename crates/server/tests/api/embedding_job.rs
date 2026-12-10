@@ -47,7 +47,7 @@ async fn started_with(
 }
 
 /// A board of `workspace` (`/w/<id>`).
-async fn a_board(client: &Client, workspace: &str, workspace_id: &str) -> String {
+pub(crate) async fn a_board(client: &Client, workspace: &str, workspace_id: &str) -> String {
     let board: Value = client
         .post(
             &format!("{workspace}/boards"),
@@ -59,7 +59,13 @@ async fn a_board(client: &Client, workspace: &str, workspace_id: &str) -> String
 }
 
 /// A card of `board` in `workspace` (`/w/<id>`), with a body of one paragraph.
-async fn a_card_in(client: &Client, workspace: &str, board: &str, title: &str, text: &str) {
+pub(crate) async fn a_card_in(
+    client: &Client,
+    workspace: &str,
+    board: &str,
+    title: &str,
+    text: &str,
+) {
     let body = json!({"type": "doc", "content": [
         {"type": "paragraph", "content": [{"type": "text", "text": text}]},
     ]});
@@ -73,7 +79,7 @@ async fn a_card_in(client: &Client, workspace: &str, board: &str, title: &str, t
 }
 
 /// Runs the job until a run does nothing, at most 12 times, and adds up what it did.
-async fn until_quiet(th: &TestServer) -> EmbedRun {
+pub(crate) async fn until_quiet(th: &TestServer) -> EmbedRun {
     let mut all = EmbedRun::default();
     for _ in 0..12 {
         let run = tend_embeddings(&th.app).await;

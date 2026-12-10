@@ -18211,6 +18211,17 @@
           "queryCut": {
             "description": "Whether the answer may leave out what matched best: the query was cut (past the\nanalyzer's 1,024 characters, or past the 256 a substring is looked for by), or\nmore matched than are ranked (400 pages or items by their words, four times the\nlimit by their letters, taken in no order of relevance).",
             "type": "boolean"
+          },
+          "vectors": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VectorsUsed",
+                "description": "What became of the search's vectors: `on` where the pages nearest what was typed\nranked with those its words found, else why it went by its words alone."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -28084,6 +28095,20 @@
           "uploadId"
         ],
         "type": "object"
+      },
+      "VectorsUsed": {
+        "description": "Whether a search ranked by vectors too, and why not where it did not: it never\nfails for them, and goes on by its words alone.",
+        "enum": [
+          "on",
+          "vectors_off",
+          "indexing",
+          "busy",
+          "breaker_open",
+          "timeout",
+          "rate_limited",
+          "provider_failed"
+        ],
+        "type": "string"
       },
       "VerifyOrgDomainRequest": {
         "additionalProperties": false,
@@ -61658,7 +61683,15 @@
                 }
               }
             },
-            "description": "What was found."
+            "description": "What was found.",
+            "headers": {
+              "search-vectors": {
+                "description": "What became of the search's vectors, where it asked for them: `on`, or why it went by its words alone (`vectors_off`, `indexing`, `busy`, `breaker_open`, `timeout`, `rate_limited`, `provider_failed`).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {

@@ -12,13 +12,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Purpose {
     /// What was typed.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the searches ask the query lane from the next layer of the stack, hybrid-search-t2"
-        )
-    )]
     Query,
     /// A chunk of an organization's text.
     Document,

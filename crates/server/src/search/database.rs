@@ -73,7 +73,7 @@ enum Page {
 }
 
 /// The words of what was typed, each once, in the order typed.
-fn words(text: &str) -> Vec<String> {
+pub(super) fn words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
         if !words.iter().any(|seen| seen == word) {

@@ -144,6 +144,7 @@ mod guests;
 mod handle_limits;
 mod handles;
 mod hostile_category_ids;
+mod hybrid_search;
 mod import_authors;
 mod import_confluence;
 mod import_external;

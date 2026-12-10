@@ -176,7 +176,10 @@ impl Tool {
             Self::PaperSearch => {
                 "Search the caller's own private library items and papers explicitly shared with \
                  the workspace by page-level Korean/multilingual text and bibliographic metadata, \
-                 returning page numbers and original NFC snippets with character-offset highlights."
+                 and, where the organization's embeddings are on, by the pages nearest the query \
+                 in meaning, returning page numbers and original NFC snippets with \
+                 character-offset highlights; `vectors` says whether the search ranked by meaning \
+                 too, or why it went by the words alone."
             }
             Self::PaperReadPages => {
                 "Read up to 10 pages (capped at 32 KiB total UTF-8) of original NFC text from a \

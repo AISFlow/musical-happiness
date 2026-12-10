@@ -63,7 +63,7 @@ async fn on(store: &fvoci_store::Store, table: &str, lock: Lock) -> i64 {
 }
 
 /// Holds `table` for five seconds, from once it is held.
-async fn hold(ts: &TestServer, table: &'static str) -> tokio::task::JoinHandle<()> {
+pub(crate) async fn hold(ts: &TestServer, table: &'static str) -> tokio::task::JoinHandle<()> {
     let store = beside(ts).await;
     let held = tokio::spawn(async move {
         store

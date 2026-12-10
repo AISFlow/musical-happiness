@@ -63,7 +63,7 @@ impl Search {
     /// A 503 with the reason `search_unavailable` where no turn is free by `by`, where
     /// the pool gives no connection by then, or where the database does not answer by
     /// then; the store's error otherwise.
-    async fn in_turn<T: Send + 'static>(
+    pub(super) async fn in_turn<T: Send + 'static>(
         &self,
         by: Instant,
         ask: impl Future<Output = Result<Option<T>, StoreError>> + Send + 'static,

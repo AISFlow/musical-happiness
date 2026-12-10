@@ -1,5 +1,6 @@
 //! Searching what the cards and the pages of a workspace say, and its papers.
 
+use axum::http::{HeaderName, HeaderValue};
 use fvoci_model::search::SearchScope;
 use fvoci_model::{SearchHit, SearchKind, WorkspaceRole};
 use serde::Deserialize;
@@ -16,7 +17,7 @@ use super::{ApiResult, json_response};
 use super::{Delegated, Read};
 use crate::app::App;
 use crate::error::AppError;
-use crate::search::{Asked, AskedError, Sources};
+use crate::search::{Asked, AskedError, Found, Sources};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -97,15 +98,29 @@ pub(super) fn routes() -> OpenApiRouter<App> {
     operation_id = "searchWorkspaceContent",
     tag = tag::WORKSPACES,
     params(MemberWorkspaceId, ContentText, ContentKind, ContentScope, ContentLimit),
-    responses((status = 200, description = "What was found.", body = Vec<SearchHit>)),
+    responses((
+        status = 200,
+        description = "What was found.",
+        body = Vec<SearchHit>,
+        headers(("search-vectors" = String, description = "What became of the search's \
+            vectors, where it asked for them: `on`, or why it went by its words alone \
+            (`vectors_off`, `indexing`, `busy`, `breaker_open`, `timeout`, `rate_limited`, \
+            `provider_failed`).")),
+    )),
 )]
 async fn handle_search_content(
     Delegated(InContainer(ws), ..): Delegated<Read, InContainer>,
     QueryParams(query): QueryParams<ContentSearchQuery>,
 ) -> ApiResult {
-    Ok(json_response(
-        &search_content(&ws, &query, None, Reach::Caller).await?,
-    ))
+    let found = search_content(&ws, &query, None, Reach::Caller).await?;
+    let mut response = json_response(&found.hits);
+    if let Some(used) = found.vectors {
+        response.headers_mut().insert(
+            HeaderName::from_static("search-vectors"),
+            HeaderValue::from_static(used.as_str()),
+        );
+    }
+    Ok(response)
 }
 
 /// What the assistant's tool `search_workspace` finds for `q`, of `kind` if one is given,
@@ -128,7 +143,9 @@ pub(super) async fn search_blocks(
         scope: String::new(),
         limit,
     };
-    search_content(ws, &query, within, Reach::Blocks).await
+    Ok(search_content(ws, &query, within, Reach::Blocks)
+        .await?
+        .hits)
 }
 
 /// What `query` finds in the workspace `ws` was entered for, as
@@ -143,7 +160,7 @@ async fn search_content(
     query: &ContentSearchQuery,
     within: Option<&str>,
     reach: Reach,
-) -> Result<Vec<SearchHit>, AppError> {
+) -> Result<Found, AppError> {
     let kind = match query.kind.as_str() {
         "" => None,
         word => Some(
@@ -184,6 +201,6 @@ async fn search_content(
         .app
         .search_workspace(&ws.caller.user_id, &ws.workspace_id, &asked)
         .await?;
-    tracing::debug!(found = found.len(), "SearchContent");
+    tracing::debug!(found = found.hits.len(), "SearchContent");
     Ok(found)
 }

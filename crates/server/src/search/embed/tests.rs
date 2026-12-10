@@ -372,14 +372,16 @@ async fn the_query_lane_goes_on_by_the_words_when_it_is_off_busy_late_or_failing
 fn each_fallback_is_said_by_a_word_of_its_own() {
     let all = [
         Fallback::Off,
-        Fallback::Indexing,
         Fallback::Busy,
         Fallback::BreakerOpen,
         Fallback::Timeout,
         Fallback::RateLimited,
         Fallback::Failed,
     ];
-    let mut words: Vec<&str> = all.iter().map(|fallback| fallback.as_str()).collect();
+    let mut words: Vec<&str> = all
+        .iter()
+        .map(|fallback| fallback.used().as_str())
+        .collect();
     words.sort_unstable();
     words.dedup();
     assert_eq!(words.len(), all.len());

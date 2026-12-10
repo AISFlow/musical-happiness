@@ -133,6 +133,7 @@ async fn every_metric_of_the_work_beside_the_requests_is_described_and_at_zero_f
         ("fvoci_mail_outbox_oldest_due_seconds", "gauge"),
         ("fvoci_search_empty_results_total", "counter"),
         ("fvoci_search_request_duration_seconds", "histogram"),
+        ("fvoci_search_vectors_total", "counter"),
         ("fvoci_job_runs_total", "counter"),
         ("fvoci_job_failures_total", "counter"),
         ("fvoci_job_last_run_timestamp_seconds", "gauge"),

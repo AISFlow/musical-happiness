@@ -22460,6 +22460,7 @@ export interface components {
              *     limit by their letters, taken in no order of relevance).
              */
             queryCut: boolean;
+            vectors?: components["schemas"]["VectorsUsed"] | null;
         };
         /**
          * @description Wire visibility mode requested for a library item.
@@ -26761,6 +26762,12 @@ export interface components {
              */
             uploadId: string;
         };
+        /**
+         * @description Whether a search ranked by vectors too, and why not where it did not: it never
+         *     fails for them, and goes on by its words alone.
+         * @enum {string}
+         */
+        VectorsUsed: "on" | "vectors_off" | "indexing" | "busy" | "breaker_open" | "timeout" | "rate_limited" | "provider_failed";
         /** @description Request body to verify a claimed email domain. */
         VerifyOrgDomainRequest: {
             /** @description Verification proof method (`dns_txt`). */
@@ -47609,6 +47616,8 @@ export interface operations {
             /** @description What was found. */
             200: {
                 headers: {
+                    /** @description What became of the search's vectors, where it asked for them: `on`, or why it went by its words alone (`vectors_off`, `indexing`, `busy`, `breaker_open`, `timeout`, `rate_limited`, `provider_failed`). */
+                    "search-vectors"?: string;
                     [name: string]: unknown;
                 };
                 content: {

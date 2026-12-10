@@ -129,13 +129,6 @@ pub(crate) enum Target<'a> {
     },
     /// A provider of an organization's own.
     Tenant {
-        #[cfg_attr(
-            not(test),
-            expect(
-                dead_code,
-                reason = "the searches ask the query lane from the next layer of the stack, hybrid-search-t2"
-            )
-        )]
         org_id: &'a str,
         provider: Provider,
         endpoint: &'a TenantEndpoint,
@@ -146,13 +139,6 @@ pub(crate) enum Target<'a> {
 
 impl<'a> Target<'a> {
     /// The query lane of `route`, `org_id`'s; `None` for none.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the searches ask the query lane from the next layer of the stack, hybrid-search-t2"
-        )
-    )]
     pub(crate) fn query(
         route: &'a Route,
         service: &'a EmbedService,
@@ -205,13 +191,6 @@ impl<'a> Target<'a> {
     }
 
     /// Whose breaker it answers to.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the searches ask the query lane from the next layer of the stack, hybrid-search-t2"
-        )
-    )]
     pub(crate) fn whose(&self) -> Whose {
         match self {
             Self::Platform { .. } => Whose::Platform,

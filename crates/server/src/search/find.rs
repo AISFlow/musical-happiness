@@ -12,6 +12,7 @@ use unicode_normalization::UnicodeNormalization as _;
 use super::card_key::{prepare_key_search, prepend_unique};
 use super::database::MAX_BOUND_CONTAINERS;
 use super::fuse::{RRF_K, fuse};
+use super::hybrid::{Found, Near};
 use super::query::{Containers, card_number_query};
 use super::sources::Sources;
 use crate::app::App;
@@ -148,13 +149,17 @@ impl App {
         user_id: &str,
         workspace_id: &str,
         asked: &Asked,
-    ) -> Result<Vec<SearchHit>, AppError> {
+    ) -> Result<Found, AppError> {
         let by = self.search().admit(user_id).map_err(|wait| {
             self.metrics().search_asked(SearchAsked::Limited);
             AppError::rate_limited(wait)
         })?;
+        let nothing = Found {
+            hits: Vec::new(),
+            vectors: None,
+        };
         if asked.text.is_empty() || asked.sources.is_nowhere() {
-            return Ok(Vec::new());
+            return Ok(nothing);
         }
         let mut readable = if asked.sources.blocks.is_some() {
             self.readable(user_id, workspace_id, asked, by).await?
@@ -162,18 +167,27 @@ impl App {
             Readable::default()
         };
         if readable.theirs.is_empty() && readable.trips.is_empty() && !asked.sources.papers {
-            return Ok(Vec::new());
+            return Ok(nothing);
         }
         let started = Instant::now();
-        let (blocks, papers) = tokio::join!(
+        let near = Near {
+            user_id,
+            workspace_id,
+            theirs: &readable.theirs,
+            by_number: readable.number_override.is_some(),
+        };
+        let (blocks, papers, vectors) = tokio::join!(
             self.execute_workspace_search(user_id, workspace_id, asked, &readable, by),
             self.papers_if_asked(user_id, workspace_id, asked, by),
+            // Boxed: the vectors' future is large, and so would the search's be.
+            Box::pin(self.vector_lists(near, asked, by)),
         );
         let leading = std::mem::take(&mut readable.leading);
         let took = started.elapsed();
         let found = blocks.and_then(|blocks| {
-            // The one place where ranked lists join; a list ranked by vectors joins here.
-            let lists = vec![blocks, papers?];
+            // The one place where ranked lists join, those of the vectors too.
+            let mut lists = vec![blocks, papers?];
+            lists.extend(vectors.lists);
             let fused = fuse(lists, |hit| (hit.kind, hit.id.clone()), RRF_K);
             // A card asked for by its key (`LAB-42`) comes first.
             Ok(prepend_unique(leading, fused, asked.limit))
@@ -192,7 +206,10 @@ impl App {
         if found.is_empty() {
             self.metrics().search_found_nothing();
         }
-        Ok(found)
+        Ok(Found {
+            hits: found,
+            vectors: vectors.used,
+        })
     }
 
     /// The containers of `workspace_id` that `user_id` reads, of those `asked` is in.
@@ -260,15 +277,8 @@ impl App {
             } else {
                 (Containers::Listed(&listed), ASKED_FOR_LISTED)
             };
-            let mut check = Check {
-                user_id,
-                workspace_id,
-                kind: asked.sources.kind,
-                number: readable.number_override.or_else(|| asked.card_number()),
-                theirs,
-                reads: HashMap::new(),
-                answered: HashSet::new(),
-            };
+            let mut check = Check::new(user_id, workspace_id, asked.sources.kind, theirs);
+            check.number = readable.number_override.or_else(|| asked.card_number());
             let pages = Pages {
                 containers,
                 size: asked.limit.saturating_mul(asked_for),
@@ -413,6 +423,27 @@ pub(super) struct Check<'a> {
     reads: HashMap<String, bool>,
     /// The identifiers answered already: a document comes back once.
     answered: HashSet<String>,
+}
+
+impl<'a> Check<'a> {
+    /// What a search of `user_id` in `workspace_id` checks its hits against: of `kind`,
+    /// in the containers `theirs`, no number asked for.
+    pub(super) fn new(
+        user_id: &'a str,
+        workspace_id: &'a str,
+        kind: Option<SearchKind>,
+        theirs: &'a HashSet<String>,
+    ) -> Self {
+        Self {
+            user_id,
+            workspace_id,
+            kind,
+            number: None,
+            theirs,
+            reads: HashMap::new(),
+            answered: HashSet::new(),
+        }
+    }
 }
 
 #[cfg(test)]
