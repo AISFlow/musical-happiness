@@ -14,7 +14,8 @@
 //!   random bytes for a hash table (`getrandom`), and the clock (`clock_gettime`,
 //!   `clock_getres`, `gettimeofday`, `time`), which the vDSO answers without a call
 //!   where the host's clock allows it, so that no measurement sees them;
-//! * its own limits, read (`prlimit64` on this process alone).
+//! * its own limits, read and never set (`prlimit64` on this process or the caller,
+//!   with no new limit: its third argument null, both of its halves).
 //!
 //! The set was measured with a tracer (`strace -f` does it) over the calls each child
 //! makes after the filter loads: the documents of a corpus read whole, each limit
@@ -52,14 +53,17 @@ const KILL_PROCESS: u32 = 0x8000_0000;
 /// `SECCOMP_RET_ALLOW`.
 const ALLOW: u32 = 0x7fff_0000;
 
-/// The offsets in `seccomp_data`: the call's number, the architecture, and the low
-/// halves of the first and third arguments (both architectures are little-endian).
-/// Every argument a rule reads is 32 bits to the kernel (a descriptor, a process), or
-/// has its every flag in the low half (the protection of `mmap`).
+/// The offsets in `seccomp_data`: the call's number, the architecture, the low half of
+/// the first argument and both halves of the third (both architectures are
+/// little-endian). The first argument a rule reads is 32 bits to the kernel (a
+/// descriptor, a process); of the third, the protection of `mmap` has its every flag in
+/// the low half, and the new limit of `prlimit64` is a pointer, null only if both halves
+/// are 0.
 const NUMBER: u32 = 0;
 const ARCHITECTURE: u32 = 4;
 const FIRST_ARGUMENT_LOW: u32 = 16;
 const THIRD_ARGUMENT_LOW: u32 = 32;
+const THIRD_ARGUMENT_HIGH: u32 = 36;
 
 /// The standard output and error.
 const STANDARD_OUTPUT: u32 = 1;
@@ -77,8 +81,9 @@ pub(crate) enum Rule {
     Output,
     /// If its first argument is this process.
     ThisProcess,
-    /// If its first argument is this process or 0, the caller.
-    ThisProcessOrCaller,
+    /// If its first argument is this process or 0, the caller, and its third, the new
+    /// limit of `prlimit64`, is null: a read of its own limits, never a change.
+    OwnLimitsRead,
     /// If its third argument, the protection of a mapping, is not executable.
     NotExecutable,
 }
@@ -149,7 +154,7 @@ pub(crate) const X86_64: Architecture = Architecture {
         SYS_gettid 186 Rule::Any,
         SYS_tgkill 234 Rule::ThisProcess,
         SYS_kill 62 Rule::ThisProcess,
-        SYS_prlimit64 302 Rule::ThisProcessOrCaller,
+        SYS_prlimit64 302 Rule::OwnLimitsRead,
         SYS_exit_group 231 Rule::Any,
     ),
 };
@@ -182,7 +187,7 @@ pub(crate) const AARCH64: Architecture = Architecture {
         SYS_gettid 178 Rule::Any,
         SYS_tgkill 131 Rule::ThisProcess,
         SYS_kill 129 Rule::ThisProcess,
-        SYS_prlimit64 261 Rule::ThisProcessOrCaller,
+        SYS_prlimit64 261 Rule::OwnLimitsRead,
         SYS_exit_group 94 Rule::Any,
     ),
 };
@@ -243,9 +248,15 @@ fn passes(call: &Allowed, own: u32) -> Vec<sock_filter> {
             jump(JUMP_EQUAL, STANDARD_ERROR, 0, 1),
         ],
         Rule::ThisProcess => vec![load_word(FIRST_ARGUMENT_LOW), jump(JUMP_EQUAL, own, 0, 1)],
-        Rule::ThisProcessOrCaller => vec![
+        // The process, then the new limit's halves: any test that fails jumps to death,
+        // one past the verdict that lets the call through.
+        Rule::OwnLimitsRead => vec![
             load_word(FIRST_ARGUMENT_LOW),
             jump(JUMP_EQUAL, own, 1, 0),
+            jump(JUMP_EQUAL, 0, 0, 5),
+            load_word(THIRD_ARGUMENT_LOW),
+            jump(JUMP_EQUAL, 0, 0, 3),
+            load_word(THIRD_ARGUMENT_HIGH),
             jump(JUMP_EQUAL, 0, 0, 1),
         ],
         Rule::NotExecutable => vec![
