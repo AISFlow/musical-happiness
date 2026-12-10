@@ -269,6 +269,7 @@ mod confluence;
 pub(crate) mod document;
 mod endnote_xml;
 mod entry;
+pub(crate) mod exports;
 #[cfg(test)]
 mod external_tests;
 mod files;

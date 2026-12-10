@@ -64,6 +64,24 @@ enum Planned {
     },
 }
 
+/// What [`read_and_plan`] gives: the entries back, the outline, the cartridge's title
+/// and what was counted.
+type ManifestPlan = (Entries, Vec<Planned>, Option<String>, ImportSummary);
+
+/// Reads the manifest and plans the outline off the runtime: the walk of a manifest of
+/// [`MAX_MANIFEST_BYTES`] would hold a runtime's thread.
+async fn read_and_plan(manifest_text: String, entries: Entries) -> Result<ManifestPlan, AppError> {
+    tokio::task::spawn_blocking(move || {
+        let manifest = read_manifest(manifest_text.as_bytes())
+            .map_err(|error| AppError::bad_request(error.to_string()))?;
+        let mut summary = ImportSummary::default();
+        let plan = plan_outline(&manifest, &entries, &mut summary);
+        Ok((entries, plan, manifest.title, summary))
+    })
+    .await
+    .map_err(|e| AppError::internal(format_args!("manifest worker failed: {e}")))?
+}
+
 /// Converts the cartridge in `bundle` into one course, staged.
 ///
 /// # Errors
@@ -84,16 +102,8 @@ pub(crate) async fn convert_cartridge(
     let manifest_text = bundle
         .read_text_before(&entries.list[manifest_entry], MAX_MANIFEST_BYTES, deadline)
         .await?;
-    // The manifest read and the outline planned off the runtime.
-    let (entries, plan, manifest_title, mut summary) = tokio::task::spawn_blocking(move || {
-        let manifest = read_manifest(manifest_text.as_bytes())
-            .map_err(|error| AppError::bad_request(error.to_string()))?;
-        let mut summary = ImportSummary::default();
-        let plan = plan_outline(&manifest, &entries, &mut summary);
-        Ok::<_, AppError>((entries, plan, manifest.title, summary))
-    })
-    .await
-    .map_err(|e| AppError::internal(format_args!("manifest worker failed: {e}")))??;
+    let (entries, plan, manifest_title, mut summary) =
+        read_and_plan(manifest_text, entries).await?;
     check_parse_deadline(deadline, limits.parse_timeout)?;
     let texts = read_sources(bundle, &entries, &plan, deadline, &mut summary).await?;
     let plan = without_empty(plan, &texts);

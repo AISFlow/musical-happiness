@@ -5,7 +5,6 @@
 //! storage.
 
 use std::collections::BTreeSet;
-use std::io::Read as _;
 use std::path::Path;
 
 use fvoci_model::{
@@ -13,15 +12,18 @@ use fvoci_model::{
     TABLE_MAX_ROWS, WorkspaceMember,
 };
 
-use super::academic;
 use super::authors::match_authors_to_workspace;
 use super::inspect_native::inspect_native_fvoci;
 use super::registry::{MigrationFormat, MigrationTargetModule};
-use super::wire::{InspectMigrationResponse, MigrationWorkspaceMember};
-use crate::app::App;
-use crate::app::import::archive::{
-    Archive, entry_name, open_archive, open_import_file, too_many_entries,
+use super::sniff::{
+    BundleNesting, ZipKind, classify_zip, export_of_file, lowercase_extension,
+    read_bounded_file_with_413, read_file_header, starts_with_json_object,
 };
+use super::wire::{InspectMigrationResponse, MigrationWorkspaceMember};
+use super::{academic, exports};
+use crate::app::App;
+use crate::app::import::SpreadsheetUpload;
+use crate::app::import::archive::open_archive;
 use crate::app::import::bundle::{SafeBundle, read_bounded_file};
 use crate::app::import::document::{document_to_body, map_extract_error};
 use crate::app::import::staged::StagedArchive;
@@ -30,8 +32,7 @@ use crate::app::import::summary::{
     BundleLimits, ImportFormat, ImportSummary, ImportWarning, ImportWarningCode,
     MAX_REPORTED_WARNINGS,
 };
-use crate::app::import::{MAX_ENTRIES, SpreadsheetUpload};
-use crate::error::{AppError, Reason};
+use crate::error::AppError;
 use crate::file_text::{DocBlock, DocumentFormat, MAX_EXTRACT_INPUT_BYTES, extract_document};
 
 /// OLE2 Compound File magic header used by Hancom HWP v5 binary documents.
@@ -48,14 +49,15 @@ pub(super) struct RawInspection {
     pub(super) warnings: Vec<ImportWarning>,
 }
 
-/// Sniffs `path` (uploaded as `file_name`), performs a bounded read-only dry run, and
-/// matches discovered external authors against active workspace members.
+/// Sniffs `path` (uploaded as `file_name`), or reads it as the export `requested` names,
+/// performs a bounded read-only dry run, and matches discovered external authors against
+/// active workspace members. A file sniffed as another format than `requested` is 400.
 pub(super) async fn sniff_and_inspect(
     app: &App,
     path: &Path,
     file_name: &str,
-    caller_id: &str,
-    workspace_id: &str,
+    requested: Option<MigrationFormat>,
+    (caller_id, workspace_id): (&str, &str),
     org_role: Option<OrgRole>,
 ) -> Result<InspectMigrationResponse, AppError> {
     CleanFilename::parse(file_name)
@@ -69,19 +71,13 @@ pub(super) async fn sniff_and_inspect(
     let ext = lowercase_extension(file_name);
     let active_members: Vec<WorkspaceMember> = app.active_workspace_workers(workspace_id).await?;
 
-    let raw = dispatch_inspection(
-        app,
-        path,
-        file_name,
-        ext.as_deref(),
-        &magic,
-        workspace_id,
-        caller_id,
-        &active_members,
-        largest_file,
-        &limits,
-    )
-    .await?;
+    let raw = if let Some(export) = requested.filter(|format| format.import_format().is_some()) {
+        exports::inspect_export(app, path, file_name, export, (caller_id, workspace_id)).await?
+    } else {
+        let file = (path, file_name, ext.as_deref(), &magic[..]);
+        dispatch_inspection(app, file, workspace_id, caller_id, &active_members, &limits).await?
+    };
+    exports::check_requested(requested, raw.format)?;
 
     let descriptor = raw.format.descriptor();
     let detected_authors =
@@ -109,24 +105,22 @@ pub(super) async fn sniff_and_inspect(
     })
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal dispatch threads pre-validated file metadata and org limits"
-)]
+/// The dry run of the file `(path, name, extension, first bytes)` as what it is sniffed.
 async fn dispatch_inspection(
     app: &App,
-    path: &Path,
-    file_name: &str,
-    ext: Option<&str>,
-    magic: &[u8],
+    (path, file_name, ext, magic): (&Path, &str, Option<&str>, &[u8]),
     workspace_id: &str,
     caller_id: &str,
     active_members: &[WorkspaceMember],
-    largest_file: u64,
     limits: &BundleLimits,
 ) -> Result<RawInspection, AppError> {
+    let largest_file = limits.max_file_bytes;
     if matches!(ext, Some("hwp" | "hwpx" | "docx")) || magic.starts_with(OLE2_MAGIC) {
         return inspect_document(path, largest_file).await;
+    }
+    if let Some(export) = export_of_file(ext, magic) {
+        return exports::inspect_export(app, path, file_name, export, (caller_id, workspace_id))
+            .await;
     }
     if magic.starts_with(b"PK") {
         let zip = open_archive(path).await?;
@@ -143,6 +137,10 @@ async fn dispatch_inspection(
                     largest_file,
                 )
                 .await
+            }
+            ZipKind::Export(export) => {
+                let who = (caller_id, workspace_id);
+                exports::inspect_export(app, path, file_name, export, who).await
             }
             ZipKind::ExternalBundle(nesting) => {
                 inspect_zip_bundle(app, path, limits, nesting).await
@@ -164,69 +162,8 @@ async fn dispatch_inspection(
         return Err(AppError::bad_request("zip: not a valid zip file"));
     }
     Err(AppError::bad_request(
-        "unsupported migration format; expected .fvoci, Notion/Obsidian .zip, Trello .json, .hwp/.hwpx/.docx, .xlsx/.csv, Anki .apkg, EndNote .xml/.enw, .bib/.ris, or .imscc",
+        "unsupported migration format; expected .fvoci, Notion/Obsidian .zip, Trello .json, .hwp/.hwpx/.docx, .xlsx/.csv, Anki .apkg, EndNote .xml/.enw, .bib/.ris, .imscc, .ics or Evernote .enex, or another app's export with its format named",
     ))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum BundleNesting {
-    Flat,
-    HasNestedZip,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ZipKind {
-    OfficeDocument,
-    Xlsx,
-    NativeFvoci,
-    /// An Anki deck package: `collection.anki2`, `.anki21` or `.anki21b` at the root.
-    Anki,
-    /// An IMS Common Cartridge: `imsmanifest.xml` at the root.
-    CommonCartridge,
-    ExternalBundle(BundleNesting),
-}
-
-/// What a ZIP is, by the names of its entries, every entry looked at first: a native
-/// archive, then an Anki deck, a Common Cartridge, an office document, a workbook, and
-/// otherwise a bundle of Markdown, whatever order the entries come in.
-pub(super) fn classify_zip(zip: &Archive) -> Result<ZipKind, AppError> {
-    if zip.is_empty() {
-        return Err(AppError::bad_request("zip: archive has no entries"));
-    }
-    if u64::try_from(zip.len()).map_or(true, |entries| entries > MAX_ENTRIES) {
-        return Err(too_many_entries());
-    }
-    let mut seen = [false; 5];
-    let mut nesting = BundleNesting::Flat;
-    for index in 0..zip.len() {
-        let (dir, filename) = entry_name(zip, index)?;
-        let root = dir == ".";
-        seen[0] |= root && filename == "version.json";
-        seen[1] |= root
-            && matches!(
-                filename.as_str(),
-                "collection.anki2" | "collection.anki21" | "collection.anki21b"
-            );
-        seen[2] |= root && filename == "imsmanifest.xml";
-        seen[3] |= (dir == "word" && filename == "document.xml")
-            || (dir == "Contents" && (filename == "section0.xml" || filename == "header.xml"));
-        seen[4] |= dir == "xl" && filename == "workbook.xml";
-        if lowercase_extension(&filename).as_deref() == Some("zip") {
-            nesting = BundleNesting::HasNestedZip;
-        }
-    }
-    let kinds = [
-        ZipKind::NativeFvoci,
-        ZipKind::Anki,
-        ZipKind::CommonCartridge,
-        ZipKind::OfficeDocument,
-        ZipKind::Xlsx,
-    ];
-    Ok(seen
-        .iter()
-        .zip(kinds)
-        .find_map(|(&seen, kind)| seen.then_some(kind))
-        .unwrap_or(ZipKind::ExternalBundle(nesting)))
 }
 
 async fn inspect_zip_bundle(
@@ -401,7 +338,7 @@ async fn inspect_spreadsheet(
     })
 }
 
-fn summarize_staged(
+pub(super) fn summarize_staged(
     staged: &StagedArchive,
 ) -> (Vec<MigrationTargetModule>, usize, usize, Vec<ImportWarning>) {
     let mut modules = BTreeSet::new();
@@ -439,52 +376,4 @@ fn summarize_staged(
         modules.into_iter().collect()
     };
     (target_modules, items, attachments, warnings)
-}
-
-pub(super) async fn read_file_header(path: &Path) -> Result<(u64, [u8; 16]), AppError> {
-    let path = path.to_owned();
-    tokio::task::spawn_blocking(move || {
-        let mut file = open_import_file(&path, "cannot open migration file")?;
-        let len = file
-            .metadata()
-            .map_err(|e| AppError::internal(format_args!("cannot stat migration file: {e}")))?
-            .len();
-        let mut magic = [0_u8; 16];
-        let _ =
-            file.by_ref().take(16).read(&mut magic).map_err(|e| {
-                AppError::internal(format_args!("cannot read migration header: {e}"))
-            })?;
-        Ok((len, magic))
-    })
-    .await
-    .map_err(|e| AppError::internal(format_args!("header read worker failed: {e}")))?
-}
-
-pub(super) async fn read_bounded_file_with_413(
-    path: &Path,
-    max_bytes: u64,
-) -> Result<Vec<u8>, AppError> {
-    read_bounded_file(path, max_bytes).await.map_err(|error| {
-        if error.status() == 413 {
-            AppError::payload_too_large(max_bytes).with_reason(Reason::FileTooLarge)
-        } else {
-            error
-        }
-    })
-}
-
-pub(super) fn lowercase_extension(file_name: &str) -> Option<String> {
-    Path::new(file_name)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .map(str::to_ascii_lowercase)
-}
-
-pub(super) fn starts_with_json_object(magic: &[u8]) -> bool {
-    let stripped = magic.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(magic);
-    stripped
-        .iter()
-        .copied()
-        .find(|b| !b.is_ascii_whitespace())
-        .is_some_and(|b| b == b'{')
 }

@@ -3,10 +3,12 @@
 //!
 //! An importer plugs into this hub by adding a [`MigrationFormat`] variant, one row in
 //! [`MIGRATION_REGISTRY`], its place in the two content sniffers
-//! (`inspect::dispatch_inspection` and `commit::sniff_commit_format`), and a match arm
-//! in `inspect.rs` and `commit.rs`. The academic formats of `29V` (Anki
-//! `.apkg`, EndNote XML / `.enw` / BibTeX / RIS, Common Cartridge `.imscc`) are
-//! inspected and committed in `academic.rs`.
+//! (`inspect::dispatch_inspection` and `commit::sniff_commit_format`, which tell a file
+//! apart by `sniff.rs`), and a match arm in `inspect.rs` and `commit.rs`. The academic
+//! formats of `29V` (Anki `.apkg`, EndNote XML / `.enw` / BibTeX / RIS, Common Cartridge
+//! `.imscc`) are inspected and committed in `academic.rs`; the exports of other apps the
+//! import route reads (`29T`, `29R`, `29S`) in `exports.rs`, by the import route's own
+//! converters.
 
 use std::fmt;
 use std::str::FromStr;
@@ -15,6 +17,10 @@ use fvoci_model::ContainerKind;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use utoipa::ToSchema;
+
+mod table;
+
+pub use table::{MIGRATION_REGISTRY, MigrationFormatDescriptor};
 
 /// Maximum standalone multipart payload accepted by `/migrations/inspect` (`64 MiB`).
 pub const MAX_INSPECT_MULTIPART_BYTES: u64 = 64 * 1024 * 1024;
@@ -74,6 +80,41 @@ pub enum MigrationFormat {
     /// a Course: its modules as chapters and units, its pages, quizzes and files in them.
     #[serde(alias = "imscc", alias = "canvas", alias = "moodle")]
     CommonCartridge,
+    /// An RFC 5545 iCalendar `.ics` (Google, Apple or Outlook Calendar), as a board.
+    Ics,
+    /// A Todoist CSV or JSON export, as a board.
+    Todoist,
+    /// A `TickTick` CSV or JSON backup, as a board.
+    Ticktick,
+    /// A Microsoft To Do CSV or JSON export, as a board.
+    #[serde(alias = "mstodo")]
+    MsTodo,
+    /// A Day One `.zip` journal, which goes into a diary of the member's own space only
+    /// and is refused here.
+    Dayone,
+    /// A Confluence space export `.zip`, as a wiki.
+    Confluence,
+    /// Jira issues (CSV or JSON), as a board.
+    Jira,
+    /// Linear issues (CSV or JSON), as a board.
+    Linear,
+    /// GitHub issues (JSON), as a board.
+    Github,
+    /// Asana tasks (CSV or JSON), as a board.
+    Asana,
+    /// An Evernote notebook `.enex`, its notes the pages of a wiki.
+    Evernote,
+    /// Google Keep in a Google Takeout `.zip`, its notes the pages of a wiki.
+    Keep,
+    /// A Bear backup, `TextPack` or `.zip` of `TextBundles`, as a wiki.
+    Bear,
+    /// Apple Notes exported as HTML or Markdown in a `.zip`, as a wiki.
+    #[serde(alias = "applenotes")]
+    AppleNotes,
+    /// A Logseq graph `.zip`, its pages and journals as a wiki.
+    Logseq,
+    /// A Roam Research graph (JSON, or a `.zip` of JSON or Markdown), as a wiki.
+    Roam,
 }
 
 impl MigrationFormat {
@@ -90,6 +131,22 @@ impl MigrationFormat {
             Self::Anki => "anki",
             Self::Bibliography => "bibliography",
             Self::CommonCartridge => "common_cartridge",
+            Self::Ics => "ics",
+            Self::Todoist => "todoist",
+            Self::Ticktick => "ticktick",
+            Self::MsTodo => "ms_todo",
+            Self::Dayone => "dayone",
+            Self::Confluence => "confluence",
+            Self::Jira => "jira",
+            Self::Linear => "linear",
+            Self::Github => "github",
+            Self::Asana => "asana",
+            Self::Evernote => "evernote",
+            Self::Keep => "keep",
+            Self::Bear => "bear",
+            Self::AppleNotes => "apple_notes",
+            Self::Logseq => "logseq",
+            Self::Roam => "roam",
         }
     }
 
@@ -106,6 +163,22 @@ impl MigrationFormat {
             Self::Anki => &MIGRATION_REGISTRY[6],
             Self::Bibliography => &MIGRATION_REGISTRY[7],
             Self::CommonCartridge => &MIGRATION_REGISTRY[8],
+            Self::Ics => &MIGRATION_REGISTRY[9],
+            Self::Todoist => &MIGRATION_REGISTRY[10],
+            Self::Ticktick => &MIGRATION_REGISTRY[11],
+            Self::MsTodo => &MIGRATION_REGISTRY[12],
+            Self::Dayone => &MIGRATION_REGISTRY[13],
+            Self::Confluence => &MIGRATION_REGISTRY[14],
+            Self::Jira => &MIGRATION_REGISTRY[15],
+            Self::Linear => &MIGRATION_REGISTRY[16],
+            Self::Github => &MIGRATION_REGISTRY[17],
+            Self::Asana => &MIGRATION_REGISTRY[18],
+            Self::Evernote => &MIGRATION_REGISTRY[19],
+            Self::Keep => &MIGRATION_REGISTRY[20],
+            Self::Bear => &MIGRATION_REGISTRY[21],
+            Self::AppleNotes => &MIGRATION_REGISTRY[22],
+            Self::Logseq => &MIGRATION_REGISTRY[23],
+            Self::Roam => &MIGRATION_REGISTRY[24],
         }
     }
 }
@@ -135,7 +208,13 @@ impl FromStr for MigrationFormat {
             "anki" | "apkg" => Ok(Self::Anki),
             "bibliography" | "endnote" | "enw" | "bibtex" | "bib" | "ris" => Ok(Self::Bibliography),
             "common_cartridge" | "imscc" | "canvas" | "moodle" => Ok(Self::CommonCartridge),
-            other => Err(ParseMigrationFormatError(other.to_owned())),
+            "ms_todo" | "mstodo" => Ok(Self::MsTodo),
+            "apple_notes" | "applenotes" => Ok(Self::AppleNotes),
+            other => MIGRATION_REGISTRY
+                .iter()
+                .map(|row| row.format)
+                .find(|format| format.import_format().is_some() && format.as_str() == other)
+                .ok_or_else(|| ParseMigrationFormatError(other.to_owned())),
         }
     }
 }
@@ -200,90 +279,6 @@ impl MigrationTargetModule {
     }
 }
 
-/// Static descriptor row registering a migration format in [`MIGRATION_REGISTRY`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MigrationFormatDescriptor {
-    /// Registered format identifier.
-    pub format: MigrationFormat,
-    /// Default human-readable source product name when no finer sub-type applies.
-    pub source_product: &'static str,
-    /// UI concept & terminology bridge key activated when this format is detected.
-    pub concept_bridge_key: ConceptBridgeKey,
-    /// Lowercase file extensions recognized by this format.
-    pub extensions: &'static [&'static str],
-    /// Default target modules when the archive creates standard containers.
-    pub default_target_modules: &'static [MigrationTargetModule],
-}
-
-/// Authoritative table of registered migration formats.
-///
-/// Parallel importer waves (`29R`–`29V`) register their descriptors here.
-pub const MIGRATION_REGISTRY: &[MigrationFormatDescriptor] = &[
-    MigrationFormatDescriptor {
-        format: MigrationFormat::Fvoci,
-        source_product: "fvoci Archive",
-        concept_bridge_key: ConceptBridgeKey::Fvoci,
-        extensions: &["fvoci", "zip"],
-        default_target_modules: &[MigrationTargetModule::Board, MigrationTargetModule::Wiki],
-    },
-    MigrationFormatDescriptor {
-        format: MigrationFormat::Notion,
-        source_product: "Notion",
-        concept_bridge_key: ConceptBridgeKey::Notion,
-        extensions: &["zip"],
-        default_target_modules: &[MigrationTargetModule::Wiki, MigrationTargetModule::Board],
-    },
-    MigrationFormatDescriptor {
-        format: MigrationFormat::Obsidian,
-        source_product: "Obsidian / Markdown",
-        concept_bridge_key: ConceptBridgeKey::Obsidian,
-        extensions: &["zip"],
-        default_target_modules: &[MigrationTargetModule::Wiki],
-    },
-    MigrationFormatDescriptor {
-        format: MigrationFormat::Trello,
-        source_product: "Trello",
-        concept_bridge_key: ConceptBridgeKey::TrelloJiraLinear,
-        extensions: &["json"],
-        default_target_modules: &[MigrationTargetModule::Board],
-    },
-    MigrationFormatDescriptor {
-        format: MigrationFormat::Document,
-        source_product: "HWP / Word Document",
-        concept_bridge_key: ConceptBridgeKey::ConfluenceOffice,
-        extensions: &["hwp", "hwpx", "docx"],
-        default_target_modules: &[MigrationTargetModule::Wiki],
-    },
-    MigrationFormatDescriptor {
-        format: MigrationFormat::Spreadsheet,
-        source_product: "Excel / CSV",
-        concept_bridge_key: ConceptBridgeKey::SpreadsheetCsv,
-        extensions: &["xlsx", "csv", "tsv"],
-        default_target_modules: &[MigrationTargetModule::Board],
-    },
-    MigrationFormatDescriptor {
-        format: MigrationFormat::Anki,
-        source_product: "Anki",
-        concept_bridge_key: ConceptBridgeKey::AcademicLms,
-        extensions: &["apkg"],
-        default_target_modules: &[MigrationTargetModule::Flashcards],
-    },
-    MigrationFormatDescriptor {
-        format: MigrationFormat::Bibliography,
-        source_product: "EndNote",
-        concept_bridge_key: ConceptBridgeKey::AcademicLms,
-        extensions: &["xml", "enw", "bib", "ris"],
-        default_target_modules: &[MigrationTargetModule::Library],
-    },
-    MigrationFormatDescriptor {
-        format: MigrationFormat::CommonCartridge,
-        source_product: "Canvas / Moodle",
-        concept_bridge_key: ConceptBridgeKey::AcademicLms,
-        extensions: &["imscc"],
-        default_target_modules: &[MigrationTargetModule::Course],
-    },
-];
-
 /// Formats the canonical in-app URL path for `container_id` of `kind` inside `workspace_id`.
 #[must_use]
 pub fn container_route_path(workspace_id: &str, kind: ContainerKind, container_id: &str) -> String {
@@ -314,6 +309,22 @@ mod tests {
             MigrationFormat::Anki,
             MigrationFormat::Bibliography,
             MigrationFormat::CommonCartridge,
+            MigrationFormat::Ics,
+            MigrationFormat::Todoist,
+            MigrationFormat::Ticktick,
+            MigrationFormat::MsTodo,
+            MigrationFormat::Dayone,
+            MigrationFormat::Confluence,
+            MigrationFormat::Jira,
+            MigrationFormat::Linear,
+            MigrationFormat::Github,
+            MigrationFormat::Asana,
+            MigrationFormat::Evernote,
+            MigrationFormat::Keep,
+            MigrationFormat::Bear,
+            MigrationFormat::AppleNotes,
+            MigrationFormat::Logseq,
+            MigrationFormat::Roam,
         ];
         assert_eq!(MIGRATION_REGISTRY.len(), all.len());
         for format in all {

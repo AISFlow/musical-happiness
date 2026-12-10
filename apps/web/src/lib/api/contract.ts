@@ -18881,6 +18881,12 @@ export interface components {
          */
         InspectMigrationRequest: {
             /**
+             * @description The format to read the upload as: needed for another app's export whose file
+             *     looks like another's (a tracker's CSV, Apple Notes, Roam). When omitted the
+             *     format is sniffed; when it names a format the hub sniffs, the file must be one.
+             */
+            format?: components["schemas"]["MigrationFormat"];
+            /**
              * @description Completed TUS upload identifier (`purpose=import`). Left open so `/migrations/commit`
              *     can commit it without re-uploading.
              */
@@ -19976,7 +19982,7 @@ export interface components {
          * @description Registered migration formats supported by the soft-landing migration hub.
          * @enum {string}
          */
-        MigrationFormat: "fvoci" | "notion" | "obsidian" | "trello" | "document" | "spreadsheet" | "anki" | "bibliography" | "common_cartridge";
+        MigrationFormat: "fvoci" | "notion" | "obsidian" | "trello" | "document" | "spreadsheet" | "anki" | "bibliography" | "common_cartridge" | "ics" | "todoist" | "ticktick" | "ms_todo" | "dayone" | "confluence" | "jira" | "linear" | "github" | "asana" | "evernote" | "keep" | "bear" | "apple_notes" | "logseq" | "roam";
         /**
          * @description Result summary returned inside `CommitMigrationResponse` with the accurate
          *     `MigrationFormat` that was committed.

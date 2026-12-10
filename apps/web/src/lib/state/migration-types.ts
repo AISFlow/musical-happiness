@@ -17,7 +17,27 @@ export type MigrationFormat =
   | 'spreadsheet'
   | 'anki'
   | 'bibliography'
-  | 'common_cartridge';
+  | 'common_cartridge'
+  | ExportFormat;
+
+/** Other apps' exports the import route reads, registered in the hub (29T, 29R, 29S). */
+export type ExportFormat =
+  | 'ics'
+  | 'todoist'
+  | 'ticktick'
+  | 'ms_todo'
+  | 'dayone'
+  | 'confluence'
+  | 'jira'
+  | 'linear'
+  | 'github'
+  | 'asana'
+  | 'evernote'
+  | 'keep'
+  | 'bear'
+  | 'apple_notes'
+  | 'logseq'
+  | 'roam';
 
 /** Concept & terminology bridge keys returned by the server (`fvoci` + 7 external source guides). */
 export type ConceptBridgeKey =

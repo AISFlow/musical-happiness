@@ -182,6 +182,7 @@ mod metrics_outcomes;
 mod metrics_work;
 mod migrations;
 mod migrations_academic;
+mod migrations_exports;
 mod notes_query;
 mod notification_triage;
 mod notifications;

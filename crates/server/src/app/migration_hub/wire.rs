@@ -18,6 +18,12 @@ pub struct InspectMigrationRequest {
     /// Completed TUS upload identifier (`purpose=import`). Left open so `/migrations/commit`
     /// can commit it without re-uploading.
     pub upload_id: String,
+    /// The format to read the upload as: needed for another app's export whose file
+    /// looks like another's (a tracker's CSV, Apple Notes, Roam). When omitted the
+    /// format is sniffed; when it names a format the hub sniffs, the file must be one.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub format: Option<MigrationFormat>,
 }
 
 /// One external author discovered during dry-run migration inspection.

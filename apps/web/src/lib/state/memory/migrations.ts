@@ -8,6 +8,7 @@ import type {
   CommitMigrationInput,
   CommitMigrationResponse,
   ConceptBridgeKey,
+  ExportFormat,
   CreatedMigrationContainer,
   DetectedMigrationAuthor,
   InspectMigrationResponse,
@@ -96,14 +97,41 @@ function bridgeOf(format: MigrationFormat): {
         conceptBridgeKey: 'academic_lms',
         targetModules: ['course'],
       };
-    default:
+    case 'fvoci':
       return {
         sourceProduct: 'fvoci Archive',
         conceptBridgeKey: 'fvoci',
         targetModules: ['board', 'wiki'],
       };
+    default:
+      return exportBridge(format);
   }
 }
+
+/** Another app's export: its product, its bridge and the one module it becomes. */
+function exportBridge(format: ExportFormat): ReturnType<typeof bridgeOf> {
+  const [sourceProduct, conceptBridgeKey, module] = EXPORTS[format];
+  return { sourceProduct, conceptBridgeKey, targetModules: [module] };
+}
+
+const EXPORTS: Record<ExportFormat, [string, ConceptBridgeKey, MigrationTargetModule]> = {
+  ics: ['iCalendar', 'trello_jira_linear', 'board'],
+  todoist: ['Todoist', 'trello_jira_linear', 'board'],
+  ticktick: ['TickTick', 'trello_jira_linear', 'board'],
+  ms_todo: ['Microsoft To Do', 'trello_jira_linear', 'board'],
+  dayone: ['Day One', 'evernote_keep_day_one', 'diary'],
+  confluence: ['Confluence', 'confluence_office', 'wiki'],
+  jira: ['Jira', 'trello_jira_linear', 'board'],
+  linear: ['Linear', 'trello_jira_linear', 'board'],
+  github: ['GitHub Issues', 'trello_jira_linear', 'board'],
+  asana: ['Asana', 'trello_jira_linear', 'board'],
+  evernote: ['Evernote', 'evernote_keep_day_one', 'wiki'],
+  keep: ['Google Keep', 'evernote_keep_day_one', 'wiki'],
+  bear: ['Bear', 'evernote_keep_day_one', 'wiki'],
+  apple_notes: ['Apple Notes', 'evernote_keep_day_one', 'wiki'],
+  logseq: ['Logseq', 'obsidian', 'wiki'],
+  roam: ['Roam Research', 'obsidian', 'wiki'],
+};
 
 function detectMemoryFormat(fileName: string, text: string): MigrationFormat {
   const lower = fileName.toLowerCase();
@@ -115,6 +143,9 @@ function detectMemoryFormat(fileName: string, text: string): MigrationFormat {
     return 'spreadsheet';
   }
   if (lower.endsWith('.apkg')) return 'anki';
+  if (/\.(ics|ical)$/.test(lower)) return 'ics';
+  if (lower.endsWith('.enex')) return 'evernote';
+  if (/\.(bear2bk|textpack|textbundle)$/.test(lower)) return 'bear';
   if (lower.endsWith('.imscc')) return 'common_cartridge';
   if (/\.(xml|enw|bib|ris)$/.test(lower)) return 'bibliography';
   if (lower.endsWith('.json') || text.trimStart().startsWith('{')) return 'trello';
