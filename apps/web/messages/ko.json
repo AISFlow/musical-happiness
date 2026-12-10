@@ -385,7 +385,7 @@
   "app_problem_forbidden": "이 보드에서 할 수 없는 일입니다.",
   "app_problem_dismiss": "닫기",
   "app_problem_upload_busy": "올리는 파일이 너무 많습니다. 끝난 뒤에 다시 해 보세요.",
-  "app_problem_large_bodies_busy": "서버에서 다른 큰 저장이 진행 중이라 변경을 저장하지 못해 되돌렸습니다. 잠시 뒤 다시 해 보세요.",
+  "app_problem_large_bodies_busy": "변경을 저장하지 못했습니다. 잠시 뒤 다시 해 보세요.",
   "app_problem_request_too_slow": "변경이 서버에 너무 느리게 가서 저장하지 못했습니다. 연결을 확인하고 다시 해 보세요.",
   "app_problem_export": "아카이브를 만들지 못했습니다.",
   "app_problem_import": "아카이브를 가져오지 못했거나 일부만 가져왔습니다.",
