@@ -131,6 +131,7 @@ pub(crate) const LAYERS: &[Layer] = &[
             "fvoci_server::storage",
             "fvoci_server::webhook",
             "csv",
+            "csv_core",
             "encoding_rs",
             "lettre",
             "mail_builder",

@@ -7,6 +7,7 @@
 //! and so is a user's own space, whose things are never sent out to be fetched. Both
 //! answer 404 as for a workspace that is not there.
 
+mod imports;
 mod items;
 
 use axum::body::Bytes;
@@ -35,6 +36,12 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_refresh_reader_feed))
         .routes(routes!(handle_refresh_reader_feeds))
         .merge(items::routes())
+        .merge(imports::routes())
+}
+
+/// The routes that take a file: the reader's imports.
+pub(super) fn upload_routes() -> OpenApiRouter<App> {
+    imports::upload_routes()
 }
 
 /// The workspace of a reader's route, for one who works in it, in a shared space.

@@ -11,6 +11,7 @@
 
 mod covers;
 mod entries;
+mod imports;
 mod recap;
 mod rows;
 
@@ -125,6 +126,50 @@ async fn read_catalog(
     scope.one(sql, "catalog").await
 }
 
+/// Makes a catalog in the workspace, last in its order, unless it has as many as it
+/// may; the workspace's row is held (`NoKeyUpdate`) by the caller. Returns its
+/// identifier.
+async fn insert_catalog(
+    scope: &mut Scope<'_>,
+    (workspace_id, user_id): (&str, &str),
+    new: &NewCatalog,
+    now: i64,
+) -> Result<String, StoreError> {
+    let org = scope.org()?;
+    let mut sql = scope.sql(
+        "SELECT count(*), COALESCE(max(sort_order) + 1, 0) FROM catalogs WHERE workspace_id = ",
+    );
+    sql.bind(Id(workspace_id)).push_bind(" AND org_id = ", org);
+    let row = scope.fetch_optional(sql).await?.ok_or(StoreError::NoRows)?;
+    if count(row.int(0)?, "catalogs.count")? >= CATALOG_MAX_PER_WORKSPACE {
+        let mut refused = Refusals::new();
+        refused.refuse(
+            "title",
+            RefusalReason::TooLong,
+            format!("a workspace has at most {CATALOG_MAX_PER_WORKSPACE} catalogs"),
+        );
+        return Err(StoreError::Refused(refused));
+    }
+    let id = new_id();
+    let mut sql = scope.sql(
+        "INSERT INTO catalogs (id, workspace_id, created_by, title, icon, category, \
+         description, sort_order, created_at, updated_at) VALUES (",
+    );
+    sql.bind(Id(&id))
+        .push_bind(", ", Id(workspace_id))
+        .push_bind(", ", Id(user_id))
+        .push_bind(", ", new.title.as_str())
+        .push_bind(", ", new.icon.as_str())
+        .push_bind(", ", new.category.as_str())
+        .push_bind(", ", new.description.as_str())
+        .push_bind(", ", row.int(1)?)
+        .push_bind(", ", Time(now))
+        .push_bind(", ", Time(now))
+        .push(")");
+    scope.execute(sql).await?;
+    Ok(id)
+}
+
 impl Store {
     /// Lists the catalogs of a workspace in their order, each with how many entries it
     /// has and how many of them are on the map.
@@ -185,38 +230,7 @@ impl Store {
     ) -> Result<Catalog, StoreError> {
         self.transaction(async |scope| {
             hold_writer(scope, workspace_id, user_id, RowLock::NoKeyUpdate).await?;
-            let org = scope.org()?;
-            let mut sql = scope.sql(
-                "SELECT count(*), COALESCE(max(sort_order) + 1, 0) FROM catalogs WHERE workspace_id = ",
-            );
-            sql.bind(Id(workspace_id)).push_bind(" AND org_id = ", org);
-            let row = scope.fetch_optional(sql).await?.ok_or(StoreError::NoRows)?;
-            if count(row.int(0)?, "catalogs.count")? >= CATALOG_MAX_PER_WORKSPACE {
-                let mut refused = Refusals::new();
-                refused.refuse(
-                    "title",
-                    RefusalReason::TooLong,
-                    format!("a workspace has at most {CATALOG_MAX_PER_WORKSPACE} catalogs"),
-                );
-                return Err(StoreError::Refused(refused));
-            }
-            let id = new_id();
-            let mut sql = scope.sql(
-                "INSERT INTO catalogs (id, workspace_id, created_by, title, icon, category, \
-                 description, sort_order, created_at, updated_at) VALUES (",
-            );
-            sql.bind(Id(&id))
-                .push_bind(", ", Id(workspace_id))
-                .push_bind(", ", Id(user_id))
-                .push_bind(", ", new.title.as_str())
-                .push_bind(", ", new.icon.as_str())
-                .push_bind(", ", new.category.as_str())
-                .push_bind(", ", new.description.as_str())
-                .push_bind(", ", row.int(1)?)
-                .push_bind(", ", Time(now))
-                .push_bind(", ", Time(now))
-                .push(")");
-            scope.execute(sql).await?;
+            let id = insert_catalog(scope, (workspace_id, user_id), new, now).await?;
             read_catalog(scope, workspace_id, &id).await
         })
         .await

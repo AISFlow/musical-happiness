@@ -17,4 +17,6 @@ pub(in crate::api::contract) const CATALOG: &[(&str, Members)] = &[
     ("CreateCatalogEntry", Members::Only(&["title"])),
     ("PatchCatalogEntry", Members::Only(&[])),
     ("ParseCatalogLocation", Members::Only(&["text"])),
+    ("CatalogPlacesImported", Members::All),
+    ("ImportCatalogPlacesForm", Members::Only(&["file"])),
 ];

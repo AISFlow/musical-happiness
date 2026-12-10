@@ -9,10 +9,11 @@
   back. The address says which article is open (`itemId`).
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { ReaderApi } from '$lib/state/reader-types.ts';
+  import { wantsSnapshot, type ReaderApi, type ReaderItem } from '$lib/state/reader-types.ts';
+  import { Button } from '$lib/ui/button/index.js';
 
   import ReaderArticle from './ReaderArticle.svelte';
   import ReaderList from './ReaderList.svelte';
@@ -55,6 +56,23 @@
     untrack(() => void current.show(id));
   });
 
+  let pane = $state<HTMLElement>();
+
+  /**
+   * Fetches the page of `item`, the article open. Focus stays where it was: on the button
+   * pressed while the page is still to be fetched, else on the article, which shows it.
+   * Someone who has meanwhile opened another article, or moved focus, keeps their place.
+   */
+  async function fetchPage(item: ReaderItem, button: HTMLElement): Promise<void> {
+    await store.snapshot([item]);
+    await tick();
+    const active = document.activeElement;
+    const stayed = active === null || active === button || active === document.body;
+    if (itemId !== item.id || store.open?.item.id !== item.id || !stayed) return;
+    if (button.isConnected) button.focus();
+    else pane?.focus();
+  }
+
   /** Moves the status notice to document.body so it sits above BottomSheet and outside inert. */
   function topLayer(node: HTMLElement): () => void {
     document.body.append(node);
@@ -73,7 +91,29 @@
     <section class="reader-list" aria-label={m.reader_list_label()}>
       <ReaderList {store} openId={itemId} {hrefOf} {onOpen} />
     </section>
-    <section class="reader-pane" aria-label={store.open?.item.title ?? m.reader_title()}>
+    <section
+      class="reader-pane"
+      aria-label={store.open?.item.title ?? m.reader_title()}
+      tabindex="-1"
+      bind:this={pane}
+    >
+      {#if store.open && wantsSnapshot(store.open.item)}
+        {@const item = store.open.item}
+        <div class="snapshot-pending" data-testid="reader-snapshot-pending">
+          <p>{m.reader_snapshot_pending()}</p>
+          <Button
+            size="sm"
+            disabled={store.busy}
+            onclick={(event: MouseEvent) => {
+              if (event.currentTarget instanceof HTMLElement)
+                void fetchPage(item, event.currentTarget);
+            }}
+            data-testid="reader-snapshot-fetch"
+          >
+            {m.reader_snapshot_fetch()}
+          </Button>
+        </div>
+      {/if}
       {#if store.open}
         <!-- One article a time: a passage chosen in one is never kept in the next. -->
         {#key store.open.item.id}
@@ -86,9 +126,26 @@
           />
         {/key}
       {:else}
-        <p class="article-empty" role={store.opening ? 'status' : undefined}>
-          {store.opening ? m.app_loading() : m.reader_open_empty()}
-        </p>
+        <!-- The way back stands with what is said, on the first screen of a phone. -->
+        <div class="article-empty">
+          <p role={store.opening ? 'status' : undefined}>
+            {store.opening ? m.app_loading() : m.reader_open_empty()}
+          </p>
+          {#if itemId && !store.opening}
+            <!-- An article that could not be read covers the list on a phone: the way back. -->
+            <div class="reader-back">
+              <Button
+                variant="outline"
+                onclick={() => {
+                  onOpen(undefined);
+                }}
+                data-testid="reader-failed-back"
+              >
+                {m.reader_back()}
+              </Button>
+            </div>
+          {/if}
+        </div>
       {/if}
     </section>
   </div>
@@ -107,11 +164,39 @@
 
   .article-empty {
     display: grid;
-    place-items: center;
+    place-content: center;
+    justify-items: center;
+    gap: 1rem;
     height: 100%;
     padding: 1.5rem;
     color: var(--muted-foreground);
     text-align: center;
+  }
+
+  .article-empty p {
+    margin: 0;
+  }
+
+  .reader-pane:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .snapshot-pending {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin: 0.75rem;
+    padding: 0.625rem 0.875rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--muted);
+    font-size: 0.875rem;
+  }
+
+  .snapshot-pending p {
+    flex: 1 1 16rem;
+    margin: 0;
   }
 
   .notice {

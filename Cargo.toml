@@ -36,6 +36,9 @@ brotli = "9"
 bytes = "1"
 # Streaming RFC 4180 CSV reader, for Notion database and spreadsheet imports. License: Unlicense OR MIT.
 csv = "1"
+# The parser under `csv`, read a field at a time, for the CSV files of the cold-start imports.
+# License: Unlicense OR MIT.
+csv-core = "0.1"
 # Character encodings besides UTF-8 (CP949/EUC-KR, UTF-16), for spreadsheet imports.
 # License: (Apache-2.0 OR MIT) AND BSD-3-Clause.
 encoding_rs = "0.8"

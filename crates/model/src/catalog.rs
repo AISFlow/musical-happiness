@@ -4,6 +4,7 @@
 
 mod entry_body;
 mod entry_patch;
+mod imports;
 mod listing;
 mod requests;
 mod text;
@@ -18,6 +19,7 @@ pub use self::entry_body::{CatalogEntryDraft, CatalogLocation, CreateCatalogEntr
 pub use self::entry_patch::{
     CatalogEntryChange, LocationChange, PatchCatalogEntry, PlaceNameChange,
 };
+pub use self::imports::{IMPORT_MAX_PLACES, PlaceKey, PlacesKept, PlacesTarget};
 pub use self::listing::{
     BadCursor, CatalogEntryCursor, CatalogEntryFilter, CatalogEntryPage, CatalogRecap,
     CatalogTally, DEFAULT_ENTRY_PAGE, MAX_ENTRY_PAGE, parse_min_rating, parse_year,

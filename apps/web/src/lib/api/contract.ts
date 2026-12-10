@@ -7061,6 +7061,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/catalogs/import-places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import saved places from Google Maps
+         * @description Records the places of a Google Takeout file (at most 16 MiB and 5,000 places) as
+         *     entries of a catalog: `Saved Places.json`, a `GeoJSON` `FeatureCollection` whose points
+         *     are `[lng, lat]`, or a saved list's CSV (`Title,Note,URL,Tags,Comment`), whose places
+         *     are read from their Google Maps links offline, as `parseCatalogLocation` reads them.
+         *     A place the catalog has already (the same title within about a meter) is counted in
+         *     `existing`, and one past the catalog's 10,000 entries in `overLimit`; one that is no
+         *     entry is skipped and said in `warnings`. Nothing is asked of any map service. A file
+         *     nested deeper than 32, or that is neither, is 422. A user runs one import at a time.
+         */
+        post: operations["importCatalogPlaces"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/catalogs/{catalogId}": {
         parameters: {
             query?: never;
@@ -11235,6 +11262,86 @@ export interface paths {
          *     refused (429) within a minute of the feed's last reading.
          */
         post: operations["refreshReaderFeed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/import-bookmarks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import bookmarks
+         * @description Keeps the bookmarks of an export as items of the workspace, without fetching any
+         *     page (at most 16 MiB and 5,000 bookmarks): a browser's bookmarks HTML (Chrome,
+         *     Safari, Firefox, Edge, Raindrop), Pocket's HTML, or the CSV of Pocket, Raindrop or
+         *     Instapaper. Its folders and tags become its tags (at most 10), its note its excerpt,
+         *     and its note and highlights the text it is kept with until its page is read
+         *     (`snapshotReaderItems`); a favorite is starred and an archived one archived and read.
+         *     A bookmark of an address the reader does not fetch is skipped and said in
+         *     `warnings`; one the workspace keeps already is counted in `existing`, and one past the
+         *     workspace's 20,000 items in `overLimit`. A user runs one import at a time.
+         */
+        post: operations["importReaderBookmarks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/import-bookmarks/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read the pages of imported bookmarks
+         * @description Fetches the page of each item (1 to 5) that an import kept without one, as
+         *     `clipReaderUrl` fetches a page, side by side, and keeps its article after what the
+         *     import noted of it, which stays first. An item whose page was read already is
+         *     answered as it is; one whose page could not be read, or past the fetches a user may
+         *     ask for (30 a minute), is answered as it is and said in `missed`. 429 when the user
+         *     may ask for no fetch now.
+         */
+        post: operations["snapshotReaderItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/import-opml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import feeds from an OPML file
+         * @description Subscribes the workspace to the feeds of an OPML file (Feedly, Inoreader,
+         *     `NetNewsWire`; at most 4 MiB), each filed in a folder named by the outlines around it
+         *     (`Tech / Rust`, at most 60 characters), without reading any: a feed is read at its
+         *     first refresh (`refreshReaderFeeds`). A feed of an address the reader does not fetch
+         *     (`createReaderFeed`) is skipped and said in `warnings`, nothing being sent to it; a
+         *     feed the workspace subscribes to already is counted in `existing`, and one past the
+         *     workspace's 200 in `overLimit`. A file that declares a document type, or is no OPML,
+         *     is 422. A user runs one import at a time (429 `import_running`).
+         */
+        post: operations["importReaderOpml"];
         delete?: never;
         options?: never;
         head?: never;
@@ -15855,6 +15962,45 @@ export interface components {
             /** @description What the next page asks for as `cursor`; `None` on the last page. */
             nextCursor: string | null;
         };
+        /** @description What an import of saved places did. */
+        CatalogPlacesImported: {
+            /**
+             * Format: int32
+             * @description Entries recorded anew.
+             */
+            added: number;
+            /** @description The catalog the places went to, with its counts after. */
+            catalog: components["schemas"]["Catalog"];
+            /** @description Whether the import made the catalog. */
+            catalogCreated: boolean;
+            /**
+             * Format: int32
+             * @description Places the catalog had already (the same title at the same spot).
+             */
+            existing: number;
+            /**
+             * Format: int32
+             * @description Places left out because the catalog had no room for them (10,000 entries).
+             */
+            overLimit: number;
+            /**
+             * Format: int32
+             * @description Of the entries recorded anew, how many have a spot on the map.
+             */
+            placed: number;
+            /**
+             * Format: int32
+             * @description Entries skipped: `warnings` says why, for the first 50.
+             */
+            skipped: number;
+            /** @description What was skipped or noticed, the first 50. */
+            warnings: components["schemas"]["ColdStartWarning"][];
+            /**
+             * Format: int32
+             * @description How many more warnings there were.
+             */
+            warningsLeftOut: number;
+        };
         /**
          * @description What a catalog, or every catalog of a workspace, holds for a year or for all time,
          *     counted by the server.
@@ -16133,6 +16279,18 @@ export interface components {
              */
             url: string;
         };
+        /** @description One entry of an import that was skipped, or noticed. */
+        ColdStartWarning: {
+            /** @description Why. */
+            code: components["schemas"]["ColdStartWarningCode"];
+            /** @description The entry, by its title or address (at most 120 characters); empty for the file. */
+            entry: string;
+        };
+        /**
+         * @description Why an entry of an import was skipped, or what the import noticed of it.
+         * @enum {string}
+         */
+        ColdStartWarningCode: "refused_address" | "no_address" | "too_long" | "unreadable" | "too_deep" | "left_out" | "refused_entry" | "unfinished";
         /**
          * @description What PIPA Article 20 asks to be told of an account: where its data came from, and
          *     how to have the processing stopped. What each source's data is processed for is not
@@ -18715,6 +18873,21 @@ export interface components {
              */
             updated: number;
         };
+        /** @description The form of an import of saved places. */
+        ImportCatalogPlacesForm: {
+            /**
+             * @description The catalog the places go to; without it, the workspace's catalog titled as the
+             *     file (its name without `.json` or `.csv`), or a new one.
+             */
+            catalogId?: string;
+            /** @description What a new catalog collects (`other` unless given). */
+            category?: components["schemas"]["CatalogCategory"];
+            /**
+             * Format: binary
+             * @description The Takeout file: `Saved Places.json` (`GeoJSON`) or a saved list's CSV.
+             */
+            file: string;
+        };
         /** @description Counts of entities created by an import. */
         ImportCounts: {
             /** @description Number of boards created (`ContainerKind::Board`). */
@@ -18775,6 +18948,14 @@ export interface components {
              *     name without its extension.
              */
             title?: string;
+        };
+        /** @description The form of an import into the reader. */
+        ImportReaderFileForm: {
+            /**
+             * Format: binary
+             * @description The file.
+             */
+            file: string;
         };
         /** @description An archive or external export to import: uploaded via TUS v1.0.0 (`purpose=import`). */
         ImportRequest: {
@@ -23458,6 +23639,38 @@ export interface components {
             /** @description The highlight, naming the card. */
             highlight: components["schemas"]["ReaderHighlight"];
         };
+        /** @description What an import into the reader did. */
+        ReaderImported: {
+            /**
+             * Format: int32
+             * @description Feeds subscribed to, or bookmarks kept, anew.
+             */
+            added: number;
+            /**
+             * Format: int32
+             * @description Those of an address the workspace had already, or the file named before and was
+             *     kept, left as they are.
+             */
+            existing: number;
+            /**
+             * Format: int32
+             * @description Entries left out because the workspace had no room for them (200 feeds, 20,000
+             *     items), each time the file names them.
+             */
+            overLimit: number;
+            /**
+             * Format: int32
+             * @description Entries skipped: `warnings` says why, for the first 50.
+             */
+            skipped: number;
+            /** @description What was skipped or noticed, the first 50. */
+            warnings: components["schemas"]["ColdStartWarning"][];
+            /**
+             * Format: int32
+             * @description How many more warnings there were.
+             */
+            warningsLeftOut: number;
+        };
         /** @description An item of the reader, without its snapshot. */
         ReaderItem: {
             /** @description Its author; empty if unknown. */
@@ -23559,6 +23772,27 @@ export interface components {
          * @enum {string}
          */
         ReaderRefreshOutcome: "refreshed" | "not_modified" | "cooling_down" | "failed";
+        /** @description An item whose snapshot was not made, and why. */
+        ReaderSnapshotMissed: {
+            /**
+             * @description Why: `gone` (no such item), `busy` (past the fetches a user may ask for, not
+             *     tried), `failed` (the server failed to read it), or what a feed's refresh says (`not_public`, `not_https`, `timeout`, `http_<status>`,
+             *     `too_large`, `not_html`, …).
+             */
+            code: string;
+            /** @description The item. */
+            itemId: string;
+        };
+        /** @description What a request for snapshots did. */
+        ReaderSnapshots: {
+            /**
+             * @description The items asked for that are there, as they are after: with their page read, or
+             *     as they were where it could not be.
+             */
+            items: components["schemas"]["ReaderItem"][];
+            /** @description The items whose snapshot was not made, and why. */
+            missed: components["schemas"]["ReaderSnapshotMissed"][];
+        };
         /**
          * @description Where an item came from.
          * @enum {string}
@@ -24340,6 +24574,11 @@ export interface components {
          * @enum {string}
          */
         SkipReason: "encrypted" | "scanned_no_text" | "over_size" | "unsupported_format" | "os_junk" | "empty_file" | "not_a_pdf" | "plan_limit";
+        /** @description The body that asks for the snapshots of imported items. */
+        SnapshotReaderItems: {
+            /** @description The items (1 to 5). An item whose page was read already is answered as it is. */
+            itemIds: string[];
+        };
         /** @description Character offset range inside a snippet string (`0..snippet.chars().count()`). */
         SnippetHighlight: {
             /** @description Exclusive end character offset into `snippet`. */
@@ -38383,6 +38622,42 @@ export interface operations {
             };
         };
     };
+    importCatalogPlaces: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["ImportCatalogPlacesForm"];
+            };
+        };
+        responses: {
+            /** @description What the import did. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogPlacesImported"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getCatalog: {
         parameters: {
             query?: never;
@@ -46461,6 +46736,114 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReaderRefresh"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    importReaderBookmarks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["ImportReaderFileForm"];
+            };
+        };
+        responses: {
+            /** @description What the import did. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderImported"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    snapshotReaderItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnapshotReaderItems"];
+            };
+        };
+        responses: {
+            /** @description The items, and those not read. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderSnapshots"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    importReaderOpml: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["ImportReaderFileForm"];
+            };
+        };
+        responses: {
+            /** @description What the import did. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderImported"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
