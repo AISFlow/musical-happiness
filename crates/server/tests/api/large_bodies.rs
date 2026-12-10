@@ -20,7 +20,9 @@ use crate::common::{
     ApiResponse, Client, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer,
     UNKNOWN_ID,
 };
+use crate::dav_basic::issue_dav_token;
 use crate::fake_accounting::FakeAccounting;
+use crate::library_sync::sync_req;
 use crate::mcp::agent_of;
 use crate::websocket::read_contract;
 
@@ -651,4 +653,88 @@ async fn every_json_operation_reads_past_64_kib_only_with_a_permit() {
     );
     drop(held);
     th.teardown().await;
+}
+
+/// The largest batch the Zotero plugin sends: no more than 3.5 MiB
+/// (`MAX_BATCH_BYTES` in `tools/zotero-plugin/modules/syncPlan.mjs`).
+const PLUGIN_BATCH_BYTES: usize = 3584 * 1024;
+
+/// A batch as large as the plugin sends one: 100 papers and 500 highlights, five to a
+/// paper, whose text takes it near [`PLUGIN_BATCH_BYTES`].
+fn largest_batch() -> serde_json::Value {
+    let items: Vec<_> = (0..100)
+        .map(|i| json!({"itemKey": format!("ITEM{i:04}"), "itemVersion": 1, "title": format!("Paper {i}")}))
+        .collect();
+    let annotations: Vec<_> = (0..500)
+        .map(|i| {
+            json!({
+                "itemKey": format!("ITEM{:04}", i / 5),
+                "annotationKey": format!("ANN{i:05}"),
+                "annotationType": "highlight",
+                "text": "x".repeat(7000),
+                "position": {"pageIndex": 0},
+                "itemVersion": 1
+            })
+        })
+        .collect();
+    json!({"libraryId": "users/1", "cursorVersion": 1, "items": items, "annotations": annotations})
+}
+
+/// The Zotero plugin's batch sync reads past 64 KiB only with a permit of the device
+/// token's user: its largest batch is refused while the user's two permits are held,
+/// and synced whole once they are given back.
+#[tokio::test]
+async fn the_zotero_plugin_s_largest_batch_takes_a_permit_and_is_synced() {
+    let th = Setup::native().start().await.init_basic().await;
+    let device = issue_dav_token(
+        &th.client,
+        json!({"name": "Zotero Desktop", "scopes": ["library_sync"]}),
+    )
+    .await;
+    let batch = largest_batch();
+    let length = batch.to_string().len();
+    assert!(
+        (PLUGIN_BATCH_BYTES - 256 * 1024..=PLUGIN_BATCH_BYTES).contains(&length),
+        "{length} bytes"
+    );
+    let token = th.client.token.clone();
+    let held = [
+        Held::open(&th, &token, &boards()).await,
+        Held::open(&th, &token, &boards()).await,
+    ];
+    check_busy(&until_busy(&th.client, &boards(), &board_of_length(SMALL + 1)).await);
+    let sync = || {
+        sync_req(
+            &th.base_url,
+            Method::POST,
+            "/library/sync",
+            &device.token,
+            Some(&batch),
+        )
+    };
+
+    let (status, answer) = sync().await;
+    let answer = String::from_utf8_lossy(&answer).into_owned();
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{answer}");
+    assert!(answer.contains("large_bodies_busy"), "{answer}");
+
+    drop(held);
+    for _ in 0..200 {
+        let (status, answer) = sync().await;
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            continue;
+        }
+        let answer = String::from_utf8_lossy(&answer).into_owned();
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let synced: serde_json::Value = serde_json::from_str(&answer).expect("a result");
+        assert_eq!(
+            (&synced["upsertedItems"], &synced["upsertedAnnotations"]),
+            (&json!(100), &json!(500)),
+            "{answer}"
+        );
+        th.teardown().await;
+        return;
+    }
+    panic!("the permits were not given back");
 }

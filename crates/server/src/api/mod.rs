@@ -360,7 +360,7 @@ pub fn router(app: &App) -> Router<App> {
         ))
         .merge(shared)
         .merge(mail_events)
-        .merge(routes.library_sync)
+        .merge(library_sync::bounded(routes.library_sync, &session_limit))
         // Enforce the limits above rather than Axum's default 2 MiB body cap.
         .layer(DefaultBodyLimit::disable())
         .route_layer(from_fn_with_state(app.clone(), guard_against_forgery))
