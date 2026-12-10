@@ -35,11 +35,9 @@ use crate::storage_quota;
 
 const SHARED_LIBRARY_DIR: &str = "Shared Library";
 const PERSONAL_LIBRARY_DIR: &str = "Library";
-/// Why an item whose file is in the Trash is not shared: the file is restored first.
-const FILE_IN_TRASH: &str = "the item's file is in the Trash: restore it to share the item";
 
 /// Result of [`Store::batch_set_library_visibility`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatchVisibilityResult {
     /// Updated items in deduplicated request order.
     pub updated: Vec<VisibleLibraryItemRow>,
@@ -414,11 +412,6 @@ async fn execute_changing_items_in_tx(
         .iter()
         .filter_map(|it| it.dav_node_id.as_deref())
         .collect();
-    if matches!(desired, LibraryVisibility::Workspace(_))
-        && crate::dav::trash::any_in_trash_in_tx(scope, &src_ids).await?
-    {
-        return Err(StoreError::InvalidInput(FILE_IN_TRASH));
-    }
     let sources: HashMap<String, DavNode> = if src_ids.is_empty() {
         HashMap::new()
     } else {
@@ -478,10 +471,18 @@ impl Store {
             }
         }
         if unique_items.is_empty() {
-            return Ok(BatchVisibilityResult::default());
+            return Ok(BatchVisibilityResult {
+                updated: Vec::new(),
+                not_found: Vec::new(),
+                zeroed_blob_paths: Vec::new(),
+            });
         }
         let mut sorted_keys = unique_items.clone();
-        sorted_keys.sort_by_cached_key(|(lib, key)| (lib.to_string(), key.as_str().to_owned()));
+        sorted_keys.sort_by(|a, b| {
+            a.0.to_string()
+                .cmp(&b.0.to_string())
+                .then_with(|| a.1.as_str().cmp(b.1.as_str()))
+        });
         self.transaction(async |scope| {
             run_visibility_batch_in_tx(
                 scope,

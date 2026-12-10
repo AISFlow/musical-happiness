@@ -262,9 +262,10 @@ async fn a_trashed_file_leaves_the_papers_until_it_is_restored() {
     test.teardown().await;
 }
 
-/// Sharing an item whose file is in its owner's Trash is refused and copies nothing: the
-/// item keeps its file and stays the owner's, so a restore brings the file back to it,
-/// and then it is shared with a copy of the file, as any item is.
+/// Sharing an item whose file is in its owner's Trash is refused and copies nothing (a
+/// file in the Trash is of no tree the share can hold, so it is not found): the item
+/// keeps its file and stays the owner's, so a restore brings the file back to it, and
+/// then it is shared with a copy of the file, as any item is.
 #[tokio::test]
 async fn an_item_whose_file_is_in_the_trash_is_not_shared() {
     let test = common::setup().await;
@@ -292,7 +293,7 @@ async fn an_item_whose_file_is_in_the_trash_is_not_shared() {
 
     let refused = share().await;
     assert!(
-        matches!(refused, Err(StoreError::InvalidInput(_))),
+        matches!(&refused, Err(StoreError::NotFound(what)) if what == "dav_node"),
         "{refused:?}"
     );
     assert_eq!(read().await.visibility, LibraryVisibility::Owner);
