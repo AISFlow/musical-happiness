@@ -14,6 +14,7 @@ import {
   isCalloutTone,
   isFileId,
   isLanguage,
+  isSuggestionMeta,
   isUserId,
   MAX_LATEX,
 } from './schema.ts';
@@ -98,8 +99,16 @@ function checkNodeAttrs(node: ProseMirrorNode): void {
       break;
   }
   for (const mark of node.marks) {
-    if (mark.type.name === 'link' && !isAllowedHref((mark.attrs as Record<string, unknown>).href)) {
+    const markAttrs = mark.attrs as Record<string, unknown>;
+    if (mark.type.name === 'link' && !isAllowedHref(markAttrs.href)) {
       throw new RangeError('Invalid link href attribute');
+    } else if (mark.type.name === 'inlineComment' && !isBlockId(markAttrs.threadId)) {
+      throw new RangeError('Invalid inlineComment threadId attribute');
+    } else if (
+      (mark.type.name === 'suggestionInsert' || mark.type.name === 'suggestionDelete') &&
+      !isSuggestionMeta(markAttrs.meta)
+    ) {
+      throw new RangeError(`Invalid ${mark.type.name} meta attribute`);
     }
   }
 }

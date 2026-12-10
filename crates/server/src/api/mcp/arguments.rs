@@ -35,12 +35,11 @@ pub(super) struct FindPeopleArguments {
 #[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum ContentKind {
-    /// Cards of boards.
     Card,
-    /// Pages of wikis.
     Page,
-    /// Units of courses.
     Unit,
+    #[serde(rename = "journal_entry")]
+    JournalEntry,
 }
 
 impl ContentKind {
@@ -50,6 +49,7 @@ impl ContentKind {
             Self::Card => "card",
             Self::Page => "page",
             Self::Unit => "unit",
+            Self::JournalEntry => "journal_entry",
         }
     }
 }

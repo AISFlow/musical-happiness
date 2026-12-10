@@ -247,7 +247,10 @@ impl App {
                         .await?;
                     counts.diaries += 1;
                 }
-                ContainerKind::Diary | ContainerKind::Course | ContainerKind::Trip => {}
+                ContainerKind::Diary
+                | ContainerKind::Course
+                | ContainerKind::Trip
+                | ContainerKind::Journal => {}
             }
         }
         Ok(())

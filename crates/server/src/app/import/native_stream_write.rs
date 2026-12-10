@@ -115,6 +115,7 @@ pub(super) fn spawn_archive_streamer(
                     combined.counts.cards += streamer.stats.counts.cards;
                     combined.counts.pages += streamer.stats.counts.pages;
                     combined.counts.units += streamer.stats.counts.units;
+                    combined.counts.journal_entries += streamer.stats.counts.journal_entries;
                     combined.counts.comments += streamer.stats.counts.comments;
                     combined
                         .inserted_block_ids
@@ -408,6 +409,7 @@ impl<'a> BoardStreamer<'a> {
             BlockType::Card => self.stats.counts.cards += 1,
             BlockType::Page => self.stats.counts.pages += 1,
             BlockType::Unit => self.stats.counts.units += 1,
+            BlockType::JournalEntry => self.stats.counts.journal_entries += 1,
             BlockType::Comment => self.stats.counts.comments += 1,
             _ => {}
         }

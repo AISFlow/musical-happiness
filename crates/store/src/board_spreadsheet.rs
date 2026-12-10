@@ -17,6 +17,9 @@ use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::Telling;
 
+mod ics_uids;
+pub mod personal_imports;
+
 /// What a write of planned cards came to.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlannedAppend {

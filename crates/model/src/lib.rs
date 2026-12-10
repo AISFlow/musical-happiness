@@ -59,7 +59,9 @@ mod graph;
 mod handle;
 mod hidden;
 mod id;
+pub mod inline_comment;
 mod invitation;
+pub mod journal;
 pub mod knowledge;
 mod linked;
 mod mail_outbox;
@@ -136,7 +138,6 @@ pub use api_token::{
     API_TOKEN_PREFIX, API_TOKEN_SHOWN_CHARS, ApiToken, ApiTokenScope, ApiTokenWorkspace,
     IssuedApiToken, MemberApiToken, NewApiToken, ParseApiTokenScopeError,
 };
-pub use archive::{ArchiveHeader, ArchiveLine};
 pub use auth::{
     AuthParamError, ChangePasswordRequest, CheckedAccount, ConfirmPasswordRequest,
     DISPLAY_NAME_MAX_LENGTH, LoginRequest, MAXIMUM_EMAIL_BYTES, MAXIMUM_PASSWORD_BYTES,
@@ -284,7 +285,6 @@ pub use diary::{
     ENTRY_WEATHER_FIELD, MonthDay, Mood, MoodChange, NewDiaryEntry, ParseDiaryDateError,
     ParseMonthDayError, ParseMoodError, entry_body_updated_at, entry_date, entry_mood,
 };
-pub use digest::{lower_hex, sha256_hex};
 pub use edu::{
     AcademicDomain, AcademicEmail, CompleteEduVerification, EduDomainRules, ParseDomainError,
     RequestEduVerification,
@@ -329,13 +329,11 @@ pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
     Invitation, InvitationMail, InvitationPreview, InvitationToken, NewInvitation,
 };
-pub use linked::{LinkedBlock, LinkedKind};
 pub use mail_outbox::{MailClass, MailError, MailKind, MailLane, MailOutcome};
 pub use mail_suppression::{
     MailEventSource, MailSuppression, MailSuppressionAddressRequest, MailSuppressionCursor,
     MailSuppressionLookup, MailSuppressionPage, MailSuppressionReason,
 };
-pub use name::{Named, required_name};
 pub use notification::{
     DueReminderKind, DueReminderTarget, Notification, NotificationFilter, NotificationKind,
     NotificationSubject, UnknownDueReminderKind, UnknownNotificationKind, UnreadNotifications,
@@ -377,7 +375,7 @@ pub use personal_data::{
     PersonalDataPackage, PersonalDataSession, PersonalDataWorkspace,
 };
 pub use problem::{InvalidInput, PROBLEM_MEDIA_TYPE, Problem, json_pointer, pointer_token};
-pub use public_link::{PublicLink, PublicLinkChange};
+pub use public_link::{PublicLink, PublicLinkChange, PublicSite, PublicSiteHit, PublicSiteShell};
 pub use reaction::{
     CardWithReactions, CommentWithReactions, EMOJI_MAX_SCALARS, Emoji, PageWithReactions,
     ParseEmojiError, REACTION_KINDS_PER_BLOCK, Reaction, UnitWithReactions,
@@ -494,7 +492,9 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use {allowlist::node_rule, diary::is_empty_entry, geo::is_geo_api_key, handle::random_handle};
+pub use {archive::ArchiveHeader, archive::ArchiveLine, digest::lower_hex, digest::sha256_hex};
 pub use {card_event::card_changes, filename::split_extension, org_admin::WorkspaceName};
 pub use {client_config::ClientConfig, comment_version::CommentVersion, deleted_item::DeletedItem};
 pub use {hidden::is_invisible_or_control, id::is_id, id::new_id, serde_util::JsonMap};
+pub use {linked::LinkedBlock, linked::LinkedKind, name::Named, name::required_name};
 pub use {public_containers::PublicContainers, workspace_entry::WorkspaceEntry};

@@ -49,9 +49,28 @@ fn json_byte_constants_match_serde_json() {
     let link_mark =
         serde_json::to_vec(&json!({"type": "link", "attrs": {"href": href}})).expect("json");
     assert_eq!(
-        LINK_MARK_SHELL_BYTES + json_str_len(href) + "link".len(),
+        canonical_mark_bytes(&CanonicalMark {
+            rank: 0,
+            name: "link",
+            attrs: vec![("href", href)],
+        }),
         link_mark.len(),
         "link mark shell bytes"
+    );
+    let meta = "01930000-0000-7000-8000-00000000d001|01930000-0000-7000-8000-00000000c001|2026-12-09T00:00:00Z";
+    let suggestion_mark = serde_json::to_vec(&json!({
+        "type": "suggestionInsert",
+        "attrs": { "meta": meta }
+    }))
+    .expect("json");
+    assert_eq!(
+        canonical_mark_bytes(&CanonicalMark {
+            rank: 6,
+            name: "suggestionInsert",
+            attrs: vec![("meta", meta)],
+        }),
+        suggestion_mark.len(),
+        "suggestion mark bytes"
     );
     let marked_text = serde_json::to_vec(&json!({
         "type": "text",

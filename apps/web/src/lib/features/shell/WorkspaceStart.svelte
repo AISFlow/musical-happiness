@@ -44,6 +44,7 @@
   const KINDS: Record<Exclude<NewKind, 'trip'>, { name: () => string; hint: () => string }> = {
     board: { name: m.new_kind_board, hint: m.new_kind_board_hint },
     wiki: { name: m.new_kind_wiki, hint: m.new_kind_wiki_hint },
+    journal: { name: m.new_kind_journal, hint: m.new_kind_journal_hint },
     course: { name: m.new_kind_course, hint: m.new_kind_course_hint },
     diary: { name: m.new_kind_diary, hint: m.new_kind_diary_hint },
   };

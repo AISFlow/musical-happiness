@@ -1,5 +1,6 @@
 //! Boards and board membership.
 
+mod error;
 mod kind;
 mod member;
 mod patch;
@@ -11,6 +12,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use error::ContainerError;
 pub use kind::{ContainerKind, ContainerKinds, ParseContainerKindError};
 pub use member::{ContainerMember, ContainerMemberPatch, MemberRef};
 pub use patch::ContainerPatch;
@@ -71,92 +73,6 @@ impl FromStr for ContainerVisibility {
             .find(|visibility| visibility.as_str() == text)
             .ok_or_else(|| ParseContainerVisibilityError(text.to_owned()))
     }
-}
-
-/// Reasons a [`Container`], or a change of one, is rejected before it is stored.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum ContainerError {
-    /// The board names no workspace.
-    #[error("empty-workspace-id")]
-    EmptyWorkspaceId,
-    /// A card property definition of the board is malformed.
-    #[error(transparent)]
-    InvalidCardProperty(#[from] CardPropertyError),
-    /// A member of the board holds U+0000, which PostgreSQL cannot store in text or
-    /// `jsonb`.
-    #[error("the {member} of the board holds the character U+0000")]
-    NulCharacter {
-        /// The member, as the API names it.
-        member: &'static str,
-    },
-    /// A new order of the card properties names a property twice.
-    #[error("the order names each property of the board once: {id:?} is named twice")]
-    PropertyNamedTwice {
-        /// The property's identifier.
-        id: String,
-    },
-    /// A new order of the card properties names a property the board does not have.
-    #[error("the order names the properties of the board: it has no {id:?}")]
-    PropertyUnknown {
-        /// The identifier the order named.
-        id: String,
-    },
-    /// A new order of the card properties leaves some of the board's properties out.
-    #[error("the order names every property of the board: {named} of its {total} are named")]
-    PropertiesLeftOut {
-        /// How many the order names.
-        named: usize,
-        /// How many the board has.
-        total: usize,
-    },
-    /// The board is stored as of another kind than it was made as.
-    #[error("a {stored} does not become a {asked}: the kind of a board never changes")]
-    KindChanges {
-        /// The kind it is.
-        stored: ContainerKind,
-        /// The kind it was to become.
-        asked: ContainerKind,
-    },
-    /// A wiki is stored as a template.
-    #[error("a wiki is no template")]
-    WikiIsTemplate,
-    /// A wiki is stored with card properties.
-    #[error("a wiki has no card properties: it holds pages and no cards")]
-    WikiHasCardProperties,
-    /// A diary is stored as a template.
-    #[error("a diary is no template")]
-    DiaryIsTemplate,
-    /// A diary is stored with card properties.
-    #[error("a diary has no card properties: it holds entries and no cards")]
-    DiaryHasCardProperties,
-    /// A diary is stored as open: there is nobody to open it to.
-    #[error("a diary is private: its visibility is `private`")]
-    DiaryNotPrivate,
-    /// A diary is stored in a workspace that is not of a user's own space.
-    #[error("a diary is of a user's own space: no other workspace has one")]
-    DiaryOffOwnSpace,
-    /// The space would have more diaries than it may, those in the trash not counted.
-    #[error("the space would have more than {limit} diaries")]
-    TooManyDiaries {
-        /// The most diaries a space may have.
-        limit: u32,
-    },
-    /// A course is stored with card properties.
-    #[error("a course has no card properties: it holds units and no cards")]
-    CourseHasCardProperties,
-    /// A trip is stored as a template.
-    #[error("a trip is no template")]
-    TripIsTemplate,
-    /// A trip is stored with card properties.
-    #[error("a trip has no card properties: it holds travel plans and no cards")]
-    TripHasCardProperties,
-    /// `dueDatePropertyId` names no `date` card property of the board.
-    #[error("dueDatePropertyId must name a date property of the board")]
-    InvalidDueDateProperty,
-    /// `doneWhen` names no `select`, `multiSelect` or `checkbox` property, or names an
-    /// option not belonging to that property.
-    #[error("doneWhen must name a select, multiSelect or checkbox property and its options")]
-    InvalidDoneWhen,
 }
 
 /// A board: a set of blocks and the property definitions of its cards.
@@ -349,6 +265,10 @@ impl Container {
             ContainerKind::Trip => (
                 Some(ContainerError::TripIsTemplate),
                 Some(ContainerError::TripHasCardProperties),
+            ),
+            ContainerKind::Journal => (
+                Some(ContainerError::JournalIsTemplate),
+                Some(ContainerError::JournalHasCardProperties),
             ),
         };
         if let Some(refused) = is_template.filter(|_| self.is_template) {
