@@ -40,12 +40,15 @@ const PRESSED_ON_ITS_OWN = 'a, button, input, select, textarea, [contenteditable
  * `LONG_PRESS_MS` calls `onLongPress`, in place of the browser's own menu of
  * the press. The click that ends the press is kept from what was pressed. A
  * finger that moves scrolls as before; a mouse and a pen press as before; and
- * so does a finger on a link or a control inside (`PRESSED_ON_ITS_OWN`).
+ * so does a finger on a link or a control inside (`PRESSED_ON_ITS_OWN`). Only
+ * the finger that pressed moves the press: a mouse that moves meanwhile (WebKit
+ * moves its own under the page as the page scrolls) leaves it as it is.
  */
 export function longPress(onLongPress: () => void): (element: HTMLElement) => () => void {
   return (element) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let origin: { x: number; y: number } | undefined;
+    // Where the finger pressed, and which pointer it is.
+    let origin: { x: number; y: number; pointer: number } | undefined;
     // A long press answered: the browser's menu of it is kept from the reader until
     // another press, and the click that ends it from what was pressed.
     let menuKept = false;
@@ -64,7 +67,7 @@ export function longPress(onLongPress: () => void): (element: HTMLElement) => ()
       if (event.pointerType !== 'touch') return;
       if (event.target instanceof Element && event.target.closest(PRESSED_ON_ITS_OWN)) return;
       stop();
-      origin = { x: event.clientX, y: event.clientY };
+      origin = { x: event.clientX, y: event.clientY, pointer: event.pointerId };
       timer = setTimeout(() => {
         stop();
         menuKept = true;
@@ -73,7 +76,7 @@ export function longPress(onLongPress: () => void): (element: HTMLElement) => ()
       }, LONG_PRESS_MS);
     };
     const move = (event: PointerEvent): void => {
-      if (!origin) return;
+      if (origin?.pointer !== event.pointerId) return;
       if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > LONG_PRESS_SLOP) stop();
     };
     // The browser took the finger over: no click ends the press, so none is kept from
