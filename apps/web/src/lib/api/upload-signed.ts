@@ -15,6 +15,7 @@ import type { Schemas } from './convert.ts';
 import type { Http } from './http.ts';
 import { underWorkspace } from './requests.ts';
 import { uploadName } from './upload-name.ts';
+import { pause, waitBefore, whenThereIsRoom } from './upload-slot.ts';
 
 type SignedPut = Schemas['SignedPut'];
 
@@ -23,19 +24,6 @@ const PART_TRIES = 3;
 const PART_PAUSE = 500;
 /** How many parts are signed at once: the server signs at most 32. */
 const SIGNED_AT_ONCE = 32;
-
-const pause = (milliseconds: number, signal: AbortSignal | undefined): Promise<void> =>
-  new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, milliseconds);
-    signal?.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer);
-        reject(signal.reason as Error);
-      },
-      { once: true },
-    );
-  });
 
 /** What the bucket answered `request`: its status, and the `ETag` of a part. */
 async function sendToBucket(
@@ -155,13 +143,27 @@ async function sendParts(
   return etags;
 }
 
-/** The longest the commit waits for another commit of the upload to end. */
-const COMMIT_WAITS = 3;
+/** How long a commit whose answer may yet be the file is sent again for. */
+const COMMIT_SENT_FOR = 3 * 60 * 1000;
 
 /**
- * Commits `uploadId` with `etags`. Another commit of it at work (a commit sent again
- * after one that met no answer) is waited for, as `Retry-After` says, and asked again:
- * it answers with the file the first made.
+ * Whether the commit that failed with `error` may yet make the file, sent again as it
+ * was: it met no answer (the file may be made already), a fault that may pass, or
+ * 429 `uploads_busy` (another commit of the upload at work, or a wait for a turn).
+ * Any other answer is the last word on the upload.
+ */
+const mayYetCommit = (error: unknown): error is BackendError =>
+  error instanceof BackendError &&
+  (error.status === 0 ||
+    [500, 502, 503, 504].includes(error.status) ||
+    (error.status === 429 && error.reason === 'uploads_busy'));
+
+/**
+ * Commits `uploadId` with `etags`, and again with the same after a failure that may
+ * pass (`mayYetCommit`), after the wait `Retry-After` asks and a longer one each time,
+ * until `COMMIT_SENT_FOR` is up: a commit sent again after one that made the file
+ * answers with that file, so an answer that was lost costs nothing, and what reached
+ * the bucket is not sent a second time for a fault that passes.
  */
 async function commit(
   http: Http,
@@ -170,7 +172,8 @@ async function commit(
   etags: string[],
   signal: AbortSignal | undefined,
 ): Promise<Schemas['SignedFile']> {
-  for (let waits = 0; ; waits += 1) {
+  const deadline = performance.now() + COMMIT_SENT_FOR;
+  for (let tries = 0; ; tries += 1) {
     try {
       return await http.request<Schemas['SignedFile']>(
         underWorkspace('/signed-uploads/{uploadId}/commit'),
@@ -178,15 +181,20 @@ async function commit(
         { method: 'POST', json: { etags } satisfies Schemas['CommitSignedUpload'] },
       );
     } catch (error) {
-      const busy =
-        error instanceof BackendError && error.status === 429 && error.reason === 'uploads_busy';
-      if (!busy || waits >= COMMIT_WAITS) throw error;
-      await pause((error.retryAfter ?? 5) * 1000, signal);
+      if (!mayYetCommit(error)) throw error;
+      const wait = waitBefore(error, tries, deadline);
+      if (wait === undefined) throw error;
+      await pause(wait, signal);
     }
   }
 }
 
-/** Uploads a file of the board `containerId` to the bucket itself, and commits it. */
+/**
+ * Uploads a file of the board `containerId` to the bucket itself, and commits it. Only
+ * the opening waits for room (`whenThereIsRoom`): a commit the server was too busy for
+ * until its time was up fails the upload, and is not answered by opening another, which
+ * could make the file twice.
+ */
 export async function uploadSigned(
   http: Http,
   { workspaceId, containerId }: { workspaceId: string; containerId: string },
@@ -196,20 +204,22 @@ export async function uploadSigned(
   const { signal, onProgress } = options;
   signal?.throwIfAborted();
   const name = uploadName(file);
-  const opened = await http.request<Schemas['OpenedSignedUpload']>(
-    underWorkspace('/signed-uploads'),
-    { workspaceId },
-    {
-      method: 'POST',
-      json: {
-        containerId,
-        name,
-        size: file.size,
-        contentType: file.type,
-      } satisfies Schemas['NewSignedUpload'],
-      signal,
-    },
-  );
+  const open = (): Promise<Schemas['OpenedSignedUpload']> =>
+    http.request<Schemas['OpenedSignedUpload']>(
+      underWorkspace('/signed-uploads'),
+      { workspaceId },
+      {
+        method: 'POST',
+        json: {
+          containerId,
+          name,
+          size: file.size,
+          contentType: file.type,
+        } satisfies Schemas['NewSignedUpload'],
+        signal,
+      },
+    );
+  const opened = await whenThereIsRoom(open, signal);
   let committing = false;
   try {
     let etags: string[] = [];
@@ -234,8 +244,9 @@ export async function uploadSigned(
       contentType: opened.contentType,
     };
   } catch (error) {
-    // A commit that met no answer may have made the file: it is not given up then.
-    if (!(committing && error instanceof BackendError && error.status === 0)) {
+    // Given up when the reader gave it up, or the answer was the last word on it. A
+    // commit that may yet have made the file is left: the server ends what stays open.
+    if (!(committing && mayYetCommit(error))) {
       void cancelQuietly(http, workspaceId, opened.id);
     }
     throw error;
