@@ -15,7 +15,12 @@ import ReconsentBanner from '$lib/features/account/ReconsentBanner.svelte';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import type { LegalPolicy } from '$lib/logic/legal-links.ts';
 import { emptyName } from '$lib/logic/person-names.ts';
-import type { CollectionNotice, PersonalDataPackage, User } from '$lib/state/backend.ts';
+import {
+  BackendError,
+  type CollectionNotice,
+  type PersonalDataPackage,
+  type User,
+} from '$lib/state/backend.ts';
 
 afterEach(() => {
   cleanup();
@@ -136,6 +141,106 @@ describe('PersonalPrivacySection', () => {
 
     render(PersonalPrivacySection, { props });
     expect(screen.queryByTestId('export-personal-archive-contents')).toBeNull();
+  });
+
+  it('describes the archive button by what the archive holds', () => {
+    render(PersonalPrivacySection, {
+      props: {
+        me: SAMPLE_ME,
+        locale: 'en',
+        timeZone: 'UTC',
+        exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
+        exportPersonalArchive: () => Promise.resolve(new Blob()),
+        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
+      },
+    });
+    expect(screen.getByTestId('export-personal-archive')).toHaveAccessibleDescription(
+      /the boards, wikis, journals, courses and trips you can read now/,
+    );
+  });
+
+  it('offers an archive that holds too much a space at a time, not again whole', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const tooLong = new BackendError(503, { reason: 'personal_export_too_long' });
+    const exportPersonalArchive = vi.fn((workspaceId?: string) =>
+      workspaceId === 'ws-large' ? Promise.reject(tooLong) : Promise.resolve(new Blob()),
+    );
+    exportPersonalArchive.mockRejectedValueOnce(tooLong);
+    render(PersonalPrivacySection, {
+      props: {
+        me: SAMPLE_ME,
+        locale: 'en',
+        timeZone: 'UTC',
+        exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
+        exportPersonalArchive,
+        archiveSpaces: [
+          { id: 'ws-own', name: 'My space' },
+          { id: 'ws-large', name: 'Lab' },
+        ],
+        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('export-personal-archive'));
+    const parts = await screen.findByTestId('export-archive-parts');
+    expect(parts).toHaveTextContent('Download it one space at a time instead');
+    expect(parts).not.toHaveTextContent(/try again/i);
+    expect(screen.queryByTestId('export-personal-data-problem')).toBeNull();
+    expect(screen.getByTestId('export-personal-archive')).toBeDisabled();
+    const buttons = screen.getAllByTestId('export-archive-part');
+    expect(buttons.map((button) => button.textContent.trim())).toEqual([
+      'Download My space (.zip)',
+      'Download Lab (.zip)',
+    ]);
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Download My space (.zip)' }));
+    expect(await screen.findByTestId('export-personal-archive-done')).toHaveTextContent(
+      'Downloaded the archive of My space (.zip).',
+    );
+    expect(exportPersonalArchive).toHaveBeenLastCalledWith('ws-own');
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Download Lab (.zip)' }));
+    expect(await screen.findByTestId('export-personal-data-problem')).toHaveTextContent(
+      "Lab holds too much for one archive. Export what it holds one item at a time, from each item's menu.",
+    );
+    expect(exportPersonalArchive).toHaveBeenLastCalledWith('ws-large');
+    expect(exportPersonalArchive).toHaveBeenCalledTimes(3);
+  });
+
+  it('confirms the password for a space’s part and downloads that part', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const exportPersonalArchive = vi
+      .fn<(workspaceId?: string) => Promise<Blob>>()
+      .mockRejectedValueOnce(new BackendError(503, { reason: 'personal_export_too_long' }))
+      .mockRejectedValueOnce(new BackendError(403, { reason: 'password_confirmation_required' }))
+      .mockResolvedValue(new Blob());
+    const confirmPassword = vi.fn(() => Promise.resolve());
+    render(PersonalPrivacySection, {
+      props: {
+        me: SAMPLE_ME,
+        locale: 'en',
+        timeZone: 'UTC',
+        exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
+        exportPersonalArchive,
+        archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
+        confirmPassword,
+        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('export-personal-archive'));
+    await fireEvent.click(await screen.findByTestId('export-archive-part'));
+    const form = await screen.findByTestId('export-archive-step-up');
+    await fireEvent.input(screen.getByLabelText('Current password'), {
+      target: { value: 'secret' },
+    });
+    await fireEvent.submit(form);
+    expect(await screen.findByTestId('export-personal-archive-done')).toHaveTextContent(
+      'Downloaded the archive of Lab (.zip).',
+    );
+    expect(exportPersonalArchive.mock.calls).toEqual([[undefined], ['ws-lab'], ['ws-lab']]);
   });
 });
 
