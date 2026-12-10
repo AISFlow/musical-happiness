@@ -1,6 +1,8 @@
 //! What an organization's plan refuses: `403 plan_limit`, which names the capability for
 //! the organization's own people, and the `429 form_quota` whoever answers its form is
-//! told, which says nothing of its plan.
+//! told, which says nothing of its plan. Also the refusals for want of the server's room
+//! (`uploads_busy`, `large_bodies_busy`, `server_imports_busy`): each a 429 with the
+//! `Retry-After` to send the same request again after, nothing having been done.
 
 use fvoci_model::Capability;
 use fvoci_store::OverPlan;

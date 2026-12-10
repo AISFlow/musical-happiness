@@ -6,8 +6,8 @@ import MigrationHubScreen, {
 } from '$lib/features/migration-hub/MigrationHubScreen.svelte';
 import SoftLandingLaunchpad from '$lib/features/migration-hub/SoftLandingLaunchpad.svelte';
 import { SOURCE_PILL_ORDER } from '$lib/features/migration-hub/concept-bridge.ts';
-import type { ContainerPlace } from '$lib/logic/urls.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
+import type { ContainerPlace } from '$lib/logic/urls.ts';
 import { BackendError } from '$lib/state/backend.ts';
 import type { PreparedMigrationUpload } from '$lib/state/migration-types.ts';
 

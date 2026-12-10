@@ -15,7 +15,7 @@ import type { BackendError } from '../state/backend.ts';
 import { waitToResend } from './large-bodies.ts';
 
 /** The reason of the refusal. */
-export const SERVER_IMPORTS_BUSY = 'server_imports_busy';
+const SERVER_IMPORTS_BUSY = 'server_imports_busy';
 
 /** The first wait when the server names none, in seconds. */
 const FIRST_WAIT_SECONDS = 10;
@@ -24,7 +24,7 @@ const FIRST_WAIT_SECONDS = 10;
 const LONGEST_WAIT_SECONDS = 60;
 
 /** How long after the first refusal a request is still sent again, in milliseconds. */
-export const GIVE_UP_AFTER_MS = 3 * 60_000;
+const GIVE_UP_AFTER_MS = 3 * 60_000;
 
 /**
  * Milliseconds that only go forward, also while the device sleeps: `performance.now()`
