@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 
 use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
 use crate::fake_web::FakeWeb;
+use crate::form_headers::first_answer_to_a_waiting_form;
 use crate::own_space::workspaces_and_own;
 use crate::reader::with_a_site;
 
@@ -592,6 +593,36 @@ async fn an_import_of_a_user_running_one_is_refused_before_its_file_is_read() {
     )
     .await
     .check_ok();
+    ts.teardown().await;
+}
+
+/// An import refused before its file is read asks a client that waits to be told it may
+/// send it (`Expect: 100-continue`) for nothing: it is answered at once, and no part of
+/// the body is read to be thrown away, for a user running one as for a file that says
+/// it is past its bound. The bound on a form's headers (`bounded_form`) reads it no
+/// sooner.
+#[tokio::test]
+async fn an_import_refused_unread_asks_a_waiting_client_for_nothing() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let me = ts.client.me().await;
+    let imports = [
+        ("/reader/import-opml", 4 << 20),
+        ("/reader/import-bookmarks", 16 << 20),
+        ("/catalogs/import-places", 16 << 20),
+    ];
+    let running = ts.app.start_import(&me.id).expect("a place");
+    for (to, _) in imports {
+        let path = format!("{TEST_WS}{to}");
+        let first = first_answer_to_a_waiting_form(&ts, &Method::POST, &path, BOUNDARY, 512).await;
+        assert!(first.starts_with("HTTP/1.1 429"), "{to}: {first}");
+    }
+    drop(running);
+    for (to, max_bytes) in imports {
+        let path = format!("{TEST_WS}{to}");
+        let past = max_bytes + (64 << 10) + 1;
+        let first = first_answer_to_a_waiting_form(&ts, &Method::POST, &path, BOUNDARY, past).await;
+        assert!(first.starts_with("HTTP/1.1 413"), "{to}: {first}");
+    }
     ts.teardown().await;
 }
 
