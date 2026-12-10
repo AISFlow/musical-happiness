@@ -3,7 +3,9 @@
 //! another length, type or time, a second `PUT`) are asked of real buckets in
 //! `tests/r2_conformance.rs`.
 
-use fvoci_model::{ContainerMember, ContainerVisibility, SignedUpload, Workspace, new_id};
+use fvoci_model::{
+    Container, ContainerMember, ContainerVisibility, SignedUpload, Workspace, new_id,
+};
 use fvoci_server::auth::now_millis;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -194,11 +196,23 @@ async fn signed_upload_of_another_organization_is_not_found() {
         .create_organization("other-signed-org", &other_ws)
         .await
         .expect("another organization");
+    let theirs = ts.app.store().for_org(&other_org).expect("its store");
+    let mut board = Container {
+        id: new_id(),
+        workspace_id: other_ws.id.clone(),
+        visibility: ContainerVisibility::Open,
+        title: "theirs".to_owned(),
+        ..Container::default()
+    };
+    theirs
+        .insert_container(&mut board, &me.id)
+        .await
+        .expect("a board of theirs");
     let now = now_millis();
     let upload = SignedUpload {
         id: new_id(),
         user_id: me.id.clone(),
-        container_id: new_id(),
+        container_id: board.id.clone(),
         name: "theirs.txt".to_owned(),
         size: 5,
         content_type: "text/plain".to_owned(),
@@ -210,10 +224,7 @@ async fn signed_upload_of_another_organization_is_not_found() {
         sweep_after: now + 3_600_000,
         ..SignedUpload::default()
     };
-    ts.app
-        .store()
-        .for_org(&other_org)
-        .expect("its store")
+    theirs
         .open_signed_upload(&upload, 1 << 30, now + 7_200_000)
         .await
         .expect("an upload of the other organization");
