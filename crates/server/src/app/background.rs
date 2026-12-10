@@ -153,6 +153,11 @@ pub(crate) fn start_claimed(claim: Claim) -> Result<Slot, AppError> {
     claim.start().map_err(import_busy)
 }
 
+/// How long a client is asked to wait before it sends an import the server had no room
+/// for again, in seconds: an import holds its place for seconds to minutes, and the
+/// client waits longer each time it is refused (`apps/web/src/lib/api/import-room.ts`).
+const IMPORTS_BUSY_RETRY_AFTER_SECONDS: u64 = 10;
+
 /// The 429 of an import refused for `busy`, with its reason.
 fn import_busy(busy: Busy) -> AppError {
     match busy {
@@ -160,9 +165,39 @@ fn import_busy(busy: Busy) -> AppError {
             "an import of yours is running; try again when it is done",
             Reason::ImportRunning,
         ),
-        Busy::Server => AppError::limited(
-            "the server runs as many imports as it may; try again later",
-            Reason::ServerImportsBusy,
-        ),
+        Busy::Server => AppError::imports_busy(IMPORTS_BUSY_RETRY_AFTER_SECONDS),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::header::RETRY_AFTER;
+    use axum::http::{HeaderValue, StatusCode};
+    use axum::response::IntoResponse as _;
+
+    use super::{Busy, IMPORTS_BUSY_RETRY_AFTER_SECONDS, import_busy};
+
+    /// The server's own lack of room tells the client when to send the import again, so
+    /// that it can do so while its reader sees it importing; the reader's own import
+    /// running asks for no wait, since only its end frees the place.
+    #[test]
+    fn an_import_the_server_has_no_room_for_says_when_to_send_it_again() {
+        let server = import_busy(Busy::Server).into_response();
+        assert_eq!(server.status(), StatusCode::TOO_MANY_REQUESTS);
+        let wait = server.headers().get(RETRY_AFTER).map(HeaderValue::as_bytes);
+        assert_eq!(
+            wait,
+            Some(IMPORTS_BUSY_RETRY_AFTER_SECONDS.to_string().as_bytes()),
+            "{:?}",
+            server.headers()
+        );
+
+        let user = import_busy(Busy::User).into_response();
+        assert_eq!(user.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(
+            user.headers().get(RETRY_AFTER).is_none(),
+            "{:?}",
+            user.headers()
+        );
     }
 }

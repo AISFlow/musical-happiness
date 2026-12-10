@@ -67,6 +67,18 @@ impl AppError {
         error
     }
 
+    /// A 429 error with `Retry-After` when the server runs as many imports as it may
+    /// (`max_concurrent_imports`): nothing was done, and the upload an import names stays.
+    pub(crate) fn imports_busy(retry_after_seconds: u64) -> Self {
+        let mut error = Self::new(
+            ErrorKind::RateLimited,
+            "the server runs as many imports as it may; try again later",
+        )
+        .with_reason(Reason::ServerImportsBusy);
+        error.more().retry_after = Some(retry_after_seconds.max(1));
+        error
+    }
+
     /// A 429 error with `Retry-After` for a JSON body over 64 KiB while its account, or
     /// the server, reads and decodes as many as it may.
     pub fn large_bodies_busy(retry_after_seconds: u64) -> Self {
