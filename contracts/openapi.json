@@ -61943,7 +61943,7 @@
     },
     "/api/v1/w/{workspaceId}/signed-uploads/{uploadId}": {
       "delete": {
-        "description": "Gives up an upload that was not committed: it no longer counts against the user's\nopen uploads or the organization's storage, and what was sent to the bucket is\nremoved once its URLs have ended. An upload committed or closed already is left as it\nis. 429 (`uploads_busy`) while a commit holds it.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "description": "Gives up an upload that was not committed: it no longer counts against the user's\nopen uploads or the organization's storage, and what was sent to the bucket is\nremoved once its URLs have ended. An upload committed or closed already is left as it\nis. It is given up under the workspace it was opened in, whatever became of its board\nsince: 404 under another, or by a token that does not reach it. 429 (`uploads_busy`)\nwhile a commit holds it. 204 says it is closed: a cancel that failed is sent again.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "cancelSignedUpload",
         "parameters": [
           {
@@ -61999,7 +61999,7 @@
     },
     "/api/v1/w/{workspaceId}/signed-uploads/{uploadId}/commit": {
       "post": {
-        "description": "Makes the object the browser sent a file of the board. The server completes a file\nsent in parts with their `ETag`s, then reads the object once: its length must be the\none asked for, and its text is read as for `tusPatch`. The file is recorded with its\ncontent, which the organization stores once. Any other object is refused with 409 and\nremoved, and the upload is closed. A commit sent again after one that made the file\nanswers with the same file.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "description": "Makes the object the browser sent a file of the board. The server completes a file\nsent in parts with their `ETag`s, then reads the object once: its length must be the\none asked for, and its text is read as for `tusPatch`. The file is recorded with its\ncontent, which the organization stores once. Any other object is refused with 409 and\nremoved, and the upload is closed. The parts the first commit names are the upload's:\na commit that names others is refused with 409, and the upload stays open. A commit\nsent again after one that made the file answers with the same file; one that met no\nanswer, or 429 or a fault of the server's, is sent again as it was.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "commitSignedUpload",
         "parameters": [
           {
@@ -62042,6 +62042,16 @@
             },
             "description": "The file the upload was made."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The parts are not as many as the file has; the upload is closed."
+          },
           "409": {
             "content": {
               "application/problem+json": {
@@ -62050,7 +62060,17 @@
                 }
               }
             },
-            "description": "The object is not the file asked for, or another commit holds the upload."
+            "description": "The object is not the file asked for and the upload is closed, or the parts are not those the first commit named."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Another commit holds the upload, or as many commits are at work as the server lets in (`uploads_busy`; retry after `Retry-After`)."
           },
           "default": {
             "content": {

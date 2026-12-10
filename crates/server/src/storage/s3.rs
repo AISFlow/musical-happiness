@@ -14,6 +14,7 @@ use object_store::{
     BackoffConfig, ClientConfigKey, GetOptions, GetRange, ObjectStore, ObjectStoreExt as _,
     PutMode, PutOptions, PutPayload, RetryConfig,
 };
+use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 
 use self::r2_guard::{
@@ -21,10 +22,9 @@ use self::r2_guard::{
 };
 use self::requests::{BucketRequests, Reach};
 use self::watched::{WatchedStream, WatchedWriter};
-use super::measure::measured;
 use super::{ObjectListing, OpenedFile, StorageError, StoredObject, UNANSWERED_FOR};
 use crate::config::{PublicBucket, S3Config};
-use crate::metrics::{FilesBackend, FilesOperation, Metrics};
+use crate::metrics::Metrics;
 
 pub use self::presign::{SIGNED_REQUEST_LIFETIME, SignedRequest};
 pub use self::r2_guard::validate_r2_part_sizes;
@@ -63,6 +63,7 @@ pub struct S3Files {
     region: String,
     /// Whether a new object is asked to be encrypted (`server_side_encryption`).
     encrypts: bool,
+    commits: multipart::CommitRoom,
 }
 
 impl S3Files {
@@ -173,6 +174,7 @@ impl S3Files {
             public,
             region,
             encrypts: config.server_side_encryption,
+            commits: multipart::CommitRoom::default(),
         })
     }
 
@@ -221,25 +223,6 @@ impl S3Files {
         }
     }
 
-    /// Sets multipart metrics alone when an outer `FileBackend::Faulty` wrapper owns
-    /// non-multipart operation measurement.
-    #[cfg(feature = "test-util")]
-    pub(super) fn measured_multipart(self, multipart_metrics: Metrics) -> Self {
-        Self {
-            multipart_metrics,
-            ..self
-        }
-    }
-
-    /// Runs `work`, the step `operation` of an upload in parts, measured.
-    async fn measure<T>(
-        &self,
-        operation: FilesOperation,
-        work: impl Future<Output = Result<T, StorageError>>,
-    ) -> Result<T, StorageError> {
-        measured(&self.multipart_metrics, FilesBackend::S3, operation, work).await
-    }
-
     /// The object key of a stored path: the configured prefix followed by the path.
     ///
     /// Characters that are not allowed in a key segment are percent-encoded by `object_store`.
@@ -272,24 +255,53 @@ impl S3Files {
             .await
     }
 
-    /// Puts `payload` at `key` only if no object is there (`If-None-Match: *`).
+    /// Puts `payload` at `key` only if no object is there (`If-None-Match: *`). The store
+    /// may have taken a write whose answer was lost: the request sent again, by
+    /// `object_store` after a fault or by a caller after a failure, is then refused for
+    /// the object the first one made. So an object found there is read back, and one
+    /// that is `payload` byte for byte ([`S3Files::holds`]) is the write done. Any other
+    /// object is kept and refused.
     async fn put_new(
         &self,
         key: &Path,
         path: &str,
         payload: PutPayload,
     ) -> Result<(), StorageError> {
+        let sent = payload.clone();
         match self
             .store
             .put_opts(key, payload, PutOptions::from(PutMode::Create))
             .await
         {
             Ok(_) => Ok(()),
+            Err(object_store::Error::AlreadyExists { .. }) if self.holds(key, &sent).await? => {
+                Ok(())
+            }
             Err(object_store::Error::AlreadyExists { .. }) => {
                 Err(StorageError::AlreadyExists(path.to_owned()))
             }
             Err(error) => Err(StorageError::ObjectStore(error)),
         }
+    }
+
+    /// Whether the object at `key` is `sent`: of its exact length, and of its SHA-256,
+    /// which is read from the bytes themselves (no store's `ETag` is trusted for it).
+    async fn holds(&self, key: &Path, sent: &PutPayload) -> Result<bool, StorageError> {
+        let found = match self.store.get(key).await {
+            Ok(found) => found,
+            Err(object_store::Error::NotFound { .. }) => return Ok(false),
+            Err(error) => return Err(StorageError::ObjectStore(error)),
+        };
+        if u64::try_from(sent.content_length()).ok() != Some(found.meta.size) {
+            return Ok(false);
+        }
+        let (mut stored, mut ours) = (Sha256::new(), Sha256::new());
+        let mut stream = found.into_stream();
+        while let Some(chunk) = stream.next().await {
+            stored.update(chunk.map_err(StorageError::ObjectStore)?);
+        }
+        sent.iter().for_each(|chunk| ours.update(chunk));
+        Ok(stored.finalize() == ours.finalize())
     }
 
     /// Stores what `reader` yields at `path`, where no object may be. What fits in one
@@ -400,10 +412,10 @@ impl S3Files {
                     .map_err(|error| convert(error, path))
             })
             .await?;
-        let size = result.meta.size;
+        let (size, etag) = (result.meta.size, result.meta.e_tag.clone());
         let stream =
             WatchedStream::new(result.into_stream(), Arc::clone(&self.failure_epoch)).boxed();
-        Ok(OpenedFile { stream, size })
+        Ok(OpenedFile { stream, size, etag })
     }
 
     pub(super) async fn copy(&self, from: &str, to: &str) -> Result<(), StorageError> {

@@ -69,7 +69,7 @@ pub(super) enum Written {
 
 /// How long the object of a write that failed is left before it is removed: what the
 /// storage took with its answer lost is there by then.
-const WRITE_SETTLE_MILLIS: i64 = 60 * 60 * 1000;
+pub(crate) const WRITE_SETTLE_MILLIS: i64 = 60 * 60 * 1000;
 
 /// The longest a write or a copy of an object may take before it is given up: an upload
 /// session's life, well within [`WRITING_GRACE_MILLIS`], so that no write goes on

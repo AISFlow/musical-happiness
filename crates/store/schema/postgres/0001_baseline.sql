@@ -3764,14 +3764,20 @@ CREATE TABLE signed_uploads (
     id uuid NOT NULL,
     user_id uuid NOT NULL,
     container_id uuid NOT NULL,
+    -- The workspace and the kind of the board when the upload was asked for: what a
+    -- request must reach to give it up, also once the board is gone.
+    workspace_id uuid NOT NULL,
+    container_kind text NOT NULL,
     name text NOT NULL,
     size bigint NOT NULL,
     content_type text NOT NULL,
     blob_id uuid NOT NULL,
     path text NOT NULL,
     -- The upload in parts the server opened for a file of more than one part; '' for one
-    -- sent whole.
+    -- sent whole, and for a longer one until the store has opened its upload.
     multipart_id text NOT NULL DEFAULT '',
+    -- The ETags of the parts, in order, that the first commit named; NULL until one begins.
+    manifest jsonb,
     reservation_id uuid,
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL,
@@ -3784,6 +3790,10 @@ CREATE TABLE signed_uploads (
     completed_file_id text NOT NULL DEFAULT '',
     CONSTRAINT signed_uploads_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT signed_uploads_size_check CHECK (size >= 0),
+    CONSTRAINT signed_uploads_container_kind_check
+        CHECK (container_kind IN ('board', 'wiki', 'diary', 'course', 'trip', 'journal')),
+    CONSTRAINT signed_uploads_manifest_check
+        CHECK (manifest IS NULL OR jsonb_typeof(manifest) = 'array'),
     CONSTRAINT signed_uploads_content_type_check CHECK (char_length(content_type) <= 255),
     CONSTRAINT signed_uploads_signed_until_check CHECK (signed_until <= expires_at + interval '5 minutes'),
     CONSTRAINT signed_uploads_lease_check CHECK ((commit_lease IS NULL) = (committing_since IS NULL)),
@@ -3808,16 +3818,18 @@ CREATE FUNCTION signed_uploads_target_of_its_organization() RETURNS trigger
     AS $$
 BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM containers WHERE id = NEW.container_id AND org_id = NEW.org_id
+        SELECT 1 FROM containers
+        WHERE id = NEW.container_id AND org_id = NEW.org_id
+          AND workspace_id = NEW.workspace_id AND kind = NEW.container_kind
     ) THEN
         RAISE foreign_key_violation USING
-            MESSAGE = 'the board of a signed upload is not one of its organization';
+            MESSAGE = 'the board of a signed upload is not one of its organization, workspace and kind';
     END IF;
     RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION signed_uploads_target_of_its_organization() FROM PUBLIC;
 CREATE TRIGGER signed_uploads_target_of_its_organization
-    BEFORE INSERT OR UPDATE OF container_id, org_id ON signed_uploads
+    BEFORE INSERT OR UPDATE OF container_id, org_id, workspace_id, container_kind ON signed_uploads
     FOR EACH ROW EXECUTE FUNCTION signed_uploads_target_of_its_organization();
 ALTER TABLE signed_uploads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE signed_uploads FORCE ROW LEVEL SECURITY;

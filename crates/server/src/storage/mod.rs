@@ -357,12 +357,11 @@ impl FileBackend {
             })
             .await;
         self.observe_s3_result(&result);
-        let OpenedFile { stream, size } = result?;
-        let stream = match self.metrics() {
-            Some((metrics, backend)) => measure::counting_failures(stream, metrics, backend),
-            None => stream,
-        };
-        Ok(OpenedFile { stream, size })
+        let mut opened = result?;
+        if let Some((metrics, backend)) = self.metrics() {
+            opened.stream = measure::counting_failures(opened.stream, metrics, backend);
+        }
+        Ok(opened)
     }
 
     /// Copies the file at `from` to `to`, where no file may be.

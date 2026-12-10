@@ -32,11 +32,13 @@ const S3_PATH: &str = "/cdn-cgi/local/r2/s3";
 const DEFAULT_PORT: u16 = 26_955;
 
 /// The tests of what the simulator does not do, which run on the real bucket alone:
-/// it completes an upload in parts over an object whatever `If-None-Match` says, and
-/// answers `ListMultipartUploads` with 501.
+/// it names a part by an opaque string where R2 names it by its MD5, completes an
+/// upload in parts over an object whatever `If-None-Match` says, and answers
+/// `ListMultipartUploads` with 501.
 const UNSIMULATED: &[&str] = &[
+    "a_completed_upload_is_known_by_the_etag_its_parts_make",
     "a_completion_over_an_object_is_refused_and_the_object_kept",
-    "uploads_in_parts_left_open_are_listed_for_the_sweep",
+    "uploads_in_parts_left_open_are_listed_by_key_and_ended_by_the_listed_identifier",
 ];
 
 /// How long the simulator may take to answer once started.

@@ -1,11 +1,12 @@
 //! What the S3 backend sends, against a bucket that answers as the test says: where its
-//! own requests go, what a signed `PUT` asks for, and how a completion that met no answer
-//! or answers slowly ends.
+//! own requests go, what a signed `PUT` asks for, how a completion that met no answer or
+//! answers slowly ends, and how a create the store took but answered with a fault does.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use bytes::Bytes;
 use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
@@ -32,13 +33,26 @@ enum Completion {
     After { seconds: u64 },
 }
 
-/// A bucket that answers completions in turn and a `HEAD` with the object it holds,
-/// speaking HTTP/1.1 itself (the storage layer names no HTTP crate), one request to a
-/// connection.
+/// How the bucket answers the `PUT` of an object.
+#[derive(Clone, Copy)]
+enum Put {
+    /// A fault of the store's, which may have taken the object all the same.
+    Fault,
+    /// An object is at the key (`If-None-Match: *` fails).
+    Taken,
+}
+
+/// A bucket that answers completions and `PUT`s in turn, a `HEAD` with the object it
+/// holds and a `GET` with its bytes, speaking HTTP/1.1 itself (the storage layer names
+/// no HTTP crate), one request to a connection.
+#[derive(Default)]
 struct FakeBucket {
     completions: Mutex<VecDeque<Completion>>,
     /// The length and `ETag` of the object at every key, if one is there.
     object: Option<(u64, &'static str)>,
+    puts: Mutex<VecDeque<Put>>,
+    /// The bytes of the object at every key, if a `GET` finds one.
+    stored: Option<&'static [u8]>,
 }
 
 /// Reads a request of `stream`, its body read and dropped: its method and its target.
@@ -115,6 +129,27 @@ async fn answer(bucket: &FakeBucket, stream: &mut TcpStream) -> std::io::Result<
             }
         };
     }
+    if method == "PUT" {
+        let next = bucket
+            .puts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop_front();
+        let status = match next {
+            Some(Put::Taken) => "412 Precondition Failed",
+            Some(Put::Fault) | None => "500 Internal Server Error",
+        };
+        return stream.write_all(plain(status).as_bytes()).await;
+    }
+    if let ("GET", Some(stored)) = (method.as_str(), bucket.stored) {
+        let head = format!(
+            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\netag: \"stored\"\r\n\
+             last-modified: Thu, 10 Dec 2026 12:00:00 GMT\r\nconnection: close\r\n\r\n",
+            stored.len()
+        );
+        stream.write_all(head.as_bytes()).await?;
+        return stream.write_all(stored).await;
+    }
     let answer = match (method.as_str(), bucket.object) {
         ("HEAD", Some((length, etag))) => format!(
             "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\netag: {etag}\r\n\
@@ -169,23 +204,21 @@ fn a_completed_upload_is_known_by_the_etag_its_parts_make() {
         &["\"kms-managed\"".to_owned()],
         Some(PARTS_AB)
     ));
-    // R2 answers an `UploadPart` with an `ETag` that is no MD5: the count is what tells.
+    // Parts whose `ETag`s are no MD5s prove nothing: the count and the length of an
+    // object are those of another upload's as well.
     let opaque = [
         "\"eOfazk75aKgHmmdO2r\"".to_owned(),
         "\"MwPaJFRzLRcwKXUeQW\"".to_owned(),
     ];
-    assert!(completed_from(
+    assert_eq!(S3Files::etag_of_parts(&opaque), None);
+    assert!(!completed_from(
         &opaque,
         Some("\"8b0be7847da5564ae08e97af63b60885-2\"")
     ));
-    assert!(!completed_from(
-        &opaque,
-        Some("\"8b0be7847da5564ae08e97af63b60885-3\"")
-    ));
-    assert!(!completed_from(
-        &opaque,
-        Some("\"827ccb0eea8a706c4c34a16891f84e7b\"")
-    ));
+    assert_eq!(
+        S3Files::etag_of_parts(&parts).as_deref(),
+        Some(PARTS_AB.trim_matches('"'))
+    );
 }
 
 /// A completion that met no answer and is then refused for an object at the key takes
@@ -202,6 +235,7 @@ async fn a_completion_sent_again_takes_only_its_own_object() {
         let files = serve(FakeBucket {
             completions: Mutex::new(VecDeque::from([Completion::Fault, Completion::Taken])),
             object: Some((first + 1, found)),
+            ..FakeBucket::default()
         })
         .await;
         let completed = files
@@ -218,13 +252,40 @@ async fn a_completion_sent_again_takes_only_its_own_object() {
     }
 }
 
+/// The store took a create and answered it with a fault; the request sent again is
+/// refused for the object the first one made. That object, read back and found to be
+/// the bytes sent, is the write done; one of other bytes, of the same length or not, is
+/// another's, kept and refused.
+#[tokio::test]
+async fn a_create_refused_for_the_object_it_made_itself_is_the_write_done() {
+    for (stored, own) in [(&b"sent"[..], true), (b"else", false), (b"longer", false)] {
+        let files = serve(FakeBucket {
+            puts: Mutex::new(VecDeque::from([Put::Fault, Put::Taken])),
+            stored: Some(stored),
+            ..FakeBucket::default()
+        })
+        .await;
+        let put = files
+            .put_bytes("blobs/7abc", Bytes::from_static(b"sent"))
+            .await;
+        if own {
+            put.expect("the object it made");
+        } else {
+            assert!(
+                matches!(put, Err(StorageError::AlreadyExists(_))),
+                "an object of other bytes: {put:?}"
+            );
+        }
+    }
+}
+
 /// A store that takes long to complete an upload, sending a space now and then as S3
 /// does, is waited for: the completion is not cut at the 30 seconds a list is given.
 #[tokio::test]
 async fn a_completion_that_answers_slowly_is_waited_for() {
     let files = serve(FakeBucket {
         completions: Mutex::new(VecDeque::from([Completion::After { seconds: 32 }])),
-        object: None,
+        ..FakeBucket::default()
     })
     .await;
     let parts = vec![PART_A.to_owned()];

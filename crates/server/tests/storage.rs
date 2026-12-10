@@ -317,6 +317,21 @@ async fn a_second_create_of_one_key_is_refused_by_the_object_store() {
         .expect("the upload is aborted");
     let backend = FileBackend::S3(files);
     assert_content(&backend, &path, None, b"the first write").await;
+
+    // A create of the bytes the object holds is the write done: so a create whose
+    // answer was lost, sent again and refused for the object it made, is settled.
+    backend
+        .put_bytes(&path, Bytes::from_static(b"the first write"))
+        .await
+        .expect("the bytes the store holds are the write done");
+    let other = backend
+        .put_bytes(&path, Bytes::from_static(b"the other write"))
+        .await;
+    assert!(
+        matches!(other, Err(StorageError::AlreadyExists(_))),
+        "other bytes of the same length: {other:?}"
+    );
+    assert_content(&backend, &path, None, b"the first write").await;
 }
 
 #[tokio::test]
@@ -360,8 +375,10 @@ fn s3_config() -> S3Config {
 }
 
 /// The upload housekeeping finds the uploads in parts no row holds by listing them: an
-/// open one is listed under the prefix, and an aborted one no longer is. (Cloudflare's
-/// local R2 does not list them; this and the run on a real bucket do.)
+/// open one is listed under the prefix by its key, the identifier listed ends it, and
+/// an ended one is listed no more. The identifier listed is not asked to be the one
+/// that was given: R2 lists another. (Cloudflare's local R2 does not list them; this
+/// and the run on a real bucket do.)
 #[tokio::test]
 #[ignore = "needs an S3-compatible server; see the module documentation"]
 async fn uploads_in_parts_left_open_are_listed_by_the_object_store() {
@@ -376,19 +393,28 @@ async fn uploads_in_parts_left_open_are_listed_by_the_object_store() {
         .create_multipart(&path)
         .await
         .expect("the upload starts");
-    let listed = |open: &[fvoci_server::storage::OpenMultipartUpload]| {
-        open.iter()
-            .any(|upload| upload.path == path && upload.upload_id == upload_id)
-    };
-
     let open = files.list_multipart_uploads().await.expect("listed");
-    assert!(listed(&open), "the open upload is listed: {open:?}");
+    let listed = open
+        .iter()
+        .find(|upload| upload.path == path)
+        .unwrap_or_else(|| panic!("the open upload is listed by its key: {open:?}"));
+    assert!(listed.initiated_at.is_some(), "with when it was begun");
     files
-        .abort_multipart(&path, &upload_id)
+        .abort_multipart(&listed.path, &listed.upload_id)
         .await
-        .expect("the upload is aborted");
+        .expect("the upload is ended by the identifier listed");
     let open = files.list_multipart_uploads().await.expect("listed");
-    assert!(!listed(&open), "the aborted upload is not: {open:?}");
+    assert!(
+        !open.iter().any(|upload| upload.path == path),
+        "the ended upload is not listed: {open:?}"
+    );
+    let late = files
+        .put_part(&path, &upload_id, 0, vec![Bytes::from_static(b"late")])
+        .await;
+    assert!(
+        late.is_err(),
+        "and takes no part under the identifier given"
+    );
 }
 
 #[tokio::test]

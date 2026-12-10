@@ -717,10 +717,13 @@ pub(crate) async fn in_the_files(store: &Store, user_id: &str, board_id: &str, u
         .create_tus_upload(&upload, Some(1024))
         .await
         .expect("tus upload");
+    let board = store.get_container(board_id).await.expect("the board");
     let signed = fvoci_model::SignedUpload {
         id: new_id(),
         user_id: user_id.to_owned(),
         container_id: board_id.to_owned(),
+        workspace_id: board.workspace_id,
+        container_kind: board.kind,
         name: "signed.bin".to_owned(),
         size: 1,
         blob_id: new_id(),

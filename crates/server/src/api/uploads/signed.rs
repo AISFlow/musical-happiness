@@ -69,7 +69,7 @@ struct NewSignedUpload {
 }
 
 /// A request the browser sends to the bucket: a `PUT` of the file's bytes, or of a part.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 struct SignedPut {
     /// The part it sends, from 1; 0 for the whole file.
@@ -81,6 +81,21 @@ struct SignedPut {
     headers: BTreeMap<String, String>,
     /// When the URL stops being good, in milliseconds since the Unix epoch.
     expires_at: i64,
+}
+
+/// Shown, its URL carries no signature or key, as [`SignedRequest`] shows its.
+impl std::fmt::Debug for SignedPut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let request = SignedRequest {
+            url: self.url.clone(),
+            headers: self.headers.clone().into_iter().collect(),
+        };
+        f.debug_struct("SignedPut")
+            .field("part_number", &self.part_number)
+            .field("request", &request)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 impl SignedPut {
@@ -244,8 +259,10 @@ async fn handle_sign_signed_upload(
 /// sent in parts with their `ETag`s, then reads the object once: its length must be the
 /// one asked for, and its text is read as for `tusPatch`. The file is recorded with its
 /// content, which the organization stores once. Any other object is refused with 409 and
-/// removed, and the upload is closed. A commit sent again after one that made the file
-/// answers with the same file.
+/// removed, and the upload is closed. The parts the first commit names are the upload's:
+/// a commit that names others is refused with 409, and the upload stays open. A commit
+/// sent again after one that made the file answers with the same file; one that met no
+/// answer, or 429 or a fault of the server's, is sent again as it was.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/signed-uploads/{uploadId}/commit",
@@ -255,7 +272,9 @@ async fn handle_sign_signed_upload(
     request_body = CommitSignedUpload,
     responses(
         (status = 200, description = "The file the upload was made.", body = SignedFile),
-        (status = 409, description = "The object is not the file asked for, or another commit holds the upload.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "The parts are not as many as the file has; the upload is closed.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The object is not the file asked for and the upload is closed, or the parts are not those the first commit named.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Another commit holds the upload, or as many commits are at work as the server lets in (`uploads_busy`; retry after `Retry-After`).", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn handle_commit_signed_upload(
@@ -280,7 +299,9 @@ async fn handle_commit_signed_upload(
 /// Gives up an upload that was not committed: it no longer counts against the user's
 /// open uploads or the organization's storage, and what was sent to the bucket is
 /// removed once its URLs have ended. An upload committed or closed already is left as it
-/// is. 429 (`uploads_busy`) while a commit holds it.
+/// is. It is given up under the workspace it was opened in, whatever became of its board
+/// since: 404 under another, or by a token that does not reach it. 429 (`uploads_busy`)
+/// while a commit holds it. 204 says it is closed: a cancel that failed is sent again.
 #[utoipa::path(
     delete,
     path = "/w/{workspaceId}/signed-uploads/{uploadId}",
@@ -300,4 +321,36 @@ async fn handle_cancel_signed_upload(
         .cancel_signed_upload(&ws.caller.user_id, &upload_id)
         .await?;
     Ok(no_content())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_signed_put_shown_carries_no_signature_or_key() {
+        let url = "https://bucket.example/blobs/7?X-Amz-Credential=AKIDEXAMPLE%2F20261211\
+                   &X-Amz-Security-Token=TemporaryToken&X-Amz-Signature=5d672d79c15b13162d9279b0";
+        let request = SignedRequest {
+            url: url.to_owned(),
+            headers: vec![("If-None-Match".to_owned(), "*".to_owned())],
+        };
+        let opened = OpenedSignedUpload {
+            id: "an-upload".to_owned(),
+            content_type: "text/plain".to_owned(),
+            part_size: 1,
+            part_count: 1,
+            expires_at: 2,
+            put: Some(SignedPut::of(0, request.clone(), 1)),
+        };
+        let puts = SignedPuts {
+            requests: vec![SignedPut::of(1, request, 1)],
+        };
+        for shown in [format!("{opened:?}"), format!("{puts:?}")] {
+            assert!(shown.contains("https://bucket.example/blobs/7"), "{shown}");
+            for secret in ["AKIDEXAMPLE", "TemporaryToken", "5d672d79c15b13162d9279b0"] {
+                assert!(!shown.contains(secret), "{secret} is shown: {shown}");
+            }
+        }
+    }
 }

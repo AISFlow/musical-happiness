@@ -291,7 +291,10 @@ impl Store {
             .await
     }
 
-    /// Returns all active S3 `multipart_id`s owned by live `uploads` rows across all orgs.
+    /// Returns the keys the live uploads of every organization write to, TUS and signed:
+    /// an upload in parts the bucket lists at one of them is some row's. The key is what
+    /// tells, not the identifier of the upload in parts, which a store may list as
+    /// another than the one it gave (R2 does, a new one each time it lists).
     ///
     /// # Errors
     ///
@@ -300,16 +303,16 @@ impl Store {
         clippy::disallowed_methods,
         reason = "reconciles live S3 multipart uploads across all organizations"
     )]
-    pub async fn active_multipart_ids(&self) -> Result<HashSet<String>, StoreError> {
+    pub async fn open_upload_paths(&self) -> Result<HashSet<String>, StoreError> {
         self.system()
             .with_conn(async |scope| {
-                let ids: Vec<String> = scope
+                let paths: Vec<String> = scope
                     .all(scope.sql(
-                        "SELECT multipart_id FROM uploads WHERE multipart_id <> '' \
-                         UNION SELECT multipart_id FROM signed_uploads WHERE multipart_id <> ''",
+                        "SELECT path FROM uploads WHERE path <> '' \
+                         UNION SELECT path FROM signed_uploads WHERE path <> ''",
                     ))
                     .await?;
-                Ok(ids.into_iter().collect())
+                Ok(paths.into_iter().collect())
             })
             .await
     }

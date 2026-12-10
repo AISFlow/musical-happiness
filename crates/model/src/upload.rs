@@ -171,6 +171,11 @@ pub struct SignedUpload {
     pub user_id: String,
     /// The board the file goes to.
     pub container_id: String,
+    /// The workspace and the kind of that board when the upload was asked for: what a
+    /// request must reach to give the upload up, also once the board is gone.
+    pub workspace_id: String,
+    /// See `workspace_id`.
+    pub container_kind: crate::ContainerKind,
     /// Validated filename (`CleanFilename`).
     pub name: String,
     /// The exact length the object must have, in bytes.
@@ -181,8 +186,12 @@ pub struct SignedUpload {
     pub blob_id: String,
     /// The fresh key of the object, `blobs/{blob_id}`.
     pub path: String,
-    /// The upload in parts the server opened at `path`; empty for an object sent whole.
+    /// The upload in parts the server opened at `path`; empty for an object sent whole,
+    /// and for a longer one until the store has opened its upload.
     pub multipart_id: String,
+    /// The `ETag`s of the parts, in order, that the first commit named: the one object
+    /// the upload may become. `None` until a commit begins.
+    pub manifest: Option<Vec<String>>,
     /// The reservation holding `size` bytes of the organization's storage until the file
     /// is made or the upload given up.
     pub reservation_id: Option<String>,

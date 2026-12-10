@@ -58,6 +58,8 @@ pub struct OpenedFile {
     pub stream: FileStream,
     /// The length in bytes of the whole stored file, whatever range is read.
     pub size: u64,
+    /// The `ETag` the store answered with the bytes; none on local disk.
+    pub etag: Option<String>,
 }
 
 impl fmt::Debug for OpenedFile {

@@ -78,7 +78,14 @@ fn instructions(
         body,
     )
     .map_err(|error| SignError(error.to_string()))?;
-    let (instructions, _signature) = sign(signable, &params)
+    // The signer traces what it signs, and of a URL that is the query: the key's
+    // identifier and the token of a temporary key. Nothing it logs is heard, whatever
+    // level the log is set to.
+    let signed =
+        tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::new(), || {
+            sign(signable, &params)
+        });
+    let (instructions, _signature) = signed
         .map_err(|error| SignError(error.to_string()))?
         .into_parts();
     Ok(instructions)
@@ -349,5 +356,56 @@ mod tests {
                 "{expected} in {query:?}"
             );
         }
+    }
+
+    /// What a log at its most verbose holds of a presign and a header signature made
+    /// with a temporary key.
+    fn traced_signing() -> String {
+        #[derive(Clone, Default)]
+        struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Captured {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().expect("lock").extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let key = Signer {
+            access_key_id: "ASIATEMPORARYKEYID",
+            session_token: Some("TemporarySessionToken"),
+            region: "auto",
+            service: "s3",
+            ..KEY
+        };
+        let request = Signed {
+            method: "PUT",
+            url: "https://bucket.example/blobs/0193",
+            headers: &[("host", "bucket.example"), ("content-length", "3")],
+        };
+        presign_s3(&key, &request, Duration::from_mins(5), suite_time()).expect("presigned");
+        header_signature(&key, &request, b"abc", suite_time()).expect("signed");
+        tracing::trace!("the log is written");
+        String::from_utf8_lossy(&captured.0.lock().expect("lock")).into_owned()
+    }
+
+    #[test]
+    fn a_signature_traced_at_any_level_carries_no_key_id_or_token() {
+        let text = traced_signing();
+        assert!(
+            text.contains("the log is written"),
+            "the log is written: {text}"
+        );
+        assert!(!text.contains("ASIATEMPORARYKEYID"), "no key ID: {text}");
+        assert!(!text.contains("TemporarySessionToken"), "no token: {text}");
     }
 }

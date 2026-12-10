@@ -1,12 +1,13 @@
 //! Uploads a browser sends to the bucket itself, on URLs the server signs
 //! (`signed_uploads`), beside TUS when the file storage is S3 with a public URL.
 //!
-//! The ask goes through the checks of a TUS create. The server gives a fresh key, marked
-//! as being written, and signs a `PUT` of the whole file (one part) or of each part (more):
+//! The ask goes through the checks of a TUS create, and its row is made with the room it
+//! takes before the bucket is asked for anything. The server gives a fresh key, marked as
+//! being written, and signs a `PUT` of the whole file (one part) or of each part (more):
 //! each URL for five minutes, the length, and for a whole file its type and
 //! `If-None-Match: *`. URLs are signed for an hour. The commit then makes the object a file
 //! ([`commit`]). An object nobody commits is deleted by the sweep a quarter hour after
-//! that hour, with its row.
+//! that hour, with its row (`super::reap`).
 
 mod commit;
 
@@ -16,12 +17,13 @@ use fvoci_model::{BlobKey, MAX_UPLOAD_PARTS, SignedUpload, UploadPurpose, new_id
 
 use super::TusCreateRequest;
 use crate::app::App;
+use crate::app::files::StoredTextExtraction;
 use crate::app::loose_objects::Written;
+use crate::app::upload_limits::UPLOAD_BUSY_RETRY_AFTER_SECONDS;
 use crate::auth::now_millis;
 use crate::error::AppError;
+use crate::file_text::{ExtractedText, ExtractionClass, MAX_EXTRACT_INPUT_BYTES, extraction_class};
 use crate::storage::{S3Files, SIGNED_REQUEST_LIFETIME, SignedRequest};
-
-pub(crate) use commit::extraction_without_capture;
 
 /// How long after it is asked for URLs are signed for an upload.
 const SIGNED_UPLOAD_LIFETIME_MILLIS: i64 = 60 * 60 * 1000;
@@ -31,7 +33,7 @@ const COMMIT_WINDOW_MILLIS: i64 = 15 * 60 * 1000;
 
 /// A commit that has not said it is at work for this long has stopped, and another may
 /// take the upload.
-const STALE_COMMIT_MILLIS: i64 = 5 * 60 * 1000;
+pub(super) const STALE_COMMIT_MILLIS: i64 = 5 * 60 * 1000;
 
 /// How long the object's writing mark outlives the time the sweep takes its row, should
 /// the sweep fail on it: then the housekeeping removes the object.
@@ -42,12 +44,6 @@ const CLOSED_ROW_KEPT_MILLIS: i64 = 10 * 60 * 1000;
 
 /// The most part URLs one request signs.
 pub const MAX_SIGNED_PARTS_PER_REQUEST: usize = 32;
-
-/// The most signed uploads one sweep takes.
-const SWEEP_BATCH: i64 = 100;
-
-/// How far the sweep moves a row it failed on.
-const SWEEP_RETRY_MILLIS: i64 = 15 * 60 * 1000;
 
 /// The type a URL signs when the browser declared none, or one no header can carry.
 const UNTYPED: &str = "application/octet-stream";
@@ -77,6 +73,29 @@ fn signable_parts(req: &TusCreateRequest) -> Result<usize, AppError> {
         ));
     }
     Ok(parts)
+}
+
+/// The text of a file of `extension` and `size` bytes as TUS records it without its
+/// bytes, or `None` when TUS reads the text from bytes it holds (a file of one part).
+pub(crate) fn extraction_without_capture(
+    extension: &str,
+    size: i64,
+) -> Option<StoredTextExtraction> {
+    let class = extraction_class(extension);
+    if class == ExtractionClass::NoText {
+        return Some(StoredTextExtraction::Completed(ExtractedText::EMPTY));
+    }
+    if u64::try_from(size).unwrap_or(u64::MAX) <= PART_BYTES {
+        return None;
+    }
+    if size > i64::try_from(MAX_EXTRACT_INPUT_BYTES).unwrap_or(i64::MAX) {
+        return Some(StoredTextExtraction::Completed(ExtractedText {
+            text: String::new(),
+            truncated: class == ExtractionClass::Document,
+        }));
+    }
+    // Longer than a part and short enough: read when it is asked for, as TUS leaves it.
+    Some(StoredTextExtraction::TransientFailure)
 }
 
 /// A signed upload as the server opened it.
@@ -177,22 +196,16 @@ impl App {
         let blob_id = new_id();
         let path = BlobKey::for_id(&blob_id);
 
+        // The board as the caller reached it: its workspace and kind stay with the upload.
+        let reached = self.reach(user_id, &req.container_id).await?;
+        let board = reached
+            .container()
+            .ok_or_else(|| AppError::not_found("board"))?;
+
         let now = now_millis();
         let expires_at = now.saturating_add(SIGNED_UPLOAD_LIFETIME_MILLIS);
         let sweep_after = expires_at.saturating_add(COMMIT_WINDOW_MILLIS);
         let doom_at = sweep_after.saturating_add(MARK_OUTLIVES_ROW_MILLIS);
-        self.store().mark_writing(&path, doom_at).await?;
-        let multipart_id = if parts > 1 {
-            match bucket.create_multipart(&path).await {
-                Ok(id) => id,
-                Err(error) => {
-                    self.give_up_writing(&path, Written::Settled).await;
-                    return Err(error.into());
-                }
-            }
-        } else {
-            String::new()
-        };
         let put_expires_at = if parts == 1 {
             now.saturating_add(url_lifetime_millis())
         } else {
@@ -202,12 +215,13 @@ impl App {
             id: new_id(),
             user_id: user_id.to_owned(),
             container_id: req.container_id,
+            workspace_id: board.workspace_id.clone(),
+            container_kind: board.kind,
             name: req.filename.as_str().to_owned(),
             size,
             content_type,
             blob_id,
             path,
-            multipart_id,
             created_at: now,
             expires_at,
             signed_until: put_expires_at,
@@ -215,30 +229,28 @@ impl App {
             ..SignedUpload::default()
         };
         let opened = {
-            // As a TUS create: the count of open uploads is read and the row made in turn.
+            // As a TUS create: the count of open uploads is read and the row made in
+            // turn. Nothing is asked of the bucket in the turn, nor before the row and
+            // its room are there: an ask that is refused costs the bucket nothing.
             let _turn = self.opening_upload_turn().await;
-            match self
-                .check_pending_upload_limits(user_id, req.size, now)
+            self.check_pending_upload_limits(user_id, req.size, now)
+                .await?;
+            self.store().mark_writing(&upload.path, doom_at).await?;
+            self.store()
+                .open_signed_upload(&upload, storage_cap, doom_at)
                 .await
-            {
-                Ok(()) => self
-                    .store()
-                    .open_signed_upload(&upload, storage_cap, doom_at)
-                    .await
-                    .map_err(AppError::from),
-                Err(error) => Err(error),
-            }
         };
-        let upload = match opened {
+        let mut upload = match opened {
             Ok(upload) => upload,
             Err(error) => {
-                self.forget_unopened(&upload).await;
-                return Err(error);
+                self.give_up_writing(&upload.path, Written::Settled).await;
+                return Err(error.into());
             }
         };
         let put = if parts == 1 {
             Some(self.sign_whole_put(bucket, &upload, req.size, now).await?)
         } else {
+            self.open_signed_parts(bucket, &mut upload).await?;
             None
         };
         Ok(OpenedSignedUpload {
@@ -248,6 +260,36 @@ impl App {
             put,
             put_expires_at,
         })
+    }
+
+    /// Opens the upload in parts of `upload`, whose row is made, and records it on the
+    /// row. One that cannot be opened or recorded is given up, its room freed: the row
+    /// says by its empty `multipart_id` that no part of it can be signed.
+    async fn open_signed_parts(
+        &self,
+        bucket: &S3Files,
+        upload: &mut SignedUpload,
+    ) -> Result<(), AppError> {
+        let (multipart_id, error) = match bucket.create_multipart(&upload.path).await {
+            Ok(id) => match self.store().attach_signed_multipart(&upload.id, &id).await {
+                Ok(true) => {
+                    upload.multipart_id = id;
+                    return Ok(());
+                }
+                Ok(false) => (id, AppError::not_found("upload")),
+                Err(error) => (id, error.into()),
+            },
+            Err(error) => (String::new(), error.into()),
+        };
+        if !multipart_id.is_empty()
+            && let Err(abort) = bucket.abort_multipart(&upload.path, &multipart_id).await
+        {
+            tracing::warn!(error = %abort, "the parts of an unopened signed upload could not be aborted");
+        }
+        if let Err(cancel) = self.cancel_signed_upload(&upload.user_id, &upload.id).await {
+            tracing::warn!(error = %cancel, "a signed upload without its parts stayed open");
+        }
+        Err(error)
     }
 
     /// Signs the `PUT` of `upload`, a file of one part and `size` bytes just opened at
@@ -274,18 +316,44 @@ impl App {
         }
     }
 
-    /// Lets go of what was made for `upload` before its row could be: its upload in
-    /// parts and the writing mark of its key, at which nothing can have been sent.
-    async fn forget_unopened(&self, upload: &SignedUpload) {
-        if !upload.multipart_id.is_empty()
-            && let Some(bucket) = self.files().multipart()
-            && let Err(error) = bucket
-                .abort_multipart(&upload.path, &upload.multipart_id)
-                .await
-        {
-            tracing::warn!(%error, "the parts of an unopened signed upload could not be aborted");
+    /// Gives up the upload `upload_id` of `user_id` before it was committed: its row is
+    /// closed, its reservation freed and its object removed an hour on. An upload closed
+    /// already, or past its commit, is left as it is. The upload is one of the workspace
+    /// and of a kind this handle reaches, as they were when it was asked for: its board
+    /// may be gone since, and what the caller may do there is not asked.
+    ///
+    /// # Errors
+    ///
+    /// `404` when there is no such upload of the user that this handle reaches; `429`
+    /// (`uploads_busy`) while a commit holds it; the store's error when it could not be
+    /// closed: it is then open still, and the cancel is to be sent again.
+    pub async fn cancel_signed_upload(
+        &self,
+        user_id: &str,
+        upload_id: &str,
+    ) -> Result<(), AppError> {
+        let asked = self.store().signed_upload(upload_id, user_id).await?;
+        if !asked.is_some_and(|upload| {
+            self.reaches_workspace(&upload.workspace_id)
+                && self.kinds().holds(upload.container_kind)
+        }) {
+            return Err(AppError::not_found("upload"));
         }
-        self.give_up_writing(&upload.path, Written::Settled).await;
+        let lease = new_id();
+        let upload = self
+            .take_signed_upload(user_id, upload_id, &lease, None)
+            .await?;
+        if upload.commit_lease.as_deref() != Some(lease.as_str()) {
+            return Ok(());
+        }
+        match self.refuse_signed_upload(&upload, &lease).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(AppError::uploads_busy(UPLOAD_BUSY_RETRY_AFTER_SECONDS)),
+            Err(error) => {
+                self.let_go_of_signed_upload(&upload.id, &lease).await;
+                Err(error)
+            }
+        }
     }
 
     /// The board the signed upload `upload_id` of `user_id` sends its file to.
@@ -335,7 +403,7 @@ impl App {
         let size = u64::try_from(upload.size).unwrap_or(0);
         let at = instant_of(now);
         let mut requests = Vec::with_capacity(parts.len().max(1));
-        if upload.multipart_id.is_empty() {
+        if part_count(size) == 1 {
             if !parts.is_empty() {
                 return Err(AppError::bad_request("a file of one part is sent whole"));
             }
@@ -346,6 +414,10 @@ impl App {
         } else {
             if parts.is_empty() {
                 return Err(AppError::bad_request("name the parts to sign"));
+            }
+            if upload.multipart_id.is_empty() {
+                // Its upload in parts was never opened: there is nothing to sign.
+                return Err(AppError::not_found("upload"));
             }
             for &number in parts {
                 let length = part_length(size, number).ok_or_else(|| {
@@ -361,65 +433,6 @@ impl App {
             requests,
             expires_at,
         })
-    }
-
-    /// Sweeps at most [`SWEEP_BATCH`] signed uploads whose time came at `now`: an open
-    /// one is given up, its parts aborted and its object removed; a closed one is
-    /// forgotten. A row the sweep fails on is moved behind the others. Returns how many
-    /// were swept and how many were left.
-    pub(super) async fn sweep_signed_uploads(&self, now: i64) -> (usize, usize) {
-        let stale_before = now.saturating_sub(STALE_COMMIT_MILLIS);
-        let due = match self
-            .store()
-            .signed_uploads_to_sweep((now, stale_before), SWEEP_BATCH)
-            .await
-        {
-            Ok(due) => due,
-            Err(error) => {
-                tracing::warn!(%error, "the signed uploads to sweep could not be read");
-                return (0, 1);
-            }
-        };
-        let (mut swept, mut left) = (0, 0);
-        for upload in due {
-            match self
-                .store()
-                .delete_signed_upload(&upload.id, (now, stale_before))
-                .await
-            {
-                Ok(Some(deleted)) => {
-                    if !deleted.path.is_empty() {
-                        self.forget_uncommitted(&deleted).await;
-                    }
-                    swept += 1;
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(%error, upload_id = upload.id, "a signed upload could not be swept");
-                    left += 1;
-                    let later = now.saturating_add(SWEEP_RETRY_MILLIS);
-                    if let Err(error) = self.store().defer_signed_sweep(&upload.id, later).await {
-                        tracing::warn!(%error, upload_id = upload.id, "a signed upload the sweep failed on could not be moved on");
-                    }
-                }
-            }
-        }
-        (swept, left)
-    }
-
-    /// Removes what an upload nobody committed left in the bucket, its row gone: every
-    /// URL of it has ended, so the object goes now. Parts that cannot be aborted are
-    /// ended by the sweep of orphan uploads, or by the bucket's own rule.
-    async fn forget_uncommitted(&self, upload: &SignedUpload) {
-        if !upload.multipart_id.is_empty()
-            && let Some(bucket) = self.files().multipart()
-            && let Err(error) = bucket
-                .abort_multipart(&upload.path, &upload.multipart_id)
-                .await
-        {
-            tracing::warn!(%error, upload_id = upload.id, "the parts of a swept signed upload could not be aborted");
-        }
-        self.give_up_writing(&upload.path, Written::Settled).await;
     }
 }
 

@@ -800,7 +800,7 @@ fn few_tests_act_as_the_owner_of_the_tables() {
     // The harnesses that hand the owner's connection out, the tests named in
     // `few_tests_connect_as_a_superuser`, and those that make a database fail or wait on
     // purpose, analyze it, or read its catalog past the wall; and this file.
-    const ALLOWED: [&str; 28] = [
+    const ALLOWED: [&str; 29] = [
         "server/tests/api/common.rs",
         "server/tests/api/email_verification_again.rs",
         "server/tests/api/metrics_work.rs",
@@ -812,6 +812,8 @@ fn few_tests_act_as_the_owner_of_the_tables() {
         "server/tests/api/search_job.rs",
         // The plans inside the search's helpers, by `auto_explain`, at scale.
         "server/tests/api/search_scale.rs",
+        // An upload whose close, or whose row's removal, a trigger the owner adds refuses.
+        "server/tests/api/signed_uploads.rs",
         "server/tests/api/table_owner.rs",
         "store/src/testing/databases.rs",
         // The plan of the sweep of deadlines, on tables the owner analyzed.

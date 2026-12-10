@@ -9,18 +9,20 @@ use fvoci_model::SignedUpload;
 
 use super::ignore_invalid_id;
 use crate::Store;
-use crate::db::{FromRow, Id, LockRank, OptId, Row, RowLock, Scope, Time};
+use crate::container_kinds::kind_from_text;
+use crate::db::{FromRow, Id, LockRank, OptId, Param, Row, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::files::check_new_path;
 use crate::storage_quota;
 
-const SIGNED_COLUMNS: &str = "id, user_id, container_id, name, size, content_type, blob_id, \
-                              path, multipart_id, reservation_id, created_at, expires_at, \
-                              signed_until, sweep_after, commit_lease, committing_since, \
-                              closed_at, completed_file_id";
+pub(super) const SIGNED_COLUMNS: &str = "id, user_id, container_id, name, size, content_type, \
+                                         blob_id, path, multipart_id, reservation_id, created_at, \
+                                         expires_at, signed_until, sweep_after, commit_lease, \
+                                         committing_since, closed_at, completed_file_id, \
+                                         workspace_id, container_kind, manifest";
 
 /// The column after [`SIGNED_COLUMNS`], when a query adds `org_id`.
-const ORG_COLUMN: usize = 18;
+pub(super) const ORG_COLUMN: usize = 21;
 
 impl FromRow for SignedUpload {
     fn from_row(row: &Row) -> Result<Self, StoreError> {
@@ -43,6 +45,19 @@ impl FromRow for SignedUpload {
             committing_since: row.opt_time(15)?,
             closed_at: row.opt_time(16)?,
             completed_file_id: row.text(17)?,
+            workspace_id: row.id(18)?,
+            container_kind: kind_from_text(&row.text(19)?)?,
+            manifest: match row.json(20, "manifest")? {
+                serde_json::Value::Null => None,
+                named => {
+                    Some(
+                        serde_json::from_value(named).map_err(|error| StoreError::Corrupt {
+                            column: "manifest",
+                            reason: error.to_string(),
+                        })?,
+                    )
+                }
+            },
         })
     }
 }
@@ -134,9 +149,32 @@ impl Store {
                 .push_bind(", ", Time(created.expires_at))
                 .push_bind(", ", Time(created.signed_until))
                 .push_bind(", ", Time(created.sweep_after))
-                .push(", NULL, NULL, NULL, '')");
+                .push_bind(", NULL, NULL, NULL, '', ", Id(&created.workspace_id))
+                .push_bind(", ", created.container_kind.as_str())
+                .push(", NULL)");
             scope.execute(sql).await?;
             Ok(created)
+        })
+        .await
+    }
+
+    /// Records `multipart_id`, the upload in parts the store opened for the open upload
+    /// `upload_id`, which had none; `false` when it is closed or has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`].
+    pub async fn attach_signed_multipart(
+        &self,
+        upload_id: &str,
+        multipart_id: &str,
+    ) -> Result<bool, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("UPDATE signed_uploads SET multipart_id = ");
+            sql.bind(multipart_id)
+                .push_bind(" WHERE id = ", Id(upload_id))
+                .push(" AND multipart_id = '' AND closed_at IS NULL");
+            Ok(scope.execute(sql).await? == 1)
         })
         .await
     }
@@ -202,6 +240,10 @@ impl Store {
     /// that expired at or before `expired_before`: neither is taken. `None` when there
     /// is no such upload of the user.
     ///
+    /// `manifest` is the parts the commit names: the first commit's stays on the row,
+    /// and the row returned says which that was (a taking that names none, as a cancel
+    /// does, leaves it).
+    ///
     /// # Errors
     ///
     /// Returns [`StoreError::UploadBusy`] when a commit that has been at work since
@@ -210,7 +252,7 @@ impl Store {
         &self,
         upload_id: &str,
         user_id: &str,
-        lease: &str,
+        (lease, manifest): (&str, Option<&[String]>),
         (now, stale_before, expired_before): (i64, i64, i64),
     ) -> Result<Option<SignedUpload>, StoreError> {
         self.transaction(async |scope| {
@@ -235,9 +277,13 @@ impl Store {
             {
                 return Err(StoreError::UploadBusy);
             }
+            if upload.manifest.is_none() {
+                upload.manifest = manifest.map(<[String]>::to_vec);
+            }
             let mut take = scope.sql("UPDATE signed_uploads SET commit_lease = ");
             take.bind(Id(lease))
                 .push_bind(", committing_since = ", Time(now))
+                .push_bind(", manifest = ", Param::opt_jsonb(upload.manifest.as_ref())?)
                 .push_bind(" WHERE id = ", Id(upload_id));
             scope.execute(take).await?;
             upload.commit_lease = Some(lease.to_owned());

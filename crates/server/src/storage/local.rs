@@ -203,7 +203,8 @@ impl LocalFiles {
                     .boxed()
             }
         };
-        Ok(OpenedFile { stream, size })
+        let etag = None;
+        Ok(OpenedFile { stream, size, etag })
     }
 
     /// Copies the file at `from` to `to`, where no file may be.

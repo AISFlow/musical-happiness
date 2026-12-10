@@ -1,6 +1,7 @@
 //! Uploads to the object store made part by part across requests.
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -8,18 +9,114 @@ use md5::{Digest as _, Md5};
 use object_store::multipart::MultipartStore;
 use object_store::path::Path;
 use object_store::{ObjectStoreExt as _, PutPayload};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::r2_guard;
 use super::{OpenMultipartUpload, S3Files, StorageError};
-use crate::metrics::FilesOperation;
+use crate::metrics::{FilesBackend, FilesOperation};
+use crate::storage::measure::measured;
 
 /// How many times a completion is sent again after one that met no answer.
 const COMPLETION_RETRIES: u32 = 2;
+
+/// The commits of uploads a browser sent that read their object at once: each reads a
+/// whole file.
+const COMMITS_READING: usize = 4;
+
+/// The commits that are let in at once, reading or waiting to: one more is told to come
+/// back, and none waits where nothing bounds how many do.
+const COMMITS_ADMITTED: usize = 16;
+
+/// The room the bucket has for commits of the uploads a browser sent it.
+#[derive(Debug, Clone)]
+pub(super) struct CommitRoom {
+    admitted: Arc<Semaphore>,
+    reading: Arc<Semaphore>,
+}
+
+impl Default for CommitRoom {
+    fn default() -> Self {
+        Self {
+            admitted: Arc::new(Semaphore::new(COMMITS_ADMITTED)),
+            reading: Arc::new(Semaphore::new(COMMITS_READING)),
+        }
+    }
+}
 
 /// Uploads made part by part across requests. The object
 /// is not there until the upload is completed. Each step is measured here, with
 /// `S3Files::measure`, as the operations of every backend are in `FileBackend`.
 impl S3Files {
+    /// Runs `work`, the step `operation` of an upload in parts, measured.
+    async fn measure<T>(
+        &self,
+        operation: FilesOperation,
+        work: impl Future<Output = Result<T, StorageError>>,
+    ) -> Result<T, StorageError> {
+        measured(&self.multipart_metrics, FilesBackend::S3, operation, work).await
+    }
+
+    /// Sets multipart metrics alone when an outer `FileBackend::Faulty` wrapper owns
+    /// non-multipart operation measurement.
+    #[cfg(feature = "test-util")]
+    pub(in crate::storage) fn measured_multipart(
+        self,
+        multipart_metrics: crate::metrics::Metrics,
+    ) -> Self {
+        Self {
+            multipart_metrics,
+            ..self
+        }
+    }
+
+    /// [`S3Files::new`] whose own requests of the store go through `connector`: a test's
+    /// HTTP client, which may lose an answer on its way back.
+    ///
+    /// # Errors
+    ///
+    /// As [`S3Files::new`].
+    #[cfg(feature = "test-util")]
+    pub fn through(
+        config: &crate::config::S3Config,
+        connector: impl object_store::client::HttpConnector,
+    ) -> Result<Self, StorageError> {
+        let keyed = object_store::aws::AmazonS3Builder::new()
+            .with_access_key_id(&config.access_key_id)
+            .with_secret_access_key(&config.secret_access_key);
+        Self::with_builder(keyed.with_http_connector(connector), config)
+    }
+
+    /// Lets a commit of an upload a browser sent in, if there is room for one more to
+    /// read or wait (`COMMITS_ADMITTED`); the commit holds what it is given until it
+    /// ends. `None` when there is none: the commit is to be sent again.
+    #[must_use]
+    pub fn admit_commit(&self) -> Option<OwnedSemaphorePermit> {
+        Arc::clone(&self.commits.admitted).try_acquire_owned().ok()
+    }
+
+    /// Waits for the turn of a commit that was let in to read its object
+    /// (`COMMITS_READING` read at once); `None` when the server is stopping.
+    pub async fn commit_reading_turn(&self) -> Option<OwnedSemaphorePermit> {
+        Arc::clone(&self.commits.reading).acquire_owned().await.ok()
+    }
+
+    /// The `ETag` the store gives the object the upload of `parts` (their `ETag`s, in
+    /// order) is completed as: the MD5 of the parts' MD5s, `-`, and their count. `None`
+    /// when a part's `ETag` is no MD5: then no `ETag` tells what the parts make.
+    #[must_use]
+    pub fn etag_of_parts(parts: &[String]) -> Option<String> {
+        let mut digests = Vec::with_capacity(parts.len().saturating_mul(16));
+        for etag in parts {
+            digests.extend_from_slice(&md5_of(etag.trim_matches('"'))?);
+        }
+        let mut made = String::with_capacity(40);
+        for byte in Md5::digest(&digests) {
+            let _ = write!(made, "{byte:02x}");
+        }
+        let _ = write!(made, "-{}", parts.len());
+        Some(made)
+    }
+
     /// Starts an S3 multipart upload at `path` and returns its upload identifier.
     ///
     /// # Errors
@@ -128,8 +225,9 @@ impl S3Files {
     /// ([`COMPLETION_RETRIES`] times at most). An attempt that met no answer may have
     /// completed it: a later one that finds an object there, or no upload, takes it for
     /// the upload's only if it is `length` bytes long and its `ETag` is the one these
-    /// parts make ([`completed_from`]). Nothing else tells: R2 aborts an upload whose
-    /// completion it refuses, so an upload gone says nothing of whose object is there.
+    /// parts make ([`completed_from`]). Nothing else tells: R2 ends an upload whose
+    /// completion it refuses for an object there, so an upload gone says nothing of
+    /// whose object that is.
     async fn complete_new(
         &self,
         key: &Path,
@@ -219,33 +317,13 @@ impl S3Files {
 }
 
 /// Whether `found`, the `ETag` of an object, is the one the store gives the upload of
-/// `parts` (their `ETag`s, in order) when it completes it: the MD5 of the parts' MD5s,
-/// `-`, and their count. Where the parts' `ETag`s are no MD5s, as R2 answers an
-/// `UploadPart`, only the count after the `-` can be told; the object is then the
-/// upload's by its key, which is new and taken by no other write, and its length,
-/// which the caller checks.
+/// `parts` when it completes it ([`S3Files::etag_of_parts`]). Parts whose `ETag`s are
+/// no MD5s prove nothing: a count of parts and a length are another upload's as well.
 pub(super) fn completed_from(parts: &[String], found: Option<&str>) -> bool {
-    let Some(found) = found.map(|found| found.trim_matches('"')) else {
-        return false;
-    };
-    let Some((digest, count)) = found.rsplit_once('-') else {
-        return false;
-    };
-    if count != parts.len().to_string() {
-        return false;
+    match (S3Files::etag_of_parts(parts), found) {
+        (Some(made), Some(found)) => found.trim_matches('"').eq_ignore_ascii_case(&made),
+        _ => false,
     }
-    let mut digests = Vec::with_capacity(parts.len().saturating_mul(16));
-    for etag in parts {
-        let Some(part) = md5_of(etag.trim_matches('"')) else {
-            return true;
-        };
-        digests.extend_from_slice(&part);
-    }
-    let mut made = String::with_capacity(32);
-    for byte in Md5::digest(&digests) {
-        let _ = write!(made, "{byte:02x}");
-    }
-    digest.eq_ignore_ascii_case(&made)
 }
 
 /// The MD5 that `hex` writes, if it is one.

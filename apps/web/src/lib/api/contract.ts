@@ -11813,7 +11813,9 @@ export interface paths {
          * @description Gives up an upload that was not committed: it no longer counts against the user's
          *     open uploads or the organization's storage, and what was sent to the bucket is
          *     removed once its URLs have ended. An upload committed or closed already is left as it
-         *     is. 429 (`uploads_busy`) while a commit holds it.
+         *     is. It is given up under the workspace it was opened in, whatever became of its board
+         *     since: 404 under another, or by a token that does not reach it. 429 (`uploads_busy`)
+         *     while a commit holds it. 204 says it is closed: a cancel that failed is sent again.
          *
          *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
@@ -11838,8 +11840,10 @@ export interface paths {
          *     sent in parts with their `ETag`s, then reads the object once: its length must be the
          *     one asked for, and its text is read as for `tusPatch`. The file is recorded with its
          *     content, which the organization stores once. Any other object is refused with 409 and
-         *     removed, and the upload is closed. A commit sent again after one that made the file
-         *     answers with the same file.
+         *     removed, and the upload is closed. The parts the first commit names are the upload's:
+         *     a commit that names others is refused with 409, and the upload stays open. A commit
+         *     sent again after one that made the file answers with the same file; one that met no
+         *     answer, or 429 or a fault of the server's, is sent again as it was.
          *
          *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
@@ -47949,8 +47953,26 @@ export interface operations {
                     "application/json": components["schemas"]["SignedFile"];
                 };
             };
-            /** @description The object is not the file asked for, or another commit holds the upload. */
+            /** @description The parts are not as many as the file has; the upload is closed. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The object is not the file asked for and the upload is closed, or the parts are not those the first commit named. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Another commit holds the upload, or as many commits are at work as the server lets in (`uploads_busy`; retry after `Retry-After`). */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
