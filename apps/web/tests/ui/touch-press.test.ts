@@ -83,14 +83,21 @@ describe('a long press of a finger', () => {
     return { word, link, button, count: () => pressed };
   }
 
-  /** A finger's event of `type` on `target`: whether it was left to the browser. */
-  function finger(target: HTMLElement, type: string, pointerType = 'touch'): boolean {
+  /** A finger's event of `type` on `target`, of pointer 1 at 0,0 unless `at` says otherwise: whether it was left to the browser. */
+  function finger(
+    target: HTMLElement,
+    type: string,
+    pointerType = 'touch',
+    at: { pointerId?: number; clientX?: number; clientY?: number } = {},
+  ): boolean {
     const event = new Event(type, { bubbles: true, cancelable: true });
     for (const [name, value] of Object.entries({
       pointerType,
       isPrimary: true,
+      pointerId: 1,
       clientX: 0,
       clientY: 0,
+      ...at,
     })) {
       Object.defineProperty(event, name, { value });
     }
@@ -138,6 +145,23 @@ describe('a long press of a finger', () => {
     expect(button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(
       true,
     );
+    expect(count()).toBe(1);
+  });
+
+  it('is moved by its own finger only: a mouse moving meanwhile leaves it, the finger moving off ends it', () => {
+    vi.useFakeTimers();
+    const { word, count } = comment();
+    finger(word, 'pointerdown', 'touch', { pointerId: 7 });
+    // WebKit moves its own mouse under the page as the page scrolls.
+    finger(word, 'pointermove', 'mouse', { pointerId: 1, clientX: 300, clientY: 30 });
+    vi.advanceTimersByTime(LONG_PRESS_MS);
+    expect(count()).toBe(1);
+    finger(word, 'pointerup', 'touch', { pointerId: 7 });
+    finger(word, 'click');
+
+    finger(word, 'pointerdown', 'touch', { pointerId: 8 });
+    finger(word, 'pointermove', 'touch', { pointerId: 8, clientX: 30 });
+    vi.advanceTimersByTime(LONG_PRESS_MS);
     expect(count()).toBe(1);
   });
 
