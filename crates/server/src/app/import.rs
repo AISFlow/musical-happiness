@@ -19,6 +19,7 @@ use fvoci_model::{
 use super::App;
 use crate::error::AppError;
 use crate::permissions;
+pub(crate) use anki::ANKI_WORK_PREFIX;
 pub(crate) use archive::verify_native_header;
 use archive::{entry_name, entry_path, open_archive, too_many_entries};
 pub(crate) use files::check_native_unpacked_budget;

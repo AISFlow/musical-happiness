@@ -146,7 +146,8 @@ pub(crate) fn item_lock_key(owner_id: &str, library_id: ZoteroLibraryId, item_ke
     format!("{owner_id}\u{1}{library_id}\u{1}{item_key}")
 }
 
-/// The owner's items an entry of `entries` matches by key, DOI or citekey, unheld.
+/// The owner's items an entry of `entries` matches by key, DOI or the citekey its source
+/// named ([`ParsedBibEntry::source_citekey`]), unheld.
 pub(crate) async fn bib_matches_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,
@@ -159,8 +160,8 @@ pub(crate) async fn bib_matches_in_tx(
         if let Some(ref d) = entry.doi {
             dois.push(d.to_ascii_lowercase());
         }
-        if let Some(ref c) = entry.citekey {
-            citekeys.push(c.as_str());
+        if let Some(c) = entry.source_citekey() {
+            citekeys.push(c);
         }
         keys.push(entry.item_key.as_str());
     }

@@ -143,3 +143,54 @@ async fn two_enw_records_whose_generated_keys_meet_are_two_items_the_second_with
     assert_eq!(keys, ["lecun2015deep", "lecun2015deep-b"], "{listed}");
     ts.teardown().await;
 }
+
+#[tokio::test]
+async fn two_works_without_a_doi_whose_generated_keys_meet_are_two_items_from_enw_and_ris() {
+    let ts = Setup::native().start().await.init_basic().await;
+    // One author, year and first title word: one generated key; no DOI and no key of
+    // the source's: only the title tells the two works apart.
+    let enw = "%0 Journal Article\n%A LeCun, Yann\n%T Deep learning\n%D 2015\n\n%0 Journal Article\n%A LeCun, Yann\n%T Deep networks revisited\n%D 2015\n";
+    let ris = "TY  - JOUR\nAU  - Hinton, Geoffrey\nTI  - Capsule networks\nPY  - 2017\nER  -\nTY  - JOUR\nAU  - Hinton, Geoffrey\nTI  - Capsule routing revisited\nPY  - 2017\nER  -\n";
+    for (name, text) in [("lecun.enw", enw), ("hinton.ris", ris)] {
+        let upload_id = upload(&ts.client, name, text.as_bytes()).await;
+        let committed = commit(&ts.client, &json!({ "uploadId": upload_id }))
+            .await
+            .value();
+        assert_eq!(
+            committed["summary"]["imported"]["references"], 2,
+            "{name}: {committed}"
+        );
+    }
+    // The same file again updates both works, adding none.
+    let upload_id = upload(&ts.client, "hinton.ris", ris.as_bytes()).await;
+    commit(&ts.client, &json!({ "uploadId": upload_id })).await;
+    let listed = ts
+        .client
+        .get(&format!("{TEST_WS}/library/items?scope=mine"))
+        .await
+        .value();
+    let mut items: Vec<(String, String)> = listed["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some((
+                item["citekey"].as_str()?.to_owned(),
+                item["title"].as_str()?.to_owned(),
+            ))
+        })
+        .collect();
+    items.sort();
+    assert_eq!(
+        items,
+        [
+            ("hinton2017capsule", "Capsule networks"),
+            ("hinton2017capsule-b", "Capsule routing revisited"),
+            ("lecun2015deep", "Deep learning"),
+            ("lecun2015deep-b", "Deep networks revisited"),
+        ]
+        .map(|(key, title)| (key.to_owned(), title.to_owned())),
+        "{listed}"
+    );
+    ts.teardown().await;
+}

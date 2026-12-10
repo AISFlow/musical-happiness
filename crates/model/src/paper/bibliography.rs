@@ -51,10 +51,24 @@ impl BibliographyFormat {
     }
 }
 
+/// Where an entry's citekey came from, and so whether it says which work the entry is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CitekeyOrigin {
+    /// Its source named it (BibTeX's key, RIS's `ID` or `LB`, EndNote's `%F`): the
+    /// entry's own identity, which an import matches the items it has by.
+    Source,
+    /// Generated from its first author, year and first title word (`lecun2015deep`):
+    /// two works can share it, so it is never an identity, only the key the entry asks
+    /// for (a taken one is settled to a free one as the item is written).
+    Generated,
+}
+
 /// One parsed bibliographic record ready for deduplicated `library_items` upsert.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedBibEntry {
-    /// Deterministic 8-character Zotero item key derived from DOI or citekey.
+    /// Deterministic 8-character Zotero item key derived from the entry's identity: its
+    /// DOI, else the citekey its source named, else its normalized title, year and first
+    /// author (never a generated citekey).
     pub item_key: ZoteroItemKey,
     /// Normalized publication title (NFC, bounded).
     pub title: Option<String>,
@@ -68,6 +82,20 @@ pub struct ParsedBibEntry {
     pub venue: Option<String>,
     /// Citekey (from entry or deterministically generated).
     pub citekey: Option<String>,
+    /// Whether [`ParsedBibEntry::citekey`] is the source's or was generated.
+    pub citekey_origin: CitekeyOrigin,
+}
+
+impl ParsedBibEntry {
+    /// The citekey the entry's source named, if it named one: what an import may match
+    /// an item by. A generated one is not.
+    #[must_use]
+    pub fn source_citekey(&self) -> Option<&str> {
+        match self.citekey_origin {
+            CitekeyOrigin::Source => self.citekey.as_deref(),
+            CitekeyOrigin::Generated => None,
+        }
+    }
 }
 
 /// Failure when parsing a `.bib` or `.ris` batch upload.

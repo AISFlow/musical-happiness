@@ -46,8 +46,10 @@ fn merge_bib_entry(
 }
 
 /// What a batch of bibliographic entries does to the owner's items `pool`: how many it
-/// adds, updates and leaves out, and the rows to write. An entry imported as the owner's
-/// alone (`default_vis` [`LibraryVisibility::Owner`]) that matches an item shared in a
+/// adds, updates and leaves out, and the rows to write. An entry matches an item by its
+/// DOI, by the citekey its source named, or by its item key (seeded from the first of
+/// these it has, else from its title, year and first author); never by a citekey it
+/// generated, which two works may share. An entry imported as the owner's alone (`default_vis` [`LibraryVisibility::Owner`]) that matches an item shared in a
 /// workspace is left out: merging it would show what was imported privately (from the
 /// person's own space, say) to that workspace.
 pub(crate) fn plan_bib_upserts(
@@ -74,7 +76,9 @@ pub(crate) fn plan_bib_upserts(
             .as_deref()
             .and_then(|d| by_doi.get(&d.to_ascii_lowercase()).copied())
             .or_else(|| {
-                entry.citekey.as_deref().and_then(|c| {
+                // A citekey its source named is the entry's identity; one generated from
+                // its author, year and title word may be another work's as well.
+                entry.source_citekey().and_then(|c| {
                     by_ck
                         .get(c)
                         .copied()
@@ -149,7 +153,9 @@ mod tests {
     use fvoci_model::dav::library_item::{
         LibraryItem, LibraryVisibility, ZoteroItemKey, ZoteroLibraryId,
     };
-    use fvoci_model::paper::ParsedBibEntry;
+    use fvoci_model::paper::{
+        BibliographyFormat, CitekeyOrigin, ParsedBibEntry, parse_bibliography,
+    };
 
     use super::plan_bib_upserts;
 
@@ -182,6 +188,7 @@ mod tests {
             doi: Some("10.1/X".to_owned()),
             venue: None,
             citekey: None,
+            citekey_origin: CitekeyOrigin::Source,
         };
         let shared = LibraryVisibility::Workspace("ws".to_owned());
         let (imported, updated, left, rows) = plan_bib_upserts(
@@ -206,5 +213,68 @@ mod tests {
         )
         .expect("planned");
         assert_eq!((updated, left), (1, 0), "private into private merges");
+    }
+
+    /// The item the plan writes for `entry`, as the store would hold it.
+    fn stored(row: &fvoci_model::dav::library_item::UpsertLibraryItem) -> LibraryItem {
+        LibraryItem {
+            org_id: "org".to_owned(),
+            owner_id: row.owner_id.clone(),
+            library_id: row.library_id,
+            item_key: row.item_key.clone(),
+            visibility: row.visibility.clone(),
+            title: row.title.clone(),
+            authors: row.authors.clone(),
+            year: row.year,
+            doi: row.doi.clone(),
+            venue: row.venue.clone(),
+            citekey: row.citekey.clone(),
+            dav_node_id: None,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn works_without_a_doi_never_merge_on_the_citekey_they_generated() {
+        // One author, year and first title word: one generated key, `lecun2015deep`.
+        let ris = "TY  - JOUR\nAU  - LeCun, Yann\nTI  - Deep learning\nPY  - 2015\nER  -\n\
+                   TY  - JOUR\nAU  - LeCun, Yann\nTI  - Deep networks revisited\nPY  - 2015\nER  -\n";
+        let enw = "%0 Journal Article\n%A LeCun, Yann\n%T Deep learning\n%D 2015\n\n\
+                   %0 Journal Article\n%A LeCun, Yann\n%T Deep networks revisited\n%D 2015\n";
+        let owner = LibraryVisibility::Owner;
+        for (format, text) in [
+            (BibliographyFormat::Ris, ris),
+            (BibliographyFormat::Enw, enw),
+        ] {
+            let parsed = parse_bibliography(text.as_bytes(), Some(format)).expect("two works");
+            let both: Vec<&ParsedBibEntry> = parsed.iter().collect();
+            let (imported, updated, _, rows) =
+                plan_bib_upserts("me", &owner, &both, Vec::new()).expect("planned");
+            assert_eq!(
+                (imported, updated, rows.len()),
+                (2, 0, 2),
+                "{format:?}: one file"
+            );
+            let first = plan_bib_upserts("me", &owner, &both[..1], Vec::new())
+                .expect("planned")
+                .3;
+            let pool: Vec<LibraryItem> = first.iter().map(stored).collect();
+            let (imported, updated, _, _) =
+                plan_bib_upserts("me", &owner, &both[1..], pool).expect("planned");
+            assert_eq!(
+                (imported, updated),
+                (1, 0),
+                "{format:?}: after the first is stored"
+            );
+            let pool: Vec<LibraryItem> = rows.iter().map(stored).collect();
+            let (imported, updated, _, _) =
+                plan_bib_upserts("me", &owner, &both, pool).expect("planned");
+            assert_eq!(
+                (imported, updated),
+                (0, 2),
+                "{format:?}: the same file again"
+            );
+        }
     }
 }

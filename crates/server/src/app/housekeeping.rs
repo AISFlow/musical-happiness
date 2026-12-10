@@ -213,7 +213,8 @@ impl App {
 
     /// Removes what the temporary directories hold that nothing will use: the parts of
     /// sessions that are gone, the directories of completions that were cut off, the
-    /// archives being exported, and the files the local storage was writing. Only for
+    /// copies of Anki decks' collections, the archives being exported, and the files the
+    /// local storage was writing. Only for
     /// when no request is under way, as at the start, and only by the process that holds
     /// the lock of the server, with one server to the files directory and the
     /// temporary directory (`docs/configuration.md`). Returns how many it removed.
@@ -242,6 +243,14 @@ impl App {
                 if !sessions.contains(stem) && remove_entry(&path).await {
                     removed += 1;
                 }
+            }
+        }
+        // The copies of Anki decks' collections (`anki-<secret>/`, up to 256 MiB each)
+        // that an import under way when the server stopped left behind.
+        for (name, path) in entries(&self.config().tmp_dir()).await {
+            self.require_server_lock()?;
+            if name.starts_with(super::import::ANKI_WORK_PREFIX) && remove_entry(&path).await {
+                removed += 1;
             }
         }
         for dir in ["tus-verify", "blob-streams", super::export::EXPORTS_DIR] {

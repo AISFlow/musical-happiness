@@ -8,6 +8,7 @@ use std::io::{Cursor, Write as _};
 
 use fvoci_anki_collection::fixtures::{database, quoted, shared_btree, shared_overflow};
 use fvoci_model::fsrs::{FsrsCardList, FsrsSourceJump};
+use fvoci_model::new_id;
 use serde_json::json;
 
 use super::{commit, count_rows, inspect, upload, zip_of};
@@ -370,5 +371,35 @@ async fn collections_whose_pages_are_shared_are_refused_by_the_child_and_the_ser
     inspect(&ts.client, &upload_id).await.check_ok();
     assert_eq!(copies_left(&ts), 0, "no copy of a collection is left");
     assert_eq!(count_rows(&ts, "fsrs_cards").await, 0);
+    ts.teardown().await;
+}
+
+/// A copy of a collection an import under way left behind when the server stopped (up to
+/// 256 MiB) is removed as the next one starts; what else the directory holds stays.
+#[tokio::test]
+async fn a_collections_copy_a_stopped_import_left_is_swept_at_the_start() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let tmp = ts.app.config().tmp_dir();
+    let left = tmp.join(format!("anki-{}", new_id()));
+    tokio::fs::create_dir_all(&left)
+        .await
+        .expect("a work directory");
+    tokio::fs::write(left.join("collection.sqlite"), b"SQLite format 3\0")
+        .await
+        .expect("a copy");
+    let other = tmp.join(format!("notes-anki-{}", new_id()));
+    tokio::fs::write(&other, b"not the import's")
+        .await
+        .expect("another file");
+    let removed = ts
+        .app
+        .housekeeping()
+        .sweep_temporary_files()
+        .await
+        .expect("swept");
+    assert!(removed >= 1, "{removed}");
+    assert!(!left.exists(), "the copy is gone");
+    assert!(other.exists(), "what is not an import's stays");
+    tokio::fs::remove_file(&other).await.expect("cleaned up");
     ts.teardown().await;
 }
