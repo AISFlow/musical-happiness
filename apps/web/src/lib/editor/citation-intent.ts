@@ -101,9 +101,21 @@ export function openedCitation(event: KeyboardEvent): HTMLElement | undefined {
 }
 
 /**
+ * The citation drawn as a button that a click activated, if any: a press of the main
+ * button, or what assistive technology sends for one, but not the end of a drag that
+ * selected text.
+ */
+export function clickedCitation(event: MouseEvent): HTMLElement | undefined {
+  if (event.button !== 0 || !(event.target instanceof Element)) return undefined;
+  if (event.target.ownerDocument.getSelection()?.isCollapsed === false) return undefined;
+  return event.target.closest<HTMLElement>(`[${CITATION_ATTRIBUTE}]`) ?? undefined;
+}
+
+/**
  * Calls `wake` once, the first time the reader means what may be a citation under
  * `root`: with the point the pointer rests at, none for the caret, or the citation an
- * opening key was pressed on, whose preview opens at once. Gives back what stops it.
+ * opening key was pressed on or a click activated, whose preview opens at once. Gives
+ * back what stops it.
  */
 export function watchCitationIntent(
   root: HTMLElement,
@@ -118,6 +130,7 @@ export function watchCitationIntent(
     clearTimeout(waiting);
     root.removeEventListener('pointermove', moved);
     root.removeEventListener('keydown', keyed);
+    root.removeEventListener('click', clicked);
     doc.removeEventListener('selectionchange', selected);
   };
   const wakeOnce = (at: PointAt | undefined, citation?: HTMLElement): void => {
@@ -146,8 +159,13 @@ export function watchCitationIntent(
     event.preventDefault();
     wakeOnce(undefined, citation);
   }
+  function clicked(event: MouseEvent): void {
+    const citation = clickedCitation(event);
+    if (citation) wakeOnce(undefined, citation);
+  }
   root.addEventListener('pointermove', moved, { passive: true });
   root.addEventListener('keydown', keyed);
+  root.addEventListener('click', clicked);
   doc.addEventListener('selectionchange', selected);
   return stop;
 }

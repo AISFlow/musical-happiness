@@ -20,6 +20,7 @@
 
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
 
   import { watchCitationIntent, type PointAt } from '$lib/editor/citation-intent.ts';
   import { PREVIEWS_ATTRIBUTE, PREVIEWS_EVENT } from '$lib/editor/citations.ts';
@@ -41,6 +42,8 @@
   );
 
   const draws = $derived(setUp[0] === me && !isSharedRoute(router.route));
+  /** A narrow touch screen, where no preview opens (editor/citation-intent.ts, `previewsHere`). */
+  const narrowTouch = new MediaQuery('(hover: none) and (max-width: 767px)', false);
 
   $effect(() => {
     untrack(() => setUp.push(me));
@@ -49,9 +52,10 @@
     };
   });
 
-  // While these draw, a citation of a body only read is a button (editor/citation-keys.ts).
+  // While these draw, a citation of a body only read is a button (editor/citation-keys.ts):
+  // not on a narrow touch screen, where it would open nothing.
   $effect(() => {
-    if (!draws || !workspace.backend.library) return;
+    if (!draws || !workspace.backend.library || narrowTouch.current) return;
     const root = document.documentElement;
     root.setAttribute(PREVIEWS_ATTRIBUTE, '');
     document.dispatchEvent(new Event(PREVIEWS_EVENT));

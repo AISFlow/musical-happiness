@@ -2,7 +2,7 @@
   The previews of the inline citations (`[@key]`) of the bodies on screen,
   fetched the first time the reader means one (app/CitationPreviews.svelte):
   a pointer that rests on a citation, the caret in one, or Enter, Space or
-  ArrowDown on one drawn as a button where the body is only read
+  ArrowDown on one drawn as a button where the body is only read, or a click on it
   (editor/citation-keys.ts), opens the preview (CitationPreviewPopover.svelte)
   of what its keys name for the reader (`resolveCitekeys`, which names no paper
   the reader does not see). The keyboard moves into it from the button, or by
@@ -17,9 +17,10 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
 
-  import { citationAt, type CitationGroup } from '$lib/editor/citations.ts';
+  import { CITATION_ATTRIBUTE, citationAt, type CitationGroup } from '$lib/editor/citations.ts';
   import {
     caretText,
+    clickedCitation,
     INTENT_MS,
     openedCitation,
     textAtPoint,
@@ -75,6 +76,8 @@
   let overPopover = false;
   /** Where the focus was before it moved into the preview, and the selection there. */
   let back: { element: HTMLElement; range: Range | undefined } | undefined;
+  /** The citation drawn as a button whose preview is open, as assistive technology is told. */
+  let expanded: HTMLElement | undefined;
   /** The group whose preview Escape closed at the caret: not opened again while the caret stays. */
   let dismissed: { text: Text; written: string } | undefined;
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a cache of answers, never drawn
@@ -114,6 +117,17 @@
     clearTimeout(leaving);
     overPopover = false;
     shown = undefined;
+    expand(undefined);
+  }
+
+  /** Tells assistive technology that the preview of `citation` is open, and no other. */
+  function expand(citation: HTMLElement | undefined): void {
+    if (expanded === citation) return;
+    expanded?.setAttribute('aria-expanded', 'false');
+    expanded?.removeAttribute('aria-controls');
+    expanded = citation;
+    citation?.setAttribute('aria-expanded', 'true');
+    citation?.setAttribute('aria-controls', POPOVER_ID);
   }
 
   /** Closes the preview; the focus goes back where it was if it was in the preview. */
@@ -177,6 +191,7 @@
       status: fresh ? 'ready' : 'loading',
       cited: fresh ? citedOf(hit.answers) : citedOf([]),
     };
+    expand(point.node.parentElement?.closest<HTMLElement>(`[${CITATION_ATTRIBUTE}]`) ?? undefined);
     if (fresh) return;
     const stop = new AbortController();
     asking = stop;
@@ -293,6 +308,11 @@
     }
   }
 
+  function clicked(event: MouseEvent): void {
+    const button = clickedCitation(event);
+    if (button && openFrom(button)) event.preventDefault();
+  }
+
   function scrolled(event: Event): void {
     if (event.target instanceof Element && event.target.closest(`#${POPOVER_ID}`)) return;
     if (shown) hide();
@@ -344,6 +364,7 @@
   onselectionchange={selected}
   onpointerdowncapture={pressed}
   onkeydowncapture={keyed}
+  onclick={clicked}
   onscrollcapture={scrolled}
 />
 
