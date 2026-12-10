@@ -5,6 +5,7 @@ mod kind;
 mod member;
 mod patch;
 mod role;
+mod search;
 
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
@@ -17,6 +18,7 @@ pub use kind::{ContainerKind, ContainerKinds, ParseContainerKindError};
 pub use member::{ContainerMember, ContainerMemberPatch, MemberRef};
 pub use patch::ContainerPatch;
 pub use role::{ContainerRole, MinimumRole};
+pub use search::{ContainerSearchField, ParseContainerSearchFieldError};
 
 use crate::JsonMap;
 use crate::allowlist::holds_nul;
@@ -147,6 +149,10 @@ pub struct Container {
     /// Optional completion rule marking which cards on this board are finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done_when: Option<DoneWhen>,
+    /// Optional project unique ID prefix (e.g. `LAB`, `DEV`) formatted as `PREFIX-42`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub card_id_prefix: Option<String>,
     /// Creation time in milliseconds since the Unix epoch.
     #[serde(default)]
     pub created_at: i64,
@@ -207,6 +213,7 @@ impl Container {
     pub fn hide_people(&mut self) {
         self.created_by.clear();
         self.modified_by.clear();
+        crate::card_property::hide_cross_board_pairings(&mut self.card_properties, &self.id);
     }
 
     /// The properties of the board's cards whose values name users.
@@ -307,6 +314,12 @@ impl Container {
                 "doneWhen",
                 self.done_when.as_ref().is_some_and(DoneWhen::holds_nul),
             ),
+            (
+                "cardIdPrefix",
+                self.card_id_prefix
+                    .as_deref()
+                    .is_some_and(|prefix| prefix.contains('\0')),
+            ),
         ];
         match texts.into_iter().find(|(_, holds)| *holds) {
             Some((member, _)) => Err(ContainerError::NulCharacter { member }),
@@ -322,7 +335,15 @@ impl Container {
             if self.done_when.is_some() {
                 return Err(ContainerError::InvalidDoneWhen);
             }
+            if self.card_id_prefix.is_some() {
+                return Err(ContainerError::InvalidCardIdPrefix);
+            }
             return Ok(());
+        }
+        if let Some(prefix) = &self.card_id_prefix
+            && !crate::card_key::is_valid_card_id_prefix(prefix)
+        {
+            return Err(ContainerError::InvalidCardIdPrefix);
         }
         if let Some(due_id) = &self.due_date_property_id
             && !self
@@ -370,32 +391,6 @@ impl Container {
     /// Returns the error of [`validate_card_property_definitions`].
     pub fn validate_card_properties(&self) -> Result<(), CardPropertyError> {
         validate_card_property_definitions(&self.card_properties)
-    }
-}
-
-/// The board member that a board search matches against.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ContainerSearchField {
-    /// Match the search term against board titles.
-    Title,
-    /// Match the search term against the names of card properties.
-    PropertyName,
-}
-
-/// Error returned when a string names no board search field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error("invalid board search field")]
-pub struct ParseContainerSearchFieldError;
-
-impl FromStr for ContainerSearchField {
-    type Err = ParseContainerSearchFieldError;
-
-    fn from_str(field: &str) -> Result<Self, Self::Err> {
-        match field {
-            "title" => Ok(Self::Title),
-            "property_name" => Ok(Self::PropertyName),
-            _ => Err(ParseContainerSearchFieldError),
-        }
     }
 }
 

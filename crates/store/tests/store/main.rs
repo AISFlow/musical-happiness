@@ -34,6 +34,7 @@ mod board_kinds;
 mod board_operations;
 mod board_search;
 mod board_spreadsheet;
+mod board_templates;
 mod boards;
 mod boards_and_blocks;
 mod body_docs;

@@ -26,6 +26,8 @@ export interface LinkedBlock {
   containerKind: ContainerKind;
   /** A card's number on its board; none for a page or a unit. */
   number?: number;
+  /** Project unique card key (`LAB-42`) when the card's board configures `cardIdPrefix`. */
+  cardKey?: string;
   /** A view's board's title; told of a view alone. */
   containerTitle?: string;
   /** How a view shows its cards; told of a view alone. */
@@ -82,6 +84,7 @@ export function linkedOfCard(card: Card): LinkedBlock {
     containerId: card.containerId,
     containerKind: 'board',
     ...(card.number === undefined ? {} : { number: card.number }),
+    ...(card.cardKey ? { cardKey: card.cardKey } : {}),
   };
 }
 

@@ -238,6 +238,7 @@ fn container_json_members() {
         }],
         due_date_property_id: None,
         done_when: None,
+        card_id_prefix: None,
         created_at: 1,
         updated_at: 2,
         deleted_at: None,

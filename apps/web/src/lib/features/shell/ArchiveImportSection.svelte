@@ -1,9 +1,11 @@
 <!--
   Archive export and multi-format import (`fvoci`, `trello`, `notion`, `obsidian`,
-  `confluence`, `jira`, `linear`, `github`, `asana`: `import-formats.ts`) inside the
-  workspace settings dialog. Shows inline upload progress while an import runs,
-  then renders a structured result summary with created counts, skipped/warning
-  details, members left out, and direct links to newly created boards or wikis.
+  `confluence`, `jira`, `linear`, `github`, `asana`, and the notes of Evernote, Google
+  Keep, Bear, Apple Notes, Logseq and Roam, which may be grouped by month:
+  `import-formats.ts`) inside the workspace settings dialog. Shows inline upload
+  progress while an import runs, then renders a structured result summary with created
+  counts, skipped/warning details, members left out, and direct links to newly created
+  boards or wikis.
 -->
 <script lang="ts">
   import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
@@ -17,6 +19,7 @@
   import { saveBlob } from '$lib/save.ts';
   import {
     IMPORT_FORMATS,
+    NOTE_FORMATS,
     type ImportSummary,
     type WorkspaceImportFormat,
   } from '$lib/state/import-types.ts';
@@ -54,6 +57,7 @@
   const migrate = migrationOpener();
   const migrateHref = $derived(migrate?.href());
   let format = $state<WorkspaceImportFormat>('fvoci');
+  let groupByMonth = $state(false);
   let packingFolder = $state(false);
   let folderError = $state<string | undefined>(undefined);
   let importField: HTMLInputElement | null = null;
@@ -156,8 +160,9 @@
     const workspaceId = workspace.info?.id;
     if (!file || workspaceId === undefined) return;
     const chosenFormat = format;
+    const grouping = NOTE_FORMATS.has(chosenFormat) && groupByMonth ? 'month' : undefined;
     const session = onStartImport();
-    void workspace.importArchive(file, chosenFormat).then((result) => {
+    void workspace.importArchive(file, chosenFormat, { grouping }).then((result) => {
       if (result) onImported(workspaceId, result, session);
     });
   }
@@ -231,6 +236,17 @@
         format = next;
       }}
     />
+    {#if NOTE_FORMATS.has(format)}
+      <label class="flex items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          class="accent-primary"
+          bind:checked={groupByMonth}
+          data-testid="import-group-by-month"
+        />
+        {m.shell_import_group_by_month()}
+      </label>
+    {/if}
   {/if}
 
   <div class="flex flex-wrap gap-2">

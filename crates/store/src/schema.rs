@@ -87,6 +87,7 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "board_automation_due_fired",
     "board_automation_runs",
     "board_automations",
+    "board_card_templates",
     "board_form_consents",
     "board_forms",
     "body_citations",

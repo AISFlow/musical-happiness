@@ -145,7 +145,12 @@ export type CardFields = {
   order?: string;
 };
 
-export type Card = Block & { fields: CardFields; lastCommentAt?: number };
+export type Card = Block & {
+  fields: CardFields;
+  lastCommentAt?: number;
+  /** Project unique card key (`LAB-42`) when the board has `cardIdPrefix` and the card has a number. */
+  cardKey?: string;
+};
 
 function readContentOrder(value: unknown): ContentOrder {
   if (!Array.isArray(value)) return [];
@@ -157,11 +162,12 @@ function readContentOrder(value: unknown): ContentOrder {
   return order;
 }
 
-export function createCard(source?: Block): Card {
+export function createCard(source?: Block & { cardKey?: string }): Card {
   const fields = source?.fields ?? {};
   const isTemplate = Boolean(fields.isTemplate);
   const base = createBlock(source ? { ...source, type: 'card' } : ({ type: 'card' } as Block));
   if (isTemplate) delete base.number;
+  const cardKey = !isTemplate && typeof source?.cardKey === 'string' ? source.cardKey : undefined;
   const recurrence = readRecurrence(fields.recurrence);
   const recurredTo = typeof fields.recurredTo === 'string' ? fields.recurredTo : undefined;
   const recurredToNumber =
@@ -170,6 +176,7 @@ export function createCard(source?: Block): Card {
   return {
     ...base,
     type: 'card',
+    ...(cardKey ? { cardKey } : {}),
     fields: {
       icon: (fields.icon as string | undefined) || '',
       properties: { ...(fields.properties as Record<string, PropertyValue> | undefined) },

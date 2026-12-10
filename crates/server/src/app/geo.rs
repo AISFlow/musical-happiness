@@ -238,6 +238,8 @@ impl App {
             .geo
             .limits()
             .take(user_id, org_id)
+            // A turn of the proxy is never given back.
+            .map(|_counted_at| ())
             .map_err(|wait| {
                 AppError::quota_reached(
                     "too many Google Maps proxy requests in the hour",

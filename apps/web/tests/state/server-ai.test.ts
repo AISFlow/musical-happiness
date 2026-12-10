@@ -383,3 +383,78 @@ describe('MemoryAssistant personal workspace guard', () => {
     );
   });
 });
+
+describe('workspace AI Q&A and board property autofill requests', () => {
+  it('posts workspace Q&A with trimmed question, scope, kinds, and returns citations', async () => {
+    const sent = serve(() =>
+      json({
+        answerMarkdown: '배포는 5월 14일입니다 [1].',
+        citations: [
+          {
+            index: 1,
+            blockId: 'c1',
+            containerId: 'b1',
+            containerKind: 'board',
+            containerTitle: '릴리스',
+            title: '배포 일정',
+            excerpt: '5월 14일 배포',
+          },
+        ],
+        model: 'claude-opus-5-5',
+        provider: 'anthropic',
+        usage: null,
+        truncated: false,
+      }),
+    );
+    const result = await new ServerAssistant(new Http('')).askWorkspace('w1', {
+      question: '  배포 일정  ',
+      scopeContainerIds: ['b1'],
+      includeKinds: ['board', 'wiki'],
+      language: 'ko',
+    });
+    expect(result.citations).toHaveLength(1);
+    expect(result.answerMarkdown).toContain('[1]');
+    expect(sent[0]?.url).toBe('/api/v1/w/w1/ai/ask');
+    expect(sent[0]?.method).toBe('POST');
+    expect(sent[0]?.body).toEqual({
+      question: '배포 일정',
+      scopeContainerIds: ['b1'],
+      includeKinds: ['board', 'wiki'],
+      language: 'ko',
+    });
+  });
+
+  it('posts board AI property autofill and maps per-card outcomes', async () => {
+    const sent = serve(() =>
+      json({
+        propertyId: 'p1',
+        model: 'claude-opus-5-5',
+        provider: 'anthropic',
+        items: [
+          { cardId: 'c1', status: 'updated', value: '요약 완료' },
+          { cardId: 'c2', status: 'skipped', value: null, reason: 'empty_card' },
+        ],
+      }),
+    );
+    const result = await new ServerAssistant(new Http('')).autofillBoard('w1', 'b1', {
+      cardIds: ['c1', 'c2'],
+      propertyId: 'p1',
+      preset: 'custom',
+      customInstruction: '  한 줄 요약  ',
+      language: 'ko',
+    });
+    expect(result.items).toEqual([
+      { cardId: 'c1', status: 'updated', value: '요약 완료' },
+      { cardId: 'c2', status: 'skipped', value: null, reason: 'empty_card' },
+    ]);
+    expect(sent[0]?.url).toBe('/api/v1/w/w1/boards/b1/ai-autofill');
+    expect(sent[0]?.method).toBe('POST');
+    expect(sent[0]?.body).toEqual({
+      cardIds: ['c1', 'c2'],
+      propertyId: 'p1',
+      preset: 'custom',
+      customInstruction: '한 줄 요약',
+      language: 'ko',
+    });
+  });
+});

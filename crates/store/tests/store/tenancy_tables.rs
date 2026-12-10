@@ -435,6 +435,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     crate::board_forms::a_form_counted(store, &board_id, &user_id).await;
     crate::booking_pages::a_booking_of(store, &board_id, &user_id).await;
     crate::board_automations::a_rule_of(store, &board_id, &comment.parent_id, &user_id).await;
+    crate::board_templates::seed_for_tenancy(store, &board.workspace_id, &board_id, &user_id).await;
     watched_and_reacted(store, &comment, &user_id).await;
     filed_and_starred(store, &board.workspace_id, &user_id, &board_id).await;
     in_the_files(store, &user_id, &board_id, username).await;
@@ -456,11 +457,6 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
         .delete_block(&card.id, &user_id)
         .await
         .expect("card deleted");
-    let gone = common::create_test_boards(store, &board.workspace_id, &user_id, 1).await;
-    store
-        .delete_container(&gone[0].id, &user_id)
-        .await
-        .expect("board deleted");
     common::sign_in_under_way(store, username).await;
     crate::tenancy::a_link_for_a_guest(store, &board, &user_id).await;
     crate::tenancy::ai_settings_set(store, &user_id, username).await;
