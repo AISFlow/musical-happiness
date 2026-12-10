@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SharedBackend } from '$lib/api/shared-backend.ts';
 import { createBoard, createCard, type Block } from '$lib/logic/wire.ts';
-import { BackendError, type SearchHit } from '$lib/state/backend.ts';
+import { BackendError, type SearchAsk, type SearchHit } from '$lib/state/backend.ts';
 import { MemoryBackend, memberOf } from '$lib/state/memory/backend.ts';
 import { markedParts, SNIPPET_CHARS, snippetOf } from '$lib/state/memory/content-search.ts';
 import { World } from '$lib/state/memory/world.ts';
@@ -147,6 +147,40 @@ describe('the search in memory', () => {
     const backend = new MemoryBackend(world(), 'reader');
     expect(await backend.search.find('w', { query: 'kangaroo', kind: 'page' })).toEqual([]);
     expect(await backend.search.find('w', { query: 'kangaroo', limit: 1 })).toHaveLength(1);
+  });
+
+  it('looks where its scope says, finds a card by a file it shows, and refuses a kind the scope has not', async () => {
+    const made = world();
+    const file = { fileId: 'file-q', name: 'quarterly-report.pdf', size: 1, contentType: 'x' };
+    made.blocks.set('attachment', {
+      ...block('attachment', 'mine', file.name),
+      type: 'attachment',
+      parentId: 'found',
+      file,
+    });
+    made.files.set(file.fileId, { ...file, containerId: 'mine' });
+    const backend = new MemoryBackend(made, 'reader');
+    const find = (ask: Omit<SearchAsk, 'query'>, query = 'kangaroo'): Promise<SearchHit[]> =>
+      backend.search.find('w', { query, ...ask });
+
+    expect(ids(await find({ scope: 'boards' }))).toEqual(['titled', 'found']);
+    expect(await find({ scope: 'wikis' })).toEqual([]);
+    expect(await find({ scope: 'papers' })).toEqual([]);
+    // The file's name, not the card's own text: only where the files are looked at, and said.
+    expect(await find({ scope: 'files' })).toEqual([]);
+    const [shown] = await find({ scope: 'files' }, 'quarterly report');
+    expect(shown).toMatchObject({ id: 'found', file: 'quarterly-report.pdf' });
+    expect(ids(await find({}, 'quarterly'))).toEqual(['found']);
+    expect(ids(await find({}, 'kangaroo')).every((id) => id !== 'attachment')).toBe(true);
+
+    for (const ask of [
+      { scope: 'boards', kind: 'page' },
+      { scope: 'wikis', kind: 'card' },
+      { scope: 'papers', kind: 'card' },
+      { scope: 'files', kind: 'trip' },
+    ] as const) {
+      await expect(find(ask)).rejects.toMatchObject({ status: 400 });
+    }
   });
 
   it('marks the words in a piece of the body, and gives the beginning of a body that has none', async () => {

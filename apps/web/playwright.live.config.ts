@@ -5,8 +5,7 @@ import { defineConfig, devices, type Project } from '@playwright/test';
  *
  * tools/live-server.ts starts the server built in this checkout (`cargo
  * build -p fvoci-server --bins --examples`, which builds the fake OpenID
- * Connect provider beside it, on the next port, and the fake search server it
- * searches through, nine ports up) on a PostgreSQL database of its own, made on
+ * Connect provider beside it, on the next port) on a PostgreSQL database of its own, made on
  * the server of the tests (.github/scripts/test-services.sh `postgres`), with a
  * new data folder under `target/web-live/`, serving this app's build (`pnpm run
  * build` first). The server stops when the run ends, passed or failed, and its
@@ -26,7 +25,7 @@ import { defineConfig, devices, type Project } from '@playwright/test';
 const PORT = Number(process.env.FVOCI_LIVE_PORT ?? 18510);
 /** The tests of the first use of a server (e2e-live/first-use.spec.ts). */
 const FIRST_USE = /first-use\.spec\.ts$/;
-/** The tests of the open server, which has no search server: its database is searched. */
+/** The tests of the open server, whose database is searched as every server's is. */
 const ORGANIZATIONS = /(organizations|search-database)\.spec\.ts$/;
 /** The tests of a server that confirms the address of a registration by mail. */
 const VERIFYING = /verify-email\.spec\.ts$/;

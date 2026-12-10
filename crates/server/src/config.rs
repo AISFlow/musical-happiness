@@ -301,7 +301,7 @@ pub struct Configuration {
     /// `mail_soft_bounce_*`).
     #[serde(flatten)]
     pub mail_events: mail_events::MailEventSettings,
-    /// The keys `search_*` (the search server of the bodies).
+    /// How a search of the database is held (no key: the tests set it).
     #[serde(flatten)]
     pub search: search::SearchSettings,
     /// The keys `wiki_*` (the limits of a wiki's tree).
@@ -427,7 +427,6 @@ impl Configuration {
         let secrets = [
             mail::SECRET_KEYS.as_slice(),
             &mail_events::SECRET_KEYS,
-            &search::SECRET_KEYS,
             &ai::SECRET_KEYS,
             &geo::SECRET_KEYS,
             &accounting_data::SECRET_KEYS,

@@ -3,7 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use fvoci_model::card_key::{format_card_key, parse_card_key, parse_hash_card_key};
-use fvoci_model::{Container, ContainerKind, SearchHit, SearchKind};
+use fvoci_model::search::HitKind;
+use fvoci_model::{Container, ContainerKind, SearchHit};
 
 use super::find::Asked;
 use crate::app::App;
@@ -16,14 +17,14 @@ pub(super) struct HashKeyMatch {
     pub(super) number: u32,
 }
 
-/// If `asked` is a `#PREFIX-N` query and admits cards, returns the matching readable boards
-/// and card number.
+/// If `asked` is a `#PREFIX-N` query and looks at the cards' own text, returns the
+/// matching readable boards and card number.
 pub(super) fn hash_key_match(
     asked: &Asked,
     readable: &[Container],
     theirs: &HashSet<String>,
 ) -> Option<HashKeyMatch> {
-    if asked.kind.is_some_and(|kind| kind != SearchKind::Card) {
+    if !asked.sources.finds_numbers() {
         return None;
     }
     let (prefix, number) = parse_hash_card_key(&asked.text)?;
@@ -49,7 +50,7 @@ pub(super) async fn bare_key_hits(
     readable: &[Container],
     theirs: &HashSet<String>,
 ) -> Result<Vec<SearchHit>, AppError> {
-    if asked.kind.is_some_and(|kind| kind != SearchKind::Card) {
+    if !asked.sources.finds_numbers() {
         return Ok(Vec::new());
     }
     let Some((prefix, number)) = parse_card_key(&asked.text) else {
@@ -93,13 +94,16 @@ pub(super) async fn bare_key_hits(
         };
         hits.push(SearchHit {
             id: card.id,
-            kind: SearchKind::Card,
-            container_id: board.id.clone(),
-            container_kind: ContainerKind::Board,
+            kind: HitKind::Card,
+            container_id: Some(board.id.clone()),
+            container_kind: Some(ContainerKind::Board),
             container_title: board.title.clone(),
             title: card.title,
             number: Some(number),
             card_key: format_card_key(Some(&prefix), Some(number)),
+            page: None,
+            file: None,
+            paper: None,
             snippet: Vec::new(),
         });
     }

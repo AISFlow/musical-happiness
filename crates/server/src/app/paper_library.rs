@@ -11,7 +11,7 @@ use fvoci_model::paper::{
     PaperVisibilityKind, VISIBILITY_BATCH_MAX_ITEMS,
 };
 use fvoci_model::{BlobKey, ContainerKind, OrgKind, WorkspaceRole};
-use fvoci_store::paper::{PaperSearchInput, VisibleLibraryItemRow};
+use fvoci_store::paper::VisibleLibraryItemRow;
 
 use super::App;
 use crate::error::AppError;
@@ -310,11 +310,14 @@ impl App {
         Ok((scoped, access.workspace_role, access.kind))
     }
 
-    /// Searches papers and indexed pages visible to `reader`.
+    /// Searches papers and indexed pages visible to `reader`, as one search of their
+    /// allowance, in a turn of the searches of the database and within the search's time.
     ///
     /// # Errors
     ///
-    /// Returns store errors on failure.
+    /// Returns a 429 for a reader who searches too often, a 503 with the reason
+    /// `search_unavailable` for a search the database did not answer in time, and store
+    /// errors on failure.
     pub async fn search_library_papers(
         &self,
         reader: PaperReader<'_>,
@@ -330,16 +333,18 @@ impl App {
                 query_cut: false,
             });
         }
-        let res = self
-            .store()
-            .search_papers(&PaperSearchInput {
-                caller_id: reader.user_id,
-                workspace_id: reader.workspace_id,
-                query: trimmed,
-                scope,
-                limit,
-            })
-            .await?;
+        let by = self
+            .search()
+            .admit(reader.user_id)
+            .map_err(AppError::rate_limited)?;
+        let asked = crate::search::PapersAsked {
+            caller_id: reader.user_id.to_owned(),
+            workspace_id: reader.workspace_id.to_owned(),
+            query: trimmed.to_owned(),
+            scope,
+            limit,
+        };
+        let res = self.papers_in_turn(asked, by).await?;
         Ok(PaperSearchResponse {
             hits: res.hits,
             query_cut: res.query_cut,

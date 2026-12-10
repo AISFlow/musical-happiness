@@ -26,7 +26,7 @@ const STALE_BATCH: i64 = 200;
 const MAX_STALE_BATCHES: usize = 50;
 
 /// What the upkeep of the papers holds: the turn of one sweep at a time, and whether the
-/// sweeps are left to [`tend`].
+/// sweeps of the papers and of the search's index are left to their `tend`.
 #[derive(Debug, Default)]
 pub(crate) struct Upkeep {
     pub(super) turn: tokio::sync::Mutex<()>,
@@ -34,13 +34,19 @@ pub(crate) struct Upkeep {
 }
 
 impl App {
-    /// Leaves the sweeps of the papers to [`tend`] from here on: the upkeep calls the
-    /// store every two seconds, which is in the way of a test that counts its calls.
-    pub fn sweep_papers_by_hand(&self) {
+    /// Leaves the sweeps of the papers and of the search's index to their `tend` from
+    /// here on ([`tend`], [`crate::search::tend`]): each calls the store every two
+    /// seconds, which is in the way of a test that counts its calls.
+    pub fn sweep_by_hand(&self) {
         self.inner
             .paper_upkeep
             .by_hand
             .store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the sweeps are left to their `tend` ([`App::sweep_by_hand`]).
+    pub(crate) fn sweeps_by_hand(&self) -> bool {
+        self.inner.paper_upkeep.by_hand.load(Ordering::Relaxed)
     }
 }
 
@@ -49,7 +55,7 @@ pub(crate) fn start_upkeep(app: App, stop: CancellationToken) -> RecurringTask {
     let mut next_stale_scan = Instant::now();
     RecurringTask::spawn("ingestPapers", UPKEEP_INTERVAL, move || {
         let (app, stop) = (app.clone(), stop.clone());
-        let swept = !app.inner.paper_upkeep.by_hand.load(Ordering::Relaxed);
+        let swept = !app.sweeps_by_hand();
         let scan_stale = swept && app.holds_server_lock() && Instant::now() >= next_stale_scan;
         if scan_stale {
             next_stale_scan = Instant::now() + STALE_SCAN_INTERVAL;

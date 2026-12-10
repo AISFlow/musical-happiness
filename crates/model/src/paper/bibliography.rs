@@ -117,11 +117,13 @@ pub fn parse_bibliography(
     Ok(raw_entries)
 }
 
-/// Which tagged-text format `text` is, by the first of its lines that begins one (RIS's
-/// `TY  -`, BibTeX's `@`, an EndNote tag): lines before it, such as a vendor's header
-/// above RIS, are passed over. BibTeX when no line begins one.
+/// Which tagged-text format `text` is, by the first of its lines that begins a record
+/// (RIS's `TY  -`, BibTeX's `@`, EndNote's `%0`): lines before it, such as a vendor's
+/// header above RIS or a `%` comment above BibTeX, are passed over. EndNote when no line
+/// begins a record but some is one of its tags, else BibTeX.
 #[must_use]
 pub fn detect_bibliography_format(text: &str) -> BibliographyFormat {
+    let mut tagged = false;
     for line in text.lines() {
         let trimmed = line.trim_start();
         if trimmed.is_empty() {
@@ -133,11 +135,16 @@ pub fn detect_bibliography_format(text: &str) -> BibliographyFormat {
         if trimmed.starts_with('@') {
             return BibliographyFormat::BibTex;
         }
-        if enw::is_enw_line(trimmed) {
+        if trimmed.starts_with("%0 ") {
             return BibliographyFormat::Enw;
         }
+        tagged |= enw::is_enw_line(trimmed);
     }
-    BibliographyFormat::BibTex
+    if tagged {
+        BibliographyFormat::Enw
+    } else {
+        BibliographyFormat::BibTex
+    }
 }
 
 fn parse_bibtex(text: &str) -> Result<Vec<ParsedBibEntry>, BibliographyParseError> {

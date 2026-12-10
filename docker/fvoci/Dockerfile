@@ -16,8 +16,8 @@
 # over /opt/fvoci/config.json; --init lets a stop end a server that is still starting.
 # With the argument --migrate it brings a database's schema up to date as the role of
 # FVOCI_DATABASE_CONNECTION, the owner of the tables, and exits. docker/compose.yaml runs it with
-# PostgreSQL and the search server; `cargo xtask docker` builds both images, starts
-# that and tries it, and `cargo xtask docker --push-plan` prints how they go to GHCR.
+# PostgreSQL, which it also searches; `cargo xtask docker` builds the image, starts
+# that and tries it, and `cargo xtask docker --push-plan` prints how it goes to GHCR.
 #
 # Nothing here depends on the processor: the same file builds linux/arm64 and
 # linux/amd64, each natively on a machine of that kind. TLS is rustls throughout, so
@@ -112,8 +112,7 @@ RUN --mount=type=cache,id=fvoci-cargo-registry,target=/usr/local/cargo/registry 
     && cp target/release/fvoci-server /fvoci-server
 
 FROM debian:trixie-slim
-# Certificate authorities for outgoing HTTPS: webhooks, S3, mail, sign-in providers,
-# the search server.
+# Certificate authorities for outgoing HTTPS: webhooks, S3, mail, sign-in providers.
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*

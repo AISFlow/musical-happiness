@@ -1,6 +1,6 @@
 //! What is kept beside a block and follows from it: the files it shows, the blocks its
 //! body names, the synced blocks it embeds, the day of a diary it is the entry of, and
-//! that the search server is to be told of it. Every write of a block,
+//! its row of the search. Every write of a block,
 //! and every way a block or a board goes and comes back, passes through here in its own
 //! transaction, so that nothing that follows from a block is left as it was when the
 //! block changes.
@@ -8,27 +8,18 @@
 use fvoci_model::BlockFields;
 use fvoci_model::scheduling::deadline::{deadline_point, due_mode_of};
 use fvoci_model::{
-    Block, BlockType, Container, ContainerKind, JsonMap, SearchKind, assigned_users, is_card_done,
-    is_id,
+    Block, BlockType, Container, ContainerKind, JsonMap, assigned_users, is_card_done, is_id,
 };
 use serde_json::Value;
 
 use crate::db::{Id, OptTime, Param, Scope};
 use crate::error::StoreError;
 use crate::file_refs::{self, NewBodyFiles};
-use crate::search_outbox;
+use crate::search_index::{self, is_searched};
 use crate::{
     body_docs, body_links, body_versions, comment_versions, containers, diaries, journals, pages,
     unit_progress, unit_reviews,
 };
-
-/// Whether the search server holds a document of the block: of a card or a page, but
-/// not of one whose `isTemplate` is `true` ([`Block::is_template`]: for a card, a
-/// template of its board's cards), as `search_docs` reads them. A card that becomes a
-/// template, or stops being one, is so told.
-fn is_searched(block: &Block) -> bool {
-    SearchKind::of_block(&block.block_type).is_some() && !block.is_template()
-}
 
 /// What only this module makes: what [`file_refs::refresh`] and [`body_links::refresh`]
 /// take, so that no other way of writing a block can put down one of the things that
@@ -52,12 +43,12 @@ pub(crate) enum Before<'a> {
 /// Brings what follows from `block` up to it, as it was just written: the files it
 /// shows ([`file_refs::refresh`], which asks about the files of its body as
 /// `new_files` says), the blocks its body names ([`body_links::refresh`]), the day an
-/// entry is of ([`diaries::refresh`], which refuses a second entry of a day), and the
-/// search server's document of it.
+/// entry is of ([`diaries::refresh`], which refuses a second entry of a day), and its
+/// row of the search ([`search_index::write_blocks`]).
 ///
-/// The search server is told of a block that is searched now if what it holds of it
-/// may have changed (its title, its body, its kind, or that it is searched at all),
-/// and of one that was searched and is no more.
+/// The row is written if what the search reads of it may have changed (its title, its
+/// body, its kind, or that it is searched at all). The files it shows are not in it:
+/// the search joins them when it asks. A block that goes takes its row with it.
 pub(crate) async fn refresh(
     scope: &mut Scope<'_>,
     block: &Block,
@@ -72,7 +63,7 @@ pub(crate) async fn refresh(
     pages::front_matter::refresh(scope, block, before, Refreshing(())).await?;
     pages::title_links::refresh(scope, block, before, Refreshing(())).await?;
     refresh_card_derived(scope, block).await?;
-    let told = match before {
+    let rewritten = match before {
         Before::Absent | Before::Unknown => is_searched(block),
         Before::Unchanged => false,
         Before::Stored(before) => match (is_searched(before), is_searched(block)) {
@@ -80,75 +71,16 @@ pub(crate) async fn refresh(
                 before.block_type != block.block_type
                     || before.title != block.title
                     || before.body != block.body
-                    || before.number != block.number
             }
             (false, false) => false,
             (true, false) | (false, true) => true,
         },
     };
-    let mut to_note: Vec<&str> = Vec::new();
-    if told {
-        to_note.push(&block.id);
-    }
-    if block.block_type == BlockType::Attachment {
-        match before {
-            Before::Absent | Before::Unknown => {
-                if is_id(&block.parent_id) {
-                    to_note.push(&block.parent_id);
-                }
-            }
-            Before::Unchanged => {}
-            Before::Stored(prev) => {
-                if prev.parent_id != block.parent_id
-                    || prev.fields != block.fields
-                    || prev.body != block.body
-                {
-                    if is_id(&block.parent_id) {
-                        to_note.push(&block.parent_id);
-                    }
-                    if is_id(&prev.parent_id) && prev.parent_id != block.parent_id {
-                        to_note.push(&prev.parent_id);
-                    }
-                }
-            }
-        }
-    }
-    if !to_note.is_empty() {
+    if rewritten {
         // Boxed: every write of a block carries this future, and most never run it.
-        Box::pin(search_outbox::note_blocks(scope, &to_note)).await?;
+        Box::pin(search_index::write_blocks(scope, &[block])).await?;
     }
     Ok(())
-}
-
-/// Notes what follows from `blocks` going to the trash, before their rows go: the
-/// search server is to hold no document of them, and parents of trashed attachments are
-/// reindexed without them. The files they show, the trash keeps for them.
-pub(crate) async fn trashed(scope: &mut Scope<'_>, blocks: &[Block]) -> Result<(), StoreError> {
-    let mut searched: Vec<&str> = Vec::new();
-    for block in blocks {
-        if is_searched(block) {
-            searched.push(&block.id);
-        } else if block.block_type == BlockType::Attachment && is_id(&block.parent_id) {
-            searched.push(&block.parent_id);
-        }
-    }
-    if searched.is_empty() {
-        return Ok(());
-    }
-    searched.sort_unstable();
-    searched.dedup();
-    search_outbox::note_blocks(scope, &searched).await
-}
-
-/// Notes what follows from a board going to the trash with everything on it, while
-/// its row is among the boards: the search server is to hold nothing of it. A board
-/// that comes back needs no note of its own: each of its blocks comes back through
-/// [`refresh`].
-pub(crate) async fn container_trashed(
-    scope: &mut Scope<'_>,
-    container_id: &str,
-) -> Result<(), StoreError> {
-    search_outbox::note_container(scope, container_id).await
 }
 
 /// Forgets what a single block `block_id` on `container_id` that was removed for good
@@ -254,7 +186,7 @@ pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), Stor
 /// Brings what follows from `cards` up to them, as [`refresh`] does for each new block,
 /// for new ordinary cards at the top of `board`, which is held, just stored with what
 /// their rows hold of their values ([`card_derived`]): what their bodies name, a few
-/// statements for them all, and the search server's documents of them. A card whose
+/// statements for them all, and their rows of the search. A card whose
 /// body shows files, or whose values give it to somebody, is brought up alone, as
 /// [`refresh`] does.
 pub(crate) async fn refresh_new_cards(
@@ -284,12 +216,8 @@ pub(crate) async fn refresh_new_cards(
             sync_one_card_derived(scope, board, org, &card.id, &card.fields).await?;
         }
     }
-    let searched: Vec<&str> = cards
-        .iter()
-        .filter(|card| is_searched(card))
-        .map(|card| card.id.as_str())
-        .collect();
-    search_outbox::note_blocks(scope, &searched).await
+    let cards: Vec<&Block> = cards.iter().collect();
+    search_index::write_blocks(scope, &cards).await
 }
 
 async fn refresh_card_derived(scope: &mut Scope<'_>, block: &Block) -> Result<(), StoreError> {

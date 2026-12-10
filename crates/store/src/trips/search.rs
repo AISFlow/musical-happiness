@@ -2,7 +2,8 @@
 //! expenses. A trip's notes are searched here and not in the search index, which holds
 //! no trip's (`search_docs`): what a trip holds is read only by who reads the trip.
 
-use fvoci_model::{ContainerKind, SearchHit, SearchKind, SnippetPart};
+use fvoci_model::search::HitKind;
+use fvoci_model::{ContainerKind, SearchHit, SnippetPart};
 
 use crate::Store;
 use crate::db::{Id, Scope, Sql};
@@ -151,13 +152,16 @@ async fn search_trip_titles(
         let title = row.text(1)?;
         hits.push(SearchHit {
             id: id.clone(),
-            kind: SearchKind::Trip,
-            container_id: id,
-            container_kind: ContainerKind::Trip,
+            kind: HitKind::Trip,
+            container_id: Some(id),
+            container_kind: Some(ContainerKind::Trip),
             container_title: title.clone(),
             title: title.clone(),
             number: None,
             card_key: None,
+            page: None,
+            file: None,
+            paper: None,
             snippet: build_snippet(&title, words),
         });
     }
@@ -230,13 +234,16 @@ async fn search_trip_rows(
         let snippet = build_snippet(source, words);
         hits.push(SearchHit {
             id: row.id(0)?,
-            kind: SearchKind::Trip,
-            container_id: row.id(1)?,
-            container_kind: ContainerKind::Trip,
+            kind: HitKind::Trip,
+            container_id: Some(row.id(1)?),
+            container_kind: Some(ContainerKind::Trip),
             container_title: row.text(2)?,
             title,
             number: None,
             card_key: None,
+            page: None,
+            file: None,
+            paper: None,
             snippet,
         });
     }

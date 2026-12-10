@@ -1,12 +1,12 @@
-//! The search of a workspace's bodies in the database, for a server without a search
-//! server (`search_url` empty).
+//! The search of a workspace's bodies in the database.
 //!
-//! A card or a page is found if every word asked for (what was typed, split at white
-//! space) is in its title or in its body as it is written there: "환불" finds
-//! "환불규정을", and "배포하다" does not find "배포합니다". ASCII letters match in either
-//! case, and no other letter does. Those whose title holds every word come first, then
-//! the most recently changed. What the database answers is checked as what a search
-//! server answers is ([`App::check_hits`]), and a search that takes longer than its
+//! What was typed is analyzed as the index was (`fvoci_analyzer`): Korean by its
+//! morphemes, so that "환불 규정" finds "환불규정을" and "배포하다" finds "배포합니다",
+//! and other scripts by their words, whatever the case. The database ranks what
+//! matches, the title above the body and the files a block shows below both; where it
+//! finds fewer than asked, it looks for what was typed by its letters (a part of a word,
+//! a file's name with a typo). See `fvoci_store::TextSearch`. What the database answers
+//! is checked one by one ([`App::check_hits`]), and a search that takes longer than its
 //! time is stopped in the database and answered with a 503.
 
 use std::sync::Arc;
@@ -14,19 +14,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use fvoci_model::{SearchHit, SearchKind};
-use fvoci_store::{NumberSearch, Store, TextFound, TextSearch};
+use fvoci_store::{NumberSearch, Store, TextFound, TextHit, TextSearch};
 
 use super::Search;
-use super::find::{Asked, Check, DEEPEST, Pages, found_hit, unavailable};
+use super::find::{Asked, Check, Pages, found_hit, unavailable};
 use super::query::Containers;
 use super::snippet::snippet_for_document;
+use super::sources::Blocks;
 use crate::app::App;
 use crate::error::AppError;
 
 /// The most containers a statement names, one bound value each, well within what both
 /// databases bind: a user who reads more is searched for in the whole workspace, a page
-/// after another, and what comes back is checked the same.
-pub(super) const MAX_BOUND_CONTAINERS: usize = 10_000;
+/// after another, and what comes back is checked the same. The tests lower it for the
+/// blocks (`SearchSettings::most_listed_containers`).
+pub(super) const MAX_BOUND_CONTAINERS: usize = crate::config::search::MOST_LISTED_CONTAINERS;
 
 /// Why a page of a search in the database was not answered in its time. The answer is
 /// a 503 all the same; the log tells them apart.
@@ -64,8 +66,8 @@ impl Late {
 /// A page of what the database finds.
 #[derive(Debug)]
 enum Page {
-    /// The identifiers found, the best first.
-    Ids(Vec<String>),
+    /// What was found, the best first.
+    Hits(Vec<TextHit>),
     /// None by the time.
     Late(Late),
 }
@@ -81,12 +83,17 @@ fn words(text: &str) -> Vec<String> {
     words
 }
 
-/// What a database search matches against: every word in title/body, or an exact card number.
+/// What a database search matches against: what was typed, or an exact card number.
 #[derive(Clone)]
 enum AskingFor {
     Words {
-        words: Vec<String>,
+        /// What was typed, analyzed; `None` where the analysis leaves nothing of it.
+        query: Option<fvoci_analyzer::Query>,
+        /// What was typed, for the search by its letters.
+        typed: String,
         kind: Option<SearchKind>,
+        /// Whether a block's own text is looked at, or the files it shows alone.
+        own: bool,
     },
     CardNumber(u32),
 }
@@ -99,10 +106,9 @@ struct Asking {
 }
 
 impl Asking {
-    /// A page of what the database finds, `size` past the `from` best, by `by`: once
-    /// one of the searches of the database that may run at once is free, and late if
-    /// none is by then, if the pool gives no connection by then, or if the statement
-    /// does not end by then.
+    /// What the database finds, the `size` best, by `by`: once one of the searches of
+    /// the database that may run at once is free, and late if none is by then, if the
+    /// pool gives no connection by then, or if the statement does not end by then.
     ///
     /// Asked in a task of its own, which runs to its end however soon the request is
     /// given up (a browser drops the search of every word typed before the last):
@@ -112,7 +118,6 @@ impl Asking {
         &self,
         search: &Search,
         store: &Store,
-        from: i64,
         size: i64,
         by: Instant,
     ) -> Result<Page, AppError> {
@@ -129,15 +134,22 @@ impl Asking {
         let page = tokio::spawn(async move {
             let _turn = turn;
             match target {
-                AskingFor::Words { words, kind } => {
+                AskingFor::Words {
+                    query,
+                    typed,
+                    kind,
+                    own,
+                } => {
                     let search = TextSearch {
                         workspace_id: &workspace_id,
                         containers: containers.as_deref(),
                         kind,
-                        words: &words,
+                        own,
+                        query: query.as_ref(),
+                        typed: &typed,
                         begun: &sent,
                     };
-                    store.search_text(&search, from, size, by).await
+                    store.search_text(&search, size, by).await
                 }
                 AskingFor::CardNumber(number) => {
                     let search = NumberSearch {
@@ -146,7 +158,7 @@ impl Asking {
                         number,
                         begun: &sent,
                     };
-                    store.search_cards_by_number(&search, from, size, by).await
+                    store.search_cards_by_number(&search, 0, size, by).await
                 }
             }
         });
@@ -159,7 +171,7 @@ impl Asking {
         match page
             .map_err(|error| AppError::internal(format_args!("the search task failed: {error}")))?
         {
-            Ok(TextFound::Ids(ids)) => Ok(Page::Ids(ids)),
+            Ok(TextFound::Found(hits)) => Ok(Page::Hits(hits)),
             Ok(TextFound::OutOfTime) => Ok(Page::Late(late())),
             // A pool that gave no connection in its own time, shorter than the search's.
             Err(error) if error.is_pool_timeout() => Ok(Page::Late(Late::Connection)),
@@ -169,18 +181,21 @@ impl Asking {
 }
 
 impl App {
-    /// The pages of a search in the database, checked, until there are enough.
+    /// What a search in the database finds, checked: one bounded ask, its best first.
     pub(super) async fn search_database(
         &self,
         check: &mut Check<'_>,
         asked: &Asked,
         pages: &Pages<'_>,
     ) -> Result<Vec<SearchHit>, AppError> {
+        let words = words(&asked.text);
         let target = match check.number {
             Some(number) => AskingFor::CardNumber(number),
             None => AskingFor::Words {
-                words: words(&asked.text),
-                kind: asked.kind,
+                query: fvoci_analyzer::analyze_query(&asked.text),
+                typed: asked.text.clone(),
+                kind: asked.sources.kind,
+                own: asked.sources.blocks == Some(Blocks::OwnAndFiles),
             },
         };
         let asking = Asking {
@@ -189,42 +204,30 @@ impl App {
                 Containers::Listed(ids) => Some(ids.to_vec()),
                 Containers::All => None,
             },
-            target: target.clone(),
+            target,
         };
         let size = i64::try_from(pages.size).unwrap_or(i64::MAX);
-        let mut found = Vec::new();
-        let mut from = 0_i64;
-        loop {
-            let ids = match asking
-                .page(self.search(), self.store(), from, size, pages.by.into_std())
-                .await?
-            {
-                Page::Ids(ids) => ids,
-                Page::Late(late) => {
-                    let word_count = match &target {
-                        AskingFor::Words { words, .. } => words.len(),
-                        AskingFor::CardNumber(_) => 1,
-                    };
-                    tracing::warn!(words = word_count, "{}", late.said());
-                    return Err(unavailable());
-                }
-            };
-            let more_may_match = ids.len() == pages.size;
-            let kept = self.check_hits(check, ids, |id| id).await?;
-            found.extend(kept.into_iter().map(|(_, document)| {
-                let snippet = match &target {
-                    AskingFor::Words { words, .. } => snippet_for_document(&document, words),
+        let hits = match asking
+            .page(self.search(), self.store(), size, pages.by.into_std())
+            .await?
+        {
+            Page::Hits(hits) => hits,
+            Page::Late(late) => {
+                tracing::warn!(words = words.len(), "{}", late.said());
+                return Err(unavailable());
+            }
+        };
+        let kept = self.check_hits(check, hits, |hit| &hit.id).await?;
+        let mut found: Vec<SearchHit> = kept
+            .into_iter()
+            .map(|(hit, document)| {
+                let snippet = match &asking.target {
+                    AskingFor::Words { .. } => snippet_for_document(&document, &words),
                     AskingFor::CardNumber(_) => Vec::new(),
                 };
-                found_hit(document, snippet)
-            }));
-            from = from.saturating_add(size);
-            let deepest = i64::try_from(DEEPEST).unwrap_or(i64::MAX);
-            if found.len() >= asked.limit || !more_may_match || from.saturating_add(size) > deepest
-            {
-                break;
-            }
-        }
+                found_hit(document, snippet, hit.file)
+            })
+            .collect();
         found.truncate(asked.limit);
         Ok(found)
     }

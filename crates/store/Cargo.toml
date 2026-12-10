@@ -20,7 +20,7 @@ sqlx.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
 # The streams of batches a long read sends, and the watches of the revisions.
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["rt", "sync"] }
 tracing.workspace = true
 # A word searched for in both of the forms Hangul is stored in (NFC, and macOS NFD).
 # License: MIT OR Apache-2.0.

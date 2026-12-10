@@ -4,8 +4,8 @@
 # refuses otherwise, changing nothing. Starts PostgreSQL alone, restores the database in
 # one transaction and the files, then starts everything (`up`, which migrates a backup
 # of an older version; one of a server before the baseline that was not the last of them
-# is refused, and goes through that server first), makes the search index anew and
-# compares the files with the records. compose.yaml's header says more.
+# is refused, and goes through that server first; the search is in the database, and
+# comes back with it), and compares the files with the records. compose.yaml's header says more.
 #
 # <backup folder> is trusted input: pg_restore runs SQL as PostgreSQL's superuser,
 # and tar extracts members from files.tar.
@@ -149,14 +149,6 @@ compose up --detach --no-build --wait --wait-timeout 300
 say "schema $(schema_version), $(row_counts)"
 check_trusted_edge
 
-# The search server's index is not in the backup: it is made anew from the database.
-stage="making the search index anew: all else is restored (POST /api/v1/admin/search/reindex on the admin socket)"
-answer=$(fvoci_request admin POST /api/v1/admin/search/reindex)
-case $answer in
-200*) say "the search index is being made anew from $(json_number containers "$answer") boards and wikis" ;;
-404*search_not_configured*) say "no search server: nothing to index" ;;
-*) fail "the search index was not made anew ($(first_line "$answer"))" ;;
-esac
 # A comparison of the files with the records, which changes nothing.
 stage="comparing the files with the records: all else is restored (POST /api/v1/admin/files/reconcile)"
 answer=$(fvoci_request admin POST /api/v1/admin/files/reconcile)

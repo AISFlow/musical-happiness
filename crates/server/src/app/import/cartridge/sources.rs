@@ -18,6 +18,8 @@ use crate::app::files::stored_extension;
 const ASSET_PREFIX: &str = "cc-asset-";
 /// What Canvas writes for the cartridge's folder of files in a page's addresses.
 const FILE_BASE: &str = "$IMS-CC-FILEBASE$";
+/// [`FILE_BASE`] as an exporter that escapes `$` writes it.
+const FILE_BASE_ESCAPED: &str = "%24IMS-CC-FILEBASE%24";
 /// The extensions of the files shown as images.
 const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"];
 
@@ -54,7 +56,10 @@ impl Entries {
         if raw.is_empty() || has_url_scheme(raw) {
             return None;
         }
-        if let Some(rest) = raw.strip_prefix(FILE_BASE) {
+        if let Some(rest) = raw
+            .strip_prefix(FILE_BASE)
+            .or_else(|| raw.strip_prefix(FILE_BASE_ESCAPED))
+        {
             let path = resolve_relative_bundle_path("web_resources", rest.trim_start_matches('/'))?;
             return self.by_path.get(&path).copied();
         }

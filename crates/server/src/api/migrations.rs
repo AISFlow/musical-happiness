@@ -158,10 +158,11 @@ async fn handle_inspect_migration(InContainer(ws): InContainer, request: Request
     }
 
     let body = read_json_body(request.into_body(), ws.app.config().max_request_bytes).await?;
-    let InspectMigrationRequest { upload_id } = decode_object(&body)?;
+    let InspectMigrationRequest { upload_id, format } = decode_object(&body)?;
+    let caller = (ws.caller.user_id.as_str(), ws.workspace_id.as_str());
     let inspected = ws
         .app
-        .inspect_migration_upload(&upload_id, &ws.caller.user_id, &ws.workspace_id, org_role)
+        .inspect_migration_upload(&upload_id, format, caller, org_role)
         .await?;
     Ok(json_response(&inspected))
 }

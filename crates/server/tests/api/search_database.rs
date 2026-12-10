@@ -1,7 +1,6 @@
-//! The search of what cards and pages say on a server without a search server
-//! (`search_url` empty): the database is searched by the letters of the titles and the
-//! bodies, behind the same API. A server that has a search server is never searched
-//! so: while it does not answer, a search is a 503.
+//! The search of what cards and pages say in the database: by the words of the titles
+//! and the bodies as the analyzer reads them, behind the API; a search that runs past
+//! its time is a 503, and a user searches only so often.
 
 use std::time::{Duration, Instant};
 
@@ -11,8 +10,7 @@ use reqwest::StatusCode;
 
 use crate::boards::new_board;
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
-use crate::content_search::{new_card, search, search_with, started, stored_card};
-use crate::fake_search::FakeSearch;
+use crate::content_search::{new_card, search, search_with, stored_card};
 use crate::search_pages::{new_page, new_wiki};
 use fvoci_store::testing::time_sql;
 
@@ -52,7 +50,7 @@ fn shown(hit: &SearchHit) -> Vec<(&str, bool)> {
     clippy::too_many_lines,
     reason = "every way the letters are matched, on one board"
 )]
-async fn without_a_search_server_the_letters_of_titles_and_bodies_are_found() {
+async fn the_letters_of_titles_and_bodies_are_found() {
     // Many searches in a row: no limit to how often.
     let th = Setup::native()
         .search(SearchSettings {
@@ -95,7 +93,7 @@ async fn without_a_search_server_the_letters_of_titles_and_bodies_are_found() {
     let config = th.anonymous().get("/client-config").await.value();
     let refund = hits(&th.client, &[("q", "환불")]).await;
     let every_word = hits(&th.client, &[("q", "환불  규정")]).await;
-    let not_an_ending = hits(&th.client, &[("q", "배포하다")]).await;
+    let an_ending = hits(&th.client, &[("q", "배포하다")]).await;
     let a_stem = hits(&th.client, &[("q", "배포")]).await;
     let upper = hits(&th.client, &[("q", "API")]).await;
     let lower = hits(&th.client, &[("q", "api")]).await;
@@ -142,16 +140,16 @@ async fn without_a_search_server_the_letters_of_titles_and_bodies_are_found() {
         ]
     );
     assert_eq!(rule_hit.title, "고객 응대");
-    assert_eq!(rule_hit.container_id, board.id);
+    assert_eq!(rule_hit.container_id.as_ref(), Some(&board.id));
     assert_eq!(
         ids(&every_word),
         std::slice::from_ref(&rule),
         "every word, in the title or the body"
     );
     assert_eq!(
-        ids(&not_an_ending),
-        Vec::<String>::new(),
-        "no ending is taken off"
+        ids(&an_ending),
+        std::slice::from_ref(&deploy),
+        "an ending is taken off: the stem is asked for"
     );
     assert_eq!(ids(&a_stem), [deploy]);
     let both = [api, lower_api];
@@ -163,17 +161,20 @@ async fn without_a_search_server_the_letters_of_titles_and_bodies_are_found() {
     );
     assert_eq!(
         accents.map(|found| ids(&found)),
-        [vec![], vec![], vec![summer]],
-        "ASCII letters alone are found in either case"
+        [vec![summer.clone()], vec![summer.clone()], vec![summer]],
+        "the letters of every script are found in either case"
     );
-    assert_eq!(ids(&percent), std::slice::from_ref(&signs), "a % is a %");
+    assert_eq!(
+        ids(&percent),
+        [hundred, signs],
+        "a % is no letter: 100 is asked for, the most recently changed first"
+    );
     assert_eq!(
         ids(&underscore),
-        std::slice::from_ref(&signs),
-        "an _ is an _"
+        Vec::<String>::new(),
+        "a mark alone finds nothing"
     );
-    assert_eq!(ids(&backslash), [signs], r"a \ is a \");
-    assert!(!ids(&percent).contains(&hundred));
+    assert_eq!(ids(&backslash), Vec::<String>::new(), r"nor a \ alone");
     assert_eq!(ids(&pages), std::slice::from_ref(&page.id));
     assert_eq!(cards.len(), 3);
     assert_eq!(ids(&one), std::slice::from_ref(&titled));
@@ -209,31 +210,6 @@ async fn a_search_of_the_database_that_runs_past_its_time_is_a_503() {
     assert_eq!(problem["reason"], "search_unavailable", "{problem}");
     assert_eq!(problem["type"], "/problems/search-unavailable");
     me.check_ok();
-}
-
-#[tokio::test]
-async fn a_search_server_that_is_down_is_not_stood_in_for_by_the_database() {
-    let fake = FakeSearch::start().await;
-    let th = started(&fake).await;
-    let board: Container = th
-        .client
-        .create_board(&new_board(
-            TEST_WORKSPACE_ID,
-            ContainerVisibility::Open,
-            "Open",
-        ))
-        .await
-        .created_json();
-    new_card(&th.client, &board.id, "환불 안내", "환불규정").await;
-
-    fake.go_down();
-    let down = search(&th.client, TEST_WS, "환불").await;
-    let config = th.anonymous().get("/client-config").await.value();
-    th.teardown().await;
-
-    down.check_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(down.check_problem()["reason"], "search_unavailable");
-    assert_eq!(config["searchEnabled"], true, "{config}");
 }
 
 #[tokio::test]
@@ -274,7 +250,7 @@ async fn a_user_searches_the_database_only_so_often() {
 }
 
 #[tokio::test]
-async fn a_user_of_more_boards_than_a_search_server_is_asked_about_finds_in_them_all() {
+async fn a_user_of_a_thousand_and_one_boards_finds_in_them_all_and_nothing_of_another() {
     let th = Setup::native().start().await.init_basic().await;
     let user1 = th.client.me().await.id;
     let mut last = String::new();
@@ -310,5 +286,50 @@ async fn a_user_of_more_boards_than_a_search_server_is_asked_about_finds_in_them
         ids(&found),
         [mine.id],
         "the last of a thousand and one boards"
+    );
+}
+
+/// A user of more containers than a statement names is searched for in the whole
+/// workspace: the database answers every card that matches there, of boards they are
+/// not on too, and the check of each hit against what they read (`check_hits`) is
+/// then all that keeps another's private board out.
+#[tokio::test]
+async fn past_the_containers_a_statement_names_a_private_board_of_another_is_left_out() {
+    let th = Setup::native()
+        .search(SearchSettings {
+            most_listed_containers: 1,
+            ..SearchSettings::default()
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let first = th
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let second = th
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let one = new_card(&th.client, &first.id, "첫 환불", "첫째 본문").await;
+    let other = new_card(&th.client, &second.id, "둘째 환불", "둘째 본문").await;
+    let stranger = th.stranger_in(TEST_WORKSPACE_ID).await;
+    let theirs = crate::boards::board_with_admin(
+        &th,
+        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Private, "Theirs"),
+        &stranger,
+    )
+    .await;
+    stored_card(th.app.store(), &theirs.id, "남의 환불 카드").await;
+
+    let found = hits(&th.client, &[("q", "환불"), ("limit", "10")]).await;
+    th.teardown().await;
+
+    let mut found = ids(&found);
+    found.sort();
+    let mut mine = vec![one.id, other.id];
+    mine.sort();
+    assert_eq!(
+        found, mine,
+        "theirs, and nothing of the stranger's private board"
     );
 }

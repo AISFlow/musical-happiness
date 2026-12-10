@@ -9,10 +9,12 @@ mod academic;
 mod authors;
 mod commit;
 mod commit_files;
+mod exports;
 mod inspect;
 mod inspect_native;
 mod left_out;
 mod registry;
+mod sniff;
 mod wire;
 
 use std::path::{Path, PathBuf};
@@ -96,8 +98,8 @@ impl App {
     pub async fn inspect_migration_upload(
         &self,
         upload_id: &str,
-        user_id: &str,
-        workspace_id: &str,
+        format: Option<MigrationFormat>,
+        (user_id, workspace_id): (&str, &str),
         org_role: Option<OrgRole>,
     ) -> Result<InspectMigrationResponse, AppError> {
         self.require_import_workspace(workspace_id, user_id).await?;
@@ -127,15 +129,9 @@ impl App {
             (self.clone(), user_id.to_owned(), workspace_id.to_owned());
         self.spawn_tracked(async move {
             let _slot = slot;
-            inspect::sniff_and_inspect(
-                &app,
-                &archive_path,
-                &upload.name,
-                &user_id,
-                &workspace_id,
-                org_role,
-            )
-            .await
+            let caller = (user_id.as_str(), workspace_id.as_str());
+            inspect::sniff_and_inspect(&app, &archive_path, &upload.name, format, caller, org_role)
+                .await
         })
         .await
         .map_err(|error| AppError::internal(format_args!("migration inspection failed: {error}")))?
@@ -180,15 +176,9 @@ impl App {
             (self.clone(), user_id.to_owned(), workspace_id.to_owned());
         self.spawn_tracked(async move {
             let _slot = slot;
-            inspect::sniff_and_inspect(
-                &app,
-                scratch.path(),
-                clean_name.as_str(),
-                &user_id,
-                &workspace_id,
-                org_role,
-            )
-            .await
+            let caller = (user_id.as_str(), workspace_id.as_str());
+            let name = clean_name.as_str();
+            inspect::sniff_and_inspect(&app, scratch.path(), name, None, caller, org_role).await
         })
         .await
         .map_err(|error| AppError::internal(format_args!("migration inspection failed: {error}")))?

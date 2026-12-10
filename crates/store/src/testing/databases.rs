@@ -173,6 +173,16 @@ impl TestDatabase {
             default_privileges(&owner_role, &tests_role),
         )
         .await;
+        if owner == TableOwner::Role {
+            // pgvector's `vector` is no trusted extension: the administrator of a
+            // managed database makes it for an owner that is no superuser, whose
+            // schema then finds it made.
+            run(
+                &mut connection,
+                "CREATE EXTENSION IF NOT EXISTS vector".to_owned(),
+            )
+            .await;
+        }
         drop(connection.close().await);
         Self {
             database_connection: url_with_database(&tests_url, &name),

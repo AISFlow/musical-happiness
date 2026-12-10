@@ -1,9 +1,9 @@
-//! What the search server is to hold of the blocks: a document for each card and each
+//! What the search shows of the blocks it finds: a document for each card and each
 //! page on a board or in a wiki that is no template, but none for a block whose
 //! `isTemplate` is `true` ([`fvoci_model::Block::is_template`]: for a card, a template
-//! of its board's cards). One read says so, for the worker that sends the documents
-//! and for the search that checks each of the search server's answers against it:
-//! what is not read here is not found.
+//! of its board's cards), with the text of the files it shows, for the snippet. The
+//! search checks each of the database's answers against it: what is not read here is
+//! not found.
 
 use std::collections::HashMap;
 
@@ -34,7 +34,7 @@ pub struct SearchAttachmentRange {
     pub end: usize,
 }
 
-/// A card or a page as the search server is to hold it.
+/// A card or a page as the search shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchDocument {
     /// The identifier of the card or the page.

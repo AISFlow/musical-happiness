@@ -292,4 +292,6 @@ export const LAZY_FEATURES: readonly {
   // client (`api/reader.ts`) on its first request.
   { directory: 'src/lib/features/reader/', opens: [], elsewhere: ['src/lib/api/reader.ts'] },
   { directory: 'src/lib/features/library/', opens: [] },
+  // Zotero bootstrap plugin download and setup guide: loaded lazily inside AccountSettings.
+  { directory: 'src/lib/features/zotero-plugin/', opens: [] },
 ];

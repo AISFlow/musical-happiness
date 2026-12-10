@@ -268,14 +268,35 @@ fn unit_markdown(
     parts.join("\n\n")
 }
 
-/// The HTML showing the bundle file at `path`: an image, or a link to the file.
+/// The HTML showing the bundle file at `path`, by an address that escapes what would
+/// read otherwise (`Lab #1.pdf`, `50%.pdf`).
 fn file_html(path: &str) -> String {
-    let (path_attr, name) = (escape_html(path), escape_html(name_of(path)));
-    if is_image(path) {
-        format!("<p><img src=\"{path_attr}\" alt=\"{name}\"></p>")
+    address_html(&address_of(path), name_of(path))
+}
+
+/// The HTML showing the file at `address`, named `name`: an image, or a link to it.
+fn address_html(address: &str, name: &str) -> String {
+    let (attr, image, name) = (escape_html(address), is_image(name), escape_html(name));
+    if image {
+        format!("<p><img src=\"{attr}\" alt=\"{name}\"></p>")
     } else {
-        format!("<p><a href=\"{path_attr}\">{name}</a></p>")
+        format!("<p><a href=\"{attr}\">{name}</a></p>")
     }
+}
+
+/// `path` as a relative address that reads back as `path`.
+fn address_of(path: &str) -> String {
+    let mut address = String::with_capacity(path.len());
+    for c in path.chars() {
+        match c {
+            '%' => address.push_str("%25"),
+            '#' => address.push_str("%23"),
+            '?' => address.push_str("%3F"),
+            ' ' => address.push_str("%20"),
+            c => address.push(c),
+        }
+    }
+    address
 }
 
 fn link_or_topic_markdown(read: &LinkOrTopic, write: &dyn Fn(&str) -> String) -> String {
@@ -295,6 +316,10 @@ fn link_or_topic_markdown(read: &LinkOrTopic, write: &dyn Fn(&str) -> String) ->
     if !read.text_html.trim().is_empty() {
         parts.push(write(&read.text_html));
     }
-    parts.extend(read.attachments.iter().map(|href| write(&file_html(href))));
+    parts.extend(
+        read.attachments
+            .iter()
+            .map(|href| write(&address_html(href, name_of(href)))),
+    );
     parts.join("\n\n")
 }

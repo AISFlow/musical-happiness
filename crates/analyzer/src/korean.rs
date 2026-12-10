@@ -24,6 +24,10 @@ use crate::dictionary::SEGMENTER;
 use crate::lexeme::Lexeme;
 use crate::token::{Token, Word};
 
+mod clause;
+
+pub(crate) use clause::clauses;
+
 /// Where the dictionary's details of a morpheme keep its part of speech (`NNG`, or
 /// `VV+EP` for a form of more than one morpheme).
 const PART_OF_SPEECH: usize = 0;
@@ -155,14 +159,9 @@ pub(crate) fn tokens(
     tokens: &mut Vec<Token>,
     added: Option<&mut Vec<Lexeme>>,
 ) {
-    let mut sentence = String::with_capacity(4 + span.len() + CONTINUATION.len());
-    sentence.extend(after);
-    let start = sentence.len();
-    sentence.push_str(span);
-    sentence.push_str(CONTINUATION);
-    let within = start..start + span.len();
+    let (sentence, within) = sentence_of(span, after);
+    let start = within.start;
     crate::count_steps(span.len());
-    let sentence = Cow::Owned(sentence);
     // The best reading is taken from the same search for both, so that a query reads
     // a text as the index read it.
     let count = if added.is_some() { INDEX_NBEST } else { 1 };
@@ -191,6 +190,17 @@ pub(crate) fn tokens(
     if span.contains(' ') {
         recover_sentence_fused_compounds(span, start, &best_particle_starts, added);
     }
+}
+
+/// The sentence a span is read in: the character of another script it follows, the
+/// span, and [`CONTINUATION`]; and where the span is in it.
+fn sentence_of(span: &str, after: Option<char>) -> (Cow<'static, str>, Range<usize>) {
+    let mut sentence = String::with_capacity(4 + span.len() + CONTINUATION.len());
+    sentence.extend(after);
+    let start = sentence.len();
+    sentence.push_str(span);
+    sentence.push_str(CONTINUATION);
+    (Cow::Owned(sentence), start..start + span.len())
 }
 
 /// For multi-word Korean spans, sentence-level N-best slots can be consumed by ambiguity in

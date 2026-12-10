@@ -321,3 +321,22 @@ fn the_time_of_a_long_hostile_text() {
         );
     }
 }
+
+/// A query is cut before it is made uniform (#220, R2 P3): a pasted megabyte asks for no
+/// more work and memory than a few thousand characters of the same text do, whatever
+/// its text.
+#[test]
+fn a_pasted_megabyte_costs_what_its_first_thousands_of_characters_cost() {
+    fvoci_analyzer::load();
+    for (name, make) in HOSTILE {
+        let (bounded, pasted) = (make(4_096), make(64 * 1_024));
+        let (bounded_bytes, bounded_steps) = work_during(|| analyze_query(&bounded));
+        let (pasted_bytes, pasted_steps) = work_during(|| analyze_query(&pasted));
+        assert!(
+            pasted_steps <= 2 * bounded_steps.max(1) && pasted_bytes <= 2 * bounded_bytes.max(1),
+            "{name}: {bounded_steps} steps and {bounded_bytes} B at the bound, \
+             {pasted_steps} steps and {pasted_bytes} B for {} bytes pasted",
+            pasted.len()
+        );
+    }
+}

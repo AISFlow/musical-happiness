@@ -1,4 +1,5 @@
-# fvoci on one machine: the server with its web app, PostgreSQL, and the search server.
+# fvoci on one machine: the server with its web app, and PostgreSQL, which also holds
+# the search (no search server: the search is the database's, under its wall).
 #
 #   cp docker/.env.example docker/.env      # then fill in every secret
 #   docker compose -f docker/compose.yaml up -d --build --wait
@@ -9,8 +10,8 @@
 #
 # Only fvoci is reachable from outside, on FVOCI_BIND:FVOCI_HOST_PORT (127.0.0.1:8080
 # unless .env says otherwise): put the reverse proxy that ends TLS in front of it and
-# set FVOCI_SERVER_URL to the address people use. PostgreSQL, the search server and the
-# profiles' services are on the network `backend`, which has no way out and no
+# set FVOCI_SERVER_URL to the address people use. PostgreSQL and the profiles'
+# services are on the network `backend`, which has no way out and no
 # published port; fvoci is on `edge` too, for its port and what it asks outside.
 #
 # Secrets come from .env (never committed; .env.example lists them) as Docker secrets:
@@ -18,7 +19,7 @@
 # while one is not set, naming it; an empty one stops the service that needs it, which
 # names its file. fvoci's entry (docker/fvoci/entrypoint.sh) reads them into the
 # variables the server reads. A container holds the secrets it was made with: after
-# changing one, `up -d --force-recreate fvoci search` (roles and migrate run anyway).
+# changing one, `up -d --force-recreate fvoci` (roles and migrate run anyway).
 #
 # PostgreSQL, database fvoci. Its superuser postgres (POSTGRES_PASSWORD, set when the
 # volume is new) owns the tables. At every `up` the one-shot service `roles`
@@ -50,12 +51,6 @@
 #       shm_size: "2g"
 #       command: ["postgres", "-c", "shared_buffers=4GB", "-c", "work_mem=32MB", ...]
 # A changed value recreates postgres at `up`: stop fvoci first, as above.
-#
-# The search server is OpenSearch with nori and its security plugin; fvoci reaches it as
-# https://search:9200 and trusts the authority it made (volume search-ca) beside the
-# system's. Its certificates are made when the volume search-tls is new; its user fvoci,
-# the user's role and password are set at every start of the service (a changed
-# password: recreate search and fvoci, above).
 #
 # Profiles: `s3` keeps files in SeaweedFS instead of the volume fvoci-data (set
 # FVOCI_FILE_STORAGE=s3 and the S3 lines of .env); `mail` is Mailpit, a mail relay
@@ -128,7 +123,7 @@
 # changed so no longer opens what it sealed). What compose said is shown without what
 # it quotes, which may be a secret pasted wrong: a line number and its words for what
 # they know, a count for the rest (`docker compose config -q` shows them). The
-# project's name and the images' (FVOCI_IMAGE, FVOCI_SEARCH_IMAGE) are names, shown as
+# project's name and the image's (FVOCI_IMAGE) are names, shown as
 # they are (an image's that is not a name is refused, unshown): never put a secret on
 # their lines. update.sh refuses a running service that compose does not see (its
 # profile off, or gone from the new files); with cloudflared they warn when the range
@@ -172,8 +167,8 @@
 #     storage, or an .env whose FVOCI_SECRET_KEY is missing or not the backup's (each
 #     .env read as compose reads it, the shell's key winning over the one given) is
 #     refused, nothing changed. <backup folder> is trusted input. Then `up` (migrate
-#     brings an older backup's schema up), the search index made anew and the files
-#     compared with the records, on the admin socket. It counts the users, the blocks,
+#     brings an older backup's schema up, the search with it) and the files compared
+#     with the records, on the admin socket. It counts the users, the blocks,
 #     the cards' activity, the reactions and the stars it restored.
 #   docker/update.sh [--no-pull] [--commit <sha>]
 #     once the new docker/ is in place and FVOCI_IMAGE in .env names the new image:
@@ -211,8 +206,6 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      search:
-        condition: service_healthy
       # The profiles' services, when they run.
       s3:
         condition: service_healthy
@@ -233,7 +226,6 @@ services:
     secrets:
       - fvoci_db_password
       - fvoci_secret_key
-      - fvoci_search_password
       - fvoci_metrics_token
       - s3_access_key_id
       - s3_secret_access_key
@@ -252,12 +244,6 @@ services:
       FVOCI_SECRET_KEY_FILE: /run/secrets/fvoci_secret_key
       FVOCI_TRUSTED_PROXIES: ${FVOCI_TRUSTED_PROXIES:-}
       FVOCI_LOG_CLIENT_ADDRESS: ${FVOCI_LOG_CLIENT_ADDRESS:-full}
-      FVOCI_SEARCH_URL: https://search:9200
-      FVOCI_SEARCH_USERNAME: fvoci
-      FVOCI_SEARCH_PASSWORD_FILE: /run/secrets/fvoci_search_password
-      # Trusted for the search server alone, leaving OIDC, webhooks, S3 and mail on
-      # the system's roots.
-      FVOCI_SEARCH_CA_FILE: /opt/fvoci/search-ca/ca.pem
       # Metrics on every network fvoci is on, published nowhere, behind the token.
       FVOCI_METRICS_ADDRESS: "0.0.0.0:9092"
       FVOCI_METRICS_TOKEN_FILE: /run/secrets/fvoci_metrics_token
@@ -278,10 +264,6 @@ services:
       # Without a value: passed only when .env (or the shell) sets it, so that a
       # mounted config.json keeps what it says otherwise.
       FVOCI_EMAIL_VERIFICATION:
-      # The search server's kind (opensearch, or meilisearch for a fvoci whose
-      # FVOCI_SEARCH_URL and credentials an override file points at one); the search
-      # service below is OpenSearch, which is what an unset value means.
-      FVOCI_SEARCH_ENGINE:
       FVOCI_MAIL_TRANSPORT:
       FVOCI_MAIL_API_ENDPOINT:
       FVOCI_MAIL_PER_SECOND:
@@ -320,7 +302,6 @@ services:
       FVOCI_LOG_FORMAT: ${FVOCI_LOG_FORMAT:-json}
     volumes:
       - fvoci-data:/data
-      - search-ca:/opt/fvoci/search-ca:ro
 
   # Makes the role fvoci what it must be, as the superuser, and ends.
   roles:
@@ -393,26 +374,6 @@ services:
       timeout: 5s
       start_period: 60s
       retries: 5
-
-  search:
-    image: ${FVOCI_SEARCH_IMAGE:-fvoci-search:local}
-    logging: *logging
-    build:
-      context: search
-    restart: unless-stopped
-    # An init as PID 1 reaps the entry's helper that sets the user once the node answers.
-    init: true
-    networks: [backend]
-    secrets: [fvoci_search_password]
-    environment:
-      FVOCI_SEARCH_PASSWORD_FILE: /run/secrets/fvoci_search_password
-      OPENSEARCH_JAVA_OPTS: ${FVOCI_SEARCH_HEAP:--Xms512m -Xmx512m}
-    ulimits:
-      nofile: {soft: 65536, hard: 65536}
-    volumes:
-      - search-data:/usr/share/opensearch/data
-      - search-tls:/usr/share/opensearch/config/tls
-      - search-ca:/usr/share/opensearch/ca-out
 
   s3:
     profiles: [s3]
@@ -573,9 +534,6 @@ networks:
 volumes:
   fvoci-data:
   postgres-data:
-  search-data:
-  search-tls:
-  search-ca:
   s3-data:
   prometheus-data:
 
@@ -586,8 +544,6 @@ secrets:
     environment: FVOCI_DB_PASSWORD
   fvoci_secret_key:
     environment: FVOCI_SECRET_KEY
-  fvoci_search_password:
-    environment: FVOCI_SEARCH_PASSWORD
   fvoci_metrics_token:
     environment: FVOCI_METRICS_TOKEN
   s3_access_key_id:

@@ -1,0 +1,32 @@
+.fvoci-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.fvoci-field input,
+.fvoci-field select {
+  max-width: 420px;
+}
+
+.fvoci-hint {
+  margin: 0;
+  font-size: 0.9em;
+  opacity: 0.8;
+}
+
+.fvoci-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.fvoci-status {
+  margin-top: 8px;
+  min-height: 1.2em;
+}
+
+.fvoci-status[data-error] {
+  color: #b91c1c;
+}

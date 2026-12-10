@@ -55,7 +55,7 @@ cargo xtask guards   # check의 가드가 센 곳 전부, 꺼 둔 가드까지
 
 ```bash
 target/tools/bin/cargo-about generate --manifest-path crates/server/Cargo.toml -o NOTICE about.hbs   # 의존성이 바뀌었을 때
-cargo xtask docker   # 이미지 둘(서버+웹앱, 검색 서버)을 빌드해 docker/compose.yaml로 띄워 가입~검색을 시험하고 내린다. GHCR에 올리는 명령은 --push-plan
+cargo xtask docker   # 서버+웹앱 이미지를 빌드해 docker/compose.yaml로 띄워 가입~검색을 시험하고 내린다. GHCR에 올리는 명령은 --push-plan
 ```
 
 - 의존성이 바뀐 커밋마다 `NOTICE`를 다시 만든다. `zstd-sys`가 넣는 C 라이브러리의 BSD 고지는 cargo-about이 보지 못해 `about.hbs`에 손으로 적었다.
