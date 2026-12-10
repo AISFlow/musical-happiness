@@ -27,6 +27,20 @@ export const FIRST_BOARD = 'Project schedule';
 /** The board of the seed the reader can only read. */
 export const READ_ONLY_BOARD = 'Study notes';
 
+/**
+ * A day among the dates of the first board, at noon UTC: the same day in
+ * UTC and in Seoul. The board opens on a Gantt, which scrolls to today; a
+ * test that presses what it draws pins the day, so that the bars are where
+ * they were on the day it was written, on whatever day it runs.
+ */
+export const FIRST_BOARD_DAY = new Date('2026-12-02T12:00:00Z');
+
+/** Opens the root address, the first board, with the clock on FIRST_BOARD_DAY. */
+export async function openFirstBoard(page: Page): Promise<void> {
+  await page.clock.setFixedTime(FIRST_BOARD_DAY);
+  await page.goto('/');
+}
+
 /** Opens the app and waits for the board; fails on anything the page throws while it loads. */
 export async function openApp(page: Page, address = '/'): Promise<void> {
   const errors: string[] = [];

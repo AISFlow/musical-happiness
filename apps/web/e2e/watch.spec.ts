@@ -8,10 +8,12 @@ import { expect, test } from '@playwright/test';
 
 import { ON_A_CARD } from './address.ts';
 import { clipboardPermissions, engineOf } from './keyboard.support.ts';
-import { openApp } from './shell.support.ts';
+import { FIRST_BOARD_DAY, openApp } from './shell.support.ts';
 import { goInside, newWiki, ON_A_PAGE } from './wiki.support.ts';
 
 test('a card is watched by a press at its head, and stays as it was left', async ({ page }) => {
+  // The board opens on a Gantt, which scrolls to today: the first card is its first bar.
+  await page.clock.setFixedTime(FIRST_BOARD_DAY);
   await openApp(page);
   await page.locator('[data-card]').first().click();
   await expect(page).toHaveURL(ON_A_CARD);

@@ -6,6 +6,9 @@
 //! 1,024 characters ([`fvoci_analyzer::analyze_query`]), a substring is looked for by its
 //! first [`TRGM_MAX_QUERY_CHARS`], and ranking weighs at most
 //! [`fvoci_analyzer::RANK_LEXEMES`] lexemes ([`fvoci_analyzer::Query::rank_tsquery`]).
+//! Each helper ranks a bounded number of what matched, taken in the index's order: an
+//! answer whose query was cut, or of which more matched than were ranked, says so
+//! ([`PaperSearchResult::query_cut`]).
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -22,8 +25,9 @@ use crate::Store;
 use crate::db::{Id, Row, Scope};
 use crate::error::StoreError;
 
-/// Minimum characters required before running the `pg_trgm` `ILIKE` fallback so the
-/// `gin_trgm_ops` index always has at least one trigram and never falls back to a seq scan.
+/// The letters or digits in a row a substring search needs: the `gin_trgm_ops` index has
+/// a trigram of no fewer, and without one pg_trgm reads the organization's whole index.
+/// The helpers refuse the same (`[[:alnum:]]{3}`).
 const TRGM_MIN_QUERY_CHARS: usize = 3;
 
 /// The most characters of what was typed that a substring search (`ILIKE`, and the
@@ -53,7 +57,9 @@ pub struct PaperSearchInput<'a> {
 pub struct PaperSearchResult {
     /// Ranked paper/page hits.
     pub hits: Vec<PaperSearchHit>,
-    /// True when the analyzer clipped the query at its 1,024-character bound.
+    /// True when the answer may leave out what matched best: the query was cut (the
+    /// analyzer's 1,024 characters, or the [`TRGM_MAX_QUERY_CHARS`] a substring is looked
+    /// for by, where it was), or more matched than a helper ranks.
     pub query_cut: bool,
 }
 
@@ -61,6 +67,8 @@ struct PreparedQuery {
     /// The first [`TRGM_MAX_QUERY_CHARS`] of what was typed, trimmed, in NFC: what a
     /// substring search looks for. Empty for nothing typed.
     nfc: String,
+    /// Whether what was typed is longer than [`Self::nfc`].
+    nfc_cut: bool,
     /// What the analyzed vectors are matched with, and what they are ranked with.
     tsquery: Option<(String, String)>,
     query_cut: bool,
@@ -82,6 +90,8 @@ struct RawHit {
     page_number: Option<u32>,
     source_text: String,
     score: f64,
+    /// Whether more matched than the helper ranked.
+    cut: bool,
 }
 
 /// The first `bound` characters of `text`: what is cut before anything is made of it.
@@ -91,10 +101,22 @@ fn first_chars(text: &str, bound: usize) -> &str {
         .map_or(text, |(end, _)| &text[..end])
 }
 
+/// Whether a substring search can look for `text`: it has [`TRGM_MIN_QUERY_CHARS`]
+/// letters or digits in a row.
+fn has_trigram(text: &str) -> bool {
+    let mut run = 0;
+    text.chars().any(|c| {
+        run = if c.is_alphanumeric() { run + 1 } else { 0 };
+        run >= TRGM_MIN_QUERY_CHARS
+    })
+}
+
 fn prepare_query(raw: &str) -> PreparedQuery {
     let raw = raw.trim();
     let analyzed = fvoci_analyzer::analyze_query(raw);
-    let nfc: String = first_chars(raw, TRGM_MAX_QUERY_CHARS).nfc().collect();
+    let head = first_chars(raw, TRGM_MAX_QUERY_CHARS);
+    let nfc_cut = head.len() < raw.len();
+    let nfc: String = head.nfc().collect();
     let mut seen = HashSet::new();
     let mut needles = Vec::new();
     for word in nfc.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '"')) {
@@ -118,6 +140,7 @@ fn prepare_query(raw: &str) -> PreparedQuery {
     });
     PreparedQuery {
         nfc,
+        nfc_cut,
         query_cut: analyzed.as_ref().is_some_and(fvoci_analyzer::Query::is_cut),
         tsquery: analyzed.map(|query| (query.tsquery(), query.rank_tsquery())),
         needles,
@@ -179,6 +202,7 @@ fn decode_raw_hit(row: &Row) -> Result<RawHit, StoreError> {
         page_number: row.opt_int(11)?.and_then(|p| u32::try_from(p).ok()),
         source_text: row.text(12)?,
         score: row.float(13)?,
+        cut: row.bool(14)?,
     })
 }
 
@@ -353,20 +377,50 @@ impl Store {
                         combined.extend(found);
                     }
                 }
-                if combined.len() < limit && prepared.nfc.chars().count() >= TRGM_MIN_QUERY_CHARS {
+                let mut by_letters = false;
+                if combined.len() < limit && has_trigram(&prepared.nfc) {
                     let Some(found) =
                         run_trgm_fallback(scope, input, &prepared.nfc, fetch_limit).await?
                     else {
                         return Ok(None);
                     };
                     combined.extend(found);
+                    by_letters = true;
                 }
-                Ok(Some(combined))
+                Ok(Some((combined, by_letters)))
             })
             .await?;
-        Ok(raw_hits.map(|raw_hits| PaperSearchResult {
-            hits: finalize_hits(raw_hits, &prepared.needles, limit),
-            query_cut: prepared.query_cut,
+        Ok(raw_hits.map(|(raw_hits, by_letters)| {
+            let ranked_some = raw_hits.iter().any(|hit| hit.cut);
+            PaperSearchResult {
+                query_cut: prepared.query_cut || ranked_some || (by_letters && prepared.nfc_cut),
+                hits: finalize_hits(raw_hits, &prepared.needles, limit),
+            }
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_substring_is_looked_for_by_its_first_characters_and_says_it_was_cut() {
+        let long = format!("  {}  ", "가".repeat(TRGM_MAX_QUERY_CHARS + 44));
+        let prepared = prepare_query(&long);
+        assert_eq!(prepared.nfc.chars().count(), TRGM_MAX_QUERY_CHARS);
+        assert!(prepared.nfc_cut, "300 characters are more than 256");
+        let at = "가".repeat(TRGM_MAX_QUERY_CHARS);
+        assert!(!prepare_query(&at).nfc_cut, "256 are all of it");
+    }
+
+    #[test]
+    fn a_substring_search_needs_three_letters_or_digits_in_a_row() {
+        for text in ["보고서", "abc", "a 123", "x...abc"] {
+            assert!(has_trigram(text), "{text}");
+        }
+        for text in ["...", "???", "a.b.c", "ab cd", "가나", "", "--- ___"] {
+            assert!(!has_trigram(text), "{text}");
+        }
     }
 }
