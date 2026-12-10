@@ -13,8 +13,14 @@ use fvoci_model::paper::ParsedBibEntry;
 
 use crate::Store;
 use crate::dav::tree;
-use crate::db::{FromRow, Id, LockRank, OptId, Param, Row, RowLock, Scope, Time};
+use crate::db::{FromRow, Id, LockRank, Row, RowLock, Scope};
 use crate::error::StoreError;
+
+mod write;
+
+pub(crate) use write::{
+    hold_library_item_row_in_tx, hold_library_item_rows_in_tx, write_library_item_row_in_tx,
+};
 
 const LIBRARY_ITEM_COLUMNS: &str = "org_id, owner_id, library_id, item_key, visibility, \
     workspace_id, title, authors, year::bigint, doi, venue, citekey, dav_node_id, created_at, \
@@ -130,62 +136,6 @@ async fn check_item_in_tx(
             "the file of a library item is a resource of the item's space",
         ))
     }
-}
-
-pub(crate) async fn upsert_library_item_row_in_tx(
-    scope: &mut Scope<'_>,
-    item: &UpsertLibraryItem,
-    analyzed: &crate::paper::AnalyzedMetadata,
-) -> Result<LibraryItem, StoreError> {
-    let (vis_str, ws_id) = match &item.visibility {
-        LibraryVisibility::Owner => ("owner", ""),
-        LibraryVisibility::Workspace(ws) => ("workspace", ws.as_str()),
-    };
-    let authors_param = Param::opt_jsonb(item.authors.as_ref())?;
-    let citekey = crate::paper::citekeys::settle_in_tx(scope, item).await?;
-    let now = scope.now_millis();
-    let mut sql = scope.sql(
-        "INSERT INTO library_items \
-         (owner_id, library_id, item_key, visibility, workspace_id, title, authors, \
-          year, doi, venue, citekey, dav_node_id, created_at, updated_at) VALUES (",
-    );
-    sql.bind(Id(&item.owner_id))
-        .push_bind(", ", item.library_id.to_string())
-        .push_bind(", ", item.item_key.as_str())
-        .push_bind(", ", vis_str)
-        .push_bind(", ", OptId(ws_id))
-        .push_bind(", ", Param::OptText(item.title.clone()))
-        .push_bind(", ", authors_param)
-        .push_bind(", ", Param::OptInt(item.year.map(i64::from)))
-        .push_bind(", ", Param::OptText(item.doi.clone()))
-        .push_bind(", ", Param::OptText(item.venue.clone()))
-        .push_bind(", ", citekey)
-        .push_bind(", ", OptId(item.dav_node_id.as_deref().unwrap_or_default()))
-        .push_bind(", ", Time(now))
-        .push_bind(", ", Time(now))
-        .push(
-            ") ON CONFLICT (org_id, owner_id, library_id, item_key) DO UPDATE SET \
-             visibility = EXCLUDED.visibility, \
-             workspace_id = EXCLUDED.workspace_id, \
-             title = EXCLUDED.title, \
-             authors = EXCLUDED.authors, \
-             year = EXCLUDED.year, \
-             doi = EXCLUDED.doi, \
-             venue = EXCLUDED.venue, \
-             citekey = EXCLUDED.citekey, \
-             dav_node_id = EXCLUDED.dav_node_id, \
-             updated_at = EXCLUDED.updated_at \
-             RETURNING ",
-        )
-        .push(LIBRARY_ITEM_COLUMNS);
-    let row = scope
-        .fetch_optional(sql)
-        .await
-        .map_err(|e| e.missing_reference("library_item_target"))?
-        .ok_or(StoreError::NoRows)?;
-    let stored = LibraryItem::from_row(&row)?;
-    crate::paper::upsert_item_search_in_tx(scope, &stored, analyzed).await?;
-    Ok(stored)
 }
 
 /// The key an item's row is held under ([`LockRank::LibraryItem`]): its owner, library and
@@ -418,7 +368,8 @@ impl Store {
         let analyzed = crate::paper::analyze_item_metadata(item);
         self.transaction(async |scope| {
             check_item_in_tx(scope, item).await?;
-            upsert_library_item_row_in_tx(scope, item, &analyzed).await
+            hold_library_item_row_in_tx(scope, item).await?;
+            write_library_item_row_in_tx(scope, item, &analyzed).await
         })
         .await
     }

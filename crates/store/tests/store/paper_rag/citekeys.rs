@@ -14,6 +14,8 @@ use fvoci_model::paper::citekey::Citekey;
 
 use crate::common;
 
+mod plugin;
+
 const CAP: i64 = 100 * 1024 * 1024;
 
 /// An item of `owner` with the metadata of one paper, which every item here shares.

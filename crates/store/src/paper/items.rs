@@ -16,8 +16,8 @@ use crate::dav::DAV_NODE_COLUMNS;
 use crate::db::{FromRow as _, Id, Row, Sql};
 use crate::error::StoreError;
 use crate::library_items::{
-    bib_matches_in_tx, lock_existing_bib_matches_in_tx, plan_bib_upserts,
-    upsert_library_item_row_in_tx,
+    bib_matches_in_tx, hold_library_item_rows_in_tx, lock_existing_bib_matches_in_tx,
+    plan_bib_upserts, write_library_item_row_in_tx,
 };
 
 pub(super) fn parse_opt_authors(
@@ -465,14 +465,14 @@ impl Store {
             let existing = lock_existing_bib_matches_in_tx(scope, owner_id, &valid).await?;
             let (imported, updated, upserts) =
                 plan_bib_upserts(owner_id, &default_vis, &valid, existing)?;
-            crate::paper::citekeys::take_turns_of(scope, owner_id, &upserts).await?;
+            hold_library_item_rows_in_tx(scope, owner_id, &upserts).await?;
             let mut view_keys: Vec<(ZoteroLibraryId, ZoteroItemKey)> = Vec::new();
             for (at, upsert) in upserts.into_iter().enumerate() {
                 let analyzed = match analyses.get(at) {
                     Some((planned, analyzed)) if *planned == upsert => analyzed.clone(),
                     _ => crate::paper::analyze_item_metadata(&upsert),
                 };
-                let stored = upsert_library_item_row_in_tx(scope, &upsert, &analyzed).await?;
+                let stored = write_library_item_row_in_tx(scope, &upsert, &analyzed).await?;
                 if view_keys.len() < 50 {
                     view_keys.push((stored.library_id, stored.item_key));
                 }

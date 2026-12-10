@@ -19700,6 +19700,11 @@ export interface components {
             libraryId: components["schemas"]["ZoteroLibraryId"];
             /** @description Number of upserted items resolved to an existing WebDAV `<KEY>.zip` node. */
             linkedDavNodes: number;
+            /**
+             * @description The items whose citation key is not the one the batch brought: another item had
+             *     it, or it was no key, and the item has the next free one.
+             */
+            rekeyed: components["schemas"]["RekeyedItem"][];
             /** @description Number of annotations inserted or updated. */
             upsertedAnnotations: number;
             /** @description Number of items inserted or updated. */

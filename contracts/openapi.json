@@ -12980,6 +12980,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "rekeyed": {
+            "description": "The items whose citation key is not the one the batch brought: another item had\nit, or it was no key, and the item has the next free one.",
+            "items": {
+              "$ref": "#/components/schemas/RekeyedItem"
+            },
+            "type": "array"
+          },
           "upsertedAnnotations": {
             "description": "Number of annotations inserted or updated.",
             "minimum": 0,
@@ -12997,6 +13004,7 @@
           "deletedItems",
           "libraryId",
           "linkedDavNodes",
+          "rekeyed",
           "upsertedAnnotations",
           "upsertedItems"
         ],

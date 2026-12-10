@@ -1,11 +1,16 @@
 //! In-transaction item delete and version-guarded upsert helpers for atomic library sync.
 
-use fvoci_model::dav::library_item::{LibraryVisibility, ZoteroItemKey, ZoteroLibraryId};
+use fvoci_model::dav::library_item::{
+    LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
+};
 use fvoci_model::dav::library_sync::{SyncLibraryItemInput, ZoteroVersion};
+use fvoci_model::paper::RekeyedItem;
 
 use super::{DavAttachmentMap, SortedBatch};
 use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
+use crate::library_items::item_lock_key;
+use crate::paper::citekeys;
 
 /// What an update of an item does with its link to its WebDAV file.
 enum FileLink<'a> {
@@ -24,7 +29,9 @@ struct StoredSyncRow {
 }
 
 /// Applies item deletes and version-guarded item upserts in strictly ascending `item_key`
-/// order under [`LockRank::LibraryItem`].
+/// order under [`LockRank::LibraryItem`] (held as [`item_lock_key`] names them, as every
+/// write of items does), then settles the keys of the items written
+/// ([`settle_keys_in_tx`]); gives back the counts and the items given another key.
 pub(super) async fn apply_items_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,
@@ -32,20 +39,22 @@ pub(super) async fn apply_items_in_tx(
     plan: &SortedBatch<'_>,
     dav_map: &DavAttachmentMap,
     now: i64,
-) -> Result<(usize, usize, usize), StoreError> {
+) -> Result<(usize, usize, usize, Vec<RekeyedItem>), StoreError> {
     let mut deleted_items = 0_usize;
     let mut upserted_items = 0_usize;
     let mut linked_dav_nodes = 0_usize;
+    let mut written = Vec::new();
     let lib_str = library_id.to_string();
 
     for key in &plan.all_item_keys {
         if plan.del_items.contains(key) {
+            let lock_key = item_lock_key(owner_id, library_id, key.as_str());
             let mut lock_sql = scope.sql("SELECT 1 FROM library_items WHERE owner_id = ");
             lock_sql
                 .bind(Id(owner_id))
                 .push_bind(" AND library_id = ", lib_str.as_str())
                 .push_bind(" AND item_key = ", key.as_str())
-                .push_lock(scope.row_lock(LockRank::LibraryItem, key.as_str(), RowLock::Update));
+                .push_lock(scope.row_lock(LockRank::LibraryItem, &lock_key, RowLock::Update));
             let _ = scope.fetch_optional(lock_sql).await?;
 
             let mut del_sql = scope.sql("DELETE FROM library_items WHERE owner_id = ");
@@ -57,28 +66,97 @@ pub(super) async fn apply_items_in_tx(
             deleted_items = deleted_items.saturating_add(usize::try_from(count).unwrap_or(0));
         }
 
-        if let Some(item) = plan.items.get(key) {
-            let (written, linked) =
-                upsert_one_item_in_tx(scope, owner_id, &lib_str, item, dav_map, now).await?;
-            if written {
+        if let Some(&item) = plan.items.get(key) {
+            let (visibility, linked) =
+                upsert_one_item_in_tx(scope, owner_id, library_id, item, dav_map, now).await?;
+            if let Some(visibility) = visibility {
                 upserted_items += 1;
+                written.push((item, visibility));
             }
             if linked {
                 linked_dav_nodes += 1;
             }
         }
     }
-    Ok((deleted_items, upserted_items, linked_dav_nodes))
+    let rekeyed = settle_keys_in_tx(scope, owner_id, library_id, &written).await?;
+    Ok((deleted_items, upserted_items, linked_dav_nodes, rekeyed))
 }
 
+/// Settles the keys of the items the batch wrote ([`citekeys::settle_in_tx`]), which put
+/// down no key: once every row of the batch is held, under the turns of keys, as sharing
+/// and the `.bib` import take them after their rows. A key the plugin brought that
+/// another item has, or that is no key, gives the item the next free one, and the answer
+/// says so; an item that brings none keeps the one it has, or is given one of its
+/// metadata. No key fails the batch: an item every candidate of whose key is taken keeps
+/// what it had.
+async fn settle_keys_in_tx(
+    scope: &mut Scope<'_>,
+    owner_id: &str,
+    library_id: ZoteroLibraryId,
+    written: &[(&SyncLibraryItemInput, LibraryVisibility)],
+) -> Result<Vec<RekeyedItem>, StoreError> {
+    if written.is_empty() {
+        return Ok(Vec::new());
+    }
+    let shared = written
+        .iter()
+        .filter_map(|(_, seen)| citekeys::shared_in(seen));
+    citekeys::take_turns(scope, owner_id, shared).await?;
+    let mut rekeyed = Vec::new();
+    for (item, visibility) in written {
+        let upsert = UpsertLibraryItem {
+            owner_id: owner_id.to_owned(),
+            library_id,
+            item_key: item.item_key.clone(),
+            visibility: visibility.clone(),
+            title: item.title.clone(),
+            authors: item.authors.clone(),
+            year: item.year,
+            doi: item.doi.clone(),
+            venue: item.venue.clone(),
+            citekey: item.citekey.clone(),
+            dav_node_id: None,
+        };
+        let key = match citekeys::settle_in_tx(scope, &upsert).await {
+            Ok(key) => key,
+            Err(StoreError::InvalidInput(reason)) => {
+                tracing::warn!(item_key = %item.item_key.as_str(), reason, "the item keeps its key");
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let mut sql = scope.sql("UPDATE library_items SET citekey = ");
+        sql.bind(key.as_str())
+            .push_bind(" WHERE owner_id = ", Id(owner_id))
+            .push_bind(" AND library_id = ", library_id.to_string())
+            .push_bind(" AND item_key = ", item.item_key.as_str())
+            .push_bind(" AND citekey IS DISTINCT FROM ", key.as_str());
+        scope.execute(sql).await?;
+        let brought = item.citekey.as_deref().map(str::trim);
+        if let Some(brought) = brought.filter(|brought| !brought.is_empty() && *brought != key) {
+            rekeyed.push(RekeyedItem {
+                library_id: library_id.to_string(),
+                item_key: item.item_key.as_str().to_owned(),
+                from: brought.to_owned(),
+                to: key,
+            });
+        }
+    }
+    Ok(rekeyed)
+}
+
+/// Writes one item of the batch, its key left to [`settle_keys_in_tx`]: `None` for an
+/// item older than the version stored, else who sees it; and whether it was linked to a
+/// file.
 async fn upsert_one_item_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,
-    lib_str: &str,
+    library_id: ZoteroLibraryId,
     item: &SyncLibraryItemInput,
     dav_map: &DavAttachmentMap,
     now: i64,
-) -> Result<(bool, bool), StoreError> {
+) -> Result<(Option<LibraryVisibility>, bool), StoreError> {
+    let lib_str = &library_id.to_string();
     for _ in 0..3 {
         let personal_node = item
             .attachment_key
@@ -87,10 +165,10 @@ async fn upsert_one_item_in_tx(
             .map(String::as_str);
         if try_insert_new_item_in_tx(scope, owner_id, lib_str, item, personal_node, now).await? {
             upsert_item_sync_row_in_tx(scope, owner_id, lib_str, item, now).await?;
-            return Ok((true, personal_node.is_some()));
+            return Ok((Some(LibraryVisibility::Owner), personal_node.is_some()));
         }
         let Some(visibility) =
-            lock_item_row_in_tx(scope, owner_id, lib_str, &item.item_key).await?
+            lock_item_row_in_tx(scope, owner_id, library_id, &item.item_key).await?
         else {
             continue;
         };
@@ -100,12 +178,12 @@ async fn upsert_one_item_in_tx(
             .as_ref()
             .is_some_and(|sync| item.item_version < sync.item_version)
         {
-            return Ok((false, false));
+            return Ok((None, false));
         }
         let resolved = item
             .attachment_key
             .as_ref()
-            .and_then(|att| dav_map.get(&(visibility, att.as_str().to_owned())))
+            .and_then(|att| dav_map.get(&(visibility.clone(), att.as_str().to_owned())))
             .map(String::as_str);
         let existing_att = stored_sync.and_then(|sync| sync.attachment_key);
         let link = match resolved {
@@ -117,12 +195,12 @@ async fn upsert_one_item_in_tx(
         };
         update_item_fields_in_tx(scope, owner_id, lib_str, item, &link, now).await?;
         upsert_item_sync_row_in_tx(scope, owner_id, lib_str, item, now).await?;
-        return Ok((true, resolved.is_some()));
+        return Ok((Some(visibility), resolved.is_some()));
     }
     Err(StoreError::NoRows)
 }
 
-/// Inserts the item as its owner's unless it is there already.
+/// Inserts the item as its owner's unless it is there already, with no key yet.
 ///
 /// The batch writes `library_items` itself rather than through `Store::upsert_library_item`:
 /// it holds the rows of a whole batch in one lock order, a new item has no workspace to
@@ -141,7 +219,7 @@ async fn try_insert_new_item_in_tx(
     let mut sql = scope.sql(
         "INSERT INTO library_items \
          (owner_id, library_id, item_key, visibility, workspace_id, title, authors, \
-          year, doi, venue, citekey, dav_node_id, created_at, updated_at) VALUES (",
+          year, doi, venue, dav_node_id, created_at, updated_at) VALUES (",
     );
     sql.bind(Id(owner_id))
         .push_bind(", ", lib_str)
@@ -152,7 +230,6 @@ async fn try_insert_new_item_in_tx(
         .push_bind(", ", Param::OptInt(item.year.map(i64::from)))
         .push_bind(", ", Param::OptText(item.doi.clone()))
         .push_bind(", ", Param::OptText(item.venue.clone()))
-        .push_bind(", ", Param::OptText(item.citekey.clone()))
         .push_bind(", ", OptId(dav_node_id.unwrap_or_default()))
         .push_bind(", ", Time(now))
         .push_bind(", ", Time(now))
@@ -167,14 +244,15 @@ async fn try_insert_new_item_in_tx(
 async fn lock_item_row_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,
-    lib_str: &str,
+    library_id: ZoteroLibraryId,
     item_key: &ZoteroItemKey,
 ) -> Result<Option<LibraryVisibility>, StoreError> {
+    let lock_key = item_lock_key(owner_id, library_id, item_key.as_str());
     let mut sql = scope.sql("SELECT visibility, workspace_id FROM library_items WHERE owner_id = ");
     sql.bind(Id(owner_id))
-        .push_bind(" AND library_id = ", lib_str)
+        .push_bind(" AND library_id = ", library_id.to_string())
         .push_bind(" AND item_key = ", item_key.as_str())
-        .push_lock(scope.row_lock(LockRank::LibraryItem, item_key.as_str(), RowLock::Update));
+        .push_lock(scope.row_lock(LockRank::LibraryItem, &lock_key, RowLock::Update));
     let Some(row) = scope.fetch_optional(sql).await? else {
         return Ok(None);
     };
@@ -238,8 +316,7 @@ async fn update_item_fields_in_tx(
         .push_bind(", authors = ", authors_param)
         .push_bind(", year = ", Param::OptInt(item.year.map(i64::from)))
         .push_bind(", doi = ", Param::OptText(item.doi.clone()))
-        .push_bind(", venue = ", Param::OptText(item.venue.clone()))
-        .push_bind(", citekey = ", Param::OptText(item.citekey.clone()));
+        .push_bind(", venue = ", Param::OptText(item.venue.clone()));
     if let FileLink::Set(node) = link {
         sql.push_bind(", dav_node_id = ", OptId(node.unwrap_or_default()));
     }
