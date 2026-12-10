@@ -233,8 +233,8 @@ export interface Account {
   legalPolicy(): Promise<LegalPolicy>;
   /** Exports the caller's PIPA Article 35 personal data package. */
   personalData(): Promise<PersonalDataPackage>;
-  /** Streams the caller's PIPA Article 35 portable ZIP archive. */
-  exportPersonalArchive?(): Promise<Blob>;
+  /** Streams the caller's PIPA Article 35 portable ZIP archive, or its part of one workspace. */
+  exportPersonalArchive?(workspaceId?: string): Promise<Blob>;
   /** Records an email address on the PIPA-consented signup waitlist. */
   joinWaitlist?(request: JoinWaitlistRequest): Promise<void>;
   /** Records explicit re-consent to active policies and returns the updated `Me`. */
