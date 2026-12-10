@@ -37,6 +37,7 @@
   import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
   import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
   import { fileSourceOf } from '$lib/state/file-source.ts';
+  import { keepsWhatWasWritten } from '$lib/state/problems.ts';
   import type { SyncedBlockUsage } from '$lib/state/synced-block-types.ts';
   import { syncedBlocksStore, type SyncedBlockBase } from '$lib/state/synced-blocks.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -55,6 +56,9 @@
   let { workspace, router, syncedBlockId, hostBlockId, detachContext }: Props = $props();
 
   const editorToken = allocateEditorToken();
+  // What is typed here and was not read by the server for room or pace (`keepsWhatWasWritten`)
+  // is kept for "Save again" while this view is shown.
+  const keptKey = `synced:${editorToken}`;
   const store = $derived(syncedBlocksStore(workspace));
   const entry = $derived(store.entry(syncedBlockId));
   const view = $derived(entry.view);
@@ -102,7 +106,9 @@
     const id = untrack(() => syncedBlockId);
     const activeStore = untrack(() => store);
     const release = activeStore.acquire(id);
+    const keptSaves = untrack(() => workspace.keptSaves);
     return () => {
+      keptSaves.saved(keptKey);
       clearTimeout(debounceTimer);
       clearTimeout(copyTimer);
       clearTimeout(savedTimer);
@@ -177,6 +183,9 @@
     // Not saved (a conflict, a failure): the editor still holds what the server has not, and a
     // write from elsewhere must not replace it.
     if (!updated && holdsTyped()) saveState.dirty = true;
+    if (!updated && holdsTyped() && keepsWhatWasWritten(entry.error)) {
+      workspace.keptSaves.keep(keptKey, flushSave, holdsTyped);
+    } else workspace.keptSaves.saved(keptKey);
     // Saved, and nothing typed since: the editor holds nothing of its own any more, and what a
     // write from elsewhere shows next is what a detach takes.
     if (updated && saveState.pendingDoc === docToSave && !saveState.dirty) {

@@ -327,6 +327,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
   });
 
   async function shownInView(detach?: (body: DocNode) => void): Promise<{
+    workspace: Awaited<ReturnType<typeof shownBlock>>['workspace'];
     world: World;
     store: Awaited<ReturnType<typeof shownBlock>>['store'];
     wsId: string;
@@ -343,7 +344,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
         detachContext: { editable: true, ...(detach ? { detach } : {}) },
       },
     });
-    return { world, store, wsId, id, api };
+    return { workspace, world, store, wsId, id, api };
   }
 
   it('detaches what it shows after another place saved, not what it saved before', async () => {
@@ -470,6 +471,41 @@ describe('Synced Blocks saves, cache and bodies', () => {
       expect(store.entry(id).view?.version).toBe(2);
     });
     expect(screen.getByTestId('synced-block-body').textContent).toContain('v1 typed here');
+  });
+
+  it('keeps a large save the server did not read, and stores it when saved again', async () => {
+    const { workspace, store, id, api } = await shownInView();
+    const refused = vi
+      .spyOn(api, 'update')
+      .mockRejectedValueOnce(new BackendError(429, { reason: 'large_bodies_busy' }));
+    await typeInSyncedBlock(' typed here');
+    await vi.waitFor(() => {
+      expect(refused).toHaveBeenCalledTimes(1);
+    });
+    await vi.waitFor(() => {
+      expect([workspace.keptSaves.count, workspace.keptSaves.asks]).toEqual([1, true]);
+    });
+
+    await workspace.keptSaves.saveAgain();
+    await vi.waitFor(() => {
+      expect(store.entry(id).view?.version).toBe(2);
+    });
+    expect(JSON.stringify(store.entry(id).view?.bodyJson)).toContain('v1 typed here');
+    expect(workspace.keptSaves.count).toBe(0);
+  });
+
+  it('keeps a large save the server did not read only while it is shown', async () => {
+    const { workspace, api } = await shownInView();
+    const refused = vi
+      .spyOn(api, 'update')
+      .mockRejectedValueOnce(new BackendError(429, { reason: 'large_bodies_busy' }));
+    await typeInSyncedBlock(' typed here');
+    await vi.waitFor(() => {
+      expect(workspace.keptSaves.count).toBe(1);
+    });
+    expect(refused).toHaveBeenCalledTimes(1);
+    cleanup();
+    expect(workspace.keptSaves.count).toBe(0);
   });
 
   it('reads a cached block again when it is shown again after nobody showed it', async () => {
