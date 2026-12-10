@@ -163,6 +163,7 @@ pub(crate) fn field_text(html: &str) -> Side {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     let mut hidden: Option<&'static str> = None;
+    let mut next_close = NextClose::default();
     while !rest.is_empty() {
         let Some(open) = rest.find(['<', '&', '[']) else {
             if hidden.is_none() {
@@ -188,7 +189,7 @@ pub(crate) fn field_text(html: &str) -> Side {
                 out.push_str(&text);
             }
             rest = &rest[used..];
-        } else if let Some((name, after)) = sound(rest) {
+        } else if let Some((name, after)) = sound(rest, &mut next_close) {
             if hidden.is_none() {
                 let _ = write!(out, "[소리: {}]", name.trim());
                 side.media.push(name.trim().to_owned());
@@ -208,13 +209,46 @@ pub(crate) fn field_text(html: &str) -> Side {
 
 /// The name of the `[sound:name]` `text` begins with and the text after it, its `]`
 /// looked for within [`MAX_SOUND_NAME_BYTES`].
-fn sound(text: &str) -> Option<(&str, &str)> {
+fn sound<'a>(text: &'a str, next_close: &mut NextClose) -> Option<(&'a str, &'a str)> {
     let after = text.strip_prefix("[sound:")?;
-    let close = after
-        .bytes()
-        .take(MAX_SOUND_NAME_BYTES)
-        .position(|byte| byte == b']')?;
+    let close = next_close.within(after, MAX_SOUND_NAME_BYTES)?;
     Some((&after[..close], &after[close + 1..]))
+}
+
+/// The next `]` of a field, by how many bytes are left after it: found once from where a
+/// sound begins and kept while it lies ahead, so that no stretch of the field is looked
+/// through twice, however many `[sound:` come before it.
+#[derive(Debug, Default, Clone, Copy)]
+enum NextClose {
+    /// Not looked for yet.
+    #[default]
+    Unknown,
+    /// This many bytes of the field are left after it.
+    At(usize),
+    /// No `]` is left in the field.
+    Gone,
+}
+
+impl NextClose {
+    /// Where in `text` (a suffix of the field) the next `]` is, if within `most` bytes.
+    fn within(&mut self, text: &str, most: usize) -> Option<usize> {
+        let ahead = |left: usize| text.len().checked_sub(left + 1);
+        let stale = match *self {
+            Self::Unknown => true,
+            Self::At(left) => ahead(left).is_none(),
+            Self::Gone => false,
+        };
+        if stale {
+            *self = text
+                .find(']')
+                .map_or(Self::Gone, |at| Self::At(text.len() - at - 1));
+        }
+        let Self::At(left) = *self else {
+            return None;
+        };
+        let at = ahead(left)?;
+        (at <= most).then_some(at)
+    }
 }
 
 /// Reads one tag: a line break where a block ends, an image's marker, and whether the
