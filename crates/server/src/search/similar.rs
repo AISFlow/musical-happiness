@@ -56,7 +56,7 @@ impl App {
         let model = match self.active_route(by).await {
             Ok(active) => active.model,
             Err(used) => {
-                self.metrics().search_vectors(used);
+                self.metrics().search_vectors(used.as_str());
                 return Ok(SimilarPapers {
                     hits: Vec::new(),
                     vectors: used,
@@ -78,7 +78,7 @@ impl App {
                 .await
         };
         let hits = self.search().in_turn(by, ask).await?;
-        self.metrics().search_vectors(VectorsUsed::On);
+        self.metrics().search_vectors(VectorsUsed::On.as_str());
         Ok(SimilarPapers {
             hits,
             vectors: VectorsUsed::On,
