@@ -10249,6 +10249,7 @@
           "entry",
           "unit",
           "trip",
+          "journal_entry",
           "paper"
         ],
         "type": "string"
@@ -57442,7 +57443,7 @@
             }
           },
           {
-            "description": "Where to look: `all` (also when left out) for everything; `boards` for cards and `wikis` for pages, as `kind` `card` and `page` are; `papers` for the papers of the library the user reads (for a session of one who works in the workspace: for a guest or a personal API token, nothing); `files` for the cards, pages, entries and units by the files they show alone. A `kind` the scope does not hold (`boards` and `page`, `papers` and any kind, `files` and `trip`) is 400, and so is anything else.",
+            "description": "Where to look: `all` (also when left out) for everything; `boards` for cards and `wikis` for pages, as `kind` `card` and `page` are; `papers` for the papers of the library the user reads (for a session of one who works in the workspace: for a guest or a personal API token, nothing); `files` for the cards, pages, entries, journal entries and units by the files they show alone. A `kind` the scope does not hold (`boards` and `page`, `papers` and any kind, `files` and `trip`) is 400, and so is anything else.",
             "in": "query",
             "name": "scope",
             "required": false,

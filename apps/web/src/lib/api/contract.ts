@@ -17986,7 +17986,7 @@ export interface components {
          *     library.
          * @enum {string}
          */
-        HitKind: "card" | "page" | "entry" | "unit" | "trip" | "paper";
+        HitKind: "card" | "page" | "entry" | "unit" | "trip" | "journal_entry" | "paper";
         /**
          * @description How the hours of a day are written. The names are those of the browsers' `Intl`.
          * @enum {string}
@@ -44882,7 +44882,7 @@ export interface operations {
                 q?: string;
                 /** @description The kind of thing to find: `card`, `page`, `entry`, `journal_entry`, `unit` or `trip`. Left out, every kind. Anything else is 400. */
                 kind?: string;
-                /** @description Where to look: `all` (also when left out) for everything; `boards` for cards and `wikis` for pages, as `kind` `card` and `page` are; `papers` for the papers of the library the user reads (for a session of one who works in the workspace: for a guest or a personal API token, nothing); `files` for the cards, pages, entries and units by the files they show alone. A `kind` the scope does not hold (`boards` and `page`, `papers` and any kind, `files` and `trip`) is 400, and so is anything else. */
+                /** @description Where to look: `all` (also when left out) for everything; `boards` for cards and `wikis` for pages, as `kind` `card` and `page` are; `papers` for the papers of the library the user reads (for a session of one who works in the workspace: for a guest or a personal API token, nothing); `files` for the cards, pages, entries, journal entries and units by the files they show alone. A `kind` the scope does not hold (`boards` and `page`, `papers` and any kind, `files` and `trip`) is 400, and so is anything else. */
                 scope?: string;
                 /** @description How many hits to answer with at most, from 1 to 50; 20 if left out. */
                 limit?: number;
