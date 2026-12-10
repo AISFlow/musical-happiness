@@ -18,7 +18,11 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { BoardView, DoneRule } from '$lib/logic/wire.ts';
-  import { setBoardDoneRule, setBoardDueProperty } from '$lib/state/board-rules.ts';
+  import {
+    setBoardCardIdPrefix,
+    setBoardDoneRule,
+    setBoardDueProperty,
+  } from '$lib/state/board-rules.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import { Switch } from '$lib/ui/switch/index.js';
 
@@ -136,11 +140,15 @@
     properties={board.board.cardProperties}
     dueDatePropertyId={board.board.dueDatePropertyId}
     doneWhen={board.board.doneWhen}
+    cardIdPrefix={board.board.cardIdPrefix}
     onDueProperty={(propertyId: string | undefined) => {
       setBoardDueProperty(board, propertyId);
     }}
     onDoneRule={(rule: DoneRule | undefined) => {
       setBoardDoneRule(board, rule);
+    }}
+    onCardIdPrefix={(prefix: string | undefined) => {
+      setBoardCardIdPrefix(board, prefix);
     }}
   />
 {/if}

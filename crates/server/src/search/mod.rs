@@ -6,6 +6,7 @@
 //! (`App::check_hits`): what the user does not read now is left out. A search that
 //! takes longer than its time is stopped in the database and answered with a 503.
 
+mod card_key;
 mod database;
 mod find;
 mod limit;
@@ -17,6 +18,7 @@ mod turn;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::Instant;
 
 pub(crate) use find::unavailable;
@@ -27,11 +29,16 @@ use limit::Limiter;
 use sites::SiteSearches;
 
 use crate::config::search::SearchSettings;
+use crate::error::AppError;
 
 /// How many searches of the database run at once, of all users: each holds a
 /// connection of the pool while its statement runs, and the pool serves everything
 /// else too.
 const DATABASE_SEARCHES_AT_ONCE: usize = 4;
+/// How many of [`DATABASE_SEARCHES_AT_ONCE`] the workspace assistant's readings of its
+/// sources may hold at once: a reading cut off at its time gives its turn of the hour
+/// back, and the other searches of the server keep the rest.
+const ASSISTANT_READS_AT_ONCE: usize = 2;
 
 /// The search of bodies, in the database.
 #[derive(Debug)]
@@ -46,6 +53,8 @@ pub struct Search {
     most_listed: usize,
     /// The searches of published sites, apart from those of members.
     sites: SiteSearches,
+    /// The assistant's readings that may run at once ([`ASSISTANT_READS_AT_ONCE`]).
+    assistant_reads: Arc<tokio::sync::Semaphore>,
 }
 
 impl Search {
@@ -58,6 +67,7 @@ impl Search {
             database_searches: Arc::new(tokio::sync::Semaphore::new(DATABASE_SEARCHES_AT_ONCE)),
             most_listed: settings.most_listed_containers,
             sites: SiteSearches::new(settings.search_requests_per_second),
+            assistant_reads: Arc::new(tokio::sync::Semaphore::new(ASSISTANT_READS_AT_ONCE)),
         }
     }
 
@@ -73,5 +83,77 @@ impl Search {
     /// The limits on the searches of published sites.
     pub(crate) fn sites(&self) -> &SiteSearches {
         &self.sites
+    }
+
+    /// Counts a search of the database other than a search of bodies (the workspace
+    /// assistant's reading of its sources) against `user_id`'s allowance: the same one
+    /// every search of theirs takes from.
+    ///
+    /// # Errors
+    ///
+    /// Returns a 429 for a user who searches too often.
+    pub(crate) fn count(&self, user_id: &str) -> Result<(), AppError> {
+        self.limiter
+            .take(user_id, Instant::now())
+            .map_err(AppError::rate_limited)
+    }
+
+    /// When a search of the database begun now is to be over: the time of a search.
+    pub(crate) fn deadline(&self) -> Instant {
+        Instant::now() + self.timeout
+    }
+
+    /// One of the searches of the database that may run at once
+    /// ([`DATABASE_SEARCHES_AT_ONCE`]), once it is free; `None` if none is by `by`. It
+    /// is held for as long as the statement runs: a task that runs it owns it.
+    pub(crate) async fn database_turn(&self, by: Instant) -> Option<OwnedSemaphorePermit> {
+        let turn = Arc::clone(&self.database_searches);
+        let Ok(Ok(turn)) = tokio::time::timeout_at(by, turn.acquire_owned()).await else {
+            return None;
+        };
+        Some(turn)
+    }
+
+    /// One of the searches of the database that may run at once, for a reading of the
+    /// workspace assistant's sources, and one of the [`ASSISTANT_READS_AT_ONCE`] of them,
+    /// once both are free; `None` if they are not by `by`. Both are held as
+    /// [`Search::database_turn`]'s is.
+    pub(crate) async fn assistant_turn(&self, by: Instant) -> Option<[OwnedSemaphorePermit; 2]> {
+        let reads = Arc::clone(&self.assistant_reads);
+        let Ok(Ok(read)) = tokio::time::timeout_at(by, reads.acquire_owned()).await else {
+            return None;
+        };
+        Some([read, self.database_turn(by).await?])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_assistant_holds_no_more_than_its_share_of_the_searches_of_the_database() {
+        let search = Search::from_config(&SearchSettings::default());
+        let soon = || Instant::now() + Duration::from_millis(50);
+        let first = search.assistant_turn(soon()).await.expect("one reading");
+        let second = search.assistant_turn(soon()).await.expect("another");
+        assert!(
+            search.assistant_turn(soon()).await.is_none(),
+            "a third reading waits for one of the two"
+        );
+        let others = [
+            search.database_turn(soon()).await,
+            search.database_turn(soon()).await,
+        ];
+        assert!(
+            others.iter().all(Option::is_some),
+            "the other searches keep theirs"
+        );
+        drop((first, second));
+        drop(others);
+        assert!(
+            search.assistant_turn(soon()).await.is_some(),
+            "and once given back"
+        );
     }
 }

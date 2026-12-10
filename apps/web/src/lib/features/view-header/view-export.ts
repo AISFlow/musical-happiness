@@ -11,6 +11,7 @@ import CalendarPlusIcon from '@lucide/svelte/icons/calendar-plus';
 import ChartPieIcon from '@lucide/svelte/icons/chart-pie';
 import FileInputIcon from '@lucide/svelte/icons/file-input';
 import FileSpreadsheetIcon from '@lucide/svelte/icons/file-spreadsheet';
+import FileTextIcon from '@lucide/svelte/icons/file-text';
 import GraduationCapIcon from '@lucide/svelte/icons/graduation-cap';
 import ShuffleIcon from '@lucide/svelte/icons/shuffle';
 import SmilePlusIcon from '@lucide/svelte/icons/smile-plus';
@@ -143,6 +144,23 @@ export function insightsActions(separated: boolean, open: (() => void) | undefin
   return [{ id: 'insights', label: m.insights_open(), icon: ChartPieIcon, separated, run: open }];
 }
 
+/** The line that opens the board's card templates, for editors; none where `open` is not given. */
+export function cardTemplatesActions(
+  separated: boolean,
+  open: (() => void) | undefined,
+): MenuAction[] {
+  if (!open) return [];
+  return [
+    {
+      id: 'card-templates',
+      label: m.card_template_title(),
+      icon: FileTextIcon,
+      separated,
+      run: open,
+    },
+  ];
+}
+
 /** The line that opens the board's automations, for its admins; none where `open` is not given. */
 export function automationsActions(
   separated: boolean,
@@ -219,6 +237,11 @@ export interface ViewMenuOptions {
   onOpenRnrStudio: (() => void) | undefined;
   /** Opens the insights from "…"; undefined where the row has a button for them. */
   onOpenInsights: (() => void) | undefined;
+  /**
+   * Opens the board's card templates manager from "…"; given to editors on non-template
+   * boards, and undefined where the row has the split button of "New" for them.
+   */
+  onOpenCardTemplates?: (() => void) | undefined;
   /** Opens the board's automations; given only to its admins. */
   onOpenAutomations?: (() => void) | undefined;
   /** The board's icon and cover; given to its editors. */
@@ -227,8 +250,8 @@ export interface ViewMenuOptions {
 
 /**
  * The lines of "…": the tools it holds (`tools`, an editor's), the imports,
- * the file of the view, then the board's insights, its automations, and its icon
- * and cover, each kind parted from the one before it.
+ * the file of the view, then the board's insights, card templates, its automations,
+ * and its icon and cover, each kind parted from the one before it.
  */
 export function viewMenuActions(
   board: BoardStore,
@@ -251,10 +274,14 @@ export function viewMenuActions(
   const exports = viewExportActions(board, view, options.exportCards, options.cardHref, separated);
   const before = [...tools, ...importing, ...exports];
   const insights = insightsActions(before.length > 0, options.onOpenInsights);
-  const automations = automationsActions(
+  const cardTemplates = cardTemplatesActions(
     before.length > 0 && insights.length === 0,
+    options.onOpenCardTemplates,
+  );
+  const automations = automationsActions(
+    before.length > 0 && insights.length === 0 && cardTemplates.length === 0,
     options.onOpenAutomations,
   );
-  const listed = [...before, ...insights, ...automations];
+  const listed = [...before, ...insights, ...cardTemplates, ...automations];
   return [...listed, ...appearanceActions(board, listed.length > 0, options.appearance)];
 }

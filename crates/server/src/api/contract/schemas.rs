@@ -1,6 +1,7 @@
 //! The schema member-presence table for the OpenAPI contract document.
 
 mod accounting;
+mod ai;
 mod boards;
 mod catalog;
 mod goals;
@@ -60,7 +61,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("Body", Members::AsWritten),
     (
         "Container",
-        Members::AllBut(&["deletedAt", "dueDatePropertyId", "doneWhen"]),
+        Members::AllBut(&["deletedAt", "dueDatePropertyId", "doneWhen", "cardIdPrefix"]),
     ),
     ("DoneWhen", Members::Only(&["propertyId"])),
     ("ContainerPermissions", Members::All),
@@ -83,19 +84,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("BodyVersionContent", Members::AllBut(&["agentTokenName"])),
     ("KeptBodyVersion", Members::All),
     (
-        "Card",
-        Members::AllBut(&[
-            "deletedAt",
-            "preview",
-            "bodyMarkdown",
-            "hasComplexBlocks",
-            "complexBlocks",
-            "recurrence",
-            "recurredTo",
-            "recurredToNumber",
-        ]),
-    ),
-    (
         "Recurrence",
         Members::AllBut(&["from", "byWeekday", "until", "mode"]),
     ),
@@ -109,7 +97,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("CardPreview", Members::All),
     ("CardWithReactions", Members::AllBut(&["reactions"])),
     ("CardsOfPage", Members::AsWritten),
-    ("CompactCard", Members::All),
     ("ComplexBlock", Members::All),
     ("ComplexBlockReason", Members::AsWritten),
     ("Category", Members::AllBut(&["deletedAt"])),
@@ -186,7 +173,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ),
     ("Readiness", Members::All),
     ("ReadinessCheck", Members::AsWritten),
-    ("SearchHit", Members::AllBut(&["number"])),
+    ("SearchHit", Members::AllBut(&["number", "cardKey"])),
     ("ServerMetadata", Members::AsWritten),
     ("Automation", Members::AllBut(&["paused"])),
     ("AutomationSettings", Members::All),
@@ -251,9 +238,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("OrgAiTestResult", Members::All),
     ("AiKeySource", Members::AsWritten),
     ("AiTestOutcome", Members::AsWritten),
-    ("AiStatus", Members::All),
-    ("AiAssistResult", Members::All),
-    ("AiUsage", Members::All),
     // Trip module & Google Maps proxy responses and requests.
     ("GeoKeySource", Members::AsWritten),
     ("OrgGeoSettingsView", Members::All),
@@ -514,11 +498,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("NewWebhookEndpoint", Members::Only(&["url", "events"])),
     ("WebhookEndpointPatch", Members::Only(&[])),
     ("OrgAiTestRequest", Members::Only(&[])),
-    (
-        "AiAssistRequest",
-        Members::Only(&["containerId", "blockId", "action"]),
-    ),
-    ("AiAction", Members::AsWritten),
     ("DeleteAccountRequest", Members::Only(&["username"])),
     ("RegisterRequest", Members::Only(&["email", "password"])),
     ("ConfirmPasswordRequest", Members::All),

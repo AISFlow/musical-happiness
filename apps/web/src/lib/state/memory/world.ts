@@ -54,6 +54,7 @@ import type {
   UnitReview,
 } from '../course-types.ts';
 import type { TimeEntry } from '../time-types.ts';
+import type { BoardCardTemplate } from '../board-card-template-types.ts';
 
 /** Stored exam metadata in `World` (individual scores live in `World.examScores`). */
 export interface StoredCourseExam {
@@ -254,6 +255,8 @@ export class World {
   readonly timeEntries = new Map<string, TimeEntry[]>();
   /** Workspace bi-directional synced blocks, by synced block ID (`synced-blocks.ts`). */
   readonly syncedBlocks = new Map<string, StoredSyncedBlock>();
+  /** Database card templates by template ID (`board-card-templates.ts`). */
+  readonly boardCardTemplates = new Map<string, BoardCardTemplate>();
   /** Soft-deleted WebDAV items keyed by `<scope>:<workspaceId|userId>`. */
   readonly deletedDavNodes = new Map<string, DeletedDavItem[]>();
   /** Operator-configured signup valve state. */

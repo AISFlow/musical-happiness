@@ -106,6 +106,9 @@
     grid.ensure(table.shownLists, table.headerColumns);
   });
   $effect(() => editing.watch());
+  $effect(() => {
+    table.loadPairedCards();
+  });
 
   /**
    * The bar of the selection went: the focus goes to the first cell of a row

@@ -69,7 +69,7 @@
     try {
       const targetBoardId = mode === 'append' ? board.boardId : undefined;
       const reported = Math.max(0, ...board.workspace.problems.map((problem) => problem.id));
-      const run = () => board.workspace.importArchive(chosen, format, targetBoardId);
+      const run = () => board.workspace.importArchive(chosen, format, { boardId: targetBoardId });
       const result = await whileHere(board, () =>
         mode === 'append' ? board.writeJoined(run) : run(),
       );

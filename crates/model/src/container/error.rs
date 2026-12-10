@@ -97,4 +97,7 @@ pub enum ContainerError {
     /// option not belonging to that property.
     #[error("doneWhen must name a select, multiSelect or checkbox property and its options")]
     InvalidDoneWhen,
+    /// `cardIdPrefix` is set on a non-board container or does not match `^[A-Z][A-Z0-9]{1,7}$`.
+    #[error("cardIdPrefix must match ^[A-Z][A-Z0-9]{{1,7}}$ on a board")]
+    InvalidCardIdPrefix,
 }

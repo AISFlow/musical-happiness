@@ -20,6 +20,8 @@ mod board_forms;
 mod board_ops;
 mod board_parts;
 mod board_snapshot;
+pub(crate) mod board_templates;
+mod board_templates_sweep;
 mod body_markdown;
 mod body_versions;
 mod booking_pages;
@@ -115,6 +117,7 @@ mod reader;
 mod readiness;
 mod reconcile;
 mod references;
+mod relation_sync;
 mod request_wall;
 mod routines;
 mod search;
@@ -125,8 +128,6 @@ pub(crate) mod stamped;
 mod starter_templates;
 mod wiki_seals;
 
-pub use about::ServerMetadata;
-pub use accept_language::Device;
 pub use board_ops::{
     BoardStart, DELETE_CARDS_DENIED, DUPLICATE_CARD_DENIED, MOVE_CARDS_DENIED, PATCH_CARDS_DENIED,
     RESTORE_CARDS_DENIED,
@@ -135,12 +136,9 @@ pub use board_parts::{
     ATTACH_DENIED, ATTACHMENTS_DENIED, CREATE_VIEW_DENIED, DUPLICATE_VIEW_DENIED, MOVE_VIEW_DENIED,
     VIEWS_DENIED,
 };
-pub use card_reverts::REVERT_CARDS_DENIED;
 pub use card_writes::{CREATE_CARD_DENIED, NewCardRequest, PATCH_CARD_DENIED};
 pub(crate) use changes::Changes;
-pub use comments::is_comment_on;
 pub(crate) use download::download;
-pub use edu::AuditExportCursor;
 pub(crate) use mail_events::RelayEvent;
 pub(crate) use mail_upkeep::start as start_mail_upkeep;
 pub(crate) use notifications::start_upkeep as start_notification_upkeep;
@@ -153,7 +151,6 @@ pub use paper_remote::PaperRemoteOverride;
 pub use paper_remote::{PAPER_REMOTE_ALLOWED_HOSTS, validate_remote_paper_url};
 pub(crate) use presence::PresenceAccess;
 pub use privacy_notice::NOTICES_WAITING_MOST;
-pub use reader::Refreshing;
 pub(crate) use routines::RoutineReader;
 pub(crate) use server_lock::{HeldLock, take_server_lock};
 pub use slots::Slot;
@@ -164,6 +161,9 @@ pub(crate) use template_stock::start_restock as start_template_restock;
 pub(crate) use trash::DavTrashScope;
 pub(crate) use webhook_drain::start_upkeep as start_webhook_upkeep;
 pub use webhook_drain::tend as tend_webhooks;
+pub use {about::ServerMetadata, accept_language::Device};
+pub use {card_reverts::REVERT_CARDS_DENIED, comments::is_comment_on};
+pub use {edu::AuditExportCursor, reader::Refreshing};
 mod form_submissions;
 mod public_links;
 mod public_sites;
@@ -223,8 +223,8 @@ pub(crate) use files::FILE;
 pub use form_submissions::{FORM_SUBMISSION_WINDOW, FormSubmissions, MAX_FORM_SUBMISSIONS};
 pub use import::{
     BundleLimits, IMPORT_PROPERTIES_DENIED, IMPORT_SPREADSHEET_DENIED, ImportCounts, ImportFormat,
-    ImportSummary, ImportWarning, ImportWarningCode, Imported, MAX_REPORTED_WARNINGS,
-    ParseImportFormatError, SpreadsheetUpload, require_spreadsheet_board,
+    ImportSummary, ImportWarning, ImportWarningCode, Imported, MAX_REPORTED_WARNINGS, NoteGrouping,
+    NoteImport, ParseImportFormatError, SpreadsheetUpload, require_spreadsheet_board,
 };
 pub use invitations::{Accepting, Admission, Inviting};
 pub use knowledge::{
