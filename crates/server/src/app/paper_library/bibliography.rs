@@ -1,6 +1,6 @@
 //! A library's items, or the items a wiki page or a card cites, as BibTeX or RIS; and a
 //! page or a card for Overleaf: the page in LaTeX with every `[@key]` written as
-//! `\cite{key}` and every character of its text escaped ([`tex`]), a `main.tex` that
+//! `\cite{key}` and every character of its text escaped (module `tex`), a `main.tex` that
 //! reads it, and the `references.bib` of the items it cites, in a ZIP.
 //!
 //! Only what the reader sees is written: an item is one the reader sees in the
