@@ -12,7 +12,7 @@ use rusqlite::functions::FunctionFlags;
 
 use super::super::{answer_in_process, mend_header, take_collection};
 use super::{
-    CARDS_SQL, COL_SQL, HIDDEN_SQL, KIND_SQL, NOT_PLAIN_SQL, NOTES_SQL, REVLOG_SQL, settle,
+    CARDS_SQL, COL_SQL, HIDDEN_SQL, KIND_SQL, NOT_PLAIN_SQL, NOTES_SQL, REVLOG_SQL, Reading, settle,
 };
 use crate::fixtures::{base, database, shared_btree, shared_overflow, tables};
 use crate::wire::Refusal;
@@ -418,6 +418,45 @@ fn a_note_past_its_bytes_or_past_the_notes_budget_is_left_out_with_no_tags() {
             .all(|note| note.tags.len() <= 20 && note.tags.iter().all(|t| t.len() <= 64)),
         "the tags a card keeps"
     );
+}
+
+#[test]
+fn sqlite_hands_over_no_more_bytes_of_notes_than_their_budget() {
+    // R3: 40 notes of 150 KiB each, under the 256 KiB of a note: their budget of 1 MiB
+    // holds six, and SQLite handed over every one of them before, some 6 MiB, to have
+    // all but six left out.
+    let bytes = database(&notes_of(40, 51_200, 100_000));
+    let limits = small_budget();
+    let length = u64::try_from(bytes.len()).expect("a length");
+    let Ok(Ok(mut conn)) = take_collection(&mut &bytes[..], length) else {
+        panic!("the collection is held");
+    };
+    settle(&mut conn, &limits, soon()).expect("settled");
+    let budget = limits.notes_bytes.get();
+    let mut reading = Reading {
+        limits: &limits,
+        output: Vec::new(),
+        collection_bytes: length,
+        read: 0,
+        notes_left: budget,
+        kept_left: budget,
+    };
+    assert!(reading.read(&conn).is_ok(), "read");
+    assert!(
+        reading.read <= budget && reading.read > budget / 2,
+        "{} bytes of notes handed over, of a budget of {budget}",
+        reading.read
+    );
+    let mut answer = crate::wire::REPLY_MAGIC.to_vec();
+    answer.extend(reading.output);
+    crate::wire::Body::default()
+        .write(&mut answer, crate::wire::tag::END)
+        .expect("its end");
+    let collection = decode(&answer, &limits).expect("read");
+    let kept = (101..=140)
+        .filter(|id| collection.notes[id].fields.is_ok())
+        .count();
+    assert_eq!(kept, 6, "as many kept as before");
 }
 
 #[test]

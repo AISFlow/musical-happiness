@@ -26,10 +26,11 @@
 //!   is shared, and a scan would read it again and again. Notes that read more bytes than
 //!   the file has share their pages too. Either refuses the collection.
 //! - A note's fields and tags are read only when together at most
-//!   [`Limits::note_bytes`], as the row's own header says. What SQLite hands over is
-//!   charged to the notes' budget by its bytes, and what is kept of it by what the parent
-//!   will hold of it ([`wire::held`]); a note past either is left out, with no tags, and
-//!   counted. More than [`Limits::cards`] notes or cards refuses the collection.
+//!   [`Limits::note_bytes`] and what is left of the notes' budget, as the row's own
+//!   header says ([`notes`]): what SQLite hands over of all the notes is at most
+//!   [`Limits::notes_bytes`]. What is kept of it is charged by what the parent will hold
+//!   of it ([`wire::held`]); a note past either is left out, with no tags, and counted.
+//!   More than [`Limits::cards`] notes or cards refuses the collection.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
@@ -42,9 +43,9 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension as _};
 
 use super::models;
 use crate::Limits;
-use crate::collection::{Card, Note};
+use crate::collection::Card;
 use crate::wire::{self, Body, DETAIL_BYTES, Refusal, tag};
-use values::{Rising, bytes_of, fields_of, integer, left_out, tags_of};
+use values::{Rising, integer};
 
 /// The most bytes of one statement, the schema's own among them.
 const MAX_SQL_BYTES: i32 = 4_096;
@@ -72,13 +73,14 @@ pub(super) const HIDDEN_SQL: &str = "SELECT name FROM pragma_table_xinfo(?1) \
      WHERE hidden <> 0 OR lower(name) = 'rowid' OR lower(name) = '_rowid_' \
      OR lower(name) = 'oid' LIMIT 1";
 pub(super) const COL_SQL: &str = "SELECT crt, models, decks FROM col NOT INDEXED LIMIT 1";
-/// A note's fields and tags only when their bytes (`octet_length`, which reads the row's
-/// header and not the value) are at most `?1`.
+/// The notes from rowid `?3` on, at most `?2`: a note's fields and tags only when their
+/// bytes (`octet_length`, which reads the row's header and not the value) are at most
+/// `?1`, the gate ([`notes`]).
 pub(super) const NOTES_SQL: &str = "SELECT _rowid_, id, mid, \
      octet_length(flds) + coalesce(octet_length(tags), 0), \
      CASE WHEN octet_length(flds) + coalesce(octet_length(tags), 0) <= ?1 THEN flds END, \
      CASE WHEN octet_length(flds) + coalesce(octet_length(tags), 0) <= ?1 THEN tags END \
-     FROM notes NOT INDEXED LIMIT ?2";
+     FROM notes NOT INDEXED WHERE _rowid_ >= ?3 LIMIT ?2";
 pub(super) const CARDS_SQL: &str = "SELECT _rowid_, id, nid, did, ord, type, queue, due, \
      ivl, factor, reps, lapses FROM cards NOT INDEXED LIMIT ?1";
 /// The columns of [`CARDS_SQL`] after the rowid, by their place.
@@ -269,75 +271,6 @@ impl<W: Write> Reading<'_, W> {
         Ok(())
     }
 
-    fn read_notes(&mut self, conn: &Connection) -> Result<(), Stop> {
-        let most = self.limits.cards.get();
-        let mut statement = conn.prepare(NOTES_SQL)?;
-        let note_bytes = i64::from(self.limits.note_bytes.get());
-        let mut rows = statement.query([note_bytes, i64::from(most) + 1])?;
-        let (mut read, mut rising) = (0_u64, Rising::new("notes"));
-        while let Some(row) = rows.next()? {
-            read += 1;
-            if read > u64::from(most) {
-                return Err(Stop::Refused(Refusal::TooManyCards(read)));
-            }
-            rising.check(row.get(0)?)?;
-            let Some(id) = integer(row, 1)? else {
-                self.unread(&format!("note row {read}"), "its id is not an integer")?;
-                continue;
-            };
-            let (fields, tags) = (row.get_ref(4)?, row.get_ref(5)?);
-            let bytes = bytes_of(fields).saturating_add(bytes_of(tags));
-            self.read = self.read.saturating_add(bytes);
-            if self.read > self.collection_bytes {
-                return Err(damaged(
-                    "its notes read more bytes than the file has: their pages are shared",
-                ));
-            }
-            let model = integer(row, 2)?;
-            let note = match (model, integer(row, 3)?) {
-                (None, _) => left_out("its note type is not an integer"),
-                (_, None) => left_out("it has no fields"),
-                (Some(_), Some(size)) if size > note_bytes => left_out(&format!(
-                    "its fields and tags are larger than {note_bytes} bytes"
-                )),
-                (Some(_), Some(_)) if bytes > self.notes_left => self.past_the_budget(),
-                (Some(model), Some(_)) => {
-                    self.notes_left -= bytes;
-                    match fields_of(fields, self.limits) {
-                        Ok(fields) => Note {
-                            model,
-                            tags: tags_of(tags, self.limits),
-                            fields: Ok(fields),
-                        },
-                        Err(reason) => left_out(reason),
-                    }
-                }
-            };
-            self.note(id, &note)?;
-        }
-        Ok(())
-    }
-
-    fn past_the_budget(&self) -> Note {
-        left_out(&format!(
-            "past the {} bytes of notes a deck is read with",
-            self.limits.notes_bytes
-        ))
-    }
-
-    /// Writes the note `id`, if what the parent holds of it is within what is left of
-    /// the budget, else that it was left out.
-    fn note(&mut self, id: i64, note: &Note) -> io::Result<()> {
-        let mut body = wire::note_body(id, note);
-        if note.fields.is_ok() {
-            match self.kept_left.checked_sub(wire::held(body.len(), note)) {
-                Some(left) => self.kept_left = left,
-                None => body = wire::note_body(id, &self.past_the_budget()),
-            }
-        }
-        body.write(&mut self.output, tag::NOTE)
-    }
-
     /// The cards, written as they are read: their identifiers.
     fn read_cards(&mut self, conn: &Connection) -> Result<HashSet<i64>, Stop> {
         let most = self.limits.cards.get();
@@ -472,6 +405,7 @@ fn check_schema(conn: &Connection) -> Result<bool, Stop> {
     Ok(has_revlog)
 }
 
+mod notes;
 #[cfg(test)]
 mod tests;
 mod values;

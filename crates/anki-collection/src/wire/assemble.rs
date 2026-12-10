@@ -10,7 +10,7 @@ use super::{
     col_cost, held, tag,
 };
 use crate::Limits;
-use crate::collection::{Card, Collection, Note, NoteType, Side, Unread};
+use crate::collection::{Card, Collection, Note, NoteType, Side, Template, Unread};
 use crate::error::ProtocolError;
 use crate::notes::MAX_MEDIUM_NAME_BYTES;
 
@@ -153,10 +153,12 @@ impl<'limits> Assembler<'limits> {
             .collect::<Result<Vec<_>, _>>()?;
         let templates = (0..reader.count(MAX_FIELDS).ok_or_else(cut)?)
             .map(|_| {
-                Ok((
-                    reader.str(most).ok_or_else(cut)?,
-                    reader.str(most).ok_or_else(cut)?,
-                ))
+                let front = places(reader, fields.len()).ok_or_else(cut)?;
+                let back = places(reader, fields.len()).ok_or_else(cut)?;
+                if back.iter().any(|place| front.contains(place)) {
+                    return Err(cut());
+                }
+                Ok(Template { front, back })
             })
             .collect::<Result<Vec<_>, ProtocolError>>()?;
         self.charge_col(bytes, fields.len() + 2 * templates.len())?;
@@ -308,6 +310,19 @@ impl<'limits> Assembler<'limits> {
             _ => Err(cut()),
         }
     }
+}
+
+/// The places a side of a template shows among a note type's `fields`: no more of them
+/// than the fields, each one of them, and each once.
+fn places(reader: &mut Reader<'_>, fields: usize) -> Option<Vec<usize>> {
+    let mut seen = vec![false; fields];
+    (0..reader.count(fields)?)
+        .map(|_| {
+            let place = usize::from(reader.u8()?);
+            let once = !std::mem::replace(seen.get_mut(place)?, true);
+            once.then_some(place)
+        })
+        .collect()
 }
 
 /// A string of at most `chars` characters (and so of four times as many bytes).
