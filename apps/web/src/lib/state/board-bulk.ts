@@ -62,6 +62,7 @@ import { revertCardsForUndo, takingBack } from './card-reverts.ts';
 import { sameValue } from './inverse-values.ts';
 import { nextCardNotices, noteNextCards, type MadeNext } from './next-cards.svelte.ts';
 import { applyCardPatch, cardPatches, isEmptyCardPatch } from './patches.ts';
+import { keepsWhatWasWritten } from './problems.ts';
 
 /** A card's part of a batch: the values to show and send, and those to show again if it fails. */
 interface CardWrite {
@@ -231,7 +232,7 @@ async function after(earlier: readonly Writing[], writes: readonly CardWrite[]):
 
 /**
  * Sends the batches of `writes`: what is answered is shown, what is refused
- * taken back. Says which cards were refused and still show what the refused
+ * taken back, unless it was a large body the server did not read. Says which cards were refused and still show what the refused
  * batch wrote: one the server sent anew meanwhile ({@link sentAnew}) is not
  * named, so that a batch after it takes back to what the server sent.
  */
@@ -254,7 +255,11 @@ async function sendAll(
       return;
     }
     const batch = batches[at] ?? [];
-    takeBack(store, batch, before);
+    // A large batch the server did not read for room or pace, after it was sent
+    // again for a while: nothing was done, and it stays shown as written, as a
+    // card's own write does (`BlockWrites`). Its cards are named refused all the
+    // same, so that a batch after it takes back to what the server stored.
+    if (!keepsWhatWasWritten(answer.reason)) takeBack(store, batch, before);
     for (const write of batch) {
       const shown = store.card(write.cardId);
       if (!shown || !sentAnew(shown, before)) refused.add(write.cardId);

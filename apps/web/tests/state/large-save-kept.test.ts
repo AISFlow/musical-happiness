@@ -3,11 +3,13 @@
  * pace (408 `request_too_slow`), after it was sent again for a while
  * (`large-bodies.ts`), keeps what the reader wrote where they wrote it: the
  * card's text stays as written, not taken back, and the reader is told it is
- * not saved yet. A refusal for any other reason still takes the write back.
+ * not saved yet; so do the cards of a change of several at once. A refusal for
+ * any other reason still takes the write back.
  */
 import { describe, expect, it, vi } from 'vitest';
 
 import { BackendError } from '$lib/state/backend.ts';
+import { setCardsProperty } from '$lib/state/board-bulk.ts';
 
 import { boardOpened, settle, setup } from './support.ts';
 
@@ -44,6 +46,37 @@ describe('a large write the server did not read', () => {
       expect(workspace.problems.map((problem) => problem.error?.reason)).toEqual([reason]);
     });
   }
+
+  it('stays as written on every card of a change of several at once', async () => {
+    const { board, backend, workspace, cardId } = await noted();
+    const other = await board.createCard({ title: 'Long too' });
+    if (!other) throw new Error('the card was not made');
+    await settle();
+    vi.spyOn(backend, 'batchPatchCards').mockRejectedValueOnce(
+      new BackendError(429, { reason: 'large_bodies_busy' }),
+    );
+    await setCardsProperty(board, [cardId, other.id], NOTE, LONG).catch(() => undefined);
+    await settle();
+    expect(board.card(cardId)?.fields.properties[NOTE]).toBe(LONG);
+    expect(board.card(other.id)?.fields.properties[NOTE]).toBe(LONG);
+    expect(workspace.problems.map((problem) => problem.error?.reason)).toEqual([
+      'large_bodies_busy',
+    ]);
+  });
+
+  it('is taken back on the cards of a change of several when refused for another reason', async () => {
+    const { board, backend, cardId } = await noted();
+    const other = await board.createCard({ title: 'Long too' });
+    if (!other) throw new Error('the card was not made');
+    await settle();
+    vi.spyOn(backend, 'batchPatchCards').mockRejectedValueOnce(
+      new BackendError(400, { reason: 'invalid' }),
+    );
+    await setCardsProperty(board, [cardId, other.id], NOTE, LONG).catch(() => undefined);
+    await settle();
+    expect(board.card(cardId)?.fields.properties[NOTE]).toBeUndefined();
+    expect(board.card(other.id)?.fields.properties[NOTE]).toBeUndefined();
+  });
 
   it('is taken back when it was refused for another reason', async () => {
     const { board, backend, cardId } = await noted();
