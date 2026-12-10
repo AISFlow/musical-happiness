@@ -348,8 +348,8 @@ mod tests {
         };
         for shown in [format!("{opened:?}"), format!("{puts:?}")] {
             assert!(shown.contains("https://bucket.example/blobs/7"), "{shown}");
-            for secret in ["AKIDEXAMPLE", "TemporaryToken", "5d672d79c15b13162d9279b0"] {
-                assert!(!shown.contains(secret), "{secret} is shown: {shown}");
+            for of_the_query in ["AKIDEXAMPLE", "TemporaryToken", "5d672d79c15b13162d9279b0"] {
+                assert!(!shown.contains(of_the_query), "the query is shown");
             }
         }
     }
