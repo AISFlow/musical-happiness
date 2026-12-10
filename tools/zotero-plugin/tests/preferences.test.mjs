@@ -230,6 +230,8 @@ describe("Wave 25C Blue-Team R2: target workspace is not the WebDAV root", () =>
     assert.equal(await credentialsMod.loadStoredToken(server.env), "fvoci_dav_good");
     assert.deepEqual(server.webdavPasswords, ["fvoci_dav_good"]);
     assert.ok(pane.el("status").hasAttribute("data-error"));
+    // The reader's words, not the server's English detail, which Zotero's error log keeps.
+    assert.equal(pane.el("status").textContent, l10nMod.formatMessageSync(server.env, "fvoci-error-token"));
   });
 
   it("R2-P3-1: prefs.js declares a default for every extensions.fvoci preference", () => {

@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import OrgAi from '$lib/features/organization/OrgAi.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import type {
   OrgAiChange,
   OrgAiSettings,
@@ -168,11 +169,13 @@ describe('the AI assistant of the organization', () => {
     });
   });
 
-  it('says that the server cannot seal a key without its secret key', async () => {
+  it('says a key that cannot be kept safely was not saved, and whom to ask, not the setting', async () => {
     mount(NONE, () => Promise.reject(new BackendError(409, { reason: 'secret_key_required' })));
     await fireEvent.input(await screen.findByTestId('org-ai-key'), { target: { value: KEY } });
     await fireEvent.click(screen.getByTestId('org-ai-save'));
-    expect(await screen.findByTestId('org-ai-problem')).toHaveTextContent(/FVOCI_SECRET_KEY/);
+    const problem = await screen.findByTestId('org-ai-problem');
+    expect(problem).toHaveTextContent(m.org_ai_refused_secret_key());
+    expect(problem).not.toHaveTextContent(/FVOCI_/);
   });
 
   it('shows a clear message when baseUrl is refused', async () => {
