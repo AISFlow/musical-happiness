@@ -5512,7 +5512,7 @@ BEGIN
         r.owner_id,
         r.library_id,
         r.item_key,
-        r.dav_node_id,
+        dn.id,
         r.visibility,
         r.title,
         r.authors,
@@ -5528,6 +5528,10 @@ BEGIN
     JOIN library_item_search AS s
       ON s.org_id = r.org_id AND s.owner_id = r.owner_id
      AND s.library_id = r.library_id AND s.item_key = r.item_key
+    -- A paper whose file is in the Trash is found with no file, as every read of
+    -- library items shows it: the hit opens no file that would answer 404.
+    LEFT JOIN dav_nodes AS dn
+      ON dn.org_id = r.org_id AND dn.id = r.dav_node_id AND dn.deleted_at IS NULL
     ORDER BY score DESC, r.updated_at DESC
     LIMIT v_lim;
 END $$;
@@ -5610,7 +5614,7 @@ BEGIN
         c.owner_id,
         c.library_id,
         c.item_key,
-        c.dav_node_id,
+        dn.id,
         c.visibility,
         c.title,
         c.authors,
@@ -5626,6 +5630,9 @@ BEGIN
     JOIN library_item_search AS s
       ON s.org_id = c.org_id AND s.owner_id = c.owner_id
      AND s.library_id = c.library_id AND s.item_key = c.item_key
+    -- A file in the Trash is none, as in `paper_search_items_fts`.
+    LEFT JOIN dav_nodes AS dn
+      ON dn.org_id = c.org_id AND dn.id = c.dav_node_id AND dn.deleted_at IS NULL
     ORDER BY score DESC, c.updated_at DESC
     LIMIT v_lim;
 END $$;
