@@ -172,6 +172,12 @@ mod tests {
                 "method-not-allowed",
                 "method not allowed",
             ),
+            (
+                AppError::new(ErrorKind::RequestTimeout, "the request body stopped coming"),
+                408,
+                "request-timeout",
+                "the request body stopped coming",
+            ),
             (AppError::conflict("taken"), 409, "conflict", "taken"),
             (
                 AppError::precondition_failed("changed"),
