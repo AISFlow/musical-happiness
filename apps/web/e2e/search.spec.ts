@@ -34,6 +34,9 @@ interface Dev {
     workspaces(): Promise<{ id: string; kind?: string }[]>;
     boards(workspaceId: string): Promise<{ id: string; title: string }[]>;
     createCard(boardId: string, draft: object): Promise<{ id: string }>;
+    batchDeleteCards(boardId: string, cardIds: readonly string[]): Promise<void>;
+    upload(containerId: string, file: File): Promise<{ fileId: string }>;
+    createAttachment(boardId: string, cardId: string, file: object): Promise<unknown>;
     createBoard(
       workspaceId: string,
       draft: object,
@@ -377,12 +380,61 @@ test.describe('the search of cards and pages', () => {
     await expect(hits(page)).toHaveCount(1);
     // Diaries are the own space's: their entries are no kind to find here.
     await expect(dialog(page).getByRole('radio', { name: 'Diary' })).toHaveCount(0);
-    await dialog(page).getByRole('radio', { name: 'Pages' }).click();
+    await dialog(page).getByRole('radio', { name: 'Wikis' }).click();
     await expect(dialog(page)).toHaveAttribute('data-status', 'none');
     await expect(page.getByTestId('search-said')).toHaveText('Nothing found.');
-    await dialog(page).getByRole('radio', { name: 'Cards' }).click();
+    await dialog(page).getByRole('radio', { name: 'Boards' }).click();
     await expect(hits(page)).toHaveCount(1);
     await expect(hits(page).first()).toHaveAttribute('data-kind', 'card');
+  });
+
+  test('finds Korean words written apart, a card by a part of its file’s name, and a card from the moment it is written until it is deleted', async ({
+    page,
+  }) => {
+    await openWithSearch(page);
+    await cardWith(page, '환불 안내', '결제 후 칠 일이 지나면 환불규정을 따른다');
+    const board = await page.evaluate(async () => {
+      const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
+      const [workspace] = await backend.workspaces();
+      const boards = await backend.boards(workspace?.id ?? '');
+      const found = boards.find((each) => each.title.startsWith('Project schedule'));
+      if (!found) throw new Error('no board Project schedule');
+      const card = await backend.createCard(found.id, { title: 'Ledger notes' });
+      const pdf = new File(['%PDF-1.4'], 'quarterly-ledger.pdf', { type: 'application/pdf' });
+      await backend.createAttachment(found.id, card.id, await backend.upload(found.id, pdf));
+      return found.id;
+    });
+    await page.keyboard.press(await primaryKey(page, 'k'));
+    await search(page, '환불 규정');
+    await expect(hits(page).locator('[data-hit-title]')).toHaveText(['환불 안내']);
+
+    // A part of the name of a file the card shows, the file named on the hit.
+    await search(page, 'rterly-led');
+    await expect(hits(page).locator('[data-hit-title]')).toHaveText(['Ledger notes']);
+    await expect(hits(page).first().locator('[data-hit-file]')).toContainText(
+      'quarterly-ledger.pdf',
+    );
+    await dialog(page).getByRole('radio', { name: 'Files' }).click();
+    await expect(hits(page).locator('[data-hit-title]')).toHaveText(['Ledger notes']);
+    await dialog(page).getByRole('radio', { name: 'Papers' }).click();
+    await expect(dialog(page)).toHaveAttribute('data-status', 'none');
+    await dialog(page).getByRole('radio', { name: 'All' }).click();
+
+    const word = 'zephyrwombat';
+    const written = await cardWith(page, 'Fresh arrival', `A ${word} arrived`);
+    await search(page, word);
+    await expect(hits(page).locator('[data-hit-title]')).toHaveText(['Fresh arrival']);
+    await page.evaluate(
+      async ({ boardId, cardId }) => {
+        const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
+        await backend.batchDeleteCards(boardId, [cardId]);
+      },
+      { boardId: board, cardId: written },
+    );
+    await search(page, '');
+    await search(page, word);
+    await expect(dialog(page)).toHaveAttribute('data-status', 'none');
+    await expect(hits(page)).toHaveCount(0);
   });
 
   test('an earlier answer that comes late does not take the place of the last one', async ({

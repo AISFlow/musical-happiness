@@ -8,10 +8,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { findNumbered, type NumberedSearch } from '$lib/features/search/numbered-search.ts';
 import SearchHitRow from '$lib/features/search/SearchHitRow.svelte';
-import type { SearchAsk, SearchHit } from '$lib/state/content-search.ts';
+import type { BlockHit, SearchAsk, SearchHit } from '$lib/state/content-search.ts';
 import type { LinkedBlock } from '$lib/state/references.ts';
 
-const hit = (id: string, title = id): SearchHit => ({
+const hit = (id: string, title = id): BlockHit => ({
   id,
   kind: 'card',
   containerId: 'b',

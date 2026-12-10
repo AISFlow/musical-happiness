@@ -7,25 +7,35 @@ use serde_json::json;
 use crate::answer;
 use crate::common::ApiResponse;
 
-/// Whether a workspace guest's empty FSRS list or TSV export, or the notes a question
-/// finds in the wikis the guest reads, none here, match expectations.
-pub(super) fn guest_fsrs_empty(
+/// Special-case checks for workspace routes whose parity is not a 404:
+/// - `searchLibrarySyncCards` authenticates solely with a `library_sync` device token and
+///   refuses every browser session identically with `401 Unauthorized`.
+/// - For a workspace guest, the empty FSRS list or TSV export, and the notes a question
+///   finds in the wikis the guest reads, none here.
+pub(super) fn special_route_check(
     operation: &str,
+    asker: super::Asker,
     hidden: &ApiResponse,
-    absent_status: StatusCode,
+    absent: &ApiResponse,
 ) -> Option<bool> {
+    if operation == "searchLibrarySyncCards" {
+        return Some(answer(hidden) == answer(absent) && hidden.status == StatusCode::UNAUTHORIZED);
+    }
+    if asker != super::Asker::Guest {
+        return None;
+    }
     if operation == "queryNotes" {
         return Some(
             hidden.status == StatusCode::OK
                 && answer(hidden).1 == json!({"notes": [], "truncated": false})
-                && absent_status == StatusCode::NOT_FOUND,
+                && absent.status == StatusCode::NOT_FOUND,
         );
     }
     if operation == "listFsrsCards" {
         return Some(
             hidden.status == StatusCode::OK
                 && answer(hidden).1["cards"] == json!([])
-                && absent_status == StatusCode::NOT_FOUND,
+                && absent.status == StatusCode::NOT_FOUND,
         );
     }
     if operation == "exportAnkiTsv" {
@@ -33,7 +43,7 @@ pub(super) fn guest_fsrs_empty(
         return Some(
             hidden.status == StatusCode::OK
                 && hidden.body == expected.as_bytes()
-                && absent_status == StatusCode::NOT_FOUND,
+                && absent.status == StatusCode::NOT_FOUND,
         );
     }
     None
@@ -376,5 +386,11 @@ pub(super) const LIBRARY_ROUTES: &[(&str, &str, &str)] = &[
         "DELETE",
         "/containers/{containerId}/blocks/{blockId}/citations/{citationId}",
         "deleteBlockCitation",
+    ),
+    ("GET", "/library/sync/cards", "searchLibrarySyncCards"),
+    (
+        "GET",
+        "/library/annotations",
+        "listWorkspaceLibraryAnnotations",
     ),
 ];

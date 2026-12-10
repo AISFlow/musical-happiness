@@ -134,6 +134,7 @@ pub(crate) async fn seed_for_tenancy(
         .await
         .expect("library item stored");
     a_card_citing(store, workspace_id, user_id).await;
+    crate::library_sync::seed_for_tenancy(store, user_id).await;
 }
 
 /// The papers' tables of a file: its pages, and its job in the queue.

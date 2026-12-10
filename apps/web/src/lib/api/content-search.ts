@@ -69,18 +69,45 @@ export class ServerContentSearch implements ContentSearch {
     const hits = await this.#http.request<Schemas['SearchHit'][]>(
       underWorkspace('/search'),
       { workspaceId },
-      { query: { q: ask.query, kind: ask.kind, limit: ask.limit } },
+      { query: { q: ask.query, scope: ask.scope, kind: ask.kind, limit: ask.limit } },
     );
-    return hits.map((hit) => ({
-      id: hit.id,
-      kind: hit.kind,
-      containerId: hit.containerId,
-      containerKind: hit.containerKind,
-      containerTitle: hit.containerTitle,
-      title: hit.title,
-      ...(hit.number === undefined || hit.number === null ? {} : { number: hit.number }),
-      ...(hit.cardKey ? { cardKey: hit.cardKey } : {}),
-      snippet: hit.snippet.map((part) => ({ text: part.text, matched: part.matched })),
-    }));
+    return hits.map(hitOf);
   }
+}
+
+/** A hit as the server sends it, read as the one of the two it is: a paper is in no container. */
+function hitOf(hit: Schemas['SearchHit']): SearchHit {
+  const snippet = hit.snippet.map((part) => ({ text: part.text, matched: part.matched }));
+  if (hit.kind === 'paper') {
+    if (!hit.paper) throw new Error(`the paper ${hit.id} found says not where it is`);
+    const { ownerId, libraryId, itemKey, davNodeId } = hit.paper;
+    return {
+      id: hit.id,
+      kind: 'paper',
+      title: hit.title,
+      ...(hit.page === undefined || hit.page === null ? {} : { page: hit.page }),
+      paper: {
+        ...(ownerId ? { ownerId } : {}),
+        ...(libraryId ? { libraryId } : {}),
+        ...(itemKey ? { itemKey } : {}),
+        ...(davNodeId ? { davNodeId } : {}),
+      },
+      snippet,
+    };
+  }
+  if (!hit.containerId || !hit.containerKind) {
+    throw new Error(`the ${hit.kind} ${hit.id} found says not what it is in`);
+  }
+  return {
+    id: hit.id,
+    kind: hit.kind,
+    containerId: hit.containerId,
+    containerKind: hit.containerKind,
+    containerTitle: hit.containerTitle,
+    title: hit.title,
+    ...(hit.number === undefined || hit.number === null ? {} : { number: hit.number }),
+    ...(hit.cardKey ? { cardKey: hit.cardKey } : {}),
+    ...(hit.file ? { file: hit.file } : {}),
+    snippet,
+  };
 }

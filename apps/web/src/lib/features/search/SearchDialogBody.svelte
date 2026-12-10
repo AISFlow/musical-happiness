@@ -1,6 +1,7 @@
 <!--
-  The search: a field, the kind to find (all, cards, pages, units, and in the
-  reader's own space diary entries; none where bodies are not searched), and
+  The search: a field, where to look (all, boards, wikis, units, in the
+  reader's own space diary entries, papers and files; none where bodies are
+  not searched), and
   one list: the places to go to at once (`places`, said by who opens it), then
   what the search of bodies found. In the middle of the page; on a compact
   page it fills the screen.
@@ -17,7 +18,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
-  import { MAX_SEARCH_CHARS, type SearchHit, type SearchKind } from '$lib/state/content-search.ts';
+  import { MAX_SEARCH_CHARS, type SearchHit } from '$lib/state/content-search.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
@@ -31,7 +32,7 @@
     type SearchPlace,
     type SearchRow,
   } from './search-rows.ts';
-  import type { SearchSession, SearchStatus } from './search-session.svelte.ts';
+  import type { SearchChip, SearchSession, SearchStatus } from './search-session.svelte.ts';
   import SearchHitRow from './SearchHitRow.svelte';
   import SearchPlaceRow from './SearchPlaceRow.svelte';
 
@@ -94,13 +95,15 @@
     more: () => m.search_more_boards(),
   };
 
-  const KINDS = $derived<{ kind: SearchKind | undefined; label: () => string }[]>([
-    { kind: undefined, label: () => m.search_kind_all() },
-    { kind: 'card', label: () => m.search_kind_cards() },
-    { kind: 'page', label: () => m.search_kind_pages() },
-    { kind: 'journal_entry', label: () => m.search_kind_journal_entries() },
-    { kind: 'unit', label: () => m.search_kind_units() },
-    ...(withEntries ? [{ kind: 'entry' as const, label: () => m.search_kind_entries() }] : []),
+  const CHIPS = $derived<{ chip: SearchChip; label: () => string }[]>([
+    { chip: 'all', label: () => m.search_kind_all() },
+    { chip: 'boards', label: () => m.search_scope_boards() },
+    { chip: 'wikis', label: () => m.search_scope_wikis() },
+    { chip: 'journals', label: () => m.search_kind_journal_entries() },
+    { chip: 'units', label: () => m.search_kind_units() },
+    ...(withEntries ? [{ chip: 'entries' as const, label: () => m.search_kind_entries() }] : []),
+    { chip: 'papers', label: () => m.search_scope_papers() },
+    { chip: 'files', label: () => m.search_scope_files() },
   ]);
 
   const said = $derived.by(() => {
@@ -294,16 +297,16 @@
         data-testid="search-kinds"
         {@attach arrowChoice()}
       >
-        {#each KINDS as each (each.kind ?? 'all')}
+        {#each CHIPS as each (each.chip)}
           <button
             type="button"
             role="radio"
-            aria-checked={session.kind === each.kind}
-            data-kind={each.kind ?? 'all'}
+            aria-checked={session.chip === each.chip}
+            data-chip={each.chip}
             class="rounded-full border px-3 py-1 text-xs aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground roomy:min-h-touch"
             onclick={() => {
               chosen = undefined;
-              session.choose(each.kind);
+              session.choose(each.chip);
             }}
           >
             {each.label()}

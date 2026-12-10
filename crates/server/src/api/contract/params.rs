@@ -216,6 +216,7 @@ parameter!(TitleTerm: Query "q", String, False, "The words to look for in titles
 parameter!(SearchField: Query "field", String, False, "What the term is matched against: `title` (also when left out), or `property_name`, for the boards whose own `properties` object has a member named exactly as the term. Anything else is 400.");
 parameter!(ContentText: Query "q", String, False, "The words to find, or `#12` (`#00012` normalized to `12`) to match cards by their number across readable boards, at most 200 characters. Without it nothing is found.");
 parameter!(ContentKind: Query "kind", String, False, "The kind of thing to find: `card`, `page`, `entry`, `journal_entry`, `unit` or `trip`. Left out, every kind. Anything else is 400.");
+parameter!(ContentScope: Query "scope", String, False, "Where to look: `all` (also when left out) for everything; `boards` for cards and `wikis` for pages, as `kind` `card` and `page` are; `papers` for the papers of the library the user reads (for a session of one who works in the workspace: for a guest or a personal API token, nothing); `files` for the cards, pages, entries, journal entries and units by the files they show alone. A `kind` the scope does not hold (`boards` and `page`, `papers` and any kind, `files` and `trip`) is 400, and so is anything else.");
 parameter!(JournalBeforeRecordedAt: Query "beforeRecordedAt", i64, False, "Exclusive keyset cursor timestamp (`nextBeforeRecordedAt` from the previous page). Must be provided together with `beforeId`.");
 parameter!(JournalBeforeId: Query "beforeId", String, False, "Exclusive keyset cursor entry identifier (`nextBeforeId` from the previous page). Must be provided together with `beforeRecordedAt`.");
 parameter!(JournalLimit: Query "limit", u32, False, "Maximum journal entries returned per page (1-100, default 50).");
@@ -282,6 +283,13 @@ parameter!(CatalogSearch: Query "q", String, False, "Words each in the title, su
 parameter!(CatalogCursor: Query "cursor", String, False, "The `nextCursor` of the previous page.");
 parameter!(CatalogLimit: Query "limit", u32, False, "How many entries a page has at most (1-500, default 60).");
 parameter!(CatalogCoverVersion: Query "v", String, False, "The `version` of the cover, which a client puts in its address so that a new photo is not read from a cache; not read by the server.");
+parameter!(LibraryIdParam: Query "libraryId", String, True, "Zotero library identifier (`users/<id>` or `groups/<id>`).");
+parameter!(OptionalLibraryIdParam: Query "libraryId", String, False, "Optional Zotero library identifier filter (`users/<id>` or `groups/<id>`).");
+parameter!(LibraryItemKeyParam: Query "itemKey", String, False, "Optional 8-character uppercase Zotero parent item key filter (`^[A-Z0-9]{8}$`).");
+parameter!(LibrarySyncWorkspaceId: Path "workspaceId", String, True, "The identifier of the workspace. Authenticated with a `library_sync` device token: 403 if the token is pinned to a different workspace, and 404 unless the token owner works in the workspace as a non-guest member.");
+parameter!(LibrarySyncCardsLimit: Query "limit", i64, False, "Maximum number of matching cards returned, from 1 to 25; 20 if left out.");
+parameter!(LibrarySyncListLimit: Query "limit", u32, False, "Maximum number of records per page, from 1 to 200; 100 if left out.");
+parameter!(LibrarySyncAfter: Query "after", String, False, "Opaque pagination cursor from `nextCursor` of the previous page. Anything else is 400.");
 parameter!(ReaderWorkspaceId: Path "workspaceId", String, True, "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.");
 parameter!(ReaderFeedId: Path "readerFeedId", String, True, "The identifier of a feed the workspace subscribes to.");
 parameter!(ReaderItemId: Path "readerItemId", String, True, "The identifier of an item of the workspace's reader.");

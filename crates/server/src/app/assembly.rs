@@ -59,7 +59,7 @@ impl App {
         let slots = |c: u32| slots::Slots::new(usize::try_from(c).unwrap_or(usize::MAX));
         let collab = Collab::with_metrics(&config.collab, &metrics)
             .context("unable to find the executable to start the collab workers from")?;
-        let search = Search::from_config(&config.search).context("unable to set up the search")?;
+        let search = Search::from_config(&config.search);
         let assistant = crate::ai::Assistant::new(config.ai.service()?)
             .context("unable to set up the AI assistant")?;
         let geo = crate::geo::GeoProxy::new(config.geo.service()?)
@@ -67,10 +67,6 @@ impl App {
         let accounting = Self::build_accounting(config)?;
         let basemap = BasemapStore::from_plan(settings.map_tiles())
             .context("unable to initialize the basemap tiles storage")?;
-        // From before the first request: what changes is noted for the search server.
-        if search.configured() {
-            store.keep_search_outbox();
-        }
         let (mail_events, mail) = Self::build_mailer(&settings, &store, &metrics)?;
         let dav_token_limits = crate::auth::api_token::TokenLimits::new(
             (config.login_address_attempts_per_minute > 0)

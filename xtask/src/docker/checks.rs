@@ -7,7 +7,7 @@ use super::Trial;
 use crate::steps::{Captured, capture, say};
 
 /// The services of the installation that run without a profile.
-const SERVICES: [&str; 3] = ["fvoci", "postgres", "search"];
+const SERVICES: [&str; 2] = ["fvoci", "postgres"];
 
 /// The one-shot services, which have ended when the checks run.
 const ONE_SHOTS: [&str; 2] = ["roles", "migrate"];
@@ -237,20 +237,20 @@ pub(super) fn processes(trial: &Trial) -> Result<()> {
 ///
 /// Fails naming where a secret was found, never the secret.
 pub(super) fn secrets(trial: &Trial) -> Result<()> {
-    let mut places = Vec::new();
-    for image in [&trial.images.server.local, &trial.images.search.local] {
-        let history = capture(
-            "docker",
-            &["history", "--no-trunc", "--format", "{{.CreatedBy}}", image],
-        )?;
-        let inspect = capture("docker", &["image", "inspect", image])?;
-        ensure!(
-            history.succeeded && inspect.succeeded,
-            "{image} cannot be inspected"
-        );
-        places.push((format!("the history of {image}"), history.output));
-        places.push((format!("the description of {image}"), inspect.output));
-    }
+    let image = &trial.images.server.local;
+    let history = capture(
+        "docker",
+        &["history", "--no-trunc", "--format", "{{.CreatedBy}}", image],
+    )?;
+    let inspect = capture("docker", &["image", "inspect", image])?;
+    ensure!(
+        history.succeeded && inspect.succeeded,
+        "{image} cannot be inspected"
+    );
+    let mut places = vec![
+        (format!("the history of {image}"), history.output),
+        (format!("the description of {image}"), inspect.output),
+    ];
     for service in SERVICES.iter().chain(&ONE_SHOTS) {
         let id = trial.compose(&["ps", "--all", "--quiet", service])?;
         ensure!(

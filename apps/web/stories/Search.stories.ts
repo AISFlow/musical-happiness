@@ -23,13 +23,21 @@ export const Found: Story = {
   play: async ({ canvasElement }) => {
     const dialog = await settled(canvasElement, 'found');
     const options = dialog.querySelectorAll('[role="option"]');
-    await expect(options).toHaveLength(3);
+    await expect(options).toHaveLength(4);
     await expect(options[0]).toHaveAttribute('aria-selected', 'true');
-    await expect(dialog.querySelectorAll('mark')).toHaveLength(2);
+    await expect(dialog.querySelectorAll('mark')).toHaveLength(3);
     await expect(dialog.querySelector('[data-hit-snippet] script')).toBeNull();
-    // A page without a title, and a board the sidebar does not know: no name.
+    // A page without a title, found by the file it shows, which it names.
     await expect(options[1]).toHaveTextContent(m.search_untitled_page());
-    await expect(options[2]?.querySelector('[data-hit-container]')).toBeNull();
+    await expect(options[1]?.querySelector('[data-hit-file]')).toHaveTextContent(
+      'refund-policy-2026.pdf',
+    );
+    // A paper, at the page that matched.
+    await expect(options[2]?.querySelector('[data-hit-page]')).toHaveTextContent(
+      m.search_paper_page({ page: 7 }),
+    );
+    // A board the sidebar does not know: no name.
+    await expect(options[3]?.querySelector('[data-hit-container]')).toBeNull();
   },
 };
 
@@ -39,7 +47,7 @@ export const WithPlaces: Story = {
     const dialog = await settled(canvasElement, 'found');
     const options = dialog.querySelectorAll('[role="option"]');
     // The places first, in their sections, then what was found: one list.
-    await expect(options).toHaveLength(6);
+    await expect(options).toHaveLength(7);
     await expect(options[0]).toHaveAttribute('aria-selected', 'true');
     await expect(options[0]).toHaveAttribute('data-section', 'jumps');
     await expect(options[2]).toHaveAttribute('data-section', 'more');
@@ -50,7 +58,7 @@ export const WithPlaces: Story = {
     await expect(named(m.search_more_boards())?.querySelectorAll('[role="option"]')).toHaveLength(
       1,
     );
-    await expect(named(m.search_content())?.querySelectorAll('[role="option"]')).toHaveLength(3);
+    await expect(named(m.search_content())?.querySelectorAll('[role="option"]')).toHaveLength(4);
     await expect(dialog.querySelector('[data-place-note]')).toHaveTextContent('Hidden');
   },
 };
