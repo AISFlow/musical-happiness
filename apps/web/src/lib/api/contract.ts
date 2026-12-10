@@ -4871,7 +4871,9 @@ export interface paths {
          *     they had, where they are in the workspace. The archive is sent before via TUS v1.0.0:
          *     open an upload with `tusCreate` (`purpose=import`), send its bytes with `tusPatch`,
          *     then name the upload here. Missing bytes return 400 and the upload stays open for
-         *     them; otherwise the upload ends with the import, whether it succeeds or not. Another
+         *     them; a 429 (`import_running`, or `server_imports_busy` with `Retry-After`) refuses
+         *     before the upload is taken, and it stays to be named again; otherwise the upload ends
+         *     with the import, whether it succeeds or not. Another
          *     user's upload, one that has ended, and one for another workspace are 404; an upload of
          *     a file is 400. A workspace the user is not in is 404 before the body is read. For
          *     users of the workspace who are not guests, at the import as when the upload was
