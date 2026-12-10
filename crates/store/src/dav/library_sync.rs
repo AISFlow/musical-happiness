@@ -307,7 +307,8 @@ impl Store {
 
     /// Lists non-guest, non-deleted workspaces of `user_id` inside the scoped organization,
     /// restricted to `pinned_workspace_id` when the device token is workspace-pinned: at
-    /// most [`LIBRARY_SYNC_MAX_WORKSPACES`] of them, the oldest first.
+    /// most [`LIBRARY_SYNC_MAX_WORKSPACES`] of them, the newest first, so that one just
+    /// made to sync into is among them.
     ///
     /// # Errors
     ///
@@ -332,7 +333,7 @@ impl Store {
                 sql.push_bind(" AND w.id = ", Id(ws_id));
             }
             let most = i64::try_from(LIBRARY_SYNC_MAX_WORKSPACES).unwrap_or(i64::MAX);
-            sql.push_bind(" ORDER BY w.created_at, w.id LIMIT ", most);
+            sql.push_bind(" ORDER BY w.created_at DESC, w.id DESC LIMIT ", most);
             scope.all(sql).await
         })
         .await

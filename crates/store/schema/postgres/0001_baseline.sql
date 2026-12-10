@@ -212,18 +212,27 @@ REVOKE ALL ON FUNCTION board_card_templates_of_boards() FROM PUBLIC;
 
 -- What a card was sent agreeing to is not rewritten: its line goes whole, with the card,
 -- and of the line only the form may go, once the form is gone (`form_id` emptied, as the
--- form's key does when the form is deleted; never while the form is there).
+-- form's key does when the form is deleted; never while the form is there), and come
+-- back, to a form of the card's board, once the form is back (out of the trash with
+-- its board).
 CREATE FUNCTION board_form_consents_are_kept() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path FROM CURRENT
     AS $$
 BEGIN
-    IF NEW.form_id IS NULL
-       AND (NEW.org_id, NEW.card_id, NEW.consent_digest, NEW.consent_text, NEW.accepted_at)
-           IS NOT DISTINCT FROM
+    IF (NEW.org_id, NEW.card_id, NEW.consent_digest, NEW.consent_text, NEW.accepted_at)
+           IS DISTINCT FROM
            (OLD.org_id, OLD.card_id, OLD.consent_digest, OLD.consent_text, OLD.accepted_at)
-       AND NOT EXISTS (
+    THEN
+        NULL;
+    ELSIF NEW.form_id IS NULL AND NOT EXISTS (
            SELECT 1 FROM board_forms AS f WHERE f.org_id = OLD.org_id AND f.id = OLD.form_id
+       ) THEN
+        RETURN NEW;
+    ELSIF OLD.form_id IS NULL AND EXISTS (
+           SELECT 1 FROM board_forms AS f
+           JOIN blocks AS b ON b.org_id = f.org_id AND b.container_id = f.container_id
+           WHERE f.org_id = NEW.org_id AND f.id = NEW.form_id AND b.id = NEW.card_id
        ) THEN
         RETURN NEW;
     END IF;
@@ -856,7 +865,7 @@ CREATE POLICY org_wall ON blocks USING (
 -- `assignment_counts` how many cards each option of the assignment got (its
 -- `balanced` strategy). The token is the server's secret, as a public link's is; the
 -- admins read it again to copy the address. A form goes with its board, also into the
--- trash, and does not come back with it.
+-- trash, and comes back with it closed (`deleted_containers.board_forms`).
 CREATE TABLE board_forms (
     id uuid NOT NULL,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,

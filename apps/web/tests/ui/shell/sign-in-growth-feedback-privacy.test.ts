@@ -3,7 +3,8 @@
  * says a failed load and lets it be tried again, pages its lists, and asks a reason and a
  * confirmation before an erasure; the feedback dialog opens empty again once closed; the
  * personal-data export tells a wrong password from too many tries and from a failure.
- * How the feedback dialog scrolls on a narrow screen is checked by `check-dialogs`.
+ * The feedback dialog scrolls within the screen above the keyboard, so Send stays in
+ * reach on a phone.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -221,7 +222,7 @@ describe('the operator Growth tab', () => {
 });
 
 describe('the feedback dialog', () => {
-  it('opens empty again once closed after a send', async () => {
+  it('scrolls within the screen above the keyboard, and opens empty again once closed after a send', async () => {
     const { world, readerId } = seedWorld(await loadTemplates());
     const backend = new MemoryBackend(world, readerId);
     backend.submitFeedback = vi.fn(() => Promise.resolve({ id: 'fb-1', createdAt: Date.now() }));
@@ -229,6 +230,13 @@ describe('the feedback dialog', () => {
     await workspace.load();
 
     const { rerender } = render(FeedbackDialog, { props: { open: true, workspace } });
+    const dialog = screen.getByTestId('feedback-dialog');
+    expect(dialog.className).toContain('overflow-y-auto');
+    expect(dialog.className).toContain('overscroll-contain');
+    expect(dialog.className).toContain(
+      'max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))]',
+    );
+
     await fireEvent.input(screen.getByTestId('feedback-summary'), { target: { value: 'Summary' } });
     await fireEvent.input(screen.getByTestId('feedback-message'), { target: { value: 'Details' } });
     await fireEvent.click(screen.getByTestId('feedback-submit'));

@@ -50,6 +50,38 @@ fn a_word_document_that_names_its_namespace_otherwise_than_w_is_read() {
     );
 }
 
+/// An element is Word's by the namespace its prefix names where it stands: under a
+/// second prefix of the namespace, or none, it is read; under a prefix bound to another
+/// namespace below, it is not.
+#[test]
+fn a_word_element_is_told_by_its_namespace_not_by_its_prefix() {
+    let uri = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let both = format!(
+        "<?xml version=\"1.0\"?><ns0:document xmlns:ns0=\"{uri}\" xmlns:w=\"{uri}\">\
+         <ns0:body><w:p><w:r><w:t>Under w as well</w:t></w:r></w:p></ns0:body></ns0:document>"
+    );
+    let text = text_of(&build_docx(&both, &[]));
+    assert!(text.text.contains("Under w as well"), "{text:?}");
+    let unprefixed = format!(
+        "<?xml version=\"1.0\"?><document xmlns=\"{uri}\"><body><p><r><t>No prefix</t>\
+         </r></p></body></document>"
+    );
+    let text = text_of(&build_docx(&unprefixed, &[]));
+    assert!(text.text.contains("No prefix"), "{text:?}");
+    let rebound = format!(
+        "<?xml version=\"1.0\"?><w:document xmlns:w=\"{uri}\"><w:body><w:p><w:r>\
+         <w:t>Word's own</w:t></w:r></w:p><w:x xmlns:w=\"urn:example:other\"><w:t>Another's\
+         </w:t></w:x><w:p><w:r><w:t>Word's again</w:t></w:r></w:p></w:body></w:document>"
+    );
+    let text = text_of(&build_docx(&rebound, &[]));
+    assert!(
+        text.text.contains("Word's own")
+            && text.text.contains("Word's again")
+            && !text.text.contains("Another's"),
+        "{text:?}"
+    );
+}
+
 #[test]
 fn the_format_is_told_by_the_bytes_whatever_the_name_says() {
     let docx = build_simple_docx(&["word"]);

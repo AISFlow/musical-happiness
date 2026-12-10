@@ -169,6 +169,8 @@ pub(crate) async fn undelete_container(
         files::save_file_record(scope, &file).await?;
     }
     take_blocks_out_of_trash(scope, &deletion_id, user_id, now, |_| {}).await?;
+    // After its cards: its forms are those of the cards sent through them again.
+    published::link_consents_again(scope, container_id).await?;
     // After its blocks: those of them that embedded its synced blocks embed them again.
     crate::synced_blocks::bring_back(scope, &container, synced_blocks, trashed_at).await?;
     // The trash kept no marks: a file that no block of the board shows is counted from

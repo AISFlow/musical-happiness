@@ -70,16 +70,22 @@ async function runSync(env, { libraryID, apiClient } = {}) {
     const finalCursor = delta.maxCloudVersion > cursor ? delta.maxCloudVersion : 0;
     const skip = logSkipped(env);
     const plan = planFromDelta(delta, { cursor, finalCursor, skip });
-    const onSent = (step, res) => recordSentBatch(lib, delta, step, res);
+    // What each batch that got through said of its keys: told even when a later batch of the
+    // sync fails, as the batches recorded sent are not sent again.
+    const unsettled = [];
+    const onSent = (step, res) => {
+      recordSentBatch(lib, delta, step, res);
+      if (Array.isArray(res.unsettled)) unsettled.push(...res.unsettled);
+    };
     let totals;
     try {
       totals = await sendSyncPlan(client, { libraryId, plan, cursor, finalCursor, onSent, skip });
     } finally {
       // An unsaved record costs only a resend next time, so it never fails the sync.
       await saveSyncRecord(env, doc).catch((err) => env.Zotero.logError(err));
+      if (unsettled.length) tellUnsettled(env, delta, unsettled);
     }
     resetErrorNoticeState();
-    if (totals.unsettled.length) tellUnsettled(env, delta, totals.unsettled);
     return { libraryId, ...totals };
   } catch (error) {
     reportSyncErrorOnce(env, error);

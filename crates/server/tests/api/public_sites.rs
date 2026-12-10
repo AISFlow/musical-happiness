@@ -230,6 +230,45 @@ async fn a_busy_server_answers_a_search_of_a_site_503_as_it_answers_a_member() {
     free.check_ok();
 }
 
+/// A search of a site that waited its turn while the site was taken down reads nothing:
+/// whether the site is still published is read in the snapshot that reads the hits, so
+/// a page written after it was taken down is never found, and the search answers 404
+/// as an address that opens nothing does.
+#[tokio::test]
+async fn a_search_that_waited_while_its_site_was_taken_down_finds_nothing() {
+    let th = Setup::local_mode()
+        .configure(|config| config.search.timeout = std::time::Duration::from_secs(10))
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let owner = &th.client;
+    let mine = made(owner, TEST_WS, "open", "Handbook").await;
+    let site = json!({"slug": "handbook", "enabled": true, "allowSearch": true});
+    publish(owner, &mine.wiki, site).await.check_ok();
+    let anonymous = th.anonymous();
+    let pages = format!("{TEST_WS}/wikis/{}/pages", mine.wiki);
+
+    let held = th.app.hold_searches_of_the_database().await;
+    let taken_down = async {
+        // The search is let in and waits for a turn of the database meanwhile.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let down = json!({"slug": "handbook", "enabled": false});
+        publish(owner, &mine.wiki, down).await.check_ok();
+        let secret = json!({"title": "Hand-off of the secret plan"});
+        owner.post(&pages, &secret).await.check_created();
+        drop(held);
+    };
+    let (answer, ()) = tokio::join!(
+        anonymous.get("/public/sites/handbook/search?q=secret"),
+        taken_down
+    );
+    th.teardown().await;
+
+    answer.check_status(StatusCode::NOT_FOUND);
+    assert!(!answer.text().contains("secret plan"), "{}", answer.text());
+}
+
 /// An address is four to sixty-four small letters, digits and hyphens, none the server
 /// keeps, and one over the server; what a site says is held to its bounds; and what is
 /// of a user's own space is not published.

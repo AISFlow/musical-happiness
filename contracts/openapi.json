@@ -30928,7 +30928,7 @@
     },
     "/api/v1/library/sync/workspaces": {
       "get": {
-        "description": "Returns the non-guest workspaces inside the token's organization that the token owner may\ntarget (filtered to the pinned workspace if the token is workspace-restricted): at most\n200 of them, the oldest first.",
+        "description": "Returns the non-guest workspaces inside the token's organization that the token owner may\ntarget (filtered to the pinned workspace if the token is workspace-restricted): at most\n200 of them, the newest first, so that one just made is among them.",
         "operationId": "listLibrarySyncWorkspaces",
         "responses": {
           "200": {

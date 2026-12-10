@@ -93,6 +93,32 @@ pub(crate) fn analyze_item_metadata(item: &UpsertLibraryItem) -> AnalyzedMetadat
     )
 }
 
+/// The analysis of `item` once its key is settled as `key`: `None` where that is the key
+/// it brought, which [`analyze_item_metadata`] analyzed before the transaction, else made
+/// again with `key`: an item given another key, or one of its metadata, or keeping its
+/// own. Its row of the search is found by the key it has.
+#[must_use]
+pub(crate) fn analyzed_again(
+    item: &UpsertLibraryItem,
+    key: Option<&str>,
+) -> Option<AnalyzedMetadata> {
+    let brought = item
+        .citekey
+        .as_deref()
+        .map(str::trim)
+        .filter(|brought| !brought.is_empty());
+    (brought != key).then(|| {
+        analyze_metadata_fields(
+            item.title.as_deref(),
+            item.authors.as_deref(),
+            item.venue.as_deref(),
+            item.doi.as_deref(),
+            key,
+            item.year,
+        )
+    })
+}
+
 /// Concatenates and analyzes raw bibliographic fields into an [`AnalyzedMetadata`] payload.
 #[must_use]
 pub(crate) fn analyze_metadata_fields(

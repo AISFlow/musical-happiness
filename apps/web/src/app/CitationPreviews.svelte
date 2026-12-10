@@ -22,7 +22,7 @@
   import { untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
 
-  import { watchCitationIntent, type PointAt } from '$lib/editor/citation-intent.ts';
+  import { NARROW_TOUCH, watchCitationIntent, type PointAt } from '$lib/editor/citation-intent.ts';
   import { PREVIEWS_ATTRIBUTE, PREVIEWS_EVENT } from '$lib/editor/citations.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -43,7 +43,7 @@
 
   const draws = $derived(setUp[0] === me && !isSharedRoute(router.route));
   /** A narrow touch screen, where no preview opens (editor/citation-intent.ts, `previewsHere`). */
-  const narrowTouch = new MediaQuery('(hover: none) and (max-width: 767px)', false);
+  const narrowTouch = new MediaQuery(NARROW_TOUCH, false);
 
   $effect(() => {
     untrack(() => setUp.push(me));

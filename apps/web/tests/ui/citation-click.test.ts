@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CitationPreviews from '../../src/app/CitationPreviews.svelte';
 import { Router } from '../../src/app/router.svelte.ts';
 
-import { watchCitationIntent } from '$lib/editor/citation-intent.ts';
+import { NARROW_TOUCH, previewsHere, watchCitationIntent } from '$lib/editor/citation-intent.ts';
 import { CITATION_ATTRIBUTE, PREVIEWS_ATTRIBUTE } from '$lib/editor/citations.ts';
 import { bodyExtensions } from '$lib/editor/extensions.ts';
 import CitationPreviewHost from '$lib/features/library/CitationPreviewHost.svelte';
@@ -143,5 +143,26 @@ describe('the previews on a narrow touch screen', () => {
     document.documentElement.removeAttribute(PREVIEWS_ATTRIBUTE);
     expect(await buttonsDrawn(false)).toBe(true);
     expect(await buttonsDrawn(true)).toBe(false);
+  });
+
+  it('are told by the one query of the screen that the shell draws the buttons by', async () => {
+    const asked: string[] = [];
+    vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => {
+      asked.push(query);
+      return {
+        matches: false,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      } as unknown as MediaQueryList;
+    });
+    previewsHere(window);
+    const ofPreviews = asked.splice(0);
+    const made = setup();
+    Object.assign(made.backend, { library: () => Promise.resolve({} as LibraryApi) });
+    render(CitationPreviews, { props: { workspace: made.workspace, router: new Router('') } });
+    await tick();
+    expect(ofPreviews).toEqual([NARROW_TOUCH]);
+    expect(asked).toContain(NARROW_TOUCH);
   });
 });

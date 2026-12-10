@@ -351,7 +351,9 @@ impl OpenedSite {
     /// # Errors
     ///
     /// Returns 503 with the reason `search_unavailable`, as for a member's search, if no
-    /// turn was free in time or the search took too long, and the store's error.
+    /// turn was free in time or the search took too long; 404, as for an address that
+    /// opens nothing, if the site was taken down or its search turned off while the
+    /// search waited its turn; and the store's error.
     pub async fn search(&self, q: &str, limit: i64) -> Result<Vec<PublicSiteHit>, AppError> {
         let words: Vec<String> = q
             .split_whitespace()
@@ -369,6 +371,11 @@ impl OpenedSite {
         let Some(_turn) = searches.database_turn(by).await else {
             return Err(search::unavailable());
         };
+        // The site was open when the search came, and may not be now that it has its
+        // turn: nothing is read of one closed meanwhile.
+        if !self.still_searched().await? {
+            return Err(AppError::not_found("site"));
+        }
         let asked = SiteSearch {
             container_id: self.container_id(),
             kind: self.kind,
@@ -381,6 +388,16 @@ impl OpenedSite {
             .search_public_site(&asked)
             .await?
             .ok_or_else(search::unavailable)
+    }
+
+    /// Whether its address still opens this site, with its search on, as when it was
+    /// opened: not taken down, moved to another address or turned off since, nor its
+    /// organization's public links, nor its container gone.
+    async fn still_searched(&self) -> Result<bool, AppError> {
+        let open = self.app.store().open_public_site(&self.site.slug).await?;
+        Ok(open.is_some_and(|open| {
+            open.site.container_id == self.site.container_id && open.site.allow_search
+        }))
     }
 }
 

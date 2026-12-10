@@ -127,6 +127,9 @@ describe('a site brought back from the trash', () => {
     expect(screen.getByTestId('share-site-slug-lost').textContent).toContain(
       m.share_site_slug_lost(),
     );
+    // Its title's address is the one taken: turned on, the field is left for a new one.
+    await fireEvent.click(enabled);
+    expect((await screen.findByTestId<HTMLInputElement>('share-site-slug')).value).toBe('');
     expect((await made.backend.publicSite(made.board.id)).slug).toBe('');
   });
 });

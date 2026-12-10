@@ -6,7 +6,7 @@ use fvoci_model::dav::library_item::{
 use fvoci_model::dav::library_sync::{SyncLibraryItemInput, ZoteroVersion};
 use fvoci_model::paper::{RekeyedItem, UnsettledItem};
 
-use super::{DavAttachmentMap, SortedBatch};
+use super::{DavAttachmentMap, PlannedItem, SortedBatch};
 use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::library_items::item_lock_key;
@@ -73,15 +73,8 @@ pub(super) async fn apply_items_in_tx(
             let (visibility, linked) =
                 upsert_one_item_in_tx(scope, owner_id, library_id, item, dav_map, now).await?;
             if let Some(visibility) = visibility {
-                upsert_item_search_in_tx(
-                    scope,
-                    owner_id,
-                    (library_id, &item.item_key),
-                    &planned.analyzed,
-                )
-                .await?;
                 upserted_items += 1;
-                written.push((item, visibility));
+                written.push((planned, visibility));
             }
             if linked {
                 linked_dav_nodes += 1;
@@ -101,8 +94,9 @@ pub(super) struct SettledKeys {
 }
 
 /// Settles the keys of the items the batch wrote ([`citekeys::settle_or_keep_in_tx`]),
-/// which put down no key: once every row of the batch is held, under the turns of keys,
-/// as sharing and the `.bib` import take them after their rows. A key the plugin brought
+/// which put down no key, and writes each one's row of the search with the key it has
+/// then: once every row of the batch is held, under the turns of keys, as sharing and
+/// the `.bib` import take them after their rows. A key the plugin brought
 /// that another item has, or that is no key, gives the item the next free one, and the
 /// answer says so; an item that brings none keeps the one it has, or is given one of its
 /// metadata. No key fails the batch: an item every candidate of whose key is taken keeps
@@ -111,7 +105,7 @@ async fn settle_keys_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,
     library_id: ZoteroLibraryId,
-    written: &[(&SyncLibraryItemInput, LibraryVisibility)],
+    written: &[(&PlannedItem<'_>, LibraryVisibility)],
 ) -> Result<SettledKeys, StoreError> {
     let mut keys = SettledKeys::default();
     if written.is_empty() {
@@ -121,7 +115,8 @@ async fn settle_keys_in_tx(
         .iter()
         .filter_map(|(_, seen)| citekeys::shared_in(seen));
     citekeys::take_turns(scope, owner_id, shared).await?;
-    for (item, visibility) in written {
+    for (planned, visibility) in written {
+        let item = planned.input;
         let upsert = UpsertLibraryItem {
             owner_id: owner_id.to_owned(),
             library_id,
@@ -135,7 +130,20 @@ async fn settle_keys_in_tx(
             citekey: item.citekey.clone(),
             dav_node_id: None,
         };
-        let key = match citekeys::settle_or_keep_in_tx(scope, &upsert).await? {
+        let settled = citekeys::settle_or_keep_in_tx(scope, &upsert).await?;
+        let has = match &settled {
+            Settled::Key(key) => Some(key.as_str()),
+            Settled::Taken { kept, .. } => kept.as_deref(),
+        };
+        let again = crate::paper::analyzed_again(&upsert, has);
+        upsert_item_search_in_tx(
+            scope,
+            owner_id,
+            (library_id, &item.item_key),
+            again.as_ref().unwrap_or(&planned.analyzed),
+        )
+        .await?;
+        let key = match settled {
             Settled::Key(key) => key,
             Settled::Taken { wanted, kept } => {
                 keys.unsettled.push(UnsettledItem {
