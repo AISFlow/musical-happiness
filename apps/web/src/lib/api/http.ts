@@ -20,6 +20,7 @@ import {
 } from '../state/backend.ts';
 
 import type { paths } from './contract.ts';
+import { importRoomWaits } from './import-room.ts';
 import { largeBodyWait, waitToResend } from './large-bodies.ts';
 import { untilStaying } from './leaving.ts';
 import type { FileForm } from './upload-name.ts';
@@ -288,8 +289,9 @@ export class Http {
    * Sends one request, retrying when a concurrent session-cookie rotation
    * (`rotates`) succeeded while this request was sent under the previous cookie,
    * and once after the wait the server asks for when it had no room for a large
-   * body (`large-bodies.ts`). Genuine session loss (no rotation, or still 401
-   * after rotation) throws as is.
+   * body (`large-bodies.ts`), or for a while when it had none for an import
+   * (`import-room.ts`). Genuine session loss (no rotation, or still 401 after
+   * rotation) throws as is.
    */
   async #send(
     send: () => Promise<Response>,
@@ -311,6 +313,7 @@ export class Http {
       });
     }
     let resent = false;
+    const importRoomWait = importRoomWaits();
     for (let attempt = 0; ; attempt += 1) {
       const epoch = this.#rotation;
       const pending = [...this.#rotations];
@@ -322,6 +325,11 @@ export class Http {
         sessionOver(error) === 'signedOut' &&
         (await this.#rotatedSince(epoch, pending, noAnswer, options.signal, options.rethrowAbort))
       ) {
+        continue;
+      }
+      const roomWait = importRoomWait(error);
+      if (roomWait !== undefined) {
+        await waitToResend(roomWait, options.signal);
         continue;
       }
       const wait = resent ? undefined : largeBodyWait(error);

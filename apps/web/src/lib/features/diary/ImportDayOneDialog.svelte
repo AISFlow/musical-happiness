@@ -29,12 +29,15 @@
 
   /**
    * Why an import was not done, in the words the shell's problem line has for it: the
-   * file is blamed for a 400 alone, not for a full storage or a busy server.
+   * file is blamed for a 400 alone, not for a full storage or for waiting its turn.
    */
   function failureText(error: BackendError | undefined): string {
     if (error?.status === 507 || error?.reason === 'storage_full') {
       return m.app_problem_storage_full();
     }
+    // Refused only once the server had no room for a while (`api/import-room.ts`).
+    if (error?.reason === 'server_imports_busy') return m.import_problem_server_busy();
+    if (error?.reason === 'import_running') return m.import_problem_busy();
     if (error?.status === 429) return m.app_problem_upload_busy();
     if (error?.status === 413) return m.app_problem_import_too_big();
     if (error?.status === 400) return m.diary_import_dayone_failed();

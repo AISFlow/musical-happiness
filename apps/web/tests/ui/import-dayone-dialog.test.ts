@@ -1,7 +1,7 @@
 /**
  * `ImportDayOneDialog` when the import is refused: the file is blamed for a file
- * the server could not read (400) alone. A full storage or a busy server is said as
- * the shell's problem line says it, not as a file to check.
+ * the server could not read (400) alone. A full storage or an import that waits its
+ * turn is said as the shell's problem line says it, not as a file to check.
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -49,9 +49,17 @@ describe('a Day One import the server refuses', () => {
     expect(said).toBe(m.app_problem_storage_full());
   });
 
-  it('says a busy server, not that the file is wrong', async () => {
+  it('says the reader’s own import running, not that the file is wrong', async () => {
     const said = await importRefusedWith(new BackendError(429, { reason: 'import_running' }));
-    expect(said).toBe(m.app_problem_upload_busy());
+    expect(said).toBe(m.import_problem_busy());
+  });
+
+  it('says to try again later when the server had no room, never why', async () => {
+    const said = await importRefusedWith(
+      new BackendError(429, { reason: 'server_imports_busy', detail: 'the server is full' }),
+    );
+    expect(said).toBe(m.import_problem_server_busy());
+    expect(said).not.toMatch(/server|서버/i);
   });
 
   it('asks to check the file only when the server could not read it', async () => {

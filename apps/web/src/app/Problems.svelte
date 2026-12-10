@@ -68,6 +68,13 @@
     if (problem.action === 'import' && error?.status === 400) {
       return m.app_problem_import_invalid();
     }
+    // Refused only once the server had no room for a while (`api/import-room.ts`).
+    if (problem.action === 'import' && error?.reason === 'server_imports_busy') {
+      return m.import_problem_server_busy();
+    }
+    if (problem.action === 'import' && error?.reason === 'import_running') {
+      return m.import_problem_busy();
+    }
     if (problem.action === 'import' && error?.status === 429) {
       return m.app_problem_upload_busy();
     }
