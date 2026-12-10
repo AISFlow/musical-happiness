@@ -872,3 +872,33 @@ async fn a_refusal_for_an_account_s_permits_asks_to_wait_for_its_own() {
         assert_eq!(status, StatusCode::OK, "{body}");
     }
 }
+
+/// The contract and the pages of the bound's two problems say the pace and the grace in
+/// the bound's own numbers: the pause, the time a body has to reach the line, the grace,
+/// to whom it is lent and how long an account goes without it, and the waits a refusal
+/// asks for.
+#[test]
+fn the_contract_and_the_problem_pages_say_the_bound_in_its_numbers() {
+    let seconds = |duration: Duration| format!("{} seconds", duration.as_secs());
+    let document = crate::api::contract::document().expect("the contract");
+    let document: serde_json::Value = serde_json::from_str(&document).expect("JSON");
+    let contract = document["info"]["description"].as_str().expect("its text");
+    let page = |name: &str| crate::problems::find(name).expect("a kind").description;
+    let paced = [
+        seconds(LARGE_BODY_IDLE),
+        seconds(LARGE_BODY_GRACE + at_the_floor(UNAUTHENTICATED_BODY_LIMIT.0)),
+        seconds(LARGE_BODY_GRACE),
+        seconds(LARGE_BODY_GRACE_COOLDOWN),
+        "one of its bodies at a time".to_owned(),
+        "half the server's permits".to_owned(),
+    ];
+    for text in [contract, page("request-too-slow")] {
+        for said in &paced {
+            assert!(text.contains(said.as_str()), "{said:?} is said in: {text}");
+        }
+    }
+    let waits = format!("1 to {}", seconds(MOST_RETRY_AFTER));
+    for text in [contract, page("large-bodies-busy")] {
+        assert!(text.contains(&waits), "{waits:?} is said in: {text}");
+    }
+}
