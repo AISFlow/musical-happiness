@@ -5,6 +5,7 @@
 //! What a page or a feed says is read by the server (`fvoci_server::app::reader`); here
 //! are the shapes of what is stored and answered, and the checks of what a client sends.
 
+mod imports;
 mod requests;
 mod stored;
 #[cfg(test)]
@@ -16,6 +17,10 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use self::imports::{
+    IMPORT_MAX_BOOKMARKS, ImportKept, ImportedBookmark, ImportedFeed, SNAPSHOTS_AT_ONCE,
+    SnapshotReaderItems,
+};
 pub use self::requests::{
     ClipReaderUrl, CreateHighlightCard, CreateReaderFeed, CreateReaderHighlight, HighlightChange,
     ItemChange, NewHighlight, PatchReaderFeed, PatchReaderHighlight, PatchReaderItem,

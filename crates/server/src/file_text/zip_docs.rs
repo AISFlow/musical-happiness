@@ -41,20 +41,55 @@ pub(crate) fn extract_zip_reader<R: Read + Seek>(
     if archive.len() > MAX_ZIP_ENTRIES {
         return false;
     }
-    let names: Vec<String> = archive
+    let names = entry_names(&archive);
+    let Some(kind) = zip_kind(&mut archive, &names) else {
+        return false;
+    };
+    extract_zip_kind(&mut archive, kind, &names, budget, out);
+    true
+}
+
+/// Which ZIP-packaged document an archive is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ZipKind {
+    /// OOXML `WordprocessingML` (`word/document.xml`).
+    Docx,
+    /// OWPML (`Contents/content.hpf`, or the `mimetype` entry of one).
+    Hwpx,
+}
+
+/// The names of the entries of `archive` that read as UTF-8, in its directory's order.
+pub(crate) fn entry_names<R: Read + Seek>(archive: &ZipArchive<R>) -> Vec<String> {
+    archive
         .file_names()
         .filter_map(|name| name.ok().map(std::borrow::Cow::into_owned))
-        .collect();
+        .collect()
+}
 
+/// The document `archive`, whose entries are `names`, is: `.docx` first, as
+/// [`extract_zip_reader`] has always told them apart.
+pub(crate) fn zip_kind<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    names: &[String],
+) -> Option<ZipKind> {
     if names.iter().any(|name| name == DOCX_MAIN) {
-        extract_docx(&mut archive, &names, budget, out);
-        return true;
+        return Some(ZipKind::Docx);
     }
-    if is_hwpx(&mut archive, &names) {
-        extract_hwpx(&mut archive, &names, budget, out);
-        return true;
+    is_hwpx(archive, names).then_some(ZipKind::Hwpx)
+}
+
+/// Extracts the text of `archive`, a document of `kind` whose entries are `names`.
+pub(crate) fn extract_zip_kind<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    kind: ZipKind,
+    names: &[String],
+    budget: &mut u64,
+    out: &mut TextCollector,
+) {
+    match kind {
+        ZipKind::Docx => extract_docx(archive, names, budget, out),
+        ZipKind::Hwpx => extract_hwpx(archive, names, budget, out),
     }
-    false
 }
 
 fn is_hwpx<R: Read + Seek>(archive: &mut ZipArchive<R>, names: &[String]) -> bool {

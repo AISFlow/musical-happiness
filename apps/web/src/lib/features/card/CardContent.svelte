@@ -37,6 +37,7 @@
   import { embeddedBodyHosts } from '$lib/state/embedded-body-hosts.ts';
   import { whileHere } from '$lib/state/here.ts';
   import { pageAppearanceHost } from '$lib/state/page-appearance-host.ts';
+  import { suggestingIn } from '$lib/state/suggesting.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import { bodyReferences } from './body-references.ts';
@@ -109,6 +110,8 @@
       : undefined,
   );
   let cardBanner = $state<{ coverMenu: () => CoverMenu }>();
+  // Its cover is not changed while its body is suggested in (`suggestingIn`).
+  const coverEditable = $derived(board.canEdit && !suggestingIn.has(card.cardId));
   $effect(() => {
     if (cardBannerHost) {
       untrack(() => {
@@ -205,7 +208,7 @@
   onDuplicate={() => void duplicate()}
   onVersions={showVersions}
   onDelete={() => void remove()}
-  cover={cardBannerHost && board.canEdit ? (cardBanner?.coverMenu() ?? COVER_LOADING) : undefined}
+  cover={cardBannerHost && coverEditable ? (cardBanner?.coverMenu() ?? COVER_LOADING) : undefined}
   extraActions={headerActions}
 />
 <BodyVersions bind:open={versionsOpen} reading={versions} container={board} />
@@ -258,7 +261,7 @@
           workspaceId={board.board.workspaceId}
           targetKind="block"
           targetId={summary.id}
-          editable={board.canEdit}
+          editable={coverEditable}
           manageIcon={false}
           offerWhenUnset={false}
         />

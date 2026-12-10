@@ -6,8 +6,8 @@
 //! Unsharing rebinds `dav_node_id` back to the owner's personal tree and deletes the
 //! managed `Shared Library` copy only when no other `library_items` row references it.
 //!
-//! Locks follow the strict global rank order:
-//! `Users -> DavTree (sorted) -> LibraryItem (sorted) -> Blob (sorted, once) -> OrgStorage`.
+//! Locks follow the strict global rank order: `Users -> DavTree (sorted) -> LibraryItem
+//! (sorted, then the turns of the keys) -> Blob (sorted, once) -> OrgStorage`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -15,7 +15,7 @@ use fvoci_model::dav::library_item::{
     LibraryItem, LibraryVisibility, ZoteroItemKey, ZoteroLibraryId,
 };
 use fvoci_model::dav::{DavNode, DavRootKind};
-use fvoci_model::paper::PaperVisibilityKind;
+use fvoci_model::paper::{PaperVisibilityKind, RekeyedItem};
 use fvoci_model::{WorkspaceRole, new_id};
 
 use super::items::{VISIBLE_SELECT, VisibleLibraryItemRow, decode_visible_item_row};
@@ -37,7 +37,7 @@ const SHARED_LIBRARY_DIR: &str = "Shared Library";
 const PERSONAL_LIBRARY_DIR: &str = "Library";
 
 /// Result of [`Store::batch_set_library_visibility`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BatchVisibilityResult {
     /// Updated items in deduplicated request order.
     pub updated: Vec<VisibleLibraryItemRow>,
@@ -45,6 +45,8 @@ pub struct BatchVisibilityResult {
     pub not_found: Vec<String>,
     /// S3 blob paths whose `ref_count` dropped to `0` on unshare (delete after commit).
     pub zeroed_blob_paths: Vec<String>,
+    /// Items shared under a new key, theirs being another item's in the workspace.
+    pub rekeyed: Vec<RekeyedItem>,
 }
 
 async fn clone_node_prelocked_in_tx(
@@ -367,6 +369,7 @@ async fn run_visibility_batch_in_tx(
             changing.push(item.clone());
         }
     }
+    let rekeyed = super::citekeys::share_in_tx(scope, caller_id, &desired, &changing).await?;
     let zeroed_blob_paths = if changing.is_empty() {
         Vec::new()
     } else {
@@ -396,6 +399,7 @@ async fn run_visibility_batch_in_tx(
         updated,
         not_found,
         zeroed_blob_paths,
+        rekeyed,
     })
 }
 
@@ -471,11 +475,7 @@ impl Store {
             }
         }
         if unique_items.is_empty() {
-            return Ok(BatchVisibilityResult {
-                updated: Vec::new(),
-                not_found: Vec::new(),
-                zeroed_blob_paths: Vec::new(),
-            });
+            return Ok(BatchVisibilityResult::default());
         }
         let mut sorted_keys = unique_items.clone();
         sorted_keys.sort_by(|a, b| {

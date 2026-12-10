@@ -3,6 +3,7 @@
 //! semantics, visibility share/unshare & cross-member isolation, card/wiki citations,
 //! permission-filtered backlinks, Korean search/snippet fidelity, and 10k-paper EXPLAIN.
 
+mod citekeys;
 mod regressions;
 mod security;
 

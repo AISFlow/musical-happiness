@@ -265,6 +265,7 @@ pub(crate) mod bundle;
 mod bundle_path;
 mod bundle_stream;
 pub(crate) mod cartridge;
+pub(crate) mod coldstart;
 mod confluence;
 pub(crate) mod document;
 mod endnote_xml;
@@ -273,6 +274,8 @@ pub(crate) mod exports;
 #[cfg(test)]
 mod external_tests;
 mod files;
+#[cfg(test)]
+mod heap;
 pub(crate) mod markdown;
 mod markdown_nodes;
 mod native_atomic;

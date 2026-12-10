@@ -24,6 +24,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { CardSummary } from '$lib/state/backend.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
+  import { suggestingIn } from '$lib/state/suggesting.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
@@ -47,6 +48,8 @@
   const PAUSE = 800;
 
   const editable = $derived(board.canEdit);
+  // Not while the card's body is suggested in: no suggestion could hold the change.
+  const iconEditable = $derived(editable && !suggestingIn.has(card.id));
   const icon = $derived(card.fields.icon ?? '');
 
   let field = $state<HTMLTextAreaElement>();
@@ -135,7 +138,7 @@
 <div class="flex flex-col items-start gap-1" data-testid="card-heading">
   {#if icon !== '' || editable}
     <div class="flex w-full flex-wrap items-center gap-2">
-      {#if icon !== '' && editable}
+      {#if icon !== '' && iconEditable}
         <ActionMenu
           bind:open={iconMenuOpen}
           title={m.card_icon_change()}
@@ -159,7 +162,7 @@
         <span class="grid size-10 place-items-center text-3xl leading-none" data-testid="card-icon">
           <span aria-hidden="true">{icon}</span>
         </span>
-      {:else if editable}
+      {:else if iconEditable}
         <Button
           variant="ghost"
           class="-ml-2 text-muted-foreground roomy:min-h-touch"
@@ -169,6 +172,11 @@
           <SmilePlusIcon data-icon="inline-start" aria-hidden="true" />
           {m['CardDetail.add-icon']()}
         </Button>
+      {/if}
+      {#if editable && !iconEditable}
+        <p class="text-xs text-muted-foreground" data-testid="appearance-suggesting-note">
+          {m.appearance_suggesting_note()}
+        </p>
       {/if}
       {@render meta?.()}
     </div>

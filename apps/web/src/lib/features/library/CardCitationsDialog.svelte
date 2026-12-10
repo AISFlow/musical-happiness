@@ -23,10 +23,19 @@
     workspace: Workspace;
     workspaceId: string;
     cardId: string;
+    /** The board of the card: what the card's text cites is exported from it. */
+    containerId?: string | undefined;
     canEdit: boolean;
   }
 
-  let { open = $bindable(false), workspace, workspaceId, cardId, canEdit }: Props = $props();
+  let {
+    open = $bindable(false),
+    workspace,
+    workspaceId,
+    cardId,
+    containerId,
+    canEdit,
+  }: Props = $props();
 
   let citations = $state.raw<PaperCitationView[]>([]);
   let libraryItems = $state.raw<LibraryItemView[]>([]);
@@ -121,6 +130,23 @@
       if (turn === seq) errorText = describeError(error);
     } finally {
       if (turn === seq) saving = false;
+    }
+  }
+
+  /** Saves what the card's text cites (`[@key]`): a `.bib`, or the ZIP for Overleaf. */
+  async function exportCited(board: string, kind: 'bibtex' | 'overleaf'): Promise<void> {
+    const loader = workspace.backend.library;
+    if (!loader) return;
+    errorText = '';
+    try {
+      const api = await loader();
+      const file =
+        kind === 'overleaf'
+          ? await api.exportOverleaf(workspaceId, board, cardId)
+          : await api.exportCited(workspaceId, board, cardId, 'bibtex');
+      triggerBlobDownload(file.bytes, file.name);
+    } catch (error: unknown) {
+      errorText = describeError(error);
     }
   }
 
@@ -283,6 +309,38 @@
             </Button>
           </div>
         </form>
+      {/if}
+
+      {#if containerId && !isGuest(workspace)}
+        {@const board = containerId}
+        <div class="flex flex-wrap gap-2 border-t pt-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="roomy:min-h-touch"
+            data-testid="card-citation-export-cited"
+            onclick={() => {
+              void exportCited(board, 'bibtex');
+            }}
+          >
+            <DownloadIcon class="size-4" />
+            <span>{m.library_card_export_cited()}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="roomy:min-h-touch"
+            data-testid="card-citation-export-overleaf"
+            onclick={() => {
+              void exportCited(board, 'overleaf');
+            }}
+          >
+            <DownloadIcon class="size-4" />
+            <span>{m.library_card_export_overleaf()}</span>
+          </Button>
+        </div>
       {/if}
 
       {#if errorText}

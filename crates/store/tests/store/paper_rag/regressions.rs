@@ -3,9 +3,11 @@
 //! - `F6`: the items of `users/1` and `users/12` are held in one order;
 //! - a job is ended only by its latest claim, and a file cited alone keeps its name to
 //!   who may open it (the line review's Minors);
-//! - a file in the Trash of 27A is out of the papers until it is restored (merge train 3);
+//! - a file in the Trash of 27A is out of the papers until it is restored (merge train 3),
+//!   and an item whose file is there is not shared;
 //! - an answer says that it was cut where more matched than a helper ranks, and a
-//!   substring with no trigram is looked for nowhere (26A, R1).
+//!   substring with no trigram is looked for nowhere (26A, R1);
+//! - a file read while its plan changes is read again (28A, the line review).
 //!
 //! `F5`, the owner of the search functions held by the policies, is in `table_owner.rs`.
 
@@ -14,6 +16,7 @@ use fvoci_model::dav::library_item::{
 };
 use fvoci_model::paper::{PaperVisibilityKind, ParsedBibEntry};
 use fvoci_model::{Block, BlockType, WorkspaceRole, new_id};
+use fvoci_store::StoreError;
 use fvoci_store::dav::{DavRestoreOutcome, DavTrashTarget};
 use fvoci_store::paper::{NewPaperCitation, prepare_pages_for_storage};
 
@@ -169,9 +172,9 @@ async fn a_job_is_ended_only_by_its_latest_claim() {
         .await
         .expect("claimed again, the lease having run out");
     assert_eq!((first.len(), again.len()), (1, 1));
-    let late = test.complete_library_ingest_job(&first[0], 3).await;
+    let late = test.complete_library_ingest_job(&first[0], 3, None).await;
     assert!(!late.expect("the late end"), "the first claim ends nothing");
-    let latest = test.complete_library_ingest_job(&again[0], 3).await;
+    let latest = test.complete_library_ingest_job(&again[0], 3, None).await;
     assert!(latest.expect("the end"), "the latest claim ends the job");
     test.teardown().await;
 }
@@ -434,5 +437,96 @@ async fn an_answer_says_it_was_cut_where_more_matched_than_were_ranked() {
         0,
         "every page holds `...`, and the helper looks for it nowhere"
     );
+    test.teardown().await;
+}
+
+/// A plan that changes while a file is read: the worker may have asked the old plan, and
+/// the skip it writes after the change finds the job queued again, not its own.
+#[tokio::test]
+async fn a_file_read_while_the_plan_changes_is_read_again() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_regrant").await;
+    let root = test.ensure_personal_root(&alice).await.expect("a root");
+    upload_dav_file(&test, &root.id, "regrant.pdf", &alice, 94).await;
+    let now = test.now_millis();
+    let running = test
+        .claim_library_ingest_jobs(now + 10, now + 60_000, 10)
+        .await
+        .expect("claimed");
+    assert_eq!(running.len(), 1);
+    let queued = test.requeue_plan_limited_ingest_jobs().await;
+    assert_eq!(queued.expect("queued again"), 1);
+    let late = test
+        .skip_library_ingest_job(&running[0], fvoci_model::paper::SkipReason::PlanLimit)
+        .await;
+    assert!(
+        !late.expect("the late skip"),
+        "the old plan's skip ends nothing"
+    );
+    let node = &running[0].dav_node_id;
+    let info = test.get_library_ingest_info(node).await.expect("info");
+    assert_eq!(info.status, fvoci_model::paper::IngestStatus::Pending);
+    let again = test
+        .claim_library_ingest_jobs(now + 20, now + 60_000, 10)
+        .await
+        .expect("claimed again");
+    assert_eq!(again.len(), 1);
+    assert!(again[0].attempts > running[0].attempts, "{again:?}");
+    test.teardown().await;
+}
+
+/// Sharing an item whose file is in its owner's Trash is refused and copies nothing (a
+/// file in the Trash is of no tree the share can hold, so it is not found): the item
+/// keeps its file and stays the owner's, so a restore brings the file back to it, and
+/// then it is shared with a copy of the file, as any item is.
+#[tokio::test]
+async fn an_item_whose_file_is_in_the_trash_is_not_shared() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_trash_share").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    let root = test.ensure_personal_root(&alice).await.expect("a root");
+    let file = upload_dav_file(&test, &root.id, "kept.pdf", &alice, 94).await;
+    let upsert = item(&alice, ZoteroLibraryId::User(1), "TRSH2345", Some(&file.id));
+    test.upsert_library_item(&upsert).await.expect("the item");
+    let keys = [(ZoteroLibraryId::User(1), upsert.item_key.clone())];
+    let share = async || {
+        let ws = PaperVisibilityKind::Workspace;
+        test.batch_set_library_visibility(&alice, &test.workspace_id, &keys, ws, CAP)
+            .await
+    };
+    let read = async || {
+        test.get_library_item(&alice, ZoteroLibraryId::User(1), &upsert.item_key)
+            .await
+            .expect("read")
+            .expect("the item")
+    };
+    test.delete_dav_node(&file.id, &alice, &FREE)
+        .await
+        .expect("delete");
+
+    let refused = share().await;
+    assert!(
+        matches!(&refused, Err(StoreError::NotFound(what)) if what == "dav_node"),
+        "{refused:?}"
+    );
+    assert_eq!(read().await.visibility, LibraryVisibility::Owner);
+    let shared = test
+        .list_library_items_in_workspace(&test.workspace_id)
+        .await
+        .expect("the shared items");
+    assert!(shared.is_empty(), "nothing is shared: {shared:?}");
+
+    let trash = DavTrashTarget::Personal(&alice);
+    let restored = test.restore_deleted_dav_node(trash, &file.id).await;
+    assert!(
+        matches!(restored, Ok(DavRestoreOutcome::Restored(_))),
+        "{restored:?}"
+    );
+    assert_eq!(read().await.dav_node_id.as_deref(), Some(file.id.as_str()));
+    let shared = share().await.expect("a restored file is shared");
+    assert_eq!(shared.updated.len(), 1, "{shared:?}");
+    let item = read().await;
+    let copy = item.dav_node_id.expect("the shared item's file");
+    assert_ne!(copy, file.id, "the workspace has a copy of its own");
     test.teardown().await;
 }

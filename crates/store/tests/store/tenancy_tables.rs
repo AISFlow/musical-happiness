@@ -601,13 +601,13 @@ async fn a_token_reaching(store: &Store, workspace_id: &str, user_id: &str) {
 }
 
 /// The document of a card's body that is edited together: an update logged, a version
-/// kept. The body names a block, which is a row of what bodies name.
+/// kept. The body names a block and cites a key: rows of what bodies name and cite.
 async fn a_body_edited_together(store: &Store, board_id: &str, user_id: &str) {
     let mut edited = fvoci_model::Block {
         id: new_id(),
         container_id: board_id.to_owned(),
         block_type: BlockType::Card,
-        body: crate::body_links::body_naming("kept", &[&new_id()]),
+        body: crate::body_links::body_naming("kept [@kim2026kept]", &[&new_id()]),
         ..fvoci_model::Block::default()
     };
     common::insert_blocks(store, std::slice::from_mut(&mut edited), user_id).await;

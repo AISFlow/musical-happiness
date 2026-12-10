@@ -96,8 +96,9 @@ pub(crate) const LAYERS: &[Layer] = &[
             "tower_layer",
             "tower_service",
             "utoipa_axum",
-            // The dates of HTTP headers.
+            // The dates of HTTP headers, and the parser behind axum's `Multipart`.
             "httpdate",
+            "multer",
             // The HTTP types that the client of the webhooks hands on under its name.
             "reqwest::header",
             "reqwest::Method",
@@ -113,7 +114,7 @@ pub(crate) const LAYERS: &[Layer] = &[
         name: "logic",
         owns: &[
             "fvoci_server::app",
-            // The client of the AI provider, as `search` and `webhook` are of theirs.
+            // The client of the AI assistant's provider, as `search` and `webhook` are of theirs.
             "fvoci_server::ai",
             "fvoci_server::auth",
             "fvoci_server::collab",
@@ -130,6 +131,7 @@ pub(crate) const LAYERS: &[Layer] = &[
             "fvoci_server::storage",
             "fvoci_server::webhook",
             "csv",
+            "csv_core",
             "encoding_rs",
             "lettre",
             "mail_builder",
@@ -181,8 +183,7 @@ pub(crate) const LAYERS: &[Layer] = &[
         owns: &["fvoci_webdav"],
         may_use: &["model"],
         handles: &[],
-        // Bytes in, bytes out: no file, socket, process, thread or runtime of std. The
-        // writer's `io::Write` is a sink in memory, which `quick-xml` writes into.
+        // Bytes in and out, no file, socket, process, thread or runtime: `io::Write` is in memory.
         unlayered: Some(&[
             "std::borrow::Cow",
             "std::collections::BTreeMap",
@@ -417,8 +418,7 @@ impl Sources {
         Ok(sources)
     }
 
-    /// Adds the file `file`, which is the module `module`, and answers the modules it
-    /// declares.
+    /// Adds the file `file`, which is the module `module`, and answers the modules it declares.
     fn add(&mut self, file: &str, module: &[String], source: &str) -> Result<Vec<Declared>> {
         let handles: Vec<&str> = LAYERS
             .iter()

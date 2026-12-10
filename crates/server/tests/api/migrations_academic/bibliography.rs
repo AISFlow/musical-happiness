@@ -114,3 +114,32 @@ async fn the_library_import_reads_endnote_xml_and_enw_too() {
     }
     ts.teardown().await;
 }
+
+#[tokio::test]
+async fn two_enw_records_whose_generated_keys_meet_are_two_items_the_second_with_a_free_key() {
+    let ts = Setup::native().start().await.init_basic().await;
+    // One author, year and first title word: one generated key; two DOIs: two papers.
+    let enw = "%0 Journal Article\n%A LeCun, Yann\n%T Deep learning\n%D 2015\n%R 10.1038/nature14539\n\n%0 Journal Article\n%A LeCun, Yann\n%T Deep networks revisited\n%D 2015\n%R 10.5555/deep-networks\n";
+    let upload_id = upload(&ts.client, "lecun.enw", enw.as_bytes()).await;
+    let committed = commit(&ts.client, &json!({ "uploadId": upload_id }))
+        .await
+        .value();
+    assert_eq!(
+        committed["summary"]["imported"]["references"], 2,
+        "{committed}"
+    );
+    let listed = ts
+        .client
+        .get(&format!("{TEST_WS}/library/items?scope=mine"))
+        .await
+        .value();
+    let mut keys: Vec<String> = listed["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["citekey"].as_str().map(str::to_owned))
+        .collect();
+    keys.sort();
+    assert_eq!(keys, ["lecun2015deep", "lecun2015deep-b"], "{listed}");
+    ts.teardown().await;
+}

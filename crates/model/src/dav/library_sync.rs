@@ -10,6 +10,7 @@ use crate::dav::library_item::{
     LIBRARY_KEY_MAX_CHARS, LIBRARY_MAX_AUTHORS, LIBRARY_TITLE_MAX_CHARS, LIBRARY_VENUE_MAX_CHARS,
     LibraryAuthor, ZoteroItemKey, ZoteroLibraryId,
 };
+use crate::paper::RekeyedItem;
 use crate::{RefusalReason, Refusals};
 
 /// Most characters of one part of an author's name (`family`, `given` or `literal`) a
@@ -368,6 +369,9 @@ pub struct LibrarySyncResult {
     pub deleted_annotations: usize,
     /// Number of upserted items resolved to an existing WebDAV `<KEY>.zip` node.
     pub linked_dav_nodes: usize,
+    /// The items whose citation key is not the one the batch brought: another item had
+    /// it, or it was no key, and the item has the next free one.
+    pub rekeyed: Vec<RekeyedItem>,
 }
 
 /// Stored bibliographic item paired with its Zotero sync state.

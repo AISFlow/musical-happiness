@@ -22,8 +22,12 @@ struct BoardSearchQuery {
     field: String,
 }
 
+/// The searches of a workspace: of its boards by their titles, and of what its content
+/// says ([`super::content_search`]).
 pub(super) fn routes() -> OpenApiRouter<App> {
-    OpenApiRouter::new().routes(routes!(handle_search_boards))
+    OpenApiRouter::new()
+        .routes(routes!(handle_search_boards))
+        .merge(super::content_search::routes())
 }
 
 /// Search the boards of a workspace

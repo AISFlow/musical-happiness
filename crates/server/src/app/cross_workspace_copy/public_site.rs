@@ -98,6 +98,11 @@ async fn snapshot_without_people(opened: &OpenedSite) -> Result<SourceSnapshot, 
     app.write_container_bodies(id).await?;
     let mut container = app.container(id).await?;
     container.hide_people();
+    // The site shows neither the container's own description nor its properties (it has
+    // a description of its own): the copy hands out none of them.
+    container.description.clear();
+    container.show_description = false;
+    container.properties.clear();
     let taken: &[BlockType] = match opened.kind {
         ContainerKind::Wiki => &[BlockType::Page],
         _ => &[BlockType::Card, BlockType::View],
