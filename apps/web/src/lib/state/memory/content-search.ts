@@ -3,7 +3,9 @@
  * the server answers `searchWorkspaceContent`.
  *
  * A word matches where its letters stand in the title or the body as they
- * are, whatever the case, as the server's database matches them. Found are
+ * are, whatever the case: the server matches the forms of the words instead
+ * (`환불 규정` finds `환불규정을`), and their letters where that finds too
+ * little. Found are
  * the cards and pages of the boards and wikis the reader reads (a role on it, or an open
  * wiki of the workspace they work in, as on the server), of no template,
  * and no card that is a template of its board. The snippet is one piece of
