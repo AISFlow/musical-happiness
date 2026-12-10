@@ -3,7 +3,9 @@
 //! fenced block, a span in backticks) is left as it is written.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::ops::Range;
 
 use super::super::markdown_text::escaped;
 use super::{Dialect, References};
@@ -29,20 +31,57 @@ pub(in super::super) fn inline(
             out.push_str(line);
             continue;
         }
-        let mut rest = line;
-        // A span between backticks is code; a backtick with none after it opens none.
-        while let Some(open) = rest.find('`') {
-            let Some(close) = rest[open + 1..].find('`') else {
-                break;
-            };
-            let end = open + 1 + close + 1;
-            prose(&mut out, &rest[..open], dialect, references, room);
-            out.push_str(&rest[open..end]);
-            rest = &rest[end..];
+        let mut written = 0;
+        for span in code_spans(line) {
+            prose(
+                &mut out,
+                &line[written..span.start],
+                dialect,
+                references,
+                room,
+            );
+            out.push_str(&line[span.clone()]);
+            written = span.end;
         }
-        prose(&mut out, rest, dialect, references, room);
+        prose(&mut out, &line[written..], dialect, references, room);
     }
     out
+}
+
+/// The spans of code in a line, as CommonMark reads them: a run of backticks opens one,
+/// and the next run of as many closes it, so a span may hold a run of another length; a
+/// run with none as long after it is text. Each run is looked at once, however many a
+/// line has.
+fn code_spans(line: &str) -> Vec<Range<usize>> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut at = 0;
+    while let Some(found) = line[at..].find('`') {
+        let start = at + found;
+        let length = line[start..]
+            .bytes()
+            .take_while(|&byte| byte == b'`')
+            .count();
+        runs.push((start, length));
+        at = start + length;
+    }
+    // The next run as long as each, found from the last run back.
+    let mut next = vec![None; runs.len()];
+    let mut latest: HashMap<usize, usize> = HashMap::new();
+    for (index, &(_, length)) in runs.iter().enumerate().rev() {
+        next[index] = latest.insert(length, index);
+    }
+    let mut spans = Vec::new();
+    let mut index = 0;
+    while let Some(&(start, length)) = runs.get(index) {
+        index = match next[index] {
+            Some(close) => {
+                spans.push(start..runs[close].0 + length);
+                close + 1
+            }
+            None => index + 1,
+        };
+    }
+    spans
 }
 
 /// [`inline`] for text that holds no code, written onto `out`. Each step copies the text

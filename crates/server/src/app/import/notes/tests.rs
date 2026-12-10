@@ -112,6 +112,12 @@ fn a_list_right_inside_a_list_nests_under_the_item_before_it() {
 }
 
 #[test]
+fn a_numbered_list_that_starts_at_zero_is_numbered_from_zero() {
+    let markdown = markdown_of(r#"<ol start="0"><li>zero</li><li>one</li></ol>"#);
+    assert_eq!(markdown, "0. zero\n1. one", "numbered, not bulleted");
+}
+
+#[test]
 fn what_follows_an_empty_enml_element_keeps_its_blocks() {
     // HTML does not close `<en-media/>`: what follows is read as inside it.
     let enml = r#"<en-note><en-media hash="a" type="application/pdf"/><h2>Notes</h2><ul><li>a</li></ul></en-note>"#;
@@ -292,6 +298,21 @@ async fn a_file_an_enex_note_shows_and_lacks_is_said_so() {
     assert_eq!(missing.count(), 1, "{warnings:?}");
 }
 
+#[tokio::test]
+async fn an_enex_is_one_export_and_nothing_after_it() {
+    let note = "<note><title>N</title><content><![CDATA[<en-note>x</en-note>]]></content></note>";
+    let enex = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<en-export>{note}</en-export><en-export>{note}</en-export>"
+    );
+    let path = std::env::temp_dir().join(format!("fvoci-enex-roots-{}.enex", new_id()));
+    std::fs::write(&path, enex).expect("write the .enex");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let read = read_enex(&path, &BundleLimits::default(), deadline).await;
+    std::fs::remove_file(&path).expect("remove the .enex");
+    let notes = read.map(|exported| exported.notes.len());
+    assert!(notes.is_err(), "an XML document has one root: {notes:?}");
+}
+
 #[test]
 fn enex_dates_are_utc_milliseconds() {
     assert_eq!(enex_time("20240131T235959Z"), Some(1_706_745_599_000));
@@ -381,6 +402,31 @@ fn roam_marks_leave_code_and_addresses_as_written() {
     assert_eq!(
         after, "```js x```\n*after* ((x))",
         "a fence closed on its line"
+    );
+}
+
+#[test]
+fn a_span_of_code_is_closed_only_by_a_run_of_as_many_backticks() {
+    let roam = |text: &str| inline(text, Dialect::Roam, &References::new(), &mut unbounded());
+    assert_eq!(
+        roam("`` __a__ ` #[[t]] `` __b__"),
+        "`` __a__ ` #[[t]] `` *b*",
+        "one span, which holds a backtick"
+    );
+    assert_eq!(
+        roam("a ` __c__ `` d"),
+        "a ` *c* `` d",
+        "runs of two lengths, each with none as long after it: no code"
+    );
+    // Runs of 1, 2, … backticks, each of its own length: none is code, and each is
+    // looked at once.
+    let runs: String = (1..2_000)
+        .map(|n| format!("{} __x__ ", "`".repeat(n)))
+        .collect();
+    assert_eq!(
+        roam(&runs),
+        runs.replace("__x__", "*x*"),
+        "no run closes another"
     );
 }
 
