@@ -12,7 +12,7 @@
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { humanFileSize } from '$lib/logic/format.ts';
-  import { importProblem } from '$lib/state/import-problem.ts';
+  import { importRefused } from '$lib/state/import-refusal.ts';
   import type { Problem, Workspace } from '$lib/state/workspace.svelte.ts';
 
   let { workspace }: { workspace: Workspace } = $props();
@@ -73,7 +73,7 @@
       return m.app_problem_import_invalid();
     }
     if (problem.action === 'import' && error?.status === 429) {
-      return importProblem(error, () => m.import_problem_server_busy());
+      return importRefused(error);
     }
     switch (problem.action) {
       // Answered 404: a page somebody else deleted meanwhile, taken off the tree.

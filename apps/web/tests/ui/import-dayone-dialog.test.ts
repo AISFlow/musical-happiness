@@ -51,7 +51,7 @@ describe('a Day One import the server refuses', () => {
 
   it("says an import of the reader's is still running, not that the file is wrong", async () => {
     const said = await importRefusedWith(new BackendError(429, { reason: 'import_running' }));
-    expect(said).toBe(m.import_problem_busy());
+    expect(said).toBe(m.app_problem_import_running());
   });
 
   it('asks to check the file only when the server could not read it', async () => {

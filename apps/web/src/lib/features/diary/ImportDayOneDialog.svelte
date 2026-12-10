@@ -7,7 +7,7 @@
   import { isBackendError } from '$lib/state/backend.ts';
   import type { DiaryStore } from '$lib/state/diary.svelte.ts';
   import { whileHere } from '$lib/state/here.ts';
-  import { importProblem } from '$lib/state/import-problem.ts';
+  import { importRefused } from '$lib/state/import-refusal.ts';
   import type { ImportSummary } from '$lib/state/import-types.ts';
   import type { BackendError } from '$lib/state/problems.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -36,7 +36,7 @@
     if (error?.status === 507 || error?.reason === 'storage_full') {
       return m.app_problem_storage_full();
     }
-    if (error?.status === 429) return importProblem(error, () => m.import_problem_server_busy());
+    if (error?.status === 429) return importRefused(error);
     if (error?.status === 413) return m.app_problem_import_too_big();
     if (error?.status === 400) return m.diary_import_dayone_failed();
     return m.app_problem_import();
