@@ -12,9 +12,7 @@ mod commit;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use fvoci_model::{
-    BlobKey, MAX_UPLOAD_PARTS, SignedUpload, UploadPurpose, new_id,
-};
+use fvoci_model::{BlobKey, MAX_UPLOAD_PARTS, SignedUpload, UploadPurpose, new_id};
 
 use super::TusCreateRequest;
 use crate::app::App;
@@ -239,24 +237,7 @@ impl App {
             }
         };
         let put = if parts == 1 {
-            let signed = bucket
-                .sign_new_object(
-                    &upload.path,
-                    req.size,
-                    &upload.content_type,
-                    instant_of(now),
-                )
-                .await;
-            match signed {
-                Ok(put) => Some(put),
-                Err(error) => {
-                    // Not left open to count against the user's uploads for an hour.
-                    if let Err(cancel) = self.cancel_signed_upload(user_id, &upload.id).await {
-                        tracing::warn!(error = %cancel, "an unsigned upload stayed open");
-                    }
-                    return Err(error.into());
-                }
-            }
+            Some(self.sign_whole_put(bucket, &upload, req.size, now).await?)
         } else {
             None
         };
@@ -267,6 +248,30 @@ impl App {
             put,
             put_expires_at,
         })
+    }
+
+    /// Signs the `PUT` of `upload`, a file of one part and `size` bytes just opened at
+    /// `now`; one that cannot be signed is given up, not left to count against the
+    /// user's uploads for an hour.
+    async fn sign_whole_put(
+        &self,
+        bucket: &S3Files,
+        upload: &SignedUpload,
+        size: u64,
+        now: i64,
+    ) -> Result<SignedRequest, AppError> {
+        let signed = bucket
+            .sign_new_object(&upload.path, size, &upload.content_type, instant_of(now))
+            .await;
+        match signed {
+            Ok(put) => Ok(put),
+            Err(error) => {
+                if let Err(cancel) = self.cancel_signed_upload(&upload.user_id, &upload.id).await {
+                    tracing::warn!(error = %cancel, "an unsigned upload stayed open");
+                }
+                Err(error.into())
+            }
+        }
     }
 
     /// Lets go of what was made for `upload` before its row could be: its upload in
@@ -424,7 +429,10 @@ mod tests {
 
     #[test]
     fn a_file_is_cut_into_parts_of_the_blob_part_length() {
-        assert_eq!(usize::try_from(PART_BYTES), Ok(fvoci_model::BLOB_PART_BYTES));
+        assert_eq!(
+            usize::try_from(PART_BYTES),
+            Ok(fvoci_model::BLOB_PART_BYTES)
+        );
         assert_eq!(part_count(1), 1);
         assert_eq!(part_count(PART_BYTES), 1);
         assert_eq!(part_count(PART_BYTES + 1), 2);

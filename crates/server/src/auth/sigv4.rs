@@ -335,8 +335,7 @@ mod tests {
                 ("if-none-match", "*"),
             ],
         };
-        let url =
-            presign_s3(&key, &request, Duration::from_mins(5), suite_time()).expect("signed");
+        let url = presign_s3(&key, &request, Duration::from_mins(5), suite_time()).expect("signed");
         let query = sorted(url.split_once('?').expect("a query").1);
         for expected in [
             "partNumber=1",
