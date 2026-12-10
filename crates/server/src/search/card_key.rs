@@ -1,6 +1,7 @@
 //! Exact project unique card ID (`#LAB-42` / `LAB-42`) search helpers.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use fvoci_model::card_key::{format_card_key, parse_card_key, parse_hash_card_key};
 use fvoci_model::search::HitKind;
@@ -41,14 +42,14 @@ pub(super) fn hash_key_match(
 }
 
 /// Resolves exact bare `PREFIX-N` card hits on readable boards matching `prefix`, checked
-/// via `App::container_access`, to prepend ahead of full-text matches.
+/// via `App::container_access`, to prepend ahead of full-text matches: the cards asked
+/// in a turn of the searches by `by` (`App::card_numbers_in_turn`).
 pub(super) async fn bare_key_hits(
     app: &App,
-    user_id: &str,
-    workspace_id: &str,
+    (user_id, workspace_id): (&str, &str),
     asked: &Asked,
-    readable: &[Container],
-    theirs: &HashSet<String>,
+    (readable, theirs): (&[Container], &HashSet<String>),
+    by: Instant,
 ) -> Result<Vec<SearchHit>, AppError> {
     if !asked.sources.finds_numbers() {
         return Ok(Vec::new());
@@ -69,10 +70,8 @@ pub(super) async fn bare_key_hits(
         return Ok(Vec::new());
     }
     let board_ids: Vec<&str> = boards.keys().copied().collect();
-    let cards = app
-        .store()
-        .cards_by_number_on_containers(&board_ids, Some(number), asked.limit)
-        .await?;
+    // Boxed: a turn's future is large, and so would the search's be.
+    let cards = Box::pin(app.card_numbers_in_turn(&board_ids, number, asked.limit, by)).await?;
     let mut hits = Vec::new();
     for card in cards {
         if hits.len() >= asked.limit {
@@ -118,15 +117,14 @@ pub(super) struct PreparedKeySearch {
     pub(super) leading: Vec<SearchHit>,
 }
 
-/// Applies `#PREFIX-N` narrowing or resolves leading bare `PREFIX-N` card hits.
+/// Applies `#PREFIX-N` narrowing or resolves leading bare `PREFIX-N` card hits, by `by`.
 pub(super) async fn prepare_key_search(
     app: &App,
-    user_id: &str,
-    workspace_id: &str,
+    (user_id, workspace_id): (&str, &str),
     asked: &Asked,
     readable: &[Container],
-    theirs: HashSet<String>,
-    trip_ids: Vec<String>,
+    (theirs, trip_ids): (HashSet<String>, Vec<String>),
+    by: Instant,
 ) -> Result<PreparedKeySearch, AppError> {
     if let Some(matched) = hash_key_match(asked, readable, &theirs) {
         return Ok(PreparedKeySearch {
@@ -136,7 +134,8 @@ pub(super) async fn prepare_key_search(
             leading: Vec::new(),
         });
     }
-    let leading = bare_key_hits(app, user_id, workspace_id, asked, readable, &theirs).await?;
+    let leading =
+        bare_key_hits(app, (user_id, workspace_id), asked, (readable, &theirs), by).await?;
     Ok(PreparedKeySearch {
         theirs,
         trip_ids,

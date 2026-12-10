@@ -157,7 +157,7 @@ impl App {
             return Ok(Vec::new());
         }
         let mut readable = if asked.sources.blocks.is_some() {
-            self.readable(user_id, workspace_id, asked).await?
+            self.readable(user_id, workspace_id, asked, by).await?
         } else {
             Readable::default()
         };
@@ -201,6 +201,7 @@ impl App {
         user_id: &str,
         workspace_id: &str,
         asked: &Asked,
+        by: std::time::Instant,
     ) -> Result<Readable, AppError> {
         let containers = self
             .containers_for_user_and_workspace(user_id, workspace_id, PublicContainers::OpenToRead)
@@ -223,12 +224,11 @@ impl App {
         }
         let plan = prepare_key_search(
             self,
-            user_id,
-            workspace_id,
+            (user_id, workspace_id),
             asked,
             &containers,
-            theirs,
-            trips,
+            (theirs, trips),
+            by,
         )
         .await?;
         Ok(Readable {
@@ -287,10 +287,10 @@ impl App {
                 if remaining == 0 {
                     break;
                 }
-                let trip_hits = self
-                    .store()
-                    .search_trip_content(workspace_id, batch, &words, remaining)
-                    .await?;
+                // Boxed: a turn's future is large, and so would the search's be.
+                let trip_hits =
+                    Box::pin(self.trips_in_turn(workspace_id, batch, &words, remaining, by))
+                        .await?;
                 found.extend(trip_hits);
             }
             found.truncate(asked.limit);

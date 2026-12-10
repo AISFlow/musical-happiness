@@ -275,6 +275,7 @@ mod rooms_snapshots;
 mod rooms_teams;
 mod routines;
 mod search;
+mod search_bounds;
 mod search_database;
 mod search_database_size;
 mod search_engines;

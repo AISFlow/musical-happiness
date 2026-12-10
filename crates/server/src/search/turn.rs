@@ -1,5 +1,6 @@
 //! The papers asked of the database as the bodies are: in one of the turns of the
-//! searches of the database that run at once, by the search's time.
+//! searches of the database that run at once, by the search's time; and so the content
+//! of the trips, and the cards asked for by their key (`LAB-42`).
 //!
 //! A search of the papers holds a connection of the pool while its statements run, as a
 //! search of the bodies does, and the pool serves everything else too: it waits for one
@@ -14,6 +15,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use fvoci_model::paper::PaperScope;
+use fvoci_model::{Block, SearchHit};
 use fvoci_store::StoreError;
 use fvoci_store::paper::{PaperSearchInput, PaperSearchResult};
 
@@ -119,6 +121,59 @@ impl App {
                         limit: asked.limit,
                         by,
                     })
+                    .await
+            })
+            .await
+    }
+}
+
+impl App {
+    /// The content of `trips` of `workspace_id` that has every word of `words`, at most
+    /// `limit`, asked as [`App::papers_in_turn`] asks the papers.
+    ///
+    /// # Errors
+    ///
+    /// As [`Search::in_turn`].
+    pub(crate) async fn trips_in_turn(
+        &self,
+        workspace_id: &str,
+        trips: &[String],
+        words: &[String],
+        limit: usize,
+        by: Instant,
+    ) -> Result<Vec<SearchHit>, AppError> {
+        let store = self.store().clone();
+        let (workspace_id, trips, words) =
+            (workspace_id.to_owned(), trips.to_vec(), words.to_vec());
+        self.search()
+            .in_turn(by, async move {
+                store
+                    .search_trip_content(&workspace_id, &trips, &words, limit, by)
+                    .await
+            })
+            .await
+    }
+
+    /// The cards of number `number` on `boards`, at most `limit`, asked as
+    /// [`App::papers_in_turn`] asks the papers.
+    ///
+    /// # Errors
+    ///
+    /// As [`Search::in_turn`].
+    pub(crate) async fn card_numbers_in_turn(
+        &self,
+        boards: &[&str],
+        number: u32,
+        limit: usize,
+        by: Instant,
+    ) -> Result<Vec<Block>, AppError> {
+        let store = self.store().clone();
+        let boards: Vec<String> = boards.iter().map(|&board| board.to_owned()).collect();
+        self.search()
+            .in_turn(by, async move {
+                let boards: Vec<&str> = boards.iter().map(String::as_str).collect();
+                store
+                    .cards_by_number_by(&boards, Some(number), limit, by)
                     .await
             })
             .await
