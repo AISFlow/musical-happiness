@@ -4,13 +4,14 @@
 //! turned on again works as before. A site whose address another site took while it was
 //! in the trash, of another organization too, comes back without one. Emptying the
 //! trash takes them with the board, and a site taken down while its board goes there
-//! stays down. A form that comes back is again the form its cards were sent through.
+//! stays down. A form that comes back is again the form its cards were sent through,
+//! and a body that comes to embed one of its synced blocks meanwhile embeds it.
 
 use std::time::Duration;
 
 use fvoci_model::{
-    BoardFormPatch, ContainerKinds, ContainerVisibility, FormSubmission, PublicLinkChange,
-    PublicSite, new_id,
+    BlockType, BoardFormPatch, ContainerKind, ContainerKinds, ContainerVisibility, FormSubmission,
+    PublicLinkChange, PublicSite, new_id,
 };
 use fvoci_store::{OpenForm, StoreError, Taken};
 use sqlx::Connection;
@@ -18,6 +19,9 @@ use sqlx::Connection;
 use crate::board_forms::{board, form, send};
 use crate::boards::new_board;
 use crate::common::{self, TestStore};
+use crate::synced_blocks::{
+    doc_body, embedders, embedding, make_container_and_block, make_synced, write_body,
+};
 
 /// A token of an intake form: at least 32 characters (`board_forms_token_check`).
 const TOKEN: &str = "a-form-token-that-is-long-enough-for-the-check";
@@ -384,6 +388,58 @@ async fn a_site_taken_down_while_its_board_goes_to_the_trash_does_not_come_back(
         back.is_some(),
         !took_down,
         "a site the take-down says is down stays down: {back:?}"
+    );
+    test.teardown().await;
+}
+
+/// A body that comes to embed a synced block of a board while the board comes back from
+/// the trash embeds it, whichever of the two is first: the write of the body, held past
+/// where it puts down what it embeds, commits after the restore reads the bodies.
+#[tokio::test]
+async fn a_body_that_embeds_a_synced_block_while_its_board_comes_back_keeps_it() {
+    let test = common::setup().await;
+    let ann = common::user(&test, "ann").await;
+    let ws = test.workspace_id.clone();
+    let (source, _) =
+        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &ann).await;
+    let (_, page) =
+        make_container_and_block(&test, &ws, ContainerKind::Wiki, BlockType::Page, &ann).await;
+    let synced = make_synced(&test, &source, Some(&doc_body("Racing")), &ann)
+        .await
+        .id;
+    test.delete_container(&source.id, &ann)
+        .await
+        .expect("the source to the trash");
+    // The write of the page is held at its row of the search, after its usages.
+    let mut holder = common::connect_past_the_store(&test.database_connection()).await;
+    let mut held = holder.begin().await.expect("a transaction");
+    sqlx::query("SELECT 1 FROM search_blocks WHERE block_id = $1::uuid FOR UPDATE")
+        .bind(&page.id)
+        .execute(&mut *held)
+        .await
+        .expect("the page's row of the search is held");
+    let writing = tokio::spawn({
+        let (store, page, user) = (test.store.clone(), page.id.clone(), ann.clone());
+        let body = embedding(&synced);
+        async move { write_body(&store, &page, body, &user).await }
+    });
+    until_waiting(&test, 1, || false).await;
+    let restoring = tokio::spawn({
+        let (store, board, user) = (test.store.clone(), source.id.clone(), ann.clone());
+        async move { store.undelete_container(&board, &user).await }
+    });
+    until_waiting(&test, 2, || restoring.is_finished()).await;
+    held.commit().await.expect("the page is let go");
+    writing.await.expect("the write ends");
+    restoring
+        .await
+        .expect("the restore ends")
+        .expect("the source back");
+
+    assert_eq!(
+        embedders(&test, &ws, &synced).await,
+        [page.id.clone()],
+        "the page embeds the synced block that came back"
     );
     test.teardown().await;
 }

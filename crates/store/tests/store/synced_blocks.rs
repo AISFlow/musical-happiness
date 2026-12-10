@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::common;
 
-fn doc_body(text: &str) -> Body {
+pub(crate) fn doc_body(text: &str) -> Body {
     Body::from_stored(serde_json::json!({
         "type": "doc",
         "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]
@@ -24,7 +24,7 @@ fn doc_body(text: &str) -> Body {
 }
 
 /// A body that embeds the synced block `id` below a line of text.
-fn embedding(id: &str) -> Body {
+pub(crate) fn embedding(id: &str) -> Body {
     Body::from_stored(serde_json::json!({
         "type": "doc",
         "content": [
@@ -44,7 +44,7 @@ fn is_restrict_violation(err: &StoreError) -> bool {
     }
 }
 
-async fn make_container_and_block(
+pub(crate) async fn make_container_and_block(
     store: &Store,
     workspace_id: &str,
     kind: ContainerKind,
@@ -75,7 +75,7 @@ async fn make_container_and_block(
 }
 
 /// Makes a synced block owned by `source` with `body`, which must be made.
-async fn make_synced(
+pub(crate) async fn make_synced(
     store: &Store,
     source: &Container,
     body: Option<&Body>,
@@ -99,7 +99,7 @@ async fn make_synced(
 }
 
 /// Gives the block `block_id` the body `body`.
-async fn write_body(store: &Store, block_id: &str, body: Body, user_id: &str) {
+pub(crate) async fn write_body(store: &Store, block_id: &str, body: Body, user_id: &str) {
     let patch = BlockPatch {
         body: BodyChange::Set(body),
         ..BlockPatch::default()
@@ -111,7 +111,11 @@ async fn write_body(store: &Store, block_id: &str, body: Body, user_id: &str) {
 }
 
 /// The blocks, sorted, that the store says embed `synced_block_id`.
-async fn embedders(store: &Store, workspace_id: &str, synced_block_id: &str) -> Vec<String> {
+pub(crate) async fn embedders(
+    store: &Store,
+    workspace_id: &str,
+    synced_block_id: &str,
+) -> Vec<String> {
     let mut ids: Vec<String> = store
         .get_synced_block(workspace_id, synced_block_id)
         .await

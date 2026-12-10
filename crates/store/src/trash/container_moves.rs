@@ -17,6 +17,7 @@ use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::files;
 use crate::members;
+use crate::synced_blocks::KeptSyncedBlocks;
 
 pub(crate) async fn delete_container(
     scope: &mut Scope<'_>,
@@ -112,8 +113,8 @@ pub(crate) async fn undelete_container(
     let deletion_id = row.id(3)?;
     let places: Vec<StoredPlace> = from_json(&row, 4, "places")?;
     let mut trip_snapshot = decode_trip_snapshot(&row, 5)?;
-    let synced_blocks =
-        crate::synced_blocks::KeptSyncedBlocks::from_stored(row.json(6, "synced_blocks")?)?;
+    // With their turns, before anything of the board is written: see `taken`.
+    let synced_blocks = KeptSyncedBlocks::taken(scope, row.json(6, "synced_blocks")?).await?;
 
     let now = scope.now_millis();
     let trashed_at = container.deleted_at.take();

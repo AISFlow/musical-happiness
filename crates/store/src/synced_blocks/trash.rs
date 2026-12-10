@@ -51,8 +51,24 @@ impl KeptSyncedBlocks {
         (!self.0.is_empty()).then_some(self)
     }
 
+    /// Reads what the column holds, as [`Self::from_stored`] does, and takes the turns
+    /// of these synced blocks `Alone` ([`take_turns`]): a restore does before it writes
+    /// anything, so that a body written meanwhile that embeds one is committed before the
+    /// restore reads the bodies, or reads the synced block back after.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::from_stored`], and [`StoreError::Database`] if a
+    /// statement fails.
+    pub(crate) async fn taken(scope: &mut Scope<'_>, value: Value) -> Result<Self, StoreError> {
+        let kept = Self::from_stored(value)?;
+        let ids: Vec<&str> = kept.0.iter().map(|synced| synced.id.as_str()).collect();
+        take_turns(scope, &ids, Turn::Alone).await?;
+        Ok(kept)
+    }
+
     /// Reads what the column holds: `null` for none.
-    pub(crate) fn from_stored(value: Value) -> Result<Self, StoreError> {
+    fn from_stored(value: Value) -> Result<Self, StoreError> {
         if value.is_null() {
             return Ok(Self::default());
         }
@@ -108,6 +124,48 @@ pub(crate) async fn keep_for_trash(
         synced.embedded_in = usages.remove(&synced.id).unwrap_or_default();
     }
     Ok(KeptSyncedBlocks(kept))
+}
+
+/// How a transaction takes the turns of synced blocks ([`take_turns`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Turn {
+    /// A write of a body that embeds them: it waits only for a restore of them.
+    Shared,
+    /// A restore that brings them back: it waits for the writes under way.
+    Alone,
+}
+
+/// Takes the turns of the synced blocks of `ids` until the transaction ends, one by one
+/// in the order of their identifiers: an advisory lock keyed by each. A restore of a
+/// container takes those of its synced blocks `Alone` before it writes anything, and a
+/// write of a body that embeds some takes theirs `Shared` before it puts down that it
+/// embeds them. So of the two, the one that comes second reads what the first
+/// committed: the body that came to embed a synced block, or the synced block that came
+/// back, and the usage is put down either way. Writes never wait for each other, and a
+/// restore holds nothing an edit waits for when it takes them (the row of its trash).
+///
+/// # Errors
+///
+/// Returns [`StoreError::Database`] if a statement fails, past the transaction's
+/// `lock_timeout` among them.
+pub(crate) async fn take_turns(
+    scope: &mut Scope<'_>,
+    ids: &[&str],
+    turn: Turn,
+) -> Result<(), StoreError> {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let function = match turn {
+        Turn::Shared => "pg_advisory_xact_lock_shared",
+        Turn::Alone => "pg_advisory_xact_lock",
+    };
+    for id in ids {
+        let mut sql = scope.sql(["SELECT ", function, "(hashtext('synced_blocks'), hashtext("]);
+        sql.bind(id).push("))");
+        scope.fetch_optional(sql).await?;
+    }
+    Ok(())
 }
 
 /// Brings back the synced blocks `container`, just restored with its blocks, kept in
