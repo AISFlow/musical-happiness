@@ -5,15 +5,27 @@
 //! a multiple of that: about 21 times its length into a [`serde_json::Value`], as a
 //! document and a message to the MCP endpoint are decoded. Nothing else bounds how many
 //! are decoded together. So a body takes a [`Permit`] of its account's as what it has
-//! sent passes 64 KiB, whatever length it declares: a body is large for what it sends,
-//! not for what it says it will. It holds the permit until its handler has answered.
+//! sent passes 64 KiB (the line), whatever length it declares: a body is large for what
+//! it sends, not for what it says it will. It holds the permit until its handler has
+//! answered.
 //!
-//! Until it has arrived whole, a body that holds a permit must keep coming: a pause of
-//! more than [`LARGE_BODY_IDLE`], or less than [`LARGE_BODY_RATE`] on average once
-//! [`LARGE_BODY_GRACE`] has passed, gives the permit back at once, and the request is
-//! answered 408 (`request_too_slow`). So the time a body may hold a permit follows its
-//! length, and a sender that stalls or drips holds one for seconds; one whose client is
-//! gone ([`ClientGone`]) gives it back at once.
+//! A body must keep coming until it has arrived whole, or it is cut off with 408
+//! (`request_too_slow`) and gives its permit back at once:
+//!
+//! - It may pause for no more than [`LARGE_BODY_IDLE`], below the line or past it.
+//! - Below it, holding no permit, it must reach the line within [`LARGE_BODY_GRACE`] and
+//!   the second its 64 KiB take at [`LARGE_BODY_RATE`]: a body cannot wait there.
+//! - Past it, from the moment it took its permit, it must have come at
+//!   [`LARGE_BODY_RATE`] on average, counting the 64 KiB before the line, which give it a
+//!   second in hand. Its account's grace gives one of its bodies at a time
+//!   [`LARGE_BODY_GRACE`] more, and at most half the server's permits are lent a grace at
+//!   once. A body that falls behind its second in hand needs the grace, and its account
+//!   has none for [`LARGE_BODY_GRACE_COOLDOWN`] after it ends.
+//!
+//! So a permit costs whoever keeps it 64 KiB a second however its requests are sent,
+//! but for an account's grace: ten seconds for one of its bodies, once in 71. A body
+//! whose client is gone ([`ClientGone`]) gives its permit back at once. What the bound
+//! costs in numbers is said where it is configured ([`crate::config::large_bodies`]).
 //!
 //! One account holds at most `max_concurrent_large_bodies_per_account` permits, so that
 //! it cannot take the whole server's `max_concurrent_large_bodies`. A body that finds
@@ -32,16 +44,19 @@ use super::limits::UNAUTHENTICATED_BODY_LIMIT;
 use crate::config::large_bodies::LargeBodySettings;
 use crate::error::AppError;
 
-/// The longest a body that holds a permit may send nothing: a sender that stalls gives
-/// the permit back after this, whatever length it declared.
+/// The longest a body may send nothing, below the line or past it.
 pub(crate) const LARGE_BODY_IDLE: Duration = Duration::from_secs(5);
 
-/// How long a body that holds a permit has before it must have kept
-/// [`LARGE_BODY_RATE`]: the shortest time a body that drips holds a permit.
+/// How far behind [`LARGE_BODY_RATE`] an account's grace lets one of its bodies fall,
+/// and how long a body below the line has to reach it, besides the second its 64 KiB
+/// take at that rate.
 pub(crate) const LARGE_BODY_GRACE: Duration = Duration::from_secs(10);
 
-/// The slowest a body that holds a permit may come on average, past 64 KiB, in bytes a
-/// second (512 kbit/s): 12 MiB may take up to about 3 minutes 20 seconds.
+/// How long an account has no grace after a body of its needed it.
+pub(crate) const LARGE_BODY_GRACE_COOLDOWN: Duration = Duration::from_secs(60);
+
+/// The slowest a body may come on average, in bytes a second (512 kbit/s): 12 MiB may
+/// take 3 minutes 12 seconds, and 10 seconds more on its account's grace.
 pub(crate) const LARGE_BODY_RATE: u64 = 64 * 1024;
 
 /// The `Retry-After` of a refusal, in seconds: a body is decoded in well under one.
@@ -50,7 +65,13 @@ const RETRY_AFTER_SECONDS: u64 = 1;
 /// Why no code that holds the lock of [`LargeBodies`] panics, so that it is never poisoned.
 const NEVER_POISONED: &str = "the counts of the permits are changed without a panic";
 
-/// The permits for large bodies: how many the server and each account hold.
+/// How long `bytes` of a body take at [`LARGE_BODY_RATE`].
+fn at_the_floor(bytes: u64) -> Duration {
+    Duration::from_micros(bytes.saturating_mul(1_000_000) / LARGE_BODY_RATE)
+}
+
+/// The permits for large bodies: how many the server and each account hold, and the
+/// accounts' graces.
 #[derive(Debug)]
 pub(crate) struct LargeBodies {
     /// How many one account may hold at once.
@@ -60,13 +81,26 @@ pub(crate) struct LargeBodies {
     held: Mutex<Held>,
 }
 
-/// The permits given out.
+/// The permits given out, and the graces lent and spent.
 #[derive(Debug, Default)]
 struct Held {
     /// By every account.
     total: usize,
     /// By each account that holds any, by its user's identifier.
     by_account: HashMap<String, usize>,
+    /// How many graces are lent.
+    lent: usize,
+    /// The accounts whose grace is lent or spent, by their users' identifiers.
+    graces: HashMap<String, Grace>,
+}
+
+/// An account's grace, where it has not got it to lend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Grace {
+    /// Lent to one of its bodies.
+    Lent,
+    /// Spent by one of its bodies, until then.
+    Spent(Instant),
 }
 
 impl LargeBodies {
@@ -80,13 +114,16 @@ impl LargeBodies {
         }
     }
 
-    /// Takes a permit for a body of `account`, the identifier of the user who sends it.
+    /// Takes a permit for a body of `account`, the identifier of the user who sends it,
+    /// with the account's grace where it has it to lend and fewer than half the server's
+    /// permits are lent one.
     ///
     /// # Errors
     ///
     /// Returns 429 (`large_bodies_busy`, with `Retry-After`) where the account or the
     /// server holds as many permits as it may.
     pub(crate) fn take(self: &Arc<Self>, account: &str) -> Result<Permit, AppError> {
+        let now = Instant::now();
         let mut held = self.held.lock().expect(NEVER_POISONED);
         let of_account = held.by_account.get(account).copied().unwrap_or(0);
         if held.total >= self.server || of_account >= self.per_account {
@@ -94,10 +131,39 @@ impl LargeBodies {
         }
         held.total += 1;
         *held.by_account.entry(account.to_owned()).or_default() += 1;
+        let to_lend = match held.graces.get(account) {
+            None => true,
+            Some(Grace::Spent(until)) => *until <= now,
+            Some(Grace::Lent) => false,
+        };
+        let graced = to_lend && held.lent < self.server.div_ceil(2);
+        if graced {
+            held.lent += 1;
+            held.graces.insert(account.to_owned(), Grace::Lent);
+        }
         Ok(Permit {
             bodies: Arc::clone(self),
             account: account.to_owned(),
+            graced,
         })
+    }
+
+    /// Takes back the grace `account` lent, spent until `spent` where its body needed
+    /// it. Graces spent that have come back are forgotten.
+    fn give_grace_back(&self, account: &str, spent: Option<Instant>) {
+        let mut held = self.held.lock().expect(NEVER_POISONED);
+        held.lent = held.lent.saturating_sub(1);
+        match spent {
+            None => {
+                held.graces.remove(account);
+            }
+            Some(until) => {
+                let now = Instant::now();
+                held.graces
+                    .retain(|_, grace| !matches!(grace, Grace::Spent(back) if *back <= now));
+                held.graces.insert(account.to_owned(), Grace::Spent(until));
+            }
+        }
     }
 
     /// How many permits are held, by every account.
@@ -113,6 +179,8 @@ impl LargeBodies {
 pub(crate) struct Permit {
     bodies: Arc<LargeBodies>,
     account: String,
+    /// Whether it came with its account's grace.
+    graced: bool,
 }
 
 impl Drop for Permit {
@@ -128,12 +196,37 @@ impl Drop for Permit {
     }
 }
 
-/// The large body of one request whose account may send one: the permit it took once it
-/// passed 64 KiB, and how it has come since.
+/// Why a body was cut off before it came whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cut {
+    /// It fell behind its pace: answered 408 (`request_too_slow`), once what is left of
+    /// it has been read and thrown away.
+    Slow,
+    /// Its client is gone: answered 400, with nothing left to read.
+    Gone,
+}
+
+impl From<Cut> for AppError {
+    fn from(cut: Cut) -> Self {
+        match cut {
+            Cut::Slow => Self::request_too_slow(),
+            Cut::Gone => Self::bad_request("the client went away before its request body came"),
+        }
+    }
+}
+
+/// The body of one request whose account may send a large one: how it has come, and the
+/// permit it took once it passed the line.
 #[derive(Debug)]
 pub(crate) struct AccountBody {
     bodies: Arc<LargeBodies>,
     account: String,
+    /// When it was first waited for.
+    started: Option<Instant>,
+    /// When its last bytes came.
+    last: Option<Instant>,
+    /// How many bytes came.
+    read: u64,
     held: Option<Pace>,
     /// Cancelled once the request's client is gone, where the request tells.
     gone: Option<CancellationToken>,
@@ -142,13 +235,13 @@ pub(crate) struct AccountBody {
 /// A permit a body holds, and how the body has come since it took it.
 #[derive(Debug)]
 struct Pace {
-    _permit: Permit,
+    permit: Permit,
     /// When the body took the permit.
     taken: Instant,
-    /// When the last piece of the body came.
-    last: Instant,
-    /// How many bytes of the body came past 64 KiB.
+    /// How many bytes of the body came past the line.
     past: u64,
+    /// Whether the body still has its account's grace to give back.
+    owes_grace: bool,
 }
 
 impl AccountBody {
@@ -157,6 +250,9 @@ impl AccountBody {
         Self {
             bodies,
             account,
+            started: None,
+            last: None,
+            read: 0,
             held: None,
             gone: None,
         }
@@ -168,57 +264,61 @@ impl AccountBody {
         self.gone = Some(gone.clone());
     }
 
-    /// Counts the body as read up to `length` bytes, as each piece comes: past 64 KiB it
-    /// takes its permit, unless it holds it already.
+    /// Counts the body as read up to `length` bytes, as each piece comes: past the line
+    /// it takes its permit, unless it holds it already.
     ///
     /// # Errors
     ///
     /// As [`LargeBodies::take`].
     pub(crate) fn read_up_to(&mut self, length: u64) -> Result<(), AppError> {
+        let now = Instant::now();
+        if length > self.read {
+            self.read = length;
+            self.last = Some(now);
+        }
         let Some(past) = length
             .checked_sub(UNAUTHENTICATED_BODY_LIMIT.0)
             .filter(|past| *past > 0)
         else {
             return Ok(());
         };
-        let now = Instant::now();
-        match &mut self.held {
-            Some(pace) => {
-                pace.last = now;
-                pace.past = past;
-            }
-            None => {
-                self.held = Some(Pace {
-                    _permit: self.bodies.take(&self.account)?,
-                    taken: now,
-                    last: now,
-                    past,
-                });
-            }
+        if let Some(pace) = &mut self.held {
+            pace.past = past;
+            return Ok(());
         }
+        let permit = self.bodies.take(&self.account)?;
+        self.held = Some(Pace {
+            owes_grace: permit.graced,
+            permit,
+            taken: now,
+            past,
+        });
         Ok(())
     }
 
-    /// Waits for `piece`, the next piece of the body: while the body holds its permit, no
-    /// longer than its pace allows, nor once its client is gone.
+    /// Settles the account's grace now that the body has come whole: it keeps its permit
+    /// until its handler has answered, but needs no more grace.
+    pub(crate) fn arrived(&mut self) {
+        if let Some(pace) = &mut self.held {
+            pace.settle(Instant::now());
+        }
+    }
+
+    /// Waits for `piece`, the next piece of the body: no longer than its pace allows, nor
+    /// once its client is gone.
     ///
     /// # Errors
     ///
-    /// Returns 408 (`request_too_slow`) for a body that fell behind its pace, and 400 for
+    /// Returns [`Cut::Slow`] for a body that fell behind its pace, and [`Cut::Gone`] for
     /// one whose client is gone.
-    pub(crate) async fn wait_for<T>(&self, piece: impl Future<Output = T>) -> Result<T, AppError> {
-        let Some(pace) = &self.held else {
-            return Ok(piece.await);
-        };
-        let paced = tokio::time::timeout_at(pace.deadline(), piece);
+    pub(crate) async fn wait_for<T>(&mut self, piece: impl Future<Output = T>) -> Result<T, Cut> {
+        let paced = tokio::time::timeout_at(self.deadline(), piece);
         let Some(gone) = &self.gone else {
-            return paced.await.map_err(|_elapsed| AppError::request_too_slow());
+            return paced.await.map_err(|_elapsed| Cut::Slow);
         };
         tokio::select! {
-            piece = paced => piece.map_err(|_elapsed| AppError::request_too_slow()),
-            () = gone.cancelled() => Err(AppError::bad_request(
-                "the client went away before its request body came",
-            )),
+            piece = paced => piece.map_err(|_elapsed| Cut::Slow),
+            () = gone.cancelled() => Err(Cut::Gone),
         }
     }
 
@@ -227,17 +327,61 @@ impl AccountBody {
     pub(crate) fn give_back(&mut self) {
         self.held = None;
     }
+
+    /// When the body is cut off unless more of it has come: a pause of
+    /// [`LARGE_BODY_IDLE`], or where it falls behind its pace.
+    fn deadline(&mut self) -> Instant {
+        let started = *self.started.get_or_insert_with(Instant::now);
+        let idle = self.last.unwrap_or(started) + LARGE_BODY_IDLE;
+        let paced = match &self.held {
+            Some(pace) => pace.deadline(),
+            None => {
+                started.checked_add(LARGE_BODY_GRACE + at_the_floor(UNAUTHENTICATED_BODY_LIMIT.0))
+            }
+        };
+        paced.map_or(idle, |paced| idle.min(paced))
+    }
 }
 
 impl Pace {
-    /// The pause of [`LARGE_BODY_IDLE`] after the last piece, or where the body would
-    /// fall under [`LARGE_BODY_RATE`] past [`LARGE_BODY_GRACE`], whichever comes first.
-    fn deadline(&self) -> Instant {
-        let idle = self.last + LARGE_BODY_IDLE;
-        let kept = Duration::from_millis(self.past.saturating_mul(1000) / LARGE_BODY_RATE);
-        self.taken
-            .checked_add(LARGE_BODY_GRACE.saturating_add(kept))
-            .map_or(idle, |paced| idle.min(paced))
+    /// Where the body falls behind [`LARGE_BODY_RATE`] since it took its permit, counting
+    /// the 64 KiB before the line, with its account's grace where it was lent it.
+    fn deadline(&self) -> Option<Instant> {
+        let grace = if self.permit.graced {
+            LARGE_BODY_GRACE
+        } else {
+            Duration::ZERO
+        };
+        self.taken.checked_add(grace.saturating_add(self.kept()))
+    }
+
+    /// How long what the body sent, the 64 KiB before the line with it, keeps it at the
+    /// floor since it took its permit.
+    fn kept(&self) -> Duration {
+        at_the_floor(UNAUTHENTICATED_BODY_LIMIT.0.saturating_add(self.past))
+    }
+
+    /// Gives the account's grace back, if the body was lent it, as the body ends at
+    /// `end`: spent for [`LARGE_BODY_GRACE_COOLDOWN`] where the body was behind the floor
+    /// then, and so needed it.
+    fn settle(&mut self, end: Instant) {
+        if !std::mem::replace(&mut self.owes_grace, false) {
+            return;
+        }
+        let behind = self
+            .taken
+            .checked_add(self.kept())
+            .is_some_and(|kept| end > kept);
+        let spent = behind.then(|| end + LARGE_BODY_GRACE_COOLDOWN);
+        self.permit
+            .bodies
+            .give_grace_back(&self.permit.account, spent);
+    }
+}
+
+impl Drop for Pace {
+    fn drop(&mut self) {
+        self.settle(Instant::now());
     }
 }
 

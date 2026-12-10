@@ -1,8 +1,9 @@
 //! Limits on the size of request bodies.
 //!
 //! A body over the limit is refused with 413, the limit and the reason
-//! `request_too_large`, before any handler runs and without being kept in memory. A
-//! large body of a route that takes a session first takes a permit
+//! `request_too_large`, before any handler runs and without being kept in memory. A body
+//! of an account's, to a route that takes a session, takes a permit as what it has sent
+//! passes 64 KiB, and must keep a pace below that line and past it
 //! ([`large_bodies`](super::large_bodies)).
 
 use std::sync::Arc;
@@ -18,7 +19,7 @@ use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt as _;
 
 use super::ClientGone;
-use super::large_bodies::{AccountBody, LargeBodies};
+use super::large_bodies::{AccountBody, Cut, LargeBodies};
 use super::session::{claims_session, session_of};
 use crate::app::App;
 use crate::auth::api_token;
@@ -45,7 +46,7 @@ pub(crate) const WEBSOCKET_MESSAGE_LIMIT: usize = 64 * 1024;
 const DISCARD_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// How long a refused body is read for before the refusal is sent regardless.
-const DISCARD_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const DISCARD_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The largest request body, in bytes, that the routes behind [`limit_request_body`]
 /// read.
@@ -256,17 +257,18 @@ pub(crate) async fn limit_request_body(
     }
 }
 
-/// Reads a request body of at most `limit` bytes. Where `large` is given, a body that
-/// passes [`UNAUTHENTICATED_BODY_LIMIT`] takes its permit as it does, and must then keep
-/// its pace until it has arrived whole ([`large_bodies`](super::large_bodies)).
+/// Reads a request body of at most `limit` bytes. Where `large` is given, the body must
+/// keep its pace until it has arrived whole, and takes its permit as it passes
+/// [`UNAUTHENTICATED_BODY_LIMIT`] ([`large_bodies`](super::large_bodies)).
 ///
 /// # Errors
 ///
 /// Returns 413 (`request_too_large`) for a body over the limit, 429
-/// (`large_bodies_busy`) where no permit is free, 408 (`request_too_slow`) for a large
-/// body that fell behind its pace, and 400 for a body that cannot be read. What is left
-/// of a body refused for its size or for a permit is read and thrown away first
-/// ([`discard`]), unless the client waits to send it, and without its permit.
+/// (`large_bodies_busy`) where no permit is free, 408 (`request_too_slow`) for a body
+/// that fell behind its pace, and 400 for a body that cannot be read or whose client is
+/// gone. What is left of a body refused for its size, a permit or its pace is read and
+/// thrown away first ([`discard`]), unless the client waits to send it, and without its
+/// permit.
 async fn read_body(
     headers: &HeaderMap,
     body: Body,
@@ -286,18 +288,26 @@ async fn read_body(
     let small = UNAUTHENTICATED_BODY_LIMIT.0;
     let room = |length: u64| usize::try_from(length.min(limit)).unwrap_or(0);
     let mut read = BytesMut::with_capacity(room(declared.unwrap_or(0).min(small)));
-    loop {
-        let chunk = match large.as_deref() {
-            Some(large) => large.wait_for(stream.next()).await?,
-            None => stream.next().await,
+    let (refused, discarded) = loop {
+        let next = match large.as_deref_mut() {
+            Some(large) => large.wait_for(stream.next()).await,
+            None => Ok(stream.next().await),
         };
-        let Some(chunk) = chunk else {
-            return Ok(read.freeze());
+        let chunk = match next {
+            Ok(Some(chunk)) => chunk.map_err(|error| {
+                tracing::debug!(%error, "a request body could not be read");
+                AppError::bad_request("the request body could not be read")
+            })?,
+            Ok(None) => {
+                if let Some(large) = large.as_deref_mut() {
+                    large.arrived();
+                }
+                return Ok(read.freeze());
+            }
+            // A client still sending reads the answer only once it has sent the rest.
+            Err(Cut::Slow) => break (AppError::from(Cut::Slow), 0),
+            Err(cut @ Cut::Gone) => return Err(cut.into()),
         };
-        let chunk = chunk.map_err(|error| {
-            tracing::debug!(%error, "a request body could not be read");
-            AppError::bad_request("the request body could not be read")
-        })?;
         let length = byte_count(read.len()).saturating_add(byte_count(chunk.len()));
         let refused = match large.as_deref_mut() {
             _ if length > limit => Some(too_large(limit)),
@@ -305,18 +315,19 @@ async fn read_body(
             None => None,
         };
         if let Some(error) = refused {
-            if let Some(large) = large.as_deref_mut() {
-                large.give_back();
-            }
-            drop(read);
-            discard(stream, byte_count(chunk.len())).await;
-            return Err(error);
+            break (error, byte_count(chunk.len()));
         }
         if let Some(declared) = declared.filter(|_| length > small) {
             read.reserve(room(declared).saturating_sub(read.len()));
         }
         read.extend_from_slice(&chunk);
+    };
+    if let Some(large) = large {
+        large.give_back();
     }
+    drop(read);
+    discard(stream, discarded).await;
+    Err(refused)
 }
 
 /// The refusal of a body of more than `limit` bytes.
@@ -375,114 +386,4 @@ pub(crate) async fn discard(mut leftover: impl Leftover, mut discarded: u64) {
 }
 
 #[cfg(test)]
-mod tests {
-    use axum::Router;
-    use axum::body::Bytes;
-    use axum::http::StatusCode;
-    use axum::middleware;
-    use axum::routing::post;
-    use tower::ServiceExt as _;
-
-    use super::*;
-
-    /// A route that answers with the length of the body it was given.
-    fn limited(limit: u64) -> Router {
-        Router::new()
-            .route(
-                "/",
-                post(|body: Bytes| async move { body.len().to_string() }),
-            )
-            .layer(middleware::from_fn_with_state(
-                BodyLimit(limit),
-                limit_request_body,
-            ))
-    }
-
-    async fn answer(router: Router, request: Request) -> (StatusCode, String) {
-        let response = router.oneshot(request).await.expect("the router answers");
-        let status = response.status();
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .expect("the body is read");
-        (status, String::from_utf8_lossy(&body).into_owned())
-    }
-
-    #[tokio::test]
-    async fn a_body_up_to_the_limit_reaches_the_handler_whole() {
-        for length in [0, 1, 15, 16] {
-            let request = Request::post("/")
-                .body(Body::from(vec![b'x'; length]))
-                .expect("a valid request");
-            let (status, body) = answer(limited(16), request).await;
-            assert_eq!(status, StatusCode::OK, "{length} bytes: {body}");
-            assert_eq!(body, length.to_string(), "the handler got every byte");
-        }
-    }
-
-    #[tokio::test]
-    async fn a_body_that_declares_more_than_the_limit_is_refused_without_being_kept() {
-        let request = Request::post("/")
-            .header(CONTENT_LENGTH, "17")
-            .body(Body::from(vec![b'x'; 17]))
-            .expect("a valid request");
-        let (status, body) = answer(limited(16), request).await;
-        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
-        let error: fvoci_model::Problem = serde_json::from_str(&body).expect("an error body");
-        assert_eq!(error.problem_type, "/problems/request-too-large");
-        assert_eq!(error.reason.as_deref(), Some("request_too_large"));
-        assert_eq!(error.limit, Some(16), "the answer names the limit");
-    }
-
-    /// A client that asked first, with `Expect: 100-continue`, is answered without its
-    /// body being read: reading would tell it to send what is then thrown away.
-    #[tokio::test]
-    async fn a_client_that_waits_for_continue_is_refused_without_being_read() {
-        let polled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let seen = std::sync::Arc::clone(&polled);
-        let chunks = futures_util::stream::poll_fn(move |_| {
-            seen.store(true, std::sync::atomic::Ordering::SeqCst);
-            std::task::Poll::Ready(None::<Result<Bytes, std::io::Error>>)
-        });
-        let request = Request::post("/")
-            .header(CONTENT_LENGTH, "1000")
-            .header(EXPECT, "100-continue")
-            .header("Authorization", "Bearer a-token")
-            .body(Body::from_stream(chunks))
-            .expect("a valid request");
-        let (status, body) = answer(limited(16), request).await;
-        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
-        assert!(
-            !polled.load(std::sync::atomic::Ordering::SeqCst),
-            "the body was not asked for"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_body_longer_than_what_is_thrown_away_is_refused_all_the_same() {
-        // Twice the amount that is discarded, in pieces, without a declared length.
-        let pieces = usize::try_from(2 * DISCARD_LIMIT / 65_536).expect("a small number");
-        let chunks = futures_util::stream::iter(
-            (0..pieces).map(|_| Ok::<_, std::io::Error>(Bytes::from(vec![b'x'; 65_536]))),
-        );
-        let request = Request::post("/")
-            .body(Body::from_stream(chunks))
-            .expect("a valid request");
-        let (status, body) = answer(limited(16), request).await;
-        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
-    }
-
-    #[tokio::test]
-    async fn a_body_that_declares_no_length_is_refused_once_it_passes_the_limit() {
-        // A stream has no length to declare.
-        let chunks = futures_util::stream::iter(
-            (0..4).map(|_| Ok::<_, std::io::Error>(Bytes::from(vec![b'x'; 8]))),
-        );
-        let request = Request::post("/")
-            .body(Body::from_stream(chunks))
-            .expect("a valid request");
-        let (status, body) = answer(limited(16), request).await;
-        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
-        let error: fvoci_model::Problem = serde_json::from_str(&body).expect("an error body");
-        assert_eq!(error.limit, Some(16), "the answer names the limit");
-    }
-}
+mod tests;

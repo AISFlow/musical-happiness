@@ -6,6 +6,19 @@ use serde::Deserialize;
 /// The default of `max_concurrent_large_bodies`: decoding a body of 12 MiB into a JSON
 /// tree took 268.4 MB (21.3 times its length), and its buffer holds up to 16 MiB more (a
 /// body that declares no length grows it by doubling), so eight take up to about 2.3 GB.
+///
+/// What keeping them costs a sender (`api::large_bodies`): a body that holds a permit
+/// must come at 64 KiB a second on average (0.5 Mbit/s), counting the 64 KiB before it
+/// took it, however its requests are sent; a request that takes a permit again pays
+/// those 64 KiB for each second it holds it. The one exception is an account's grace,
+/// ten seconds more for one of its bodies at a time, and none for 60 seconds once a body
+/// needed it: 64 KiB keep a permit for 11 seconds once in 71. So one permit costs at
+/// least about 59.5 KiB a second kept by one account, and all eight at least about 476
+/// KiB a second (3.9 Mbit/s) kept by four. As no more than half the permits are lent a
+/// grace at once, more accounts do not make it much cheaper: at least about 279 KiB a
+/// second (2.3 Mbit/s), four permits at the floor and four on graces, however many.
+/// A body that has come whole keeps its permit while its handler answers, which no
+/// floor bounds: an AI route takes up to 25 seconds, for an AI call each.
 pub(crate) const DEFAULT_MAX_CONCURRENT_LARGE_BODIES: u32 = 8;
 
 /// The default of `max_concurrent_large_bodies_per_account`: two, so that one account
