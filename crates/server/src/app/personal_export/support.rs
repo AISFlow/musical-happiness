@@ -85,23 +85,40 @@ impl PersonalExportLimiter {
 /// Deduplicates cleaned UTF-8 NFC archive path segments within a directory.
 #[derive(Default)]
 pub(super) struct UniqueNames {
+    /// Every name given, in lower case: two names that differ in case alone are one.
     used: HashSet<String>,
+    /// For a name given more than once (in lower case), the number its next ` (n)` is
+    /// tried from: every number below it is given already, so a directory of many files
+    /// of one name looks at each number once, not at all of them for each file.
+    next: HashMap<String, u32>,
+    /// How many names were tried, for the test that counts them.
+    #[cfg(test)]
+    tried: u64,
 }
 
 impl UniqueNames {
     pub(super) fn claim(&mut self, raw: &str, fallback: &str) -> String {
         let base = clean_segment(raw, fallback);
         let key = base.to_lowercase();
-        if self.used.insert(key) {
+        #[cfg(test)]
+        {
+            self.tried += 1;
+        }
+        if self.used.insert(key.clone()) {
             return base;
         }
-        for n in 2_u32.. {
-            let candidate = format!("{base} ({n})");
+        let next = self.next.entry(key).or_insert(2);
+        loop {
+            let candidate = format!("{base} ({next})");
+            *next = next.saturating_add(1);
+            #[cfg(test)]
+            {
+                self.tried += 1;
+            }
             if self.used.insert(candidate.to_lowercase()) {
                 return candidate;
             }
         }
-        base
     }
 }
 
@@ -199,6 +216,35 @@ mod tests {
         assert!(
             is_portable_path(&format!("boards/{first}/{second}.md")),
             "deduplicated path portable"
+        );
+    }
+
+    #[test]
+    fn many_files_of_one_name_try_each_number_once() {
+        let mut names = UniqueNames::default();
+        let files = 4_000_u64;
+        for _ in 0..files {
+            names.claim("Daily", "untitled");
+        }
+        assert_eq!(
+            names.tried,
+            2 * files - 1,
+            "a name, then one number for each file after the first"
+        );
+        assert_eq!(names.claim("Daily", "untitled"), "Daily (4001)");
+    }
+
+    #[test]
+    fn a_title_that_reads_as_a_numbered_name_keeps_every_name_unique() {
+        let mut names = UniqueNames::default();
+        let given: Vec<String> = ["x", "x (2)", "X", "x", "x (2)", "x (3)"]
+            .into_iter()
+            .map(|title| names.claim(title, "untitled"))
+            .collect();
+        assert_eq!(
+            given,
+            ["x", "x (2)", "X (3)", "x (4)", "x (2) (2)", "x (3) (2)"],
+            "the names as the directory gives them, one by one"
         );
     }
 }

@@ -411,7 +411,7 @@ async fn the_archive_holds_the_journals_courses_and_trips_the_member_reads() {
         )
         .await,
     );
-    let bench = json!({"title": "Bench notes", "recordedAt": RECORDED, "tags": ["lab", "#Bench"],
+    let bench = json!({"title": "Bench notes", "recordedAt": RECORDED + 250, "tags": ["lab", "#Bench"],
                        "body": doc("Measured twice")});
     let bench = made(client, &format!("{own_ws}/journals/{own}/entries"), &bench).await;
     let untitled = json!({"recordedAt": RECORDED + 3_600_000, "body": doc("Untitled thought")});
@@ -432,7 +432,7 @@ async fn the_archive_holds_the_journals_courses_and_trips_the_member_reads() {
     let bench_file = entry(&own_log, "2026-12-08-0930-Bench notes.md");
     let expected = format!(
         "---\ntitle: \"Bench notes\"\ncreated: {}\nupdated: {}\nid: \"{}\"\n\
-         recordedAt: 2026-12-08T09:30:00Z\ntags: [\"lab\",\"bench\"]\n\
+         recordedAt: 2026-12-08T09:30:00.250Z\ntags: [\"lab\",\"bench\"]\n\
          createdBy: \"{}\"\nmodifiedBy: \"{}\"\n---\n\n# Bench notes\n\nMeasured twice\n",
         utc(&bench["createdAt"]),
         utc(&bench["updatedAt"]),

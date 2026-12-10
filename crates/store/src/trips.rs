@@ -4,7 +4,7 @@
 //! (`snapshot`), its trash snapshot and restore, its copy, search, Today, and the import
 //! of a workbook (`import`).
 
-pub(crate) mod expenses;
+mod expenses;
 mod guards;
 mod import;
 mod links;
