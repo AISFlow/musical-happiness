@@ -191,7 +191,10 @@ impl Tool {
             Self::PaperExportBibliography => {
                 "The caller's library items as BibTeX or RIS text: those the given citation keys \
                  name, or every item of a scope (all, mine or shared; at most 1,000). Values are \
-                 NFC with LaTeX's special characters escaped in BibTeX."
+                 NFC with LaTeX's special characters escaped in BibTeX. The text holds at most \
+                 64 KiB, cut after its last whole entry: count is how many entries it holds, \
+                 total how many there are, truncated whether some were left out."
+            }
             Self::ListJournals => {
                 "List the journals (`kind: \"journal\"`) the caller can read in the workspace. \
                  Never returns personal diaries (`kind: \"diary\"`)."

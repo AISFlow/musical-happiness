@@ -49,6 +49,7 @@ const ATOMS = new Set([
   'image',
   'file',
   'blockMath',
+  'bookmarkCard',
   'horizontalRule',
   'mention',
   'reference',

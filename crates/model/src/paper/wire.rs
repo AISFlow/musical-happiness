@@ -118,6 +118,23 @@ pub struct BatchVisibilityRequest {
 pub struct BatchVisibilityResponse {
     /// Number of caller-owned library items updated.
     pub updated: usize,
+    /// The items shared under a new citation key: their key was another shared item's in
+    /// the workspace, which `[@key]` there goes on naming.
+    pub rekeyed: Vec<RekeyedItem>,
+}
+
+/// An item shared under a new citation key, and the key it had.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RekeyedItem {
+    /// Zotero library identifier (`users/<id>` or `groups/<id>`).
+    pub library_id: String,
+    /// 8-character Zotero item key.
+    pub item_key: String,
+    /// The key it had.
+    pub from: String,
+    /// The key it has now.
+    pub to: String,
 }
 
 /// Character offset range inside a snippet string (`0..snippet.chars().count()`).

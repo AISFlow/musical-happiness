@@ -465,6 +465,7 @@ impl Store {
             let existing = lock_existing_bib_matches_in_tx(scope, owner_id, &valid).await?;
             let (imported, updated, upserts) =
                 plan_bib_upserts(owner_id, &default_vis, &valid, existing)?;
+            crate::paper::citekeys::take_turns_of(scope, owner_id, &upserts).await?;
             let mut view_keys: Vec<(ZoteroLibraryId, ZoteroItemKey)> = Vec::new();
             for (at, upsert) in upserts.into_iter().enumerate() {
                 let analyzed = match analyses.get(at) {

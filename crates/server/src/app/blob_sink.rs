@@ -5,6 +5,7 @@
 //! - Tracks incremental SHA-256, atomic storage reservation, and content deduplication,
 //!   and cleans up multipart/temp/reservation on drop.
 
+pub(crate) mod cover;
 mod dav;
 mod finalize;
 

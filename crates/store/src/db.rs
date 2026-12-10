@@ -2,6 +2,12 @@
 //!
 //! [`Sql`] builds the text and collects the parameters, [`Scope`] runs it on one
 //! connection, and [`Row`] reads the result.
+//!
+//! What reaches the database as SQL text is held to `&'static str` by these types, and
+//! `clippy.toml` refuses the `leak`s that would make one of a string at run time. One
+//! door stays open to safe code: a string borrowed from a `static` filled at run time
+//! (`LazyLock`, `OnceLock`) is `&'static` too, and no lint refuses it; none is here, and
+//! review keeps it so.
 
 use std::sync::atomic::AtomicBool;
 

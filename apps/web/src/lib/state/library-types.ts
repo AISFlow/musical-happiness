@@ -152,8 +152,17 @@ export interface BatchVisibilityRequest {
   visibility: PaperVisibilityKind;
 }
 
+/** An item shared under a new citation key: its key was another shared item's there. */
+export interface RekeyedItem {
+  libraryId: string;
+  itemKey: string;
+  from: string;
+  to: string;
+}
+
 export interface BatchVisibilityResponse {
   updated: number;
+  rekeyed: RekeyedItem[];
 }
 
 export interface IngestIdentifierRequest {

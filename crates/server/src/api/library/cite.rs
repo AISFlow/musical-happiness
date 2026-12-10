@@ -220,6 +220,7 @@ async fn handle_export_block_bibliography(
     let format = format_of(&query.format)?;
     let ws = citing(ws);
     let block = cited_block(&ws, &container_id, &block_id).await?;
+    let _slot = ws.app.start_export(&ws.caller.user_id)?;
     let written = ws
         .app
         .cited_bibliography(reader_of(&ws), block.body.as_ref(), format)
@@ -234,11 +235,11 @@ async fn handle_export_block_bibliography(
 
 /// Export a page or a card for Overleaf
 ///
-/// A ZIP of one folder, named after the page: `page.md`, the page in Markdown as the
-/// caller reads it with every `[@a; @b]` written `\cite{a,b}` (`[@a, p. 3]` as
-/// `\cite[p.~3]{a}`), a `main.tex` that reads it with the `markdown` package, and
-/// `references.bib` of the items cited that the caller sees. Names are NFC and marked as
-/// UTF-8 in the ZIP.
+/// A ZIP of one folder, named after the page: `page.tex`, the page in LaTeX as the
+/// caller reads it, every character of its text escaped, with every `[@a; @b]` written
+/// `\cite{a,b}` (`[@a, p. 3]` as `\cite[p. 3]{a}`; the locators of several keys are not
+/// written), a `main.tex` that reads it, and `references.bib` of the items cited that the
+/// caller sees. Names are NFC and marked as UTF-8 in the ZIP.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/containers/{containerId}/blocks/{blockId}/overleaf",

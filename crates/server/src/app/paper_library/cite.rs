@@ -159,29 +159,47 @@ impl App {
     }
 
     /// How many cards and pages of `readable` cite each of `rows` in their text, for the
-    /// rows whose keys name them for the reader.
+    /// rows whose keys name them for the reader; a block that cites the row by a citation
+    /// attached to it too is not counted again, as the row's detail lists it once.
     pub(crate) async fn inline_backlink_counts(
         &self,
         reader: PaperReader<'_>,
         rows: &[VisibleLibraryItemRow],
         readable: &[String],
     ) -> Result<HashMap<ItemId, u32>, AppError> {
-        let keys: Vec<Citekey> = rows
+        let mut keys: Vec<Citekey> = rows
             .iter()
             .filter_map(|row| row.item.citekey.as_deref()?.parse().ok())
             .collect();
+        keys.sort_unstable_by_key(Citekey::folded);
+        keys.dedup_by_key(|key| key.folded());
         if keys.is_empty() || readable.is_empty() {
             return Ok(HashMap::new());
         }
         let resolved = self.cited_rows(reader, &keys).await?;
-        let counts = self.store().count_inline_backlinks(&keys, readable).await?;
-        Ok(keys
-            .iter()
+        let ids: Vec<(Citekey, ItemId)> = keys
+            .into_iter()
             .filter_map(|key| {
-                let row = named(&resolved, key)?;
-                let count = counts.get(&key.folded())?;
-                Some((item_id(row), *count))
+                let id = item_id(named(&resolved, &key)?);
+                Some((key, id))
             })
+            .collect();
+        let named_items: Vec<(Citekey, [&str; 3])> = ids
+            .iter()
+            .map(|(key, (owner, library, item))| {
+                (
+                    key.clone(),
+                    [owner.as_str(), library.as_str(), item.as_str()],
+                )
+            })
+            .collect();
+        let counts = self
+            .store()
+            .count_inline_backlinks(&named_items, readable)
+            .await?;
+        Ok(ids
+            .into_iter()
+            .filter_map(|(key, id)| Some((id, *counts.get(&key.folded())?)))
             .collect())
     }
 

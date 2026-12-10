@@ -69,6 +69,53 @@ fn blocks_of(links: &[Value]) -> Vec<&str> {
         .collect()
 }
 
+/// Cited by a citation attached to `card_id` too, the card is one backlink of `item_key`,
+/// as the paper's detail lists it.
+async fn cited_by_an_attached_citation_too(client: &Client, card_id: &str, item_key: &str) {
+    client
+        .post(
+            &format!("{TEST_WS}/cards/{card_id}/citations"),
+            &json!({"itemKey": item_key, "page": 2}),
+        )
+        .await
+        .check_created();
+    assert_eq!(
+        backlinks(client, item_key).await.len(),
+        1,
+        "one backlink of the card"
+    );
+    let listed: Value = client
+        .get(&format!("{TEST_WS}/library/items"))
+        .await
+        .ok_json();
+    assert_eq!(listed["items"][0]["backlinkCount"], 1, "{listed}");
+}
+
+/// `sharer`'s `item_key`, whose key `vaswani2017attention` `reader`'s `theirs` has shared
+/// already, is shared under the next key and says so: `[@vaswani2017attention]` goes on
+/// naming `theirs` for everyone.
+async fn shared_under_a_taken_key(reader: &Client, sharer: &Client, theirs: &str, item_key: &str) {
+    let answer: Value = sharer
+        .post(
+            &format!("{TEST_WS}/library/visibility"),
+            &json!({"items": [{"libraryId": "users/1", "itemKey": item_key}], "visibility": "workspace"}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(
+        answer["rekeyed"],
+        json!([{"libraryId": "users/1", "itemKey": item_key,
+            "from": "vaswani2017attention", "to": "vaswani2017attention-b"}]),
+        "{answer}"
+    );
+    let after = resolved(reader, "vaswani2017attention").await;
+    assert_eq!(
+        after["citations"][0]["item"]["itemKey"],
+        json!(theirs),
+        "{after}"
+    );
+}
+
 async fn open_board_with(ts: &TestServer, editor: &Client) -> String {
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
@@ -140,6 +187,7 @@ async fn a_key_names_only_what_its_reader_sees() {
         .await
         .ok_json();
     assert_eq!(listed["items"][0]["backlinkCount"], 1, "{listed}");
+    cited_by_an_attached_citation_too(alice, card_id, &alices).await;
 
     let bib = bob
         .get(&format!(
@@ -154,13 +202,14 @@ async fn a_key_names_only_what_its_reader_sees() {
         "her private key takes nothing"
     );
 
-    alice
+    let answer: Value = alice
         .post(
             &format!("{TEST_WS}/library/visibility"),
             &json!({"items": [{"libraryId": "users/1", "itemKey": alices}], "visibility": "workspace"}),
         )
         .await
-        .check_ok();
+        .ok_json();
+    assert_eq!(answer["rekeyed"], json!([]), "no other is shared under it");
     let shared = resolved(bob, "vaswani2017attention").await;
     // Both items have the key; Bob's own is private, Alice's is the workspace's.
     assert_eq!(
@@ -182,6 +231,8 @@ async fn a_key_names_only_what_its_reader_sees() {
         "{}",
         bib.text()
     );
+    let bobs_key = bobs[0]["itemKey"].as_str().expect("key");
+    shared_under_a_taken_key(alice, bob, &alices, bobs_key).await;
     ts.teardown().await;
 }
 
@@ -371,6 +422,24 @@ fn entry(zip: &[u8], name: &str) -> String {
     text
 }
 
+/// The page of a bundle: its citations as `\cite`, the `%` commenting nothing out, and
+/// nothing of its text TeX.
+fn page_is_latex_of_its_own(page: &str) {
+    assert!(
+        page.contains("Accuracy rose 5\\% \\cite[p. 3]{kim2026costs} and R \\& D \\#2 x\\_1"),
+        "{page}"
+    );
+    assert!(page.contains("\\cite{kim2026costs,missing1}"), "{page}");
+    for command in ["\\input", "\\immediate", "\\write18", "\\markdown"] {
+        assert!(!page.contains(command), "{command} in {page}");
+    }
+    assert!(
+        page.contains("\\textbackslash{}input\\textbraceleft{}/etc/passwd"),
+        "{page}"
+    );
+    assert!(!page.contains('\u{E000}'), "{page}");
+}
+
 fn header<'a>(response: &'a ApiResponse, name: &str) -> &'a str {
     response.headers[name].to_str().expect("a header")
 }
@@ -395,7 +464,7 @@ async fn bibliographies_escape_and_the_overleaf_bundle_cites() {
     let text = bib.text();
     assert!(
         text.contains(
-            "Costs of 100\\% \\& \\$5 \\{x\\}\\_y \\#1 \\textbackslash{}input\\{/etc/passwd\\}"
+            "Costs of 100\\% \\& \\$5 \\textbraceleft{}x\\textbraceright{}\\_y \\#1 \\textbackslash{}input\\textbraceleft{}/etc/passwd\\textbraceright{}"
         ),
         "{text}"
     );
@@ -427,7 +496,10 @@ async fn bibliographies_escape_and_the_overleaf_bundle_cites() {
         .await
         .created_json();
     let page_id = page["id"].as_str().expect("id").to_owned();
-    let body = cites("Costs [@kim2026costs, p. 3] and [@kim2026costs; @missing1].");
+    let body = cites(
+        "Accuracy rose 5% [@kim2026costs, p. 3] and R & D #2 x_1^2 ~$3 {a} \\input{/etc/passwd} \
+         \\immediate\\write18{rm -rf ~} [@kim2026costs; @missing1].",
+    );
     alice
         .patch(
             &format!("{pages}/{page_id}"),
@@ -449,18 +521,13 @@ async fn bibliographies_escape_and_the_overleaf_bundle_cites() {
         assert!(name.starts_with("연구 노트/"), "{name}");
         assert_ne!(flag & 0x0800, 0, "{name} is marked as UTF-8");
     }
-    let markdown = entry(&bundle.body, "연구 노트/page.md");
-    assert!(
-        markdown.contains("\\cite[p. 3]{kim2026costs}"),
-        "{markdown}"
-    );
-    assert!(
-        markdown.contains("\\cite{kim2026costs,missing1}"),
-        "{markdown}"
-    );
-    assert!(!markdown.contains('\u{E000}'), "{markdown}");
+    page_is_latex_of_its_own(&entry(&bundle.body, "연구 노트/page.tex"));
     let main = entry(&bundle.body, "연구 노트/main.tex");
     assert!(main.contains("\\bibliography{references}"), "{main}");
+    assert!(
+        main.contains("\\input{page}") && !main.contains("markdown"),
+        "{main}"
+    );
     let references = entry(&bundle.body, "연구 노트/references.bib");
     assert!(
         references.contains("@article{kim2026costs,"),
@@ -518,10 +585,37 @@ async fn the_mcp_tools_resolve_and_export_for_their_user() {
             .expect("text")
             .contains("{vaswani2017attention,")
     );
+    assert_eq!(
+        (written["total"].clone(), written["truncated"].clone()),
+        (json!(1), json!(false))
+    );
     let nothing = called(&theirs, "paper_export_bibliography", &export).await;
     assert_eq!(
         (nothing["count"].clone(), nothing["text"].clone()),
         (json!(0), json!(""))
     );
+
+    // A library past 64 KiB of text is cut after its last whole entry, and says so.
+    let long_title = "Attention ".repeat(190);
+    let many = (0..40)
+        .map(|at| {
+            format!("@article{{long{at},\n  title = {{{long_title}{at}}},\n  year = {{2020}}\n}}\n")
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    imported(&ts.client, &many, "bibtex").await;
+    let all = json!({"workspaceId": TEST_WORKSPACE_ID, "format": "bibtex"});
+    let cut = called(&mine, "paper_export_bibliography", &all).await;
+    let text = cut["text"].as_str().expect("text");
+    assert!(text.len() <= 64 * 1024, "{}", text.len());
+    assert_eq!(cut["truncated"], true);
+    assert_eq!(cut["total"], 41);
+    let count = cut["count"].as_u64().expect("count");
+    assert!((1..41).contains(&count), "{count}");
+    assert_eq!(
+        text.matches("\n}\n\n").count(),
+        usize::try_from(count).expect("fits")
+    );
+    assert!(text.ends_with("\n}\n\n"), "whole entries only");
     ts.teardown().await;
 }

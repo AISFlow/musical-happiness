@@ -13,7 +13,7 @@ use html5ever::{Attribute, QualName};
 
 /// The most nodes the parser's tree keeps: what comes after is not put in it, and the
 /// rest of the page is not read.
-const MOST_NODES: usize = 200_000;
+pub(in crate::app) const MOST_NODES: usize = 200_000;
 /// The most elements open one in another before the rest of the page is not read: at
 /// many a tag html5ever looks through every element open, so a page nested ever deeper
 /// would cost the square of its tags.

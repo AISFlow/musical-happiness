@@ -105,6 +105,42 @@ fn block_validate_keeps_transclusions_out_of_comments() {
 }
 
 #[test]
+fn block_validate_keeps_synced_blocks_and_action_buttons_out_of_comments() {
+    let synced = Body::parse(json!({"type": "doc", "content": [
+        {"type": "syncedBlock", "attrs": {"id": "01a1c8e0-e250-735f-b851-4aaaa2ad2d86"}},
+    ]}))
+    .expect("valid syncedBlock");
+    let button = Body::parse(json!({"type": "doc", "content": [
+        {"type": "actionButton", "attrs": {
+            "label": "Add notes",
+            "icon": "plus",
+            "actionsJson": "[{\"type\":\"insert_blocks\",\"placement\":\"below\",\"markdown\":\"## Today\"}]"
+        }},
+    ]}))
+    .expect("valid actionButton");
+    assert_eq!(
+        BlockType::Comment.check_body(synced.as_ref()),
+        Err(BlockError::SyncedBlockInComment)
+    );
+    assert_eq!(
+        BlockType::Comment.check_body(button.as_ref()),
+        Err(BlockError::ActionButtonInComment)
+    );
+    assert_eq!(BlockType::Card.check_body(synced.as_ref()), Ok(()));
+    assert_eq!(BlockType::Page.check_body(button.as_ref()), Ok(()));
+    // A diary entry is its writer's own, whatever writes it (a patch, an import, a
+    // room): it embeds nothing of a workspace.
+    assert_eq!(
+        BlockType::Entry.check_body(synced.as_ref()),
+        Err(BlockError::EmbedNotAllowed)
+    );
+    assert_eq!(
+        BlockType::Entry.check_body(button.as_ref()),
+        Err(BlockError::EmbedNotAllowed)
+    );
+}
+
+#[test]
 fn block_validate_limits_the_title_in_characters() {
     // The limit counts characters, not bytes: a three-byte character counts once.
     let at_limit = Block {

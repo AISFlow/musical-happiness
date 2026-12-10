@@ -2,8 +2,10 @@
 //! reference managers.
 //!
 //! Every value is NFC, its control characters and line breaks read as spaces. In BibTeX
-//! a text value has each of LaTeX's special characters escaped, so that its braces always
-//! balance and nothing in it reads as a command; a DOI, which styles print verbatim,
+//! a text value has each of LaTeX's special characters escaped, so that nothing in it
+//! reads as a command, and a brace as a command of its own (`\textbraceleft{}`): BibTeX
+//! counts every brace of a value, a `\}` too, to find where the value ends, so only braces
+//! the writer pairs ever reach it; a DOI, which styles print verbatim,
 //! loses whatever of `{ } \ % #` and spaces it has. A key is a [`Citekey`], whose
 //! characters neither format reads as anything but a key. In RIS a value is one line, so
 //! it can never begin a tag of its own.
@@ -110,14 +112,18 @@ pub fn write_ris(entries: &[ExportEntry<'_>]) -> String {
     out
 }
 
-/// `text` with LaTeX's special characters escaped.
+/// `text` with LaTeX's special characters escaped: each brace written as a command whose
+/// own braces pair, so that a value of BibTeX, whose end is found by counting braces, ends
+/// where it is written to.
 #[must_use]
 pub fn latex(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 8);
     for ch in text.chars() {
         match ch {
             '\\' => out.push_str("\\textbackslash{}"),
-            '{' | '}' | '$' | '&' | '#' | '_' | '%' => {
+            '{' => out.push_str("\\textbraceleft{}"),
+            '}' => out.push_str("\\textbraceright{}"),
+            '$' | '&' | '#' | '_' | '%' => {
                 out.push('\\');
                 out.push(ch);
             }

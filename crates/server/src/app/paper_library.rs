@@ -276,6 +276,7 @@ impl App {
         }
         Ok(BatchVisibilityResponse {
             updated: res.updated.len(),
+            rekeyed: res.rekeyed,
         })
     }
 

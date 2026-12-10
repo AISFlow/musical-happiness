@@ -18,6 +18,10 @@
       { "raw": "[@b]", "items": [{ "key": "b" }] }
     ] },
     { "name": "an escaped bracket is text", "text": "\\[@kim2026] stays", "groups": [] },
+    { "name": "an escaped backslash leaves the bracket a citation", "text": "a\\\\[@kim2026] cites", "groups": [
+      { "raw": "[@kim2026]", "items": [{ "key": "kim2026" }] }
+    ] },
+    { "name": "an odd run of backslashes escapes the bracket", "text": "a\\\\\\[@kim2026] stays", "groups": [] },
     { "name": "an address is no citation", "text": "[mail@example.com]", "groups": [] },
     { "name": "trailing punctuation is no key", "text": "[@kim2026.]", "groups": [] },
     { "name": "a key may not start with punctuation", "text": "[@-kim]", "groups": [] },

@@ -286,6 +286,7 @@ pub(super) async fn paper_export_bibliography(
         role: ws.role,
         org_kind: ws.kind,
     };
+    let _slot = ws.app.start_export(&ws.caller.user_id)?;
     let rows = match args.keys {
         Some(keys) if keys.is_empty() => {
             return Err(ToolError::arguments("keys must name at least one key"));
@@ -302,9 +303,33 @@ pub(super) async fn paper_export_bibliography(
         }
     };
     let written = write_bibliography(&rows, format);
+    let (text, count, truncated) = within_answer(written.text, format);
     Ok(serde_json::json!({
         "format": written.extension,
-        "count": rows.len(),
-        "text": written.text,
+        "count": count,
+        "total": rows.len(),
+        "truncated": truncated,
+        "text": text,
     }))
+}
+
+/// The most text of one bibliography the tool answers with (64 KiB), as the other read
+/// tools hold theirs: a longer one is cut after its last whole entry, and says so.
+const MAX_EXPORT_TEXT_BYTES: usize = 64 * 1024;
+
+/// `text`, a bibliography of `format`, cut after its last whole entry within
+/// [`MAX_EXPORT_TEXT_BYTES`]; and how many entries it keeps, and whether it was cut.
+fn within_answer(mut text: String, format: BibliographyFormat) -> (String, usize, bool) {
+    let end = match format {
+        BibliographyFormat::BibTex => "\n}\n\n",
+        BibliographyFormat::Ris => "ER  - \r\n\r\n",
+    };
+    let cut = text.len() > MAX_EXPORT_TEXT_BYTES;
+    if cut {
+        let room = text.floor_char_boundary(MAX_EXPORT_TEXT_BYTES);
+        let kept = text[..room].rfind(end).map_or(0, |at| at + end.len());
+        text.truncate(kept);
+    }
+    let count = text.matches(end).count();
+    (text, count, cut)
 }

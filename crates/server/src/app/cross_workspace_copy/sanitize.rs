@@ -275,6 +275,22 @@ pub(super) fn rewrite_body_nodes(
         }
         return;
     }
+    if kind == "syncedBlock" {
+        // Synced blocks stay inside their own workspace and never link across workspaces.
+        *node = json!({ "type": "paragraph" });
+        return;
+    }
+    if kind == "actionButton" {
+        let actions_json = node
+            .get("attrs")
+            .and_then(|a| a.get("actionsJson"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if fvoci_model::action_button::has_workspace_references(actions_json) {
+            *node = json!({ "type": "paragraph" });
+        }
+        return;
+    }
     if kind == "mention" {
         let uid = node
             .get("attrs")

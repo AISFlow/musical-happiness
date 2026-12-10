@@ -80,7 +80,14 @@ pub fn find_citations(text: &str) -> Vec<CitationGroup> {
     while let Some(offset) = text[from..].find('[') {
         let start = from + offset;
         from = start + 1;
-        if text[..start].ends_with('\\') {
+        // A `[` after an odd run of backslashes is escaped; after an even one, the
+        // backslashes escape each other. Each run is read once: a `[` ends it.
+        let backslashes = text[..start]
+            .bytes()
+            .rev()
+            .take_while(|b| *b == b'\\')
+            .count();
+        if backslashes % 2 == 1 {
             continue;
         }
         let rest = &text[start + 1..];

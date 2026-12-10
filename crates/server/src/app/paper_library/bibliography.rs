@@ -1,15 +1,18 @@
 //! A library's items, or the items a wiki page or a card cites, as BibTeX or RIS; and a
-//! page or a card for Overleaf: its Markdown with every `[@key]` written as `\cite{key}`,
-//! a `main.tex` that reads it, and the `references.bib` of the items it cites, in a ZIP.
+//! page or a card for Overleaf: the page in LaTeX with every `[@key]` written as
+//! `\cite{key}` and every character of its text escaped ([`tex`]), a `main.tex` that
+//! reads it, and the `references.bib` of the items it cites, in a ZIP.
 //!
 //! Only what the reader sees is written: an item is one the reader sees in the
 //! workspace (`Store::resolve_citekeys`, `Store::list_visible_library_items`), a body is
-//! one of a block the reader reads, in Markdown as the reader reads it. A cited key that
+//! one of a block the reader reads, as the reader reads it. A cited key that
 //! names no item for the reader is still `\cite`d, and listed at the head of
 //! `references.bib` as having no entry, so LaTeX says so rather than the export.
 
 use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
+
+mod tex;
 
 use fvoci_model::paper::BibliographyFormat;
 use fvoci_model::paper::citekey::Citekey;
@@ -44,8 +47,8 @@ pub struct OverleafBundle {
     pub name: CleanFilename,
 }
 
-/// The name of the Markdown file of a bundle, which its `main.tex` reads.
-const PAGE_FILE: &str = "page.md";
+/// The name of the page of a bundle, which its `main.tex` reads (`\input{page}`).
+const PAGE_FILE: &str = "page.tex";
 
 /// `rows` written as `format`, each item under its key (one made of its metadata for an
 /// item that has none), the keys made unique within the file.
@@ -96,8 +99,8 @@ fn written(entries: &[ExportEntry<'_>], format: BibliographyFormat) -> WrittenBi
     }
 }
 
-/// `group` as LaTeX cites it: `\cite[p.~3]{key}` for one key with a locator,
-/// `\cite{a,b}` otherwise (several keys' locators are not written).
+/// `group` as LaTeX cites it: `\cite[p. 3]{key}` for one key with a locator, its text
+/// escaped, and `\cite{a,b}` otherwise (the locators of several keys are not written).
 fn cite_command(group: &CitationGroup) -> String {
     let keys: Vec<&str> = group.items.iter().map(|item| item.key.as_str()).collect();
     match group.items.as_slice() {
@@ -112,11 +115,11 @@ fn cite_command(group: &CitationGroup) -> String {
 /// The `main.tex` of a bundle titled `title`.
 fn main_tex(title: &str) -> String {
     format!(
-        "% Exported from fvoci for Overleaf: the page is {PAGE_FILE}, read by the markdown\n\
-         % package (Overleaf compiles with shell escape), its sources references.bib.\n\
-         \\documentclass{{article}}\n\\usepackage{{kotex}}\n\\usepackage[hybrid]{{markdown}}\n\
+        "% Exported from fvoci for Overleaf: the page is {PAGE_FILE}, every character of its\n\
+         % text escaped for LaTeX; its sources are references.bib.\n\
+         \\documentclass{{article}}\n\\usepackage{{kotex}}\n\\usepackage[normalem]{{ulem}}\n\
          \\title{{{}}}\n\\date{{}}\n\\begin{{document}}\n\\maketitle\n\
-         \\markdownInput{{{PAGE_FILE}}}\n\\bibliographystyle{{plain}}\n\
+         \\input{{page}}\n\\bibliographystyle{{plain}}\n\
          \\bibliography{{references}}\n\\end{{document}}\n",
         latex(title)
     )
@@ -200,7 +203,12 @@ impl App {
             .body_in_markdown(markdown_reader, container_id, rewritten.as_ref())
             .await?
             .markdown;
-        let markdown = cited_in(&written, nonce, &groups);
+        let mark = format!("{nonce:x}-");
+        let cite_of = |found: &str| {
+            let index: usize = found.strip_prefix(&mark)?.parse().ok()?;
+            groups.get(index).map(cite_command)
+        };
+        let page = tex::markdown_to_latex(&written, &cite_of);
         let mut bib = String::new();
         if !missing.is_empty() {
             let names: Vec<&str> = missing.iter().map(Citekey::as_str).collect();
@@ -217,7 +225,7 @@ impl App {
             |name| name.windows_safe().into_string(),
         );
         let tex = main_tex(title);
-        let bytes = tokio::task::spawn_blocking(move || zip_bundle(&folder, &tex, &markdown, &bib))
+        let bytes = tokio::task::spawn_blocking(move || zip_bundle(&folder, &tex, &page, &bib))
             .await
             .map_err(|error| AppError::internal(format_args!("bundle task: {error}")))?
             .map_err(|error| {
@@ -230,41 +238,13 @@ impl App {
     }
 }
 
-/// `markdown` with each placeholder of `nonce` written as the `\cite` of its group, in
-/// one pass; anything else between the placeholders' marks is left as it is.
-fn cited_in(markdown: &str, nonce: u64, groups: &[CitationGroup]) -> String {
-    let mark = format!("{nonce:x}-");
-    let mut out = String::with_capacity(markdown.len());
-    let mut pieces = markdown.split('\u{E000}');
-    out.push_str(pieces.next().unwrap_or_default());
-    for piece in pieces {
-        let group = piece
-            .strip_prefix(&mark)
-            .and_then(|rest| rest.split_once('\u{E001}'))
-            .and_then(|(index, rest)| Some((groups.get(index.parse::<usize>().ok()?)?, rest)));
-        if let Some((group, rest)) = group {
-            out.push_str(&cite_command(group));
-            out.push_str(rest);
-        } else {
-            out.push('\u{E000}');
-            out.push_str(piece);
-        }
-    }
-    out
-}
-
 /// The ZIP of a bundle: `main.tex`, the page and `references.bib` in `folder`.
-fn zip_bundle(
-    folder: &str,
-    tex: &str,
-    markdown: &str,
-    bib: &str,
-) -> zip::result::ZipResult<Vec<u8>> {
+fn zip_bundle(folder: &str, tex: &str, page: &str, bib: &str) -> zip::result::ZipResult<Vec<u8>> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     for (name, text) in [
         ("main.tex", tex),
-        (PAGE_FILE, markdown),
+        (PAGE_FILE, page),
         ("references.bib", bib),
     ] {
         zip.start_file(format!("{folder}/{name}"), options)?;

@@ -1,6 +1,8 @@
 //! The citation keys of library items (Wave 28A): a key brought is kept, one generated
 //! is the item's for good, a key taken gives the next of `-b`, `-c`…, only what the
-//! member sees takes a key, and members writing at once are given keys one at a time.
+//! member sees takes a key, and members writing at once are given keys one at a time;
+//! the items shared into one workspace differ in their keys, settled as they are shared
+//! (the 28A R1 review), so that a citation names one paper for everyone who reads it.
 
 use std::collections::BTreeSet;
 
@@ -8,6 +10,7 @@ use fvoci_model::dav::library_item::{
     LibraryAuthor, LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
 };
 use fvoci_model::paper::PaperVisibilityKind;
+use fvoci_model::paper::citekey::Citekey;
 
 use crate::common;
 
@@ -117,5 +120,170 @@ async fn items_written_at_once_are_given_keys_one_at_a_time() {
         .map(|suffix| format!("vaswani2017attention{suffix}"))
         .collect();
     assert_eq!(keys, expected);
+    test.teardown().await;
+}
+
+/// Shares `owner`'s item `key` into the store's workspace: the keys it was given anew.
+async fn share(
+    test: &common::TestStore,
+    owner: &str,
+    key: &ZoteroItemKey,
+) -> Vec<(String, String)> {
+    let keys = [(ZoteroLibraryId::User(1), key.clone())];
+    let shared = test
+        .batch_set_library_visibility(
+            owner,
+            &test.workspace_id,
+            &keys,
+            PaperVisibilityKind::Workspace,
+            CAP,
+        )
+        .await
+        .expect("shared");
+    shared
+        .rekeyed
+        .into_iter()
+        .map(|item| (item.from, item.to))
+        .collect()
+}
+
+/// Who `key` names for `reader` in the store's workspace: the item's owner and its key.
+async fn named(test: &common::TestStore, reader: &str, key: &str) -> Option<(String, String)> {
+    let key: Citekey = key.parse().expect("a key");
+    let rows = test
+        .resolve_citekeys(reader, &test.workspace_id, &[key])
+        .await
+        .expect("resolved");
+    rows.into_iter()
+        .next()
+        .map(|row| (row.item.owner_id, row.item.item_key.as_str().to_owned()))
+}
+
+#[tokio::test]
+async fn a_share_whose_key_is_taken_in_the_workspace_is_given_the_next_and_says_so() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_share").await;
+    let bob = common::user(&test, "bob_share").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    common::works_in(&test, &test.workspace_id, &bob).await;
+    let hers = attention(&alice, "KEYA2345", None);
+    let his = attention(&bob, "KEYB2345", None);
+    assert_eq!(key_of(&test, &hers).await, "vaswani2017attention");
+    assert_eq!(key_of(&test, &his).await, "vaswani2017attention");
+    assert_eq!(share(&test, &alice, &hers.item_key).await, []);
+    let alices = Some((alice.clone(), "KEYA2345".to_owned()));
+    // A page of the workspace cites it now: what Bob shares after renames nothing of it.
+    assert_eq!(named(&test, &bob, "vaswani2017attention").await, alices);
+
+    let rekeyed = share(&test, &bob, &his.item_key).await;
+    assert_eq!(
+        rekeyed,
+        [(
+            "vaswani2017attention".to_owned(),
+            "vaswani2017attention-b".to_owned()
+        )]
+    );
+    for reader in [&alice, &bob] {
+        assert_eq!(named(&test, reader, "vaswani2017attention").await, alices);
+        assert_eq!(
+            named(&test, reader, "vaswani2017attention-b").await,
+            Some((bob.clone(), "KEYB2345".to_owned()))
+        );
+    }
+    // Shared back and again, it keeps the key it was given while that is free.
+    test.batch_set_library_visibility(
+        &bob,
+        &test.workspace_id,
+        &[(ZoteroLibraryId::User(1), his.item_key.clone())],
+        PaperVisibilityKind::Owner,
+        CAP,
+    )
+    .await
+    .expect("unshared");
+    assert_eq!(share(&test, &bob, &his.item_key).await, []);
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn two_members_sharing_one_key_at_once_get_two_keys() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_race").await;
+    let bob = common::user(&test, "bob_race").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    common::works_in(&test, &test.workspace_id, &bob).await;
+    let hers = attention(&alice, "RACA2345", None);
+    let his = attention(&bob, "RACB2345", None);
+    key_of(&test, &hers).await;
+    key_of(&test, &his).await;
+    let (a, b) = futures_util::future::join(
+        share(&test, &alice, &hers.item_key),
+        share(&test, &bob, &his.item_key),
+    )
+    .await;
+    assert_eq!(
+        a.len() + b.len(),
+        1,
+        "one of the two is given -b: {a:?} {b:?}"
+    );
+    let shared = test
+        .texts_unchecked(&format!(
+            "SELECT lower(citekey) FROM library_items WHERE visibility = 'workspace' \
+             AND workspace_id = '{}' ORDER BY 1",
+            test.workspace_id
+        ))
+        .await
+        .expect("the keys");
+    assert_eq!(shared, ["vaswani2017attention", "vaswani2017attention-b"]);
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn a_private_key_keeps_from_the_keys_shared_where_its_owner_works() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_kept").await;
+    let bob = common::user(&test, "bob_kept").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    common::works_in(&test, &test.workspace_id, &bob).await;
+    let hers = attention(&alice, "KEPA2345", None);
+    key_of(&test, &hers).await;
+    share(&test, &alice, &hers.item_key).await;
+    // Bob's own copy, made after: a key his citations in the workspace name it by.
+    let his = attention(&bob, "KEPB2345", None);
+    assert_eq!(key_of(&test, &his).await, "vaswani2017attention-b");
+    assert_eq!(
+        named(&test, &bob, "vaswani2017attention-b").await,
+        Some((bob.clone(), "KEPB2345".to_owned()))
+    );
+
+    // Given -b for a key it brought that was taken, an item keeps -b once the key is
+    // free again: `[@…-b]` written of it goes on naming it.
+    let first = attention(&bob, "KEPC2345", Some("kim2026costs"));
+    let second = attention(&bob, "KEPD2345", Some("kim2026costs"));
+    assert_eq!(key_of(&test, &first).await, "kim2026costs");
+    assert_eq!(key_of(&test, &second).await, "kim2026costs-b");
+    test.execute_unchecked(&format!(
+        "DELETE FROM library_items WHERE owner_id = '{bob}' AND item_key = 'KEPC2345'"
+    ))
+    .await
+    .expect("deleted");
+    assert_eq!(key_of(&test, &second).await, "kim2026costs-b");
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn every_key_a_body_may_cite_is_resolved() {
+    let test = common::setup().await;
+    let carol = common::user(&test, "carol_many").await;
+    common::works_in(&test, &test.workspace_id, &carol).await;
+    let mut keys: Vec<Citekey> = Vec::new();
+    for at in 0..150 {
+        let item = attention(&carol, &format!("M{at:03}2345"), Some(&format!("k{at:03}")));
+        keys.push(key_of(&test, &item).await.parse().expect("a key"));
+    }
+    let rows = test
+        .resolve_citekeys(&carol, &test.workspace_id, &keys)
+        .await
+        .expect("resolved");
+    assert_eq!(rows.len(), 150, "past the first 100 too");
     test.teardown().await;
 }

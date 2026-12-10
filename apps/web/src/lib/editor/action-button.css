@@ -1,0 +1,15 @@
+/*
+ * The frame of a declarative `/button` action block in the editor (action-button.ts).
+ */
+.ProseMirror .doc-action-button {
+  padding: 0.125rem;
+  border-radius: var(--radius-md);
+  cursor: grab;
+}
+.ProseMirror .doc-action-button.ProseMirror-selectednode {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.ProseMirror .doc-action-button-place {
+  cursor: auto;
+}
