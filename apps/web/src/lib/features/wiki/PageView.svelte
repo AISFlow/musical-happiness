@@ -29,6 +29,7 @@
   import { randomEmoji } from '$lib/logic/random-emoji.ts';
   import { pageAppearanceHost } from '$lib/state/page-appearance-host.ts';
   import type { PageStore } from '$lib/state/page.svelte.ts';
+  import { suggestingIn } from '$lib/state/suggesting.svelte.ts';
   import type { WikiPage } from '$lib/state/wiki-types.ts';
   import type { WikiStore } from '$lib/state/wiki.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -51,6 +52,8 @@
   const PAUSE = 800;
 
   const editable = $derived(wiki.canEdit);
+  // Not while the page's body is suggested in: no suggestion could hold the change.
+  const appearanceEditable = $derived(editable && !suggestingIn.has(page.id));
   const bannerHost = $derived(
     pageAppearanceHost(wiki.workspace, wiki.wiki?.workspaceId, 'block', page.id),
   );
@@ -170,7 +173,7 @@
       workspaceId={wiki.wiki.workspaceId}
       targetKind="block"
       targetId={page.id}
-      {editable}
+      editable={appearanceEditable}
       manageIcon={false}
       icon={page.icon}
       onIconChange={setIcon}
@@ -181,7 +184,7 @@
   {/if}
   <header class="flex flex-col items-start gap-1" data-testid="page-heading">
     <div class="flex w-full items-center gap-2">
-      {#if page.icon !== '' && editable}
+      {#if page.icon !== '' && appearanceEditable}
         <ActionMenu
           title={m.wiki_icon_change()}
           subtitle={page.title || m.wiki_page_untitled()}
@@ -204,7 +207,7 @@
         <span class="grid size-12 place-items-center text-4xl leading-none" data-testid="page-icon">
           <span aria-hidden="true">{page.icon}</span>
         </span>
-      {:else if editable}
+      {:else if appearanceEditable}
         <Button
           variant="ghost"
           class="-ml-2 text-muted-foreground roomy:min-h-touch"

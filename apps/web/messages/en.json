@@ -4694,7 +4694,7 @@
   "inline_review_mode_label": "Editing mode",
   "inline_review_mode_edit": "Edit",
   "inline_review_mode_suggest": "Suggest",
-  "inline_review_mode_suggest_hint": "Suggest mode: edits are tracked as attributed suggestions.",
+  "inline_review_mode_suggest_hint": "Suggest mode: edits are tracked as attributed suggestions. Switch to Edit to change the cover or icon.",
   "inline_review_rail_title": "Review",
   "inline_review_rail_toggle": "Review ({count})",
   "inline_review_rail_open_button": "Comments",
