@@ -119,7 +119,8 @@ impl App {
     /// # Errors
     ///
     /// Returns `403` when step-up proof is missing/stale, `429` when rate-limited or an
-    /// export slot is busy, or store/IO errors.
+    /// export slot is busy, `503` when the archive takes longer to write than an export
+    /// may take, or store/IO errors.
     pub async fn export_my_personal_data(
         &self,
         session: &Session,
@@ -128,6 +129,18 @@ impl App {
         let slot = self.start_export(&session.user_id)?;
         self.personal_exports().take(&session.user_id)?;
         let run = Run::start(self, &session.user_id);
+        let archive = run
+            .bounded(Box::pin(self.write_personal_archive(session, &run)))
+            .await?;
+        Ok((archive, slot))
+    }
+
+    /// Writes the archive of [`App::export_my_personal_data`] for the run `run`.
+    async fn write_personal_archive(
+        &self,
+        session: &Session,
+        run: &Run<'_>,
+    ) -> Result<ExportedArchive, AppError> {
         let exported_at = now_millis();
         let package = self.my_personal_data(&session.user_id).await?;
         let workspaces = self.workspaces_let_in(Asker::from(session)).await?;
@@ -144,12 +157,12 @@ impl App {
         let mut org_ids = BTreeSet::new();
         for ws in &workspaces {
             org_ids.insert(ws.org_id.clone());
-            self.export_workspace_for_user(&mut writer, &run, ws, &mut ws_names, &mut counts)
+            self.export_workspace_for_user(&mut writer, run, ws, &mut ws_names, &mut counts)
                 .await?;
         }
         for org_id in &org_ids {
             let org_app = self.in_organization(org_id)?;
-            self.export_org_study_data(&mut writer, &org_app, org_id, &run, &mut counts)
+            self.export_org_study_data(&mut writer, &org_app, org_id, run, &mut counts)
                 .await?;
         }
         run.in_time()?;
@@ -159,7 +172,7 @@ impl App {
             .write(&counts.manifest(exported_at, &session.user_id)?)
             .await?;
         writer.finish().await?;
-        Ok((ExportedArchive::open(path).await?, slot))
+        ExportedArchive::open(path).await
     }
 
     async fn export_workspace_for_user(

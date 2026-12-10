@@ -119,7 +119,13 @@ impl App {
                 folder
                     .write(self, writer, space, &container.id, &unit, file)
                     .await?;
-                outline.push(UnitNode::from(unit));
+                let mut node = UnitNode::from(unit);
+                // Below a chapter made after the chapters were read: at the top of the
+                // course, in the outline as in the Markdown.
+                if !chapters.contains_key(&node.parent_id) {
+                    node.parent_id.clear();
+                }
+                outline.push(node);
                 count.units += 1;
             }
         }

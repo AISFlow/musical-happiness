@@ -22,6 +22,9 @@ pub struct BlockPage {
     pub blocks: Vec<Block>,
     /// Whether there may be blocks after the last of them.
     pub more: bool,
+    /// Whether the page stopped short of the blocks it looked at, for what their bodies
+    /// weigh.
+    pub cut: bool,
 }
 
 /// Portable JSON row for one user-owned time entry in a PIPA Art. 35 export.
@@ -348,10 +351,10 @@ impl Store {
                 .iter()
                 .map(blocks::block_from_row)
                 .collect::<Result<Vec<Block>, StoreError>>()?;
-            let more = seen.is_some_and(|seen| {
-                seen == limit || usize::try_from(seen).is_ok_and(|seen| blocks.len() < seen)
-            });
-            Ok(BlockPage { blocks, more })
+            let cut = seen
+                .is_some_and(|seen| usize::try_from(seen).is_ok_and(|seen| blocks.len() < seen));
+            let more = cut || seen == Some(limit);
+            Ok(BlockPage { blocks, more, cut })
         })
         .await
     }

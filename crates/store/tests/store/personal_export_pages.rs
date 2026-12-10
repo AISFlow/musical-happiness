@@ -31,14 +31,12 @@ async fn page_weighing(store: &Store, wiki_id: &str, user_id: &str, letters: usi
     page.id
 }
 
-/// Every page of the pages of the wiki `wiki_id`, read `limit` and `budget` at a time:
-/// the identifiers each holds and whether it said there might be more.
-async fn pages_of(
-    store: &Store,
-    wiki_id: &str,
-    limit: i64,
-    budget: i64,
-) -> Vec<(Vec<String>, bool)> {
+/// A page as the test reads it: the identifiers it holds, whether it said there might be
+/// more, and whether their weight cut it short.
+type Page = (Vec<String>, bool, bool);
+
+/// Every page of the pages of the wiki `wiki_id`, read `limit` and `budget` at a time.
+async fn pages_of(store: &Store, wiki_id: &str, limit: i64, budget: i64) -> Vec<Page> {
     let mut pages = Vec::new();
     let mut after: Option<(i64, String)> = None;
     loop {
@@ -57,7 +55,7 @@ async fn pages_of(
             .last()
             .map(|last| (last.created_at, last.id.clone()));
         let ids = page.blocks.into_iter().map(|block| block.id).collect();
-        pages.push((ids, page.more));
+        pages.push((ids, page.more, page.cut));
         if !page.more {
             return pages;
         }
@@ -65,14 +63,18 @@ async fn pages_of(
     }
 }
 
-/// How many blocks each page holds, and whether it said there might be more.
-fn shape(pages: &[(Vec<String>, bool)]) -> Vec<(usize, bool)> {
-    pages.iter().map(|(ids, more)| (ids.len(), *more)).collect()
+/// How many blocks each page holds, whether it said there might be more, and whether
+/// their weight cut it short.
+fn shape(pages: &[Page]) -> Vec<(usize, bool, bool)> {
+    pages
+        .iter()
+        .map(|(ids, more, cut)| (ids.len(), *more, *cut))
+        .collect()
 }
 
 /// The blocks of every page, one page after the other.
-fn joined(pages: &[(Vec<String>, bool)]) -> Vec<String> {
-    pages.iter().flat_map(|(ids, _)| ids.clone()).collect()
+fn joined(pages: &[Page]) -> Vec<String> {
+    pages.iter().flat_map(|(ids, _, _)| ids.clone()).collect()
 }
 
 #[tokio::test]
@@ -83,7 +85,7 @@ async fn a_page_of_bodies_holds_what_its_budget_of_bytes_allows() {
     let wiki = stored(&test, &workspace, &user, ContainerKind::Wiki).await;
     assert_eq!(
         shape(&pages_of(&test, &wiki.id, 500, i64::MAX).await),
-        [(0, false)],
+        [(0, false, false)],
         "a wiki of no pages is one empty page"
     );
     let mut made = Vec::new();
@@ -92,7 +94,11 @@ async fn a_page_of_bodies_holds_what_its_budget_of_bytes_allows() {
     }
 
     let whole = pages_of(&test, &wiki.id, 500, i64::MAX).await;
-    assert_eq!(shape(&whole), [(5, false)], "unbounded, one page holds all");
+    assert_eq!(
+        shape(&whole),
+        [(5, false, false)],
+        "unbounded, one page holds all"
+    );
     let order = joined(&whole);
     let mut stored_ids = order.clone();
     stored_ids.sort();
@@ -103,7 +109,7 @@ async fn a_page_of_bodies_holds_what_its_budget_of_bytes_allows() {
     let weighed = pages_of(&test, &wiki.id, 500, 25_000).await;
     assert_eq!(
         shape(&weighed),
-        [(2, true), (2, true), (1, false)],
+        [(2, true, true), (2, true, true), (1, false, false)],
         "a page holds what its bytes allow"
     );
     assert_eq!(joined(&weighed), order, "every block once, in order");
@@ -112,7 +118,13 @@ async fn a_page_of_bodies_holds_what_its_budget_of_bytes_allows() {
     let alone = pages_of(&test, &wiki.id, 500, 1_000).await;
     assert_eq!(
         shape(&alone),
-        [(1, true), (1, true), (1, true), (1, true), (1, false)],
+        [
+            (1, true, true),
+            (1, true, true),
+            (1, true, true),
+            (1, true, true),
+            (1, false, false)
+        ],
         "a body past the budget is a page of its own"
     );
     assert_eq!(joined(&alone), order, "every block once, in order");
@@ -120,7 +132,7 @@ async fn a_page_of_bodies_holds_what_its_budget_of_bytes_allows() {
     let counted = pages_of(&test, &wiki.id, 2, i64::MAX).await;
     assert_eq!(
         shape(&counted),
-        [(2, true), (2, true), (1, false)],
+        [(2, true, false), (2, true, false), (1, false, false)],
         "a page holds what its number allows"
     );
     assert_eq!(joined(&counted), order, "every block once, in order");

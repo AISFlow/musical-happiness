@@ -48,8 +48,7 @@ struct LimiterState {
 pub(in crate::app) struct PersonalExportLimiter {
     state: Mutex<LimiterState>,
     /// What a test sets in place of [`EXPORT_RUN_TIME`]
-    /// ([`App::set_personal_export_run_time`]).
-    #[cfg(feature = "test-util")]
+    /// (`App::set_personal_export_run_time`); nothing but in a test.
     run_time: Mutex<Option<Duration>>,
     /// Where a test pauses the next run ([`App::pause_personal_export`]).
     #[cfg(feature = "test-util")]
@@ -74,17 +73,10 @@ struct ExportPause {
 impl PersonalExportLimiter {
     /// How long a run of the download may take: [`EXPORT_RUN_TIME`], or what a test set.
     pub(in crate::app) fn run_time(&self) -> Duration {
-        #[cfg(feature = "test-util")]
-        {
-            let set = *self
-                .run_time
-                .lock()
-                .expect("the export run time is not poisoned");
-            if let Some(time) = set {
-                return time;
-            }
-        }
-        EXPORT_RUN_TIME
+        self.run_time
+            .lock()
+            .expect("the export run time is not poisoned")
+            .unwrap_or(EXPORT_RUN_TIME)
     }
 
     /// Before a read of the blocks of `kind` of the container `container_id`: waits there
