@@ -2069,7 +2069,7 @@
   "wiki_import_submitting": "Importing…",
   "wiki_import_error_encrypted": "Encrypted or password-protected documents cannot be imported. Remove protection and try again.",
   "wiki_import_error_unsupported": "Unsupported file format. Choose a .hwp, .hwpx, or .docx document.",
-  "wiki_import_error_unreadable": "This document is damaged, cut short, or too large or complex to import. Save a fresh copy and try again.",
+  "wiki_import_error_unreadable": "This document is corrupt, truncated, or too large or complex to import. Save a fresh copy and try again.",
   "wiki_import_error_too_large": "This file exceeds the upload size limit.",
   "wiki_import_error_too_deep": "A page cannot be placed that deep in the wiki.",
   "wiki_import_error_too_many_pages": "This wiki has reached its page limit.",
