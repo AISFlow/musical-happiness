@@ -421,6 +421,60 @@ fn a_note_past_its_bytes_or_past_the_notes_budget_is_left_out_with_no_tags() {
 }
 
 #[test]
+fn a_note_left_out_for_its_fields_or_for_what_the_parent_holds_keeps_no_tags() {
+    // CodeRabbit on #322: a note whose fields were refused kept its tags. Fields that
+    // are not text leave a note out, and so does what the parent would hold of it past
+    // what is left; either way with no tags, as the parent asks of a note left out.
+    let script = format!(
+        "{}\nINSERT INTO notes VALUES (11, 1, 'kept away', X'FF');",
+        base()
+    );
+    let collection = read(&script).expect("read");
+    let note = &collection.notes[&11];
+    assert!(
+        note.fields
+            .as_ref()
+            .is_err_and(|why| why.contains("not UTF-8")),
+        "{:?}",
+        note.fields
+    );
+    assert!(note.tags.is_empty(), "{:?}", note.tags);
+    let bytes = database(&base());
+    let limits = Limits::default();
+    let length = u64::try_from(bytes.len()).expect("a length");
+    let Ok(Ok(mut conn)) = take_collection(&mut &bytes[..], length) else {
+        panic!("the collection is held");
+    };
+    settle(&mut conn, &limits, soon()).expect("settled");
+    let mut reading = Reading {
+        limits: &limits,
+        output: Vec::new(),
+        collection_bytes: length,
+        read: 0,
+        notes_left: limits.notes_bytes.get(),
+        // What the parent holds of the notes is spent: note 10's fields and tags fit
+        // what SQLite hands over, not what is left of it.
+        kept_left: 1,
+    };
+    assert!(reading.read(&conn).is_ok(), "read");
+    let mut answer = crate::wire::REPLY_MAGIC.to_vec();
+    answer.extend(reading.output);
+    crate::wire::Body::default()
+        .write(&mut answer, crate::wire::tag::END)
+        .expect("its end");
+    let collection = decode(&answer, &limits).expect("read");
+    let note = &collection.notes[&10];
+    assert!(
+        note.fields
+            .as_ref()
+            .is_err_and(|why| why.contains("past the")),
+        "{:?}",
+        note.fields
+    );
+    assert!(note.tags.is_empty(), "{:?}", note.tags);
+}
+
+#[test]
 fn sqlite_hands_over_no_more_bytes_of_notes_than_their_budget() {
     // R3: 40 notes of 150 KiB each, under the 256 KiB of a note: their budget of 1 MiB
     // holds six, and SQLite handed over every one of them before, some 6 MiB, to have
