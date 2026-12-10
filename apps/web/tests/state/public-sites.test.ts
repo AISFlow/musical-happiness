@@ -275,7 +275,11 @@ describe('a site in the memory backend', () => {
     if (!first || !second) throw new Error('the seed has fewer than two boards');
     expect(await backend.publicSite(first.id)).toEqual(NO_SITE);
     const site = { ...NO_SITE, slug: 'our-handbook', enabled: true };
-    expect(await backend.setPublicSite(first.id, site)).toEqual(site);
+    // Stored as given, with when it was (`updatedAt`), as the server answers.
+    expect(await backend.setPublicSite(first.id, site)).toEqual({
+      ...site,
+      updatedAt: expect.any(Number) as number,
+    });
     const taken = await backend.setPublicSite(second.id, site).catch((error: unknown) => error);
     expect(isBackendError(taken) && taken.status === 409 && taken.reason).toBe('slug_taken');
     const kept = await backend
