@@ -310,7 +310,7 @@ pub(crate) fn finalize_hits(
 /// Says of each hit on a page of a file what the file's pieces are (pages or passages), as
 /// the worker told them from the file's bytes. The statement runs under the search's
 /// deadline `by`; `Ok(false)` if it was stopped there.
-async fn mark_piece_kinds(
+pub(crate) async fn mark_piece_kinds(
     scope: &mut Scope<'_>,
     hits: &mut [PaperSearchHit],
     by: Instant,

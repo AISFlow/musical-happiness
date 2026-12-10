@@ -25,7 +25,7 @@ use super::{file_takes, rust_sources};
 /// be as a handler's: it fails here, to be counted in by whoever read it.
 #[test]
 fn the_housekeepings_reach_is_taken_in_few_places() {
-    const TAKEN: [(&str, usize); 16] = [
+    const TAKEN: [(&str, usize); 17] = [
         ("api/admin.rs", 1),
         ("app/account_erasure.rs", 2),
         ("app/board_templates_sweep.rs", 1),

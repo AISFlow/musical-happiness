@@ -18,7 +18,9 @@ use fvoci_model::search::embedding::{Embedding, ModelId};
 use crate::Store;
 use crate::db::{Id, Sql};
 use crate::error::StoreError;
-use crate::paper::search::{PaperSearchInput, decode_by, finalize_hits, prepare_query, scope_str};
+use crate::paper::search::{
+    PaperSearchInput, decode_by, finalize_hits, mark_piece_kinds, prepare_query, scope_str,
+};
 use crate::search_text::{TextSearch, block_types, push_where};
 
 /// The most papers like one that are answered.
@@ -107,18 +109,21 @@ impl Store {
         let limit = input.limit.clamp(1, PAPER_SEARCH_MAX_LIMIT);
         let needles = prepare_query(input.query).needles;
         let fetch = i64::try_from(limit.saturating_mul(2)).unwrap_or(100);
-        let raw = self
-            .with_conn(async |scope| {
-                let mut sql = scope.sql("SELECT * FROM paper_search_pages_nearest(");
-                sql.bind(Id(input.caller_id))
-                    .push_bind(", ", Id(input.workspace_id))
-                    .push_bind(", ", scope_str(input.scope));
-                push_vector(&mut sql, vector);
-                sql.push(", NULL").push_bind(", ", fetch).push("::integer)");
-                decode_by(scope, sql, input.by).await
-            })
-            .await?;
-        Ok(raw.map(|raw| finalize_hits(raw, &needles, limit)))
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT * FROM paper_search_pages_nearest(");
+            sql.bind(Id(input.caller_id))
+                .push_bind(", ", Id(input.workspace_id))
+                .push_bind(", ", scope_str(input.scope));
+            push_vector(&mut sql, vector);
+            sql.push(", NULL").push_bind(", ", fetch).push("::integer)");
+            let Some(raw) = decode_by(scope, sql, input.by).await? else {
+                return Ok(None);
+            };
+            let mut hits = finalize_hits(raw, &needles, limit);
+            let marked = mark_piece_kinds(scope, &mut hits, input.by).await?;
+            Ok(marked.then_some(hits))
+        })
+        .await
     }
 
     /// Up to `limit` (at most [`MAX_SIMILAR_PAPERS`]) papers like the file of the
@@ -141,20 +146,23 @@ impl Store {
     ) -> Result<Option<Vec<PaperSearchHit>>, StoreError> {
         let limit = limit.clamp(1, MAX_SIMILAR_PAPERS);
         let pages = limit * PAGES_A_SIMILAR_PAPER;
-        let raw = self
-            .with_conn(async |scope| {
-                let mut sql = scope.sql("SELECT * FROM paper_search_similar(");
-                sql.bind(Id(caller_id))
-                    .push_bind(", ", Id(workspace_id))
-                    .push_bind(", ", Id(dav_node_id))
-                    .push_bind(", ", model.provider.as_str())
-                    .push_bind(", ", model.model.as_str())
-                    .push_bind(", ", i64::try_from(pages).unwrap_or(80))
-                    .push("::integer)");
-                decode_by(scope, sql, by).await
-            })
-            .await?;
-        Ok(raw.map(|raw| one_page_a_paper(finalize_hits(raw, &[], pages), limit)))
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT * FROM paper_search_similar(");
+            sql.bind(Id(caller_id))
+                .push_bind(", ", Id(workspace_id))
+                .push_bind(", ", Id(dav_node_id))
+                .push_bind(", ", model.provider.as_str())
+                .push_bind(", ", model.model.as_str())
+                .push_bind(", ", i64::try_from(pages).unwrap_or(80))
+                .push("::integer)");
+            let Some(raw) = decode_by(scope, sql, by).await? else {
+                return Ok(None);
+            };
+            let mut hits = one_page_a_paper(finalize_hits(raw, &[], pages), limit);
+            let marked = mark_piece_kinds(scope, &mut hits, by).await?;
+            Ok(marked.then_some(hits))
+        })
+        .await
     }
 }
 
@@ -189,6 +197,7 @@ mod tests {
             venue: None,
             citekey: None,
             page_number: Some(page_number),
+            piece_kind: None,
             snippet: String::new(),
             highlights: Vec::new(),
             score: 1.0,
