@@ -716,14 +716,25 @@ fn by_hand(client: &Client, to: &str, body: Body) -> reqwest::RequestBuilder {
 #[tokio::test]
 async fn a_body_that_says_no_length_is_too_large_past_the_routes_limit() {
     let ts = Setup::native().start().await.init_basic().await;
-    // What stands before the first boundary is no part, and counts toward the body's
-    // limit (16 MiB and 64 KiB): the file stays within its own 16 MiB.
+    // What stands before the file counts toward the body's limit (16 MiB and 64 KiB): a
+    // preamble, which is no part, and parts the import drops, each within the 16 KiB a
+    // preamble or a part's head may take (`bounded_form`); the file stays within its own
+    // 16 MiB.
     let body = || {
-        let preamble = Bytes::from(vec![b'x'; 66 * 1024]);
+        let preamble = Bytes::from(vec![b'x'; 15 * 1024]);
+        let dropped = Bytes::from(format!(
+            "\r\n--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"pad\"\r\n\
+             X-Pad: {}\r\n\r\n",
+            "x".repeat(15 * 1024)
+        ));
         let file = Bytes::from(vec![b'a'; 16 * 1024 * 1024 - 1024]);
         let tail = Bytes::from(format!("\r\n--{BOUNDARY}--\r\n"));
-        let chunks = [preamble, file_head(), file, tail];
-        Body::wrap_stream(stream::iter(chunks.map(Ok::<_, std::io::Error>)))
+        let mut chunks = vec![preamble];
+        chunks.extend(std::iter::repeat_n(dropped, 4));
+        chunks.extend([file_head(), file, tail]);
+        Body::wrap_stream(stream::iter(
+            chunks.into_iter().map(Ok::<_, std::io::Error>),
+        ))
     };
     for to in FILE_IMPORTS {
         let refused = Client::send(by_hand(&ts.client, to, body())).await;
