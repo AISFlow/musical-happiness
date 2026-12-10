@@ -37,8 +37,7 @@
     onFocusOut: () => void;
   }
 
-  let { rect, within, id, status, cited, onOpen, onEnter, onLeave, onFocusOut }: Props =
-    $props();
+  let { rect, within, id, status, cited, onOpen, onEnter, onLeave, onFocusOut }: Props = $props();
 
   const WIDTH = 360;
   const GAP = 6;

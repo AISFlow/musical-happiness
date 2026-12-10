@@ -11,9 +11,7 @@
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 
-  const hostChunk = new LazyChunk(
-    () => import('$lib/features/library/CitationPreviewHost.svelte'),
-  );
+  const hostChunk = new LazyChunk(() => import('$lib/features/library/CitationPreviewHost.svelte'));
 
   /** Each set of previews, in the order set: the first draws. */
   const setUp: symbol[] = $state([]);

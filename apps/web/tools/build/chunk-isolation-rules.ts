@@ -259,9 +259,9 @@ export const LAZY_FEATURES: readonly {
   { directory: 'src/lib/features/card/inline-review/', opens: [] },
   { directory: 'src/lib/features/journal/', opens: [] },
   // The previews of inline citations (`[@key]`): the library's host is fetched when a reader
-  // first means a citation, and what watches for that, and draws a citation of a body only
-  // read as a button, is in the pages that open them, never in the shell.
-  { directory: 'src/lib/features/library/', opens: [] },
+  // first means a citation (the library's folder is kept out below), and what watches for
+  // that, and draws a citation of a body only read as a button, is in the pages that open
+  // them, never in the shell.
   { directory: 'src/lib/editor/citation-', opens: ['intent.ts', 'keys.ts'] },
   // Routines and their grass: their page, and Today's strip, which the hub fetches when shown.
   { directory: 'src/lib/features/routines/', opens: [] },

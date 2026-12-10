@@ -143,7 +143,11 @@
       return;
     }
     const { group, written, range } = found;
-    if (shown?.text === point.node && shown.group.start === group.start && shown.written === written) {
+    if (
+      shown?.text === point.node &&
+      shown.group.start === group.start &&
+      shown.written === written
+    ) {
       return;
     }
     const space = workspaceId();

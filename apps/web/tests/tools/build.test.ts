@@ -653,9 +653,9 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     ];
     expect(lazyFeatureLeaks(graph('WikiPage', 'lib/editor/citation-intent.ts'))).toEqual([]);
     expect(lazyFeatureLeaks(graph('BoardPage', 'lib/editor/citation-keys.ts'))).toEqual([]);
-    expect(lazyFeatureLeaks(graph('WorkspaceShellHost', 'lib/editor/citation-intent.ts'))).toEqual(
-      [expect.stringContaining('citation-intent.ts')],
-    );
+    expect(lazyFeatureLeaks(graph('WorkspaceShellHost', 'lib/editor/citation-intent.ts'))).toEqual([
+      expect.stringContaining('citation-intent.ts'),
+    ]);
     expect(
       lazyFeatureLeaks(graph('WikiPage', 'lib/features/library/CitationPreviewHost.svelte')),
     ).toEqual([expect.stringContaining('CitationPreviewHost.svelte')]);
