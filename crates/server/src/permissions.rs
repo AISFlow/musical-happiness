@@ -157,9 +157,9 @@ impl ContainerScope {
                 ContainerKind::Board
                 | ContainerKind::Wiki
                 | ContainerKind::Course
-                | ContainerKind::Trip => Self::OpenToRead,
-                // No diary is stored as open (`Container::check_storable`); one that
-                // were would be nobody's but its members' all the same.
+                | ContainerKind::Trip
+                | ContainerKind::Journal => Self::OpenToRead,
+                // Diaries stay private (`Container::check_storable`).
                 ContainerKind::Diary => Self::InvitedOnly,
             },
             (false, false, ContainerVisibility::Private) => Self::InvitedOnly,

@@ -1,7 +1,7 @@
 //! PostgreSQL 18 paper search (`ts_rank_cd` primary + `pg_trgm` tie-breaker/fallback)
 //! enforcing `org_wall` RLS and owner/workspace visibility.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use fvoci_model::dav::library_item::LibraryAuthor;
 use fvoci_model::paper::{
@@ -12,7 +12,7 @@ use unicode_normalization::UnicodeNormalization as _;
 
 use super::snippet::extract_nfc_snippet;
 use crate::Store;
-use crate::db::{Id, Row, Scope};
+use crate::db::{Id, Ids, Row, Scope};
 use crate::error::StoreError;
 
 /// Minimum characters required before running the `pg_trgm` `ILIKE` fallback so the
@@ -283,6 +283,7 @@ fn finalize_hits(raw_hits: Vec<RawHit>, needles: &[String], limit: usize) -> Vec
             venue: raw.venue,
             citekey: raw.citekey,
             page_number: raw.page_number,
+            piece_kind: None,
             snippet,
             highlights,
             score: raw.score,
@@ -292,6 +293,41 @@ fn finalize_hits(raw_hits: Vec<RawHit>, needles: &[String], limit: usize) -> Vec
         }
     }
     hits
+}
+
+/// Says of each hit on a page of a file what the file's pieces are (pages or passages), as
+/// the worker told them from the file's bytes.
+async fn mark_piece_kinds(
+    scope: &mut Scope<'_>,
+    hits: &mut [PaperSearchHit],
+) -> Result<(), StoreError> {
+    let nodes: Vec<&str> = hits
+        .iter()
+        .filter(|hit| hit.page_number.is_some())
+        .filter_map(|hit| hit.dav_node_id.as_deref())
+        .collect();
+    if nodes.is_empty() {
+        return Ok(());
+    }
+    let mut sql = scope.sql(
+        "SELECT dav_node_id, piece_kind FROM library_ingest_jobs \
+         WHERE piece_kind IS NOT NULL AND dav_node_id = ANY(",
+    );
+    sql.bind(Ids(&nodes)).push(")");
+    let mut kinds = HashMap::new();
+    for row in scope.fetch_all(sql).await? {
+        if let Some(kind) = super::jobs::decode_piece_kind(row.opt_text(1)?)? {
+            kinds.insert(row.id(0)?, kind);
+        }
+    }
+    for hit in hits {
+        let node = hit
+            .dav_node_id
+            .as_ref()
+            .filter(|_| hit.page_number.is_some());
+        hit.piece_kind = node.and_then(|node| kinds.get(node)).copied();
+    }
+    Ok(())
 }
 
 impl Store {
@@ -341,7 +377,7 @@ impl Store {
             });
         }
         let fetch_limit = i64::try_from(limit.saturating_mul(2)).unwrap_or(100);
-        let raw_hits = self
+        let hits = self
             .with_conn(async |scope| {
                 let mut combined = Vec::new();
                 if let Some(ref tsq) = prepared.tsquery {
@@ -354,11 +390,13 @@ impl Store {
                     combined
                         .extend(run_trgm_fallback(scope, input, &prepared.nfc, fetch_limit).await?);
                 }
-                Ok(combined)
+                let mut hits = finalize_hits(combined, &prepared.needles, limit);
+                mark_piece_kinds(scope, &mut hits).await?;
+                Ok(hits)
             })
             .await?;
         Ok(PaperSearchResult {
-            hits: finalize_hits(raw_hits, &prepared.needles, limit),
+            hits,
             query_cut: prepared.query_cut,
         })
     }

@@ -82,6 +82,7 @@ pub(crate) fn to_item_view(
         ingest_status: row.ingest_status,
         skip_reason: row.skip_reason,
         page_count: row.page_count,
+        piece_kind: row.piece_kind,
         is_owner,
         can_open_file,
         backlink_count,

@@ -40,6 +40,9 @@ pub enum FavoriteKind {
     Page,
     /// A unit of a course.
     Unit,
+    /// An entry of a journal.
+    #[serde(rename = "journal_entry")]
+    JournalEntry,
 }
 
 impl FavoriteKind {
@@ -51,17 +54,20 @@ impl FavoriteKind {
             Self::Card => "card",
             Self::Page => "page",
             Self::Unit => "unit",
+            Self::JournalEntry => "journal_entry",
         }
     }
 
-    /// The kind of star of what a reference resolves to: a card, a page or a unit. None
-    /// for a view of a board, which is not starred apart from its board.
+    /// The kind of star of what a reference resolves to: a card, a page, a unit or a
+    /// journal entry. None for a view of a board, which is not starred apart from its
+    /// board.
     #[must_use]
     pub const fn of_linked(kind: LinkedKind) -> Option<Self> {
         match kind {
             LinkedKind::Card => Some(Self::Card),
             LinkedKind::Page => Some(Self::Page),
             LinkedKind::Unit => Some(Self::Unit),
+            LinkedKind::JournalEntry => Some(Self::JournalEntry),
             LinkedKind::View => None,
         }
     }
@@ -87,6 +93,7 @@ impl FromStr for FavoriteKind {
             "card" => Ok(Self::Card),
             "page" => Ok(Self::Page),
             "unit" => Ok(Self::Unit),
+            "journal_entry" => Ok(Self::JournalEntry),
             other => Err(UnknownFavoriteKind(other.to_owned())),
         }
     }
@@ -158,6 +165,7 @@ mod tests {
             FavoriteKind::Card,
             FavoriteKind::Page,
             FavoriteKind::Unit,
+            FavoriteKind::JournalEntry,
         ] {
             assert_eq!(kind.as_str().parse(), Ok(kind));
             assert_eq!(

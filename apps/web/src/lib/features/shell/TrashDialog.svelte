@@ -60,10 +60,11 @@
     testId,
   }: Props = $props();
 
-  /** What a wiki, diary, course, or trip in the trash is called without a title, and the word for its kind. */
+  /** What a container of every kind but a board in the trash is called without a title, and the word for its kind. */
   const KINDS = {
     wiki: { untitled: m.wiki_untitled, named: m.shell_wiki_kind },
     diary: { untitled: m.diary_untitled, named: m.shell_diary_kind },
+    journal: { untitled: m.journal_untitled, named: m.shell_journal_kind },
     course: { untitled: m.course_untitled, named: m.shell_course_kind },
     trip: { untitled: m.shell_trip_untitled, named: m.shell_trip_kind },
   };
@@ -326,13 +327,7 @@
         {#if trash.items.length > 0}
           <ul class="grid gap-1" data-testid="trash-items" bind:this={list}>
             {#each trash.items as item (item.id)}
-              {@const kind =
-                item.kind === 'wiki' ||
-                item.kind === 'diary' ||
-                item.kind === 'course' ||
-                item.kind === 'trip'
-                  ? KINDS[item.kind]
-                  : undefined}
+              {@const kind = item.kind && item.kind !== 'board' ? KINDS[item.kind] : undefined}
               {@const name = nameItem?.(item) || item.title || (kind?.untitled() ?? untitled)}
               <li
                 class="flex min-h-8 items-center gap-2 roomy:min-h-touch"

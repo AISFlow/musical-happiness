@@ -25,6 +25,24 @@
       {
         "name": "code",
         "attrs": {}
+      },
+      {
+        "name": "inlineComment",
+        "attrs": {
+          "threadId": null
+        }
+      },
+      {
+        "name": "suggestionInsert",
+        "attrs": {
+          "meta": null
+        }
+      },
+      {
+        "name": "suggestionDelete",
+        "attrs": {
+          "meta": null
+        }
       }
     ],
     "nodes": {
@@ -3963,6 +3981,56 @@
                 "attrs": {
                   "id": "01930000-0000-7000-8000-00000000b001"
                 }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "inline comment and suggestion marks",
+      "update": "AQsBAAcBB2RlZmF1bHQDCXBhcmFncmFwaAcAAQAGBgABAQ1pbmxpbmVDb21tZW50M3sidGhyZWFkSWQiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGUwMDEifYQBAghyZXZpZXdlZIYBCg1pbmxpbmVDb21tZW50BG51bGyGAQsQc3VnZ2VzdGlvbkluc2VydG17Im1ldGEiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGQwMDF8MDE5MzAwMDAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDBjMDAxfDIwMjYtMTItMDlUMDA6MDA6MDAuMDAwWiJ9hAEMBiBhZGRlZIYBEhBzdWdnZXN0aW9uSW5zZXJ0BG51bGyGARMQc3VnZ2VzdGlvbkRlbGV0ZW17Im1ldGEiOiIwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGQwMDJ8MDE5MzAwMDAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDBjMDAxfDIwMjYtMTItMDlUMDA6MDA6MDAuMDAwWiJ9hAEUCCByZW1vdmVkhgEcEHN1Z2dlc3Rpb25EZWxldGUEbnVsbAA=",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "marks": [
+                  {
+                    "type": "inlineComment",
+                    "attrs": {
+                      "threadId": "01930000-0000-7000-8000-00000000e001"
+                    }
+                  }
+                ],
+                "text": "reviewed"
+              },
+              {
+                "type": "text",
+                "marks": [
+                  {
+                    "type": "suggestionInsert",
+                    "attrs": {
+                      "meta": "01930000-0000-7000-8000-00000000d001|01930000-0000-7000-8000-00000000c001|2026-12-09T00:00:00.000Z"
+                    }
+                  }
+                ],
+                "text": " added"
+              },
+              {
+                "type": "text",
+                "marks": [
+                  {
+                    "type": "suggestionDelete",
+                    "attrs": {
+                      "meta": "01930000-0000-7000-8000-00000000d002|01930000-0000-7000-8000-00000000c001|2026-12-09T00:00:00.000Z"
+                    }
+                  }
+                ],
+                "text": " removed"
               }
             ]
           }

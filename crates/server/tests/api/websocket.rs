@@ -2,6 +2,8 @@
 //! subscriptions, event fan-out, and keepalive pings. Unit tests of the listener table
 //! live next to the hub in `ws::tests`.
 
+mod hearing;
+
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
@@ -17,6 +19,11 @@ use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+use hearing::{
+    ContractCheck, hear_the_account_changes, hear_the_answers, hear_the_endings,
+    hear_what_answers_a_block,
+};
 
 use crate::common::ROOT_WS;
 use crate::common::{
@@ -1157,24 +1164,6 @@ pub(crate) fn read_contract(name: &str) -> Value {
     serde_json::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-/// Checks the messages a socket hears against the websocket contract, and remembers
-/// which kinds it heard.
-struct ContractCheck<'contract> {
-    contract: &'contract Value,
-    openapi: &'contract Value,
-    heard: BTreeSet<String>,
-}
-
-impl ContractCheck<'_> {
-    /// Waits for the next message, which must be of `kind`, and checks it.
-    async fn hear(&mut self, socket: &mut Socket, kind: &str) {
-        let message = socket.next_json(PATIENCE).await.expect("the message comes");
-        assert_eq!(message["type"], json!(kind), "{message}");
-        check_message(self.contract, self.openapi, &message);
-        self.heard.insert(kind.to_owned());
-    }
-}
-
 /// A private board of the user's with one card, stored.
 async fn board_with_a_card(th: &TestServer, user_id: &str) -> (Container, Block) {
     let mut board = Container {
@@ -1250,13 +1239,7 @@ async fn messages_match_the_websocket_contract() {
     ws.broadcast_block_delete(ROOT_WORKSPACE_ID, &block.id, &board.id, block.block_type)
         .await;
     contract_check.hear(&mut socket, "blockChanged").await;
-    let reactions = [fvoci_model::Reaction {
-        emoji: "👍".parse().expect("an emoji"),
-        user_ids: vec![user1.id.clone()],
-    }];
-    ws.broadcast_reactions_change(ROOT_WORKSPACE_ID, &board.id, &block.id, &reactions)
-        .await;
-    contract_check.hear(&mut socket, "reactionsChanged").await;
+    hear_what_answers_a_block(ws, &mut socket, &mut contract_check, &block, &user1.id).await;
     let admin = members
         .first()
         .expect("the board has its admin as a member");
@@ -1327,79 +1310,6 @@ async fn messages_match_the_websocket_contract() {
     );
 
     th.teardown().await;
-}
-
-/// Hears the configuration, notification and person broadcasts on `socket`.
-async fn hear_the_account_changes(
-    th: &TestServer,
-    socket: &mut Socket,
-    contract_check: &mut ContractCheck<'_>,
-    user_id: &str,
-) {
-    let ws = th.app.ws();
-    ws.broadcast_config_change(&th.app.client_config()).await;
-    contract_check.hear(socket, "clientConfigChanged").await;
-    let org_id = th
-        .app
-        .store()
-        .tenant()
-        .org_id()
-        .expect("the test server's organization");
-    ws.notifications_changed(user_id, &[&org_id]).await;
-    contract_check.hear(socket, "notificationsChanged").await;
-    ws.favorites_changed(ROOT_WORKSPACE_ID, user_id).await;
-    contract_check.hear(socket, "favoritesChanged").await;
-    ws.broadcast_person_change(ROOT_WORKSPACE_ID, user_id).await;
-    contract_check.hear(socket, "userChanged").await;
-}
-
-/// Hears what the server answers the connection itself: its presence on the board
-/// `board_id`, and a Ping.
-async fn hear_the_answers(
-    socket: &mut Socket,
-    contract_check: &mut ContractCheck<'_>,
-    board_id: &str,
-) {
-    socket
-        .send(
-            json!({"type": "setPresence", "workspaceId": ROOT_WORKSPACE_ID,
-            "containerId": board_id}),
-        )
-        .await;
-    contract_check.hear(socket, "presenceChanged").await;
-    socket.send(json!({"type": "ping"})).await;
-    contract_check.hear(socket, "pong").await;
-}
-
-/// What ends of a shared board, and of a workspace, ends what followed it, and is told.
-async fn hear_the_endings(
-    th: &TestServer,
-    socket: &mut Socket,
-    contract_check: &mut ContractCheck<'_>,
-    block: &Block,
-    user_id: &str,
-) {
-    let token = th.share(&block.container_id).await;
-    socket
-        .send(
-            json!({"type": "subscribeBlocks", "workspaceId": ROOT_WORKSPACE_ID,
-            "blockIds": [block.id], "readToken": token}),
-        )
-        .await;
-    contract_check.hear(socket, "blocksSubscribed").await;
-    th.app.ws().end_readers_of_container(&block.container_id);
-    contract_check.hear(socket, "blocksUnsubscribed").await;
-    th.app.ws().workspace_role_changed_to(
-        ROOT_WORKSPACE_ID,
-        user_id,
-        fvoci_model::WorkspaceRole::Member,
-    );
-    contract_check.hear(socket, "workspaceRoleChanged").await;
-    contract_check.hear(socket, "workspaceUnsubscribed").await;
-    socket
-        .send(json!({"type": "subscribeWorkspace", "workspaceId": ROOT_WORKSPACE_ID}))
-        .await;
-    contract_check.hear(socket, "workspaceSubscribed").await;
 }
 
 /// A private board of the root workspace with the text properties `a`, `b` and `c`, in that

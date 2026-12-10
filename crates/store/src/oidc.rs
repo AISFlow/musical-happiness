@@ -19,6 +19,7 @@ use crate::audit::{self, AuditActor, AuditEntry};
 use crate::db::{FromRow, Id, LockRank, OrganizationHeld, Row, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::oidc_former::{self, Keeping};
+use crate::oidc_identities::TiedTo;
 use crate::sessions::{self, ProviderPut, SessionsEnded};
 
 /// The columns of a provider, in the order [`StoredProvider::from_row`] reads them.
@@ -302,18 +303,10 @@ impl Store {
         &self,
         identity: Identity<'_>,
     ) -> Result<Option<User>, StoreError> {
-        self.with_conn(async |scope| {
-            let mut sql =
-                scope.sql("SELECT user_id FROM user_identities AS i JOIN users AS u ON u.id = i.user_id WHERE i.issuer = ");
-            sql.bind(identity.issuer)
-                .push_bind(" AND i.subject = ", identity.subject)
-                .push(" AND (u.deleted_at IS NULL OR (u.delete_after IS NOT NULL AND u.erase_started_at IS NULL))");
-            let Some(user_id) = scope.first::<String>(sql).await? else {
-                return Ok(None);
-            };
-            crate::users::account_by_id(scope, &user_id).await.map(Some)
+        Ok(match self.account_of_identity(identity).await? {
+            TiedTo::Account(user) => Some(*user),
+            TiedTo::Nobody | TiedTo::DeletedAccount => None,
         })
-        .await
     }
 
     /// Whether the identity is an account's, whether the account is deleted or not.

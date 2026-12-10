@@ -1,6 +1,8 @@
-//! The limit on how often one user searches.
+//! The limit on how often one user, or one client address, searches.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -9,8 +11,8 @@ use tokio::time::Instant;
 /// What one search costs, in the thousandths of a search the limit counts in.
 const COST: u64 = 1000;
 
-/// How many users are remembered before those who have not searched for a while are
-/// forgotten.
+/// How many users (or addresses) are remembered before those who have not searched for a
+/// while are forgotten.
 const MOST_USERS: usize = 10_000;
 
 /// A user's allowance: what is left of it, and when that was so.
@@ -22,15 +24,16 @@ struct Allowance {
 }
 
 /// How many searches a user may make: `per_second` in a second, and twice as many at
-/// once after a pause. Each user is counted apart.
+/// once after a pause. Each user is counted apart, by what `K` names them with: their
+/// identifier, or the address a search without an account comes from.
 #[derive(Debug)]
-pub(crate) struct Limiter {
+pub(crate) struct Limiter<K> {
     /// 0 for no limit.
     per_second: u64,
-    users: Mutex<HashMap<String, Allowance>>,
+    users: Mutex<HashMap<K, Allowance>>,
 }
 
-impl Limiter {
+impl<K: Hash + Eq> Limiter<K> {
     pub(crate) fn new(per_second: u32) -> Self {
         Self {
             per_second: u64::from(per_second),
@@ -48,7 +51,11 @@ impl Limiter {
     /// # Errors
     ///
     /// Returns how long the user is to wait if they have searched too often.
-    pub(crate) fn take(&self, user_id: &str, now: Instant) -> Result<(), Duration> {
+    pub(crate) fn take<Q>(&self, user_id: &Q, now: Instant) -> Result<(), Duration>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ToOwned<Owned = K> + ?Sized,
+    {
         if self.per_second == 0 {
             return Ok(());
         }
@@ -96,7 +103,7 @@ mod tests {
 
     #[test]
     fn a_user_searches_twice_the_rate_at_once_and_then_at_the_rate() {
-        let limiter = Limiter::new(5);
+        let limiter = Limiter::<String>::new(5);
         let start = Instant::now();
         for _ in 0..10 {
             limiter.take("a", start).expect("within the allowance");
@@ -123,7 +130,7 @@ mod tests {
 
     #[test]
     fn no_limit_takes_every_search() {
-        let limiter = Limiter::new(0);
+        let limiter = Limiter::<String>::new(0);
         let now = Instant::now();
         for _ in 0..1000 {
             limiter.take("a", now).expect("no limit");

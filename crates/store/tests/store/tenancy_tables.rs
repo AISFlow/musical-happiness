@@ -7,11 +7,10 @@ use std::collections::BTreeMap;
 use fvoci_model::{
     AttendanceStatus, AuditAction, BlockType, Category, CompletionChange, Container, ContainerKind,
     ContainerMember, ContainerVisibility, CourseLimits, LastPositionChange, NewCourseMeeting,
-    NewUnit, NewUnitNote, NewUnitReview, PublicLinkChange, STUDY_DAYS_WEEKDAYS, StudyDays,
-    Subscription, UnitNoteKind, UnitProgressChange, Upload, ValidatedCourseSchedule, WorkspaceRole,
-    new_id,
+    NewUnit, NewUnitNote, NewUnitReview, STUDY_DAYS_WEEKDAYS, StudyDays, Subscription,
+    UnitNoteKind, UnitProgressChange, Upload, ValidatedCourseSchedule, WorkspaceRole, new_id,
 };
-use fvoci_store::testing::{GLOBAL_TABLES, ORG_TABLES};
+use fvoci_store::testing::{GLOBAL_TABLES, ORG_TABLES, time_sql};
 use fvoci_store::{
     AuditEntry, GrantedWorkspace, Issuance, SYSTEM_ORG_ID, Store, Tenant, TokenToIssue,
 };
@@ -19,7 +18,6 @@ use sqlx::Connection as _;
 
 use crate::common;
 use crate::tenancy::board;
-use fvoci_store::testing::time_sql;
 
 /// Verifies the test role has no superuser/BYPASSRLS/table ownership and every org table has forced RLS.
 #[tokio::test]
@@ -435,10 +433,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
         .change_member_recorded(&as_viewer, &entry)
         .await
         .expect("a change of roles is recorded");
-    store
-        .set_public_link(&board_id, PublicLinkChange::On, &new_id(), &user_id)
-        .await
-        .expect("the board is shared");
+    crate::public_sites::shared_and_published(store, &board_id, &user_id, username).await;
     crate::board_forms::a_form_counted(store, &board_id, &user_id).await;
     crate::booking_pages::a_booking_of(store, &board_id, &user_id).await;
     crate::board_automations::a_rule_of(store, &board_id, &comment.parent_id, &user_id).await;
@@ -469,7 +464,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
         .await
         .expect("board deleted");
     common::sign_in_under_way(store, username).await;
-    a_link_for_a_guest(store, &board, &user_id).await;
+    crate::tenancy::a_link_for_a_guest(store, &board, &user_id).await;
     crate::tenancy::ai_settings_set(store, &user_id, username).await;
     crate::tenancy::geo_settings_set(store, &user_id, username).await;
     crate::tenancy::webhook_tested(store, &user_id).await;
@@ -480,6 +475,8 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     crate::dav::seed_for_tenancy(store, &board.workspace_id, &user_id, username).await;
     crate::wiki_seals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     crate::notes::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
+    crate::inline_comments::seed_tenancy(store, &board, &comment.parent_id, &user_id).await;
+    crate::journals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     (card.id, user_id)
 }
 
@@ -607,23 +604,6 @@ async fn a_token_reaching(store: &Store, workspace_id: &str, user_id: &str) {
         .await
         .expect("a token is stored");
     assert!(matches!(issued, Issuance::Issued(_)), "{issued:?}");
-}
-
-/// A link that invites a guest to the board, made by the user.
-async fn a_link_for_a_guest(store: &Store, board: &Container, user_id: &str) {
-    store
-        .create_invitation(&fvoci_store::NewLink {
-            workspace_id: &board.workspace_id,
-            guest_of: Some((&board.id, fvoci_model::ContainerRole::Viewer)),
-            token_hash: &format!("link of {user_id}"),
-            created_by: user_id,
-            now: 0,
-            expires_at: i64::MAX,
-            max_uses: Some(1),
-            mailed: None,
-        })
-        .await
-        .expect("a link is stored");
 }
 
 /// The document of a card's body that is edited together: an update logged, a version

@@ -11,6 +11,7 @@
   const wikiPageChunk = new LazyChunk(() => import('./WikiPage.svelte'));
   const coursePageChunk = new LazyChunk(() => import('./CoursePage.svelte'));
   const diaryPageChunk = new LazyChunk(() => import('./DiaryPage.svelte'));
+  const journalPageChunk = new LazyChunk(() => import('./JournalPage.svelte'));
   const myTimePageChunk = new LazyChunk(() => import('./MyTimePage.svelte'));
   const todayHubChunk = new LazyChunk(() => import('./TodayHubPage.svelte'));
   const tripPageChunk = new LazyChunk(() => import('./TripPage.svelte'));
@@ -412,6 +413,14 @@
     <LazyView chunk={diaryPageChunk}>
       {#snippet children(DiaryPage)}
         <DiaryPage {workspace} {router} />
+      {/snippet}
+    </LazyView>
+  {/key}
+{:else if router.route.kind === 'journal'}
+  {#key router.route.journalId}
+    <LazyView chunk={journalPageChunk}>
+      {#snippet children(JournalPage)}
+        <JournalPage {workspace} {router} />
       {/snippet}
     </LazyView>
   {/key}

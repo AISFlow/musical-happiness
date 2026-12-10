@@ -86,13 +86,15 @@ export function holdingsOf(organization: LeavingOrganization): {
   boards: string;
   wikis: string;
   courses: string;
+  journals: string;
   diaries: string;
   files: string;
 } {
-  const [boards, wikis, courses, diaries, files] = [
+  const [boards, wikis, courses, journals, diaries, files] = [
     organization.boards ?? 0,
     organization.wikis ?? 0,
     organization.courses ?? 0,
+    organization.journals ?? 0,
     organization.diaries ?? 0,
     organization.files ?? 0,
   ];
@@ -102,6 +104,10 @@ export function holdingsOf(organization: LeavingOrganization): {
     wikis: wikis === 1 ? m.account_delete_wikis_one() : m.account_delete_wikis({ count: wikis }),
     courses:
       courses === 1 ? m.account_delete_courses_one() : m.account_delete_courses({ count: courses }),
+    journals:
+      journals === 1
+        ? m.account_delete_journals_one()
+        : m.account_delete_journals({ count: journals }),
     diaries:
       diaries === 1 ? m.account_delete_diaries_one() : m.account_delete_diaries({ count: diaries }),
     files: files === 1 ? m.account_delete_files_one() : m.account_delete_files({ count: files }),

@@ -402,6 +402,10 @@ describe('a duplicate, which reads its card before it writes (found by a review 
     vi.spyOn(backend, 'tripList').mockImplementation((id) =>
       id === other.id ? Promise.resolve([]) : trips(id),
     );
+    const journals = backend.journalList.bind(backend);
+    vi.spyOn(backend, 'journalList').mockImplementation((id) =>
+      id === other.id ? Promise.resolve([]) : journals(id),
+    );
     const held = holdNextCardRead(backend);
     try {
       const copying = board.duplicateCard(card.id);

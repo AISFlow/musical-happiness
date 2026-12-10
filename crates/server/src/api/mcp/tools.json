@@ -104,7 +104,8 @@
                 "enum": [
                   "card",
                   "page",
-                  "unit"
+                  "unit",
+                  "journal_entry"
                 ],
                 "type": "string"
               },
@@ -945,33 +946,25 @@
         "idempotentHint": true,
         "openWorldHint": false,
         "readOnlyHint": true,
-        "title": "Resolve citation keys"
+        "title": "List journals"
       },
-      "description": "What citation keys (as [@key] is written in a wiki page or a card) name for the caller in the workspace: the library item's title, authors, year, venue and DOI, or null where the caller sees no item of that key. A paper shared with the workspace comes before the caller's own private one; keys ignore case.",
+      "description": "List the journals (`kind: \"journal\"`) the caller can read in the workspace. Never returns personal diaries (`kind: \"diary\"`).",
       "inputSchema": {
         "additionalProperties": false,
-        "description": "Arguments for `paper_resolve_citations`.",
+        "description": "Arguments for `list_journals`.",
         "properties": {
-          "keys": {
-            "description": "Citation keys as `[@key]` writes them (1..=50), without the `@`.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
           "workspaceId": {
-            "description": "The workspace, as `list_workspaces` names it.",
+            "description": "The workspace identifier, as `list_workspaces` returns it.",
             "type": "string"
           }
         },
         "required": [
-          "workspaceId",
-          "keys"
+          "workspaceId"
         ],
         "type": "object"
       },
-      "name": "paper_resolve_citations",
-      "title": "Resolve citation keys"
+      "name": "list_journals",
+      "title": "List journals"
     },
     {
       "annotations": {
@@ -979,47 +972,114 @@
         "idempotentHint": true,
         "openWorldHint": false,
         "readOnlyHint": true,
-        "title": "Export papers as BibTeX or RIS"
+        "title": "List journal entries"
       },
-      "description": "The caller's library items as BibTeX or RIS text: those the given citation keys name, or every item of a scope (all, mine or shared; at most 1,000). Values are NFC with LaTeX's special characters escaped in BibTeX.",
+      "description": "List reverse-chronological timeline entries of a readable journal, ordered by (recordedAt DESC, id DESC) with keyset pagination (beforeRecordedAt/beforeId, default 50, max 100) and optional from/to timestamp and tag filters.",
       "inputSchema": {
         "additionalProperties": false,
-        "description": "Arguments for `paper_export_bibliography`.",
+        "description": "Arguments for `list_journal_entries`.",
         "properties": {
-          "format": {
-            "description": "`bibtex` or `ris`.",
-            "type": "string"
-          },
-          "keys": {
-            "description": "The items these citation keys name (1..=50); when absent, every item of `scope`.",
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "scope": {
-            "description": "The items exported when no keys are given: `all` (default), `mine` or `shared`.",
+          "beforeId": {
+            "description": "Keyset cursor entry ID from `nextBeforeId` of the previous page.",
             "type": [
               "string",
               "null"
             ]
           },
+          "beforeRecordedAt": {
+            "description": "Keyset cursor timestamp from `nextBeforeRecordedAt` of the previous page.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "Optional inclusive lower bound on `recordedAt` (ms since Unix epoch).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "journalId": {
+            "description": "The journal container identifier (`list_journals`).",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Maximum entries to return (1..=100; default 50).",
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tag": {
+            "description": "Optional normalized tag filter.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "description": "Optional inclusive upper bound on `recordedAt` (ms since Unix epoch).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "workspaceId": {
-            "description": "The workspace, as `list_workspaces` names it.",
+            "description": "The workspace identifier.",
             "type": "string"
           }
         },
         "required": [
           "workspaceId",
-          "format"
+          "journalId"
         ],
         "type": "object"
       },
-      "name": "paper_export_bibliography",
-      "title": "Export papers as BibTeX or RIS"
+      "name": "list_journal_entries",
+      "title": "List journal entries"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Read a journal entry"
+      },
+      "description": "Read one journal entry with its body rendered in Markdown (bodyMarkdown), tags, recordedAt timestamp, and hasComplexBlocks indicator.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `get_journal_entry`.",
+        "properties": {
+          "entryId": {
+            "description": "The entry identifier (`list_journal_entries`).",
+            "type": "string"
+          },
+          "journalId": {
+            "description": "The journal container identifier.",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace identifier.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "journalId",
+          "entryId"
+        ],
+        "type": "object"
+      },
+      "name": "get_journal_entry",
+      "title": "Read a journal entry"
     },
     {
       "annotations": {
@@ -1838,6 +1898,152 @@
       },
       "name": "paper_ingest_identifier",
       "title": "Ingest a paper by DOI or arXiv"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Create a journal entry"
+      },
+      "description": "Create a new timestamped journal entry in a writable journal with optional title, recordedAt timestamp (defaults to now), up to 10 normalized tags, and initial Markdown body. Never reaches personal diaries.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `create_journal_entry`.",
+        "properties": {
+          "bodyMarkdown": {
+            "description": "Optional initial Markdown body.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "journalId": {
+            "description": "The journal container identifier.",
+            "type": "string"
+          },
+          "recordedAt": {
+            "description": "Optional entry timestamp in ms since Unix epoch (defaults to now).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tags": {
+            "description": "Optional tags (at most 10 unique normalized tags, each up to 40 chars).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Optional entry title (at most 300 characters).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace identifier.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "journalId"
+        ],
+        "type": "object"
+      },
+      "name": "create_journal_entry",
+      "title": "Create a journal entry"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Update a journal entry"
+      },
+      "description": "Update an existing journal entry's title, recordedAt, tags, or body in Markdown (whole bodyMarkdown with readAt, or conflict-free appendMarkdown).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `update_journal_entry`.",
+        "properties": {
+          "appendMarkdown": {
+            "description": "Markdown blocks appended to the end of the entry body inside one transaction.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bodyMarkdown": {
+            "description": "Whole Markdown body replacement (requires `readAt`; cannot combine with `appendMarkdown`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entryId": {
+            "description": "The entry identifier to update.",
+            "type": "string"
+          },
+          "journalId": {
+            "description": "The journal container identifier.",
+            "type": "string"
+          },
+          "readAt": {
+            "description": "`updatedAt` of the entry as previously read (required with `bodyMarkdown`).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "recordedAt": {
+            "description": "New chronological timestamp (ms since Unix epoch).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tags": {
+            "description": "Replacement tag list (empty array clears all tags).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "New title (at most 300 characters).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace identifier.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "journalId",
+          "entryId"
+        ],
+        "type": "object"
+      },
+      "name": "update_journal_entry",
+      "title": "Update a journal entry"
     }
   ]
 }

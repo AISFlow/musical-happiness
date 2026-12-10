@@ -23,11 +23,12 @@ export const offersAssistant = (info: WorkspaceInfo | undefined): boolean =>
 /** What the assistant is asked to do. */
 export type AiAction = 'summarize' | 'improve' | 'checklist' | 'quiz';
 
-/** What the assistant is asked about: a card of a board, a page of a wiki, or a unit of a course. */
+/** What the assistant is asked about: a card, a wiki page, a course unit, or a journal entry. */
 export type AiTarget =
   | { kind: 'card'; boardId: string; cardId: string }
   | { kind: 'page'; wikiId: string; pageId: string }
-  | { kind: 'unit'; courseId: string; unitId: string };
+  | { kind: 'unit'; courseId: string; unitId: string }
+  | { kind: 'journal_entry'; journalId: string; entryId: string };
 
 export interface AiAsk {
   target: AiTarget;

@@ -51,14 +51,21 @@ import {
   runUndoAction,
   type WorkspaceChangeTarget,
 } from './workspace-sync.ts';
-import type { ActiveTrip, LoadStatus, Problem, ProblemAction } from './workspace-types.ts';
+import type {
+  ActiveJournal,
+  ActiveTrip,
+  LoadStatus,
+  Problem,
+  ProblemAction,
+} from './workspace-types.ts';
 import { openOrResumeBoard } from './workspace-visit.ts';
 
 /** The board store's class, once the first board fetched it (`Workspace.openBoard`). */
 let boardStore: typeof BoardStore | undefined;
 
-export type { ActiveTrip, LoadStatus, Problem, ProblemAction };
-export type ActiveContainer = BoardStore | WikiStore | CourseStore | DiaryStore | ActiveTrip;
+export type { ActiveJournal, ActiveTrip, LoadStatus, Problem, ProblemAction };
+export type ActiveContainer =
+  BoardStore | WikiStore | CourseStore | DiaryStore | ActiveTrip | ActiveJournal;
 export interface WorkspaceOptions {
   backend: Backend;
   locale: () => string;
@@ -183,7 +190,9 @@ export class Workspace {
   onClose(dispose: () => void): () => void {
     return this.#session.onClose(dispose);
   }
-  activateContainer(store: WikiStore | CourseStore | DiaryStore | ActiveTrip): () => void {
+  activateContainer(
+    store: WikiStore | CourseStore | DiaryStore | ActiveTrip | ActiveJournal,
+  ): () => void {
     this.closeBoard();
     this.activeContainer = store;
     return () => {
@@ -315,7 +324,11 @@ export class Workspace {
   exportWorkspace(): Promise<DownloadedFile | undefined> {
     return exportWorkspaceArchive(this.transfers, this.backend, this.info);
   }
-  importArchive(file: File, format: ImportFormat = 'fvoci'): Promise<ImportSummary | undefined> {
+  importArchive(
+    file: File,
+    format: ImportFormat = 'fvoci',
+    boardId?: string,
+  ): Promise<ImportSummary | undefined> {
     return importWorkspaceArchive(
       this.transfers,
       this.backend,
@@ -324,6 +337,20 @@ export class Workspace {
       () => this.#refresh(),
       file,
       format,
+      boardId,
+    );
+  }
+  importDiaryDayOne(diaryId: string, file: File): Promise<ImportSummary | undefined> {
+    const workspace = this.info;
+    if (!workspace || !this.backend.importDiaryDayOne) return Promise.resolve(undefined);
+    return this.transfers.run(
+      'import',
+      `dayone ${diaryId} ${file.name} ${file.size} ${file.lastModified}`,
+      file.name,
+      (options) => {
+        if (!this.backend.importDiaryDayOne) throw new Error('missing diary importer');
+        return this.backend.importDiaryDayOne(workspace.id, diaryId, file, options);
+      },
     );
   }
   deleteContainer(containerId: string): Promise<void> {

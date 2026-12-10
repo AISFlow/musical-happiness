@@ -30,7 +30,11 @@
   import { fileSourceOf } from '$lib/state/file-source.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import { asksBeside, splitOpener } from '$lib/state/split-pane.svelte.ts';
-  import { acquireTranscluded, type TranscludedLease } from '$lib/state/transcluded.svelte.ts';
+  import {
+    acquireTranscluded,
+    isTranscludedKind,
+    type TranscludedLease,
+  } from '$lib/state/transcluded.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   interface Props {
@@ -59,7 +63,7 @@
     const seen = await titles.seen(target.id);
     if (stopped || mine !== deepTurn) return;
     const block = titles.of(target.id);
-    if (!seen || !block || !['card', 'page', 'unit'].includes(block.kind)) {
+    if (!seen || !block || !isTranscludedKind(block.kind)) {
       deepState = !seen && titles.isUnanswered(target.id) ? 'failed' : 'unseen';
       return;
     }
@@ -124,7 +128,7 @@
     const kind = live.kind;
     untrack(() => {
       if (verdict === 'deep' && deepState === 'failed') {
-        deepState = ['card', 'page', 'unit'].includes(kind) ? 'shown' : 'unseen';
+        deepState = isTranscludedKind(kind) ? 'shown' : 'unseen';
       } else if (verdict === 'shown' && held?.read.state.status === 'failed') {
         void held.retry();
       }
