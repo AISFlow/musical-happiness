@@ -47,7 +47,8 @@ fn form_operations() -> Vec<(String, Method, String)> {
     operations
 }
 
-/// What the paths of the operations name: a board, a wiki and a trip of the first user.
+/// What the paths of the operations name: a board, a wiki and a trip of the first user;
+/// a cover is put on the board.
 struct Scene {
     board: String,
     wiki: String,
@@ -82,7 +83,9 @@ impl Scene {
             .replace("{containerId}", &self.board)
             .replace("{boardId}", &self.board)
             .replace("{wikiId}", &self.wiki)
-            .replace("{tripId}", &self.trip);
+            .replace("{tripId}", &self.trip)
+            .replace("{targetKind}", "container")
+            .replace("{targetId}", &self.board);
         assert!(
             !filled.contains('{'),
             "a parameter of {path} the test does not fill: name what it is"
