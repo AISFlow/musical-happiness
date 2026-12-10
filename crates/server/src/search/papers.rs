@@ -1,8 +1,9 @@
 //! The papers of the library as a source of the workspace's search: 25B's search of
 //! the papers (`Store::search_papers`, which reads what the caller reads: their own
 //! items and files, and what is shared with the workspace), asked under the search's
-//! one admission and by its one time. Each paper comes once, at the page that matched
-//! best, its snippet the page's original text with what matched marked.
+//! one admission and by its one time, in a turn of the searches of the database as the
+//! library's own search is (`App::papers_in_turn`). Each paper comes once, at the page
+//! that matched best, its snippet the page's original text with what matched marked.
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -10,9 +11,9 @@ use std::time::Instant;
 use fvoci_model::paper::{PAPER_SEARCH_MAX_LIMIT, PaperScope, PaperSearchHit, SnippetHighlight};
 use fvoci_model::search::{HitKind, PaperPlace};
 use fvoci_model::{SearchHit, SnippetPart};
-use fvoci_store::paper::PaperSearchInput;
 
-use super::find::{Asked, unavailable};
+use super::PapersAsked;
+use super::find::Asked;
 use crate::app::App;
 use crate::error::AppError;
 
@@ -44,8 +45,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// A 503 with the reason `search_unavailable` where the database does not answer by
-    /// `by`, and the store's error otherwise.
+    /// A 503 with the reason `search_unavailable` where no turn, no connection or no
+    /// answer of the database comes by `by`, and the store's error otherwise.
     pub(super) async fn search_papers_of(
         &self,
         user_id: &str,
@@ -53,21 +54,17 @@ impl App {
         asked: &Asked,
         by: Instant,
     ) -> Result<Vec<SearchHit>, AppError> {
-        let found = self
-            .store()
-            .search_papers(&PaperSearchInput {
-                caller_id: user_id,
-                workspace_id,
-                query: &asked.text,
-                scope: PaperScope::All,
-                limit: asked
-                    .limit
-                    .saturating_mul(PAGES_A_HIT)
-                    .min(PAPER_SEARCH_MAX_LIMIT),
-                by,
-            })
-            .await?
-            .ok_or_else(unavailable)?;
+        let papers = PapersAsked {
+            caller_id: user_id.to_owned(),
+            workspace_id: workspace_id.to_owned(),
+            query: asked.text.clone(),
+            scope: PaperScope::All,
+            limit: asked
+                .limit
+                .saturating_mul(PAGES_A_HIT)
+                .min(PAPER_SEARCH_MAX_LIMIT),
+        };
+        let found = self.papers_in_turn(papers, by).await?;
         Ok(paper_hits(found.hits, asked.limit))
     }
 }

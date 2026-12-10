@@ -1,7 +1,8 @@
 //! A search of the papers is a search of the database: one of the reader's allowance
 //! (429), within the search's time (503 `search_unavailable`), and in one of the turns
 //! of the searches of the database that run at once, so that it never holds more of the
-//! pool than they may, through the library's route and the assistant's tool alike.
+//! pool than they may, through the library's route, the assistant's tool and the
+//! workspace's one search alike.
 
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,7 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::content_search::search_with;
 use crate::mcp::{agent_of, call, request, send};
 
 /// How many searches of the database run at once (`search::DATABASE_SEARCHES_AT_ONCE`).
@@ -183,7 +185,14 @@ async fn searches_of_the_papers_hold_no_more_of_the_pool_than_their_turns() {
     let store = beside(&ts).await;
 
     let sent = Instant::now();
-    let searches = futures_util::future::join_all((0..16).map(|_| search(&ts.client, "자연어")));
+    // Half by the library's route, half by the workspace's one search of the papers.
+    let searches = futures_util::future::join_all((0..16).map(async |n| {
+        if n % 2 == 0 {
+            search(&ts.client, "자연어").await
+        } else {
+            search_with(&ts.client, TEST_WS, &[("q", "자연어"), ("scope", "papers")]).await
+        }
+    }));
     let watched = async {
         let mut most = 0;
         // Within the search's three seconds, every search has asked by then.
