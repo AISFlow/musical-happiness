@@ -1,5 +1,5 @@
 //! The AI assistant of an organization, for its administrators: its settings, and the
-//! try of a key. A key is never answered: whether the organization has one, and the last
+//! try of a key; and the embeddings of its search ([`embeddings`]). A key is never answered: whether the organization has one, and the last
 //! characters it is shown by.
 
 use axum::body::Bytes;
@@ -14,10 +14,13 @@ use super::{ApiResult, decode_object, json_response};
 use crate::app::App;
 use crate::error::AppError;
 
+mod embeddings;
+
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_org_ai, handle_put_org_ai))
         .routes(routes!(handle_test_org_ai))
+        .merge(embeddings::routes())
 }
 
 /// Decodes a body that may carry a key: what is wrong with it is said without it.

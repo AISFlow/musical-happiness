@@ -8510,6 +8510,52 @@
         ],
         "type": "object"
       },
+      "EmbeddingsProgress": {
+        "description": "How far an organization's embeddings have come, each count up to `cap`.",
+        "properties": {
+          "backfilling": {
+            "description": "Whether its text is still being queued again after a change of model.",
+            "type": "boolean"
+          },
+          "cap": {
+            "description": "The most each count says.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "embeddedChunks": {
+            "description": "Chunks embedded by the active model.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "failed": {
+            "description": "Sources given up on after their text failed too often; a change of the\nsettings gives them another go.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "owed": {
+            "description": "Sources still owed an embedding.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "backfilling",
+          "cap",
+          "embeddedChunks",
+          "failed",
+          "owed"
+        ],
+        "type": "object"
+      },
+      "EmbeddingsServing": {
+        "description": "Where an organization's text goes now.",
+        "enum": [
+          "platform",
+          "own",
+          "none"
+        ],
+        "type": "string"
+      },
       "EmptyTrashResult": {
         "description": "Summary returned after emptying workspace Trash.",
         "properties": {
@@ -16791,6 +16837,167 @@
         ],
         "type": "string"
       },
+      "OrgEmbeddingsChange": {
+        "additionalProperties": false,
+        "description": "A change of an organization's embeddings, whole: what is not changed is given as\nit is, but the key, which is never answered.",
+        "properties": {
+          "apiKey": {
+            "description": "A key of the organization's own to store, sealed; left out, the stored key\nstays, for the same provider and endpoint.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clearApiKey": {
+            "description": "Whether to remove the stored key.",
+            "type": "boolean"
+          },
+          "endpoint": {
+            "description": "An HTTPS endpoint of the organization's own, for `custom` alone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "description": "The provider's model; left out or empty for its default.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "privateOnly": {
+            "description": "Whether to refuse the platform's service.",
+            "type": "boolean"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/Provider",
+            "description": "Who is to make them."
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "type": "object"
+      },
+      "OrgEmbeddingsTestResult": {
+        "description": "How a try of the organization's embeddings went: a vector of 1,024 finite\ndimensions asked of where its text goes now, for a text of no member's.",
+        "properties": {
+          "model": {
+            "description": "The model asked; `null` where none was.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "description": "`ok` for a vector as it must be; else why not, in a word: one of `whyNone`'s\nwhere the text goes nowhere, or of the search's `vectors`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "OrgEmbeddingsView": {
+        "description": "The embeddings of an organization, for its administrators.",
+        "properties": {
+          "activeModel": {
+            "description": "The model of its vectors now (`provider:model@1024`); `null` for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "canEnforcePrivate": {
+            "description": "Whether its plan lets it refuse the platform's service (`privateOnly`) and use\nan endpoint of its own.",
+            "type": "boolean"
+          },
+          "endpoint": {
+            "description": "The organization's own endpoint, for `custom`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasApiKey": {
+            "description": "Whether a key of the organization's own is stored; it is never answered.",
+            "type": "boolean"
+          },
+          "keyHint": {
+            "description": "The last characters of that key behind an ellipsis; empty for none.",
+            "type": "string"
+          },
+          "model": {
+            "description": "The provider's model they chose; empty for its default.",
+            "type": "string"
+          },
+          "pauseReason": {
+            "description": "Why, in a word, while it is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pausedUntil": {
+            "description": "Until when its provider is left alone, after it failed (milliseconds since the\nepoch); `null` while it is not.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "privateOnly": {
+            "description": "Whether the platform's service is refused to it.",
+            "type": "boolean"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/EmbeddingsProgress",
+            "description": "How far its embeddings have come."
+          },
+          "provider": {
+            "$ref": "#/components/schemas/Provider",
+            "description": "Who makes them, as its administrators chose."
+          },
+          "providers": {
+            "description": "The providers its plan lets it choose.",
+            "items": {
+              "$ref": "#/components/schemas/Provider"
+            },
+            "type": "array"
+          },
+          "serving": {
+            "$ref": "#/components/schemas/EmbeddingsServing",
+            "description": "Where its text goes now."
+          },
+          "updatedAt": {
+            "description": "When its administrators last changed them; 0 for never.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "whyNone": {
+            "description": "Why it goes nowhere, where it does not: `personal_space`, `not_entitled`,\n`private_only`, `no_service`, `no_key` or `bad_endpoint`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "canEnforcePrivate",
+          "hasApiKey",
+          "keyHint",
+          "model",
+          "privateOnly",
+          "progress",
+          "provider",
+          "providers",
+          "serving",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "OrgGeoSettingsChange": {
         "additionalProperties": false,
         "description": "Request payload for `PUT /api/v1/org/{orgId}/geo-settings`.",
@@ -20953,6 +21160,17 @@
           "relation",
           "formula",
           "rollup"
+        ],
+        "type": "string"
+      },
+      "Provider": {
+        "description": "Who makes an organization's embeddings.",
+        "enum": [
+          "hosted",
+          "openai",
+          "gemini",
+          "voyage",
+          "custom"
         ],
         "type": "string"
       },
@@ -33772,6 +33990,143 @@
         "summary": "Request academic EDU verification",
         "tags": [
           "organization"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/embeddings": {
+      "get": {
+        "description": "Who makes the vectors of its text, as its administrators chose (`provider`, `model`,\n`endpoint`, `privateOnly`), the choices its plan gives (`providers`,\n`canEnforcePrivate`), where its text goes now (`serving`, and `whyNone` where it goes\nnowhere), the model of its vectors now (`activeModel`) and how far they have come\n(`progress`). Whether a key of its own is stored is `hasApiKey`, shown by `keyHint`;\nthe key is never answered. A space of a person sends nothing out (`personal_space`).",
+        "operationId": "getOrgEmbeddings",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgEmbeddingsView"
+                }
+              }
+            },
+            "description": "The embeddings."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "The embeddings of an organization",
+        "tags": [
+          "ai"
+        ]
+      },
+      "put": {
+        "description": "The whole of them: what is not changed is given as it is, but the key. `hosted` is\nthe platform's service, with its own model and no key of the organization's;\n`openai`, `gemini` and `voyage` take a key of its own, where its plan lets it bring\none (403 `plan_limit`, `can_use_byok_embeddings`); `custom` is an HTTPS endpoint of\nits own (a host with a dot or a public address, no credentials, query or fragment),\nand `privateOnly` refuses the platform's service, where its plan lets it keep its\ntext private (`can_enforce_private_embeddings`). `apiKey` stores a key, sealed with\nthe server's key (409 `secret_key_required` without one); left out, a stored key\nstays for the same provider and endpoint, and goes with a change of either;\n`clearApiKey` removes it. The job resolves where the text goes at its next run; a\nchange of endpoint takes the vectors of before away. What changed is written to the\norganization's audit log (`org_embeddings_updated`), by name, never the key.",
+        "operationId": "putOrgEmbeddings",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrgEmbeddingsChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgEmbeddingsView"
+                }
+              }
+            },
+            "description": "The embeddings as stored."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Set the embeddings of an organization",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/embeddings/test": {
+      "post": {
+        "description": "Asks where its text goes now for the vector of a text of no member's, as a search\nasks it: within a second, the calls of searches at once, and the provider left alone\na while after it failed again and again, which a failed try counts towards. `outcome`\nis `ok` for a vector as it must be, or why not in a word: `whyNone`'s where the text\ngoes nowhere, the search's `vectors` where it failed. A try is one of the\nadministrator's searches (429, `Retry-After`).",
+        "operationId": "testOrgEmbeddings",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgEmbeddingsTestResult"
+                }
+              }
+            },
+            "description": "How the try went."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Try the embeddings of an organization",
+        "tags": [
+          "ai"
         ]
       }
     },

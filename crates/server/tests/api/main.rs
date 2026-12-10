@@ -206,6 +206,7 @@ mod operator_compliance;
 mod org_admin;
 mod org_admin_review;
 mod org_deletion;
+mod org_embeddings;
 mod org_leaving;
 mod org_webhook_events;
 mod org_webhooks;

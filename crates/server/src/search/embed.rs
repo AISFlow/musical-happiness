@@ -23,6 +23,7 @@ mod call;
 mod codec;
 mod job;
 mod route;
+mod settings;
 #[cfg(test)]
 mod tests;
 

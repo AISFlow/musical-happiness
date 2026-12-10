@@ -227,9 +227,11 @@ impl Store {
     /// (`org_embeddings_updated`, by name, never the key). A change that changes nothing
     /// writes nothing; one that does gives the sources given up on another go (a refusal
     /// may have been of a setting). The active model is the server's to resolve again
-    /// after it ([`Store::activate_embeddings`]); a change of endpoint takes it away at
-    /// once, and every vector of the organization goes before one is active again: the
-    /// endpoint before may have served another model under the same name.
+    /// after it ([`Store::activate_embeddings`]), first at the job's next run (it is
+    /// noted resolved never: `Store::embedding_orgs_to_resolve`); a change of endpoint
+    /// takes it away at once, and every vector of the organization goes before one is
+    /// active again: the endpoint before may have served another model under the same
+    /// name.
     ///
     /// # Errors
     ///
@@ -268,7 +270,8 @@ impl Store {
                      model = excluded.model, endpoint = excluded.endpoint, \
                      api_key_sealed = excluded.api_key_sealed, key_hint = excluded.key_hint, \
                      private_only = excluded.private_only, updated_at = excluded.updated_at, \
-                     updated_by = excluded.updated_by, paused_until = NULL, pause_reason = NULL, ",
+                     updated_by = excluded.updated_by, paused_until = NULL, pause_reason = NULL, \
+                     resolved_at = NULL, ",
                 )
                 .push(ENDPOINT_CHANGED_DEACTIVATES)
                 .push(" RETURNING ")

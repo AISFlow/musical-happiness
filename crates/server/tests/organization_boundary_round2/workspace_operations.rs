@@ -574,6 +574,10 @@ async fn ask_the_assistant(case: &mut Case) {
     case.run("putOrgAiSettings", &[], json!({"enabled": true}))
         .await;
     case.run("testOrgAi", &[], json!({})).await;
+    case.run("getOrgEmbeddings", &[], json!({})).await;
+    case.run("putOrgEmbeddings", &[], json!({"provider": "hosted"}))
+        .await;
+    case.run("testOrgEmbeddings", &[], json!({})).await;
     case.run("getAiStatus", &[], json!({})).await;
     let asked = json!({"containerId": board, "blockId": card, "action": "summarize"});
     case.run("aiAssist", &[], asked).await;
