@@ -1,5 +1,9 @@
 //! Minimal in-process path-style S3 HTTP server for deterministic tests of S3 call counts,
 //! multipart completion extraction, and `.fvoci-ready` cache invalidation.
+#![allow(
+    dead_code,
+    reason = "the API tests use its controls, the founders' parity case its bucket alone"
+)]
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

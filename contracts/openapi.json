@@ -61859,7 +61859,7 @@
     },
     "/api/v1/w/{workspaceId}/signed-uploads": {
       "post": {
-        "description": "Opens an upload the browser sends to the bucket itself, through the checks of\n`tusCreate`: the member must be able to change the board's cards, the file must be\nwithin the largest file and the organization's storage, and the user's open uploads\nwithin their limits. A file of one part comes with the signed `PUT` of the whole file;\nit sends `If-None-Match: *`, so the store takes it once. 404 when the server signs no\nuploads (`signedUploads` is false): then files go through `tusCreate`.",
+        "description": "Opens an upload the browser sends to the bucket itself, through the checks of\n`tusCreate`: the member must be able to change the board's cards, the file must be\nwithin the largest file and the organization's storage, and the user's open uploads\nwithin their limits. A file of one part comes with the signed `PUT` of the whole file;\nit sends `If-None-Match: *`, so the store takes it once. 404 when the server signs no\nuploads (`signedUploads` is false): then files go through `tusCreate`.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "openSignedUpload",
         "parameters": [
           {
@@ -61937,12 +61937,13 @@
         "summary": "Open a signed upload",
         "tags": [
           "files"
-        ]
+        ],
+        "x-fvoci-api-token": "write"
       }
     },
     "/api/v1/w/{workspaceId}/signed-uploads/{uploadId}": {
       "delete": {
-        "description": "Gives up an upload that was not committed: it no longer counts against the user's\nopen uploads or the organization's storage, and what was sent to the bucket is\nremoved once its URLs have ended. An upload committed or closed already is left as it\nis. 429 (`uploads_busy`) while a commit holds it.",
+        "description": "Gives up an upload that was not committed: it no longer counts against the user's\nopen uploads or the organization's storage, and what was sent to the bucket is\nremoved once its URLs have ended. An upload committed or closed already is left as it\nis. 429 (`uploads_busy`) while a commit holds it.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "cancelSignedUpload",
         "parameters": [
           {
@@ -61992,12 +61993,13 @@
         "summary": "Cancel a signed upload",
         "tags": [
           "files"
-        ]
+        ],
+        "x-fvoci-api-token": "write"
       }
     },
     "/api/v1/w/{workspaceId}/signed-uploads/{uploadId}/commit": {
       "post": {
-        "description": "Makes the object the browser sent a file of the board. The server completes a file\nsent in parts with their `ETag`s, then reads the object once: its length must be the\none asked for, and its text is read as for `tusPatch`. The file is recorded with its\ncontent, which the organization stores once. Any other object is refused with 409 and\nremoved, and the upload is closed. A commit sent again after one that made the file\nanswers with the same file.",
+        "description": "Makes the object the browser sent a file of the board. The server completes a file\nsent in parts with their `ETag`s, then reads the object once: its length must be the\none asked for, and its text is read as for `tusPatch`. The file is recorded with its\ncontent, which the organization stores once. Any other object is refused with 409 and\nremoved, and the upload is closed. A commit sent again after one that made the file\nanswers with the same file.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "commitSignedUpload",
         "parameters": [
           {
@@ -62064,12 +62066,13 @@
         "summary": "Commit a signed upload",
         "tags": [
           "files"
-        ]
+        ],
+        "x-fvoci-api-token": "write"
       }
     },
     "/api/v1/w/{workspaceId}/signed-uploads/{uploadId}/urls": {
       "post": {
-        "description": "Signs the `PUT` of each part named, at most 32 at once, or with none the `PUT` of a\nfile of one part again. Each URL is good for five minutes. 404 when the upload is not\nthe user's, is closed or under a commit, or URLs are no longer signed for it.",
+        "description": "Signs the `PUT` of each part named, at most 32 at once, or with none the `PUT` of a\nfile of one part again. Each URL is good for five minutes. 404 when the upload is not\nthe user's, is closed or under a commit, or URLs are no longer signed for it.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "signSignedUpload",
         "parameters": [
           {
@@ -62126,7 +62129,8 @@
         "summary": "Sign URLs of a signed upload",
         "tags": [
           "files"
-        ]
+        ],
+        "x-fvoci-api-token": "write"
       }
     },
     "/api/v1/w/{workspaceId}/starter-templates": {

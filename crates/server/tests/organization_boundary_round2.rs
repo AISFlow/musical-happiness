@@ -28,6 +28,9 @@ mod fake_smtp;
 #[path = "api/fake_sns.rs"]
 mod fake_sns;
 
+#[path = "api/fake_s3.rs"]
+mod fake_s3;
+
 #[path = "organization_boundary_round2/accounting_data.rs"]
 mod accounting_data;
 

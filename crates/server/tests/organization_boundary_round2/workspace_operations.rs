@@ -378,7 +378,8 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     let bridge = super::fake_accounting::FakeAccounting::start().await;
     let settings = bridge.settings();
     let site = super::fake_web::FakeWeb::start().await;
-    let server = parity_setup(&fake, &smtp, &anthropic, &geo, &sns)
+    let s3 = super::fake_s3::FakeS3::start().await;
+    let server = parity_setup(&fake, &smtp, &anthropic, &geo, &sns, &s3)
         .configure(move |config| {
             config.accounting_data = settings;
             config.webhooks.reader_allow_private_addresses = true;
@@ -501,8 +502,13 @@ fn parity_setup(
     anthropic: &FakeAnthropic,
     geo: &FakeGeo,
     sns: &super::fake_sns::FakeSns,
+    s3: &super::fake_s3::FakeS3,
 ) -> Setup {
+    // Files are kept in a bucket, so that the server signs uploads to it.
+    let mut bucket = s3.config();
+    bucket.public_url = format!("http://{}/{}", s3.endpoint(), bucket.bucket);
     Setup::local_mode()
+        .s3(bucket)
         .trusting_oidc_provider(&fake.certificate_der)
         .smtp(smtp.settings())
         .ai(anthropic.settings())
@@ -799,6 +805,8 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
         }
         Value::String(text)
             if uuid::Uuid::try_parse(text).is_ok()
+                // A URL the server signs carries its key, time and signature.
+                || (field == "url" && text.contains("X-Amz-Signature="))
                 || (field == "id" && is_ceremony_bytes(text))
                 || text
                     .strip_prefix("hl-")

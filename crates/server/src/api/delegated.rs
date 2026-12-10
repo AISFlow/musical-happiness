@@ -26,10 +26,12 @@ use crate::error::AppError;
 /// server (`postMcp`), which a token of either scope is sent to and whose tools each ask
 /// for their own; as a test of the sources holds it. The contract says it of each of
 /// them.
-pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 116] = [
+pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 120] = [
     ("addReaction", ApiTokenScope::Write),
     ("appendCardMarkdown", ApiTokenScope::Write),
     ("batchPatchCards", ApiTokenScope::Write),
+    ("cancelSignedUpload", ApiTokenScope::Write),
+    ("commitSignedUpload", ApiTokenScope::Write),
     ("createCard", ApiTokenScope::Write),
     ("createCardAttachment", ApiTokenScope::Write),
     ("createCardComment", ApiTokenScope::Write),
@@ -118,6 +120,7 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 116] = [
     ("listJournalTags", ApiTokenScope::Read),
     ("listPageRevisionSeals", ApiTokenScope::Read),
     ("listWorkspaceContainers", ApiTokenScope::Read),
+    ("openSignedUpload", ApiTokenScope::Write),
     ("patchCard", ApiTokenScope::Write),
     ("patchCardComment", ApiTokenScope::Write),
     ("patchInlineCommentMessage", ApiTokenScope::Write),
@@ -138,6 +141,7 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 116] = [
     ("searchReferences", ApiTokenScope::Read),
     ("searchWorkspaceBoards", ApiTokenScope::Read),
     ("searchWorkspaceContent", ApiTokenScope::Read),
+    ("signSignedUpload", ApiTokenScope::Write),
     ("tusCreate", ApiTokenScope::Write),
     ("tusHead", ApiTokenScope::Write),
     ("tusOptions", ApiTokenScope::Write),

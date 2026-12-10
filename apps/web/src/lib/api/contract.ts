@@ -11788,6 +11788,8 @@ export interface paths {
          *     within their limits. A file of one part comes with the signed `PUT` of the whole file;
          *     it sends `If-None-Match: *`, so the store takes it once. 404 when the server signs no
          *     uploads (`signedUploads` is false): then files go through `tusCreate`.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
         post: operations["openSignedUpload"];
         delete?: never;
@@ -11812,6 +11814,8 @@ export interface paths {
          *     open uploads or the organization's storage, and what was sent to the bucket is
          *     removed once its URLs have ended. An upload committed or closed already is left as it
          *     is. 429 (`uploads_busy`) while a commit holds it.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
         delete: operations["cancelSignedUpload"];
         options?: never;
@@ -11836,6 +11840,8 @@ export interface paths {
          *     content, which the organization stores once. Any other object is refused with 409 and
          *     removed, and the upload is closed. A commit sent again after one that made the file
          *     answers with the same file.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
         post: operations["commitSignedUpload"];
         delete?: never;
@@ -11858,6 +11864,8 @@ export interface paths {
          * @description Signs the `PUT` of each part named, at most 32 at once, or with none the `PUT` of a
          *     file of one part again. Each URL is good for five minutes. 404 when the upload is not
          *     the user's, is closed or under a commit, or URLs are no longer signed for it.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
         post: operations["signSignedUpload"];
         delete?: never;

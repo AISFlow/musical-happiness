@@ -304,12 +304,13 @@ async fn the_paths_from_before_the_workspace_are_not_there() {
     // createInlineCommentThread, createInlineCommentMessage, patchInlineCommentMessage,
     // deleteInlineCommentMessage, resolveInlineCommentThread, reopenInlineCommentThread),
     // 134 with page appearances and bookmark unfurl (getAppearance, putAppearance,
-    // deleteAppearance, uploadAppearanceCover, getAppearanceCover, unfurlBookmark), and
+    // deleteAppearance, uploadAppearanceCover, getAppearanceCover, unfurlBookmark),
     // 140 with a board's card templates (listBoardCardTemplates, createBoardCardTemplate,
     // getBoardCardTemplate, updateBoardCardTemplate, deleteBoardCardTemplate,
-    // instantiateBoardCardTemplate).
+    // instantiateBoardCardTemplate), and 144 with the files the browser sends to the
+    // bucket (openSignedUpload, signSignedUpload, commitSignedUpload, cancelSignedUpload).
     assert_eq!(
-        count, 140,
+        count, 144,
         "the operations that moved or came after under the workspace, and the two that went"
     );
     assert!(violations.is_empty(), "{}", violations.join("\n"));

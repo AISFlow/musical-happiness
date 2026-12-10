@@ -3,16 +3,12 @@
 //! or answers slowly ends.
 
 use std::collections::VecDeque;
-use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use axum::Router;
-use axum::body::{Body, Bytes};
-use axum::extract::State;
-use axum::http::{Method, StatusCode, Uri};
-use axum::response::{IntoResponse as _, Response};
 use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream};
 
 use super::S3Files;
 use super::multipart::completed_from;
@@ -36,63 +32,114 @@ enum Completion {
     After { seconds: u64 },
 }
 
-/// A bucket that answers completions in turn and a `HEAD` with the object it holds.
+/// A bucket that answers completions in turn and a `HEAD` with the object it holds,
+/// speaking HTTP/1.1 itself (the storage layer names no HTTP crate), one request to a
+/// connection.
 struct FakeBucket {
     completions: Mutex<VecDeque<Completion>>,
     /// The length and `ETag` of the object at every key, if one is there.
     object: Option<(u64, &'static str)>,
 }
 
-async fn answer(State(bucket): State<Arc<FakeBucket>>, method: Method, uri: Uri) -> Response {
-    let completing = method == Method::POST && uri.query().is_some_and(|q| q.contains("uploadId"));
-    if completing {
+/// Reads a request of `stream`, its body read and dropped: its method and its target.
+async fn request_of(stream: &mut TcpStream) -> Option<(String, String)> {
+    let mut read = Vec::new();
+    let mut buffer = [0_u8; 4096];
+    let head_ends = loop {
+        let count = stream
+            .read(&mut buffer)
+            .await
+            .ok()
+            .filter(|&count| count > 0)?;
+        read.extend_from_slice(buffer.get(..count)?);
+        if let Some(at) = read.windows(4).position(|four| four == b"\r\n\r\n") {
+            break at.saturating_add(4);
+        }
+    };
+    let head = String::from_utf8_lossy(read.get(..head_ends)?).into_owned();
+    let length = head
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    let mut body = read.len().saturating_sub(head_ends);
+    while body < length {
+        let count = stream
+            .read(&mut buffer)
+            .await
+            .ok()
+            .filter(|&count| count > 0)?;
+        body = body.saturating_add(count);
+    }
+    let mut words = head.split_whitespace();
+    Some((words.next()?.to_owned(), words.next()?.to_owned()))
+}
+
+async fn answer(bucket: &FakeBucket, stream: &mut TcpStream) -> std::io::Result<()> {
+    let Some((method, target)) = request_of(stream).await else {
+        return Ok(());
+    };
+    let plain = |status: &str| {
+        format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+    };
+    if method == "POST" && target.contains("uploadId") {
         let next = bucket
             .completions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pop_front();
         return match next {
-            Some(Completion::Fault) | None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            Some(Completion::Taken) => StatusCode::PRECONDITION_FAILED.into_response(),
+            Some(Completion::Fault) | None => {
+                stream
+                    .write_all(plain("500 Internal Server Error").as_bytes())
+                    .await
+            }
+            Some(Completion::Taken) => {
+                stream
+                    .write_all(plain("412 Precondition Failed").as_bytes())
+                    .await
+            }
             Some(Completion::After { seconds }) => {
-                let ticks = futures_util::stream::unfold(0, move |tick| async move {
-                    if tick > seconds {
-                        return None;
-                    }
-                    if tick == seconds {
-                        let done =
-                            "<CompleteMultipartUploadResult></CompleteMultipartUploadResult>";
-                        return Some((Ok::<_, Infallible>(Bytes::from(done)), tick + 1));
-                    }
+                // No length: the answer ends when the connection does.
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n")
+                    .await?;
+                for _ in 0..seconds {
                     tokio::time::sleep(Duration::from_secs(1)).await;
-                    Some((Ok(Bytes::from_static(b" ")), tick + 1))
-                });
-                Response::new(Body::from_stream(ticks))
+                    stream.write_all(b" ").await?;
+                }
+                stream
+                    .write_all(b"<CompleteMultipartUploadResult></CompleteMultipartUploadResult>")
+                    .await
             }
         };
     }
-    match (method, bucket.object) {
-        (Method::HEAD, Some((length, etag))) => (
-            [
-                ("content-length", length.to_string()),
-                ("etag", etag.to_owned()),
-                ("last-modified", "Thu, 10 Dec 2026 12:00:00 GMT".to_owned()),
-            ],
-            vec![b'x'; usize::try_from(length).unwrap_or(0)],
-        )
-            .into_response(),
-        _ => StatusCode::NOT_FOUND.into_response(),
-    }
+    let answer = match (method.as_str(), bucket.object) {
+        ("HEAD", Some((length, etag))) => format!(
+            "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\netag: {etag}\r\n\
+             last-modified: Thu, 10 Dec 2026 12:00:00 GMT\r\nconnection: close\r\n\r\n"
+        ),
+        _ => plain("404 Not Found"),
+    };
+    stream.write_all(answer.as_bytes()).await
 }
 
 /// Starts `bucket` and returns the S3 backend of its address.
 async fn serve(bucket: FakeBucket) -> S3Files {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("a port");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let address = listener.local_addr().expect("an address");
-    let app = Router::new().fallback(answer).with_state(Arc::new(bucket));
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let bucket = Arc::new(bucket);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let bucket = Arc::clone(&bucket);
+            tokio::spawn(async move {
+                // A client that went away is no failure of the test's.
+                let _ = answer(&bucket, &mut stream).await;
+                let _ = stream.shutdown().await;
+            });
+        }
+    });
     S3Files::new(&S3Config {
         endpoint: address.to_string(),
         bucket: "bucket".to_owned(),
