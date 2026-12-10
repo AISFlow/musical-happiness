@@ -135,7 +135,8 @@ fn within_batch(sizes: Vec<(String, i64)>) -> Vec<String> {
 impl Store {
     /// Every organization's stale rows, by table and by the version that made them, in
     /// one order: what the index job is still to analyze. Read from the index of the
-    /// versions (`…_analyzer_version_idx`), as many entries as rows are stale.
+    /// versions (`…_analyzer_version_idx`) one entry a group, each the first past the
+    /// one before: never as many as rows are stale, which after a new analyzer is all.
     ///
     /// # Errors
     ///
@@ -144,12 +145,27 @@ impl Store {
         self.with_conn(async |scope| {
             let mut groups = Vec::new();
             for indexed in [Indexed::Blocks, Indexed::Files] {
+                let table = indexed.table();
                 let mut sql = scope.sql([
-                    "SELECT DISTINCT org_id, analyzer_version::bigint FROM ",
-                    indexed.table(),
+                    "WITH RECURSIVE g (version, org_id) AS ((SELECT analyzer_version, org_id \
+                     FROM ",
+                    table,
                     " WHERE analyzer_version < ",
                 ]);
-                sql.bind(i64::from(ANALYZER_VERSION));
+                sql.bind(i64::from(ANALYZER_VERSION))
+                    .push([
+                        " ORDER BY analyzer_version, org_id LIMIT 1) UNION ALL \
+                         SELECT n.analyzer_version, n.org_id FROM g CROSS JOIN LATERAL \
+                         (SELECT s.analyzer_version, s.org_id FROM ",
+                        table,
+                        " AS s WHERE (s.analyzer_version, s.org_id) > (g.version, g.org_id) \
+                         AND s.analyzer_version < ",
+                    ])
+                    .bind(i64::from(ANALYZER_VERSION))
+                    .push(
+                        " ORDER BY s.analyzer_version, s.org_id LIMIT 1) AS n) \
+                         SELECT org_id, version::bigint FROM g",
+                    );
                 for row in scope.fetch_all(sql).await? {
                     let version = row.int(1)?;
                     groups.push(StaleGroup {
@@ -174,8 +190,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Database`] if the rows cannot be read; a row whose write
-    /// fails is in [`IndexBatch::failed`].
+    /// Returns [`StoreError::Database`] if the rows cannot be read; a row whose analysis
+    /// or write fails is in [`IndexBatch::failed`].
     pub async fn index_stale(
         &self,
         group: &StaleGroup,
@@ -186,10 +202,14 @@ impl Store {
             .iter()
             .map(|row| (row.title.clone(), row.body.clone()))
             .collect();
-        let analyzed = Lexemes::of_many(texts).await?;
+        let analyzed = Lexemes::of_each(texts).await;
         let mut batch = IndexBatch::default();
-        for (row, lexemes) in rows.iter().zip(&analyzed) {
-            match self.write_analyzed(group, row, lexemes).await {
+        for (row, lexemes) in rows.iter().zip(analyzed) {
+            let written = match lexemes {
+                Ok(lexemes) => self.write_analyzed(group, row, &lexemes).await,
+                Err(error) => Err(error),
+            };
+            match written {
                 Ok(true) => batch.analyzed += 1,
                 Ok(false) => batch.passed += 1,
                 Err(error) => batch.failed.push((row.id.clone(), error)),
