@@ -189,6 +189,45 @@ impl App {
         Ok(cited)
     }
 
+    /// Of `rows`, the entries a bibliography is written of, those of a paper shared in
+    /// the workspace whose key a private paper of the reader's has too: each key, with
+    /// the reader's paper named by its title, or else its item key, as its `.bib` line
+    /// names it. The preview of such a key tells them so.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub(crate) async fn shadowed_of(
+        &self,
+        reader: PaperReader<'_>,
+        rows: &[VisibleLibraryItemRow],
+    ) -> Result<Vec<(String, String)>, AppError> {
+        let theirs: Vec<Citekey> = rows
+            .iter()
+            .filter(|row| row.item.owner_id != reader.user_id)
+            .filter_map(|row| row.item.citekey.as_deref()?.parse().ok())
+            .collect();
+        if theirs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let own = self
+            .store()
+            .shadowed_own_citekeys(reader.user_id, reader.workspace_id, &theirs)
+            .await?;
+        Ok(theirs
+            .iter()
+            .filter_map(|key| {
+                let yours = &own.iter().find(|mine| has_key(mine, key))?.item;
+                let title = yours.title.as_deref().map(str::trim);
+                let named = title.filter(|title| !title.is_empty());
+                Some((
+                    key.as_str().to_owned(),
+                    named.unwrap_or(yours.item_key.as_str()).to_owned(),
+                ))
+            })
+            .collect())
+    }
+
     /// `block`, a wiki page or a card of `container_id` the reader reads, for Overleaf.
     ///
     /// # Errors

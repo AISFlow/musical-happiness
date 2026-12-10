@@ -5,7 +5,6 @@
 //! `paper_export_bibliography` (`read`): what `[@key]` names for the caller, and items as
 //! BibTeX or RIS.
 
-use fvoci_model::paper::citekey::Citekey;
 use fvoci_model::paper::inline_citation::CitekeyResolutionResponse;
 use fvoci_model::paper::{
     BibliographyFormat, IngestIdentifierRequest, PAPER_SEARCH_DEFAULT_LIMIT,
@@ -13,7 +12,6 @@ use fvoci_model::paper::{
     PaperVisibilityKind,
 };
 use fvoci_model::{ApiTokenScope, ContainerKinds, is_id};
-use fvoci_store::paper::VisibleLibraryItemRow;
 use serde::Deserialize;
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -22,7 +20,6 @@ use super::reads::to_json;
 use super::tools::{ToolError, enter};
 use crate::app::bibliography::write_bibliography;
 use crate::app::{App, Caller, LibraryItemLocator, PaperReader};
-use crate::error::AppError;
 
 /// Arguments for `paper_search`.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -298,7 +295,7 @@ pub(super) async fn paper_export_bibliography(
         Some(keys) => {
             // One read of what the keys name: the notice is of the entries written.
             let rows = ws.app.cited_items_by_keys(reader, &keys).await?;
-            shadowed = shadowed_by(&ws.app, reader, &rows).await?;
+            shadowed = ws.app.shadowed_of(reader, &rows).await?;
             rows
         }
         None => {
@@ -319,48 +316,11 @@ pub(super) async fn paper_export_bibliography(
         "total": rows.len(),
         "truncated": truncated,
         "text": text,
-        "shadowed": shadowed,
+        "shadowed": shadowed
+            .iter()
+            .map(|(key, yours)| serde_json::json!({"key": key, "yours": yours}))
+            .collect::<Vec<_>>(),
     }))
-}
-
-/// Of `rows`, the entries a bibliography is written of, those of a paper shared in the
-/// workspace whose key a private paper of the caller's has too: each key, with the
-/// caller's paper named by its title, or else its item key, as its `.bib` line names it.
-/// The preview of such a key tells them so.
-async fn shadowed_by(
-    app: &App,
-    reader: PaperReader<'_>,
-    rows: &[VisibleLibraryItemRow],
-) -> Result<Vec<Value>, ToolError> {
-    let theirs: Vec<Citekey> = rows
-        .iter()
-        .filter(|row| row.item.owner_id != reader.user_id)
-        .filter_map(|row| row.item.citekey.as_deref()?.parse().ok())
-        .collect();
-    if theirs.is_empty() {
-        return Ok(Vec::new());
-    }
-    let own = app
-        .store()
-        .shadowed_own_citekeys(reader.user_id, reader.workspace_id, &theirs)
-        .await
-        .map_err(AppError::from)?;
-    Ok(theirs
-        .iter()
-        .filter_map(|key| {
-            let yours = own.iter().find(|row| {
-                row.item
-                    .citekey
-                    .as_deref()
-                    .is_some_and(|own| own.eq_ignore_ascii_case(key.as_str()))
-            })?;
-            let title = yours.item.title.as_deref().map(str::trim);
-            let named = title
-                .filter(|title| !title.is_empty())
-                .unwrap_or_else(|| yours.item.item_key.as_str());
-            Some(serde_json::json!({"key": key.as_str(), "yours": named}))
-        })
-        .collect())
 }
 
 /// The most text of one bibliography the tool answers with (64 KiB), as the other read
