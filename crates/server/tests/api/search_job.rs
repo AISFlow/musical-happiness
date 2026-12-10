@@ -2,7 +2,7 @@
 //! so that one organization's backlog keeps no other's rows waiting, and leaves a row
 //! whose write fails alone for a while, the rows after it going on.
 
-use fvoci_model::{Block, BlockType, ContainerVisibility, Workspace, new_id};
+use fvoci_model::{Block, BlockType, ContainerVisibility, User, Workspace, new_id};
 
 use crate::boards::new_board;
 use crate::common::{Setup, TEST_WORKSPACE_ID, TestServer};
@@ -74,19 +74,28 @@ async fn an_organization_of_many_stale_rows_keeps_no_other_waiting() {
         .app
         .store()
         .create_organization(
-            "",
+            "theirs",
             &Workspace {
                 id: workspace_id.clone(),
+                title: "theirs".to_owned(),
                 ..Workspace::default()
             },
         )
         .await
         .expect("another organization");
     let other = th.app.store().for_org(&theirs).expect("an identifier");
+    // Made in the one workspace of their organization, where they work.
+    let mut owner = User {
+        id: new_id(),
+        username: "owner.theirs".to_owned(),
+        email: "owner.theirs@sample.com".to_owned(),
+        ..User::default()
+    };
+    other.create_user(&mut owner).await.expect("their user");
     let mut their_board = new_board(&workspace_id, ContainerVisibility::Private, "Theirs");
     their_board.id = new_id();
     other
-        .insert_container_with_admin(&mut their_board, &me)
+        .insert_container_with_admin(&mut their_board, &owner.id)
         .await
         .expect("their board");
     let their_card = stored_card(&other, &their_board.id, "그들의 카드").await;
@@ -142,20 +151,24 @@ async fn a_row_whose_write_fails_is_left_alone_and_the_rows_after_it_go_on() {
     .await;
     // Every write of the first row's vector fails, and is counted where a rollback
     // does not take the count back.
+    th.execute_as_owner("CREATE SEQUENCE index_attempts").await;
+    th.execute_as_owner("GRANT SELECT ON SEQUENCE index_attempts TO PUBLIC")
+        .await;
     th.execute_as_owner(&format!(
-        "CREATE SEQUENCE index_attempts; \
-         GRANT SELECT ON SEQUENCE index_attempts TO PUBLIC; \
-         CREATE FUNCTION refuse_one() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER \
+        "CREATE FUNCTION refuse_one() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER \
          SET search_path FROM CURRENT AS $refuse$ BEGIN \
            IF NEW.block_id = '{refused}' AND NEW.analyzer_version > 0 THEN \
              PERFORM nextval('index_attempts'); \
              RAISE EXCEPTION 'refused for the test'; \
            END IF; \
            RETURN NEW; \
-         END $refuse$; \
-         CREATE TRIGGER refuse_one BEFORE UPDATE ON search_blocks \
-           FOR EACH ROW EXECUTE FUNCTION refuse_one()"
+         END $refuse$"
     ))
+    .await;
+    th.execute_as_owner(
+        "CREATE TRIGGER refuse_one BEFORE UPDATE ON search_blocks \
+         FOR EACH ROW EXECUTE FUNCTION refuse_one()",
+    )
     .await;
     let attempts = async || {
         th.app

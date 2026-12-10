@@ -53,17 +53,17 @@ impl Indexed {
         }
     }
 
-    /// The bytes of what [`Self::texts`] reads, as SQL around the same bound value,
-    /// which reads no text (`octet_length` of a stored text is its size).
+    /// The bytes of what [`Self::texts`] reads, as a `bigint` in SQL around the same
+    /// bound value, which reads no text (`octet_length` of a stored text is its size).
     const fn bytes(self) -> [&'static str; 2] {
         match self {
             Self::Blocks => [
-                "octet_length(title) + least(octet_length(body), ",
-                "::integer)",
+                "(octet_length(title) + least(octet_length(body), ",
+                "::integer))::bigint",
             ],
             Self::Files => [
-                "octet_length(original_name) + least(octet_length(search_text), ",
-                "::integer)",
+                "(octet_length(original_name) + least(octet_length(search_text), ",
+                "::integer))::bigint",
             ],
         }
     }
