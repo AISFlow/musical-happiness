@@ -1,12 +1,15 @@
 /**
  * An import the server had no room for (429 `server_imports_busy`) is sent again
- * after the wait the server asks for, twice as long each time, while the request is
- * still under way for its screen; only after three minutes of waiting is the refusal
- * the request's. Any other refusal is the request's at once.
+ * after the wait the server asks for (in the body, or else its `Retry-After`), twice as
+ * long each time and never shorter than asked, while the request is still under way
+ * for its screen; three minutes after the first refusal, by a clock the device's sleep
+ * does not stop, the refusal is the request's. One that carries a file's bytes, and
+ * any other refusal, is the request's at once.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Http } from '$lib/api/http.ts';
+import { fileForm } from '$lib/api/upload-name.ts';
 
 const IMPORT = '/api/v1/w/{workspaceId}/archive/import';
 const PARAMS = { workspaceId: 'w1' };
@@ -25,6 +28,24 @@ function refusal(status: number, reason: string, retryAfter?: number): Response 
     }),
     { status, headers: { 'Content-Type': 'application/problem+json' } },
   );
+}
+
+/** A refusal for want of room that names its wait only in the `Retry-After` header. */
+function headerOnly(retryAfter: string): () => Response {
+  return () =>
+    new Response(
+      JSON.stringify({
+        type: '/problems/server_imports_busy',
+        title: 'server_imports_busy',
+        status: 429,
+        detail: 'server_imports_busy',
+        reason: 'server_imports_busy',
+      }),
+      {
+        status: 429,
+        headers: { 'Content-Type': 'application/problem+json', 'Retry-After': retryAfter },
+      },
+    );
 }
 
 /** Answers the requests with `answers` in turn (the last for every one after), and counts them. */
@@ -84,6 +105,77 @@ describe('an import the server had no room for', () => {
     expect(server.sent()).toBe(1);
     await vi.advanceTimersByTimeAsync(1);
     await expect(answer).resolves.toEqual({ containers: [] });
+  });
+
+  it('waits as long as the Retry-After header asks when the body names no wait', async () => {
+    const server = answering(headerOnly('30'), imported);
+    const answer = new Http('').request(IMPORT, PARAMS, { method: 'POST', json: BODY });
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(server.sent()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(answer).resolves.toEqual({ containers: [] });
+    expect(server.sent()).toBe(2);
+  });
+
+  it('waits until the date a Retry-After header names', async () => {
+    const at = new Date(Date.now() + 45_000).toUTCString();
+    const server = answering(headerOnly(at), imported);
+    const answer = new Http('').request(IMPORT, PARAMS, { method: 'POST', json: BODY });
+    await vi.advanceTimersByTimeAsync(44_999);
+    expect(server.sent()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(answer).resolves.toEqual({ containers: [] });
+  });
+
+  it('never waits less than the server asks, even past a minute', async () => {
+    const server = answering(full(90), imported);
+    const answer = new Http('').request(IMPORT, PARAMS, { method: 'POST', json: BODY });
+    await vi.advanceTimersByTimeAsync(89_999);
+    expect(server.sent()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(answer).resolves.toEqual({ containers: [] });
+  });
+
+  it('is refused at once when the server asks for a wait longer than the time left', async () => {
+    const server = answering(full(200), imported);
+    const answer = new Http('').request(IMPORT, PARAMS, { method: 'POST', json: BODY });
+    const refused = expect(answer).rejects.toMatchObject({
+      status: 429,
+      reason: 'server_imports_busy',
+    });
+    await vi.advanceTimersByTimeAsync(300_000);
+    await refused;
+    expect(server.sent()).toBe(1);
+  });
+
+  it('is not sent again when the device slept past three minutes during a wait', async () => {
+    const server = answering(full(10), imported);
+    const answer = new Http('').request(IMPORT, PARAMS, { method: 'POST', json: BODY });
+    const refused = expect(answer).rejects.toMatchObject({
+      status: 429,
+      reason: 'server_imports_busy',
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    // Asleep: the clock goes on, and the wait's timer fires only on waking.
+    vi.setSystemTime(Date.now() + 200_000);
+    await vi.advanceTimersByTimeAsync(9_000);
+    await refused;
+    expect(server.sent()).toBe(1);
+  });
+
+  it('is not sent again when it carries a file, so its bytes go up once', async () => {
+    const server = answering(full(10), imported);
+    const answer = new Http('').request(IMPORT, PARAMS, {
+      method: 'POST',
+      form: fileForm(new File(['<opml/>'], 'feeds.opml')),
+    });
+    const refused = expect(answer).rejects.toMatchObject({
+      status: 429,
+      reason: 'server_imports_busy',
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await refused;
+    expect(server.sent()).toBe(1);
   });
 
   it('is refused for good once the waits would pass three minutes', async () => {
