@@ -359,6 +359,38 @@ fn s3_config() -> S3Config {
     }
 }
 
+/// The upload housekeeping finds the uploads in parts no row holds by listing them: an
+/// open one is listed under the prefix, and an aborted one no longer is. (Cloudflare's
+/// local R2 does not list them; this and the run on a real bucket do.)
+#[tokio::test]
+#[ignore = "needs an S3-compatible server; see the module documentation"]
+async fn uploads_in_parts_left_open_are_listed_by_the_object_store() {
+    let config = s3_config();
+    assert!(
+        !config.endpoint.is_empty() && !config.bucket.is_empty(),
+        "set FVOCI_S3_TEST_ENDPOINT and FVOCI_S3_TEST_BUCKET to run this test"
+    );
+    let files = S3Files::new(&config).expect("the S3 settings are usable");
+    let path = format!("{}/open/7file", new_id());
+    let upload_id = files
+        .create_multipart(&path)
+        .await
+        .expect("the upload starts");
+    let listed = |open: &[fvoci_server::storage::OpenMultipartUpload]| {
+        open.iter()
+            .any(|upload| upload.path == path && upload.upload_id == upload_id)
+    };
+
+    let open = files.list_multipart_uploads().await.expect("listed");
+    assert!(listed(&open), "the open upload is listed: {open:?}");
+    files
+        .abort_multipart(&path, &upload_id)
+        .await
+        .expect("the upload is aborted");
+    let open = files.list_multipart_uploads().await.expect("listed");
+    assert!(!listed(&open), "the aborted upload is not: {open:?}");
+}
+
 #[tokio::test]
 #[ignore = "needs an S3-compatible server; see the module documentation"]
 async fn s3_backend() {

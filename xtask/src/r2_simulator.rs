@@ -26,9 +26,10 @@ const SECRET: &str = "fvoci-sim-secret";
 /// Where the simulator serves the S3 API, under its port.
 const S3_PATH: &str = "/cdn-cgi/local/r2/s3";
 
-/// The port it listens on unless `FVOCI_R2_SIMULATOR_PORT` says another: beside the
-/// S3 store of `cargo xtask test` (18333).
-const DEFAULT_PORT: u16 = 18_334;
+/// The port it listens on unless `FVOCI_R2_SIMULATOR_PORT` says another: one of the
+/// ports this work was given on the shared machine, apart from the S3 store of
+/// `cargo xtask test` (18333).
+const DEFAULT_PORT: u16 = 26_955;
 
 /// The tests of what the simulator does not do, which run on the real bucket alone:
 /// it completes an upload in parts over an object whatever `If-None-Match` says, and
@@ -41,11 +42,21 @@ const UNSIMULATED: &[&str] = &[
 /// How long the simulator may take to answer once started.
 const READY_WITHIN: Duration = Duration::from_mins(2);
 
-/// The simulator, stopped when dropped.
+/// The simulator, stopped when dropped with what it started: Wrangler serves through a
+/// workerd of its own, which outlives a Wrangler ended alone and holds the port.
 struct Simulator(Child);
 
 impl Drop for Simulator {
     fn drop(&mut self) {
+        // Wrangler leads a process group of its own (see `run`): the group ends whole.
+        #[cfg(unix)]
+        {
+            let group = format!("-{}", self.0.id());
+            let _ = Command::new("kill")
+                .args(["-TERM", "--", &group])
+                .stderr(Stdio::null())
+                .status();
+        }
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
@@ -71,18 +82,18 @@ pub(crate) fn run(root: &Path) -> Result<()> {
     let port_text = port.to_string();
     let state_text = state.to_string_lossy().into_owned();
     steps::say(&format!("    starting the simulator on 127.0.0.1:{port}"));
-    let simulator = Simulator(
-        Command::new(dir.join("node_modules/.bin/wrangler"))
-            .args(["dev", "--config", "wrangler.jsonc", "--ip", "127.0.0.1"])
-            .args(["--port", &port_text, "--persist-to", &state_text])
-            .args(["--log-level", "warn"])
-            .current_dir(&dir)
-            .stdin(Stdio::null())
-            .stdout(log.try_clone().context("the simulator's log")?)
-            .stderr(log)
-            .spawn()
-            .context("starting wrangler dev")?,
-    );
+    let mut wrangler = Command::new(dir.join("node_modules/.bin/wrangler"));
+    wrangler
+        .args(["dev", "--config", "wrangler.jsonc", "--ip", "127.0.0.1"])
+        .args(["--port", &port_text, "--persist-to", &state_text])
+        .args(["--log-level", "warn"])
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone().context("the simulator's log")?)
+        .stderr(log);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut wrangler, 0);
+    let simulator = Simulator(wrangler.spawn().context("starting wrangler dev")?);
     wait_until_answering(port)?;
     let endpoint = format!("http://127.0.0.1:{port}{S3_PATH}");
     let mut arguments = vec![
