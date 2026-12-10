@@ -1,7 +1,7 @@
 //! A board's or a wiki's site (`/s/{slug}`): its settings for the container's admins,
 //! what anybody reads and finds of it without a session, the head of its page, the
-//! organization's kill switch, and its copy into another organization, which holds
-//! nothing of the people it came from.
+//! organization's kill switch, its search as a search of the database, and its copy into
+//! another organization, which holds nothing of the people it came from.
 
 use fvoci_model::{OrgKind, UserWorkspace};
 use reqwest::{Method, StatusCode};
@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::common::{
     ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer, UNKNOWN_ID,
 };
+use crate::content_search::search;
 use crate::files::{upload_in, uploaded_id};
 use crate::references::made;
 
@@ -192,6 +193,41 @@ async fn an_address_that_searches_a_site_too_often_is_told_to_wait() {
     assert!(!refused.header("retry-after").is_empty(), "{statuses:?}");
     anonymous.get("/public/sites/handbook").await.check_ok();
     th.teardown().await;
+}
+
+/// A search of a site is a search of the database, as a member's is: while every turn
+/// of the searches of the database is taken, the server answers it 503
+/// `search_unavailable` within the search's time, as it answers a member, and searches
+/// it again once they are free.
+#[tokio::test]
+async fn a_busy_server_answers_a_search_of_a_site_503_as_it_answers_a_member() {
+    let th = Setup::local_mode()
+        .configure(|config| config.search.timeout = std::time::Duration::from_millis(300))
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let owner = &th.client;
+    let mine = made(owner, TEST_WS, "open", "Handbook").await;
+    let site = json!({"slug": "handbook", "enabled": true});
+    publish(owner, &mine.wiki, site).await.check_ok();
+    let anonymous = th.anonymous();
+    let path = "/public/sites/handbook/search?q=hand";
+
+    let held = th.app.hold_searches_of_the_database().await;
+    assert!(!held.is_empty(), "the server has searches of the database");
+    let reader = anonymous.get(path).await;
+    let member = search(owner, TEST_WS, "hand").await;
+    drop(held);
+    let free = anonymous.get(path).await;
+    th.teardown().await;
+
+    for (who, answer) in [("a reader", &reader), ("a member", &member)] {
+        answer.check_status(StatusCode::SERVICE_UNAVAILABLE);
+        let problem = answer.check_problem();
+        assert_eq!(problem["reason"], "search_unavailable", "{who}: {problem}");
+    }
+    free.check_ok();
 }
 
 /// An address is four to sixty-four small letters, digits and hyphens, none the server
