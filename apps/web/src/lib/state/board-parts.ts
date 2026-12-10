@@ -222,7 +222,12 @@ export function narrowBoardCards(
   searchText: string,
 ): Card[] {
   return searchText
-    ? narrowCardsBySearch(filtered, source.board?.cardProperties ?? [], searchText)
+    ? narrowCardsBySearch(
+        filtered,
+        source.board?.cardProperties ?? [],
+        searchText,
+        source.board?.cardIdPrefix,
+      )
     : (filtered as Card[]);
 }
 

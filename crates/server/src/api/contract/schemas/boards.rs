@@ -8,7 +8,13 @@ use super::Members;
 pub(in crate::api::contract) const BOARDS: &[(&str, Members)] = &[
     (
         "CardPropertyDefinition",
-        Members::AllBut(&["formula", "rollup", "deadlineTzMode"]),
+        Members::AllBut(&[
+            "formula",
+            "rollup",
+            "deadlineTzMode",
+            "pairedBoardId",
+            "pairedPropertyId",
+        ]),
     ),
     ("PropertyOption", Members::All),
     ("DeadlineTzMode", Members::AsWritten),

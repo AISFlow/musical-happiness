@@ -791,3 +791,57 @@ async fn reviewed(owner: &Client, me: &str, wiki: &str, page: &str) -> (String, 
         .check_ok();
     (suggestion, thread)
 }
+
+/// A board's site names no board a two-way relation of it is paired with (29N), as its
+/// share link names none: the property stays a relation, without the other board or its
+/// half. The site's copy keeps neither, nor the board's card ID prefix.
+#[tokio::test]
+async fn a_board_site_names_no_board_its_relations_are_paired_with() {
+    let th = Setup::local_mode()
+        .configure(open)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let owner = &th.client;
+    let shown = made(owner, TEST_WS, "private", "Roadmap").await;
+    let hidden = made(owner, TEST_WS, "private", "Plans").await;
+    let board = format!("{TEST_WS}/containers/{}", shown.board);
+    owner
+        .patch(&board, &json!({"cardIdPrefix": "ROAD"}))
+        .await
+        .check_ok();
+    let pair = json!({"updatedCardProperties": [{
+        "id": "plans", "name": "Plans", "type": "relation",
+        "pairedBoardId": hidden.board, "pairedPropertyId": "roadmap",
+    }]});
+    owner.patch(&board, &pair).await.check_ok();
+    let site = json!({"slug": "roadmap", "enabled": true, "allowTemplateClone": true});
+    publish(owner, &shown.board, site).await.check_ok();
+
+    let shell = th.anonymous().get("/public/sites/roadmap").await;
+    shell.check_ok();
+    assert!(!shell.text().contains(&hidden.board), "{}", shell.text());
+    let properties = shell.value()["cardProperties"].clone();
+    let plans = properties
+        .as_array()
+        .and_then(|all| all.iter().find(|one| one["id"] == json!("plans")))
+        .expect("the relation is on the site")
+        .clone();
+    assert_eq!(plans["type"], json!("relation"), "{plans}");
+    assert!(plans["pairedBoardId"].is_null(), "{plans}");
+    assert!(plans["pairedPropertyId"].is_null(), "{plans}");
+
+    let reader = &th.client2;
+    let theirs: UserWorkspace = reader
+        .post("/org", &json!({"name": "Readers"}))
+        .await
+        .created_json();
+    let into = json!({"workspaceId": theirs.id});
+    let copied = reader.post("/public/sites/roadmap/clone", &into).await;
+    copied.check_created();
+    let copy = copied.value()["container"].clone();
+    assert!(copy["cardIdPrefix"].is_null(), "{copy}");
+    assert!(!copy.to_string().contains(&hidden.board), "{copy}");
+    th.teardown().await;
+}

@@ -14,9 +14,12 @@ export function assistProblem(error: unknown): string {
     ai_unavailable: m.ai_refused_unavailable,
     ai_refused: m.ai_refused_refused,
     ai_rate_limited: m.ai_refused_rate_limited,
+    // Only the workspace assistant reads like a search: what it read was cut off.
+    search_unavailable: m.ai_qa_search_too_large,
   };
   const words = error.reason === undefined ? undefined : said[error.reason];
   if (words) return words();
+  if (error.status === 429) return m.ai_refused_too_often();
   if (error.status === 404) return m.app_problem_load();
   return m.ai_refused_failed();
 }

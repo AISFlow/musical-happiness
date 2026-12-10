@@ -16,7 +16,7 @@ use super::entities::read_entities;
 use super::plan::{Node, place_pages};
 use super::storage::prepare_storage;
 use crate::app::import::bundle::SafeBundle;
-use crate::app::import::staged::StagedArchive;
+use crate::app::import::staged::{FileSource, StagedArchive};
 use crate::app::import::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode};
 use crate::app::reader::read_within;
 use crate::error::ErrorKind;
@@ -242,7 +242,12 @@ async fn an_xml_export_is_a_wiki_with_its_tree_files_and_comments() {
     let files: Vec<(&str, &str)> = wiki
         .files
         .iter()
-        .map(|file| (file.original_name.as_str(), file.entry.path.as_str()))
+        .map(|file| {
+            let FileSource::Entry(entry) = &file.source else {
+                panic!("a file of a space export is an entry of its bundle: {file:?}");
+            };
+            (file.original_name.as_str(), entry.path.as_str())
+        })
         .collect();
     assert!(
         files.contains(&("diagram.png", "attachments/10/200/2")),

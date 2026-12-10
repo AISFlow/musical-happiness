@@ -137,7 +137,7 @@
       onkeydown={handleKeydown}
     >
       <span class="flex min-w-0 items-center gap-1 leading-tight font-medium">
-        <CardNumber number={card.number} />
+        <CardNumber number={card.number} cardKey={card.cardKey} />
         <span class="truncate">{title}</span>
       </span>
       {#if !compact}

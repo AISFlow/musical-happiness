@@ -6,7 +6,12 @@
 //! list of relation links, or `null`. Anything else is refused before it is stored, so that
 //! one member cannot break the board for the others.
 
+mod pairing;
 mod property_type;
+mod text_checks;
+
+pub(crate) use pairing::hide_cross_board_pairings;
+pub(crate) use text_checks::is_email_entry;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
@@ -165,6 +170,14 @@ pub struct CardPropertyDefinition {
     /// Selectable options when `type` is `select` or `multiSelect`. Left out, empty.
     #[serde(default)]
     pub options: Vec<PropertyOption>,
+    /// Target board identifier for a cross-board or two-way `relation` property.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub paired_board_id: Option<String>,
+    /// Reciprocal `relation` property identifier on `pairedBoardId` when two-way sync is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub paired_property_id: Option<String>,
     /// The expression of a `formula` property (`prop("Budget") - prop("Spent")`), which
     /// the server computes for every card; only on a `formula` property.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -206,6 +219,7 @@ impl CardPropertyDefinition {
                 .formula
                 .as_ref()
                 .is_some_and(|text| text.contains('\0'))
+            || pairing::holds_nul(self)
             || self.rollup.as_ref().is_some_and(|rollup| {
                 rollup
                     .property_id
@@ -366,6 +380,14 @@ pub enum CardPropertyError {
         /// Expected format description.
         expected: &'static str,
     },
+    /// Relation pairing metadata (`pairedBoardId`, `pairedPropertyId`) is invalid.
+    #[error("card property {id:?} relation pairing is invalid: {detail}")]
+    InvalidRelationPairing {
+        /// The identifier of the property definition.
+        id: String,
+        /// Explanation of what is invalid.
+        detail: &'static str,
+    },
 }
 
 /// Checks the property values of a card: each is a string, a list of strings, a date
@@ -495,7 +517,7 @@ fn check_typed_property_value(
     };
     match definition.property_type {
         PropertyType::Number => match value.as_str() {
-            Some(text) if is_number_entry(text) => Ok(()),
+            Some(text) if text_checks::is_number_entry(text) => Ok(()),
             _ => bad("a number text or empty string"),
         },
         PropertyType::Email => match value.as_str() {
@@ -503,7 +525,7 @@ fn check_typed_property_value(
             _ => bad("an email address or empty string"),
         },
         PropertyType::Url => match value.as_str() {
-            Some(text) if is_url_entry(text) => Ok(()),
+            Some(text) if text_checks::is_url_entry(text) => Ok(()),
             _ => bad("a URL without whitespace or empty string"),
         },
         PropertyType::Checkbox => match value.as_str() {
@@ -552,52 +574,6 @@ fn check_typed_property_value(
         | PropertyType::Formula
         | PropertyType::Rollup => Ok(()),
     }
-}
-
-fn is_number_entry(text: &str) -> bool {
-    if text.is_empty() {
-        return true;
-    }
-    let trimmed = text.trim_start();
-    let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
-    digits.bytes().next().is_some_and(|b| b.is_ascii_digit())
-}
-
-pub(crate) fn is_email_entry(text: &str) -> bool {
-    if text.is_empty() {
-        return true;
-    }
-    let Some((local, host)) = text.split_once('@') else {
-        return false;
-    };
-    if local.is_empty()
-        || host.contains('@')
-        || local.chars().any(|c| {
-            c.is_whitespace()
-                || matches!(
-                    c,
-                    '@' | '<' | '>' | '(' | ')' | '[' | ']' | '\\' | ',' | ';' | ':' | '"'
-                )
-        })
-    {
-        return false;
-    }
-    let parts: Vec<&str> = host.split('.').collect();
-    if parts.len() < 2 {
-        return false;
-    }
-    let (tld, labels) = parts.split_last().expect("at least 2 parts");
-    labels
-        .iter()
-        .all(|label| !label.is_empty() && label.chars().all(|c| c.is_alphanumeric() || c == '-'))
-        && tld.chars().count() >= 2
-        && tld.chars().all(char::is_alphabetic)
-}
-
-fn is_url_entry(text: &str) -> bool {
-    let address = text.trim();
-    address.is_empty()
-        || (!address.chars().any(char::is_whitespace) && address.chars().any(char::is_alphanumeric))
 }
 
 /// Whether a value is a non-empty list of relation link objects.
@@ -721,6 +697,7 @@ pub fn validate_card_property_shapes(
                 id: definition.id.clone(),
             });
         }
+        pairing::check_definition_pairing(definition)?;
         if definition.property_type.is_computed() {
             computed_count += 1;
             if computed_count > MAX_COMPUTED_PROPERTIES {

@@ -12,7 +12,7 @@ use super::super::markdown::{
     AssetResolver, BodyContext, MarkdownNotice, ResolvedTarget, blocks_to_body,
     markdown_to_blocks_with_wikilinks,
 };
-use super::super::staged::StagedFile;
+use super::super::staged::{FileSource, StagedFile};
 use super::{
     AssetLookup, extract_notion_id, is_csv_path, is_image_path, is_markdown_path,
     normalize_match_key, strip_extension, strip_notion_id,
@@ -80,7 +80,7 @@ impl BundleAssetResolver<'_> {
         self.staged_files.push(StagedFile {
             placeholder: placeholder.clone(),
             original_name,
-            entry: entry.clone(),
+            source: FileSource::Entry(entry.clone()),
         });
         self.file_placeholders
             .insert(logical_path.to_owned(), placeholder.clone());

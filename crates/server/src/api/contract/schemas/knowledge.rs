@@ -8,7 +8,7 @@ use super::Members;
 pub(in crate::api::contract) const KNOWLEDGE: &[(&str, Members)] = &[
     (
         "LinkedBlock",
-        Members::AllBut(&["number", "containerTitle", "viewType", "alias"]),
+        Members::AllBut(&["number", "cardKey", "containerTitle", "viewType", "alias"]),
     ),
     ("ReferenceIds", Members::AsWritten),
     ("PageFrontmatter", Members::All),

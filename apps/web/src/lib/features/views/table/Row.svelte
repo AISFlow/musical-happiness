@@ -268,7 +268,7 @@
         <span class="size-6 shrink-0 roomy:size-touch" aria-hidden="true"></span>
       {/if}
     {/if}
-    <CardNumber number={card.number} class="ps-1" />
+    <CardNumber number={card.number} cardKey={card.cardKey} class="ps-1" />
     {#if card.fields.icon}
       <span class="shrink-0 ps-1" aria-hidden="true">{card.fields.icon}</span>
     {/if}
@@ -383,7 +383,7 @@
           users={reader.people}
           named={reader.users}
           presentation={reader.presentation}
-          cards={template.type === 'relation' ? host.cards : undefined}
+          cards={template.type === 'relation' ? host.cardsOf(template) : undefined}
           preventLoops={host.ordering(column.id)}
           onOpenCard={host.open}
           onChange={(value: StoredValue | undefined) => {
@@ -401,7 +401,7 @@
             locale={reader.locale}
             regional={reader.regional}
             users={reader.users}
-            cards={template.type === 'relation' ? host.cards : undefined}
+            cards={template.type === 'relation' ? host.cardsOf(template) : undefined}
             onOpenCard={host.open}
             innerTabindex={-1}
           />
