@@ -210,31 +210,49 @@ impl Store {
         .await
     }
 
-    /// How many cards and pages of `container_ids` cite each of `keys`, by the key's fold.
+    /// How many cards and pages of `container_ids` cite each of `named`'s keys in their
+    /// text, by the key's fold, leaving out those that cite the item the key names by a
+    /// citation attached to them too: a block is counted once, as its item's detail lists
+    /// it. `named` pairs each key with the item it names for the reader: its owner, library
+    /// and item key.
     ///
     /// # Errors
     ///
     /// As [`Store::list_inline_backlinks`].
     pub async fn count_inline_backlinks(
         &self,
-        keys: &[Citekey],
+        named: &[(Citekey, [&str; 3])],
         container_ids: &[String],
     ) -> Result<HashMap<String, u32>, StoreError> {
-        if keys.is_empty() || container_ids.is_empty() {
+        if named.is_empty() || container_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let folded: Vec<String> = keys.iter().map(Citekey::folded).collect();
         let by = Instant::now() + READ_DEADLINE;
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
                 "SELECT lower(bc.citekey), count(*)::bigint FROM body_citations AS bc \
                  JOIN blocks AS b ON b.org_id = bc.org_id AND b.id = bc.source_id \
-                 WHERE lower(bc.citekey) IN (",
+                 JOIN (VALUES ",
             );
-            sql.bind_list(folded.iter().map(String::as_str))
-                .push(") AND bc.container_id IN (")
-                .bind_list(container_ids.iter().map(|id| Id(id)))
-                .push(") GROUP BY lower(bc.citekey)");
+            for (at, (key, [owner_id, library_id, item_key])) in named.iter().enumerate() {
+                sql.push(if at == 0 { "(" } else { ", (" })
+                    .bind(key.folded())
+                    .push_bind(", ", Id(owner_id))
+                    .push_bind(", ", *library_id)
+                    .push_bind(", ", *item_key)
+                    .push(")");
+            }
+            sql.push(
+                ") AS n (citekey, owner_id, library_id, item_key) \
+                 ON lower(bc.citekey) = n.citekey WHERE bc.container_id IN (",
+            )
+            .bind_list(container_ids.iter().map(|id| Id(id)))
+            .push(
+                ") AND NOT EXISTS (SELECT 1 FROM paper_citations AS pc \
+                 WHERE pc.org_id = bc.org_id AND pc.block_id = bc.source_id \
+                 AND pc.item_owner_id = n.owner_id AND pc.item_library_id = n.library_id \
+                 AND pc.item_key = n.item_key) GROUP BY lower(bc.citekey)",
+            );
             let rows = scope
                 .fetch_all_by(sql, by)
                 .await?

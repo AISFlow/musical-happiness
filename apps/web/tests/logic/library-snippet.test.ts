@@ -169,7 +169,7 @@ describe('LibraryStore concurrency and lifecycle guards (P1-3, P2-9)', () => {
       readPages: vi.fn(async () => {
         throw new Error('server exploded');
       }),
-      batchUpdateVisibility: vi.fn(async () => ({ updated: 1 })),
+      batchUpdateVisibility: vi.fn(async () => ({ updated: 1, rekeyed: [] })),
       listItems: vi.fn(async () => ({ items: [], total: 0 })),
     } as unknown as LibraryApi;
 

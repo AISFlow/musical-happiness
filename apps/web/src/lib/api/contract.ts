@@ -7268,11 +7268,11 @@ export interface paths {
         };
         /**
          * Export a page or a card for Overleaf
-         * @description A ZIP of one folder, named after the page: `page.md`, the page in Markdown as the
-         *     caller reads it with every `[@a; @b]` written `\cite{a,b}` (`[@a, p. 3]` as
-         *     `\cite[p.~3]{a}`), a `main.tex` that reads it with the `markdown` package, and
-         *     `references.bib` of the items cited that the caller sees. Names are NFC and marked as
-         *     UTF-8 in the ZIP.
+         * @description A ZIP of one folder, named after the page: `page.tex`, the page in LaTeX as the
+         *     caller reads it, every character of its text escaped, with every `[@a; @b]` written
+         *     `\cite{a,b}` (`[@a, p. 3]` as `\cite[p. 3]{a}`; the locators of several keys are not
+         *     written), a `main.tex` that reads it, and `references.bib` of the items cited that the
+         *     caller sees. Names are NFC and marked as UTF-8 in the ZIP.
          */
         get: operations["exportBlockOverleaf"];
         put?: never;
@@ -14093,6 +14093,11 @@ export interface components {
         };
         /** @description Result of a batch visibility update. */
         BatchVisibilityResponse: {
+            /**
+             * @description The items shared under a new citation key: their key was another shared item's in
+             *     the workspace, which `[@key]` there goes on naming.
+             */
+            rekeyed: components["schemas"]["RekeyedItem"][];
             /** @description Number of caller-owned library items updated. */
             updated: number;
         };
@@ -22872,6 +22877,17 @@ export interface components {
              *     without a `+tag`, in lower case, numbered (`young-2`) where somebody has it.
              */
             username?: string;
+        };
+        /** @description An item shared under a new citation key, and the key it had. */
+        RekeyedItem: {
+            /** @description The key it had. */
+            from: string;
+            /** @description 8-character Zotero item key. */
+            itemKey: string;
+            /** @description Zotero library identifier (`users/<id>` or `groups/<id>`). */
+            libraryId: string;
+            /** @description The key it has now. */
+            to: string;
         };
         /**
          * @description Dependency kind between a predecessor card and a successor card.
@@ -37381,7 +37397,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the block. */
                 blockId: string;
@@ -37529,7 +37545,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the block. */
                 blockId: string;

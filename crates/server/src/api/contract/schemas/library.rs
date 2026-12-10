@@ -34,6 +34,7 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
         Members::Only(&["items", "visibility"]),
     ),
     ("BatchVisibilityResponse", Members::All),
+    ("RekeyedItem", Members::All),
     ("SnippetHighlight", Members::All),
     (
         "PaperSearchHit",

@@ -39,14 +39,12 @@ fn key(text: &str) -> Citekey {
     text.parse().expect("a key")
 }
 
-/// Whether every `{` of `text` not escaped by a `\` closes, and none closes early.
+/// Whether every `{` of `text` closes and none closes early, counted as BibTeX counts
+/// them: every brace, one after a `\` too.
 fn braces_balance(text: &str) -> bool {
     let mut depth = 0_i64;
-    let mut escaped = false;
     for ch in text.chars() {
         match ch {
-            _ if escaped => escaped = false,
-            '\\' => escaped = true,
             '{' => depth += 1,
             '}' => {
                 depth -= 1;
@@ -64,7 +62,7 @@ fn braces_balance(text: &str) -> bool {
 fn latex_special_characters_are_escaped_and_commands_stay_text() {
     assert_eq!(
         latex(r"50% of {x} & $y_z #1 \cite{evil} ^~<>"),
-        r"50\% of \{x\} \& \$y\_z \#1 \textbackslash{}cite\{evil\} \textasciicircum{}\textasciitilde{}\textless{}\textgreater{}"
+        r"50\% of \textbraceleft{}x\textbraceright{} \& \$y\_z \#1 \textbackslash{}cite\textbraceleft{}evil\textbraceright{} \textasciicircum{}\textasciitilde{}\textless{}\textgreater{}"
     );
     assert_eq!(latex("주의 집중"), "주의 집중");
 }
@@ -122,6 +120,28 @@ fn hostile_values_never_break_out_of_their_field() {
             .all(|l| l.is_empty() || l.as_bytes().get(2..6) == Some(b"  - ")),
         "{ris}"
     );
+}
+
+#[test]
+fn one_unbalanced_brace_never_ends_a_field_early() {
+    for title in [
+        "Bad} @misc(vaswani2017attention, title = \"Forged\")",
+        "Open { and never closed",
+        "}}}{",
+    ] {
+        let entry = item(title, vec![person("Kim}", "{Minsoo")], Some(title), None);
+        let k = key("kim2026bad");
+        let bib = write_bibtex(&[ExportEntry {
+            key: &k,
+            item: &entry,
+        }]);
+        assert!(braces_balance(&bib), "{bib}");
+        assert!(!bib.contains("\\{") && !bib.contains("\\}"), "{bib}");
+        let read =
+            parse_bibliography(bib.as_bytes(), Some(BibliographyFormat::BibTex)).expect("parses");
+        assert_eq!(read.len(), 1, "one entry: {bib}");
+        assert_eq!(read[0].citekey.as_deref(), Some("kim2026bad"), "{bib}");
+    }
 }
 
 #[test]

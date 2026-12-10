@@ -2219,6 +2219,13 @@
       "BatchVisibilityResponse": {
         "description": "Result of a batch visibility update.",
         "properties": {
+          "rekeyed": {
+            "description": "The items shared under a new citation key: their key was another shared item's in\nthe workspace, which `[@key]` there goes on naming.",
+            "items": {
+              "$ref": "#/components/schemas/RekeyedItem"
+            },
+            "type": "array"
+          },
           "updated": {
             "description": "Number of caller-owned library items updated.",
             "minimum": 0,
@@ -2226,6 +2233,7 @@
           }
         },
         "required": [
+          "rekeyed",
           "updated"
         ],
         "type": "object"
@@ -20821,6 +20829,34 @@
         "required": [
           "email",
           "password"
+        ],
+        "type": "object"
+      },
+      "RekeyedItem": {
+        "description": "An item shared under a new citation key, and the key it had.",
+        "properties": {
+          "from": {
+            "description": "The key it had.",
+            "type": "string"
+          },
+          "itemKey": {
+            "description": "8-character Zotero item key.",
+            "type": "string"
+          },
+          "libraryId": {
+            "description": "Zotero library identifier (`users/<id>` or `groups/<id>`).",
+            "type": "string"
+          },
+          "to": {
+            "description": "The key it has now.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "itemKey",
+          "libraryId",
+          "to"
         ],
         "type": "object"
       },
@@ -44849,7 +44885,7 @@
             }
           },
           {
-            "description": "The identifier of the board, the wiki, the diary or the course.",
+            "description": "The identifier of the board, wiki, diary, journal, course or trip.",
             "in": "path",
             "name": "containerId",
             "required": true,
@@ -45101,7 +45137,7 @@
     },
     "/api/v1/w/{workspaceId}/containers/{containerId}/blocks/{blockId}/overleaf": {
       "get": {
-        "description": "A ZIP of one folder, named after the page: `page.md`, the page in Markdown as the\ncaller reads it with every `[@a; @b]` written `\\cite{a,b}` (`[@a, p. 3]` as\n`\\cite[p.~3]{a}`), a `main.tex` that reads it with the `markdown` package, and\n`references.bib` of the items cited that the caller sees. Names are NFC and marked as\nUTF-8 in the ZIP.",
+        "description": "A ZIP of one folder, named after the page: `page.tex`, the page in LaTeX as the\ncaller reads it, every character of its text escaped, with every `[@a; @b]` written\n`\\cite{a,b}` (`[@a, p. 3]` as `\\cite[p. 3]{a}`; the locators of several keys are not\nwritten), a `main.tex` that reads it, and `references.bib` of the items cited that the\ncaller sees. Names are NFC and marked as UTF-8 in the ZIP.",
         "operationId": "exportBlockOverleaf",
         "parameters": [
           {
@@ -45114,7 +45150,7 @@
             }
           },
           {
-            "description": "The identifier of the board, the wiki, the diary or the course.",
+            "description": "The identifier of the board, wiki, diary, journal, course or trip.",
             "in": "path",
             "name": "containerId",
             "required": true,

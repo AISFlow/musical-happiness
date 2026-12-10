@@ -5605,9 +5605,12 @@ ALTER TABLE library_items ADD CONSTRAINT library_items_citekey_check CHECK (
         AND citekey ~ '^[A-Za-z0-9_]([A-Za-z0-9_:.+-]*[A-Za-z0-9_])?$'));
 CREATE UNIQUE INDEX library_items_owner_citekey_key
     ON library_items (org_id, owner_id, lower(citekey)) WHERE citekey IS NOT NULL;
-CREATE INDEX library_items_workspace_citekey_idx
+-- The items shared into one workspace differ in their keys too, so that `[@key]` names one
+-- paper for everyone who reads the workspace: a share whose key is taken there is given
+-- the next free one, under the workspace's turn.
+CREATE UNIQUE INDEX library_items_workspace_citekey_key
     ON library_items (org_id, workspace_id, lower(citekey))
-    WHERE citekey IS NOT NULL AND workspace_id IS NOT NULL;
+    WHERE visibility = 'workspace' AND citekey IS NOT NULL;
 
 -- The keys the body of a card or a wiki page cites (`[@key]`), put down again with every
 -- write of the body, as `body_links` are: a row says what the body says. Which item a key
