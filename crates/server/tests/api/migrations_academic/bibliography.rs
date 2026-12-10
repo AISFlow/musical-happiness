@@ -161,9 +161,38 @@ async fn two_works_without_a_doi_whose_generated_keys_meet_are_two_items_from_en
             "{name}: {committed}"
         );
     }
-    // The same file again updates both works, adding none.
+    let before = items_of(&ts).await;
+    let keys: Vec<&str> = before.iter().map(|(key, _)| key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "hinton2017capsule",
+            "hinton2017capsule-b",
+            "lecun2015deep",
+            "lecun2015deep-b"
+        ],
+        "a key of its own each"
+    );
+    let mut titles: Vec<&str> = before.iter().map(|(_, title)| title.as_str()).collect();
+    titles.sort_unstable();
+    assert_eq!(
+        titles,
+        [
+            "Capsule networks",
+            "Capsule routing revisited",
+            "Deep learning",
+            "Deep networks revisited"
+        ]
+    );
+    // The same file again updates both works, adding none, each keeping its key.
     let upload_id = upload(&ts.client, "hinton.ris", ris.as_bytes()).await;
     commit(&ts.client, &json!({ "uploadId": upload_id })).await;
+    assert_eq!(items_of(&ts).await, before);
+    ts.teardown().await;
+}
+
+/// The member's library items as (citekey, title), by citekey.
+async fn items_of(ts: &crate::common::TestServer) -> Vec<(String, String)> {
     let listed = ts
         .client
         .get(&format!("{TEST_WS}/library/items?scope=mine"))
@@ -181,16 +210,5 @@ async fn two_works_without_a_doi_whose_generated_keys_meet_are_two_items_from_en
         })
         .collect();
     items.sort();
-    assert_eq!(
-        items,
-        [
-            ("hinton2017capsule", "Capsule networks"),
-            ("hinton2017capsule-b", "Capsule routing revisited"),
-            ("lecun2015deep", "Deep learning"),
-            ("lecun2015deep-b", "Deep networks revisited"),
-        ]
-        .map(|(key, title)| (key.to_owned(), title.to_owned())),
-        "{listed}"
-    );
-    ts.teardown().await;
+    items
 }
