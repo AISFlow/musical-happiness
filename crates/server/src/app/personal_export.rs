@@ -41,7 +41,7 @@ use self::manifest::ExportCounts;
 use self::markdown::MarkdownFile;
 use self::pages::{BlockPages, Run, Written};
 pub(super) use self::support::PersonalExportLimiter;
-use self::support::UniqueNames;
+use self::support::{ExportKind, UniqueNames};
 use super::body_markdown::MarkdownReader;
 use super::export::{ArchiveWriter, ExportedArchive};
 use super::oidc_pending::require_fresh_sign_in;
@@ -49,7 +49,7 @@ use super::operator_compliance::OPERATOR_STEP_UP_WINDOW_MILLIS;
 use super::sso::Asker;
 use super::{App, Slot};
 use crate::auth::now_millis;
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 
 /// The folders of one workspace's containers in the archive, a kind each: the names
 /// given in each, so that two containers of a kind never share one.
@@ -145,8 +145,10 @@ impl App {
     /// study/time entries; and owner-only personal `Diary` entries) a page at a time: of
     /// every workspace the session lets the caller in, or of the one workspace `part`
     /// alone (with the profile and the study data of its organization), for an archive
-    /// too large to write whole within its time. A run that fails is not counted against
-    /// the caller's exports.
+    /// too large to write whole within its time. The whole archive and its parts are
+    /// counted apart, each against its own hourly allowance; a run that fails is not
+    /// counted, but for one given up at its time, which held an export slot all that
+    /// time.
     ///
     /// # Errors
     ///
@@ -162,12 +164,21 @@ impl App {
     ) -> Result<(ExportedArchive, Slot), AppError> {
         self.require_personal_export_step_up(session).await?;
         let slot = self.start_export(&session.user_id)?;
-        let taken = self.personal_exports().take(&session.user_id)?;
+        let kind = if part.is_some() {
+            ExportKind::Part
+        } else {
+            ExportKind::Whole
+        };
+        let taken = self.personal_exports().take(&session.user_id, kind)?;
         let run = Run::start(self, session);
         let written = run
             .bounded(Box::pin(self.write_personal_archive(&run, part)))
             .await;
-        if written.is_err() {
+        // A run given up at its time held one of the server's export slots all that
+        // time: it stays counted, or one member could hold a slot without end.
+        if let Err(error) = &written
+            && error.reason() != Some(Reason::PersonalExportTooLong)
+        {
             self.personal_exports().give_back(&session.user_id, taken);
         }
         Ok((written?, slot))

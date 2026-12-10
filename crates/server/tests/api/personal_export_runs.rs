@@ -3,8 +3,8 @@
 //! one stopped partway is listed as held in part, a course's outline and a trip's notes
 //! in their JSON tell of the very units and notes their Markdown holds, what was typed
 //! is in it, a session that ends or that the organization no longer takes stops it, and
-//! a run that takes longer than an export may is given up, gives its export slots back
-//! and is not counted.
+//! a run that takes longer than an export may is given up and gives its export slots
+//! back. A run given up at its time is counted; one that failed otherwise is not.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -17,7 +17,9 @@ use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
 use crate::collab::{editing_app, joined};
-use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::common::{
+    ApiResponse, Client, PASSWORD, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer, USER1_USERNAME,
+};
 use crate::fake_oidc::FakeProvider;
 use crate::oidc::{org_of, server_for, set_provider};
 use crate::personal_export_kinds::{
@@ -370,15 +372,33 @@ async fn a_run_past_its_time_is_given_up_and_gives_its_slots_back() {
     ts.teardown().await;
 }
 
-/// A run that fails is not counted against the member's five exports an hour: six runs
-/// given up for their time are each answered 503, none 429, and a run within its time
-/// writes its archive after them.
+/// The answer of the member's next download, which must be refused as too many (429
+/// `personal_export_rate_limited`).
+async fn check_too_many(client: &Client, path: &str) {
+    let refused = client.get(path).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{}",
+        refused.text()
+    );
+    assert_eq!(
+        refused.error_reason(),
+        "personal_export_rate_limited",
+        "{}",
+        refused.text()
+    );
+}
+
+/// A run given up at its time is counted against the member's five exports an hour, as
+/// it held one of the server's export slots all that time: after five such runs (503)
+/// the sixth is refused as too many, whatever its time.
 #[tokio::test]
-async fn a_run_that_fails_is_not_counted_against_the_member() {
+async fn a_run_given_up_at_its_time_is_counted_against_the_member() {
     let ts = Setup::native().start().await.init_basic().await;
     let first = confirm_password(&ts, &ts.client).await;
     ts.app.set_personal_export_run_time(Duration::ZERO);
-    for run in 1..=6 {
+    for run in 1..=5 {
         let failed = first.get(EXPORT).await;
         assert_eq!(
             (run, failed.status),
@@ -388,7 +408,34 @@ async fn a_run_that_fails_is_not_counted_against_the_member() {
         );
     }
     ts.app.set_personal_export_run_time(Duration::from_mins(10));
-    archive(&first).await;
+    check_too_many(&first, EXPORT).await;
+    ts.teardown().await;
+}
+
+/// A run that fails for another reason than its time is not counted: after four
+/// downloads, a fifth whose session ends while it writes (401) leaves the member one
+/// more, and only the one after it is refused as too many.
+#[tokio::test]
+async fn a_run_whose_session_ended_is_not_counted_against_the_member() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let first = confirm_password(&ts, &ts.client).await;
+    let journal = journal_with(&first, TEST_WS, "Counted Log", &["Counted words"]).await;
+    for _ in 0..4 {
+        archive(&first).await;
+    }
+    let (waiting, go) = ts
+        .app
+        .pause_personal_export(&journal, BlockType::JournalEntry, 1);
+    let download = answered(&first);
+    waiting.notified().await;
+    first.post_empty("/logout").await.check_no_content();
+    go.notify_one();
+    let ended = download.await.expect("the download ends");
+    assert_eq!(ended.status, StatusCode::UNAUTHORIZED, "{}", ended.text());
+
+    let again = confirm_password(&ts, &ts.login(USER1_USERNAME, PASSWORD).await).await;
+    archive(&again).await;
+    check_too_many(&again, EXPORT).await;
     ts.teardown().await;
 }
 

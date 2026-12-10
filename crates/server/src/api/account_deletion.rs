@@ -195,12 +195,14 @@ struct PersonalExportPart {
 /// `partial` the folders of containers the caller stopped reading while they were
 /// written, which hold what was read of them. Requires recent password confirmation
 /// (`confirmPassword`) or a fresh SSO sign-in for passwordless accounts, and is
-/// rate-limited per user (429 with reason `personal_export_rate_limited`); a run that
-/// fails is not counted. Whether the session still lets the caller in, and who may read
-/// each container, are asked again before each read: a session that ends, or that a
-/// workspace's organization no longer takes, stops the run (401). An archive that takes
-/// longer to write than an export may take is given up (503 with reason
-/// `personal_export_too_long`): its parts are to be asked for one at a time.
+/// rate-limited per user, the whole archive and its parts each by an hourly allowance of
+/// its own (429 with reason `personal_export_rate_limited`). A run that fails is not
+/// counted, but for one given up at its time. Whether the session still lets the
+/// caller in, and who may read each container, are asked again before each read: a
+/// session that ends, or that a workspace's organization no longer takes, stops the run
+/// (401). An archive that takes longer to write than an export may take is given up
+/// (503 with reason `personal_export_too_long`): its parts are to be asked for one at a
+/// time.
 #[utoipa::path(
     get,
     path = "/users/me/personal-data/export",

@@ -2,11 +2,13 @@
 //! workspaceId=…`), for an archive too large to write whole within its time: a part
 //! holds one workspace's containers with the profile and the study data of its
 //! organization, the parts hold together what the whole archive holds, a guest takes
-//! the part of what it may read, and a workspace the session does not let in is none.
+//! the part of what it may read, a workspace the session does not let in is none, and
+//! the parts have an hourly allowance of their own.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use fvoci_model::{ContainerMember, ContainerRole, UserWorkspace, new_id};
+use reqwest::StatusCode;
 
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS};
 use crate::guests::guest_of_the_workspace;
@@ -121,5 +123,49 @@ async fn a_part_of_a_workspace_the_member_is_not_let_into_is_not_found() {
     for workspace_id in [theirs, new_id()] {
         first.get(&part_of(&workspace_id)).await.check_not_found();
     }
+    ts.teardown().await;
+}
+
+/// The parts of the archive are counted apart from the whole archive, 30 an hour: after
+/// the five whole archives an hour a part is still let in, and the 31st part within the
+/// hour is refused as too many, with the reason the whole archive's limit has
+/// (`personal_export_rate_limited`), which the web tells in the same plain line.
+#[tokio::test]
+async fn the_parts_have_an_hourly_allowance_of_their_own() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let client = &confirm_password(&ts, &ts.client).await;
+    let own = own_workspace(client).await.id;
+    for _ in 0..5 {
+        archive(client).await;
+    }
+    let refused = client.get(EXPORT).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{}",
+        refused.text()
+    );
+    for part in 1..=30 {
+        let let_in = client.get(&part_of(&own)).await;
+        assert_eq!(
+            (part, let_in.status),
+            (part, StatusCode::OK),
+            "{}",
+            let_in.text()
+        );
+    }
+    let refused = client.get(&part_of(&own)).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{}",
+        refused.text()
+    );
+    assert_eq!(
+        refused.error_reason(),
+        "personal_export_rate_limited",
+        "{}",
+        refused.text()
+    );
     ts.teardown().await;
 }

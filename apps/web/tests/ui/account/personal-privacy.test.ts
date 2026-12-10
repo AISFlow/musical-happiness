@@ -208,6 +208,31 @@ describe('PersonalPrivacySection', () => {
     expect(exportPersonalArchive).toHaveBeenCalledTimes(3);
   });
 
+  it('tells a part refused as too many in the plain line of the whole archive’s limit', async () => {
+    const exportPersonalArchive = vi
+      .fn<(workspaceId?: string) => Promise<Blob>>()
+      .mockRejectedValueOnce(new BackendError(503, { reason: 'personal_export_too_long' }))
+      .mockRejectedValueOnce(new BackendError(429, { reason: 'personal_export_rate_limited' }));
+    render(PersonalPrivacySection, {
+      props: {
+        me: SAMPLE_ME,
+        locale: 'en',
+        timeZone: 'UTC',
+        exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
+        exportPersonalArchive,
+        archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
+        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('export-personal-archive'));
+    await fireEvent.click(await screen.findByTestId('export-archive-part'));
+    expect(await screen.findByTestId('export-personal-data-problem')).toHaveTextContent(
+      'Too many archive downloads. Please try again later.',
+    );
+    expect(exportPersonalArchive.mock.calls).toEqual([[undefined], ['ws-lab']]);
+  });
+
   it('confirms the password for a space’s part and downloads that part', async () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);

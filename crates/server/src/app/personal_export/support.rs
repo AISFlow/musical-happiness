@@ -22,14 +22,40 @@ use crate::error::{AppError, Reason};
 /// Maximum UTF-8 byte length of a cleaned path segment before `" (n)"` and `".md"`.
 const MAX_SEGMENT_BYTES: usize = 120;
 
-/// Maximum self-service portable exports per user within [`EXPORT_RATE_WINDOW`].
+/// Maximum self-service portable exports of the whole archive per user within
+/// [`EXPORT_RATE_WINDOW`].
 const MAX_EXPORTS_PER_WINDOW: u32 = 5;
+
+/// Maximum parts of the archive (one a workspace) per user within
+/// [`EXPORT_RATE_WINDOW`], counted apart from the whole archive: a member of more
+/// workspaces than [`MAX_EXPORTS_PER_WINDOW`] downloads every part within the window.
+const MAX_PARTS_PER_WINDOW: u32 = 30;
 
 /// Sliding window for per-user portable export rate limiting (1 hour).
 const EXPORT_RATE_WINDOW: Duration = Duration::from_hours(1);
 
-/// Maximum distinct user entries tracked in [`PersonalExportLimiter`].
+/// Maximum entries (a user's count of one [`ExportKind`]) tracked in
+/// [`PersonalExportLimiter`].
 const MAX_TRACKED_USERS: usize = 50_000;
+
+/// What a run of the member's own download writes, which the limiter counts apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(in crate::app) enum ExportKind {
+    /// The whole archive: [`MAX_EXPORTS_PER_WINDOW`] an hour.
+    Whole,
+    /// The part of one workspace: [`MAX_PARTS_PER_WINDOW`] an hour.
+    Part,
+}
+
+impl ExportKind {
+    /// How many of this kind a user may take within [`EXPORT_RATE_WINDOW`].
+    const fn allowed(self) -> u32 {
+        match self {
+            Self::Whole => MAX_EXPORTS_PER_WINDOW,
+            Self::Part => MAX_PARTS_PER_WINDOW,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 struct UserExportCount {
@@ -37,18 +63,23 @@ struct UserExportCount {
     count: u32,
 }
 
+/// A user's count of one kind of export.
+type CountKey = (String, ExportKind);
+
 #[derive(Debug, Default)]
 struct LimiterState {
-    by_user: HashMap<String, UserExportCount>,
-    order: VecDeque<String>,
+    by_user: HashMap<CountKey, UserExportCount>,
+    order: VecDeque<CountKey>,
 }
 
-/// An export the limiter counted for a user: given back if its run fails
-/// ([`PersonalExportLimiter::give_back`]).
+/// An export the limiter counted for a user: given back if its run fails for another
+/// reason than its time ([`PersonalExportLimiter::give_back`]).
 #[derive(Debug, Clone, Copy)]
 pub(in crate::app) struct Taken {
     /// When the window it was counted in began.
     since: Instant,
+    /// What it was counted as.
+    kind: ExportKind,
 }
 
 /// Per-user rate limiter for self-service PIPA Article 35 portable ZIP exports.
@@ -114,32 +145,37 @@ impl PersonalExportLimiter {
         }
     }
 
-    /// Gives back the export `taken` for `user_id`, of a run that failed: it is not
-    /// counted against them. Nothing if the window it was counted in is over.
+    /// Gives back the export `taken` for `user_id`, of a run that failed for another
+    /// reason than its time (its session ended, the workspace is not the caller's, the
+    /// server failed): it is not counted against them. A run given up at its time is
+    /// not given back, as it held one of the server's export slots all that time.
+    /// Nothing if the window it was counted in is over.
     pub(in crate::app) fn give_back(&self, user_id: &str, taken: Taken) {
         let mut guard = self.state.lock().expect("personal export limiter poisoned");
-        if let Some(entry) = guard.by_user.get_mut(user_id)
+        if let Some(entry) = guard.by_user.get_mut(&(user_id.to_owned(), taken.kind))
             && entry.since == taken.since
         {
             entry.count = entry.count.saturating_sub(1);
         }
     }
 
-    /// Admits one export for `user_id` or returns `429 personal_export_rate_limited`.
-    pub(in crate::app) fn take(&self, user_id: &str) -> Result<Taken, AppError> {
+    /// Admits one export of `kind` for `user_id` or returns `429
+    /// personal_export_rate_limited`: the whole archive and its parts are counted apart.
+    pub(in crate::app) fn take(&self, user_id: &str, kind: ExportKind) -> Result<Taken, AppError> {
         let now = Instant::now();
         let mut guard = self.state.lock().expect("personal export limiter poisoned");
         let LimiterState { by_user, order } = &mut *guard;
-        if let Some(entry) = by_user.get_mut(user_id) {
+        let key = (user_id.to_owned(), kind);
+        if let Some(entry) = by_user.get_mut(&key) {
             let ends = entry.since + EXPORT_RATE_WINDOW;
             if ends <= now {
                 *entry = UserExportCount {
                     since: now,
                     count: 1,
                 };
-                return Ok(Taken { since: now });
+                return Ok(Taken { since: now, kind });
             }
-            if entry.count >= MAX_EXPORTS_PER_WINDOW {
+            if entry.count >= kind.allowed() {
                 return Err(AppError::quota_reached(
                     "too many personal data export requests; try again later",
                     Reason::PersonalExportRateLimited,
@@ -147,7 +183,10 @@ impl PersonalExportLimiter {
                 ));
             }
             entry.count = entry.count.saturating_add(1);
-            return Ok(Taken { since: entry.since });
+            return Ok(Taken {
+                since: entry.since,
+                kind,
+            });
         }
         if by_user.len() >= MAX_TRACKED_USERS
             && let Some(oldest) = order.pop_front()
@@ -155,14 +194,14 @@ impl PersonalExportLimiter {
             by_user.remove(&oldest);
         }
         by_user.insert(
-            user_id.to_owned(),
+            key.clone(),
             UserExportCount {
                 since: now,
                 count: 1,
             },
         );
-        order.push_back(user_id.to_owned());
-        Ok(Taken { since: now })
+        order.push_back(key);
+        Ok(Taken { since: now, kind })
     }
 }
 
