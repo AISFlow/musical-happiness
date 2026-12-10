@@ -74,9 +74,10 @@ impl App {
             users_complete,
         } = read;
         let now = now_millis();
+        let prefix = board.card_id_prefix.as_deref();
         let cards = cards
             .iter()
-            .map(|listed| Self::card_of_listed(listed, now))
+            .map(|listed| Ok(Self::card_of_listed(listed, now)?.with_card_id_prefix(prefix)))
             .collect::<Result<Vec<Card>, AppError>>()?;
         members_as_told(role, &mut members);
         tracing::debug!(board_id, user_id, cards = cards.len(), "GetBoardSnapshot");

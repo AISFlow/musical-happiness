@@ -16,7 +16,7 @@ use crate::api::contract::bodies::Binary;
 use crate::api::contract::params::{MemberWorkspaceId, WikiId};
 use crate::api::contract::tag;
 use crate::api::workspace::InWiki;
-use crate::app::{App, ImportFormat, ImportSummary};
+use crate::app::{App, ImportFormat, ImportSummary, NoteImport};
 use crate::connection::Connection;
 
 /// A vault of notes to import: uploaded via TUS v1.0.0 (`purpose=import`), a `.zip`.
@@ -124,5 +124,11 @@ async fn handle_export_obsidian_vault(
 async fn handle_import_obsidian_vault(InWiki(ws): InWiki, body: Bytes) -> ApiResult {
     let ws = ws.require_no_guest()?;
     let VaultImport { upload_id } = decode_object(&body)?;
-    import_uploaded(ws, &upload_id, ImportFormat::Obsidian).await
+    import_uploaded(
+        ws,
+        &upload_id,
+        ImportFormat::Obsidian,
+        NoteImport::default(),
+    )
+    .await
 }

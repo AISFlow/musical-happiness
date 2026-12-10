@@ -57,6 +57,7 @@ function globalCategory(k: ChordBuilder): ShortcutCategory {
     title: m.shortcuts_cat_global(),
     items: [
       { id: 'search', label: m.shortcuts_global_search(), chords: [k('K', { mod: true })] },
+      { id: 'ai-qa', label: m.shortcuts_global_ai_qa(), chords: [k('J', { mod: true })] },
       { id: 'help', label: m.shortcuts_global_help(), chords: [['?'], k('/', { mod: true })] },
       { id: 'escape', label: m.shortcuts_global_escape(), chords: [['Esc']] },
       { id: 'undo', label: m.shortcuts_global_undo(), chords: [k('Z', { mod: true })] },

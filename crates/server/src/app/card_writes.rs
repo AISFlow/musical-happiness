@@ -70,7 +70,7 @@ impl App {
         request: NewCardRequest,
         notification: ChangeNotification,
     ) -> Result<Card, AppError> {
-        on.require(ContainerPermission::ManageCards, CREATE_CARD_DENIED)?;
+        let container = on.require(ContainerPermission::ManageCards, CREATE_CARD_DENIED)?;
         let NewCardRequest { mut card, document } = request;
         let board_id = on.container_id();
         // Everything of the request's shape that is refused, before the store is asked.
@@ -83,6 +83,8 @@ impl App {
             );
         }
         refused.into_result()?;
+        self.check_card_relation_permissions(on.user_id(), container, &card.properties, &[])
+            .await?;
         let body_at = body_member(card.body_markdown.as_ref());
         card.body = match card.body_markdown.take() {
             Some(markdown) => {
@@ -98,7 +100,8 @@ impl App {
         board_id.clone_into(&mut card.board_id);
         card.populate(now_millis());
         card.validate().map_err(AppError::bad_request)?;
-        self.create_card(card, board_id, on.user_id(), notification)
+        let prefix = container.card_id_prefix.as_deref();
+        self.create_card(card, board_id, prefix, on.user_id(), notification)
             .await
     }
 
@@ -123,7 +126,8 @@ impl App {
         agent: Option<ByAgent<'_>>,
     ) -> Result<Card, AppError> {
         const WHAT: &str = "card";
-        on.require_through(ContainerPermission::ManageCards, PATCH_CARD_DENIED, WHAT)?;
+        let container =
+            on.require_through(ContainerPermission::ManageCards, PATCH_CARD_DENIED, WHAT)?;
         if !on.holds(card) || card.block_type != BlockType::Card {
             return Err(AppError::not_found(WHAT));
         }
@@ -134,6 +138,13 @@ impl App {
         }
         // Everything of the request's shape that is refused, before the store is asked.
         patch.check_request()?;
+        self.check_card_relation_permissions(
+            on.user_id(),
+            container,
+            &patch.updated_properties,
+            &patch.deleted_properties,
+        )
+        .await?;
         self.check_body_files(on.container_id(), patch.body.new_body())
             .await
             .map_err(|error| error.moved("/body", body_at))?;
@@ -146,11 +157,13 @@ impl App {
 /// is written there is the test's, not a request's.
 #[cfg(feature = "test-util")]
 impl App {
-    /// `App::create_card`, which only the logic layer calls otherwise.
+    /// `App::create_card`, which only the logic layer calls otherwise, with the board's
+    /// `cardKey` prefix read before the card is stored.
     ///
     /// # Errors
     ///
-    /// What `App::create_card` returns.
+    /// What `App::create_card` returns, and the store's error if the board's prefix
+    /// cannot be read.
     #[doc(hidden)]
     pub async fn create_card_unchecked(
         &self,
@@ -159,7 +172,8 @@ impl App {
         user_id: &str,
         notification: ChangeNotification,
     ) -> Result<Card, AppError> {
-        self.create_card(card, board_id, user_id, notification)
+        let prefix = self.store().board_card_id_prefix(board_id).await?;
+        self.create_card(card, board_id, prefix.as_deref(), user_id, notification)
             .await
     }
 

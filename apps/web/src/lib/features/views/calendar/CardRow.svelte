@@ -101,7 +101,7 @@
       onclick={open}
     >
       <span class="flex min-w-0 gap-1.5">
-        <CardNumber number={card.number} />
+        <CardNumber number={card.number} cardKey={card.cardKey} />
         <span data-title class={['truncate', !card.title && 'text-muted-foreground']}>
           {placed.title(card)}
         </span>

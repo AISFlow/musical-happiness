@@ -46,6 +46,10 @@
     placesPending?: boolean;
     /** Draws the mark of a place. */
     placeIcon?: Snippet<[SearchPlace]> | undefined;
+    /** Quietly hands off the typed query to workspace AI Q&A (`⌘J`). */
+    onAskAi?: ((query: string) => void) | undefined;
+    /** Formatted shortcut label for the workspace AI trigger (`⌘J` / `Ctrl+J`). */
+    aiKeys?: string | undefined;
     /** Optional chunk override for deterministic lazy-loading tests. */
     chunk?: typeof searchDialogBodyChunk | undefined;
   }
@@ -62,6 +66,8 @@
     places = [],
     placesPending = false,
     placeIcon,
+    onAskAi,
+    aiKeys,
     chunk = searchDialogBodyChunk,
   }: Props = $props();
 
@@ -91,6 +97,8 @@
       {places}
       {placesPending}
       {placeIcon}
+      {onAskAi}
+      {aiKeys}
     />
   {/snippet}
 </LazyDialog>

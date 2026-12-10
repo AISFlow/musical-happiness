@@ -9,18 +9,19 @@
  * A refusal of the browser (no permission, no secure page) is the caller's.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
-import { COPIED_CARD_LINK, cardNumberText } from '$lib/logic/card-numbers.ts';
+import { COPIED_CARD_LINK, cardKeyOrNumber } from '$lib/logic/card-numbers.ts';
 
-/** What a copied link says of the card: its number, where it has one, and its title. */
-export function cardLinkText(card: { title: string; number?: number }): string {
+/** What a copied link says of the card: its unique key or number, and its title. */
+export function cardLinkText(card: { title: string; number?: number; cardKey?: string }): string {
   const title = card.title || m['KanbanCard.untitled']();
-  return card.number === undefined ? title : `${cardNumberText(card.number)} ${title}`;
+  const badge = cardKeyOrNumber(card);
+  return badge === undefined ? title : `${badge} ${title}`;
 }
 
 /** Puts the link to the card at `address` (a whole address, with its origin) on the clipboard. */
 export async function copyCardLink(
   address: string,
-  card: { title: string; number?: number },
+  card: { title: string; number?: number; cardKey?: string },
 ): Promise<void> {
   const clipboard = navigator.clipboard;
   if (typeof ClipboardItem === 'undefined' || typeof clipboard.write !== 'function') {

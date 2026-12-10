@@ -74,11 +74,23 @@ enum TitleQuery {
 }
 
 impl TitleQuery {
-    fn of(text: &str) -> Self {
-        match text.strip_prefix('#').and_then(|n| n.parse::<u32>().ok()) {
-            Some(number) => Self::Number(number),
-            None => Self::Holds(text.to_lowercase()),
+    fn of(text: &str, card_id_prefix: Option<&str>) -> Self {
+        let trimmed = text.trim();
+        if let Some(number) = trimmed
+            .strip_prefix('#')
+            .and_then(|n| n.parse::<u32>().ok())
+        {
+            return Self::Number(number);
         }
+        if let Some(prefix) = card_id_prefix
+            && let Some((parsed_prefix, number)) =
+                fvoci_model::card_key::parse_hash_card_key(trimmed)
+                    .or_else(|| fvoci_model::card_key::parse_card_key(trimmed))
+            && parsed_prefix == prefix
+        {
+            return Self::Number(number);
+        }
+        Self::Holds(text.to_lowercase())
     }
 
     fn chooses(&self, block: &Block) -> bool {
@@ -198,11 +210,16 @@ impl App {
             .store()
             .get_listed_blocks(&filter_of_store, previews.into())
             .await?;
+        let board = self.store().get_container(board_id).await?;
         let definitions = match filter.given_to {
-            Some(_) => self.store().get_container(board_id).await?.card_properties,
+            Some(_) => board.card_properties,
             None => Vec::new(),
         };
-        let title = filter.text.as_deref().map(TitleQuery::of);
+        let prefix = board.card_id_prefix.as_deref();
+        let title = filter
+            .text
+            .as_deref()
+            .map(|text| TitleQuery::of(text, prefix));
         let mut chosen: Vec<&ListedBlock> = listed
             .iter()
             .filter(|listed| filter.chooses(&listed.block, title.as_ref(), &definitions))
@@ -218,7 +235,7 @@ impl App {
             .into_iter()
             .skip(skipped)
             .take(per_page)
-            .map(|listed| Self::card_of_listed(listed, now))
+            .map(|listed| Ok(Self::card_of_listed(listed, now)?.with_card_id_prefix(prefix)))
             .collect()
     }
 }
