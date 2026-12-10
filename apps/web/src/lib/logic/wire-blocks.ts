@@ -69,6 +69,7 @@ export const BLOCK_TYPES = [
   'comment',
   'page',
   'entry',
+  'journal_entry',
   'unit',
   'chapter',
   'unknown',

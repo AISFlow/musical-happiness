@@ -56,9 +56,9 @@ pub(crate) struct StagedArchive {
 }
 
 /// File prepared for streaming into [`StreamingBlobSink`](crate::app::blob_sink::StreamingBlobSink).
-pub(super) struct PreparedFile {
-    pub(super) record: FileRecord,
-    pub(super) entry: BundleEntry,
+pub(crate) struct PreparedFile {
+    pub(crate) record: FileRecord,
+    pub(crate) entry: BundleEntry,
 }
 
 impl App {
@@ -386,6 +386,7 @@ fn count_imported(combined: &ContainersAndBlocks, files: usize) -> ImportCounts 
             ContainerKind::Board => counts.boards += 1,
             ContainerKind::Wiki => counts.wikis += 1,
             ContainerKind::Course => counts.courses += 1,
+            ContainerKind::Journal => counts.journals += 1,
             ContainerKind::Diary | ContainerKind::Trip => {}
         }
     }
@@ -394,6 +395,7 @@ fn count_imported(combined: &ContainersAndBlocks, files: usize) -> ImportCounts 
             BlockType::Card => counts.cards += 1,
             BlockType::Page => counts.pages += 1,
             BlockType::Unit => counts.units += 1,
+            BlockType::JournalEntry => counts.journal_entries += 1,
             BlockType::Comment => counts.comments += 1,
             _ => {}
         }

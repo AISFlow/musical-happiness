@@ -302,6 +302,8 @@ pub enum Taken {
     LinkUse,
     /// A slot of a booking page, or one overlapping it: it was booked first.
     Slot,
+    /// The address of a site: another site, of any organization, has it.
+    SiteSlug,
 }
 
 impl std::fmt::Display for Taken {
@@ -314,6 +316,7 @@ impl std::fmt::Display for Taken {
             Self::TeamName => "the name of the team",
             Self::LinkUse => "the last use of the invitation",
             Self::Slot => "the slot",
+            Self::SiteSlug => "the address of the site",
         })
     }
 }

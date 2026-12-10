@@ -92,6 +92,7 @@
     { kind: undefined, label: () => m.search_kind_all() },
     { kind: 'card', label: () => m.search_kind_cards() },
     { kind: 'page', label: () => m.search_kind_pages() },
+    { kind: 'journal_entry', label: () => m.search_kind_journal_entries() },
     { kind: 'unit', label: () => m.search_kind_units() },
     ...(withEntries ? [{ kind: 'entry' as const, label: () => m.search_kind_entries() }] : []),
   ]);

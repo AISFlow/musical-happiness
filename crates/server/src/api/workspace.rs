@@ -314,48 +314,37 @@ macro_rules! session_wall {
 sessions_only!(InWorkspace);
 
 delegable_wall!(
-    /// A workspace as an operation on a wiki and its pages enters it: [`InWorkspace`]
-    /// that reaches wikis and no board. A board named where a wiki is meant is not there.
+    /// A workspace as an operation on wikis enters it (`InWorkspace` reaching wikis only).
     InWiki => WIKIS
 );
-
+delegable_wall!(
+    /// A workspace as an operation on journals enters it (`InWorkspace` reaching journals only).
+    InJournal => JOURNALS
+);
 session_wall!(
-    /// A workspace as an operation on a diary and its entries enters it: [`InWorkspace`]
-    /// that reaches diaries and nothing else, and only the workspace of the user's own
-    /// space, which alone has diaries. Any other workspace is not there to it.
+    /// A workspace as an operation on personal diaries enters it (session-only, personal org only).
     InDiary => DIARIES, only OrgKind::Personal
 );
-
 delegable_wall!(
-    /// A workspace as an operation on a course and its chapters and units enters it:
-    /// [`InWorkspace`] that reaches courses and nothing else.
+    /// A workspace as an operation on courses enters it (`InWorkspace` reaching courses only).
     InCourse => COURSES
 );
-
 session_wall!(
     /// A workspace as an operation on a trip and its notes, travelers and expenses enters it:
     /// [`InWorkspace`] that reaches trips (`ContainerKind::Trip`) and nothing else
     /// (zero diary/board/wiki/course access, session-only).
     InTrip => TRIPS
 );
-
 session_wall!(
-    /// A workspace as an operation enters it that is about the people of a shared
-    /// container (members, joining, leaving, groups, invitations): [`InWorkspace`] that
-    /// reaches boards, wikis and courses. A diary, which is its owner's alone, is not
-    /// there to it.
+    /// Shared container membership/invitation routes (boards, wikis, courses, journals; never diaries).
     InShared => SHARED
 );
-
 delegable_wall!(
-    /// A workspace as an operation enters it that reaches publicly linkable or
-    /// referenceable containers: boards, wikis and courses. Diaries are never there to it.
+    /// Publicly linkable or referenceable containers (boards, wikis, courses, journals; never diaries).
     InLinked => LINKED
 );
-
 session_wall!(
-    /// A workspace as an operation enters it that duplicates a container whole: boards,
-    /// wikis and courses. Diaries are not there to it.
+    /// Container duplication routes (boards, wikis, courses, journals; never diaries).
     InCopied => COPIED
 );
 

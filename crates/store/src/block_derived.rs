@@ -17,7 +17,7 @@ use crate::error::StoreError;
 use crate::file_refs::{self, NewBodyFiles};
 use crate::search_index::{self, is_searched};
 use crate::{
-    body_docs, body_links, body_versions, comment_versions, containers, diaries, pages,
+    body_docs, body_links, body_versions, comment_versions, containers, diaries, journals, pages,
     unit_progress, unit_reviews,
 };
 
@@ -56,6 +56,7 @@ pub(crate) async fn refresh(
     new_files: NewBodyFiles,
 ) -> Result<(), StoreError> {
     diaries::refresh(scope, block, Refreshing(())).await?;
+    journals::refresh(scope, block, Refreshing(())).await?;
     file_refs::refresh(scope, block, new_files, Refreshing(())).await?;
     body_links::refresh(scope, block, Refreshing(())).await?;
     pages::front_matter::refresh(scope, block, before, Refreshing(())).await?;
@@ -100,6 +101,7 @@ pub(crate) async fn forget_block(
         sql.bind(Id(block_id));
         scope.execute(sql).await?;
     }
+    crate::inline_comments::forget_block(scope, block_id).await?;
 
     let mut links = scope.sql("DELETE FROM body_links WHERE source_id = ");
     links
@@ -165,6 +167,7 @@ pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), Stor
     comment_versions::forget_gone_comments(scope).await?;
     body_docs::forget_gone_blocks(scope).await?;
     body_versions::forget_gone_blocks(scope).await?;
+    crate::inline_comments::forget_gone_blocks(scope).await?;
     body_links::forget_gone_blocks(scope).await?;
     unit_progress::forget_gone_blocks(scope).await?;
     unit_reviews::forget_gone_blocks(scope).await?;

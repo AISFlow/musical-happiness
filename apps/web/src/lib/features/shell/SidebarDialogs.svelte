@@ -124,11 +124,13 @@
       ? m.shell_delete_wiki_title()
       : askedKind === 'diary'
         ? m.shell_delete_diary_title()
-        : askedKind === 'course'
-          ? m.shell_delete_course_title()
-          : askedKind === 'trip'
-            ? m.shell_delete_trip_title()
-            : m['DeleteBoardDialog.confirm-tite']()}
+        : askedKind === 'journal'
+          ? m.shell_delete_journal_title()
+          : askedKind === 'course'
+            ? m.shell_delete_course_title()
+            : askedKind === 'trip'
+              ? m.shell_delete_trip_title()
+              : m['DeleteBoardDialog.confirm-tite']()}
   description={asked?.kind === 'category'
     ? m['SidebarCategories.CategoryMenu.DeleteModal.Body']({ categoryName: asked.category.name })
     : asked?.kind === 'container'
@@ -148,29 +150,37 @@
               { title: titleOf(asked.container) },
               m.shell_delete_diary_info_indefinite,
             )
-          : askedKind === 'course'
+          : askedKind === 'journal'
             ? forTrashDays(
                 days,
-                m.shell_delete_course_info_one,
-                m.shell_delete_course_info,
+                m.shell_delete_journal_info_one,
+                m.shell_delete_journal_info,
                 { title: titleOf(asked.container) },
-                m.shell_delete_course_info_indefinite,
+                m.shell_delete_journal_info_indefinite,
               )
-            : askedKind === 'trip'
+            : askedKind === 'course'
               ? forTrashDays(
                   days,
-                  m.shell_delete_trip_info_one,
-                  m.shell_delete_trip_info,
+                  m.shell_delete_course_info_one,
+                  m.shell_delete_course_info,
                   { title: titleOf(asked.container) },
-                  m.shell_delete_trip_info_indefinite,
+                  m.shell_delete_course_info_indefinite,
                 )
-              : forTrashDays(
-                  days,
-                  m['DeleteBoardDialog.confirm-info_one'],
-                  m['DeleteBoardDialog.confirm-info'],
-                  { boardTitle: titleOf(asked.container) },
-                  m['DeleteBoardDialog.confirm-info_indefinite'],
-                )
+              : askedKind === 'trip'
+                ? forTrashDays(
+                    days,
+                    m.shell_delete_trip_info_one,
+                    m.shell_delete_trip_info,
+                    { title: titleOf(asked.container) },
+                    m.shell_delete_trip_info_indefinite,
+                  )
+                : forTrashDays(
+                    days,
+                    m['DeleteBoardDialog.confirm-info_one'],
+                    m['DeleteBoardDialog.confirm-info'],
+                    { boardTitle: titleOf(asked.container) },
+                    m['DeleteBoardDialog.confirm-info_indefinite'],
+                  )
       : undefined}
   confirmLabel={asked?.kind === 'category'
     ? m.shared_delete()

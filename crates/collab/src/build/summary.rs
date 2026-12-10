@@ -9,15 +9,17 @@
 
 use std::collections::HashSet;
 
-use fvoci_model::{BODY_MAX_DEPTH, TableGrid, is_allowed_href, is_id};
+use fvoci_model::{BODY_MAX_DEPTH, TableGrid, is_id};
 use serde_json::{Map, Value};
 use yrs::{ID, Number};
 
 use crate::block_cache::{BlockCache, BlockEntry, BlockSummary};
 use crate::schema::{self, AtFallback, Attribute, Fallback};
 
+mod marks;
 mod spec;
 
+use marks::{CanonicalMark, canonical_mark_bytes, extract_canonical_marks};
 use spec::{AttrRule, AttrSpec, DETAILS_PARTS, DOCUMENT_BLOCKS, node_spec};
 
 const EMPTY_PARAGRAPH_BYTES: usize = r#"{"type":"paragraph"}"#.len();
@@ -27,7 +29,6 @@ const CONTENT_FIELD_OVERHEAD: usize = r#","content":[]"#.len();
 const TEXT_SHELL_BYTES: usize = r#"{"text":"","type":"text"}"#.len();
 const MARKS_FIELD_OVERHEAD: usize = r#""marks":[],"#.len();
 const PLAIN_MARK_SHELL_BYTES: usize = r#"{"type":""}"#.len();
-const LINK_MARK_SHELL_BYTES: usize = r#"{"attrs":{"href":},"type":""}"#.len();
 
 const NODE_MEMBERS: [&str; 5] = ["type", "attrs", "content", "marks", "text"];
 const MARK_MEMBERS: [&str; 2] = ["type", "attrs"];
@@ -368,13 +369,6 @@ fn count_content<'a>(
     Some((direct_children, total_nodes, sum_bytes))
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct CanonicalMark<'a> {
-    rank: usize,
-    name: &'a str,
-    href: Option<&'a str>,
-}
-
 /// Validates and counts canonical `(coalesced_runs, sum_run_bytes)` for a text stretch.
 fn count_text_stretch(nodes: &[Value], depth: usize) -> Option<(usize, usize)> {
     if depth > BODY_MAX_DEPTH {
@@ -433,66 +427,6 @@ fn validate_text_node<'a>(
     }
     extract_canonical_marks(members.get("marks"), out_marks)?;
     Some(letters)
-}
-
-fn extract_canonical_marks<'a>(
-    given: Option<&'a Value>,
-    out: &mut Vec<CanonicalMark<'a>>,
-) -> Option<()> {
-    out.clear();
-    let Some(marks) = given else {
-        return Some(());
-    };
-    let marks = marks.as_array()?;
-    for mark in marks {
-        let obj = mark.as_object()?;
-        if obj
-            .iter()
-            .any(|(k, v)| !MARK_MEMBERS.contains(&k.as_str()) || v.is_null())
-        {
-            return None;
-        }
-        let name = obj.get("type")?.as_str()?;
-        let rank = schema::mark_rank(name)?;
-        if out.iter().any(|existing| existing.name == name) {
-            return None;
-        }
-        let attrs = match obj.get("attrs") {
-            None => None,
-            Some(Value::Object(map)) => Some(map),
-            Some(_) => return None,
-        };
-        let href = match schema::mark_attributes(name) {
-            [] => {
-                if attrs.is_some_and(|map| !map.is_empty()) {
-                    return None;
-                }
-                None
-            }
-            ["href"] => {
-                let map = attrs?;
-                if map.len() != 1 {
-                    return None;
-                }
-                let href = map.get("href")?.as_str()?;
-                if !is_allowed_href(href) {
-                    return None;
-                }
-                Some(href)
-            }
-            _ => return None,
-        };
-        out.push(CanonicalMark { rank, name, href });
-    }
-    out.sort_unstable_by(|a, b| (a.rank, a.name).cmp(&(b.rank, b.name)));
-    Some(())
-}
-
-fn canonical_mark_bytes(mark: &CanonicalMark<'_>) -> usize {
-    match mark.href {
-        None => PLAIN_MARK_SHELL_BYTES + mark.name.len(),
-        Some(href) => LINK_MARK_SHELL_BYTES + json_str_len(href) + mark.name.len(),
-    }
 }
 
 fn attr_rule_allows(rule: AttrRule, value: &Value) -> bool {
