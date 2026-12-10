@@ -37,6 +37,7 @@ fn a_change_is_refused_by_its_members_without_the_key() {
             model: model.to_owned(),
             api_key: api_key.map(str::to_owned),
             clear_api_key,
+            ..OrgAiSettingsChange::default()
         }
         .validate()
     };
@@ -62,7 +63,7 @@ fn a_change_is_refused_by_its_members_without_the_key() {
         },
         OrgAiTestRequest {
             api_key: Some("sk-ant-secret-1".to_owned()),
-            model: None,
+            ..OrgAiTestRequest::default()
         }
     );
     assert!(!shown.contains("sk-ant"), "{shown}");
@@ -185,6 +186,108 @@ fn workspace_ask_request_validates_bounds_and_redacts_debug() {
         WorkspaceAiKind::from_container_kind(crate::ContainerKind::Diary),
         None
     );
+}
+
+#[test]
+fn openai_model_names_and_providers_follow_their_rules() {
+    assert_eq!(AiProvider::default(), AiProvider::Anthropic);
+    assert_eq!(
+        AiProvider::Openai.preset_base_url(),
+        Some("https://api.openai.com/v1")
+    );
+    assert_eq!(
+        AiProvider::Gemini.preset_base_url(),
+        Some("https://generativelanguage.googleapis.com/v1beta/openai")
+    );
+    assert_eq!(
+        AiProvider::Openrouter.preset_base_url(),
+        Some("https://openrouter.ai/api/v1")
+    );
+    assert_eq!(AiProvider::Anthropic.preset_base_url(), None);
+    assert_eq!(AiProvider::OpenaiCompatible.preset_base_url(), None);
+
+    for ok in [
+        "gpt-4o",
+        "gpt-4.1-mini",
+        "o3-mini",
+        "gemini-2.5-flash",
+        "openai/gpt-4o",
+        "anthropic/claude-3.5-sonnet:beta",
+        "Qwen/Qwen2.5-72B-Instruct",
+        "llama3.2:latest",
+    ] {
+        assert!(is_openai_model_name(ok), "{ok}");
+        assert!(is_model_name_for(AiProvider::Openai, ok), "{ok}");
+    }
+    for refused in [
+        "",
+        "sk-proj-12345",
+        "SK-12345",
+        "../etc/passwd",
+        "foo/../bar",
+        "foo//bar",
+        "/leading",
+        "trailing/",
+        "model with space",
+        "model?query=1",
+        "model#frag",
+        "모델",
+    ] {
+        assert!(!is_openai_model_name(refused), "{refused:?}");
+    }
+    assert!(!is_openai_model_name(&"a".repeat(AI_MAX_MODEL_CHARS + 1)));
+
+    // Anthropic still enforces the stricter rule.
+    assert!(!is_model_name_for(AiProvider::Anthropic, "openai/gpt-4o"));
+    assert!(is_model_name_for(AiProvider::Openrouter, "openai/gpt-4o"));
+
+    // Base URL tied to openai_compatible, and model required for non-Anthropic providers.
+    OrgAiSettingsChange {
+        enabled: true,
+        provider: AiProvider::OpenaiCompatible,
+        base_url: Some("https://llm.example.com/v1".to_owned()),
+        model: "Qwen/Qwen2.5-72B-Instruct".to_owned(),
+        api_key: Some("sk-custom-12345".to_owned()),
+        clear_api_key: false,
+    }
+    .validate()
+    .expect("valid openai_compatible change");
+
+    let missing_url = OrgAiSettingsChange {
+        enabled: true,
+        provider: AiProvider::OpenaiCompatible,
+        base_url: None,
+        model: "gpt-4o".to_owned(),
+        api_key: None,
+        clear_api_key: false,
+    }
+    .validate()
+    .expect_err("openai_compatible requires baseUrl");
+    assert!(format!("{missing_url:?}").contains("baseUrl"));
+
+    let extra_url = OrgAiSettingsChange {
+        enabled: true,
+        provider: AiProvider::Openai,
+        base_url: Some("https://api.openai.com/v1".to_owned()),
+        model: "gpt-4o".to_owned(),
+        api_key: None,
+        clear_api_key: false,
+    }
+    .validate()
+    .expect_err("preset provider forbids baseUrl");
+    assert!(format!("{extra_url:?}").contains("baseUrl"));
+
+    let missing_model = OrgAiSettingsChange {
+        enabled: true,
+        provider: AiProvider::Openai,
+        base_url: None,
+        model: String::new(),
+        api_key: None,
+        clear_api_key: false,
+    }
+    .validate()
+    .expect_err("non-Anthropic requires model");
+    assert!(format!("{missing_model:?}").contains("model"));
 }
 
 #[test]

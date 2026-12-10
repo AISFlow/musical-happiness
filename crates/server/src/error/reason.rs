@@ -370,6 +370,9 @@ reasons! {
     /// The person, or the organization's members together, asked the AI assistant as
     /// often in the last hour as they may.
     AiRateLimited => "ai_rate_limited", "Too many requests to the AI assistant";
+    /// The base URL given for an organization's OpenAI-compatible AI provider is not an
+    /// allowed public HTTPS endpoint.
+    AiUrlRefused => "ai_url_refused", "AI provider address refused";
     /// External Google Maps proxy requests are turned off for this trip or organization.
     ExternalGeoDisabled => "external_geo_disabled", "External geo proxy disabled";
     /// Neither the organization nor the server operator configured a Google Maps API key.

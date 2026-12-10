@@ -4,7 +4,7 @@
  * which the server answers for. A refusal is kept to be told (`refusal`); the
  * lists stay as they were.
  */
-import type { OrgAiChange, OrgAiSettings, OrgAiTest } from './assistant.ts';
+import type { OrgAiChange, OrgAiSettings, OrgAiTest, OrgAiTestInput } from './assistant.ts';
 import type { OrgUsage } from './plan-types.ts';
 import type { OrgGeoChange, OrgGeoSettings } from './trip-types.ts';
 import type { MemberApiToken } from './api-tokens.ts';
@@ -392,9 +392,9 @@ export class OrgAdmin {
     }
   }
 
-  /** Tries `apiKey` with the provider, or without it the key a request would use now. */
-  testAi(apiKey?: string, model?: string): Promise<OrgAiTest> {
-    return this.#api.ai.test(this.orgId, apiKey, model);
+  /** Tries settings with the provider, or without them the configuration requests would use now. */
+  testAi(input?: OrgAiTestInput): Promise<OrgAiTest> {
+    return this.#api.ai.test(this.orgId, input);
   }
 
   /** The organization's map service for trips: whether it is on, and whose key it uses. */

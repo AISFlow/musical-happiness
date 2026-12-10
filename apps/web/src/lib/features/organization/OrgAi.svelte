@@ -1,22 +1,25 @@
 <!--
   The organization's AI assistant, for its administrators: whether its
-  members may use it, the model to ask for, and an API key of its own, which
-  is used before the server operator's. A key is typed to be stored or
-  tried and never shown again: what is shown of a stored one is its last
-  characters (`…abcd`). The section says whose key requests use now, and
-  what is sent where when the assistant is on (a diary never is).
-
-  The settings are read when the section is shown and saved together; what
-  the server has after a save is what is shown. Trying a key asks the
-  provider whether the key typed (or, with none typed, the one requests
-  would use) works with the model.
+  members may use it, the provider (Anthropic, OpenAI, Google Gemini,
+  OpenRouter, or an OpenAI-compatible HTTPS endpoint), the model ID, and an
+  API key of its own, which is used before the server operator's. A key is
+  typed to be stored or tried and never shown again: what is shown of a stored
+  one is its last characters (`…abcd`). The base URL field is shown only for
+  `openai_compatible`.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import {
+    AI_PROVIDERS,
+    type AiProvider,
+    type OrgAiChange,
+    type OrgAiSettings,
+    type OrgAiTest,
+    type OrgAiTestInput,
+  } from '$lib/state/assistant.ts';
   import { isBackendError } from '$lib/state/backend.ts';
-  import type { OrgAiChange, OrgAiSettings, OrgAiTest } from '$lib/state/assistant.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Switch } from '$lib/ui/switch/index.js';
@@ -24,7 +27,7 @@
   interface Props {
     read: () => Promise<OrgAiSettings>;
     save: (change: OrgAiChange) => Promise<OrgAiSettings>;
-    test: (apiKey?: string, model?: string) => Promise<OrgAiTest>;
+    test: (input?: OrgAiTestInput) => Promise<OrgAiTest>;
   }
 
   let { read, save, test }: Props = $props();
@@ -32,6 +35,8 @@
   const uid = $props.id();
   let settings = $state.raw<OrgAiSettings>();
   let enabled = $state(false);
+  let provider = $state<AiProvider>('anthropic');
+  let baseUrl = $state('');
   let model = $state('');
   let apiKey = $state('');
   let clearKey = $state(false);
@@ -39,9 +44,27 @@
   let problem = $state('');
   let notice = $state('');
 
+  const PROVIDER_LABEL: Record<AiProvider, () => string> = {
+    anthropic: m.org_ai_provider_anthropic,
+    openai: m.org_ai_provider_openai,
+    gemini: m.org_ai_provider_gemini,
+    openrouter: m.org_ai_provider_openrouter,
+    openai_compatible: m.org_ai_provider_openai_compatible,
+  };
+
+  const MODEL_EXAMPLE: Record<AiProvider, string> = {
+    anthropic: 'claude-opus-5-5',
+    openai: 'gpt-4o',
+    gemini: 'gemini-2.5-flash',
+    openrouter: 'openai/gpt-4o',
+    openai_compatible: 'gpt-4o',
+  };
+
   function accept(value: OrgAiSettings): void {
     settings = value;
     enabled = value.enabled;
+    provider = value.provider;
+    baseUrl = value.baseUrl ?? '';
     model = value.model;
     apiKey = '';
     clearKey = false;
@@ -51,7 +74,12 @@
     if (!isBackendError(error)) return m.org_ai_failed();
     if (error.reason === 'secret_key_required') return m.org_ai_refused_secret_key();
     if (error.reason === 'ai_key_unreadable') return m.org_ai_refused_unreadable();
-    if (error.status === 400) return m.org_ai_refused_invalid();
+    if (error.reason === 'ai_url_refused') return m.org_ai_refused_url();
+    if (error.status === 400) {
+      if (error.refusalAt('/baseUrl')) return m.org_ai_refused_url();
+      if (error.refusalAt('/model')) return m.org_ai_refused_model();
+      return m.org_ai_refused_invalid();
+    }
     if (error.status === 404) return m.org_missing();
     return m.org_ai_failed();
   }
@@ -86,10 +114,13 @@
   function submit(event: SubmitEvent): void {
     event.preventDefault();
     const key = apiKey.trim();
+    const trimmedUrl = baseUrl.trim();
     void run(async () => {
       accept(
         await save({
           enabled,
+          provider,
+          ...(provider === 'openai_compatible' ? { baseUrl: trimmedUrl } : {}),
           model: model.trim(),
           ...(key ? { apiKey: key } : {}),
           ...(clearKey && !key ? { clearApiKey: true } : {}),
@@ -118,12 +149,27 @@
 
   function tryKey(): void {
     const key = apiKey.trim();
+    const trimmedUrl = baseUrl.trim();
+    const trimmedModel = model.trim();
     void run(async () => {
-      const result = await test(key || undefined, model.trim() || undefined);
+      const result = await test({
+        provider,
+        ...(provider === 'openai_compatible' && trimmedUrl ? { baseUrl: trimmedUrl } : {}),
+        ...(key ? { apiKey: key } : {}),
+        ...(trimmedModel ? { model: trimmedModel } : {}),
+      });
       if (result.outcome === 'ok') notice = tested(result);
       else problem = tested(result);
     });
   }
+
+  const needsBaseUrl = $derived(provider === 'openai_compatible');
+
+  const modelPlaceholder = $derived(
+    settings && provider === 'anthropic'
+      ? m.org_ai_model_placeholder({ model: settings.defaultModel })
+      : m.org_ai_model_required_placeholder({ example: MODEL_EXAMPLE[provider] }),
+  );
 
   const source = $derived(
     settings &&
@@ -145,6 +191,38 @@
         <Switch bind:checked={enabled} disabled={busy} data-testid="org-ai-enabled" />
       </label>
       <div class="grid gap-1">
+        <label for="{uid}-provider" class="text-sm">{m.org_ai_provider()}</label>
+        <select
+          id="{uid}-provider"
+          bind:value={provider}
+          disabled={busy}
+          class="h-9 rounded-lg border border-input-border bg-transparent pr-8 pl-2 text-base focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50 dark:bg-input/30 fine:md:text-sm roomy:min-h-touch"
+          data-testid="org-ai-provider"
+        >
+          {#each AI_PROVIDERS as each (each)}
+            <option value={each}>{PROVIDER_LABEL[each]()}</option>
+          {/each}
+        </select>
+      </div>
+      {#if needsBaseUrl}
+        <div class="grid gap-1">
+          <label for="{uid}-base-url" class="text-sm">{m.org_ai_base_url()}</label>
+          <p class="text-xs text-muted-foreground">{m.org_ai_base_url_hint()}</p>
+          <Input
+            id="{uid}-base-url"
+            type="url"
+            bind:value={baseUrl}
+            maxlength={512}
+            autocomplete="off"
+            spellcheck={false}
+            placeholder="https://api.example.com/v1"
+            disabled={busy}
+            class="text-base md:text-sm roomy:h-touch"
+            data-testid="org-ai-base-url"
+          />
+        </div>
+      {/if}
+      <div class="grid gap-1">
         <label for="{uid}-model" class="text-sm">{m.org_ai_model()}</label>
         <Input
           id="{uid}-model"
@@ -152,7 +230,7 @@
           maxlength={100}
           autocomplete="off"
           spellcheck={false}
-          placeholder={m.org_ai_model_placeholder({ model: settings.defaultModel })}
+          placeholder={modelPlaceholder}
           disabled={busy}
           class="text-base md:text-sm roomy:h-touch"
           data-testid="org-ai-model"

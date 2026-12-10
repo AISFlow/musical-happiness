@@ -3,7 +3,7 @@
  * sweeps of the `/org/<orgId>` administration screen without a server.
  */
 import type { MemberApiToken, OrgApiTokens } from '../api-tokens.ts';
-import type { OrgAi, OrgAiChange, OrgAiSettings, OrgAiTest } from '../assistant.ts';
+import type { OrgAi, OrgAiChange, OrgAiSettings, OrgAiTest, OrgAiTestInput } from '../assistant.ts';
 import type { OrgGeo, OrgGeoChange, OrgGeoSettings } from '../trip-types.ts';
 import type { OrgWebhooks } from '../org-webhooks.ts';
 import type { OidcProvider, OidcSettings, OrgVerifiedDomain } from '../oidc.ts';
@@ -97,6 +97,7 @@ export class MemoryOrganizations implements Organizations {
       hasOrgApiKey: false,
       keyHint: '',
       operatorKeyAvailable: false,
+      operatorProvider: 'anthropic',
       effectiveSource: 'none',
       updatedAt: now,
     };
@@ -152,20 +153,25 @@ export class MemoryOrganizations implements Organizations {
       },
       save: (orgId: string, change: OrgAiChange) => {
         this.#requireOrg(orgId);
+        const { baseUrl: _prev, ...rest } = this.#aiSettings;
         this.#aiSettings = {
-          ...this.#aiSettings,
+          ...rest,
           enabled: change.enabled,
+          provider: change.provider,
+          ...(change.provider === 'openai_compatible' && change.baseUrl
+            ? { baseUrl: change.baseUrl }
+            : {}),
           model: change.model,
           updatedAt: this.#world.now(),
         };
         return Promise.resolve({ ...this.#aiSettings });
       },
-      test: (orgId: string, _apiKey?: string, model?: string): Promise<OrgAiTest> => {
+      test: (orgId: string, input?: OrgAiTestInput): Promise<OrgAiTest> => {
         this.#requireOrg(orgId);
         return Promise.resolve({
           outcome: 'no_key',
           source: 'none',
-          model: model || this.#aiSettings.defaultModel,
+          model: input?.model || this.#aiSettings.defaultModel,
         });
       },
     };

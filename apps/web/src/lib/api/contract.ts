@@ -1854,12 +1854,13 @@ export interface paths {
         /**
          * Set the AI assistant of an organization
          * @description `enabled` turns the assistant on or off for every member; while it is off nothing of
-         *     the organization is sent to the provider. `model` empty asks for the server's
-         *     default. `apiKey` stores a key of the organization's own, sealed with the server's
-         *     key (409 `secret_key_required` without one) and never answered; left out, the stored
-         *     key stays; `clearApiKey` true removes it, and the operator's is used if there is one.
-         *     What changed is written to the organization's audit log (`org_ai_updated`), by name,
-         *     never the key.
+         *     the organization is sent to the provider. `provider` selects `anthropic`, `openai`,
+         *     `gemini`, `openrouter`, or `openai_compatible` (which requires a public HTTPS `baseUrl`).
+         *     `model` empty asks for the server's default (Anthropic only). `apiKey` stores a key of
+         *     the organization's own, sealed with the server's key (409 `secret_key_required` without
+         *     one) and never answered; left out, the stored key stays; `clearApiKey` true removes it,
+         *     and the operator's default is used if there is one. What changed is written to the
+         *     organization's audit log (`org_ai_updated`), by name, never the key.
          */
         put: operations["putOrgAiSettings"];
         post?: never;
@@ -14159,6 +14160,11 @@ export interface components {
          * @enum {string}
          */
         AiKeySource: "org" | "operator" | "none";
+        /**
+         * @description An AI provider an organization may choose for its assistant.
+         * @enum {string}
+         */
+        AiProvider: "anthropic" | "openai" | "gemini" | "openrouter" | "openai_compatible";
         /** @description Whether a member may use the AI assistant in a workspace. */
         AiStatus: {
             /** @description Whether the organization turned the assistant on and has a key to use. */
@@ -21685,64 +21691,57 @@ export interface components {
         };
         /** @description What an administrator sets of the organization's AI assistant. */
         OrgAiSettingsChange: {
-            /**
-             * @description A new API key of the organization's own, stored sealed. Left out, the stored
-             *     one stays.
-             */
+            /** @description A new API key of the organization's own, stored sealed. Left out, the stored key stays. */
             apiKey?: string;
-            /**
-             * @description `true` removes the organization's key: the operator's is used, if there is one.
-             *     Not together with `apiKey`.
-             */
+            /** @description Base URL for `openai_compatible` (`https://...`); omitted for all other providers. */
+            baseUrl?: string;
+            /** @description `true` removes the organization's key. Not together with `apiKey`. */
             clearApiKey?: boolean;
             /** @description Whether the members may use the assistant. */
             enabled: boolean;
-            /** @description The model to ask for; empty for the server's default. */
+            /** @description The model to ask for; empty for the server's default (Anthropic only). */
             model?: string;
+            /** @description The provider to use; defaults to `anthropic`. */
+            provider?: components["schemas"]["AiProvider"];
         };
         /** @description An organization's settings of the AI assistant, as its administrators read them. */
         OrgAiSettingsView: {
-            /** @description The model asked for when `model` is empty: the server's. */
+            /** @description Base URL for `openai_compatible`; omitted for all other providers. */
+            baseUrl?: string;
+            /** @description The server's default model when the organization names none. */
             defaultModel: string;
             /** @description Whose key a request uses now: the organization's before the operator's. */
             effectiveSource: components["schemas"]["AiKeySource"];
-            /**
-             * @description Whether the members may use the assistant. Off until an administrator turns it
-             *     on: nothing of the organization goes to the provider before.
-             */
+            /** @description Whether the members may use the assistant. */
             enabled: boolean;
             /** @description Whether the organization stored an API key of its own. */
             hasOrgApiKey: boolean;
             /** @description What the organization's key is shown by (`…abcd`); empty without one. */
             keyHint: string;
-            /** @description The model the organization asks for; empty for `defaultModel`. */
+            /** @description The model the organization asks for; empty for `defaultModel` (Anthropic). */
             model: string;
-            /**
-             * @description Whether the server's operator gives a key the organization may use without one
-             *     of its own.
-             */
+            /** @description Whether the server's operator gives a key the organization may use without one. */
             operatorKeyAvailable: boolean;
-            /** @description The provider: `anthropic`. */
-            provider: string;
+            /** @description The provider format of the operator's default (`anthropic` or `openai_compatible`). */
+            operatorProvider: components["schemas"]["AiProvider"];
+            /** @description The provider chosen by the organization. */
+            provider: components["schemas"]["AiProvider"];
             /**
              * Format: int64
-             * @description When the settings were last changed, in milliseconds since the Unix epoch; 0 if
-             *     they never were.
+             * @description When the settings were last changed, in milliseconds since the Unix epoch; 0 if never.
              */
             updatedAt: number;
         };
-        /** @description What an administrator tries: a key before it is stored, or what is stored now. */
+        /** @description What an administrator tries: a provider, URL, key and model before storing, or what is stored. */
         OrgAiTestRequest: {
-            /**
-             * @description A key to try in place of the one a request would use now. Left out, that one
-             *     is tried.
-             */
+            /** @description A key to try in place of the one a request would use now. */
             apiKey?: string;
-            /**
-             * @description A model to try in place of the organization's. Left out, the organization's
-             *     (or the server's default) is tried.
-             */
+            /** @description A base URL to try when testing `openai_compatible`. */
+            baseUrl?: string;
+            /** @description A model to try in place of the organization's. */
             model?: string;
+            /** @description A provider to try in place of the organization's stored provider. */
+            provider?: components["schemas"]["AiProvider"];
         };
         /** @description What a try of a key found. The key is not in it. */
         OrgAiTestResult: {
@@ -21750,10 +21749,7 @@ export interface components {
             model: string;
             /** @description How it ended. */
             outcome: components["schemas"]["AiTestOutcome"];
-            /**
-             * @description Whose key was tried; `none` for `AiTestOutcome::NoKey`. A key given to try
-             *     counts as the organization's.
-             */
+            /** @description Whose key was tried; `none` for `AiTestOutcome::NoKey`. */
             source: components["schemas"]["AiKeySource"];
         };
         /** @description Where an organization stands as to its deletion, for its administrators. */

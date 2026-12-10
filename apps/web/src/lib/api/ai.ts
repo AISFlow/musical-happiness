@@ -23,6 +23,7 @@ import type {
   OrgAiChange,
   OrgAiSettings,
   OrgAiTest,
+  OrgAiTestInput,
   WorkspaceAiAskInput,
   WorkspaceAiAskResult,
 } from '../state/assistant.ts';
@@ -285,10 +286,12 @@ export class ServerOrgAi implements OrgAi {
     );
   }
 
-  test(orgId: string, apiKey?: string, model?: string): Promise<OrgAiTest> {
+  test(orgId: string, input?: OrgAiTestInput): Promise<OrgAiTest> {
     const json: Schemas['OrgAiTestRequest'] = {
-      ...(apiKey ? { apiKey } : {}),
-      ...(model ? { model } : {}),
+      ...(input?.provider ? { provider: input.provider } : {}),
+      ...(input?.baseUrl ? { baseUrl: input.baseUrl } : {}),
+      ...(input?.apiKey ? { apiKey: input.apiKey } : {}),
+      ...(input?.model ? { model: input.model } : {}),
     };
     return this.#http.request<Schemas['OrgAiTestResult']>(
       '/api/v1/org/{orgId}/ai/test',

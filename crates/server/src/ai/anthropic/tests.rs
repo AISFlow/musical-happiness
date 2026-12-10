@@ -148,12 +148,19 @@ fn beginning() -> Vec<String> {
 
 #[test]
 fn a_status_says_what_failed() {
-    assert_eq!(failure_of(401), Failure::KeyRejected);
-    assert_eq!(failure_of(403), Failure::KeyRejected);
-    assert_eq!(failure_of(404), Failure::ModelNotFound);
-    assert_eq!(failure_of(429), Failure::RateLimited);
-    assert_eq!(failure_of(529), Failure::Unreachable);
-    assert_eq!(failure_of(400), Failure::Broken("status_400".to_owned()));
+    assert_eq!(failure_of(401, None), Failure::KeyRejected);
+    assert_eq!(failure_of(403, None), Failure::KeyRejected);
+    assert_eq!(failure_of(404, None), Failure::ModelNotFound);
+    assert_eq!(failure_of(429, None), Failure::RateLimited(None));
+    assert_eq!(
+        failure_of(429, Some(Duration::from_secs(12))),
+        Failure::RateLimited(Some(Duration::from_secs(12)))
+    );
+    assert_eq!(failure_of(529, None), Failure::Unreachable);
+    assert_eq!(
+        failure_of(400, None),
+        Failure::Broken("status_400".to_owned())
+    );
     assert_eq!(
         Failure::Broken("overloaded_error".to_owned()).kind(),
         "overloaded_error"

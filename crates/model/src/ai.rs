@@ -5,11 +5,22 @@
 //! An API key is never in what the server answers: an organization's settings say
 //! whether it has one, and the last characters it is shown by.
 
+mod org_settings;
+mod provider;
 mod workspace;
 
 #[cfg(test)]
 mod tests;
 
+pub use org_settings::{
+    AiKeySource, AiTestOutcome, OrgAiSettingsChange, OrgAiSettingsView, OrgAiTestRequest,
+    OrgAiTestResult,
+};
+pub use provider::{
+    AI_MAX_BASE_URL_CHARS, AiProvider, GEMINI_API_URL, OPENAI_API_URL, OPENROUTER_API_URL,
+    ParseAiProviderError, ai_key_hint, is_ai_api_key, is_ai_model_name, is_model_name_for,
+    is_openai_model_name,
+};
 pub use workspace::{
     AI_AUTOFILL_BODY_MAX_CHARS, AI_AUTOFILL_COMMENT_MAX_CHARS, AI_AUTOFILL_COMMENTS_MAX,
     AI_AUTOFILL_CUSTOM_INSTRUCTION_MAX_CHARS, AI_AUTOFILL_MAX_CARDS, AI_AUTOFILL_MAX_TAGS,
@@ -67,20 +78,6 @@ const fn default_true() -> bool {
 /// ([`AiAssistResult::truncated`]). Only what is written is billed.
 pub const AI_MAX_OUTPUT_TOKENS: u32 = 16_384;
 
-/// Whether `text` is the name of a model as the Anthropic API takes it: lower-case
-/// letters, digits, `-`, `.` and `_`, beginning with a letter, up to
-/// [`AI_MAX_MODEL_CHARS`] characters. Not what begins as an API key does (`sk-`): a key
-/// pasted in the place of the model would be stored and shown as the model's name.
-#[must_use]
-pub fn is_ai_model_name(text: &str) -> bool {
-    text.len() <= AI_MAX_MODEL_CHARS
-        && !text.starts_with("sk-")
-        && text.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-        && text
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.' | '_'))
-}
-
 /// Whether `text` is a valid BCP 47 language tag (up to [`AI_MAX_LANGUAGE_CHARS`] chars).
 #[must_use]
 pub fn is_ai_language_tag(text: &str) -> bool {
@@ -88,230 +85,6 @@ pub fn is_ai_language_tag(text: &str) -> bool {
         && text.len() <= AI_MAX_LANGUAGE_CHARS
         && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         && text.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-}
-
-/// Whether `text` is an API key a header carries: 1 to [`AI_MAX_API_KEY_CHARS`]
-/// printable ASCII characters, no space among them.
-#[must_use]
-pub fn is_ai_api_key(text: &str) -> bool {
-    !text.is_empty()
-        && text.len() <= AI_MAX_API_KEY_CHARS
-        && text.chars().all(|c| c.is_ascii_graphic())
-}
-
-/// What a key is shown by: an ellipsis and its last [`AI_KEY_HINT_CHARS`]
-/// characters, or the ellipsis alone for a key too short to show any of it safely.
-#[must_use]
-pub fn ai_key_hint(key: &str) -> String {
-    let count = key.chars().count();
-    if count < 4 * AI_KEY_HINT_CHARS {
-        return "…".to_owned();
-    }
-    let tail: String = key.chars().skip(count - AI_KEY_HINT_CHARS).collect();
-    format!("…{tail}")
-}
-
-/// Whose API key the assistant of an organization uses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AiKeySource {
-    /// The organization's own, which its administrators stored.
-    Org,
-    /// The server operator's, for the organizations that store none.
-    Operator,
-    /// Nobody's: the assistant cannot be used.
-    None,
-}
-
-/// An organization's settings of the AI assistant, as its administrators read them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct OrgAiSettingsView {
-    /// Whether the members may use the assistant. Off until an administrator turns it
-    /// on: nothing of the organization goes to the provider before.
-    pub enabled: bool,
-    /// The provider: `anthropic`.
-    pub provider: String,
-    /// The model the organization asks for; empty for `defaultModel`.
-    pub model: String,
-    /// The model asked for when `model` is empty: the server's.
-    pub default_model: String,
-    /// Whether the organization stored an API key of its own.
-    pub has_org_api_key: bool,
-    /// What the organization's key is shown by (`…abcd`); empty without one.
-    pub key_hint: String,
-    /// Whether the server's operator gives a key the organization may use without one
-    /// of its own.
-    pub operator_key_available: bool,
-    /// Whose key a request uses now: the organization's before the operator's.
-    pub effective_source: AiKeySource,
-    /// When the settings were last changed, in milliseconds since the Unix epoch; 0 if
-    /// they never were.
-    pub updated_at: i64,
-}
-
-/// What an administrator sets of the organization's AI assistant.
-#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OrgAiSettingsChange {
-    /// Whether the members may use the assistant.
-    pub enabled: bool,
-    /// The model to ask for; empty for the server's default.
-    #[serde(default)]
-    #[schema(max_length = 100)]
-    pub model: String,
-    /// A new API key of the organization's own, stored sealed. Left out, the stored
-    /// one stays.
-    #[serde(default)]
-    #[schema(nullable = false, max_length = 512)]
-    pub api_key: Option<String>,
-    /// `true` removes the organization's key: the operator's is used, if there is one.
-    /// Not together with `apiKey`.
-    #[serde(default)]
-    pub clear_api_key: bool,
-}
-
-impl OrgAiSettingsChange {
-    /// Checks the members.
-    ///
-    /// # Errors
-    ///
-    /// Returns every member that is refused: `model` if it is no model's name, `apiKey`
-    /// if it is empty, too long or holds a character a header cannot carry, and
-    /// `clearApiKey` given together with `apiKey`.
-    pub fn validate(&self) -> Result<(), Refusals> {
-        let mut refused = Refusals::new();
-        if !self.model.is_empty() && !is_ai_model_name(&self.model) {
-            let reason = if self.model.len() > AI_MAX_MODEL_CHARS {
-                RefusalReason::TooLong
-            } else {
-                RefusalReason::InvalidFormat
-            };
-            refused.refuse(
-                "model",
-                reason,
-                "model must be a model's name: lower-case letters, digits, '-', '.' and '_', \
-                 not an API key",
-            );
-        }
-        if let Some(key) = &self.api_key {
-            let reason = if key.trim().is_empty() {
-                Some(RefusalReason::Required)
-            } else if key.len() > AI_MAX_API_KEY_CHARS {
-                Some(RefusalReason::TooLong)
-            } else if !is_ai_api_key(key) {
-                Some(RefusalReason::InvalidCharacters)
-            } else {
-                None
-            };
-            if let Some(reason) = reason {
-                // Said without the key, as of every secret.
-                refused.refuse(
-                    "apiKey",
-                    reason,
-                    format!(
-                        "apiKey must be 1 to {AI_MAX_API_KEY_CHARS} printable characters \
-                         without spaces"
-                    ),
-                );
-            }
-            if self.clear_api_key {
-                refused.refuse(
-                    "clearApiKey",
-                    RefusalReason::Invalid,
-                    "clearApiKey is not given together with apiKey",
-                );
-            }
-        }
-        refused.into_result()
-    }
-}
-
-impl fmt::Debug for OrgAiSettingsChange {
-    /// Leaves out the key, saying only whether one is given.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OrgAiSettingsChange")
-            .field("enabled", &self.enabled)
-            .field("model", &self.model)
-            .field("sets_api_key", &self.api_key.is_some())
-            .field("clear_api_key", &self.clear_api_key)
-            .finish()
-    }
-}
-
-/// What an administrator tries: a key before it is stored, or what is stored now.
-#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OrgAiTestRequest {
-    /// A key to try in place of the one a request would use now. Left out, that one
-    /// is tried.
-    #[serde(default)]
-    #[schema(nullable = false, max_length = 512)]
-    pub api_key: Option<String>,
-    /// A model to try in place of the organization's. Left out, the organization's
-    /// (or the server's default) is tried.
-    #[serde(default)]
-    #[schema(nullable = false, max_length = 100)]
-    pub model: Option<String>,
-}
-
-impl OrgAiTestRequest {
-    /// Checks the members.
-    ///
-    /// # Errors
-    ///
-    /// Returns `apiKey` and `model` if they are not what [`OrgAiSettingsChange`] takes.
-    pub fn validate(&self) -> Result<(), Refusals> {
-        OrgAiSettingsChange {
-            enabled: true,
-            model: self.model.clone().unwrap_or_default(),
-            api_key: self.api_key.clone(),
-            clear_api_key: false,
-        }
-        .validate()
-    }
-}
-
-impl fmt::Debug for OrgAiTestRequest {
-    /// Leaves out the key, saying only whether one is given.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OrgAiTestRequest")
-            .field("tries_api_key", &self.api_key.is_some())
-            .field("model", &self.model)
-            .finish()
-    }
-}
-
-/// How a try of a key ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AiTestOutcome {
-    /// The provider took the key, and knows the model.
-    Ok,
-    /// The provider refused the key.
-    KeyRejected,
-    /// The provider took the key, but knows no such model.
-    ModelNotFound,
-    /// The provider asks to try later.
-    RateLimited,
-    /// The provider could not be reached, or answered with an error of its own.
-    Unreachable,
-    /// There is no key to try: neither one given, nor the organization's, nor the
-    /// operator's.
-    NoKey,
-}
-
-/// What a try of a key found. The key is not in it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct OrgAiTestResult {
-    /// How it ended.
-    pub outcome: AiTestOutcome,
-    /// Whose key was tried; `none` for [`AiTestOutcome::NoKey`]. A key given to try
-    /// counts as the organization's.
-    pub source: AiKeySource,
-    /// The model tried.
-    pub model: String,
 }
 
 /// Whether a member may use the AI assistant in a workspace.

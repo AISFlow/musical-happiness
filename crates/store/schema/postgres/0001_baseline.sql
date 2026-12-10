@@ -2212,13 +2212,19 @@ CREATE TABLE org_ai_settings (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     enabled boolean NOT NULL DEFAULT false,
     provider text NOT NULL DEFAULT 'anthropic',
+    base_url text,
     model text NOT NULL DEFAULT '',
     api_key_sealed text,
     key_hint text NOT NULL DEFAULT '',
     updated_at timestamptz NOT NULL,
     updated_by uuid,
     CONSTRAINT org_ai_settings_pkey PRIMARY KEY (org_id),
-    CONSTRAINT org_ai_settings_provider_check CHECK (provider IN ('anthropic')),
+    CONSTRAINT org_ai_settings_provider_check
+        CHECK (provider IN ('anthropic', 'openai', 'gemini', 'openrouter', 'openai_compatible')),
+    CONSTRAINT org_ai_settings_base_url_check CHECK (
+        (provider = 'openai_compatible' AND base_url IS NOT NULL AND base_url <> '')
+        OR (provider <> 'openai_compatible' AND base_url IS NULL)
+    ),
     CONSTRAINT org_ai_settings_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT org_ai_settings_updated_by_fkey

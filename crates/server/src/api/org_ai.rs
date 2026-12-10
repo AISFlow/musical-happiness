@@ -57,12 +57,13 @@ async fn handle_get_org_ai(org: OrgAdmin) -> ApiResult {
 /// Set the AI assistant of an organization
 ///
 /// `enabled` turns the assistant on or off for every member; while it is off nothing of
-/// the organization is sent to the provider. `model` empty asks for the server's
-/// default. `apiKey` stores a key of the organization's own, sealed with the server's
-/// key (409 `secret_key_required` without one) and never answered; left out, the stored
-/// key stays; `clearApiKey` true removes it, and the operator's is used if there is one.
-/// What changed is written to the organization's audit log (`org_ai_updated`), by name,
-/// never the key.
+/// the organization is sent to the provider. `provider` selects `anthropic`, `openai`,
+/// `gemini`, `openrouter`, or `openai_compatible` (which requires a public HTTPS `baseUrl`).
+/// `model` empty asks for the server's default (Anthropic only). `apiKey` stores a key of
+/// the organization's own, sealed with the server's key (409 `secret_key_required` without
+/// one) and never answered; left out, the stored key stays; `clearApiKey` true removes it,
+/// and the operator's default is used if there is one. What changed is written to the
+/// organization's audit log (`org_ai_updated`), by name, never the key.
 #[utoipa::path(
     put,
     path = "/org/{orgId}/ai",

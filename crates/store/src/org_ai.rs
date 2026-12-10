@@ -1,5 +1,6 @@
 //! What an organization's administrators set of the AI assistant: whether it is on,
-//! the model, and the organization's own Anthropic API key as the server sealed it.
+//! the provider (and optional base URL for `openai_compatible`), the model, and the
+//! organization's own API key as the server sealed it.
 //! One row an organization (`org_ai_settings`), none until it is first set: an
 //! organization without one has the assistant off. The store never sees the key
 //! itself, only what the server sealed and the hint it shows of it.
@@ -9,7 +10,7 @@ mod workspace_qa;
 
 pub use workspace_qa::{WorkspaceAiQuery, WorkspaceAiSnippet};
 
-use fvoci_model::AuditAction;
+use fvoci_model::{AiProvider, AuditAction};
 
 use crate::Store;
 use crate::audit::{self, AuditEntry};
@@ -18,19 +19,19 @@ use crate::error::StoreError;
 use crate::org_admin::held_by_admin;
 
 /// The columns of the settings, in the order [`OrgAiSettings::from_row`] reads them.
-const COLUMNS: &str = "enabled, provider, model, api_key_sealed, key_hint, updated_at, updated_by";
-
-/// The provider the settings name: the one the table takes.
-pub const AI_PROVIDER_ANTHROPIC: &str = "anthropic";
+const COLUMNS: &str =
+    "enabled, provider, base_url, model, api_key_sealed, key_hint, updated_at, updated_by";
 
 /// An organization's settings of the AI assistant, as they are stored.
 #[derive(Clone, PartialEq, Eq)]
 pub struct OrgAiSettings {
     /// Whether the members may use the assistant at all.
     pub enabled: bool,
-    /// The provider: [`AI_PROVIDER_ANTHROPIC`].
-    pub provider: String,
-    /// The model the organization asks for; empty for the server's default.
+    /// The provider chosen by the organization.
+    pub provider: AiProvider,
+    /// The base URL for `openai_compatible`; `None` for all other providers.
+    pub base_url: Option<String>,
+    /// The model the organization asks for; empty for the server's default (Anthropic).
     pub model: String,
     /// The organization's own API key as the server sealed it for the organization;
     /// `None` for none, when the server's key is used if it has one.
@@ -51,7 +52,8 @@ impl Default for OrgAiSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            provider: AI_PROVIDER_ANTHROPIC.to_owned(),
+            provider: AiProvider::Anthropic,
+            base_url: None,
             model: String::new(),
             sealed_api_key: None,
             key_hint: String::new(),
@@ -67,6 +69,7 @@ impl std::fmt::Debug for OrgAiSettings {
         f.debug_struct("OrgAiSettings")
             .field("enabled", &self.enabled)
             .field("provider", &self.provider)
+            .field("base_url", &self.base_url)
             .field("model", &self.model)
             .field("has_api_key", &self.sealed_api_key.is_some())
             .field("updated_at", &self.updated_at)
@@ -76,23 +79,32 @@ impl std::fmt::Debug for OrgAiSettings {
 
 impl FromRow for OrgAiSettings {
     fn from_row(row: &Row) -> Result<Self, StoreError> {
-        let updated_by = row.id(6)?;
+        let provider_raw = row.text(1)?;
+        let provider = provider_raw
+            .parse::<AiProvider>()
+            .map_err(|error| StoreError::Corrupt {
+                column: "provider",
+                reason: error.to_string(),
+            })?;
+        let updated_by = row.id(7)?;
         Ok(Self {
             enabled: row.bool(0)?,
-            provider: row.text(1)?,
-            model: row.text(2)?,
-            sealed_api_key: row.opt_text(3)?,
-            key_hint: row.text(4)?,
-            updated_at: row.time(5)?,
+            provider,
+            base_url: row.opt_text(2)?,
+            model: row.text(3)?,
+            sealed_api_key: row.opt_text(4)?,
+            key_hint: row.text(5)?,
+            updated_at: row.time(6)?,
             updated_by: (!updated_by.is_empty()).then_some(updated_by),
         })
     }
 }
 
 /// What becomes of the organization's own key in a change of its settings.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub enum ApiKeyChange {
     /// It stays as it is stored, or none stays none.
+    #[default]
     Keep,
     /// It becomes this one, sealed by the server, with the hint shown of it.
     Set {
@@ -118,11 +130,15 @@ impl std::fmt::Debug for ApiKeyChange {
 
 /// A change of an organization's settings of the AI assistant, whole: what is not
 /// changed is given as it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OrgAiChange {
     /// Whether the assistant is on.
     pub enabled: bool,
-    /// The model; empty for the server's default.
+    /// The provider.
+    pub provider: AiProvider,
+    /// The base URL for `openai_compatible`; `None` for all other providers.
+    pub base_url: Option<String>,
+    /// The model; empty for the server's default (Anthropic).
     pub model: String,
     /// What becomes of the organization's own key.
     pub api_key: ApiKeyChange,
@@ -178,7 +194,8 @@ impl Store {
             ]);
             sql.bind(scope.org()?)
                 .push_bind(", ", change.enabled)
-                .push_bind(", ", AI_PROVIDER_ANTHROPIC)
+                .push_bind(", ", change.provider.as_str())
+                .push_bind(", ", Param::OptText(change.base_url.clone()))
                 .push_bind(", ", &change.model)
                 .push_bind(", ", Param::OptText(sealed))
                 .push_bind(", ", hint)
@@ -186,6 +203,7 @@ impl Store {
                 .push_bind(", ", OptId(actor_id))
                 .push(
                     ") ON CONFLICT (org_id) DO UPDATE SET enabled = excluded.enabled, \
+                     provider = excluded.provider, base_url = excluded.base_url, \
                      model = excluded.model, api_key_sealed = excluded.api_key_sealed, \
                      key_hint = excluded.key_hint, updated_at = excluded.updated_at, \
                      updated_by = excluded.updated_by RETURNING ",
@@ -213,12 +231,19 @@ async fn read(scope: &mut Scope<'_>) -> Result<Option<OrgAiSettings>, StoreError
 }
 
 /// The names of what `change` changes of `before`, in a fixed order, as the audit log
-/// records them: `enabled`, `model`, and `key_set` or `key_cleared`. A key set anew is
-/// a change even when it is sealed from the same text: the store cannot tell.
+/// records them: `enabled`, `provider`, `base_url`, `model`, and `key_set` or
+/// `key_cleared`. A key set anew is a change even when it is sealed from the same text:
+/// the store cannot tell.
 fn changed_names(before: &OrgAiSettings, change: &OrgAiChange) -> Vec<&'static str> {
     let mut changed = Vec::new();
     if before.enabled != change.enabled {
         changed.push("enabled");
+    }
+    if before.provider != change.provider {
+        changed.push("provider");
+    }
+    if before.base_url != change.base_url {
+        changed.push("base_url");
     }
     if before.model != change.model {
         changed.push("model");
@@ -238,9 +263,8 @@ mod tests {
     /// A change that leaves the assistant off with the server's model.
     fn off(api_key: ApiKeyChange) -> OrgAiChange {
         OrgAiChange {
-            enabled: false,
-            model: String::new(),
             api_key,
+            ..OrgAiChange::default()
         }
     }
 
@@ -260,10 +284,15 @@ mod tests {
         };
         let on = OrgAiChange {
             enabled: true,
-            model: "claude-opus-5-5".to_owned(),
+            provider: AiProvider::OpenaiCompatible,
+            base_url: Some("https://llm.example.com/v1".to_owned()),
+            model: "gpt-4o".to_owned(),
             api_key: set.clone(),
         };
-        assert_eq!(changed_names(&before, &on), ["enabled", "model", "key_set"]);
+        assert_eq!(
+            changed_names(&before, &on),
+            ["enabled", "provider", "base_url", "model", "key_set"]
+        );
         let with_key = OrgAiSettings {
             sealed_api_key: Some("v1.sealed".to_owned()),
             ..OrgAiSettings::default()

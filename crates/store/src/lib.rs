@@ -252,7 +252,7 @@ pub use operator_compliance::{
     subject_ref_hash,
 };
 pub use org_admin::{Joining, OrgRoleChange, WorkspaceTrashing};
-pub use org_ai::{AI_PROVIDER_ANTHROPIC, ApiKeyChange, OrgAiChange, OrgAiSettings};
+pub use org_ai::{ApiKeyChange, OrgAiChange, OrgAiSettings};
 pub use org_deletion::{OrgDeletionAsked, OrgPasskeyRequirement, OrgPurger};
 pub use org_erasure::OrgErasureOutcome;
 pub use org_geo::{GeoApiKeyChange, OrgGeoChange, OrgGeoSettings};

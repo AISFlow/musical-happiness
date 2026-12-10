@@ -32,11 +32,10 @@ use fvoci_model::{
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use super::App;
+use super::{App, ResolvedAi};
 use crate::ai::{
     AutofillAsk, AutofillTarget, offered_options, parse_multi_select_value, parse_text_value,
 };
-use crate::config::ai::ApiKey;
 use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
 
@@ -50,8 +49,7 @@ const CARDS_AT_ONCE: usize = 4;
 struct GenerationContext<'a> {
     user_id: &'a str,
     org_id: &'a str,
-    key: &'a ApiKey,
-    model: &'a str,
+    resolved: &'a ResolvedAi,
     property: &'a CardPropertyDefinition,
     /// The options of a choice as its prompt offers them ([`offered_options`]).
     options: &'a [PropertyOption],
@@ -123,7 +121,7 @@ impl App {
         let initial_cards = self.cards_of_board(board_id, &request.card_ids).await?;
         ensure_no_template_cards(&initial_cards)?;
 
-        let (key, model, provider) = self.ai_key_model_and_provider(kind).await?;
+        let resolved = self.resolve_ai(kind).await?;
         let org_id = self.handle_org_id()?;
 
         self.collab().write_bodies(self, &request.card_ids).await?;
@@ -137,8 +135,7 @@ impl App {
         let ctx = GenerationContext {
             user_id,
             org_id: &org_id,
-            key: &key,
-            model: &model,
+            resolved: &resolved,
             property,
             options: &options,
             request,
@@ -167,7 +164,7 @@ impl App {
         Ok(BoardAiAutofillResult {
             property_id: request.property_id.clone(),
             model: resolved_model,
-            provider,
+            provider: resolved.provider.as_str().to_owned(),
             items,
         })
     }
@@ -189,7 +186,7 @@ impl App {
         let deadline = Instant::now() + self.inner.assistant.service().autofill_deadline;
         let stop = Stop::default();
         let mut items: Vec<Option<BoardAiAutofillItem>> = cards.iter().map(|_| None).collect();
-        let mut resolved_model = ctx.model.to_owned();
+        let mut resolved_model = ctx.resolved.model.clone();
         let mut answered = false;
         let mut first_failure: Option<AppError> = None;
 
@@ -280,7 +277,7 @@ impl App {
                 Err(generated) => return (index, generated),
             };
             let generated = match self
-                .complete_prompt(ctx.key, ctx.model, &prompt, max_tokens)
+                .complete_prompt(ctx.resolved, &prompt, max_tokens)
                 .await
             {
                 // An answer cut at its length is a beginning, not a value.

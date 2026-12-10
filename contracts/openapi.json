@@ -843,6 +843,17 @@
         ],
         "type": "string"
       },
+      "AiProvider": {
+        "description": "An AI provider an organization may choose for its assistant.",
+        "enum": [
+          "anthropic",
+          "openai",
+          "gemini",
+          "openrouter",
+          "openai_compatible"
+        ],
+        "type": "string"
+      },
       "AiStatus": {
         "description": "Whether a member may use the AI assistant in a workspace.",
         "properties": {
@@ -16614,12 +16625,17 @@
         "description": "What an administrator sets of the organization's AI assistant.",
         "properties": {
           "apiKey": {
-            "description": "A new API key of the organization's own, stored sealed. Left out, the stored\none stays.",
+            "description": "A new API key of the organization's own, stored sealed. Left out, the stored key stays.",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "baseUrl": {
+            "description": "Base URL for `openai_compatible` (`https://...`); omitted for all other providers.",
             "maxLength": 512,
             "type": "string"
           },
           "clearApiKey": {
-            "description": "`true` removes the organization's key: the operator's is used, if there is one.\nNot together with `apiKey`.",
+            "description": "`true` removes the organization's key. Not together with `apiKey`.",
             "type": "boolean"
           },
           "enabled": {
@@ -16627,9 +16643,13 @@
             "type": "boolean"
           },
           "model": {
-            "description": "The model to ask for; empty for the server's default.",
+            "description": "The model to ask for; empty for the server's default (Anthropic only).",
             "maxLength": 100,
             "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/AiProvider",
+            "description": "The provider to use; defaults to `anthropic`."
           }
         },
         "required": [
@@ -16640,8 +16660,12 @@
       "OrgAiSettingsView": {
         "description": "An organization's settings of the AI assistant, as its administrators read them.",
         "properties": {
+          "baseUrl": {
+            "description": "Base URL for `openai_compatible`; omitted for all other providers.",
+            "type": "string"
+          },
           "defaultModel": {
-            "description": "The model asked for when `model` is empty: the server's.",
+            "description": "The server's default model when the organization names none.",
             "type": "string"
           },
           "effectiveSource": {
@@ -16649,7 +16673,7 @@
             "description": "Whose key a request uses now: the organization's before the operator's."
           },
           "enabled": {
-            "description": "Whether the members may use the assistant. Off until an administrator turns it\non: nothing of the organization goes to the provider before.",
+            "description": "Whether the members may use the assistant.",
             "type": "boolean"
           },
           "hasOrgApiKey": {
@@ -16661,19 +16685,23 @@
             "type": "string"
           },
           "model": {
-            "description": "The model the organization asks for; empty for `defaultModel`.",
+            "description": "The model the organization asks for; empty for `defaultModel` (Anthropic).",
             "type": "string"
           },
           "operatorKeyAvailable": {
-            "description": "Whether the server's operator gives a key the organization may use without one\nof its own.",
+            "description": "Whether the server's operator gives a key the organization may use without one.",
             "type": "boolean"
           },
+          "operatorProvider": {
+            "$ref": "#/components/schemas/AiProvider",
+            "description": "The provider format of the operator's default (`anthropic` or `openai_compatible`)."
+          },
           "provider": {
-            "description": "The provider: `anthropic`.",
-            "type": "string"
+            "$ref": "#/components/schemas/AiProvider",
+            "description": "The provider chosen by the organization."
           },
           "updatedAt": {
-            "description": "When the settings were last changed, in milliseconds since the Unix epoch; 0 if\nthey never were.",
+            "description": "When the settings were last changed, in milliseconds since the Unix epoch; 0 if never.",
             "format": "int64",
             "type": "integer"
           }
@@ -16686,6 +16714,7 @@
           "keyHint",
           "model",
           "operatorKeyAvailable",
+          "operatorProvider",
           "provider",
           "updatedAt"
         ],
@@ -16693,17 +16722,26 @@
       },
       "OrgAiTestRequest": {
         "additionalProperties": false,
-        "description": "What an administrator tries: a key before it is stored, or what is stored now.",
+        "description": "What an administrator tries: a provider, URL, key and model before storing, or what is stored.",
         "properties": {
           "apiKey": {
-            "description": "A key to try in place of the one a request would use now. Left out, that one\nis tried.",
+            "description": "A key to try in place of the one a request would use now.",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "baseUrl": {
+            "description": "A base URL to try when testing `openai_compatible`.",
             "maxLength": 512,
             "type": "string"
           },
           "model": {
-            "description": "A model to try in place of the organization's. Left out, the organization's\n(or the server's default) is tried.",
+            "description": "A model to try in place of the organization's.",
             "maxLength": 100,
             "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/AiProvider",
+            "description": "A provider to try in place of the organization's stored provider."
           }
         },
         "type": "object"
@@ -16721,7 +16759,7 @@
           },
           "source": {
             "$ref": "#/components/schemas/AiKeySource",
-            "description": "Whose key was tried; `none` for `AiTestOutcome::NoKey`. A key given to try\ncounts as the organization's."
+            "description": "Whose key was tried; `none` for `AiTestOutcome::NoKey`."
           }
         },
         "required": [
@@ -20617,6 +20655,11 @@
             "reason": "ai_rate_limited",
             "title": "Too many requests to the AI assistant",
             "type": "/problems/ai-rate-limited"
+          },
+          {
+            "reason": "ai_url_refused",
+            "title": "AI provider address refused",
+            "type": "/problems/ai-url-refused"
           },
           {
             "reason": "external_geo_disabled",
@@ -33281,7 +33324,7 @@
         ]
       },
       "put": {
-        "description": "`enabled` turns the assistant on or off for every member; while it is off nothing of\nthe organization is sent to the provider. `model` empty asks for the server's\ndefault. `apiKey` stores a key of the organization's own, sealed with the server's\nkey (409 `secret_key_required` without one) and never answered; left out, the stored\nkey stays; `clearApiKey` true removes it, and the operator's is used if there is one.\nWhat changed is written to the organization's audit log (`org_ai_updated`), by name,\nnever the key.",
+        "description": "`enabled` turns the assistant on or off for every member; while it is off nothing of\nthe organization is sent to the provider. `provider` selects `anthropic`, `openai`,\n`gemini`, `openrouter`, or `openai_compatible` (which requires a public HTTPS `baseUrl`).\n`model` empty asks for the server's default (Anthropic only). `apiKey` stores a key of\nthe organization's own, sealed with the server's key (409 `secret_key_required` without\none) and never answered; left out, the stored key stays; `clearApiKey` true removes it,\nand the operator's default is used if there is one. What changed is written to the\norganization's audit log (`org_ai_updated`), by name, never the key.",
         "operationId": "putOrgAiSettings",
         "parameters": [
           {

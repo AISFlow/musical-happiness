@@ -181,7 +181,8 @@ fn describe_reason(reason: Reason) -> &'static str {
         | Reason::AiKeyUnreadable
         | Reason::AiUnavailable
         | Reason::AiRefused
-        | Reason::AiRateLimited => ai::describe_ai(reason).unwrap_or_default(),
+        | Reason::AiRateLimited
+        | Reason::AiUrlRefused => ai::describe_ai(reason).unwrap_or_default(),
         // The rest are the reasons of uploads and archives, of the geo proxy, of the search
         // of bodies, of the limits of a wiki's tree and of a body edited together, which
         // the functions below name one by one: a reason that is none of theirs fails the tests.

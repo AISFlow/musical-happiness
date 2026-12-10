@@ -48,6 +48,7 @@ fn the_webhook_client_is_built_through_the_guard_alone() {
     assert_eq!(
         files_calling("guarded_client_with"),
         BTreeSet::from([
+            "ai/openai.rs".to_owned(),
             "app/bookmarks.rs".to_owned(),
             "app/reader/fetch.rs".to_owned(),
             "egress.rs".to_owned(),

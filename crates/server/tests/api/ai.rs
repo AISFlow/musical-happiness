@@ -723,6 +723,7 @@ async fn a_key_is_tried_before_it_is_stored_and_never_answered() {
                     sealed: secret_key().seal(ORG_KEY, b"another organization"),
                     hint: "…wxyz".to_owned(),
                 },
+                ..OrgAiChange::default()
             },
             &admin_id,
         )
@@ -1078,6 +1079,7 @@ async fn a_personal_space_refuses_ai_even_when_enabled_in_the_store() {
                 enabled: true,
                 model: String::new(),
                 api_key: ApiKeyChange::Keep,
+                ..OrgAiChange::default()
             },
             &actor_id,
         )

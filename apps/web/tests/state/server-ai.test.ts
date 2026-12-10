@@ -298,24 +298,40 @@ describe('the settings of an organization', () => {
       hasOrgApiKey: true,
       keyHint: '…wxyz',
       operatorKeyAvailable: false,
+      operatorProvider: 'anthropic',
       effectiveSource: 'org',
       updatedAt: 1,
     };
     const sent = serve(() => json(view));
     const ai = new ServerOrgAi(new Http(''));
-    await ai.save('o1', { enabled: true, model: '', apiKey: 'sk-ant-key' });
-    await ai.test('o1', 'sk-ant-other', 'claude-opus-5-5');
+    await ai.save('o1', {
+      enabled: true,
+      provider: 'anthropic',
+      model: '',
+      apiKey: 'sk-ant-key',
+    });
+    await ai.test('o1', {
+      provider: 'openai_compatible',
+      baseUrl: 'https://llm.example.com/v1',
+      apiKey: 'sk-openai-other',
+      model: 'gpt-4o',
+    });
     await ai.test('o1');
     expect(sent.map(({ url, method, body }) => ({ url, method, body }))).toEqual([
       {
         url: '/api/v1/org/o1/ai',
         method: 'PUT',
-        body: { enabled: true, model: '', apiKey: 'sk-ant-key' },
+        body: { enabled: true, provider: 'anthropic', model: '', apiKey: 'sk-ant-key' },
       },
       {
         url: '/api/v1/org/o1/ai/test',
         method: 'POST',
-        body: { apiKey: 'sk-ant-other', model: 'claude-opus-5-5' },
+        body: {
+          provider: 'openai_compatible',
+          baseUrl: 'https://llm.example.com/v1',
+          apiKey: 'sk-openai-other',
+          model: 'gpt-4o',
+        },
       },
       { url: '/api/v1/org/o1/ai/test', method: 'POST', body: {} },
     ]);

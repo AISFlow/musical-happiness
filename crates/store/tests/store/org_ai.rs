@@ -44,6 +44,7 @@ fn with_key(sealed: &str) -> OrgAiChange {
             sealed: sealed.to_owned(),
             hint: "…wxyz".to_owned(),
         },
+        ..OrgAiChange::default()
     }
 }
 
@@ -87,6 +88,7 @@ async fn an_administrator_sets_the_assistant_and_the_log_names_what_changed_alon
         enabled: false,
         model: String::new(),
         api_key: ApiKeyChange::Clear,
+        ..OrgAiChange::default()
     };
     let cleared = test
         .put_org_ai_settings(&cleared, &admin)
@@ -155,4 +157,57 @@ async fn the_settings_of_one_organization_are_not_another_ones() {
             .as_deref(),
         Some("v1.ours")
     );
+}
+
+#[tokio::test]
+async fn every_provider_and_base_url_check_constraint_is_enforced() {
+    let test = common::setup().await;
+    let admin = member(&test, "admin", OrgRole::Admin).await;
+
+    for (provider, base_url, model) in [
+        (fvoci_model::AiProvider::Openai, None, "gpt-4o"),
+        (fvoci_model::AiProvider::Gemini, None, "gemini-2.5-flash"),
+        (fvoci_model::AiProvider::Openrouter, None, "openai/gpt-4o"),
+        (
+            fvoci_model::AiProvider::OpenaiCompatible,
+            Some("https://llm.example.com/v1"),
+            "Qwen/Qwen2.5-72B-Instruct",
+        ),
+    ] {
+        let change = OrgAiChange {
+            enabled: true,
+            provider,
+            base_url: base_url.map(str::to_owned),
+            model: model.to_owned(),
+            api_key: ApiKeyChange::Set {
+                sealed: "v1.sealed-provider".to_owned(),
+                hint: "…1234".to_owned(),
+            },
+        };
+        let stored = test
+            .put_org_ai_settings(&change, &admin)
+            .await
+            .unwrap_or_else(|e| panic!("provider {provider}: {e}"));
+        assert_eq!(stored.provider, provider);
+        assert_eq!(stored.base_url.as_deref(), base_url);
+        assert_eq!(stored.model, model);
+    }
+
+    // CHECK constraint rejects openai_compatible without base_url and preset with base_url.
+    let missing_url = test
+        .execute_unchecked(
+            "UPDATE org_ai_settings SET provider = 'openai_compatible', base_url = NULL",
+        )
+        .await;
+    assert!(missing_url.is_err(), "openai_compatible requires base_url");
+    let extra_url = test
+        .execute_unchecked(
+            "UPDATE org_ai_settings SET provider = 'openai', base_url = 'https://api.openai.com/v1'",
+        )
+        .await;
+    assert!(extra_url.is_err(), "preset provider forbids base_url");
+    let unknown = test
+        .execute_unchecked("UPDATE org_ai_settings SET provider = 'unknown', base_url = NULL")
+        .await;
+    assert!(unknown.is_err(), "unknown provider refused");
 }

@@ -224,7 +224,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("IssuedCalendarFeed", Members::All),
     ("OrgMember", Members::All),
     ("OrgWorkspace", Members::AllBut(&["deletedAt"])),
-    ("OrgAiSettingsView", Members::All),
+    ("OrgAiSettingsView", Members::AllBut(&["baseUrl"])),
     ("WebhookEndpoint", Members::All),
     ("IssuedWebhookEndpoint", Members::All),
     ("WebhookDelivery", Members::All),
@@ -237,6 +237,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("WebhookTest", Members::AsWritten),
     ("OrgAiTestResult", Members::All),
     ("AiKeySource", Members::AsWritten),
+    ("AiProvider", Members::AsWritten),
     ("AiTestOutcome", Members::AsWritten),
     // Trip module & Google Maps proxy responses and requests.
     ("GeoKeySource", Members::AsWritten),

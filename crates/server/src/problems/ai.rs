@@ -46,6 +46,12 @@ pub(super) fn describe_ai(reason: Reason) -> Option<&'static str> {
              (`ai_requests_per_org_hour`) asked the assistant as often in the last hour as \
              they may. `Retry-After` says when there is room again."
         }
+        Reason::AiUrlRefused => {
+            "Status 400 from `putOrgAiSettings` or `testOrgAi`: the base URL for an \
+             organization's `openai_compatible` provider is not an HTTPS URL without \
+             credentials, query, or fragment, points to a non-public address, or points to \
+             a disallowed host. Nothing was stored or sent."
+        }
         _ => return None,
     })
 }

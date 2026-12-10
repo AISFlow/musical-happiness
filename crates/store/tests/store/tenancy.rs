@@ -634,6 +634,7 @@ pub(crate) async fn ai_settings_set(store: &Store, user_id: &str, username: &str
             sealed: format!("sealed for {username}"),
             hint: "…abcd".to_owned(),
         },
+        ..fvoci_store::OrgAiChange::default()
     };
     store
         .put_org_ai_settings(&change, user_id)

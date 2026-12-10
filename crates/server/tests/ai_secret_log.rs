@@ -8,6 +8,8 @@
 
 #[path = "api/fake_anthropic.rs"]
 mod fake_anthropic;
+#[path = "api/fake_openai.rs"]
+mod fake_openai;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -373,5 +375,171 @@ async fn the_keys_of_the_assistant_are_not_logged() {
             !ai_log.contains(canary),
             "{canary} must not be logged during ai_assist: {ai_log}"
         );
+    }
+}
+
+async fn exercise_openai_compatible(
+    session: &mut Session,
+    fake: &fake_openai::FakeOpenAi,
+    org_id: &str,
+    ws: &str,
+    url_secret: &str,
+) {
+    use fake_openai::OPENAI_ORG_KEY;
+    let settings_path = format!("/org/{org_id}/ai");
+    let (put, post) = (reqwest::Method::PUT, reqwest::Method::POST);
+
+    let stored = session
+        .ask(
+            put.clone(),
+            &settings_path,
+            &json!({
+                "enabled": true,
+                "provider": "openai_compatible",
+                "baseUrl": format!("{}/org/v1", fake.url),
+                "model": "gpt-4o",
+                "apiKey": OPENAI_ORG_KEY,
+            }),
+        )
+        .await;
+    assert_eq!(stored.0, StatusCode::OK, "{}", stored.1);
+
+    let bad_url = session
+        .ask(
+            put.clone(),
+            &settings_path,
+            &json!({
+                "enabled": true,
+                "provider": "openai_compatible",
+                "baseUrl": format!("https://user:{url_secret}@api.example.com/v1"),
+                "model": "gpt-4o",
+            }),
+        )
+        .await;
+    assert_eq!(bad_url.0, StatusCode::BAD_REQUEST, "{}", bad_url.1);
+
+    let board_id = id_in(
+        &session
+            .ask(
+                post.clone(),
+                &format!("{ws}/boards"),
+                &json!({"title": "계획", "visibility": "private"}),
+            )
+            .await
+            .1,
+    );
+    let card_id = id_in(
+        &session
+            .ask(
+                post.clone(),
+                &format!("{ws}/boards/{board_id}/cards"),
+                &json!({"title": "배포", "bodyMarkdown": "본문"}),
+            )
+            .await
+            .1,
+    );
+    let assist_body = json!({
+        "containerId": board_id,
+        "blockId": card_id,
+        "action": "summarize",
+    });
+    let ok_org = session
+        .ask(post.clone(), &format!("{ws}/ai/assist"), &assist_body)
+        .await;
+    assert_eq!(ok_org.0, StatusCode::OK, "{}", ok_org.1);
+
+    fake.reject_key(OPENAI_ORG_KEY);
+    let rej_org = session
+        .ask(post.clone(), &format!("{ws}/ai/assist"), &assist_body)
+        .await;
+    assert_eq!(rej_org.0, StatusCode::SERVICE_UNAVAILABLE, "{}", rej_org.1);
+
+    session
+        .ask(
+            put,
+            &settings_path,
+            &json!({"enabled": true, "provider": "anthropic", "clearApiKey": true}),
+        )
+        .await;
+    let ok_op = session
+        .ask(post, &format!("{ws}/ai/assist"), &assist_body)
+        .await;
+    assert_eq!(ok_op.0, StatusCode::OK, "{}", ok_op.1);
+}
+
+#[tokio::test]
+async fn openai_compatible_keys_and_url_credentials_are_not_logged() {
+    use fake_openai::{FakeOpenAi, OPENAI_OPERATOR_KEY, OPENAI_ORG_KEY};
+
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _logging = tracing::subscriber::set_default(subscriber);
+
+    let fake = FakeOpenAi::start().await;
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("ai-secret-log-openai")
+        .join(new_id());
+    std::fs::create_dir_all(&directory).expect("dir");
+    let database = TestDatabase::create().await;
+    let key_text = base64::engine::general_purpose::STANDARD.encode([7_u8; 32]);
+    let config = Configuration {
+        database_connection: database.database_connection().to_owned(),
+        file_storage: "local".to_owned(),
+        file_storage_path: directory.join("uploads").display().to_string(),
+        skip_template_init: true,
+        login_address_attempts_per_minute: 0,
+        secret_key: Some(SecretKey::from_base64(&key_text).expect("key")),
+        ai: fvoci_server::config::ai::AiSettings {
+            ai_provider: "openai_compatible".to_owned(),
+            ai_api_url: format!("{}/local/v1", fake.url),
+            ai_api_key: OPENAI_OPERATOR_KEY.to_owned(),
+            ai_default_model: "gpt-4o".to_owned(),
+            allow_private_org_urls: true,
+            ..fvoci_server::config::ai::AiSettings::default()
+        },
+        ..Configuration::default()
+    };
+    let server = Server::new(config, "").await.expect("server starts");
+    tracing::debug!(config = ?server.app().config(), "the configuration");
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("port");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let serving = tokio::spawn(server.serve(listener, async move {
+        let _ = stopped.await;
+    }));
+
+    let url_secret = "super-secret-url-pass-9876";
+    let (mut session, org_id, ws) = signed_in(&base).await;
+    exercise_openai_compatible(&mut session, &fake, &org_id, &ws, url_secret).await;
+
+    let _ = stop.send(());
+    serving.await.expect("task").expect("stop");
+    database.remove().await;
+    let _ = std::fs::remove_dir_all(&directory);
+    fake.stop();
+
+    let log = captured.text();
+    assert!(log.contains("has_ai_api_key: true"), "log captured: {log}");
+    for secret in [
+        OPENAI_OPERATOR_KEY,
+        OPENAI_ORG_KEY,
+        url_secret,
+        &key_text,
+        "fedcba9876543210",
+    ] {
+        assert!(!log.contains(secret), "{secret} must not appear in logs");
+        for (status, body) in &session.answers {
+            assert!(
+                !body.contains(secret),
+                "{secret} in response {status}: {body}"
+            );
+        }
     }
 }

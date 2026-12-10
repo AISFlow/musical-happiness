@@ -59,6 +59,8 @@
   /** The names of a change of the AI assistant. */
   const aiChanges: Record<string, () => string> = {
     enabled: m.audit_ai_enabled,
+    provider: m.audit_ai_provider,
+    base_url: m.audit_ai_base_url,
     model: m.audit_ai_model,
     key_set: m.audit_ai_key_set,
     key_cleared: m.audit_ai_key_cleared,

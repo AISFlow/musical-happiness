@@ -64,7 +64,7 @@ impl App {
         let by = Instant::now() + self.inner.assistant.service().ask_deadline;
         request.validate()?;
         self.search().count(user_id)?;
-        let (key, model, provider) = self.ai_key_model_and_provider(kind).await?;
+        let resolved = self.resolve_ai(kind).await?;
         let scoped_ids = self
             .verify_qa_scope(user_id, &request.scope_container_ids)
             .await?;
@@ -96,8 +96,8 @@ impl App {
             return Ok(WorkspaceAiAskResult {
                 answer_markdown: String::new(),
                 citations: Vec::new(),
-                model,
-                provider,
+                model: resolved.model,
+                provider: resolved.provider.as_str().to_owned(),
                 usage: None,
                 truncated: false,
             });
@@ -126,7 +126,7 @@ impl App {
         citations.truncate(sent);
 
         let answering =
-            self.complete_prompt_by(&key, &model, &prompt, WORKSPACE_ANSWER_MAX_TOKENS, by);
+            self.complete_prompt_by(&resolved, &prompt, WORKSPACE_ANSWER_MAX_TOKENS, by);
         let completed = tokio::select! {
             biased;
             () = given_up.cancelled() => return Err(ask_given_up()),
@@ -142,7 +142,7 @@ impl App {
             answer_markdown: completed.result,
             citations,
             model: completed.model,
-            provider,
+            provider: resolved.provider.as_str().to_owned(),
             usage: completed.usage,
             truncated: completed.truncated,
         })

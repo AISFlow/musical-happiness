@@ -638,6 +638,7 @@ async fn diary_canary_is_never_retrieved_or_sent_to_provider() {
                 enabled: true,
                 model: String::new(),
                 api_key: ApiKeyChange::Keep,
+                ..OrgAiChange::default()
             },
             &actor_id,
         )

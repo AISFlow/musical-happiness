@@ -177,17 +177,31 @@ export interface AssistantOfBackend {
 /** Whose key a request of the organization uses. */
 export type AiKeySource = 'org' | 'operator' | 'none';
 
+/** Providers an organization may select for its AI assistant. */
+export type AiProvider = 'anthropic' | 'openai' | 'gemini' | 'openrouter' | 'openai_compatible';
+
+export const AI_PROVIDERS: readonly AiProvider[] = [
+  'anthropic',
+  'openai',
+  'gemini',
+  'openrouter',
+  'openai_compatible',
+];
+
 /** The organization's settings of the assistant, as its administrators read them. */
 export interface OrgAiSettings {
   enabled: boolean;
-  provider: string;
-  /** Empty: the server's default (`defaultModel`). */
+  provider: AiProvider;
+  /** Base URL when `provider` is `openai_compatible`. */
+  baseUrl?: string;
+  /** Empty: the server's default (`defaultModel`, Anthropic only). */
   model: string;
   defaultModel: string;
   hasOrgApiKey: boolean;
   /** The last characters of the organization's key (`…abcd`); empty without one. */
   keyHint: string;
   operatorKeyAvailable: boolean;
+  operatorProvider: AiProvider;
   effectiveSource: AiKeySource;
   updatedAt: number;
 }
@@ -195,9 +209,19 @@ export interface OrgAiSettings {
 /** A change of the settings: `apiKey` stores a new key, `clearApiKey` removes the stored one. */
 export interface OrgAiChange {
   enabled: boolean;
+  provider: AiProvider;
+  baseUrl?: string;
   model: string;
   apiKey?: string;
   clearApiKey?: boolean;
+}
+
+/** Parameters tried before saving (or empty to try the currently effective configuration). */
+export interface OrgAiTestInput {
+  provider?: AiProvider;
+  baseUrl?: string;
+  apiKey?: string;
+  model?: string;
 }
 
 export type AiTestOutcome =
@@ -214,6 +238,6 @@ export interface OrgAi {
   settings(orgId: string): Promise<OrgAiSettings>;
   /** 409 `secret_key_required` for a key on a server that cannot seal it. */
   save(orgId: string, change: OrgAiChange): Promise<OrgAiSettings>;
-  /** Tries `apiKey`, or without it the key a request would use now. */
-  test(orgId: string, apiKey?: string, model?: string): Promise<OrgAiTest>;
+  /** Tries the given settings (or, omitted, the configuration requests would use now). */
+  test(orgId: string, input?: OrgAiTestInput): Promise<OrgAiTest>;
 }
