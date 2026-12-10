@@ -15825,7 +15825,7 @@ export interface components {
         CitationTargetKind: "card" | "wiki_page";
         /** @description What a key names for whoever asked (`resolveCitekeys`). */
         CitekeyResolution: {
-            item?: components["schemas"]["LibraryItemView"] | null;
+            item: components["schemas"]["LibraryItemView"] | null;
             /** @description The key, as it was asked. */
             key: string;
             shadowedOwn?: components["schemas"]["LibraryItemView"] | null;
