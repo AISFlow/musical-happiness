@@ -18,6 +18,10 @@ use crate::api::mcp::automations::{ListAutomationsArguments, SetAutomationEnable
 use crate::api::mcp::fsrs::{
     CreateReviewCardArguments, GetStudyUnitLinksArguments, ListDueReviewCardsArguments,
 };
+use crate::api::mcp::journals::{
+    CreateJournalEntryArguments, GetJournalEntryArguments, ListJournalEntriesArguments,
+    ListJournalsArguments, UpdateJournalEntryArguments,
+};
 use crate::api::mcp::papers::{
     PaperIngestIdentifierArguments, PaperReadPagesArguments, PaperSearchArguments,
 };
@@ -45,6 +49,9 @@ impl Tool {
             Self::ListAutomations => "List automations of a board",
             Self::PaperSearch => "Search papers and PDF pages",
             Self::PaperReadPages => "Read pages of a paper",
+            Self::ListJournals => "List journals",
+            Self::ListJournalEntries => "List journal entries",
+            Self::GetJournalEntry => "Read a journal entry",
             Self::SaveCard => "Save a card",
             Self::SaveCards => "Change cards alike",
             Self::SavePageOrUnit => "Save a page or unit",
@@ -55,6 +62,8 @@ impl Tool {
             Self::CreateReviewCard => "Create a source-anchored FSRS review card",
             Self::SetAutomationEnabled => "Turn an automation on or off",
             Self::PaperIngestIdentifier => "Ingest a paper by DOI or arXiv",
+            Self::CreateJournalEntry => "Create a journal entry",
+            Self::UpdateJournalEntry => "Update a journal entry",
         }
     }
 
@@ -157,7 +166,7 @@ impl Tool {
         }
     }
 
-    /// Descriptions for paper RAG and write tools.
+    /// Descriptions for paper RAG, journal and write tools.
     fn extra_description(self) -> &'static str {
         match self {
             Self::PaperSearch => {
@@ -169,6 +178,19 @@ impl Tool {
                 "Read up to 10 pages (capped at 32 KiB total UTF-8) of original NFC text from a \
                  visible paper or WebDAV PDF by itemKey or davNodeId, including permission-filtered \
                  Lab Citation Backlinks from readable board cards and wiki pages."
+            }
+            Self::ListJournals => {
+                "List the journals (`kind: \"journal\"`) the caller can read in the workspace. \
+                 Never returns personal diaries (`kind: \"diary\"`)."
+            }
+            Self::ListJournalEntries => {
+                "List reverse-chronological timeline entries of a readable journal, ordered by \
+                 (recordedAt DESC, id DESC) with keyset pagination (beforeRecordedAt/beforeId, \
+                 default 50, max 100) and optional from/to timestamp and tag filters."
+            }
+            Self::GetJournalEntry => {
+                "Read one journal entry with its body rendered in Markdown (bodyMarkdown), tags, \
+                 recordedAt timestamp, and hasComplexBlocks indicator."
             }
             other => other.write_description(),
         }
@@ -231,6 +253,15 @@ impl Tool {
                  available into the caller's private library by default). Requires \
                  can_ingest_doi_arxiv when entitlements are enabled."
             }
+            Self::CreateJournalEntry => {
+                "Create a new timestamped journal entry in a writable journal with optional title, \
+                 recordedAt timestamp (defaults to now), up to 10 normalized tags, and initial \
+                 Markdown body. Never reaches personal diaries."
+            }
+            Self::UpdateJournalEntry => {
+                "Update an existing journal entry's title, recordedAt, tags, or body in Markdown \
+                 (whole bodyMarkdown with readAt, or conflict-free appendMarkdown)."
+            }
             _ => unreachable!("only write tools reach write_description"),
         }
     }
@@ -256,6 +287,9 @@ impl Tool {
             Self::ListAutomations => ListAutomationsArguments::schema(),
             Self::PaperSearch => PaperSearchArguments::schema(),
             Self::PaperReadPages => PaperReadPagesArguments::schema(),
+            Self::ListJournals => ListJournalsArguments::schema(),
+            Self::ListJournalEntries => ListJournalEntriesArguments::schema(),
+            Self::GetJournalEntry => GetJournalEntryArguments::schema(),
             Self::SaveCard => SaveCardArguments::schema(),
             Self::SaveCards => SaveCardsArguments::schema(),
             Self::SavePageOrUnit => SavePageOrUnitArguments::schema(),
@@ -266,6 +300,8 @@ impl Tool {
             Self::CreateReviewCard => CreateReviewCardArguments::schema(),
             Self::SetAutomationEnabled => SetAutomationEnabledArguments::schema(),
             Self::PaperIngestIdentifier => PaperIngestIdentifierArguments::schema(),
+            Self::CreateJournalEntry => CreateJournalEntryArguments::schema(),
+            Self::UpdateJournalEntry => UpdateJournalEntryArguments::schema(),
         };
         serde_json::to_value(schema).expect("a schema is JSON")
     }
@@ -283,6 +319,7 @@ impl Tool {
                     | Self::SavePageOrUnit
                     | Self::SaveTimeEntry
                     | Self::DeleteTimeEntry
+                    | Self::UpdateJournalEntry
             ),
             "idempotentHint": reads,
             "openWorldHint": false,

@@ -134,14 +134,15 @@ async function rereadWithout(
  * asked for of another, which the server answers as one that is not there.
  */
 export async function modulesOf(backend: Backend, workspace: WorkspaceInfo): Promise<Container[]> {
-  const [boards, wikis, diaries, courses, trips] = await Promise.all([
+  const [boards, wikis, diaries, journals, courses, trips] = await Promise.all([
     backend.boards(workspace.id),
     backend.wiki?.wikis(workspace.id) ?? [],
     (isOwnSpace(workspace) && backend.diary?.diaries(workspace.id)) || [],
+    backend.journalList?.(workspace.id) ?? [],
     backend.course?.courses(workspace.id) ?? [],
     backend.tripList?.(workspace.id) ?? [],
   ]);
-  return [...boards, ...wikis, ...diaries, ...courses, ...trips];
+  return [...boards, ...wikis, ...diaries, ...journals, ...courses, ...trips];
 }
 
 /**

@@ -48,19 +48,28 @@ export function scrollingBox(element: HTMLElement): HTMLElement | undefined {
   return undefined;
 }
 
-/** Puts the bubble next to `target`, a rectangle in the window. */
+/**
+ * Puts the bubble next to `target`, a rectangle in the window, and inside the box that
+ * scrolls the body as well as the window: that box cuts off what is past its sides (a
+ * card's dialog), and a press there would land on what is under it.
+ */
 export function placeBubble(bubble: HTMLElement, target: DOMRect, below: boolean): void {
   const frame = bubble.offsetParent;
   if (!(frame instanceof HTMLElement)) return;
   const origin = frame.getBoundingClientRect();
+  const box = scrollingBox(frame)?.getBoundingClientRect();
+  const page = bubble.ownerDocument.defaultView;
+  const leftmost = Math.max(0, box?.left ?? 0) + EDGE;
+  const rightmost = Math.min(page?.innerWidth ?? origin.right, box?.right ?? Infinity) - EDGE;
+  bubble.style.maxWidth = `${String(Math.max(0, rightmost - leftmost))}px`;
   const width = bubble.offsetWidth;
   const height = bubble.offsetHeight;
-  const page = bubble.ownerDocument.defaultView;
-  const right = (page?.innerWidth ?? origin.right) - EDGE - width;
-  const left = Math.max(EDGE, Math.min(target.left + target.width / 2 - width / 2, right));
+  const left = Math.max(
+    leftmost,
+    Math.min(target.left + target.width / 2 - width / 2, rightmost - width),
+  );
   const above = target.top - GAP - height;
-  const under =
-    below || above < Math.max(EDGE, scrollingBox(frame)?.getBoundingClientRect().top ?? 0);
+  const under = below || above < Math.max(EDGE, box?.top ?? 0);
   const top = under ? target.bottom + GAP : above;
   bubble.style.left = `${String(left - origin.left)}px`;
   bubble.style.top = `${String(top - origin.top)}px`;

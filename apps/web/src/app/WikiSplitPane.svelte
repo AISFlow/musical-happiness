@@ -75,6 +75,7 @@
           container={wiki}
           card={shown}
           of="page"
+          blockId={pageId}
           testId="split-page-body"
           references={bodyReferences(wiki, pageId)}
           boardViews={embeddedBoards(workspace).host}

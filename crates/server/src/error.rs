@@ -665,6 +665,8 @@ impl AppError {
             | ContainerError::DiaryNotPrivate
             | ContainerError::DiaryOffOwnSpace
             | ContainerError::TooManyDiaries { .. }
+            | ContainerError::JournalIsTemplate
+            | ContainerError::JournalHasCardProperties
             | ContainerError::CourseHasCardProperties
             | ContainerError::TripIsTemplate
             | ContainerError::TripHasCardProperties => Self::not_of_its_kind(refused),
@@ -684,8 +686,6 @@ impl From<StoreError> for AppError {
             StoreError::GuestCannotJoinTeam => {
                 Self::conflict(error).with_reason(Reason::GuestCannotJoinTeam)
             }
-            // What was not found is in the store's message, which names identifiers; the
-            // answer does not repeat it. Routes say what kind of thing they miss.
             StoreError::CopyOutDisabled => {
                 Self::forbidden("copying containers outside this organization is disabled")
                     .with_reason(Reason::CopyOutDisabled)
@@ -697,15 +697,12 @@ impl From<StoreError> for AppError {
                 tracing::debug!(%error, "not found in the store");
                 Self::new(ErrorKind::NotFound, "not found")
             }
-            // More client state than one account keeps.
             StoreError::TooManyClientStateEntries { limit } => Self::bad_request(error)
                 .with_field("updatedFields")
                 .with_limit(u64::try_from(limit).unwrap_or(u64::MAX)),
-            // A registration that was not the first after all.
             StoreError::NotFirstUser => Self::invitation_required(),
             StoreError::NoFirstUser => fvoci_model::RegisterRequest::organization_required().into(),
             StoreError::TooManyOrganizations { limit } => Self::too_many_organizations(limit),
-            // The one lookup that names its kind: a password is set for a user.
             StoreError::UserNotFound(_) => {
                 tracing::debug!(%error, "not found in the store");
                 Self::not_found("user")

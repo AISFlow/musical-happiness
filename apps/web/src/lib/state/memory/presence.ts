@@ -71,6 +71,8 @@ export class MemoryPresence implements Presence {
         return card.type === 'unit';
       case 'diary':
         return card.type === 'entry';
+      case 'journal':
+        return card.type === 'journal_entry';
       case 'trip':
         return false;
       default:

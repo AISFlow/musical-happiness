@@ -123,6 +123,11 @@ export class DiaryStore implements EntryHost {
     this.#days.get(entry.date)?.adopt(entry);
   }
 
+  async reload(): Promise<void> {
+    this.calendar.resync();
+    if (this.monthDay) await this.#read(this.monthDay);
+  }
+
   catchUpEntry(entryId: string): void {
     this.#fetchEntry(entryId);
   }

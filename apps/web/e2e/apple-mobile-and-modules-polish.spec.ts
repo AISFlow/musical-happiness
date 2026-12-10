@@ -243,7 +243,8 @@ test('3-year diary past-year read-only expand, Today highlight, and SpaceBadge p
   await ownBadge.click();
   const privacyPopover = page.getByTestId('own-space-privacy-popover');
   await expect(privacyPopover).toBeVisible();
-  await expect(privacyPopover).toContainText('0%');
+  await expect(privacyPopover).toContainText('Diaries stay inside your personal space');
+  await expect(privacyPopover).not.toContainText('0%');
   await expectNoOverflow(page, 'Diary privacy popover 390x844');
   await page.keyboard.press('Escape');
   await expect(privacyPopover).toBeHidden();

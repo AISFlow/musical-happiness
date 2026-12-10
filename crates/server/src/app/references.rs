@@ -257,6 +257,20 @@ impl App {
         self.named_on(course_id, BlockType::Unit, bodies).await
     }
 
+    /// The entries of the journal among what the bodies name, for a public shared link.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error if the entries cannot be read; nothing is sent then.
+    pub async fn journal_entries_named_on(
+        &self,
+        journal_id: &str,
+        bodies: impl IntoIterator<Item = &Body>,
+    ) -> Result<HashSet<String>, AppError> {
+        self.named_on(journal_id, BlockType::JournalEntry, bodies)
+            .await
+    }
+
     /// The blocks of the type on the board among what the bodies name.
     async fn named_on(
         &self,

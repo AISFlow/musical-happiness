@@ -22,8 +22,8 @@ use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
 use crate::metrics::{ContainerWork, CourseSource};
 
+mod public_site;
 mod sanitize;
-
 use sanitize::{build_member_name_map, sanitize_copied_blocks};
 
 const COPY_STREAM_BATCH: usize = 64;
@@ -119,11 +119,11 @@ impl App {
             .enter_workspace(session, source_ws_id)
             .await?
             .ok_or_else(|| AppError::not_found("board"))?;
-        // A trip's plan lives in its own tables, which this copy of blocks does not
-        // carry: a trip is duplicated in its workspace, never copied to another.
+        // Trips live in dedicated tables and are duplicated in-workspace only.
         let copyable_kinds = ContainerKinds::BOARDS
             .union(ContainerKinds::WIKIS)
-            .union(ContainerKinds::COURSES);
+            .union(ContainerKinds::COURSES)
+            .union(ContainerKinds::JOURNALS);
         let source_app = source_entered
             .app
             .clone()

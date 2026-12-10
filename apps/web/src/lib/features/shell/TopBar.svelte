@@ -106,6 +106,11 @@
     const active = workspace.activeContainer;
     return active?.kind === 'diary' && active.diaryId === containerId ? active : undefined;
   });
+  /** The open journal, where the page is one: its admins change its description. */
+  const journal = $derived.by(() => {
+    const active = workspace.activeContainer;
+    return active?.kind === 'journal' && active.journalId === containerId ? active : undefined;
+  });
   /** The open trip, where the page is one. */
   const trip = $derived.by(() => {
     const active = workspace.activeContainer;
@@ -113,7 +118,13 @@
   });
   /** The container as it is read where it is open, else as the list has it. */
   const container = $derived(
-    store?.board ?? wiki?.wiki ?? course?.course ?? diary?.diary ?? trip?.trip ?? listed,
+    store?.board ??
+      wiki?.wiki ??
+      course?.course ??
+      diary?.diary ??
+      journal?.journal ??
+      trip?.trip ??
+      listed,
   );
   /** Whether an open wiki already renders its own `<h1>` (an open page or its not-found screen). */
   const wikiHasHeading = $derived(
@@ -122,8 +133,13 @@
         wiki.page(wiki.openPage.pageId) !== undefined ||
         wiki.openPage.meta !== undefined),
   );
-  /** Whether the page renders its own `<h1>`: an open wiki's, or a trip's as it is read (`TripScreen`). */
-  const pageHasHeading = $derived(wikiHasHeading || trip?.trip !== undefined);
+  /** Whether an open journal already renders its own `<h1>` (an open entry or its not-found screen). */
+  const journalHasHeading = $derived(
+    journal?.openEntry !== undefined &&
+      (journal.openEntry.detail !== undefined || journal.openEntry.missing),
+  );
+  /** Whether the page renders its own `<h1>`: an open wiki's, an open journal's, or a trip's (`TripScreen`). */
+  const pageHasHeading = $derived(wikiHasHeading || journalHasHeading || trip?.trip !== undefined);
   /** Sharing is for the board's admins; a template is shared as it is made, never joined. */
   const canShare = $derived(store?.canShare === true && store.board?.isTemplate !== true);
   /** The trash of cards is for the board's editors, as the server has it. */
@@ -148,6 +164,10 @@
     if (course?.canManage) {
       const open = course;
       return (description: string) => void open.changeCourse({ description });
+    }
+    if (journal?.canManage) {
+      const open = journal;
+      return (description: string) => void open.changeJournal({ description });
     }
     return undefined;
   });

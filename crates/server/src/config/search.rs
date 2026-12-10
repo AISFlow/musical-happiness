@@ -88,7 +88,7 @@ pub struct SearchSettings {
     /// search HTTP client (`FVOCI_SEARCH_CA_FILE`), keeping search TLS trust isolated
     /// from OIDC, webhooks, S3, and mail.
     pub search_ca_file: String,
-    /// How many searches a user may make in a second; 0 for no limit.
+    /// Searches a user, or an address searching a site, may make a second; 0: no limit.
     pub search_requests_per_second: u32,
     /// Whether the upkeep of the search runs only when it is called
     /// (`search::tend`), and no task runs it. Not a configuration file key: the tests

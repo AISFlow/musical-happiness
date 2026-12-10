@@ -20,6 +20,8 @@ import {
   isText,
   isUserId,
   isBlockId,
+  isShownSuggestionMeta,
+  isSuggestionMeta,
   isTransclusionHeading,
   MAX_TRANSCLUSIONS,
   WIDE_BLOCKS,
@@ -35,10 +37,12 @@ export {
   isCalloutTone,
   isFileId,
   isLanguage,
+  isSuggestionMeta,
   isUserId,
   MAX_TRANSCLUSIONS,
   type CalloutTone,
 } from './schema-rules.ts';
+export { storedSize, toStoredDoc } from './stored-form.ts';
 
 /**
  * The version of this list. A stored body carries the version it was written
@@ -48,10 +52,10 @@ export {
  * its `detailsSummary` and `detailsContent`) and the `callout`; version 7 the
  * board view (`boardView`), a view of a board shown live in the body; version 8
  * the `transclusion`, a card, a page or a unit (or its part below one heading)
- * shown whole in the body.
+ * shown whole in the body. The marks of review (`inlineComment`, `suggestionInsert`,
+ * `suggestionDelete`) came within version 8: a body written before has none.
  */
 export const BODY_VERSION = 8;
-
 /** The largest body, as the bytes of its JSON in UTF-8 (`storedSize`). */
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 export const MAX_DEPTH = 60;
@@ -184,12 +188,19 @@ export const NODE_SPECS: Record<string, NodeSpec> = {
   text: { attrs: {}, children: [], minChildren: 0 },
 };
 
+const SUGGESTION_ATTRS: Record<string, AttributeSpec> = {
+  meta: required(isSuggestionMeta),
+};
+
 export const MARK_SPECS: Record<string, Record<string, AttributeSpec>> = {
   bold: {},
   italic: {},
   strike: {},
   code: {},
   link: { href: required(isAllowedHref) },
+  inlineComment: { threadId: required(isBlockId) },
+  suggestionInsert: SUGGESTION_ATTRS,
+  suggestionDelete: SUGGESTION_ATTRS,
 };
 
 /** The validation problem reported when a table exceeds its row or column limit. */
@@ -232,8 +243,6 @@ function checkAttributes(
   }
 }
 
-const CELLS = new Set(['tableCell', 'tableHeader']);
-
 /**
  * Whether any text or member name of a value holds U+0000, which the
  * server's store cannot keep (PostgreSQL's `jsonb`) and so refuses.
@@ -263,12 +272,17 @@ const SHOWN_ATTRS: Record<string, Record<string, AttributeSpec>> = {
   boardView: { viewId: required(isText(100)) },
   transclusion: { id: required(isText(100)), heading: optional(isTransclusionHeading) },
 };
+/** So too a suggestion's mark, its author the empty name of an unknown user. */
+const SHOWN_MARK_ATTRS: Record<string, Record<string, AttributeSpec>> = {
+  suggestionInsert: { meta: required(isShownSuggestionMeta) },
+  suggestionDelete: { meta: required(isShownSuggestionMeta) },
+};
 
 export interface ValidateOptions {
   /**
    * The document is only shown, not written: a mention may name nobody
-   * (an empty `userId`), a reference nothing (an empty `id`) and a board
-   * view no view (an empty `viewId`), and
+   * (an empty `userId`), a reference nothing (an empty `id`), a board
+   * view no view (an empty `viewId`) and a suggestion no author, and
    * U+0000, which only the server's store cannot
    * keep, is drawn as the letter it is.
    */
@@ -276,7 +290,7 @@ export interface ValidateOptions {
 }
 
 /** The problems with a text node's marks, in their stored order. */
-function checkTextMarks(marks: readonly unknown[], at: string): string[] {
+function checkTextMarks(marks: readonly unknown[], at: string, shown = false): string[] {
   const problems: string[] = [];
   const names: string[] = [];
   for (const mark of marks) {
@@ -293,7 +307,7 @@ function checkTextMarks(marks: readonly unknown[], at: string): string[] {
     names.push(markName);
     const markSpec =
       typeof markType === 'string' && Object.hasOwn(MARK_SPECS, markType)
-        ? MARK_SPECS[markType]
+        ? ((shown ? SHOWN_MARK_ATTRS[markType] : undefined) ?? MARK_SPECS[markType])
         : undefined;
     if (!markSpec) problems.push(`${at}: unknown mark "${markName}"`);
     else checkAttributes(`${at}@${markName}`, markAttrs, markSpec, problems);
@@ -398,7 +412,7 @@ export function validateDoc(doc: unknown, options: ValidateOptions = {}): string
         problems.push(`${at}: marks is not a list`);
         return;
       }
-      for (const problem of checkTextMarks(given, at)) problems.push(problem);
+      for (const problem of checkTextMarks(given, at, options.shown)) problems.push(problem);
     } else {
       if (text !== undefined) problems.push(`${at}: only text nodes have text`);
       if (marks !== undefined) problems.push(`${at}: only text nodes have marks`);
@@ -445,48 +459,6 @@ export function isEmptyDoc(doc: DocNode): boolean {
   if ((only as DocNode).type !== 'paragraph') return false;
   const inner: unknown = (only as DocNode).content;
   return inner === undefined || (Array.isArray(inner) && inner.length === 0);
-}
-
-/**
- * A document in the form that is stored: attributes without a value are left
- * out, and so is an attribute list that became empty. The editor gives every
- * attribute it knows a slot, `null` when unset; the stored form has no nulls.
- * The start of an ordered list at 1 is left out too, and so is a cell's span
- * of 1: a list without a start starts at 1, a cell without a span spans one,
- * and the server stores a body that way (its projection of a document edited
- * together leaves them out), so a body has one form.
- * Marks stay on text alone: the editor lets a line break or a mention inside
- * bold text carry the mark too (`<strong>a<br>b</strong>`), which means
- * nothing for a node without text and is not on the list.
- */
-export function toStoredDoc(node: DocNode): DocNode {
-  const stored: DocNode = { type: node.type };
-  const attrs = Object.entries(node.attrs ?? {}).filter(
-    ([name, value]) =>
-      value !== null &&
-      value !== undefined &&
-      !(node.type === 'orderedList' && name === 'start' && value === 1) &&
-      !(CELLS.has(node.type) && (name === 'colspan' || name === 'rowspan') && value === 1),
-  );
-  if (attrs.length > 0) stored.attrs = Object.fromEntries(attrs);
-  if (node.content) stored.content = node.content.map(toStoredDoc);
-  if (node.marks && node.type === 'text') {
-    stored.marks = node.marks.map((mark) => {
-      const markAttrs = Object.entries(mark.attrs ?? {}).filter(
-        ([, value]) => value !== null && value !== undefined,
-      );
-      return markAttrs.length > 0
-        ? { type: mark.type, attrs: Object.fromEntries(markAttrs) }
-        : { type: mark.type };
-    });
-  }
-  if (node.text !== undefined) stored.text = node.text;
-  return stored;
-}
-
-/** The size of a document as it travels: the bytes of its JSON in UTF-8. */
-export function storedSize(doc: DocNode): number {
-  return new TextEncoder().encode(JSON.stringify(doc)).length;
 }
 
 /** The language a code block has to name for it to be drawn as a diagram. */

@@ -127,7 +127,7 @@ fn unix_now_seconds() -> u64 {
 }
 
 /// Checks `GET`/`HEAD`/`POST` on `/robots.txt` at the origin root.
-async fn check_robots_txt(origin: &str) {
+async fn check_robots_txt(origin: &str, base: &str) {
     let robots = ask(origin, Method::GET, "/robots.txt").await;
     assert_eq!(robots.status, StatusCode::OK, "GET /robots.txt");
     assert_eq!(
@@ -144,8 +144,12 @@ async fn check_robots_txt(origin: &str) {
     );
     assert_eq!(robots.x_robots_tag, None, "/robots.txt has no X-Robots-Tag");
     assert_eq!(
-        robots.body, "User-agent: *\nDisallow: /\n",
-        "GET /robots.txt body"
+        robots.body,
+        format!(
+            "User-agent: *\nAllow: {base}/s/\nAllow: {base}/api/v1/public/sites/\n\
+             Allow: {base}/static/\nDisallow: /\n"
+        ),
+        "GET /robots.txt body: the published sites alone"
     );
 
     let head = ask(origin, Method::HEAD, "/robots.txt").await;
@@ -184,7 +188,7 @@ async fn check_robots_txt(origin: &str) {
 /// Checks `/robots.txt` and `X-Robots-Tag` across pages, static HTML, `/problems`, and
 /// `/api/...` on a server mounted under `base` (empty or `/boards`).
 async fn check_robots_and_headers(origin: &str, base: &str) {
-    check_robots_txt(origin).await;
+    check_robots_txt(origin, base).await;
 
     // Indexable pages must carry `X-Robots-Tag: noindex, nofollow`.
     let mut indexed_pages = vec![

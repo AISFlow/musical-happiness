@@ -2,16 +2,18 @@
 
 use std::collections::HashMap;
 
+use fvoci_model::ContainerKind;
 use fvoci_model::wiki_seal::{
-    SealSignOff, SealTimeError, SealVerification, format_sealed_at_rfc3339,
+    SealSignOff, SealTimeError, SealVerification, SealedAttachment, format_sealed_at_rfc3339,
 };
 
 use crate::app::language::Language;
 
-/// What a receipt names besides the verification: the titles of the wiki and page, and
-/// the organization whose identifier the digest frames.
+/// What a receipt names besides the verification: the titles of the wiki/journal and
+/// page/entry, and the organization whose identifier the digest frames.
 pub(super) struct ReceiptPlace<'a> {
     pub(super) org_id: &'a str,
+    pub(super) container_kind: ContainerKind,
     pub(super) wiki_title: &'a str,
     pub(super) page_title: &'a str,
 }
@@ -44,32 +46,17 @@ pub(super) fn render_seal_receipt_html(
         .get(&v.seal.sealed_by)
         .map_or(v.seal.sealed_by.as_str(), String::as_str);
     let signoff_rows = render_signoff_html(&v.seal.sign_offs, names, language)?;
-    let att_list = if v.seal.attachments.is_empty() {
-        if ko {
-            "없음".to_owned()
-        } else {
-            "None".to_owned()
-        }
-    } else {
-        v.seal
-            .attachments
-            .iter()
-            .map(|a| {
-                format!(
-                    "{} v{} <code>{}</code>",
-                    escape_html(&a.name),
-                    a.file_version,
-                    escape_html(&a.sha256)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("<br/>")
-    };
+    let att_list = render_attachments_html(&v.seal.attachments, language);
     let computed = v.computed_sha256.as_deref().unwrap_or("N/A");
     let signoff_heading = if ko {
         "점검자 확인 (Reviewer / PI Counter-Sign)"
     } else {
         "Reviewer / PI Counter-Sign"
+    };
+    let (container_label, item_label) = if place.container_kind == ContainerKind::Journal {
+        ("Journal", "Entry")
+    } else {
+        ("Wiki", "Page")
     };
     Ok(format!(
         "<!DOCTYPE html><html lang=\"{}\"><head><meta charset=\"utf-8\"/><title>{}</title>\
@@ -80,8 +67,8 @@ pub(super) fn render_seal_receipt_html(
          <body><h1>{}</h1><p><span class=\"badge\">{}</span></p>\
          <table>\
          <tr><th>Organization</th><td><code>{}</code></td></tr>\
-         <tr><th>Wiki</th><td>{} (<code>{}</code>)</td></tr>\
-         <tr><th>Page</th><td>{} (<code>{}</code>, v{})</td></tr>\
+         <tr><th>{}</th><td>{} (<code>{}</code>)</td></tr>\
+         <tr><th>{}</th><td>{} (<code>{}</code>, v{})</td></tr>\
          <tr><th>Seal ID</th><td><code>{}</code></td></tr>\
          <tr><th>Algorithm / Spec</th><td>{} / {}</td></tr>\
          <tr><th>Expected SHA-256</th><td><code>{}</code></td></tr>\
@@ -97,8 +84,10 @@ pub(super) fn render_seal_receipt_html(
         escape_html(title),
         escape_html(status),
         escape_html(place.org_id),
+        container_label,
         escape_html(place.wiki_title),
         escape_html(&v.seal.wiki_id),
+        item_label,
         escape_html(place.page_title),
         escape_html(&v.seal.page_id),
         v.seal.version,
@@ -130,6 +119,29 @@ fn escape_html(input: &str) -> String {
         }
     }
     out
+}
+
+fn render_attachments_html(attachments: &[SealedAttachment], language: Language) -> String {
+    if attachments.is_empty() {
+        return if language == Language::Korean {
+            "없음"
+        } else {
+            "None"
+        }
+        .to_owned();
+    }
+    attachments
+        .iter()
+        .map(|a| {
+            format!(
+                "{} v{} <code>{}</code>",
+                escape_html(&a.name),
+                a.file_version,
+                escape_html(&a.sha256)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("<br/>")
 }
 
 fn render_signoff_html(

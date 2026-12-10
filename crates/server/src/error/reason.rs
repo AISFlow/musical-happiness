@@ -307,6 +307,8 @@ reasons! {
     CannotRemoveSelf => "cannot_remove_self", "Cannot remove yourself";
     /// The organization has turned its public links off.
     PublicLinksOff => "public_links_off", "Public links turned off";
+    /// Another site, of any organization, has the address.
+    SlugTaken => "slug_taken", "Site address taken";
     /// The organization has turned off copying containers out to another organization.
     CopyOutDisabled => "copy_out_disabled", "Copying out of the organization turned off";
     /// An intake form's consent text changed since the form was read, or the form asks

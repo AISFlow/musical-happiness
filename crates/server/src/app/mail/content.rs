@@ -352,8 +352,9 @@ impl Invited<'_> {
                     ContainerKind::Board => "보드",
                     ContainerKind::Wiki => "위키",
                     ContainerKind::Course => "학습 과정",
-                    ContainerKind::Diary => "일기",
+                    ContainerKind::Diary => "다이어리",
                     ContainerKind::Trip => "여행 일정",
+                    ContainerKind::Journal => "저널",
                 };
                 format!("{inviter} 님이 {organization}의 {kind} “{title}”에 초대했습니다")
             }
@@ -364,6 +365,7 @@ impl Invited<'_> {
                     ContainerKind::Course => "course",
                     ContainerKind::Diary => "diary",
                     ContainerKind::Trip => "trip",
+                    ContainerKind::Journal => "journal",
                 };
                 format!("{inviter} invited you to the {kind} “{title}” of {organization}")
             }
@@ -371,11 +373,7 @@ impl Invited<'_> {
     }
 }
 
-/// `name` made one plain line: white space (a line or paragraph break, a tab) and the
-/// other control characters become one space, the invisible marks
-/// ([`is_invisible_or_control`]: those a display name refuses, with the tag characters) go,
-/// the ends are trimmed, and what is longer than `longest`
-/// characters is cut with an ellipsis. Empty for a name that had nothing else in it.
+/// Collapses whitespace/control characters into single spaces and ellipsizes to `longest`.
 pub(super) fn one_line(name: &str, longest: usize) -> String {
     let mut line = String::with_capacity(name.len().min(longest * 4));
     let mut spaced = true;
