@@ -103,6 +103,8 @@ mod dav_basic;
 mod dav_client;
 mod dav_clients;
 mod dav_locks;
+mod dav_read_only;
+mod dav_revocation;
 mod deleted_cards;
 mod deleted_containers_listed;
 mod diaries;

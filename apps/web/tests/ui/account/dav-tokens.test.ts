@@ -21,6 +21,7 @@ const made = (over: Partial<DavToken> = {}): DavToken => ({
   name: 'MacBook Finder',
   tokenPrefix: 'fvoci_dav_abcdef',
   scopes: ['dav'],
+  access: 'read_write',
   createdAt: Date.UTC(2026, 10, 27),
   ...over,
 });
@@ -44,6 +45,7 @@ function renderSection(
             workspaceId: token.workspaceId,
             workspaceName: token.workspaceId ? 'Studio' : undefined,
             scopes: token.scopes,
+            access: token.access ?? 'read_write',
           }),
         })),
   );
@@ -102,13 +104,73 @@ describe('DavTokensSection', () => {
       name: 'Zotero iPad',
       workspaceId: undefined,
       scopes: ['dav'],
-      expiresInDays: undefined,
+      access: 'read_write',
+      expiresInDays: 365,
     });
     expect(screen.getByTestId('dav-token-raw').textContent.trim()).toBe('fvoci_dav_secret_value');
     expect(screen.getByTestId('dav-token-url').textContent.trim()).toBe(
       'https://fvoci.example/dav/personal/',
     );
     expect(screen.getAllByTestId('dav-token')).toHaveLength(1);
+  });
+
+  it('defaults expiry to 365 days and supports choosing 90 days or no expiration', async () => {
+    const { issue } = renderSection();
+    await fireEvent.click(screen.getByTestId('dav-token-new'));
+    const form = screen.getByTestId('dav-token-form');
+    const expirySelect = within(form).getByLabelText<HTMLSelectElement>('Expiration');
+    expect(expirySelect.value).toBe('365');
+
+    await fireEvent.change(expirySelect, { target: { value: 'none' } });
+    expect(expirySelect.value).toBe('none');
+    await fireEvent.change(expirySelect, { target: { value: '90' } });
+    expect(expirySelect.value).toBe('90');
+
+    const nameInput = within(form).getByRole('textbox');
+    await fireEvent.input(nameInput, { target: { value: 'Quarter Backup' } });
+    await fireEvent.click(screen.getByTestId('dav-token-submit'));
+
+    await waitFor(() => {
+      expect(issue).toHaveBeenCalledWith({
+        name: 'Quarter Backup',
+        workspaceId: undefined,
+        scopes: ['dav'],
+        access: 'read_write',
+        expiresInDays: 90,
+      });
+    });
+  });
+
+  it('offers Read-only when issuing and marks read-only tokens in the list', async () => {
+    const { issue } = renderSection({
+      tokens: [
+        made({ id: 'dav-rw', name: 'Work Laptop' }),
+        made({ id: 'dav-ro', name: 'Nightly Backup', access: 'read_only' }),
+      ],
+    });
+    await waitFor(() => {
+      expect(screen.getAllByTestId('dav-token')).toHaveLength(2);
+    });
+    const rows = screen.getAllByTestId('dav-token');
+    expect(rows[0]).not.toHaveTextContent('Read-only');
+    expect(rows[1]).toHaveTextContent('Read-only');
+
+    await fireEvent.click(screen.getByTestId('dav-token-new'));
+    const form = screen.getByTestId('dav-token-form');
+    const readOnlyChoice = within(form).getByLabelText('Read-only');
+    await fireEvent.click(readOnlyChoice);
+    await fireEvent.input(within(form).getByRole('textbox'), { target: { value: 'Mirror' } });
+    await fireEvent.click(screen.getByTestId('dav-token-submit'));
+
+    await waitFor(() => {
+      expect(issue).toHaveBeenCalledWith({
+        name: 'Mirror',
+        workspaceId: undefined,
+        scopes: ['dav'],
+        access: 'read_only',
+        expiresInDays: 365,
+      });
+    });
   });
 
   it('revokes an active device token after confirmation', async () => {
@@ -161,5 +223,40 @@ describe('DavTokensSection', () => {
     await waitFor(() => {
       expect(screen.getAllByTestId('dav-token')).toHaveLength(1);
     });
+  });
+
+  it('empties the device token list when refreshed after a password change', async () => {
+    const read = vi
+      .fn<() => Promise<DavToken[]>>()
+      .mockResolvedValueOnce([made({ id: 'dav-live', name: 'MacBook Finder' })])
+      .mockResolvedValueOnce([]);
+    const { rerender } = render(DavTokensSection, {
+      props: {
+        read,
+        issue: vi.fn(),
+        revoke: vi.fn(),
+        workspaces: [],
+        hasOwnSpace: true,
+        origin: 'https://fvoci.example',
+        refreshKey: 0,
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getAllByTestId('dav-token')).toHaveLength(1);
+    });
+
+    await rerender({
+      read,
+      issue: vi.fn(),
+      revoke: vi.fn(),
+      workspaces: [],
+      hasOwnSpace: true,
+      origin: 'https://fvoci.example',
+      refreshKey: 1,
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('dav-token')).toBeNull();
+    });
+    expect(screen.getByText('You have no WebDAV device tokens.')).toBeTruthy();
   });
 });

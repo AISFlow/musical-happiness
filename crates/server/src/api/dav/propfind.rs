@@ -8,11 +8,11 @@ use axum::http::header::{ALLOW, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
-use fvoci_model::dav::{DavLockRecord, DavNode, DavNodeKind, DavProp};
+use fvoci_model::dav::{DavLockRecord, DavNode, DavNodeKind, DavProp, DavTokenAccess};
 use fvoci_webdav::{
     ActiveLock, Depth, EntityTag, Href, HttpTime, LiveName, LiveProperty, MULTISTATUS_CLOSE,
-    MULTISTATUS_OPEN, Method, Prop, PropResult, Property, Propfind, ResourceKind, Status,
-    encode_properties_response,
+    MULTISTATUS_OPEN, Method, MethodAccess, Prop, PropResult, Property, Propfind, ResourceKind,
+    Status, encode_properties_response,
 };
 
 use super::if_guard::{ParsedLockParts, parse_lock_parts};
@@ -37,22 +37,31 @@ const PROPFIND_STREAM_BUFFER: usize = 32;
 /// Answers `OPTIONS` on `/dav`, any valid root, or any existing/unmapped path beneath a
 /// valid root (Zotero `10.0.10` sends `OPTIONS` before `MKCOL`; `rclone` inspects `Tus-*`
 /// headers on `OPTIONS` for oCIS resumable upload discovery).
-pub(super) async fn handle_options(org_app: &App) -> Response {
-    // TUS creates with `POST` and appends with `PATCH`.
-    let allow = format!("{}, POST, PATCH", allowed_methods());
+pub(super) async fn handle_options(org_app: &App, access: DavTokenAccess) -> Response {
     let mut headers = HeaderMap::new();
     headers.insert("dav", HeaderValue::from_static(DAV_CLASSES));
     headers.insert("ms-author-via", HeaderValue::from_static("DAV"));
-    headers.insert(HDR_TUS_RESUMABLE, HeaderValue::from_static(TUS_RESUMABLE));
-    headers.insert(HDR_TUS_VERSION, HeaderValue::from_static(TUS_RESUMABLE));
-    headers.insert(HDR_TUS_EXTENSION, HeaderValue::from_static(TUS_EXTENSIONS));
-    headers.insert(
-        HDR_TUS_CHECKSUM_ALGO,
-        HeaderValue::from_static(TUS_CHECKSUM_ALGORITHM),
-    );
-    if let Ok(limits) = org_app.file_limits().await {
-        headers.insert(HDR_TUS_MAX_SIZE, HeaderValue::from(limits.largest_file));
-    }
+    let allow = if access.allows_write() {
+        headers.insert(HDR_TUS_RESUMABLE, HeaderValue::from_static(TUS_RESUMABLE));
+        headers.insert(HDR_TUS_VERSION, HeaderValue::from_static(TUS_RESUMABLE));
+        headers.insert(HDR_TUS_EXTENSION, HeaderValue::from_static(TUS_EXTENSIONS));
+        headers.insert(
+            HDR_TUS_CHECKSUM_ALGO,
+            HeaderValue::from_static(TUS_CHECKSUM_ALGORITHM),
+        );
+        if let Ok(limits) = org_app.file_limits().await {
+            headers.insert(HDR_TUS_MAX_SIZE, HeaderValue::from(limits.largest_file));
+        }
+        // TUS creates with `POST` and appends with `PATCH`.
+        format!("{}, POST, PATCH", allowed_methods())
+    } else {
+        Method::ALL
+            .into_iter()
+            .filter(|m| m.access() == MethodAccess::Read)
+            .map(Method::as_str)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     if let Ok(val) = HeaderValue::from_str(&allow) {
         headers.insert(ALLOW, val);
     }

@@ -425,8 +425,12 @@ impl Store {
             if let Some(space) = &space {
                 scope.invalidate_visibility_of(space)?;
             }
-            let ended =
-                sessions::delete_other_sessions_of_user(scope, user_id, kept_session_id).await?;
+            let ended = sessions::end_sign_ins_of_user(
+                scope,
+                user_id,
+                sessions::KeptSession::Only(kept_session_id),
+            )
+            .await?;
             sessions::replace_token_digest(scope, kept_session_id, kept_session_token_digest)
                 .await?;
             password_reset::end_links_of_user(scope, user_id).await?;
@@ -985,7 +989,8 @@ pub(crate) async fn reset_password(
         .await?
         .ok_or_else(|| StoreError::UserNotFound(username.to_owned()))?;
     let user_id = row.id(0)?;
-    let ended = sessions::delete_sessions_of_user(scope, &user_id).await?;
+    let ended =
+        sessions::end_sign_ins_of_user(scope, &user_id, sessions::KeptSession::None).await?;
     password_reset::end_links_of_user(scope, &user_id).await?;
     Ok(PasswordSet { user_id, ended })
 }

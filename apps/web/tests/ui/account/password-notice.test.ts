@@ -279,4 +279,39 @@ describe('the notice to set a password', () => {
       expect(props.onSet).toHaveBeenCalledExactlyOnceWith('Pa$$word1');
     });
   });
+
+  it('warns before submit when WebDAV device tokens are active, and hides the warning when none are', async () => {
+    const readDavTokenCount = vi.fn<() => Promise<number>>().mockResolvedValueOnce(3);
+    render(PasswordNotice, {
+      props: {
+        username: 'grace',
+        email: 'grace@example.test',
+        onSet: vi.fn(() => Promise.resolve()),
+        onDismiss: vi.fn(),
+        onClose: vi.fn(),
+        readDavTokenCount,
+      },
+    });
+    const warning = await screen.findByTestId('password-dav-revoke-warning');
+    expect(warning).toHaveTextContent(
+      '3 WebDAV-connected devices will also be disconnected. Issue a new token to reconnect them.',
+    );
+
+    cleanup();
+    const zeroCount = vi.fn<() => Promise<number>>().mockResolvedValueOnce(0);
+    render(PasswordNotice, {
+      props: {
+        username: 'grace',
+        email: 'grace@example.test',
+        onSet: vi.fn(() => Promise.resolve()),
+        onDismiss: vi.fn(),
+        onClose: vi.fn(),
+        readDavTokenCount: zeroCount,
+      },
+    });
+    await waitFor(() => {
+      expect(zeroCount).toHaveBeenCalledOnce();
+    });
+    expect(screen.queryByTestId('password-dav-revoke-warning')).toBeNull();
+  });
 });

@@ -6,7 +6,7 @@
   button.
 -->
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
 
   import NewPasswordFields from '$lib/components/password/NewPasswordFields.svelte';
   import PasswordInput from '$lib/components/password/PasswordInput.svelte';
@@ -21,11 +21,12 @@
 
   interface Props {
     onChange: (oldPassword: string, newPassword: string) => Promise<void>;
+    readDavTokenCount?: (() => Promise<number>) | undefined;
     username?: string | undefined;
     email?: string | undefined;
   }
 
-  let { onChange, username, email }: Props = $props();
+  let { onChange, readDavTokenCount, username, email }: Props = $props();
 
   const uid = $props.id();
   let open = $state(false);
@@ -34,10 +35,37 @@
   let working = $state(false);
   let problem = $state.raw<PasswordProblem | undefined>(undefined);
   let done = $state(false);
+  let davDeviceCount = $state<number | undefined>(undefined);
   let toggle = $state<HTMLElement | null>(null);
   let currentField = $state<HTMLInputElement | null>(null);
   let nextField = $state<HTMLInputElement | null>(null);
   let passwordFields = $state.raw<PasswordConfirmHandle | null>(null);
+
+  let countReads = 0;
+
+  const davWarning = $derived(
+    davDeviceCount === undefined || davDeviceCount <= 0
+      ? undefined
+      : davDeviceCount === 1
+        ? m.account_password_dav_revoke_warning_one()
+        : m.account_password_dav_revoke_warning({ count: String(davDeviceCount) }),
+  );
+
+  onMount(() => () => {
+    countReads += 1;
+  });
+
+  async function loadDavTokenCount(): Promise<void> {
+    const reader = readDavTokenCount;
+    if (!reader) return;
+    const started = ++countReads;
+    try {
+      const count = await reader();
+      if (started === countReads && open) davDeviceCount = count;
+    } catch {
+      if (started === countReads) davDeviceCount = undefined;
+    }
+  }
 
   function fold(): void {
     passwordFields?.resetConfirm();
@@ -45,6 +73,8 @@
     current = '';
     next = '';
     problem = undefined;
+    countReads += 1;
+    davDeviceCount = undefined;
   }
 
   async function submit(event: SubmitEvent): Promise<void> {
@@ -89,7 +119,10 @@
       aria-controls={open ? `${uid}-form` : undefined}
       onclick={() => {
         if (open) fold();
-        else open = true;
+        else {
+          open = true;
+          void loadDavTokenCount();
+        }
         done = false;
       }}
     >
@@ -129,6 +162,14 @@
         ariaInvalid={problem?.field === 'next' ? 'true' : undefined}
         externalProblemId={problem?.field === 'next' ? `${uid}-problem` : undefined}
       />
+      {#if davWarning}
+        <p
+          class="rounded-md border border-destructive/50 bg-destructive/5 p-3 text-sm"
+          data-testid="password-dav-revoke-warning"
+        >
+          {davWarning}
+        </p>
+      {/if}
       {#if problem}
         <p id="{uid}-problem" class="text-sm text-destructive" role="alert">{problem.text}</p>
       {/if}

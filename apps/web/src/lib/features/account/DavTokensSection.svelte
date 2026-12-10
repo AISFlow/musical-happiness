@@ -5,7 +5,7 @@
   and revokes tokens after confirmation.
 -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
 
   import { holdClose } from '$lib/components/close-guard/close-guard.svelte.ts';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
@@ -26,9 +26,11 @@
     workspaces: readonly TokenWorkspace[];
     hasOwnSpace: boolean;
     origin: string;
+    /** Bumped when an account action (such as changing the password) ends every token. */
+    refreshKey?: number | undefined;
   }
 
-  let { read, issue, revoke, workspaces, hasOwnSpace, origin }: Props = $props();
+  let { read, issue, revoke, workspaces, hasOwnSpace, origin, refreshKey }: Props = $props();
 
   const uid = $props.id();
   let tokens = $state.raw<DavToken[] | undefined>(undefined);
@@ -74,6 +76,19 @@
 
   onMount(() => {
     void load();
+    return () => {
+      reads += 1;
+    };
+  });
+
+  let seenRefresh = untrack(() => refreshKey);
+  $effect(() => {
+    const next = refreshKey;
+    if (next !== seenRefresh) {
+      seenRefresh = next;
+      issued = undefined;
+      void load();
+    }
   });
 
   function made(token: IssuedDavToken): void {
@@ -259,7 +274,7 @@
           <span class="grid min-w-0 flex-1">
             <span class="truncate">{token.name}</span>
             <span class="truncate text-xs text-muted-foreground">
-              {davScopesLabel(token.scopes)} · {where(token)}
+              {davScopesLabel(token.scopes, token.access)} · {where(token)}
             </span>
             <span class="truncate text-xs text-muted-foreground">
               <span translate="no">{token.tokenPrefix}…</span> ·

@@ -26,15 +26,20 @@ use axum::routing::any;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::StreamExt as _;
-use fvoci_model::dav::{DavNode, DavNodeKind, DavRefusal, DavTokenScope};
+use fvoci_model::dav::{DavNode, DavNodeKind, DavRefusal, DavTokenAccess, DavTokenScope};
 use fvoci_webdav::{
-    BodyError, HeaderError, Href, MAX_BODY_BYTES, Method, PathMode, Precondition, Status,
+    BodyError, HeaderError, Href, MAX_BODY_BYTES, Method, MethodAccess, PathMode, Precondition,
+    Status,
 };
 
-use self::origin::{DavRoute, RouteParseError, base_path_of, parse_dav_route};
+use self::origin::{
+    DavRoute, RouteParseError, ancestor_href_map_for_prefix, base_path_of, href_for_prefix,
+    parse_dav_route,
+};
 use crate::app::App;
 use crate::app::dav::{DavRootAccess, DavWriteError, ResolvedDavNode, VerifiedDavToken};
 use crate::client_address::ClientAddress;
+use crate::error::{AppError, Reason};
 use crate::request_log::Peer;
 
 /// Route prefix where the WebDAV engine is mounted.
@@ -121,15 +126,21 @@ async fn handle_dav(State(app): State<App>, request: Request) -> Response {
 
     let effective_method = resolve_effective_method(&raw_method, &parts.headers);
     let dav_method: Option<Method> = effective_method.parse().ok();
-    let is_tus_method = matches!(effective_method.as_str(), "POST" | "PATCH");
-    if dav_method.is_none() && !is_tus_method {
-        return method_not_allowed_response();
-    }
 
     let verified = match authenticate_dav_basic(&app, &parts.headers, client_ip).await {
         Ok(v) => v,
         Err(resp) => return resp.into_response(),
     };
+
+    let path_kind = DavPathKind::from_uri_path(parts.uri.path());
+    if let Err(refused) = enforce_dav_access(verified.access, dav_method, path_kind) {
+        return refused.into_response();
+    }
+
+    let is_tus_method = matches!(effective_method.as_str(), "POST" | "PATCH");
+    if dav_method.is_none() && !is_tus_method {
+        return method_not_allowed_response();
+    }
 
     let base_path = base_path_of(&app.config().server_url);
     let path_mode = match dav_method {
@@ -158,14 +169,14 @@ async fn handle_dav(State(app): State<App>, request: Request) -> Response {
         DavRoute::ServiceRoot => {
             if dav_method == Some(Method::Options) {
                 verified.app.note_dav_activity(verified.org_kind).await;
-                return propfind::handle_options(&verified.app).await;
+                return propfind::handle_options(&verified.app, verified.access).await;
             }
             return StatusCode::NOT_FOUND.into_response();
         }
         DavRoute::Tus(upload_id) => {
             verified.app.note_dav_activity(verified.org_kind).await;
             if dav_method == Some(Method::Options) {
-                return propfind::handle_options(&verified.app).await;
+                return propfind::handle_options(&verified.app, verified.access).await;
             }
             return tus::handle_tus_endpoint(
                 &verified,
@@ -218,7 +229,7 @@ async fn dispatch_dav_method(
     body: Body,
 ) -> Response {
     match dav_method {
-        Some(Method::Options) => propfind::handle_options(ctx.org_app()).await,
+        Some(Method::Options) => propfind::handle_options(ctx.org_app(), ctx.verified.access).await,
         Some(Method::Propfind) => propfind::handle_propfind(ctx, headers, body).await,
         Some(Method::Proppatch) => proppatch::handle_proppatch(ctx, headers, body).await,
         Some(Method::Get) => {
@@ -240,6 +251,55 @@ async fn dispatch_dav_method(
         Some(Method::Unlock) => locks::handle_unlock(ctx, headers).await,
         None if effective_method == "POST" => tus::handle_tus_create(ctx, headers, body).await,
         None => method_not_allowed_response(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DavPathKind {
+    Standard,
+    Tus,
+}
+
+impl DavPathKind {
+    fn from_uri_path(path: &str) -> Self {
+        if path
+            .strip_prefix('/')
+            .is_some_and(|rest| rest == "_tus" || rest.starts_with("_tus/"))
+        {
+            Self::Tus
+        } else {
+            Self::Standard
+        }
+    }
+}
+
+/// Single choke point enforcing read-only access for `/dav/**` device tokens.
+///
+/// Read-only tokens may only use methods classified as [`MethodAccess::Read`] (`OPTIONS`,
+/// `GET`, `HEAD`, `PROPFIND`), and never TUS upload endpoints (other than `OPTIONS`). Every
+/// write method, TUS upload method (including `HEAD` on `/dav/_tus/{id}`), and unknown
+/// method is refused with `403` and [`Reason::TokenScopeInsufficient`].
+fn enforce_dav_access(
+    access: DavTokenAccess,
+    dav_method: Option<Method>,
+    path_kind: DavPathKind,
+) -> Result<(), DavReject> {
+    if access.allows_write() {
+        return Ok(());
+    }
+    let allowed = match (path_kind, dav_method) {
+        (DavPathKind::Tus, Some(Method::Options)) => true,
+        (DavPathKind::Standard, Some(method)) => method.access() == MethodAccess::Read,
+        (DavPathKind::Tus, _) | (DavPathKind::Standard, None) => false,
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(reject(
+            AppError::forbidden("this WebDAV device token is read-only")
+                .with_reason(Reason::TokenScopeInsufficient)
+                .into_response(),
+        ))
     }
 }
 
@@ -326,29 +386,6 @@ pub(super) fn href_for_node(
     href_for_prefix(&ctx.base_path, &ctx.namespace_prefix, rel_segments, kind)
 }
 
-pub(super) fn href_for_prefix(
-    base_path: &str,
-    namespace_prefix: &[String],
-    rel_segments: &[String],
-    kind: DavNodeKind,
-) -> Result<Href, DavReject> {
-    let mut all: Vec<&str> = Vec::new();
-    for seg in base_path.split('/').filter(|s| !s.is_empty()) {
-        all.push(seg);
-    }
-    for seg in namespace_prefix {
-        all.push(seg.as_str());
-    }
-    for seg in rel_segments {
-        all.push(seg.as_str());
-    }
-    let res = match kind {
-        DavNodeKind::Collection => Href::collection(all),
-        DavNodeKind::Resource => Href::resource(all),
-    };
-    res.map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR.into_response()))
-}
-
 pub(super) fn ancestor_href_map(
     ctx: &DavContext,
     ancestor_ids: &[String],
@@ -361,28 +398,6 @@ pub(super) fn ancestor_href_map(
         ancestor_ids,
         target,
     )
-}
-
-pub(super) fn ancestor_href_map_for_prefix(
-    base_path: &str,
-    namespace_prefix: &[String],
-    segments: &[String],
-    ancestor_ids: &[String],
-    target: Option<(&DavNode, &Href)>,
-) -> BTreeMap<String, Href> {
-    let mut map = BTreeMap::new();
-    for (idx, id) in ancestor_ids.iter().enumerate() {
-        let prefix = &segments[..idx.min(segments.len())];
-        if let Ok(href) =
-            href_for_prefix(base_path, namespace_prefix, prefix, DavNodeKind::Collection)
-        {
-            map.insert(id.clone(), href);
-        }
-    }
-    if let Some((node, href)) = target {
-        map.insert(node.id.clone(), href.clone());
-    }
-    map
 }
 
 /// Reads an XML WebDAV request body bounded strictly to [`MAX_BODY_BYTES`] (128 KiB),

@@ -1,6 +1,6 @@
 //! Organization-scoped WebDAV device token issuance (`dav_tokens`).
 
-use fvoci_model::dav::{DAV_TOKEN_MAX_LIVE, DavToken, DavTokenScopes};
+use fvoci_model::dav::{DAV_TOKEN_MAX_LIVE, DavToken, DavTokenAccess, DavTokenScopes};
 
 use crate::Store;
 use crate::dav::decode_dav_token_row;
@@ -24,6 +24,8 @@ pub struct NewDavTokenRow<'a> {
     pub token_hash: &'a [u8; 32],
     /// Granted scope set.
     pub scopes: &'a DavTokenScopes,
+    /// Read-write or read-only access on `/dav/…`.
+    pub access: DavTokenAccess,
     /// Creation timestamp (ms since Unix epoch).
     pub created_at: i64,
     /// Optional expiration timestamp (ms since Unix epoch).
@@ -95,7 +97,7 @@ impl Store {
             let scopes_json = Param::jsonb(&row.scopes.as_strings())?;
             let mut ins = scope.sql(
                 "INSERT INTO dav_tokens \
-                 (id, user_id, workspace_id, name, token_prefix, token_hash, scopes, \
+                 (id, user_id, workspace_id, name, token_prefix, token_hash, scopes, access, \
                   created_at, expires_at) VALUES (",
             );
             ins.bind(Id(row.id))
@@ -105,6 +107,7 @@ impl Store {
                 .push_bind(", ", row.token_prefix)
                 .push_bind(", ", Param::Bytes(row.token_hash.to_vec()))
                 .push_bind(", ", scopes_json)
+                .push_bind(", ", row.access.as_str())
                 .push_bind(", ", Time(row.created_at))
                 .push_bind(", ", OptTime(row.expires_at))
                 .push(")");
@@ -115,7 +118,8 @@ impl Store {
 
             let mut sel = scope.sql(
                 "SELECT t.id, t.org_id, o.name, t.user_id, t.workspace_id, w.name, \
-                 t.name, t.token_prefix, t.scopes, t.created_at, t.last_used_at, t.expires_at \
+                 t.name, t.token_prefix, t.scopes, t.access, t.created_at, t.last_used_at, \
+                 t.expires_at \
                  FROM dav_tokens AS t \
                  JOIN organizations AS o ON o.id = t.org_id \
                  LEFT JOIN workspaces AS w ON w.org_id = t.org_id AND w.id = t.workspace_id \

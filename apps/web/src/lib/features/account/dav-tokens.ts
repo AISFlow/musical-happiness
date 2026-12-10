@@ -4,7 +4,7 @@
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { isBackendError } from '$lib/state/backend.ts';
-import type { DavTokenScope } from '$lib/state/dav-tokens.ts';
+import type { DavTokenAccess, DavTokenScope } from '$lib/state/dav-tokens.ts';
 import { isPasswordSignInRequired } from '$lib/state/problems.ts';
 
 /** Canonical WebDAV root URL for either the personal space or a single workspace. */
@@ -15,10 +15,14 @@ export function davRootUrl(origin: string, workspaceId: string | undefined): str
     : `${base}/dav/personal/`;
 }
 
-/** Localized capability summary for a device token's granted scopes. */
-export function davScopesLabel(scopes: readonly DavTokenScope[]): string {
+/** Localized capability summary for a device token's granted scopes and access mode. */
+export function davScopesLabel(
+  scopes: readonly DavTokenScope[],
+  access: DavTokenAccess = 'read_write',
+): string {
   const parts: string[] = [];
   if (scopes.includes('dav')) parts.push(m.account_dav_tokens_scope_dav());
+  if (access === 'read_only') parts.push(m.account_dav_tokens_access_read_only());
   if (scopes.includes('library_sync')) parts.push(m.account_dav_tokens_scope_library_sync());
   return parts.join(' · ');
 }

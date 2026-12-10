@@ -120,6 +120,8 @@
               username={workspace.me?.username ?? ''}
               email={workspace.me?.email}
               onSet={(password: string) => setPassword(password)}
+              readDavTokenCount={() =>
+                account.davTokens().then((api) => api.list().then((list) => list.length))}
               onSignInAgain={signInAgain}
               onDismiss={() => {
                 dismiss(DISMISSED);

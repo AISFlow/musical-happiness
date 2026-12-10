@@ -22,7 +22,7 @@ pub(super) fn describe_access(reason: Reason) -> Option<&'static str> {
             "Status 403, for a request with a personal API token (`Authorization: Bearer fvoci_pat_...`) to an operation that is not open to one: what is of the account (its password, sessions, tokens, notifications and settings), of who is on what (members, invitations, groups), of what is shared (public links), and of an administrator (`/org/...`). Status 401 for the handshake of the websocket, which a token opens for nothing. A token is sent in the `Authorization` header alone; in the session cookie it opens nothing. Sign in, or do it in the app."
         }
         Reason::TokenScopeInsufficient => {
-            "Status 403, for a request with a personal API token that reads only (`scope` `read`) to an operation that writes. Make a token that reads and writes (`createApiToken` with `scope` `write`)."
+            "Status 403, for a request with a personal API token that reads only (`scope` `read`) to an operation that writes, or a WebDAV device token that is `read_only` or lacks the required scope. Make a token with the needed scope or `read_write` access."
         }
         Reason::ApiTokensDisallowed => {
             "Status 403, for a request with a personal API token to a workspace whose organization takes only sessions made through its provider and gives its workspaces to no token (`allowApiTokens` of the organization off). An administrator of it switches that on."

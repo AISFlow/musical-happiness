@@ -13,7 +13,7 @@
   (the provider's is its identity's), once it adds one in the settings.
 -->
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
 
   import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 
@@ -36,6 +36,8 @@
     email?: string | undefined;
     /** Sets the account's first password; a refusal rejects. */
     onSet: (password: string) => Promise<void>;
+    /** Counts live WebDAV device tokens so the form warns before disconnecting them. */
+    readDavTokenCount?: (() => Promise<number>) | undefined;
     /** Sends the browser through the provider and back; left out where none is known. */
     onSignInAgain?: (() => Promise<void>) | undefined;
     /** Closes the notice for good. */
@@ -44,16 +46,45 @@
     onClose: () => void;
   }
 
-  let { username, email, onSet, onSignInAgain, onDismiss, onClose }: Props = $props();
+  let { username, email, onSet, readDavTokenCount, onSignInAgain, onDismiss, onClose }: Props =
+    $props();
 
   const uid = $props.id();
   let password = $state('');
   let working = $state(false);
   let problem = $state.raw<SetPasswordProblem | undefined>(undefined);
   let done = $state(false);
+  let davDeviceCount = $state<number | undefined>(undefined);
   let field = $state<HTMLInputElement | null>(null);
   let closeButton = $state<HTMLElement | null>(null);
   let passwordFields = $state.raw<PasswordConfirmHandle | null>(null);
+
+  const davWarning = $derived(
+    davDeviceCount === undefined || davDeviceCount <= 0
+      ? undefined
+      : davDeviceCount === 1
+        ? m.account_password_dav_revoke_warning_one()
+        : m.account_password_dav_revoke_warning({ count: String(davDeviceCount) }),
+  );
+
+  let countReads = 0;
+
+  onMount(() => {
+    const reader = readDavTokenCount;
+    if (!reader) return;
+    const started = ++countReads;
+    void (async () => {
+      try {
+        const count = await reader();
+        if (started === countReads) davDeviceCount = count;
+      } catch {
+        if (started === countReads) davDeviceCount = undefined;
+      }
+    })();
+    return () => {
+      countReads += 1;
+    };
+  });
 
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -136,6 +167,14 @@
         ariaInvalid={problem?.field ? 'true' : undefined}
         externalProblemId={problem ? `${uid}-problem` : undefined}
       />
+      {#if davWarning}
+        <p
+          class="rounded-md border border-destructive/50 bg-destructive/5 p-3 text-sm"
+          data-testid="password-dav-revoke-warning"
+        >
+          {davWarning}
+        </p>
+      {/if}
       <p
         id="{uid}-problem"
         class="text-sm text-destructive empty:hidden"

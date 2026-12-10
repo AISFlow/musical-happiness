@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use fvoci_model::dav::{
     DAV_TOKEN_MAX_DAYS, DAV_TOKEN_NAME_MAX_CHARS, DAV_TOKEN_PREFIX, DAV_TOKEN_SHOWN_CHARS,
-    DavToken, DavTokenScope, DavTokenScopes, IssuedDavToken, NewDavToken,
+    DavToken, DavTokenAccess, DavTokenScope, DavTokenScopes, IssuedDavToken, NewDavToken,
 };
 use fvoci_model::{Limit, OrgKind, RefusalReason, Refusals, Session, new_id};
 use fvoci_store::SessionTaken;
@@ -35,6 +35,8 @@ pub struct VerifiedDavToken {
     pub workspace_id: Option<String>,
     /// Granted scopes (`dav`, `library_sync`).
     pub scopes: DavTokenScopes,
+    /// Read-write or read-only access on `/dav/…`.
+    pub access: DavTokenAccess,
     /// Application handle scoped behind `org_wall` for `org_id`.
     pub app: App,
 }
@@ -123,6 +125,7 @@ impl App {
             user_id: found.user_id,
             workspace_id: found.workspace_id,
             scopes: found.scopes,
+            access: found.access,
             app: org_app,
         })
     }
@@ -181,6 +184,7 @@ impl App {
                     token_prefix: &prefix,
                     token_hash: &token_hash,
                     scopes: &scopes,
+                    access: new.access,
                     created_at: now,
                     expires_at,
                 },

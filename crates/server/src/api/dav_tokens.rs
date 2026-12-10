@@ -26,9 +26,11 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 /// secret once. The raw secret is used as the HTTP Basic password for `/dav/…` clients
 /// (macOS Finder, Windows `WebClient`, Zotero, rclone); only its SHA-256 digest is stored.
 /// Optional `workspaceId` restricts the token to a single workspace root; omitting both
-/// `orgId` and `workspaceId` binds the token to the caller's personal space. An account
-/// holds at most 25 live device tokens in an organization (fewer if its plan says so),
-/// counted apart from its API tokens.
+/// `orgId` and `workspaceId` binds the token to the caller's personal space. `access`
+/// defaults to `read_write`; set `read_only` to restrict `/dav/…` requests to read
+/// methods (`OPTIONS`, `GET`, `HEAD`, `PROPFIND`). Omitting `expiresInDays` issues a
+/// non-expiring device token (no expiry). An account holds at most 25 live device tokens
+/// in an organization (fewer if its plan says so), counted apart from its API tokens.
 #[utoipa::path(
     post,
     path = "/users/me/dav-tokens",

@@ -169,7 +169,9 @@ impl Store {
                 .push_bind(", updated_at = ", Time(now))
                 .push_bind(" WHERE id = ", Id(&user_id));
             scope.execute(change).await?;
-            let ended = sessions::delete_sessions_of_user(scope, &user_id).await?;
+            let ended =
+                sessions::end_sign_ins_of_user(scope, &user_id, sessions::KeptSession::None)
+                    .await?;
             Ok(Some(sessions::PasswordSet { user_id, ended }))
         })
         .await

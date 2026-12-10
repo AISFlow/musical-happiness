@@ -251,13 +251,9 @@
   const openContainer = (container: ContainerPlace): void => {
     router.openContainer(container);
   };
-  const openTime = (): void => {
-    router.go({ meTime: true });
+  const openRoute = (to: Parameters<Router['go']>[0]) => (): void => {
+    router.go(to);
   };
-  const openTodayHub = (): void => {
-    router.go({ todayHub: true });
-  };
-  /** Opens a page of the workspace shown that its kind alone names. */
   const openPage =
     (kind: 'graph' | 'routines' | 'library' | 'goals' | 'catalog' | 'reader') => (): void => {
       const workspaceId = workspace.info?.id;
@@ -266,9 +262,6 @@
   const openSecretModule = (slug: string): void => {
     const workspaceId = workspace.info?.id;
     if (workspaceId) router.go({ kind: 'workspaceModule', workspaceId, slug });
-  };
-  const openOperatorAdmin = (): void => {
-    router.go({ operatorAdmin: true });
   };
 
   async function agreeToPolicies(): Promise<void> {
@@ -285,6 +278,7 @@
     );
   }
   let shortcutsOpen = $state(false);
+  let davTokensRefreshKey = $state(0);
 </script>
 
 {#snippet accountSettings()}
@@ -307,6 +301,7 @@
           onLeft={(orgId: string) => {
             administered.left(orgId);
           }}
+          {davTokensRefreshKey}
         />
       {/snippet}
     </LazyView>
@@ -376,7 +371,7 @@
   {initialSearch}
   orgHref={administered.orgId ? router.href({ orgId: administered.orgId }) : undefined}
   adminHref={isOperatorAdmin ? router.href({ operatorAdmin: true }) : undefined}
-  onOpenOperatorAdmin={isOperatorAdmin ? openOperatorAdmin : undefined}
+  onOpenOperatorAdmin={isOperatorAdmin ? openRoute({ operatorAdmin: true }) : undefined}
   banner={reconsentStatus.required || deletionsWaiting.length > 0 ? banners : undefined}
   onSwitchWorkspace={(workspaceId: string) => {
     router.go({ workspaceId });
@@ -388,13 +383,13 @@
   containerId={shownContainerId(router.route)}
   meTime={router.route.kind === 'meTime'}
   timeHref={workspace.backend.time ? router.href({ meTime: true }) : undefined}
-  onOpenTime={openTime}
+  onOpenTime={openRoute({ meTime: true })}
   todayHub={{
     active:
       router.route.kind === 'todayHub' ||
       (Boolean(workspace.backend.course) &&
         (router.route.kind === 'learningToday' || router.route.kind === 'reviewsToday')),
-    onOpen: openTodayHub,
+    onOpen: openRoute({ todayHub: true }),
   }}
   graph={workspace.backend.graph
     ? { active: router.route.kind === 'graph', onOpen: openPage('graph') }
@@ -429,12 +424,17 @@
   autoLocale={browserLocale()}
   onChooseLanguage={(setting: string) => void chooseLanguage(setting)}
   onSignOut={account ? onSignOut : undefined}
-  onChangePassword={account
-    ? (oldPassword: string, newPassword: string) =>
-        signedIn(async () => {
-          await account.changePassword(oldPassword, newPassword);
-          await passwordChanged(workspace, newPassword);
-        })
+  passwordChange={account
+    ? {
+        change: (oldPassword: string, newPassword: string) =>
+          signedIn(async () => {
+            await account.changePassword(oldPassword, newPassword);
+            davTokensRefreshKey += 1;
+            await passwordChanged(workspace, newPassword);
+          }),
+        readDavTokenCount: () =>
+          signedIn(() => account.davTokens().then((api) => api.list().then((list) => list.length))),
+      }
     : undefined}
   accountSettings={privacy ? accountSettings : undefined}
   bind:settingsOpen={

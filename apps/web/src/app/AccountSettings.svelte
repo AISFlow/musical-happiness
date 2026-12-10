@@ -73,6 +73,8 @@
     onDelete: (username: string, password: string, immediate?: boolean) => Promise<void>;
     /** The reader left the organization. */
     onLeft: (orgId: string) => void;
+    /** Bumped after an account action that revokes every WebDAV device token. */
+    davTokensRefreshKey?: number | undefined;
   }
 
   let {
@@ -89,6 +91,7 @@
     securityAsked = false,
     onDelete,
     onLeft,
+    davTokensRefreshKey,
   }: Props = $props();
 
   let organizations = $state.raw<UserOrganization[]>([]);
@@ -188,6 +191,7 @@
     workspaces={tokenWorkspaces(workspace.workspaces)}
     hasOwnSpace={workspace.workspaces.some(isOwnSpace)}
     origin={location.origin}
+    refreshKey={davTokensRefreshKey}
   />
   <LazyView chunk={zoteroPluginChunk}>
     {#snippet children(ZoteroPluginSection)}
