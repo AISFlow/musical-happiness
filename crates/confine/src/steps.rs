@@ -1,13 +1,10 @@
 //! What the child shuts itself out of, besides the limits of its resources
-//! ([`super::rlimit`]): the descriptors it was left, life after the server, files, the
+//! ([`crate::rlimit`]): the descriptors it was left, life after the server, files, the
 //! network, the metadata of files and other processes. The child takes the steps in
-//! the order [`super::serve`] gives, each before what it guards against could happen.
+//! the order [`crate::Steps`] gives, each before what it guards against could happen.
 //!
 //! Linux only. Elsewhere the steps do nothing and the child is held to the limits of
 //! its resources alone.
-
-#[cfg(target_os = "linux")]
-mod seccomp;
 
 use std::io;
 
@@ -25,12 +22,13 @@ use landlock::{
 ///
 /// Fails on a kernel older than 5.9, which has no `close_range`.
 #[cfg(target_os = "linux")]
-pub(super) fn close_inherited() -> io::Result<()> {
+pub(crate) fn close_inherited() -> io::Result<()> {
     // SAFETY: `close_range` takes three integers and touches no memory of this process.
-    // The descriptors it closes have no owner here: `run_if_child` and `run_if_probe`,
-    // the only callers, run first in `main`, before anything opens a file (their doc
-    // says so), so every descriptor above 2 is one the process was started with, and no
-    // `File`, `OwnedFd` or other owner holds it.
+    // The descriptors it closes have no owner here: `Steps::begin`, the only caller, is
+    // called by the children's own entries (`run_if_child` and `run_if_probe` of the
+    // readers' crates) first in `main`, before anything opens a file (their doc and
+    // `Steps::begin`'s say so), so every descriptor above 2 is one the process was
+    // started with, and no `File`, `OwnedFd` or other owner holds it.
     let closed = unsafe { libc::syscall(libc::SYS_close_range, 3_u32, u32::MAX, 0_u32) };
     if closed == 0 {
         Ok(())
@@ -48,14 +46,14 @@ pub(super) fn close_inherited() -> io::Result<()> {
 /// [`is_parent`] closes the window before it.
 ///
 /// The signal follows the thread that spawned the child, not its process: it comes when
-/// that thread ends, and the extractor starts its children on a thread of its own that
-/// lasts as long as it ([`crate::Extractor`]).
+/// that thread ends, and a parent starts its children on a thread of its own that lasts
+/// as long as it ([`crate::Starter`]).
 ///
 /// # Errors
 ///
 /// Fails if the kernel refuses it.
 #[cfg(target_os = "linux")]
-pub(super) fn die_with_parent() -> io::Result<()> {
+pub(crate) fn die_with_parent() -> io::Result<()> {
     rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::Kill))?;
     Ok(())
 }
@@ -63,7 +61,7 @@ pub(super) fn die_with_parent() -> io::Result<()> {
 /// Whether `parent`, the process that wrote the request, is this process's parent still.
 /// If it ended before the death signal was set, this process was handed to another
 /// (init, or a subreaper) and would outlive it.
-pub(super) fn is_parent(parent: u32) -> bool {
+pub(crate) fn is_parent(parent: u32) -> bool {
     std::os::unix::process::parent_id() == parent
 }
 
@@ -76,7 +74,7 @@ pub(super) fn is_parent(parent: u32) -> bool {
 /// Fails if the kernel refuses either: a kernel that has Landlock and will not apply
 /// it is a host this crate does not know, and the child does not read there.
 #[cfg(target_os = "linux")]
-pub(super) fn shut_out() -> io::Result<Option<u8>> {
+pub(crate) fn shut_out() -> io::Result<Option<u8>> {
     rustix::thread::set_no_new_privs(true)?;
     let status = landlock().map_err(io::Error::other)?;
     Ok(enforced_abi(&status))
@@ -88,8 +86,8 @@ pub(super) fn shut_out() -> io::Result<Option<u8>> {
 ///
 /// Fails if the kernel refuses it: the child does not read without it.
 #[cfg(target_os = "linux")]
-pub(super) fn filter() -> io::Result<()> {
-    seccomp::load()
+pub(crate) fn filter() -> io::Result<()> {
+    crate::seccomp::load()
 }
 
 /// Handles every right Landlock has over files and TCP, and both of its scopes (the
@@ -135,24 +133,24 @@ fn enforced_abi(status: &RestrictionStatus) -> Option<u8> {
 
 /// Nothing is closed off Linux.
 #[cfg(not(target_os = "linux"))]
-pub(super) fn close_inherited() -> io::Result<()> {
+pub(crate) fn close_inherited() -> io::Result<()> {
     Ok(())
 }
 
 /// No death signal off Linux.
 #[cfg(not(target_os = "linux"))]
-pub(super) fn die_with_parent() -> io::Result<()> {
+pub(crate) fn die_with_parent() -> io::Result<()> {
     Ok(())
 }
 
 /// No Landlock off Linux.
 #[cfg(not(target_os = "linux"))]
-pub(super) fn shut_out() -> io::Result<Option<u8>> {
+pub(crate) fn shut_out() -> io::Result<Option<u8>> {
     Ok(None)
 }
 
 /// No filter off Linux.
 #[cfg(not(target_os = "linux"))]
-pub(super) fn filter() -> io::Result<()> {
+pub(crate) fn filter() -> io::Result<()> {
     Ok(())
 }

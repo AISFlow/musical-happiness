@@ -1,10 +1,13 @@
 //! An Anki deck through the hub: the importer's own FSRS cards with their schedules, the
 //! media in a private course and a card's medium its source; a second import skipping
 //! what is held; and, refused before anything is stored, a plan without FSRS, a view in a
-//! table's place and Anki 2.1.50's own format.
+//! table's place, Anki 2.1.50's own format, and collections whose b-trees share their
+//! pages, which the reader's child refuses while the server goes on.
 
+use std::io::{Cursor, Write as _};
+
+use fvoci_anki_collection::fixtures::{database, quoted, shared_btree, shared_overflow};
 use fvoci_model::fsrs::{FsrsCardList, FsrsSourceJump};
-use fvoci_model::new_id;
 use serde_json::json;
 
 use super::{commit, count_rows, inspect, upload, zip_of};
@@ -26,31 +29,21 @@ const DECKS: &str = r#"{"1":{"name":"Default"},"10":{"name":"한국어 어휘"}}
 /// A collection written as `schema` (Anki's own unless a test gives another): a basic
 /// note reviewed far into the future with an image, and a cloze note of two new cards.
 fn collection(schema: &str) -> Vec<u8> {
-    let dir = std::env::temp_dir().join(format!("fvoci-apkg-{}", new_id()));
-    std::fs::create_dir_all(&dir).expect("a temp dir");
-    let path = dir.join("collection.anki2");
-    let conn = rusqlite::Connection::open(&path).expect("a collection to write");
-    conn.execute_batch(schema).expect("the schema");
-    if schema == SCHEMA {
-        conn.execute(
-            "INSERT INTO col VALUES (1, ?1, 0, 0, 11, 0, 0, 0, '{}', ?2, ?3, '{}', '{}')",
-            rusqlite::params![CREATED, MODELS, DECKS],
-        )
-        .expect("col");
-        let due_day = (NOW_SECS - CREATED) / 86_400 + 3_000;
-        conn.execute_batch(&format!(
-            "INSERT INTO notes VALUES (100, 'g1', 1, 0, 0, 'vocab', '고양이<img src=\"cat.jpg\">' || char(31) || 'cat', 0, 0, 0, '');
+    if schema != SCHEMA {
+        return database(schema);
+    }
+    let due_day = (NOW_SECS - CREATED) / 86_400 + 3_000;
+    database(&format!(
+        "{SCHEMA}
+         INSERT INTO col VALUES (1, {CREATED}, 0, 0, 11, 0, 0, 0, '{{}}', {models}, {decks}, '{{}}', '{{}}');
+         INSERT INTO notes VALUES (100, 'g1', 1, 0, 0, 'vocab', '고양이<img src=\"cat.jpg\">' || char(31) || 'cat', 0, 0, 0, '');
              INSERT INTO notes VALUES (200, 'g2', 2, 0, 0, '', '{{{{c1::서울}}}}은 {{{{c2::한국}}}}의 수도' || char(31) || '', 0, 0, 0, '');
              INSERT INTO cards VALUES (1000, 100, 10, 0, 0, 0, 2, 2, {due_day}, 120, 2300, 12, 1, 0, 0, 0, 0, '');
              INSERT INTO cards VALUES (2000, 200, 10, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, '');
-             INSERT INTO cards VALUES (2001, 200, 10, 1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, '');"
-        ))
-        .expect("rows");
-    }
-    drop(conn);
-    let bytes = std::fs::read(&path).expect("bytes");
-    std::fs::remove_dir_all(&dir).expect("the deck's temp dir is removed");
-    bytes
+             INSERT INTO cards VALUES (2001, 200, 10, 1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, '');",
+        models = quoted(MODELS),
+        decks = quoted(DECKS),
+    ))
 }
 
 pub(crate) fn sample_apkg() -> Vec<u8> {
@@ -315,5 +308,67 @@ async fn the_media_course_goes_to_the_trash_and_back_and_is_purged_without_the_c
         "a purge keeps them too"
     );
     assert!(!source_open(&ts.client, &card).await);
+    ts.teardown().await;
+}
+
+/// A package of `collection` stored, not deflated: the ratio of a crafted file's pages
+/// would trip the archive's guard first.
+fn stored_package(collection: &[u8]) -> Vec<u8> {
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    writer
+        .start_file("collection.anki2", options)
+        .expect("the entry");
+    writer.write_all(collection).expect("its bytes");
+    writer.finish().expect("a package").into_inner()
+}
+
+/// The copies of collections left in the server's temporary directory.
+fn copies_left(ts: &crate::common::TestServer) -> usize {
+    std::fs::read_dir(ts.app.config().tmp_dir()).map_or(0, |entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("anki-"))
+            .count()
+    })
+}
+
+/// R2 N1 and R1's shared overflow pages: read in the server, the first held a core and
+/// an import slot for days, the second some 10 GiB. Read in the child, each is refused
+/// at once, as its inspection and as its commit; the member is told the deck could not
+/// be read, the slot is free for the member's next import (one at a time), and no copy
+/// is left.
+#[tokio::test]
+async fn collections_whose_pages_are_shared_are_refused_by_the_child_and_the_server_goes_on() {
+    let ts = Setup::native().start().await.init_basic().await;
+    for (name, collection, said) in [
+        (
+            "shared-btree.apkg",
+            shared_btree(5),
+            "cards table is damaged",
+        ),
+        (
+            "shared-overflow.apkg",
+            shared_overflow(2_000, 50),
+            "pages are shared",
+        ),
+    ] {
+        let upload_id = upload(&ts.client, name, &stored_package(&collection)).await;
+        let inspected = inspect(&ts.client, &upload_id).await;
+        let committed = commit(&ts.client, &json!({ "uploadId": upload_id })).await;
+        for refused in [inspected, committed] {
+            refused.check_bad_request();
+            let message = refused.error_message();
+            assert!(
+                message.contains("could not be read") && message.contains(said),
+                "{message}"
+            );
+        }
+    }
+    let upload_id = upload(&ts.client, "vocab.apkg", &sample_apkg()).await;
+    inspect(&ts.client, &upload_id).await.check_ok();
+    assert_eq!(copies_left(&ts), 0, "no copy of a collection is left");
+    assert_eq!(count_rows(&ts, "fsrs_cards").await, 0);
     ts.teardown().await;
 }

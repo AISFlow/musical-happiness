@@ -16,7 +16,9 @@
 
 use std::io;
 
-use super::{ChildError, Confine, Output, serve};
+use fvoci_confine::Confine;
+
+use super::{ChildError, Output, serve};
 use crate::page::PageNumber;
 use crate::wire;
 

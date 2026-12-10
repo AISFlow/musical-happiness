@@ -1334,6 +1334,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "fvoci-anki-collection"
+version = "0.1.0"
+dependencies = [
+ "fvoci-anki-collection",
+ "fvoci-confine",
+ "fvoci-model",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "fvoci-collab"
 version = "0.1.0"
 dependencies = [
@@ -1343,6 +1358,17 @@ dependencies = [
  "serde_json",
  "thiserror",
  "yrs",
+]
+
+[[package]]
+name = "fvoci-confine"
+version = "0.1.0"
+dependencies = [
+ "landlock",
+ "libc",
+ "rustix",
+ "seccompiler",
+ "tokio",
 ]
 
 [[package]]
@@ -1369,6 +1395,7 @@ name = "fvoci-pdf-text"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "fvoci-confine",
  "fvoci-pdf-text",
  "landlock",
  "libc",
@@ -1399,6 +1426,7 @@ dependencies = [
  "form_urlencoded",
  "futures-util",
  "fvoci-analyzer",
+ "fvoci-anki-collection",
  "fvoci-collab",
  "fvoci-model",
  "fvoci-pdf-text",
@@ -1422,7 +1450,6 @@ dependencies = [
  "quick-xml 0.41.0",
  "rcgen",
  "reqwest",
- "rusqlite",
  "rustls-webpki",
  "serde",
  "serde_json",

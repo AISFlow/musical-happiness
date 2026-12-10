@@ -66,7 +66,7 @@ pub(crate) async fn ready(app: &App) {
 impl App {
     /// Sandboxed child-process PDF text extractor (`fvoci-pdf-text`).
     pub fn pdf_extractor(&self) -> &fvoci_pdf_text::Extractor {
-        &self.inner.pdf_extractor
+        &self.inner.readers.pdf
     }
 }
 

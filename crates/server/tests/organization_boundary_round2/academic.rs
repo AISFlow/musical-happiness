@@ -62,22 +62,14 @@ fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 fn deck() -> Vec<u8> {
-    let dir = std::env::temp_dir().join(format!("fvoci-round2-apkg-{}", fvoci_model::new_id()));
-    std::fs::create_dir_all(&dir).expect("a temp dir");
-    let path = dir.join("collection.anki2");
-    let conn = rusqlite::Connection::open(&path).expect("a collection");
-    conn.execute_batch(
+    let bytes = fvoci_anki_collection::fixtures::database(
         r#"CREATE TABLE col (crt integer, models text, decks text);
            CREATE TABLE notes (id integer, mid integer, tags text, flds text);
            CREATE TABLE cards (id integer, nid integer, did integer, ord integer, type integer, queue integer, due integer, ivl integer, factor integer, reps integer, lapses integer);
            INSERT INTO col VALUES (1700000000, '{"1":{"type":0,"flds":[{"name":"Front","ord":0},{"name":"Back","ord":1}],"tmpls":[{"qfmt":"{{Front}}","afmt":"{{Back}}","ord":0}]}}', '{"1":{"name":"A deck"}}');
            INSERT INTO notes VALUES (1, 1, '', 'Organization A front' || char(31) || 'back');
            INSERT INTO cards VALUES (1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0);"#,
-    )
-    .expect("the deck");
-    drop(conn);
-    let bytes = std::fs::read(&path).expect("bytes");
-    std::fs::remove_dir_all(&dir).expect("the deck's temp dir is removed");
+    );
     zip_of(&[("collection.anki2", &bytes)])
 }
 

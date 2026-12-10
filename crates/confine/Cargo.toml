@@ -1,0 +1,22 @@
+[package]
+name = "fvoci-confine"
+description = "What confines a child process that reads a file a tenant sent: its descriptors, its death with its parent, its limits, Landlock and a filter of system calls"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio = { workspace = true, features = ["rt", "sync"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+rustix.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock.workspace = true
+seccompiler.workspace = true
+
+[lints]
+workspace = true

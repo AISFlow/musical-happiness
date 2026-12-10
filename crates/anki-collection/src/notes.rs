@@ -6,15 +6,26 @@
 //! ahead a bounded window only: an entity's `;` within [`MAX_ENTITY_BYTES`], a sound's `]`
 //! within [`MAX_SOUND_NAME_BYTES`]; a field is cut to [`MAX_FIELD_BYTES`] before it is
 //! read, so that reading a note costs at most what the cut field does.
+//!
+//! The child reads each field of a note as text once ([`note_sides`]), keeping what a
+//! card keeps of it; the parent puts a card's sides together from them ([`card_sides`]).
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use super::collection::{MAX_NOTE_BYTES, NoteType};
+use crate::collection::{NoteType, Side};
 
 /// The most characters of a template read.
 const MAX_TEMPLATE_CHARS: usize = 64 * 1024;
 /// The most bytes of a field's HTML read: what a note's fields and tags may have.
-const MAX_FIELD_BYTES: usize = MAX_NOTE_BYTES;
+const MAX_FIELD_BYTES: usize = 256 * 1024;
+/// The most bytes of a side's text put together from its fields: a side keeps
+/// `FSRS_CARD_TEXT_MAX_CHARS` characters of up to four bytes, so that many fields of a
+/// note cost a card no more than its side keeps.
+const MAX_JOINED_BYTES: usize = fvoci_model::fsrs::FSRS_CARD_TEXT_MAX_CHARS * 4;
+/// The longest name of a medium kept: a longer one is no name a file may have
+/// (`fvoci_model::MAX_SENT_FILENAME_BYTES`), and is left out of the field's media.
+pub(crate) const MAX_MEDIUM_NAME_BYTES: usize = fvoci_model::MAX_SENT_FILENAME_BYTES;
 /// The most bytes of an entity, `&` and `;` included (`&#x10FFFF;` is 10).
 const MAX_ENTITY_BYTES: usize = 13;
 /// The most bytes of a sound's name looked through for its `]`.
@@ -30,16 +41,10 @@ const SPECIAL: [&str; 7] = [
     "CardFlag",
 ];
 
-/// A side of a card: its text and the media files it names.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Side {
-    pub(crate) text: String,
-    pub(crate) media: Vec<String>,
-}
-
 /// The two sides of the card of template `ord` of a note of `kind` whose fields read as
-/// `fields` ([`note_sides`]), and for a cloze card its cloze field's text.
-pub(crate) fn card_sides(kind: &NoteType, fields: &[Side], ord: i64) -> (Side, Side) {
+/// `fields` (`note_sides`), and for a cloze card its cloze field's text.
+#[must_use]
+pub fn card_sides(kind: &NoteType, fields: &[Side], ord: i64) -> (Side, Side) {
     let field = |name: &str| {
         kind.fields
             .iter()
@@ -72,13 +77,15 @@ pub(crate) fn card_sides(kind: &NoteType, fields: &[Side], ord: i64) -> (Side, S
 
 /// Each field of a note read as text once, for all of its cards: its first
 /// [`MAX_FIELD_BYTES`] read, at most `max_chars` of the text kept (what a side keeps; past
-/// that a card's side is cut anyway) and the media it names, so that many cards of one
-/// large note cost what the note does.
-pub(crate) fn note_sides(fields: &[String], max_chars: usize) -> Vec<Side> {
+/// that a card's side is cut anyway) and the first `max_media` media it names, each once
+/// (one more than a card shows: a card shows the first of its fields' in order), so that
+/// many cards of one large note cost what the note does.
+#[must_use]
+pub(crate) fn note_sides(fields: &[&str], max_chars: usize, max_media: usize) -> Vec<Side> {
     fields
         .iter()
         .map(|html| {
-            let mut side = field_text(first_bytes(html, MAX_FIELD_BYTES));
+            let mut side = field_text(first_bytes(html, MAX_FIELD_BYTES), max_media);
             if let Some((cut, _)) = side.text.char_indices().nth(max_chars) {
                 side.text.truncate(cut);
             }
@@ -103,16 +110,20 @@ fn side_of(field: Option<&Side>) -> Side {
     field.cloned().unwrap_or_default()
 }
 
+/// The fields of a side, one after another: their text, up to [`MAX_JOINED_BYTES`] (more
+/// than a card's side keeps, which the caller cuts), and all their media.
 fn joined(fields: &[&Side]) -> Side {
     let mut side = Side::default();
     for read in fields {
         if read.text.is_empty() {
             continue;
         }
-        if !side.text.is_empty() {
-            side.text.push('\n');
+        if side.text.len() < MAX_JOINED_BYTES {
+            if !side.text.is_empty() {
+                side.text.push('\n');
+            }
+            side.text.push_str(&read.text);
         }
-        side.text.push_str(&read.text);
         side.media.extend(read.media.iter().cloned());
     }
     side
@@ -157,9 +168,9 @@ pub(crate) fn field_names(template: &str, typed: TypedAnswer) -> Vec<String> {
     names
 }
 
-/// A field's HTML read as text, with the media it names.
-pub(crate) fn field_text(html: &str) -> Side {
-    let mut side = Side::default();
+/// A field's HTML read as text, with the first `max_media` media it names, each once.
+pub(crate) fn field_text(html: &str, max_media: usize) -> Side {
+    let mut media = Media::new(max_media);
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     let mut hidden: Option<&'static str> = None;
@@ -182,7 +193,7 @@ pub(crate) fn field_text(html: &str) -> Side {
             let end = rest.find('>').map_or(rest.len(), |at| at + 1);
             let tag = &rest[..end];
             rest = &rest[end..];
-            hidden = read_tag(tag, hidden, &mut out, &mut side.media);
+            hidden = read_tag(tag, hidden, &mut out, &mut media);
         } else if rest.starts_with('&') {
             let (text, used) = entity(rest);
             if hidden.is_none() {
@@ -192,7 +203,7 @@ pub(crate) fn field_text(html: &str) -> Side {
         } else if let Some((name, after)) = sound(rest, &mut next_close) {
             if hidden.is_none() {
                 let _ = write!(out, "[소리: {}]", name.trim());
-                side.media.push(name.trim().to_owned());
+                media.push(name.trim());
             }
             rest = after;
         } else {
@@ -203,8 +214,38 @@ pub(crate) fn field_text(html: &str) -> Side {
             rest = &rest[1..];
         }
     }
-    side.text = tidy(&out);
-    side
+    Side {
+        text: tidy(&out),
+        media: media.names,
+    }
+}
+
+/// The media a field names, each once, the first so many of them.
+struct Media {
+    names: Vec<String>,
+    seen: HashSet<String>,
+    most: usize,
+}
+
+impl Media {
+    fn new(most: usize) -> Self {
+        Self {
+            names: Vec::new(),
+            seen: HashSet::new(),
+            most,
+        }
+    }
+
+    /// Keeps `name` if it is new, no longer than a file's name may be sent, and fewer
+    /// than the most are kept.
+    fn push(&mut self, name: &str) {
+        if self.names.len() < self.most
+            && name.len() <= MAX_MEDIUM_NAME_BYTES
+            && self.seen.insert(name.to_owned())
+        {
+            self.names.push(name.to_owned());
+        }
+    }
 }
 
 /// The name of the `[sound:name]` `text` begins with and the text after it, its `]`
@@ -257,7 +298,7 @@ fn read_tag(
     tag: &str,
     hidden: Option<&'static str>,
     out: &mut String,
-    media: &mut Vec<String>,
+    media: &mut Media,
 ) -> Option<&'static str> {
     let inner = tag.trim_start_matches('<').trim_end_matches('>').trim();
     let closing = inner.starts_with('/');
@@ -282,7 +323,7 @@ fn read_tag(
         "img" if !closing => {
             if let Some(source) = attribute(inner, "src") {
                 let _ = write!(out, "[이미지: {source}]");
-                media.push(source);
+                media.push(&source);
             }
         }
         _ => {}

@@ -3,36 +3,28 @@
 //!
 //! It is a boundary of authority as well as of resources: a PDF that takes over the
 //! reader finds a process that can reach nothing but its own pipes. The child confines
-//! itself in five steps ([`serve`]), each before what it guards against could happen:
-//!
-//! 1. it closes every descriptor above 2, first thing ([`confine::close_inherited`]);
-//! 2. it has the kernel kill it when its parent ends, and ends if its parent is not the
-//!    process that wrote the request ([`confine::die_with_parent`]);
-//! 3. it holds itself to the limits of the request ([`rlimit::hold`]) and to no new
-//!    process ([`rlimit::no_new_processes`]);
-//! 4. once the PDF is read: no new privileges, and Landlock shuts it out of every file,
-//!    of TCP and of other processes ([`confine::shut_out`]);
-//! 5. a filter of system calls lets through what reading needs of the kernel and kills
-//!    the child at any other call ([`confine::filter`]).
+//! itself in the five steps of `fvoci-confine` ([`Steps`]), each before what it guards
+//! against could happen ([`serve`]): it closes the descriptors it was left and arranges
+//! to die with its parent first thing, holds itself to the limits of the request before
+//! it reads a byte of the PDF, and once the PDF is read shuts itself out of everything
+//! but its memory and its pipes (Landlock, then a filter of system calls).
 //!
 //! Only then does it hand the PDF to the reader ([`read`], the one module that names
 //! the PDF library). Its standard error goes nowhere: the parent starts it with an
-//! empty environment and reads only its answer. Steps 1, 2, 4 and 5 are Linux's.
+//! empty environment and reads only its answer.
 //!
 //! Started with [`CONFINEMENT_ARGUMENT`] after its own, the child takes the same steps
 //! and, in place of reading, reports what held ([`crate::Confinement`]).
 
-pub(crate) mod confine;
 #[cfg(all(feature = "test-util", target_os = "linux"))]
 pub(crate) mod probe;
 mod read;
-mod rlimit;
 
 use std::io::{self, BufWriter, Read, StdoutLock, Write};
 
+use fvoci_confine::{Confine, Confinement, Failure, Resources, Steps};
 use thiserror::Error;
 
-use crate::confinement::Confinement;
 use crate::page::PageNumber;
 use crate::wire::{self, ChildLimits, REQUEST_BYTES, Refusal, Request};
 
@@ -94,23 +86,6 @@ fn report_confinement(landlock_abi: Option<u8>, output: &mut Output<'_>) -> io::
     wire::write_end(output, None)
 }
 
-/// Which of the steps that close its authority the child takes: all of them, or (for
-/// the probe of this crate's tests alone, to show what each step closes) all but the
-/// filter, or none but the limits of its resources.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Confine {
-    Fully,
-    #[cfg_attr(
-        not(all(feature = "test-util", target_os = "linux")),
-        expect(
-            dead_code,
-            reason = "only the probe of the tests leaves the filter out"
-        )
-    )]
-    Unfiltered,
-    ResourcesOnly,
-}
-
 /// The child's output: its standard output, buffered.
 pub(crate) type Output<'stdout> = BufWriter<StdoutLock<'stdout>>;
 
@@ -121,51 +96,38 @@ fn serve(
     confine: Confine,
     reader: impl FnOnce(Vec<u8>, &ChildLimits, Option<u8>, &mut Output<'_>) -> io::Result<()>,
 ) -> Result<(), ChildError> {
-    let fully = confine != Confine::ResourcesOnly;
     // Steps 1 and 2, before anything else; a failure is answered once the answer begins.
-    let early = if fully {
-        confine::close_inherited().and_then(|()| confine::die_with_parent())
-    } else {
-        Ok(())
-    };
+    let steps = Steps::begin(confine);
     let mut input = io::stdin().lock();
     let mut output = BufWriter::new(io::stdout().lock());
     let mut header = [0; REQUEST_BYTES];
     input.read_exact(&mut header)?;
     let request = Request::decode(&header).ok_or(ChildError::Request)?;
-    if fully && !confine::is_parent(request.parent) {
+    if steps.orphaned(request.parent) {
         return Err(ChildError::Orphaned);
     }
     wire::write_start(&mut output)?;
-    if let Err(error) = early {
-        return refuse(&mut output, "confining the reader failed", &error);
-    }
-    if let Err(error) = rlimit::hold(&request.limits) {
-        return refuse(&mut output, "setting the limits failed", &error);
-    }
-    // Step 3's second half: no process or thread from here on.
-    if let Err(error) = fully.then(rlimit::no_new_processes).unwrap_or(Ok(())) {
-        return refuse(&mut output, "confining the reader failed", &error);
+    let resources = Resources {
+        address_space_bytes: request.limits.address_space_bytes,
+        cpu_seconds: request.limits.cpu_seconds,
+    };
+    if let Err(failure) = steps.hold(&resources) {
+        return refuse(&mut output, &failure);
     }
     let pdf = read_pdf(&mut input, request.pdf_bytes)?;
     // Steps 4 and 5: the PDF is read, and nothing but the pipes is left to reach.
-    let landlock_abi = match fully.then(confine::shut_out).unwrap_or(Ok(None)) {
+    let landlock_abi = match steps.shut() {
         Ok(abi) => abi,
-        Err(error) => return refuse(&mut output, "confining the reader failed", &error),
+        Err(failure) => return refuse(&mut output, &failure),
     };
-    if confine == Confine::Fully
-        && let Err(error) = confine::filter()
-    {
-        return refuse(&mut output, "confining the reader failed", &error);
-    }
     reader(pdf, &request.limits, landlock_abi, &mut output)?;
     output.flush()?;
     Ok(())
 }
 
-/// Answers that the child is unavailable: `what` failed with `error`.
-fn refuse(output: &mut Output<'_>, what: &str, error: &io::Error) -> Result<(), ChildError> {
-    let refusal = Refusal::Unavailable(format!("{what}: {error}"));
+/// Answers that the child is unavailable: a step of its confinement failed.
+fn refuse(output: &mut Output<'_>, failure: &Failure) -> Result<(), ChildError> {
+    let refusal = Refusal::Unavailable(failure.to_string());
     wire::write_refusal(output, &refusal)?;
     output.flush()?;
     Ok(())

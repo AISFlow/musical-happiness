@@ -12,8 +12,9 @@
 //! closes the descriptors it was left, arranges to die with its parent, and shuts
 //! itself out of everything but its memory and its pipes: a filter of system calls lets
 //! through only what reading needs and kills it at any other call, and Landlock stands
-//! behind the filter ([`Extractor::confinement`] says what holds on a host, as a child
-//! reports it). Whatever the child does, dies, hangs, writes garbage or writes too
+//! behind the filter (the steps are `fvoci-confine`'s, which the reader of an Anki
+//! deck's collection takes as well; [`Extractor::confinement`] says what holds on a
+//! host, as a child reports it). Whatever the child does, dies, hangs, writes garbage or writes too
 //! much, comes back as an [`ExtractError`], never as a panic of the caller; the pages a
 //! child wrote before it died or ran out of time come back, marked by how the reading
 //! ended ([`Truncation::Killed`], [`Truncation::TimedOut`]).
@@ -44,7 +45,6 @@
 compile_error!("fvoci-pdf-text starts its child with the process limits of Unix");
 
 mod child;
-mod confinement;
 mod error;
 mod extractor;
 mod limits;
@@ -56,9 +56,9 @@ mod wire;
 #[cfg(all(feature = "test-util", target_os = "linux"))]
 pub use child::probe::run_if_probe;
 pub use child::{ChildError, run_if_child};
-pub use confinement::Confinement;
-pub use error::{Death, ExtractError, ProtocolError};
+pub use error::{ExtractError, ProtocolError};
 pub use extractor::Extractor;
+pub use fvoci_confine::{Confinement, Death};
 pub use limits::Limits;
 pub use page::{Extraction, PageNumber, PageText, Truncation};
 pub use parent::ChildCommand;

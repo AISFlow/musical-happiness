@@ -1,8 +1,9 @@
-//! The filter of system calls the child loads last, before it hands the PDF to the
+//! The filter of system calls the child loads last, before it hands its file to the
 //! reader: the calls it lets through, and death (`SIGSYS`, [`crate::Death::ForbiddenCall`])
-//! at any other. Once the PDF is read the child is one thread computing on memory it
-//! has; what it needs of the kernel was measured, and the filter lets that through and
-//! nothing else:
+//! at any other. Once the file is read the child is one thread computing on memory it
+//! has (a PDF and its reader; a collection and SQLite on a database in memory, with
+//! temporary storage in memory and its randomness seeded before the filter); what it
+//! needs of the kernel was measured, and the filter lets that through and nothing else:
 //!
 //! * memory: `brk`, `mmap` (not executable), `munmap`, `mremap` and `madvise`;
 //! * its answer and its last words: `write` to its standard output and error alone;
@@ -18,10 +19,12 @@
 //! The set was measured with a tracer (`strace -f` does it) over the calls each child
 //! makes after the filter loads: the documents of a corpus read whole, each limit
 //! reached (the CPU time, the address space, the text, a deflate bomb), a refusal, a
-//! panic, an overflow of the stack, and this crate's tests, which run every reading in
-//! a confined child: a call the list misses kills the child, and fails them. A new
-//! version of the reader, of the standard library or of the C library is measured
-//! again.
+//! panic, an overflow of the stack, and the tests of each reader's crate, which run
+//! every reading in a confined child: a call the list misses kills the child, and fails
+//! them. SQLite's child needs no call the PDF reader's does not; its tests read honest
+//! collections, SQLite's statistics loaded with the schema, damaged b-trees, and a
+//! schema that runs SQLite out of its address space. A new version of a reader, of
+//! SQLite, of the standard library or of the C library is measured again.
 //!
 //! The tables are written by hand for each architecture the server runs on (`x86_64`;
 //! `aarch64` in production), the numbers checked against the C library's on each, and

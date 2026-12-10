@@ -1,6 +1,7 @@
-//! What confines the reader's child on this host, for the server to say when it starts.
-//! A child finds out, not the server: [`crate::Extractor::confinement`] starts one that
-//! takes every step a reading takes and reports what held as its one page.
+//! What confines a reader's child on this host, for the server to say when it starts.
+//! A child finds out, not the server: a reader's parent starts one that takes every step
+//! a reading takes and reports what held ([`Confinement::report`]), and reads the report
+//! back ([`Confinement::of_report`]).
 
 /// What confines the children on this host, as one of them reported it.
 ///
@@ -37,7 +38,8 @@ impl Confinement {
 
     /// What a child that took its steps says of them: on Linux, the ABI of Landlock's
     /// that held, if any.
-    pub(crate) fn report(landlock_abi: Option<u8>) -> String {
+    #[must_use]
+    pub fn report(landlock_abi: Option<u8>) -> String {
         if cfg!(target_os = "linux") {
             landlock_abi.map_or_else(
                 || format!("{FILTERED}{NO_LANDLOCK}"),
@@ -49,7 +51,8 @@ impl Confinement {
     }
 
     /// What a child's `report` says, if it is one.
-    pub(crate) fn of_report(report: &str) -> Option<Self> {
+    #[must_use]
+    pub fn of_report(report: &str) -> Option<Self> {
         if report == UNFILTERED {
             return Some(Self {
                 filtered: false,
