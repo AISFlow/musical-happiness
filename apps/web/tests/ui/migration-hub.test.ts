@@ -7,6 +7,7 @@ import MigrationHubScreen, {
 import SoftLandingLaunchpad from '$lib/features/migration-hub/SoftLandingLaunchpad.svelte';
 import { SOURCE_PILL_ORDER } from '$lib/features/migration-hub/concept-bridge.ts';
 import type { ContainerPlace } from '$lib/logic/urls.ts';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import { BackendError } from '$lib/state/backend.ts';
 import type { PreparedMigrationUpload } from '$lib/state/migration-types.ts';
 
@@ -384,7 +385,7 @@ describe('Soft-Landing Migration Wizard Hub (/w/{workspaceId}/migrate)', () => {
     // First commit rejects with 429 -> Step 2 preview stays mounted so the user can retry.
     await fireEvent.click(screen.getByTestId('migration-commit-button'));
     await waitFor(() => {
-      expect(screen.getByTestId('migration-error')).toHaveTextContent('an import is running');
+      expect(screen.getByTestId('migration-error')).toHaveTextContent(m.import_problem_busy());
     });
     expect(screen.getByTestId('migration-preview-step')).toBeInTheDocument();
 

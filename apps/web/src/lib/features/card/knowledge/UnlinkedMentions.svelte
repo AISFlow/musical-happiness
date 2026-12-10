@@ -13,7 +13,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { findMention } from '$lib/logic/title-links.ts';
   import type { UnlinkedMention } from '$lib/state/knowledge-types.ts';
-  import { isBackendError } from '$lib/state/problems.ts';
+  import { problemLine } from '$lib/state/problem-line.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import type { LinkedBlock } from '$lib/state/references.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -52,7 +52,7 @@
       const mentions = await knowledge.unlinkedMentions(workspace.info?.id ?? '', blockId);
       if (here) found = mentions;
     } catch (error) {
-      if (here) problem = isBackendError(error) ? error.message : String(error);
+      if (here) problem = problemLine(error, m.knowledge_unlinked_failed);
     } finally {
       if (here) reading = false;
     }
@@ -98,9 +98,7 @@
       onlinked?.(linked);
     } catch (error) {
       if (here) {
-        problem = m.knowledge_mention_not_linked({
-          detail: isBackendError(error) ? error.message : String(error),
-        });
+        problem = problemLine(error, m.knowledge_mention_not_linked);
       }
     } finally {
       if (here) linking = undefined;

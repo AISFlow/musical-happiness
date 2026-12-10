@@ -39,7 +39,7 @@ it('sends addresses separately with the existing token and acknowledges queuing'
     ['one@example.test', 'two@example.test'],
     'ko',
   );
-  expect(await screen.findByRole('status')).toHaveTextContent('Invitation mail queued');
+  expect(await screen.findByRole('status')).toHaveTextContent('The invitation mail is on its way');
   expect(screen.getByLabelText('Email invitation to')).toHaveAccessibleDescription(
     'Each person receives a link of their own.',
   );

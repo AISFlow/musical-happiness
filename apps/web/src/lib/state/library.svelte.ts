@@ -21,7 +21,9 @@ import type {
   PieceKind,
   RekeyedItem,
 } from './library-types.ts';
-import { isBackendError } from './problems.ts';
+import { m } from '$lib/i18n/paraglide/messages.js';
+
+import { problemLine } from './problem-line.ts';
 
 export type SelectedPaperRef =
   | {
@@ -441,13 +443,7 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   }, 10_000);
 }
 
+/** What a failed request of the library says to its reader (`problem-line.ts`). */
 export function describeError(error: unknown): string {
-  if (isBackendError(error)) {
-    const detail = error.message;
-    const reason = error.reason;
-    if (detail) return reason ? `${detail} (${reason})` : detail;
-    if (reason) return reason;
-    return `HTTP ${String(error.status)}`;
-  }
-  return error instanceof Error ? error.message : 'Request failed';
+  return problemLine(error, m.library_action_failed);
 }

@@ -15,6 +15,8 @@
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
   import { BackendError, isOwnSpace } from '$lib/state/backend.ts';
+  import { importProblem } from '$lib/state/import-problem.ts';
+  import { problemLine } from '$lib/state/problem-line.ts';
   import type {
     BridgeSourcePillKey,
     CommitMigrationResponse,
@@ -108,8 +110,7 @@
   }
 
   function formatError(error: unknown): string {
-    if (error instanceof BackendError && error.message) return error.message;
-    return m.app_problem_load();
+    return importProblem(error, (other) => problemLine(other, m.app_problem_import));
   }
 
   function keepsStagedUpload(error: unknown): boolean {

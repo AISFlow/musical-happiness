@@ -12,6 +12,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { saveBlob } from '$lib/save.ts';
   import { isBackendError } from '$lib/state/backend.ts';
+  import { problemLine } from '$lib/state/problem-line.ts';
   import type {
     SealVerification,
     WikiRevisions,
@@ -108,7 +109,7 @@
     if (isBackendError(error) && error.reason === 'plan_limit') {
       return m.wiki_rev_seal_plan_required();
     }
-    return error instanceof Error && error.message ? error.message : m.app_problem_load();
+    return problemLine(error, m.app_problem_load);
   }
 
   function runJoined<T>(write: () => Promise<T>): Promise<T> {

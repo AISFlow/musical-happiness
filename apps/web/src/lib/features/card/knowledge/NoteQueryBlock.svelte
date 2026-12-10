@@ -10,7 +10,7 @@
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { NoteQuery, NoteRow, NotesFound, PageProperty } from '$lib/state/knowledge-types.ts';
-  import { isBackendError } from '$lib/state/problems.ts';
+  import { problemLine } from '$lib/state/problem-line.ts';
 
   import { parseNoteQuery, type NoteQuestions } from './note-query-host.ts';
 
@@ -48,7 +48,7 @@
         },
         (error: unknown) => {
           if (asking.signal.aborted) return;
-          problem = isBackendError(error) ? error.message : String(error);
+          problem = problemLine(error, m.knowledge_note_query_failed);
         },
       );
     }, WAIT_MS);

@@ -111,7 +111,7 @@ test('emails an existing invitation to multiple recipients from people managemen
   await mailShot(page, 'member-invitation');
   await dialog.getByRole('button', { name: 'Send invitation email' }).click();
   await expect(dialog.getByTestId('invite-email-form').getByRole('status')).toContainText(
-    'Invitation mail queued',
+    'The invitation mail is on its way',
   );
   await expect
     .poll(
@@ -154,7 +154,7 @@ test('emails a guest invitation from the share dialog', async ({ page, baseURL }
   );
   await mailShot(page, 'guest-invitation');
   await share.getByRole('button', { name: 'Send invitation email' }).click();
-  await expect(share.getByRole('status')).toContainText('Invitation mail queued');
+  await expect(share.getByRole('status')).toContainText('The invitation mail is on its way');
   const received = async () =>
     (await inbox(baseURL)).find((mail) => mail.recipient === recipient)?.decoded ?? '';
   await expect.poll(received).toContain('/invite/');
