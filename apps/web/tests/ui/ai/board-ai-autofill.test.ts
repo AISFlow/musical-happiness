@@ -9,10 +9,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import BoardAiAutofillDialog from '$lib/features/ai/BoardAiAutofillDialog.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { createCard } from '$lib/logic/wire.ts';
-import type {
-  Assistant,
-  BoardAiAutofillInput,
-  BoardAiAutofillResult,
+import {
+  AI_AUTOFILL_OFFERED_OPTIONS_MAX,
+  type Assistant,
+  type BoardAiAutofillInput,
+  type BoardAiAutofillResult,
 } from '$lib/state/assistant.ts';
 import { BackendError } from '$lib/state/backend.ts';
 import { BoardStore } from '$lib/state/board.svelte.ts';
@@ -137,6 +138,36 @@ describe('BoardAiAutofillDialog', () => {
     });
     expect(await screen.findByTestId('ai-autofill-result')).toBeTruthy();
     expect(board.cards[0]?.fields.properties['p-text']).toBe('한 줄 핵심 요약');
+  });
+
+  it('says when a choice has more options than are offered to the model', async () => {
+    const { board } = makeBoard();
+    const many = Array.from({ length: AI_AUTOFILL_OFFERED_OPTIONS_MAX + 1 }, (_, n) => ({
+      id: `many-${n}`,
+      label: `옵션 ${n}`,
+      color: 'gray',
+    }));
+    const current = board.board;
+    if (!current) throw new Error('the board');
+    board.board = {
+      ...current,
+      cardProperties: [{ id: 'p-many', name: '많은 태그', type: 'multiSelect', options: many }],
+    };
+    render(BoardAiAutofillDialog, {
+      props: { open: true, board, cardIds: ['c1'], initialPropertyId: 'p-many' },
+    });
+    const note = await screen.findByTestId('ai-autofill-options-note');
+    expect(note).toHaveTextContent(String(AI_AUTOFILL_OFFERED_OPTIONS_MAX));
+    expect(note).toHaveTextContent(String(AI_AUTOFILL_OFFERED_OPTIONS_MAX + 1));
+    board.board = {
+      ...current,
+      cardProperties: [
+        { id: 'p-many', name: '많은 태그', type: 'multiSelect', options: many.slice(1) },
+      ],
+    };
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-autofill-options-note')).toBeNull();
+    });
   });
 
   it('surfaces rate-limit ProblemDetails calmly in an alert region', async () => {

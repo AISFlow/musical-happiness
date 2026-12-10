@@ -2919,6 +2919,7 @@
   "ai_autofill_stopped_none": "Stopped. Nothing was written.",
   "ai_autofill_stopped_partial": "Stopped. {written} cards were already being written and were filled; {unwritten} were not written.",
   "ai_autofill_limit_note": "Up to {max} cards can be filled at once.",
+  "ai_autofill_options_note": "Only the first {max} of this property’s {count} options are shown to the AI; the rest are never filled in.",
   "ai_autofill_no_properties": "No writable text or multi-select properties on this board.",
   "ai_autofill_status_updated": "Updated",
   "ai_autofill_status_skipped": "Skipped",

@@ -2919,6 +2919,7 @@
   "ai_autofill_stopped_none": "멈췄습니다. 아무것도 쓰지 않았습니다.",
   "ai_autofill_stopped_partial": "멈췄습니다. 이미 쓰고 있던 카드 {written}개는 채워졌고, {unwritten}개는 쓰지 않았습니다.",
   "ai_autofill_limit_note": "한 번에 최대 {max}개 카드까지 채울 수 있습니다.",
+  "ai_autofill_options_note": "이 속성의 선택지 {count}개 중 앞의 {max}개만 AI에 보여 줍니다. 나머지는 채워지지 않습니다.",
   "ai_autofill_no_properties": "채울 수 있는 텍스트 또는 다중 선택 속성이 없습니다.",
   "ai_autofill_status_updated": "채움",
   "ai_autofill_status_skipped": "건너뜀",
