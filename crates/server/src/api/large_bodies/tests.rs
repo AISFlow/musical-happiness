@@ -14,9 +14,11 @@ use axum::routing::post;
 use futures_util::stream;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 use tower::ServiceExt as _;
 
 use super::*;
+use crate::api::ClientGone;
 use crate::api::limits::{BodyLimit, limit_account_body};
 
 /// The largest body a route of the tests reads.
@@ -454,4 +456,28 @@ async fn a_large_body_that_keeps_coming_is_read_however_long_it_takes() {
     );
     assert!(started.elapsed() >= Duration::from_secs(80));
     assert_eq!(scene.bodies.held(), 0);
+}
+
+/// A large body whose client is gone gives its permit back at once, not after the pause
+/// it may take.
+#[tokio::test(start_paused = true)]
+async fn a_large_body_whose_client_is_gone_gives_its_permit_back_at_once() {
+    let scene = Scene::new(8, 2);
+    let gone = CancellationToken::new();
+    let (chunks, receiver) = mpsc::channel(1);
+    let mut left = declared("a", receiver);
+    left.extensions_mut().insert(ClientGone(gone.clone()));
+    let left = scene.spawn(left);
+    chunks
+        .send(Bytes::from(vec![b'x'; SMALL + 1]))
+        .await
+        .expect("taken");
+    scene.until_held(1).await;
+    let went = Instant::now();
+    gone.cancel();
+    scene.until_held(0).await;
+    assert_eq!(went.elapsed(), Duration::ZERO, "given back at once");
+    let (status, _, _) = left.await.expect("the request ends");
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    drop(chunks);
 }

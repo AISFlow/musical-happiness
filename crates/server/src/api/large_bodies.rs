@@ -12,7 +12,8 @@
 //! more than [`LARGE_BODY_IDLE`], or less than [`LARGE_BODY_RATE`] on average once
 //! [`LARGE_BODY_GRACE`] has passed, gives the permit back at once, and the request is
 //! answered 408 (`request_too_slow`). So the time a body may hold a permit follows its
-//! length, and a sender that stalls or drips holds one for seconds.
+//! length, and a sender that stalls or drips holds one for seconds; one whose client is
+//! gone ([`ClientGone`]) gives it back at once.
 //!
 //! One account holds at most `max_concurrent_large_bodies_per_account` permits, so that
 //! it cannot take the whole server's `max_concurrent_large_bodies`. A body that finds
@@ -24,7 +25,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
+use super::ClientGone;
 use super::limits::UNAUTHENTICATED_BODY_LIMIT;
 use crate::config::large_bodies::LargeBodySettings;
 use crate::error::AppError;
@@ -132,6 +135,8 @@ pub(crate) struct AccountBody {
     bodies: Arc<LargeBodies>,
     account: String,
     held: Option<Pace>,
+    /// Cancelled once the request's client is gone, where the request tells.
+    gone: Option<CancellationToken>,
 }
 
 /// A permit a body holds, and how the body has come since it took it.
@@ -153,7 +158,14 @@ impl AccountBody {
             bodies,
             account,
             held: None,
+            gone: None,
         }
+    }
+
+    /// Gives the permit back as soon as the request's client is gone, while the body is
+    /// still to come.
+    pub(crate) fn watch(&mut self, ClientGone(gone): &ClientGone) {
+        self.gone = Some(gone.clone());
     }
 
     /// Counts the body as read up to `length` bytes, as each piece comes: past 64 KiB it
@@ -187,9 +199,27 @@ impl AccountBody {
         Ok(())
     }
 
-    /// When the next piece of the body must have come: never while it holds no permit.
-    pub(crate) fn deadline(&self) -> Option<Instant> {
-        self.held.as_ref().map(Pace::deadline)
+    /// Waits for `piece`, the next piece of the body: while the body holds its permit, no
+    /// longer than its pace allows, nor once its client is gone.
+    ///
+    /// # Errors
+    ///
+    /// Returns 408 (`request_too_slow`) for a body that fell behind its pace, and 400 for
+    /// one whose client is gone.
+    pub(crate) async fn wait_for<T>(&self, piece: impl Future<Output = T>) -> Result<T, AppError> {
+        let Some(pace) = &self.held else {
+            return Ok(piece.await);
+        };
+        let paced = tokio::time::timeout_at(pace.deadline(), piece);
+        let Some(gone) = &self.gone else {
+            return paced.await.map_err(|_elapsed| AppError::request_too_slow());
+        };
+        tokio::select! {
+            piece = paced => piece.map_err(|_elapsed| AppError::request_too_slow()),
+            () = gone.cancelled() => Err(AppError::bad_request(
+                "the client went away before its request body came",
+            )),
+        }
     }
 
     /// Gives the permit back, as a body that is refused does before what is left of it

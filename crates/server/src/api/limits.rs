@@ -17,6 +17,7 @@ use axum::response::{IntoResponse, Response};
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt as _;
 
+use super::ClientGone;
 use super::large_bodies::{AccountBody, LargeBodies};
 use super::session::{claims_session, session_of};
 use crate::app::App;
@@ -132,6 +133,9 @@ pub(super) async fn limit_account_body(
     next: Next,
 ) -> Response {
     let (parts, body) = request.into_parts();
+    if let Some(gone) = parts.extensions.get::<ClientGone>() {
+        large.watch(gone);
+    }
     match read_body(&parts.headers, body, limit, Some(&mut large)).await {
         Ok(read) => {
             let answer = next.run(Request::from_parts(parts, Body::from(read))).await;
@@ -283,10 +287,8 @@ async fn read_body(
     let room = |length: u64| usize::try_from(length.min(limit)).unwrap_or(0);
     let mut read = BytesMut::with_capacity(room(declared.unwrap_or(0).min(small)));
     loop {
-        let chunk = match large.as_deref().and_then(AccountBody::deadline) {
-            Some(deadline) => tokio::time::timeout_at(deadline, stream.next())
-                .await
-                .map_err(|_elapsed| AppError::request_too_slow())?,
+        let chunk = match large.as_deref() {
+            Some(large) => large.wait_for(stream.next()).await?,
             None => stream.next().await,
         };
         let Some(chunk) = chunk else {

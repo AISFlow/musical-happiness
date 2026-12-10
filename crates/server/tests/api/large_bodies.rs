@@ -384,3 +384,35 @@ async fn a_large_body_that_stops_coming_gives_its_permit_back_in_seconds() {
     read_once_given_back(&other, &boards()).await;
     th.teardown().await;
 }
+
+/// A large body whose client leaves gives its permit back at once, well before the pause
+/// it may take.
+#[tokio::test]
+async fn a_large_body_whose_client_leaves_gives_its_permit_back_at_once() {
+    let th = Setup::native()
+        .configure(|config| config.large_bodies.max_concurrent_large_bodies = 1)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let other = th.add_user("other").await;
+    let token = th.client.token.clone();
+    let leaving = past_the_line(&th, &token, &boards(), 4 * SMALL).await;
+    check_busy(&until_busy(&other, &boards(), &board_of_length(2 * SMALL)).await);
+    drop(leaving);
+    let left = Instant::now();
+    let body = board_of_length(2 * SMALL);
+    loop {
+        let response = other.send_raw_body(Method::POST, &boards(), &body).await;
+        if response.status != StatusCode::TOO_MANY_REQUESTS {
+            check_read(&response);
+            break;
+        }
+        assert!(
+            left.elapsed() < Duration::from_secs(3),
+            "the permit was not given back when the client left"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    th.teardown().await;
+}
