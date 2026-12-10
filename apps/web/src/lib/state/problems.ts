@@ -5,7 +5,7 @@
  */
 /** The statuses the server answers an error with, as the contract lists them. */
 export const ERROR_STATUSES = [
-  400, 401, 403, 404, 405, 409, 412, 413, 416, 422, 429, 460, 500, 503, 507,
+  400, 401, 403, 404, 405, 408, 409, 412, 413, 416, 422, 429, 460, 500, 503, 507,
 ] as const;
 
 export type ErrorStatus = (typeof ERROR_STATUSES)[number];
@@ -55,6 +55,7 @@ const STATUS_PROBLEMS: Record<ErrorStatus, readonly [name: string, title: string
   403: ['forbidden', 'Forbidden'],
   404: ['not-found', 'Not found'],
   405: ['method-not-allowed', 'Method not allowed'],
+  408: ['request-timeout', 'Request timeout'],
   409: ['conflict', 'Conflict'],
   412: ['precondition-failed', 'Precondition failed'],
   413: ['payload-too-large', 'Payload too large'],

@@ -20,6 +20,7 @@ mod body;
 mod body_versions;
 mod booking_pages;
 mod bookmarks;
+mod bounded_form;
 mod calendar_feed;
 mod card_activity;
 mod card_comments;
@@ -62,6 +63,7 @@ mod invitations;
 mod items;
 mod journals;
 mod knowledge;
+mod large_bodies;
 mod library;
 pub(crate) mod library_sync;
 mod limits;
@@ -148,8 +150,7 @@ pub(crate) use limits::WEBSOCKET_MESSAGE_LIMIT;
 pub(crate) use session::{OptionalSession, RequiredSession, RightsSession};
 
 use limits::{
-    BodyLimit, SessionBodyLimit, UNAUTHENTICATED_BODY_LIMIT, limit_request_body,
-    limit_session_request_body,
+    SessionBodyLimit, UNAUTHENTICATED_BODY_LIMIT, limit_request_body, limit_session_request_body,
 };
 
 use crate::app::{App, Device};
@@ -244,7 +245,6 @@ fn routes() -> Routes {
         .merge(file_versions::routes())
         .merge(file_leases::routes())
         .merge(invitations::routes())
-        .merge(invitation_mail::routes())
         .merge(members::routes())
         .merge(notifications::routes())
         .merge(workspace_members::routes())
@@ -267,7 +267,6 @@ fn routes() -> Routes {
         .merge(knowledge::routes())
         .merge(graph::routes())
         .merge(search::routes())
-        .merge(content_search::routes())
         .merge(public_links::routes())
         .merge(board_forms::routes())
         .merge(booking_pages::routes())
@@ -332,10 +331,7 @@ fn unauthenticated_routes() -> OpenApiRouter<App> {
 /// `max_request_bytes` where a route takes JSON with a session, to less where no session is
 /// needed, none is claimed, or the claimed one does not exist. Uploads are outside them.
 pub fn router(app: &App) -> Router<App> {
-    let session_limit = SessionBodyLimit {
-        app: app.clone(),
-        limit: BodyLimit(app.config().max_request_bytes),
-    };
+    let session_limit = SessionBodyLimit::new(app);
     let routes = routes();
     let unauth_limit = from_fn_with_state(UNAUTHENTICATED_BODY_LIMIT, limit_request_body);
     let json = Router::from(routes.json).layer(from_fn_with_state(
@@ -343,8 +339,9 @@ pub fn router(app: &App) -> Router<App> {
         limit_session_request_body,
     ));
     let unauthenticated = Router::from(routes.unauthenticated).layer(unauth_limit.clone());
-    // Not behind the limits above: uploads and archives bound parts as they are read.
-    let uploads = Router::from(routes.uploads);
+    // Not behind the limits above: uploads and archives bound parts as they are read,
+    // and the header sections of a form are bounded before its parser reads them.
+    let uploads = Router::from(routes.uploads).layer(from_fn(bounded_form::bound_part_headers));
     // Shared boards are read with their read token alone; any session is ignored.
     let shared = Router::from(routes.shared).layer(unauth_limit);
     // Mail provider webhooks are signed, with no session.
@@ -363,7 +360,7 @@ pub fn router(app: &App) -> Router<App> {
         ))
         .merge(shared)
         .merge(mail_events)
-        .merge(routes.library_sync)
+        .merge(library_sync::bounded(routes.library_sync, &session_limit))
         // Enforce the limits above rather than Axum's default 2 MiB body cap.
         .layer(DefaultBodyLimit::disable())
         .route_layer(from_fn_with_state(app.clone(), guard_against_forgery))

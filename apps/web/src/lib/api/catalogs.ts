@@ -7,7 +7,9 @@ import type {
   Catalog,
   CatalogEntry,
   CatalogEntryPage,
+  CatalogCategory,
   CatalogEntryQuery,
+  CatalogPlacesImported,
   CatalogRecap,
   CatalogsApi,
   CreateCatalogEntryRequest,
@@ -19,6 +21,7 @@ import type {
 import type { Schemas } from './convert.ts';
 import type { Http, RequestOptions } from './http.ts';
 import { underWorkspace } from './requests.ts';
+import { fileForm } from './upload-name.ts';
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type All<T extends readonly true[]> = T;
@@ -32,6 +35,7 @@ export type CatalogTypesAgree = All<
     Same<PatchCatalogRequest, Schemas['PatchCatalog']>,
     Same<CreateCatalogEntryRequest, Schemas['CreateCatalogEntry']>,
     Same<PatchCatalogEntryRequest, Schemas['PatchCatalogEntry']>,
+    Same<CatalogPlacesImported, Schemas['CatalogPlacesImported']>,
   ]
 >;
 
@@ -169,6 +173,21 @@ export class ServerCatalogs implements CatalogsApi {
       '/catalog-recap',
       { workspaceId },
       signal ? { query, signal } : { query },
+    );
+  }
+
+  importPlaces(
+    workspaceId: string,
+    file: File,
+    target: { catalogId?: string | undefined; category?: CatalogCategory | undefined },
+  ): Promise<CatalogPlacesImported> {
+    const form = fileForm(file);
+    if (target.catalogId) form.set('catalogId', target.catalogId);
+    if (target.category) form.set('category', target.category);
+    return this.#ask<Schemas['CatalogPlacesImported']>(
+      '/catalogs/import-places',
+      { workspaceId },
+      { method: 'POST', form },
     );
   }
 }

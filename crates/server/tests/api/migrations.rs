@@ -855,22 +855,26 @@ async fn assert_pending_deletion_member_excluded(ts: &crate::common::TestServer,
 }
 
 /// A multipart inspection that declares no length is cut off at the file's limit and the
-/// form's allowance: a file at its limit passes, and the headers of a part after it that
-/// never end are not held past the allowance.
+/// form's allowance: parts each within their own bounds and a file at its limit are not
+/// read past the allowance.
 #[tokio::test]
 async fn a_chunked_multipart_inspection_is_cut_off_at_its_limit() {
     const CHUNK: usize = 64 * 1024;
     let ts = Setup::native().start().await.init_basic().await;
+    let note = format!(
+        "--cut\r\nContent-Disposition: form-data; name=\"note\"\r\nX: {}\r\n\r\n{}\r\n",
+        "p".repeat(15 * 1024),
+        "n".repeat(4000)
+    );
     let file_head =
         "--cut\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.json\"\r\n\r\n";
-    let next_head = "\r\n--cut\r\nContent-Disposition: form-data; name=\"note\"\r\nX: ";
     let piece = bytes::Bytes::from(vec![b'a'; CHUNK]);
-    // A file of 64 MiB, its limit, then 256 KiB of headers that never end: 128 KiB past
-    // the allowance, which only the route's cap on the body can see.
-    let chunks = std::iter::once(bytes::Bytes::from(file_head))
-        .chain(std::iter::repeat_n(piece.clone(), 1024))
-        .chain(std::iter::once(bytes::Bytes::from(next_head)))
-        .chain(std::iter::repeat_n(piece, 4))
+    // Seven notes, each header under the 16 KiB of a part's headers and each value under
+    // the 4 KiB of a field (136 KiB together), then a file of 64 MiB, its limit: past the
+    // allowance of 128 KiB, which only the route's cap on the body sees, within the file.
+    let chunks = std::iter::repeat_n(bytes::Bytes::from(note), 7)
+        .chain(std::iter::once(bytes::Bytes::from(file_head)))
+        .chain(std::iter::repeat_n(piece, 1024))
         .map(Ok::<_, std::io::Error>);
     let response = Client::send(
         ts.client

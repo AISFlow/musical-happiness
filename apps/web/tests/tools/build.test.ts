@@ -623,6 +623,27 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       }
     }
 
+    // (g3) The citations' previews are fetched apart: out of the shell and the pages that
+    // fetch them, the library's host out of every page.
+    for (const mod of [
+      '/repo/apps/web/src/app/CitationPreviews.svelte',
+      '/repo/apps/web/src/lib/editor/citation-intent.ts',
+      '/repo/apps/web/src/lib/features/library/CitationPreviewHost.svelte',
+    ]) {
+      for (const prefix of [
+        'static/WorkspaceShellHost-',
+        'static/WikiPage-',
+        'static/BoardPage-',
+      ]) {
+        const leaked = cleanGraph.map((node) =>
+          node.fileName.startsWith(prefix)
+            ? { ...node, moduleIds: [...node.moduleIds, mod] }
+            : node,
+        );
+        expect(verifyChunkIsolation(leaked)[0]).toContain(path.posix.basename(mod));
+      }
+    }
+
     // (h) FileVersionDiffDialog must remain lazy-split out of App, WorkspaceShellHost,
     // BoardPage, WikiPage, and FileViewer static closures.
     const diffDialogMod =
@@ -1195,6 +1216,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       'src/lib/features/shell/Sidebar.svelte',
       'src/lib/features/shell/SidebarPages.svelte',
       'src/lib/features/shell/AppShell.svelte',
+      'src/lib/editor/citation-intent.ts',
     ]) {
       const source = readFileSync(path.join(WEB_ROOT, relFile), 'utf8');
       expect(source, relFile).not.toContain('accounting-data');

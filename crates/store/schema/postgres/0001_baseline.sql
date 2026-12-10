@@ -5952,6 +5952,10 @@ CREATE TABLE library_ingest_jobs (
     skip_reason text,
     dead_letter_reason text,
     page_count integer,
+    -- What the pieces read are, told by the file's bytes: the pages of a PDF, or the
+    -- passages of an office document; and whether a bound cut the text kept.
+    piece_kind text,
+    truncated boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
     CONSTRAINT library_ingest_jobs_pkey PRIMARY KEY (org_id, id),
@@ -5962,7 +5966,7 @@ CREATE TABLE library_ingest_jobs (
     CONSTRAINT library_ingest_jobs_skip_reason_check CHECK (
         skip_reason IS NULL OR skip_reason IN (
             'encrypted', 'scanned_no_text', 'over_size', 'unsupported_format',
-            'os_junk', 'empty_file', 'not_a_pdf'
+            'os_junk', 'empty_file', 'not_a_pdf', 'plan_limit'
         )),
     CONSTRAINT library_ingest_jobs_attempts_check
         CHECK (attempts >= 0 AND max_attempts BETWEEN 1 AND 20),
@@ -5971,6 +5975,8 @@ CREATE TABLE library_ingest_jobs (
         CHECK (dead_letter_reason IS NULL OR char_length(dead_letter_reason) <= 1000),
     CONSTRAINT library_ingest_jobs_page_count_check
         CHECK (page_count IS NULL OR page_count >= 0),
+    CONSTRAINT library_ingest_jobs_piece_kind_check
+        CHECK (piece_kind IS NULL OR piece_kind IN ('page', 'passage')),
     CONSTRAINT library_ingest_jobs_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT library_ingest_jobs_dav_node_org_fkey
@@ -6103,6 +6109,53 @@ CREATE INDEX feedback_submissions_created_at_idx
     ON feedback_submissions (created_at DESC, id DESC);
 CREATE INDEX feedback_submissions_user_id_idx
     ON feedback_submissions (user_id) WHERE user_id IS NOT NULL;
+
+-- ============================================================================
+-- Wave 28A: citation keys of library items and inline `[@citekey]` citations
+-- ============================================================================
+
+-- A citation key is what `\cite{…}`, `@article{…,` and `[@…]` take verbatim: ASCII
+-- letters, digits and `_`, with `:` `.` `+` `-` inside it, at most 100 characters. One
+-- member's keys differ in more than case, as BibTeX reads `Kim2026` and `kim2026` as one
+-- (the store gives `-b`, `-c`… to a key taken, `fvoci_store::paper::citekeys`).
+ALTER TABLE library_items ADD CONSTRAINT library_items_citekey_check CHECK (
+    citekey IS NULL OR (char_length(citekey) <= 100
+        AND citekey ~ '^[A-Za-z0-9_]([A-Za-z0-9_:.+-]*[A-Za-z0-9_])?$'));
+CREATE UNIQUE INDEX library_items_owner_citekey_key
+    ON library_items (org_id, owner_id, lower(citekey)) WHERE citekey IS NOT NULL;
+-- The items shared into one workspace differ in their keys too, so that `[@key]` names one
+-- paper for everyone who reads the workspace: a share whose key is taken there is given
+-- the next free one, under the workspace's turn.
+CREATE UNIQUE INDEX library_items_workspace_citekey_key
+    ON library_items (org_id, workspace_id, lower(citekey))
+    WHERE visibility = 'workspace' AND citekey IS NOT NULL;
+
+-- The keys the body of a card or a wiki page cites (`[@key]`), put down again with every
+-- write of the body, as `body_links` are: a row says what the body says. Which item a key
+-- names is decided for each reader as they read, among the items they see, so that a
+-- private paper of one member is never named to another. A diary's entry never cites.
+-- The rows stay while the block is in the trash and come back with it; a board or a wiki
+-- in the trash takes them, and each block that comes back puts them down again.
+CREATE TABLE body_citations (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    source_id uuid NOT NULL,
+    container_id uuid NOT NULL,
+    citekey text NOT NULL,
+    CONSTRAINT body_citations_pkey PRIMARY KEY (org_id, source_id, citekey),
+    CONSTRAINT body_citations_citekey_check CHECK (char_length(citekey) <= 100
+        AND citekey ~ '^[A-Za-z0-9_]([A-Za-z0-9_:.+-]*[A-Za-z0-9_])?$'),
+    CONSTRAINT body_citations_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT body_citations_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX body_citations_key_idx ON body_citations (org_id, lower(citekey), container_id);
+CREATE INDEX body_citations_container_idx ON body_citations (org_id, container_id);
+ALTER TABLE body_citations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE body_citations FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON body_citations USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
 -- Taste and place catalogs of a workspace (`/w/{workspaceId}/catalog`): a team's or one
 -- person's collections of restaurants, cafes, books, films and exhibitions. Each entry has

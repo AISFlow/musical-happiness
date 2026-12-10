@@ -22,6 +22,7 @@ pub(crate) const NO_LAYER: &[&str] = &[
     "jsonwebtoken",
     "landlock",
     "md_5",
+    "memchr",
     "object_store",
     "percent_encoding",
     "quick_xml",

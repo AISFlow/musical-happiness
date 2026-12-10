@@ -15,6 +15,7 @@ use serde_json::Value;
 use crate::db::{Id, OptTime, Param, Scope};
 use crate::error::StoreError;
 use crate::file_refs::{self, NewBodyFiles};
+use crate::paper::body_citations;
 use crate::search_index::{self, is_searched};
 use crate::{
     body_docs, body_links, body_versions, comment_versions, containers, diaries, journals, pages,
@@ -42,9 +43,10 @@ pub(crate) enum Before<'a> {
 
 /// Brings what follows from `block` up to it, as it was just written: the files it
 /// shows ([`file_refs::refresh`], which asks about the files of its body as
-/// `new_files` says), the blocks its body names ([`body_links::refresh`]), the day an
-/// entry is of ([`diaries::refresh`], which refuses a second entry of a day), and its
-/// row of the search ([`search_index::write_blocks`]).
+/// `new_files` says), the blocks its body names ([`body_links::refresh`]) and the keys
+/// it cites ([`body_citations::refresh`]), the day an entry is of
+/// ([`diaries::refresh`], which refuses a second entry of a day), and its row of the
+/// search ([`search_index::write_blocks`]).
 ///
 /// The row is written if what the search reads of it may have changed (its title, its
 /// body, its kind, or that it is searched at all). The files it shows are not in it:
@@ -62,6 +64,7 @@ pub(crate) async fn refresh(
     crate::synced_blocks::refresh_usages(scope, block, Refreshing(())).await?;
     pages::front_matter::refresh(scope, block, before, Refreshing(())).await?;
     pages::title_links::refresh(scope, block, before, Refreshing(())).await?;
+    body_citations::refresh(scope, block, Refreshing(())).await?;
     refresh_card_derived(scope, block).await?;
     let rewritten = match before {
         Before::Absent | Before::Unknown => is_searched(block),
@@ -111,6 +114,7 @@ pub(crate) async fn forget_block(
         .bind(Id(block_id))
         .push_bind(" OR target_id = ", Id(block_id));
     scope.execute(links).await?;
+    body_citations::forget_block(scope, block_id).await?;
 
     let org = scope.has_org().then(|| scope.org()).transpose()?;
     for prefix in [
@@ -172,6 +176,7 @@ pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), Stor
     body_versions::forget_gone_blocks(scope).await?;
     crate::inline_comments::forget_gone_blocks(scope).await?;
     body_links::forget_gone_blocks(scope).await?;
+    body_citations::forget_gone_blocks(scope).await?;
     crate::synced_blocks::forget_gone_blocks(scope).await?;
     unit_progress::forget_gone_blocks(scope).await?;
     unit_reviews::forget_gone_blocks(scope).await?;
@@ -196,6 +201,7 @@ pub(crate) async fn refresh_new_cards(
     new_files: NewBodyFiles,
 ) -> Result<(), StoreError> {
     body_links::put_down_new(scope, cards, Refreshing(())).await?;
+    body_citations::put_down_new(scope, cards, Refreshing(())).await?;
     let mut org_id = None;
     for card in cards {
         if !card.shown_files().is_empty() {

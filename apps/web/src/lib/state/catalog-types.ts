@@ -4,6 +4,7 @@
  * rating, a one-line review, a day, tags, an optional place and an optional cover photo.
  * The API is fetched on demand (`Backend.catalogs`), with the catalog screen.
  */
+import type { ColdStartWarning } from './reader-types.ts';
 
 export type CatalogCategory = 'dining' | 'cafe_drink' | 'book' | 'film' | 'exhibition' | 'other';
 
@@ -24,6 +25,19 @@ export interface Catalog {
   entryCount: number;
   /** How many of them are on the map. */
   placedCount: number;
+}
+
+/** What an import of saved places did. */
+export interface CatalogPlacesImported {
+  catalog: Catalog;
+  catalogCreated: boolean;
+  added: number;
+  placed: number;
+  existing: number;
+  skipped: number;
+  overLimit: number;
+  warnings: ColdStartWarning[];
+  warningsLeftOut: number;
 }
 
 export interface CatalogCover {
@@ -194,6 +208,16 @@ export interface CatalogsApi {
     year: number | undefined,
     signal?: AbortSignal,
   ): Promise<CatalogRecap>;
+  /**
+   * Records the saved places of a Google Takeout file (`Saved Places.json` or a saved
+   * list's CSV) in `catalogId`, else in the catalog titled as the file, else a new one
+   * of `category`. Read offline.
+   */
+  importPlaces(
+    workspaceId: string,
+    file: File,
+    target: { catalogId?: string | undefined; category?: CatalogCategory | undefined },
+  ): Promise<CatalogPlacesImported>;
 }
 
 export interface CatalogsOfBackend {

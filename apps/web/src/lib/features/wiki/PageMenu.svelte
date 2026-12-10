@@ -1,11 +1,14 @@
 <!--
   The menu at the head of a page: what can be done with the page shown. Its
   link to copy (`href`, which a body pastes as a reference to it), its body
-  to copy or save as Markdown (not through a public link), and its versions,
-  which whoever reads the wiki reads (`onVersions`).
+  to copy or save as Markdown (not through a public link), its versions,
+  which whoever reads the wiki reads (`onVersions`), and, for a member with a
+  paper library, what it cites (`[@key]`) as `.bib` or for Overleaf.
 -->
 <script lang="ts">
   import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+  import FileArchiveIcon from '@lucide/svelte/icons/file-archive';
+  import FileDownIcon from '@lucide/svelte/icons/file-down';
   import HistoryIcon from '@lucide/svelte/icons/history';
   import LinkIcon from '@lucide/svelte/icons/link';
 
@@ -18,6 +21,7 @@
   import type { WikiPage } from '$lib/state/wiki-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { markdownReader } from '$lib/state/markdown-types.ts';
+  import { saveBlob } from '$lib/save.ts';
 
   interface Props {
     workspace: Workspace;
@@ -52,6 +56,42 @@
     say('link');
   }
 
+  /** Saves what the page cites: a `.bib`, or the ZIP for Overleaf. */
+  async function exportCited(kind: 'bibtex' | 'overleaf'): Promise<void> {
+    const load = workspace.backend.library;
+    const workspaceId = workspace.info?.id;
+    if (!load || !workspaceId) return;
+    try {
+      const api = await load();
+      const file =
+        kind === 'overleaf'
+          ? await api.exportOverleaf(workspaceId, page.wikiId, page.id)
+          : await api.exportCited(workspaceId, page.wikiId, page.id, 'bibtex');
+      saveBlob(file.bytes, file.name);
+    } catch (error: unknown) {
+      workspace.report('load', error);
+    }
+  }
+
+  const citing = $derived<MenuAction[]>(
+    workspace.backend.library && workspace.info?.role !== 'guest'
+      ? [
+          {
+            id: 'export-overleaf',
+            label: m.wiki_page_export_overleaf(),
+            icon: FileArchiveIcon,
+            run: () => void exportCited('overleaf'),
+          },
+          {
+            id: 'export-cited',
+            label: m.wiki_page_export_cited(),
+            icon: FileDownIcon,
+            run: () => void exportCited('bibtex'),
+          },
+        ]
+      : [],
+  );
+
   const actions = $derived<MenuAction[]>([
     {
       id: 'copy-link',
@@ -73,6 +113,7 @@
         workspace.report('load', error);
       },
     }),
+    ...citing,
     { id: 'versions', label: m.card_versions(), icon: HistoryIcon, run: onVersions },
   ]);
 </script>

@@ -206,9 +206,13 @@
     if (content && !content.contains(document.activeElement)) content.focus();
   }
 
-  /** The notice of a next card is pressed over the card it was made from: the card stays open. */
+  /**
+   * The notice of a next card is pressed over the card it was made from, or the preview of
+   * a citation in its text (CitationPreviewPopover.svelte): the card stays open.
+   */
   function keepOverNotice(event: Event): void {
-    if (event.target instanceof Element && event.target.closest('[data-next-card-toast]')) {
+    const over = '[data-next-card-toast], [data-citation-preview]';
+    if (event.target instanceof Element && event.target.closest(over)) {
       event.preventDefault();
     }
   }
