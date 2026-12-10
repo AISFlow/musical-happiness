@@ -25,7 +25,8 @@ use crate::http_credentials::{self, bearer_token};
 #[derive(Debug)]
 pub(crate) struct RequiredSession(pub(crate) Session);
 
-/// The session of a data subject rights route (`getMe`, `getMyPersonalData`, `reconsent`,
+/// The session of a data subject rights route (`getMe`, `getMyPersonalData`,
+/// `exportMyPersonalData`, `confirmPassword` as its step-up, `reconsent`,
 /// `requestAccountDeletion`) that remains reachable while the account's personal data
 /// processing is suspended (`processing_suspended_at IS NOT NULL`).
 #[derive(Debug)]

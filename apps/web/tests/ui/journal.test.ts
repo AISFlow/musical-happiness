@@ -75,6 +75,17 @@ describe('Diary vs Journal naming and calm copy', () => {
       }
     }
   });
+
+  it('has the importers name the diary as its screen does', () => {
+    const ko = loadMessages('ko');
+    const importers = Object.entries(ko).filter(([key]) =>
+      /^(diary_import_|shell_import_count_)/u.test(key),
+    );
+    expect(importers.length).toBeGreaterThan(0);
+    for (const [key, value] of importers) {
+      expect(value, key).not.toContain('일기');
+    }
+  });
 });
 
 describe('Journal helpers (tags, grouping, month bounds)', () => {

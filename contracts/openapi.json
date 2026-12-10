@@ -39542,7 +39542,7 @@
     },
     "/api/v1/w/{workspaceId}/ai/ask": {
       "post": {
-        "description": "Retrieves up to 8 highest-relevance snippets (each <= 1,500 chars, <= 12,000 chars total)\nin SQL from readable non-diary, non-template boards, wikis, and courses in the workspace,\nand returns a grounded Markdown answer with clickable `[1]..[N]` citations. Diaries and\nprivate containers the caller cannot read are excluded in SQL and rejected (404) if named\nin `scopeContainerIds`. Every ask counts against the caller's search allowance and the\nhourly AI limits before anything is read; the sources are read within the time of a\nsearch (503 `search_unavailable` otherwise). Returns an empty answer without citations,\nand without calling the external provider, when zero readable snippets match.",
+        "description": "Retrieves up to 8 highest-relevance snippets (each <= 1,500 chars, <= 12,000 chars total)\nin SQL from readable non-diary, non-template boards, wikis, and courses in the workspace,\nand returns a grounded Markdown answer with clickable `[1]..[N]` citations. Diaries and\nprivate containers the caller cannot read are excluded in SQL and rejected (404) if named\nin `scopeContainerIds`. Every ask counts against the caller's search allowance and the\nhourly AI limits before anything is read; the sources are read within the time of a\nsearch (503 `search_unavailable` otherwise). Returns an empty answer without citations,\nand without calling the external provider, when zero readable snippets match. A\nquestion given up (its connection closed) is answered no more: the provider is not\nasked, or its request is closed. Its turn of the hour stays spent.",
         "operationId": "aiAskWorkspace",
         "parameters": [
           {
