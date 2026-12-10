@@ -64,6 +64,7 @@ mod journals;
 mod knowledge;
 mod large_bodies;
 mod library;
+pub(crate) mod library_sync;
 mod limits;
 mod lists;
 mod mail_events;
@@ -184,6 +185,8 @@ struct Routes {
     shared: OpenApiRouter<App>,
     /// The routes the mail providers' events come to: signed, with no session.
     mail_events: OpenApiRouter<App>,
+    /// The Zotero plugin's sync routes: a `library_sync` device token, under their own limit.
+    library_sync: OpenApiRouter<App>,
 }
 
 /// Every route under [`PREFIX`]. The router and the contract are both made from this.
@@ -280,12 +283,18 @@ fn routes() -> Routes {
         accounting: accounting_data::routes(),
         unauthenticated: unauthenticated_routes(),
         uploads: upload_routes(),
-        shared: shared::routes()
-            .merge(calendar_feed::feed_routes())
-            .merge(board_forms::public_routes())
-            .merge(booking_pages::public_routes()),
+        shared: shared_routes(),
         mail_events: mail_events::routes(),
+        library_sync: library_sync::device_routes(),
     }
+}
+
+/// The routes read with a link's own token ([`Routes::shared`]).
+fn shared_routes() -> OpenApiRouter<App> {
+    shared::routes()
+        .merge(calendar_feed::feed_routes())
+        .merge(board_forms::public_routes())
+        .merge(booking_pages::public_routes())
 }
 
 /// The routes that take files ([`Routes::uploads`]).
@@ -351,6 +360,7 @@ pub fn router(app: &App) -> Router<App> {
         ))
         .merge(shared)
         .merge(mail_events)
+        .merge(routes.library_sync)
         // Enforce the limits above rather than Axum's default 2 MiB body cap.
         .layer(DefaultBodyLimit::disable())
         .route_layer(from_fn_with_state(app.clone(), guard_against_forgery))

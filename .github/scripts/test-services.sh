@@ -5,6 +5,7 @@
 #
 #   test-services.sh postgres [s3]
 #   test-services.sh postgres-17 | postgres-19
+#   test-services.sh stock-18
 #
 # It makes what xtask/src/containers.rs makes (`prepare_postgres`,
 # `prepare_object_store`): the same images, names, ports, credentials and role. Change
@@ -30,6 +31,9 @@ POSTGRES_PORT=15434
 POSTGRES_IMAGE='pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa'
 POSTGRES_17_IMAGE='pgvector/pgvector:0.8.7-pg17-trixie@sha256:89947206f52eac3a9df9b663df7e76987cbdc623be6576b3a524953d568700d7'
 POSTGRES_19_IMAGE='pgvector/pgvector:0.8.7-pg19-trixie@sha256:ace863afa68a13560603dc7366fad0adb4f5ddd0a21c8f06418195f32e03fa08'
+# The stock image of 18 that every PostgreSQL here ran before pgvector's: what `stock-18`
+# shows the schema is refused on, for want of `vector`.
+POSTGRES_STOCK_18_IMAGE='postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328'
 # The Debian of the stock `postgres` images and the version of its glibc's collation,
 # which docker/compose.yaml's volumes were made with: an image of another glibc orders
 # text otherwise, and an index over text it opens is misordered. Changing them is a
@@ -156,12 +160,50 @@ s3() {
   } >>"$GITHUB_ENV"
 }
 
+# The schema on the stock image of 18, which has no `vector`: it is to be refused at
+# once, by the statement that makes the extension, and nothing of it left made. Nothing
+# is written to the job's environment, and the container goes when it is done.
+stock_18() {
+  local name=${FVOCI_TEST_PG_CONTAINER:-$POSTGRES}-stock status=0
+  docker run --detach --name "$name" \
+    --env POSTGRES_USER=postgres --env POSTGRES_PASSWORD=fvoci-test --env POSTGRES_DB=fvoci \
+    "$POSTGRES_STOCK_18_IMAGE" >/dev/null
+  stock_18_refuses "$name" || status=$?
+  docker rm --force --volumes "$name" >/dev/null
+  return "$status"
+}
+
+stock_18_refuses() {
+  local name=$1 out tables
+  wait_for "$name" docker exec "$name" \
+    pg_isready --host 127.0.0.1 --username postgres --dbname fvoci
+  if out=$(docker exec --interactive "$name" psql --username postgres --dbname fvoci \
+    --set ON_ERROR_STOP=1 --single-transaction --quiet \
+    <crates/store/schema/postgres/0001_baseline.sql 2>&1); then
+    echo "$name: the schema ran on $POSTGRES_STOCK_18_IMAGE, which has no vector" >&2
+    return 1
+  fi
+  if [[ $out != *'extension "vector" is not available'* ]]; then
+    echo "$name: the schema failed on the stock image otherwise than for vector:" >&2
+    echo "$out" >&2
+    return 1
+  fi
+  tables=$(docker exec "$name" psql --username postgres --dbname fvoci --tuples-only \
+    --no-align --command "SELECT count(*) FROM pg_class WHERE relname = 'organizations'")
+  if [[ $tables != 0 ]]; then
+    echo "$name: the refused schema left tables behind" >&2
+    return 1
+  fi
+  echo "$name: the schema is refused on stock PostgreSQL 18 for want of vector"
+}
+
 for service in "$@"; do
   case $service in
     postgres) postgres 18 "$POSTGRES_IMAGE" "$POSTGRES" "$POSTGRES_PORT" ;;
     postgres-17) postgres 17 "$POSTGRES_17_IMAGE" "$POSTGRES-17" 15417 ;;
     postgres-19) postgres 19 "$POSTGRES_19_IMAGE" "$POSTGRES-19" 15419 ;;
     s3) s3 ;;
+    stock-18) stock_18 ;;
     *)
       echo "unknown service: $service" >&2
       exit 2

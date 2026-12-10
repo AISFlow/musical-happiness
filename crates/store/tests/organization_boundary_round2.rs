@@ -581,6 +581,8 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     // it, or is renamed to Finder metadata, lets go of the items that name it.
     ("dav_nodes", "dav_nodes_release_library_items"),
     ("exam_scores", "exam_scores_course_of_its_organization"),
+    // No key says a file whose name or text changed is to be analyzed again.
+    ("files", "files_search_is_stale"),
     // No key says who may be in a space: its owner alone, and no link leads
     // into one.
     ("invitations", "invitations_of_a_space"),

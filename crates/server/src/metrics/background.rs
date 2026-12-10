@@ -20,9 +20,6 @@ pub(crate) enum Job {
     CleanUpSessions,
     /// Storing the built-in templates that are owed, which is nothing most of the time.
     RestockTemplates,
-    /// Seeing to the index on the search server and sending it what changed, every
-    /// second. Not a job of a server without a search server.
-    SearchUpkeep,
     /// Working off whom the changes are to be told to (the notifications), every
     /// second. Not a job of a server that does it only when it is called.
     TellPeople,
@@ -31,6 +28,9 @@ pub(crate) enum Job {
     PostWebhooks,
     /// Extracting text and indexing pages for uploaded PDFs and Zotero archives.
     IngestPapers,
+    /// Analyzing the rows of the search a write left stale, and the files whose name
+    /// or text changed, every two seconds.
+    IndexSearch,
 }
 
 impl Job {
@@ -39,10 +39,10 @@ impl Job {
         Self::CleanUpUploads,
         Self::CleanUpSessions,
         Self::RestockTemplates,
-        Self::SearchUpkeep,
         Self::TellPeople,
         Self::PostWebhooks,
         Self::IngestPapers,
+        Self::IndexSearch,
     ];
 
     /// The value of the `job` label.
@@ -52,10 +52,10 @@ impl Job {
             Self::CleanUpUploads => "clean_up_uploads",
             Self::CleanUpSessions => "clean_up_sessions",
             Self::RestockTemplates => "restock_templates",
-            Self::SearchUpkeep => "search_upkeep",
             Self::TellPeople => "tell_people",
             Self::PostWebhooks => "post_webhooks",
             Self::IngestPapers => "ingest_papers",
+            Self::IndexSearch => "index_search",
         }
     }
 }
@@ -66,8 +66,8 @@ pub(crate) enum JobOutcome {
     /// It did all its work.
     Done,
     /// It could not do some or all of it: the store could not be read, or a file or
-    /// an upload session could not be removed, the search server did not take a
-    /// request, or a person could not be told of a change. The log says what.
+    /// an upload session could not be removed, or a person could not be told of a
+    /// change. The log says what.
     Failed,
 }
 
@@ -157,10 +157,6 @@ impl BackgroundMetrics {
              sessions that ended, at the start and hourly), clean_up_sessions (the \
              sessions and registrations that ended, at the start and every interval), \
              restock_templates (the built-in templates that are owed, every minute), \
-             search_upkeep (the index of the search and what is sent to it, every second \
-             but while the search server is left alone after a failure; a search server \
-             that cannot hold the index is a failed run every second; no runs on a \
-             server without a search server), \
              tell_people (whom the changes are told to, every second), \
              post_webhooks (what the organizations' webhooks are owed, every two seconds), \
              ingest_papers (the uploaded PDFs and Zotero archives read and indexed, every \

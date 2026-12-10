@@ -40,6 +40,17 @@ async fn a_role_that_does_not_own_the_tables_uses_them(owner: TableOwner) {
         [SYSTEM_ORG_ID],
         "{owner:?}: the system's organization is there"
     );
+    // pgvector's `vector` is part of the schema on every major: an image without it
+    // refuses the baseline (`test-services.sh stock-18`), never runs without it.
+    assert_eq!(
+        owner_store
+            .system()
+            .texts_unchecked("SELECT extname::text FROM pg_extension WHERE extname = 'vector'")
+            .await
+            .expect("the extensions are read"),
+        ["vector"],
+        "{owner:?}: the schema has the extension vector"
+    );
     owner_store.close().await;
 
     let store = Store::connect(database.database_connection())

@@ -76,6 +76,16 @@ impl Token {
         }
     }
 
+    /// Whether the token is one lexeme of one character: a syllable alone, as the
+    /// dictionary reads a piece of a word it does not know (`다` and `솜` of `다솜`).
+    pub(crate) fn is_one_character(&self) -> bool {
+        matches!(
+            self.words.as_slice(),
+            [Word { parts, whole: None }]
+                if matches!(parts.as_slice(), [one] if one.as_str().chars().count() == 1)
+        )
+    }
+
     /// Every lexeme of the token: the parts of its words, and their wholes.
     pub(crate) fn lexemes(&self) -> impl Iterator<Item = &Lexeme> {
         self.words

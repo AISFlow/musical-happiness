@@ -199,6 +199,10 @@ jobs:
         uses: $/.github/actions/rust
         with:
           cache: workspace-tests
+      # The schema makes `vector`: on the stock image of 18, which has none, it is
+      # refused at once, and leaves nothing made.
+      - name: The schema is refused on stock PostgreSQL 18
+        run: .github/scripts/test-services.sh stock-18
       # Each start checks the image (index, major, `vector`, Debian, collation, machine).
       - id: postgres17
         name: Start PostgreSQL 17

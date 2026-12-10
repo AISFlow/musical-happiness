@@ -11,6 +11,7 @@ use crate::Sha256Digest;
 
 mod guard;
 pub mod library_item;
+pub mod library_sync;
 
 pub use self::guard::{
     DavGuardReach, DavGuardTarget, DavRefusal, DavWriteGuard, first_unsatisfied_lock,

@@ -39,8 +39,7 @@ impl App {
             max_file_bytes: i64::try_from(self.settings().largest_file().get()).unwrap_or(i64::MAX),
             max_import_bytes: i64::try_from(limits.largest_import.get()).unwrap_or(i64::MAX),
             trash_retention_days: config.trash_retention_days,
-            // Every server searches bodies: on its search server, or on its database
-            // where none is configured. One that cannot hold the index answers 503.
+            // Every server searches bodies, in its database.
             search_enabled: true,
             terms_url: link(legal.terms.as_ref()),
             privacy_url: link(legal.privacy.as_ref()),

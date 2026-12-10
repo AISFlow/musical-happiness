@@ -7,15 +7,14 @@ use std::time::Duration;
 use fvoci_model::{ContainerVisibility, SearchHit};
 use fvoci_server::app::tend_notifications;
 use fvoci_server::collab::worker::WorkerCommand;
-use fvoci_server::search::tend;
+use fvoci_server::config::search::SearchSettings;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::boards::new_board;
 use crate::collab::{editing, joined};
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
-use crate::content_search::{new_card, search};
-use crate::fake_search::FakeSearch;
+use crate::content_search::{new_card, search, unlimited};
 use crate::fake_smtp::FakeSmtp;
 use crate::metrics::{sample, scrape, scrape_until};
 use crate::notifications::{board_with_owner, card_with, comment_on, give, mentioning};
@@ -26,18 +25,11 @@ const JOBS: [&str; 8] = [
     "clean_up_uploads",
     "clean_up_sessions",
     "restock_templates",
-    "search_upkeep",
     "tell_people",
     "post_webhooks",
     "ingest_papers",
+    "index_search",
 ];
-
-/// How long the upkeep leaves a search server that stopped answering alone after its
-/// first failure (the first wait of the server's `search::Pause`), and the room kept
-/// over it, so that a call made after that wait is past the pause however slowly the
-/// machine runs.
-const FIRST_PAUSE: Duration = Duration::from_secs(1);
-const PAUSE_MARGIN: Duration = Duration::from_millis(100);
 
 const MAIL_KINDS: [&str; 8] = [
     "password_reset",
@@ -439,10 +431,9 @@ async fn the_six_jobs_of_a_server_without_a_search_server_count_when_they_run_an
             "{name_of_job} did all its work: {body}"
         );
     }
-    // None of these has run: the templates are looked at every minute, the search has
-    // no server to look after (which is no failure of it), and the tests work off whom
-    // to tell by hand, so the task of it is not started.
-    for name_of_job in ["restock_templates", "search_upkeep", "tell_people"] {
+    // None of these has run: the templates are looked at every minute, and the tests
+    // work off whom to tell by hand, so the task of it is not started.
+    for name_of_job in ["restock_templates", "tell_people"] {
         for name in [
             "fvoci_job_runs_total",
             "fvoci_job_failures_total",
@@ -458,17 +449,11 @@ async fn the_six_jobs_of_a_server_without_a_search_server_count_when_they_run_an
     }
     // What the task of the templates does, once: nothing is owed, so it is all done.
     assert!(th.app.restock_templates().await);
-    tend(&th.app).await;
     // And what the task of whom to tell does: nothing is due, so it is all done.
     tend_notifications(&th.app).await;
     let body = scrape(&th).await;
     assert_one_done_run(&body, "restock_templates");
     assert_one_done_run(&body, "tell_people");
-    assert_eq!(
-        job(&body, "fvoci_job_runs_total", "search_upkeep"),
-        Some(0.0),
-        "there is no search server to look after: {body}"
-    );
     th.teardown().await;
 }
 
@@ -484,21 +469,18 @@ async fn board_id(th: &TestServer) -> String {
         .id
 }
 
-/// A server that searches through `fake`, which holds one card with "환불" in it, and
-/// the board of the card.
-async fn searching(fake: &FakeSearch) -> (TestServer, String) {
+/// A server searched as `settings` say, which holds one card with "환불" in it.
+async fn searching(settings: SearchSettings) -> TestServer {
     let th = Setup::native()
-        .search(fake.settings())
+        .search(settings)
         .metrics_at("127.0.0.1:0")
         .start()
         .await
         .init_basic()
         .await;
-    tend(&th.app).await;
     let board = board_id(&th).await;
     new_card(&th.client, &board, "카드", "환불").await;
-    tend(&th.app).await;
-    (th, board)
+    th
 }
 
 fn asked(body: &str, outcome: &str) -> Option<f64> {
@@ -519,8 +501,7 @@ fn empty(body: &str) -> Option<f64> {
 
 #[tokio::test]
 async fn searches_are_timed_and_those_that_found_nothing_are_counted_apart() {
-    let fake = FakeSearch::start().await;
-    let (th, _board) = searching(&fake).await;
+    let th = searching(unlimited()).await;
 
     let hits: Vec<SearchHit> = search(&th.client, TEST_WS, "환불").await.ok_json();
     assert_eq!(hits.len(), 1);
@@ -557,148 +538,28 @@ async fn searches_are_timed_and_those_that_found_nothing_are_counted_apart() {
         "what was searched for is in no metric: {body}"
     );
 
-    // The upkeep ran twice (the index, then the card), all of it done.
-    assert_eq!(
-        job(&body, "fvoci_job_runs_total", "search_upkeep"),
-        Some(2.0),
-        "{body}"
-    );
-    assert_eq!(
-        job(&body, "fvoci_job_failures_total", "search_upkeep"),
-        Some(0.0)
-    );
-    let last = job(
-        &body,
-        "fvoci_job_last_run_timestamp_seconds",
-        "search_upkeep",
-    )
-    .unwrap_or_default();
-    assert!(last > 1.7e9, "{body}");
-    assert_eq!(
-        job(
-            &body,
-            "fvoci_job_last_success_timestamp_seconds",
-            "search_upkeep"
-        ),
-        Some(last),
-        "{body}"
-    );
     th.teardown().await;
 }
 
+/// A search the database does not finish in its time is a 503, measured on its own and
+/// counted as no empty answer.
 #[tokio::test]
-async fn a_search_server_that_went_away_makes_failed_runs_and_unavailable_searches() {
-    let fake = FakeSearch::start().await;
-    let (th, board) = searching(&fake).await;
-    let before = scrape(&th).await;
-    let last_success = job(
-        &before,
-        "fvoci_job_last_success_timestamp_seconds",
-        "search_upkeep",
-    )
-    .unwrap_or_default();
-    assert!(last_success > 1.7e9, "{before}");
-
-    // A search is a 503, measured on its own, and no empty answer.
-    fake.go_down();
+async fn a_search_the_database_does_not_finish_in_time_is_unavailable_and_measured() {
+    let th = searching(SearchSettings {
+        timeout: Duration::ZERO,
+        ..unlimited()
+    })
+    .await;
     search(&th.client, TEST_WS, "환불")
         .await
         .check_status(StatusCode::SERVICE_UNAVAILABLE);
-    new_card(&th.client, &board, "또 하나", "환불").await;
-    // The call is a failed run, and leaves the search server alone for a second.
-    tend(&th.app).await;
-    let down = scrape(&th).await;
-    assert_eq!(timed(&down, "unavailable"), Some(1.0), "{down}");
-    assert_eq!(timed(&down, "answered"), Some(0.0), "{down}");
-    assert_eq!(empty(&down), Some(0.0), "{down}");
-    // The upkeep that found the search server away is a failed run, and no success.
-    assert_eq!(
-        job(&down, "fvoci_job_failures_total", "search_upkeep"),
-        Some(1.0),
-        "{down}"
-    );
-    assert_eq!(
-        job(&down, "fvoci_job_runs_total", "search_upkeep"),
-        Some(3.0),
-        "two runs before, and one failed now: {down}"
-    );
-    assert_eq!(
-        job(
-            &down,
-            "fvoci_job_last_success_timestamp_seconds",
-            "search_upkeep"
-        ),
-        Some(last_success),
-        "{down}"
-    );
-    // The pause the failure makes ends, and the next call is a run of its own: it fails
-    // again. The wait is longer than the pause by itself, so no scheduling delay — a
-    // loaded machine, a slow clock — can turn this call into one the pause swallows.
-    tokio::time::sleep(FIRST_PAUSE + PAUSE_MARGIN).await;
-    tend(&th.app).await;
-    let again = scrape(&th).await;
-    assert_eq!(
-        job(&again, "fvoci_job_failures_total", "search_upkeep"),
-        Some(2.0),
-        "{again}"
-    );
-    assert_eq!(
-        job(&again, "fvoci_job_runs_total", "search_upkeep"),
-        Some(4.0),
-        "{again}"
-    );
-    th.teardown().await;
-}
-
-#[tokio::test]
-async fn a_search_server_that_cannot_hold_the_index_is_a_failed_run_at_every_call() {
-    let fake = FakeSearch::start().await;
-    fake.without_nori();
-    let th = Setup::native()
-        .search(fake.settings())
-        .metrics_at("127.0.0.1:0")
-        .start()
-        .await
-        .init_basic()
-        .await;
-    // The first call finds the index cannot be made, and the search is refused for as
-    // long as the server runs; the calls after it have nothing to look after. They are
-    // failed runs all the same: were they not counted, the failures of the last hour
-    // would be none an hour on, and the alert on them would clear with the search down.
-    tend(&th.app).await;
-    let first = scrape(&th).await;
-    for _ in 0..3 {
-        tend(&th.app).await;
-    }
-    let later = scrape(&th).await;
+    let body = scrape(&th).await;
     th.teardown().await;
 
-    let counted = |body: &str, name: &str| job(body, name, "search_upkeep");
-    assert_eq!(
-        counted(&first, "fvoci_job_runs_total"),
-        Some(1.0),
-        "{first}"
-    );
-    assert_eq!(
-        counted(&first, "fvoci_job_failures_total"),
-        Some(1.0),
-        "{first}"
-    );
-    assert_eq!(
-        counted(&later, "fvoci_job_runs_total"),
-        Some(4.0),
-        "{later}"
-    );
-    assert_eq!(
-        counted(&later, "fvoci_job_failures_total"),
-        Some(4.0),
-        "still failing: {later}"
-    );
-    assert_eq!(
-        counted(&later, "fvoci_job_last_success_timestamp_seconds"),
-        Some(0.0),
-        "it never did its work: {later}"
-    );
+    assert_eq!(asked(&body, "unavailable"), Some(1.0), "{body}");
+    assert_eq!(timed(&body, "unavailable"), Some(1.0), "{body}");
+    assert_eq!(timed(&body, "answered"), Some(0.0), "{body}");
+    assert_eq!(empty(&body), Some(0.0), "{body}");
 }
 
 #[tokio::test]

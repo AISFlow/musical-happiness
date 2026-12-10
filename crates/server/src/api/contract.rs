@@ -30,8 +30,6 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::app::App;
 use crate::problems::Basis;
 
-#[cfg(test)]
-use finish::path_parameters;
 use finish::{finish_operations, plain_descriptions, sorted};
 use schemas::{Members, listed_schemas};
 use tags::TAGS;
@@ -217,9 +215,7 @@ themselves speak to the server over the websocket, whose messages name the same 
 (`contracts/websocket.md`); `document_read_only`, `connection_too_slow`, \
 `too_many_documents_joined`, `document_full`, `too_many_connections_joined` and \
 `too_many_frames` come only there. The \
-page of each kind says when it comes. `search_not_configured` comes from none of these \
-operations: only from the reindex of the administration socket, on a server configured \
-without a search server (a search there searches its database).
+page of each kind says when it comes.
 
 ## Request bodies
 
@@ -285,7 +281,8 @@ pub fn document() -> Result<String, ContractError> {
         .merge(routes.unauthenticated)
         .merge(routes.uploads)
         .merge(routes.shared)
-        .merge(routes.mail_events);
+        .merge(routes.mail_events)
+        .merge(routes.library_sync);
     let (_, openapi) = OpenApiRouter::<App>::new()
         .nest(super::PREFIX, api)
         .split_for_parts();

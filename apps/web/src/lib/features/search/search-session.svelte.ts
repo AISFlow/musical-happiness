@@ -1,15 +1,15 @@
 /**
- * One opening of the search: what is typed, the kind chosen, and what the
- * search answers.
+ * One opening of the search: what is typed, where it looks (`SearchChip`),
+ * and what the search answers.
  *
  * It searches as the reader types, once the typing has stopped for a
- * moment (`TYPING_PAUSE`), and again at once when the kind changes. Only the
+ * moment (`TYPING_PAUSE`), and again at once when the chip changes. Only the
  * answer to the last request is shown: an earlier one that arrives late is
  * dropped, and so is everything that arrives after the session is closed.
  *
  * Told to wait (429), it says so and asks once more when the server said it
  * may; told again, it says so with the way to try again, as for a search
- * server that does not answer (503). A session that ended (401) is passed on
+ * the server could not answer in its time (503). A session that ended (401) is passed on
  * (`onRefused`) as well as said.
  *
  * Where bodies are not searched (`searches`: a backend that does not, or has
@@ -17,12 +17,7 @@
  * the search offers for it are all there is. Told that they now are
  * (`searchable`), it asks at once for what is typed.
  */
-import {
-  isBackendError,
-  type SearchAsk,
-  type SearchHit,
-  type SearchKind,
-} from '$lib/state/backend.ts';
+import { isBackendError, type SearchAsk, type SearchHit } from '$lib/state/backend.ts';
 
 /** How long typing stops before what was typed is searched for, in milliseconds. */
 export const TYPING_PAUSE = 250;
@@ -31,6 +26,22 @@ const DEFAULT_WAIT = 1;
 const LONGEST_WAIT = 30;
 /** How many hits are asked for. */
 export const HITS_ASKED = 20;
+
+/** Where the search looks, as the reader chooses it: everywhere, or one of the places. */
+export type SearchChip =
+  'all' | 'boards' | 'wikis' | 'journals' | 'units' | 'entries' | 'papers' | 'files';
+
+/** What each chip asks the search for. */
+const ASK_OF_CHIP: Readonly<Record<SearchChip, Pick<SearchAsk, 'scope' | 'kind'>>> = {
+  all: {},
+  boards: { scope: 'boards' },
+  wikis: { scope: 'wikis' },
+  journals: { kind: 'journal_entry' },
+  units: { kind: 'unit' },
+  entries: { kind: 'entry' },
+  papers: { scope: 'papers' },
+  files: { scope: 'files' },
+};
 
 export type SearchStatus =
   /** Nothing typed. */
@@ -44,7 +55,7 @@ export type SearchStatus =
   | 'limited'
   /** Too many searches still, after trying again once: the reader tries again. */
   | 'stillLimited'
-  /** The search server does not answer. */
+  /** The server could not answer the search in its time. */
   | 'unavailable'
   /** Anything else went wrong. */
   | 'failed';
@@ -62,8 +73,8 @@ export interface SearchSessionOptions {
 
 export class SearchSession {
   query = $state('');
-  /** One kind only; both when none. */
-  kind = $state<SearchKind | undefined>(undefined);
+  /** Where it looks. */
+  chip = $state<SearchChip>('all');
   status = $state<SearchStatus>('empty');
   /** What the last answer found; kept while the next is on its way. */
   hits = $state.raw<SearchHit[]>([]);
@@ -92,13 +103,13 @@ export class SearchSession {
     this.#schedule(TYPING_PAUSE, true);
   }
 
-  /** Another kind is searched for at once. */
-  choose(kind: SearchKind | undefined): void {
-    this.kind = kind;
+  /** Looks elsewhere, at once. */
+  choose(chip: SearchChip): void {
+    this.chip = chip;
     this.#schedule(0, true);
   }
 
-  /** Asks again, at once: after the search server did not answer. */
+  /** Asks again, at once: after the server could not answer. */
   retry(): void {
     this.#schedule(0, true);
   }
@@ -152,7 +163,11 @@ export class SearchSession {
   }
 
   async #ask(turn: number, again: boolean): Promise<void> {
-    const ask: SearchAsk = { query: this.query.trim(), kind: this.kind, limit: HITS_ASKED };
+    const ask: SearchAsk = {
+      query: this.query.trim(),
+      ...ASK_OF_CHIP[this.chip],
+      limit: HITS_ASKED,
+    };
     try {
       const hits = await this.#options.find(ask);
       if (turn !== this.#turn) return;

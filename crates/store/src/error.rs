@@ -284,6 +284,11 @@ pub enum StoreError {
     /// The database reported an error.
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
+
+    /// The runtime stopped while a text was analyzed for the search, on a thread for
+    /// blocking work: it is shutting down.
+    #[error("the analysis of a text for the search was stopped")]
+    AnalysisStopped,
 }
 
 /// What of a user is another user's already.

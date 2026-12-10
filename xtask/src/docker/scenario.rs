@@ -1,8 +1,7 @@
 //! What a person does first, from outside the installation, through `curl`: the web
 //! app's first page, sign up, a board, a card, words in its body, and a search that
 //! finds the card by those words. The words are Korean written together and the search
-//! writes them apart, which only nori's reading finds: a search server without the
-//! plugin fails here.
+//! writes them apart: the database finds them as the analyzer reads them.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -19,8 +18,8 @@ const BODY: &str = "결제 후 7일이 지나면 환불규정을 따라 처리�
 /// What is searched for: the compound of the body, written apart.
 const QUESTION: &str = "환불 규정";
 
-/// How long the card may take to be found: the server sends what changed to the
-/// search server every second, and the index shows it after its refresh.
+/// How long the card may take to be found: the search reads what is stored, so at once,
+/// and this is the room a slow machine is given.
 const FIND_WITHIN: Duration = Duration::from_secs(90);
 
 /// How long one request may take, in seconds.

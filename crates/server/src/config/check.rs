@@ -66,7 +66,6 @@ impl Configuration {
         self.smtp.check()?;
         self.mail.check(&self.smtp, self.secret_key.as_ref())?;
         self.mail_events.check(self.secret_key.as_ref())?;
-        self.search.server()?;
         self.ai.service()?;
         self.geo.service()?;
         self.accounting_data.service()?;

@@ -14,7 +14,7 @@ async fn what_a_write_notes_for_later_moves_no_revision() {
          JOIN containers AS bo ON bo.id = b.container_id",
         "INSERT INTO notification_outbox (org_id) SELECT w.org_id FROM containers AS bo \
          JOIN workspaces AS w ON w.id = bo.workspace_id",
-        "INSERT INTO search_outbox (scope) SELECT 'block' FROM blocks AS b \
+        "INSERT INTO search_blocks (block_id) SELECT b.id FROM blocks AS b \
          JOIN containers AS bo ON bo.id = b.container_id",
         "INSERT INTO webhook_deliveries (org_id) SELECT w.org_id FROM (VALUES ($1)) AS ev (id) \
          JOIN containers AS bo ON bo.id = ev.id JOIN workspaces AS w ON w.id = bo.workspace_id \

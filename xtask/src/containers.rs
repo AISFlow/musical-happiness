@@ -1,13 +1,15 @@
 //! The two containers the tests use: PostgreSQL and an S3-compatible object store.
 //!
 //! A container that runs is used as it is; a stopped one is started and a missing one
-//! created. The test runs of every checkout on this machine share the containers: a
-//! container that a test run started is stopped by the last run that uses it, when it
-//! ends, whether it passed, failed or was interrupted, and one that ran before any test
-//! run started it is left running ([`Uses`]). Nothing is ever removed here: the
-//! containers outlive the test runs.
+//! created, and one made from another image than the pin is refused ([`made`]). The
+//! test runs of every checkout on this machine share the containers: a container that a
+//! test run started is stopped by the last run that uses it, when it ends, whether it
+//! passed, failed or was interrupted, and one that ran before any test run started it
+//! is left running ([`Uses`]). Nothing is ever removed here: the containers outlive the
+//! test runs.
 
 mod images;
+mod made;
 
 use std::fs::{File, TryLockError};
 use std::io::{Read as _, Write as _};
@@ -21,6 +23,7 @@ use anyhow::{Context as _, Result, bail};
 use crate::steps::{Captured, capture, say};
 use images::OBJECT_STORE_IMAGE;
 pub(crate) use images::POSTGRES_IMAGE;
+use made::missing_environment;
 
 /// How long a container may take to accept requests after it was started.
 const READY_TIMEOUT: Duration = Duration::from_secs(90);
@@ -192,6 +195,7 @@ impl Container {
         let _setup = uses.claim(&self.name)?;
         let state = self.state()?;
         if state != State::Missing {
+            made::check_image(&self.name, self.image)?;
             self.check_environment()?;
             self.say_if_shm_is_smaller();
         }
@@ -511,17 +515,6 @@ impl State {
         }
         bail!("{}", inspected.error)
     }
-}
-
-/// The entries of `wanted` that a container's environment (`given`, one `NAME=value` a
-/// line, as `docker inspect` lists it) does not have.
-fn missing_environment<'a>(wanted: &'a [String], given: &str) -> Vec<&'a str> {
-    let given: Vec<&str> = given.lines().map(str::trim).collect();
-    wanted
-        .iter()
-        .map(String::as_str)
-        .filter(|entry| !given.contains(entry))
-        .collect()
 }
 
 /// What to say of a container whose `/dev/shm` (`inspected`, in bytes, as `docker
