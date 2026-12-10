@@ -68,8 +68,18 @@
     if (problem.action === 'import' && error?.status === 400) {
       return m.app_problem_import_invalid();
     }
-    if (problem.action === 'import' && error?.status === 429) {
+    // Refused only once the server had no room for a while (`api/import-room.ts`).
+    if (problem.action === 'import' && error?.reason === 'server_imports_busy') {
+      return m.import_problem_server_busy();
+    }
+    if (problem.action === 'import' && error?.reason === 'import_running') {
+      return m.import_problem_busy();
+    }
+    if (problem.action === 'import' && error?.reason === 'too_many_uploads') {
       return m.app_problem_upload_busy();
+    }
+    if (problem.action === 'import' && error?.status === 429) {
+      return m.problem_not_now();
     }
     switch (problem.action) {
       // Answered 404: a page somebody else deleted meanwhile, taken off the tree.

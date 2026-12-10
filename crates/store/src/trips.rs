@@ -27,7 +27,7 @@ pub(crate) use self::links::{
     forget_erased_traveler, forget_traveler_links, keep_member_travelers,
 };
 pub use self::notes::is_note as is_trip_note;
-pub use self::snapshot::TripRead;
+pub use self::snapshot::{TripRead, TripRecords};
 #[cfg(feature = "test-util")]
 pub(crate) use self::snapshot::{notes_sql, read_trip_sql};
 pub(crate) use self::today::empty_today_trips;

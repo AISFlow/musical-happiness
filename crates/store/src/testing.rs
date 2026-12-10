@@ -19,6 +19,7 @@
 mod automations;
 mod databases;
 mod notes;
+mod personal_export;
 mod trips;
 
 use sqlx::types::Uuid;

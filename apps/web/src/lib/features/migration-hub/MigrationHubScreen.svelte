@@ -14,7 +14,7 @@
   import { Room } from '$lib/layout/room.svelte.ts';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
-  import { BackendError, isOwnSpace } from '$lib/state/backend.ts';
+  import { isOwnSpace } from '$lib/state/backend.ts';
   import type {
     BridgeSourcePillKey,
     CommitMigrationResponse,
@@ -24,8 +24,10 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import { filterAuthorMap, initialAuthorMap } from './author-map.ts';
   import { bridgeGuideOf, pillForBridgeKey } from './concept-bridge.ts';
   import { academicFormatOf, takeMigrationFocus } from './migration-focus.ts';
+  import { commitProblem, inspectProblem, keepsStagedUpload } from './migration-problem.ts';
   import MigrationPreviewStep from './MigrationPreviewStep.svelte';
   import SoftLandingBridge from './SoftLandingBridge.svelte';
   import SoftLandingLaunchpad from './SoftLandingLaunchpad.svelte';
@@ -66,6 +68,8 @@
   let fileField: HTMLInputElement | null = null;
   let folderField: HTMLInputElement | null = null;
   let activeAbort: AbortController | undefined;
+  /** Gives up the commit: its waits for the server's room, and every send after them. */
+  let commitAbort: AbortController | undefined;
   let runToken = 0;
   let destroyed = false;
 
@@ -112,17 +116,6 @@
       });
   }
 
-  function formatError(error: unknown): string {
-    if (error instanceof BackendError && error.message) return error.message;
-    return m.app_problem_load();
-  }
-
-  function keepsStagedUpload(error: unknown): boolean {
-    if (!(error instanceof BackendError)) return false;
-    if (error.status === 429) return true;
-    return error.status === 400 && error.refusalAt('/authorMap') !== undefined;
-  }
-
   function isDestroyed(): boolean {
     return destroyed;
   }
@@ -139,6 +132,8 @@
     destroyed = true;
     runToken += 1;
     activeAbort?.abort();
+    // A commit given up here discards its upload when it ends (`commitPrepared`).
+    commitAbort?.abort();
     if (!committing) discardStaged(prepared?.uploadId);
   });
 
@@ -170,21 +165,16 @@
         discardStaged(next.uploadId, targetWorkspace);
         return;
       }
-      const availableIds = new Set(next.inspection.availableMembers.map((member) => member.id));
-      const initialAuthors: Record<string, string> = {};
-      if (!ownSpace && next.inspection.availableMembers.length > 1) {
-        for (const author of next.inspection.detectedAuthors) {
-          if (author.suggestedMemberId && availableIds.has(author.suggestedMemberId)) {
-            initialAuthors[author.externalKey] = author.suggestedMemberId;
-          }
-        }
-      }
-      authorMap = initialAuthors;
+      authorMap = initialAuthorMap(
+        ownSpace,
+        next.inspection.availableMembers,
+        next.inspection.detectedAuthors,
+      );
       selectedPill = pillForBridgeKey(next.inspection.conceptBridgeKey, selectedPill);
       prepared = next;
     } catch (error) {
       if (!isActiveRun(token) || controller.signal.aborted) return;
-      errorMessage = formatError(error);
+      errorMessage = inspectProblem(error);
     } finally {
       if (isActiveRun(token)) {
         inspectingName = undefined;
@@ -237,22 +227,22 @@
     const targetWorkspace = workspaceId;
     committing = true;
     errorMessage = undefined;
+    const stop = new AbortController();
+    commitAbort = stop;
     try {
       const api = await workspace.backend.migrations();
-      const availableIds = new Set(current.inspection.availableMembers.map((member) => member.id));
-      const filteredMap: Record<string, string> = {};
-      if (!ownSpace && current.inspection.availableMembers.length > 1) {
-        for (const [extKey, uid] of Object.entries(authorMap)) {
-          if (uid && availableIds.has(uid)) filteredMap[extKey] = uid;
-        }
-      }
-      const res = await api.commit(targetWorkspace, {
-        uploadId: current.uploadId,
-        format: current.inspection.detectedFormat,
-        authorMap: filteredMap,
-        skipDuplicates,
-        keepScheduling,
-      });
+      const filteredMap = filterAuthorMap(ownSpace, current.inspection.availableMembers, authorMap);
+      const res = await api.commit(
+        targetWorkspace,
+        {
+          uploadId: current.uploadId,
+          format: current.inspection.detectedFormat,
+          authorMap: filteredMap,
+          skipDuplicates,
+          keepScheduling,
+        },
+        stop.signal,
+      );
       if (!isCurrentRun(token, targetWorkspace)) return;
       prepared = undefined;
       committed = res;
@@ -260,12 +250,17 @@
         workspace.report('load', refreshError);
       });
     } catch (error) {
+      // Given up as the wizard closed, waiting for the server's room or under way: the
+      // server refuses to discard an upload an import has claimed, so this discards only
+      // one no import took, and none is started after the wizard is gone.
+      if (stop.signal.aborted) discardStaged(current.uploadId, targetWorkspace);
       if (!isActiveRun(token)) return;
       if (!keepsStagedUpload(error)) {
         prepared = undefined;
       }
-      errorMessage = formatError(error);
+      errorMessage = commitProblem(error);
     } finally {
+      if (commitAbort === stop) commitAbort = undefined;
       if (isActiveRun(token)) committing = false;
     }
   }
