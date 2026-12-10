@@ -247,7 +247,6 @@ impl App {
         readable: &Readable,
         by: std::time::Instant,
     ) -> Result<Vec<SearchHit>, AppError> {
-        let (theirs, trip_ids) = (&plan.theirs, plan.trip_ids.as_slice());
         let mut found = Vec::new();
         let theirs = &readable.theirs;
         let want_blocks = asked.sources.finds_blocks() && !theirs.is_empty();
