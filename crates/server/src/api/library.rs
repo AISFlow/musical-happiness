@@ -7,6 +7,7 @@
 
 mod auth;
 mod citations;
+mod cite;
 
 use axum::body::{Body, Bytes};
 use axum::extract::Path;
@@ -53,6 +54,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_list_paper_backlinks))
         .merge(citations::routes())
         .merge(super::library_sync::workspace_routes())
+        .merge(cite::routes())
 }
 
 pub(super) fn upload_routes() -> OpenApiRouter<App> {

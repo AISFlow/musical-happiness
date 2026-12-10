@@ -142,6 +142,7 @@ pub(crate) async fn upsert_library_item_row_in_tx(
         LibraryVisibility::Workspace(ws) => ("workspace", ws.as_str()),
     };
     let authors_param = Param::opt_jsonb(item.authors.as_ref())?;
+    let citekey = crate::paper::citekeys::settle_in_tx(scope, item).await?;
     let now = scope.now_millis();
     let mut sql = scope.sql(
         "INSERT INTO library_items \
@@ -158,7 +159,7 @@ pub(crate) async fn upsert_library_item_row_in_tx(
         .push_bind(", ", Param::OptInt(item.year.map(i64::from)))
         .push_bind(", ", Param::OptText(item.doi.clone()))
         .push_bind(", ", Param::OptText(item.venue.clone()))
-        .push_bind(", ", Param::OptText(item.citekey.clone()))
+        .push_bind(", ", citekey)
         .push_bind(", ", OptId(item.dav_node_id.as_deref().unwrap_or_default()))
         .push_bind(", ", Time(now))
         .push_bind(", ", Time(now))

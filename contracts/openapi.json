@@ -2303,6 +2303,13 @@
       "BatchVisibilityResponse": {
         "description": "Result of a batch visibility update.",
         "properties": {
+          "rekeyed": {
+            "description": "The items shared under a new citation key: their key was another shared item's in\nthe workspace, which `[@key]` there goes on naming.",
+            "items": {
+              "$ref": "#/components/schemas/RekeyedItem"
+            },
+            "type": "array"
+          },
           "updated": {
             "description": "Number of caller-owned library items updated.",
             "minimum": 0,
@@ -2310,6 +2317,7 @@
           }
         },
         "required": [
+          "rekeyed",
           "updated"
         ],
         "type": "object"
@@ -5107,6 +5115,58 @@
           "wiki_page"
         ],
         "type": "string"
+      },
+      "CitekeyResolution": {
+        "description": "What a key names for whoever asked (`resolveCitekeys`).",
+        "properties": {
+          "item": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryItemView",
+                "description": "The item it names for the reader, or none: no item the reader sees has the key."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "key": {
+            "description": "The key, as it was asked.",
+            "type": "string"
+          },
+          "shadowedOwn": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryItemView",
+                "description": "The reader's own private item of the key, where a paper shared in the workspace\nhas it too and is the one it names: what the reader cited of their own now names\nthat paper, and they are told so (no one else is)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "item",
+          "key"
+        ],
+        "type": "object"
+      },
+      "CitekeyResolutionResponse": {
+        "description": "The answer of `resolveCitekeys`: each key asked, once, in the order asked.",
+        "properties": {
+          "citations": {
+            "description": "What each key names.",
+            "items": {
+              "$ref": "#/components/schemas/CitekeyResolution"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "citations"
+        ],
+        "type": "object"
       },
       "ClientConfig": {
         "description": "The part of the server configuration that the web client needs.",
@@ -12695,6 +12755,17 @@
             "minimum": 0,
             "type": "integer"
           },
+          "pieceKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PieceKind",
+                "description": "What those pieces are, told by the file's bytes: pages, or passages of an office\ndocument. Absent until the file is read."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "skipReason": {
             "oneOf": [
               {
@@ -17537,9 +17608,13 @@
             "type": "string"
           },
           "createdAt": {
-            "description": "Creation timestamp (ms since Unix epoch).",
+            "description": "Creation timestamp (ms since Unix epoch); for an inline one, when the citing block\nlast changed.",
             "format": "int64",
             "type": "integer"
+          },
+          "inline": {
+            "description": "Whether the block cites the paper in its text (`[@citekey]`) rather than by a\ncitation attached to it: it goes when the text does, and is removed by editing it.",
+            "type": "boolean"
           },
           "pageNumber": {
             "description": "Optional cited page number.",
@@ -17573,6 +17648,7 @@
           "containerId",
           "containerTitle",
           "createdAt",
+          "inline",
           "targetKind",
           "workspaceId"
         ],
@@ -17921,6 +17997,17 @@
             "type": [
               "integer",
               "null"
+            ]
+          },
+          "pieceKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PieceKind",
+                "description": "What the matched piece is: a page, or a passage of an office document."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "score": {
@@ -19378,6 +19465,14 @@
           "role"
         ],
         "type": "object"
+      },
+      "PieceKind": {
+        "description": "What the pieces of a file's text in the library are, told by the file's bytes when it\nis read: the pages of a PDF, or the passages of a document that has no pages of its own.",
+        "enum": [
+          "page",
+          "passage"
+        ],
+        "type": "string"
       },
       "PostedGoalCheckin": {
         "description": "What posting a check-in made: the check-in and the goal after it.",
@@ -21900,6 +21995,34 @@
         ],
         "type": "object"
       },
+      "RekeyedItem": {
+        "description": "An item shared under a new citation key, and the key it had.",
+        "properties": {
+          "from": {
+            "description": "The key it had.",
+            "type": "string"
+          },
+          "itemKey": {
+            "description": "8-character Zotero item key.",
+            "type": "string"
+          },
+          "libraryId": {
+            "description": "Zotero library identifier (`users/<id>` or `groups/<id>`).",
+            "type": "string"
+          },
+          "to": {
+            "description": "The key it has now.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "itemKey",
+          "libraryId",
+          "to"
+        ],
+        "type": "object"
+      },
       "RelationKind": {
         "description": "Dependency kind between a predecessor card and a successor card.",
         "enum": [
@@ -23166,7 +23289,8 @@
           "unsupported_format",
           "os_junk",
           "empty_file",
-          "not_a_pdf"
+          "not_a_pdf",
+          "plan_limit"
         ],
         "type": "string"
       },
@@ -47992,6 +48116,76 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/containers/{containerId}/blocks/{blockId}/bibliography": {
+      "get": {
+        "description": "The library items the `[@key]` citations of the wiki page or card name for the caller,\nin the order first cited, each under the key it is cited by. A key that names no item\nthe caller sees is left out.",
+        "operationId": "exportBlockBibliography",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board, wiki, diary, journal, course or trip.",
+            "in": "path",
+            "name": "containerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the block.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bibliography format: `bibtex` (the default) or `ris`.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-bibtex": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The bibliography."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Export what a page or a card cites as BibTeX or RIS",
+        "tags": [
+          "library"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/containers/{containerId}/blocks/{blockId}/citations": {
       "get": {
         "description": "Returns every citation attached to the card or wiki page, oldest first. Readers always\nsee the bibliographic snapshot, while private item/file links are redacted unless the\ncaller can open the backing paper.",
@@ -48182,6 +48376,72 @@
           }
         },
         "summary": "Remove a citation from a board card or wiki page",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/containers/{containerId}/blocks/{blockId}/overleaf": {
+      "get": {
+        "description": "A ZIP of one folder, named after the page: `page.tex`, the page in LaTeX as the\ncaller reads it, every character of its text escaped, with every `[@a; @b]` written\n`\\cite{a,b}` (`[@a, p. 3]` as `\\cite[p. 3]{a}`; the locators of several keys are not\nwritten), a `main.tex` that reads it, and `references.bib` of the items cited that the\ncaller sees. Names are NFC and marked as UTF-8 in the ZIP.",
+        "operationId": "exportBlockOverleaf",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board, wiki, diary, journal, course or trip.",
+            "in": "path",
+            "name": "containerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the block.",
+            "in": "path",
+            "name": "blockId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The ZIP for Overleaf."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Export a page or a card for Overleaf",
         "tags": [
           "library"
         ]
@@ -58084,6 +58344,146 @@
           }
         },
         "summary": "List permission-filtered Lab Citation Backlinks for a paper",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/library/citekeys": {
+      "get": {
+        "description": "What each of `keys` (`[@key]` written in a page or a card) names for the caller in the\nworkspace: an item shared into the workspace before the caller's own private one, of\nseveral shared the one shared first, and none where the caller sees no item of that\nkey. Keys are compared without case; each is answered once, in the order asked.",
+        "operationId": "resolveCitekeys",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Citation keys, separated by commas (at most 50).",
+            "in": "query",
+            "name": "keys",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CitekeyResolutionResponse"
+                }
+              }
+            },
+            "description": "What each key names."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Resolve inline citation keys",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/library/export": {
+      "get": {
+        "description": "The caller's library items in `scope` (`all` by default, at most 1,000, newest\nfirst), or the one item named by `itemKey` (`ownerId`, `libraryId`), as a `.bib` or\n`.ris` download. Values are NFC, LaTeX's special characters escaped in BibTeX, and\nevery value of RIS on one line.",
+        "operationId": "exportLibraryBibliography",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bibliography format: `bibtex` (the default) or `ris`.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Visibility filter: `all` (default), `mine`, or `shared`.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "8-character uppercase Zotero item key.",
+            "in": "query",
+            "name": "itemKey",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Owning member user UUID when disambiguating shared library items.",
+            "in": "query",
+            "name": "ownerId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.",
+            "in": "query",
+            "name": "libraryId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-bibtex": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The bibliography."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Export the library as BibTeX or RIS",
         "tags": [
           "library"
         ]
