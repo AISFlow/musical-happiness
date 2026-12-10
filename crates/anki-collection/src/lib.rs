@@ -5,10 +5,13 @@
 //! [`Reader::read`] hands the child the server's copy of the collection on its standard
 //! input, and reads back what the child read of it as bounded, typed records
 //! ([`Collection`]): note types, decks, notes cut to what a card keeps of them, cards,
-//! and the last review of each. The child alone links SQLite (`child`); the parent
-//! trusts nothing it reads from the child: every length, count and string is checked
-//! again against the [`Limits`], and what it holds is charged to them as it reads
-//! (`wire`).
+//! and the last review of each. Only the child's code calls SQLite (`child`; the layers
+//! guard of `cargo xtask check` keeps `rusqlite` named in this crate alone). SQLite is
+//! linked into the server's executable all the same, since that executable is the
+//! child: what keeps a file's SQL out of the server is that the parent never opens a
+//! connection, not the binary. The parent trusts nothing it reads from the child: every
+//! length, count and string is checked again against the [`Limits`], and what it holds
+//! is charged to them as it reads (`wire`).
 //!
 //! The server's executable is the child: its `main` calls [`run_if_child`] first. With
 //! `test-util`, `Reader::in_process` reads without a child, for the tests, and
@@ -25,9 +28,9 @@ mod parent;
 mod wire;
 
 pub use child::{ChildError, run_if_child};
-pub use collection::{Card, Collection, Note, NoteType, Side, Unread};
+pub use collection::{Card, Collection, Note, NoteType, Side, Template, Unread};
 pub use error::{ProtocolError, ReadError};
-pub use fvoci_confine::{Confinement, Death};
+pub use fvoci_confine::{Confinement, Death, MemoryBudget, MemorySource};
 pub use limits::{CARD_MEDIA, Limits};
 pub use notes::card_sides;
 pub use parent::{ChildCommand, Reader};

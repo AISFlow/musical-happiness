@@ -8,12 +8,14 @@
 //! read, so that reading a note costs at most what the cut field does.
 //!
 //! The child reads each field of a note as text once ([`note_sides`]), keeping what a
-//! card keeps of it; the parent puts a card's sides together from them ([`card_sides`]).
+//! card keeps of it, and each template once, as the places of the fields it shows
+//! ([`Template::of`]); the parent puts a card's sides together from them
+//! ([`card_sides`]), at the cost of the fields a card shows.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use crate::collection::{NoteType, Side};
+use crate::collection::{NoteType, Side, Template};
 
 /// The most characters of a template read.
 const MAX_TEMPLATE_CHARS: usize = 64 * 1024;
@@ -42,15 +44,11 @@ const SPECIAL: [&str; 7] = [
 ];
 
 /// The two sides of the card of template `ord` of a note of `kind` whose fields read as
-/// `fields` (`note_sides`), and for a cloze card its cloze field's text.
+/// `fields` (`note_sides`), and for a cloze card its cloze field's text: the fields its
+/// template shows ([`Template`]), so that a card costs what they do. A card whose
+/// template shows none of the note's fields has its first two.
 #[must_use]
 pub fn card_sides(kind: &NoteType, fields: &[Side], ord: i64) -> (Side, Side) {
-    let field = |name: &str| {
-        kind.fields
-            .iter()
-            .position(|known| known == name)
-            .and_then(|index| fields.get(index))
-    };
     let template = if kind.cloze {
         kind.templates.first()
     } else {
@@ -58,21 +56,39 @@ pub fn card_sides(kind: &NoteType, fields: &[Side], ord: i64) -> (Side, Side) {
             .ok()
             .and_then(|ord| kind.templates.get(ord))
     };
-    let Some((question, answer)) = template else {
+    let shown = |places: &[usize]| -> Vec<&Side> {
+        places
+            .iter()
+            .filter_map(|&place| fields.get(place))
+            .collect()
+    };
+    let front = template.map(|template| shown(&template.front));
+    let Some(front) = front.filter(|front| !front.is_empty()) else {
         return (side_of(fields.first()), side_of(fields.get(1)));
     };
-    // A question's `{{type:Name}}` is a box to type the answer in: Name is the back's.
-    let front_names = field_names(question, TypedAnswer::Hidden);
-    let front: Vec<&Side> = front_names.iter().filter_map(|name| field(name)).collect();
-    let back: Vec<&Side> = field_names(answer, TypedAnswer::Shown)
-        .iter()
-        .filter(|name| !front_names.contains(name))
-        .filter_map(|name| field(name))
-        .collect();
-    if front.is_empty() {
-        return (side_of(fields.first()), side_of(fields.get(1)));
-    }
+    let back = template.map_or_default(|template| shown(&template.back));
     (joined(&front), joined(&back))
+}
+
+impl Template {
+    /// The template whose question and answer formats are `question` and `answer`, of a
+    /// note type whose fields are named `fields`: each format read once, in one pass,
+    /// each name looked up among the fields as it comes, so that a name of no field
+    /// costs nothing after it and the template keeps no more places than the fields.
+    /// A question's `{{type:Name}}` is a box to type the answer in: Name is the back's.
+    #[must_use]
+    pub(crate) fn of(question: &str, answer: &str, fields: &[String]) -> Self {
+        let mut places: HashMap<&str, usize> = HashMap::with_capacity(fields.len());
+        for (place, name) in fields.iter().enumerate() {
+            places.entry(name.as_str()).or_insert(place);
+        }
+        let front = shown_fields(question, &places, TypedAnswer::Hidden);
+        let back = shown_fields(answer, &places, TypedAnswer::Shown)
+            .into_iter()
+            .filter(|place| !front.contains(place))
+            .collect();
+        Self { front, back }
+    }
 }
 
 /// Each field of a note read as text once, for all of its cards: its first
@@ -137,14 +153,22 @@ pub(crate) enum TypedAnswer {
     Shown,
 }
 
-/// The names of the fields a template shows, in order, each once: `{{Name}}`,
-/// `{{text:Name}}`, `{{cloze:Name}}`, and `{{type:Name}}` as `typed` says; a section
-/// (`{{#Name}}`, `{{^Name}}`, `{{/Name}}`), a comment and the template's own names
-/// (`{{FrontSide}}`) are none.
-pub(crate) fn field_names(template: &str, typed: TypedAnswer) -> Vec<String> {
-    let template: String = template.chars().take(MAX_TEMPLATE_CHARS).collect();
-    let mut names = Vec::new();
-    let mut rest = template.as_str();
+/// The places among the fields (`places`, by name) of those a template shows, in order,
+/// each once: `{{Name}}`, `{{text:Name}}`, `{{cloze:Name}}`, and `{{type:Name}}` as
+/// `typed` says; a section (`{{#Name}}`, `{{^Name}}`, `{{/Name}}`), a comment, the
+/// template's own names (`{{FrontSide}}`) and a name of no field are none. Its first
+/// [`MAX_TEMPLATE_CHARS`] are read, once.
+pub(crate) fn shown_fields(
+    template: &str,
+    places: &HashMap<&str, usize>,
+    typed: TypedAnswer,
+) -> Vec<usize> {
+    let template = template
+        .char_indices()
+        .nth(MAX_TEMPLATE_CHARS)
+        .map_or(template, |(cut, _)| &template[..cut]);
+    let mut shown = Vec::new();
+    let mut rest = template;
     while let Some(open) = rest.find("{{") {
         let after = &rest[open + 2..];
         let Some(close) = after.find("}}") else {
@@ -160,12 +184,17 @@ pub(crate) fn field_names(template: &str, typed: TypedAnswer) -> Vec<String> {
         if typed == TypedAnswer::Hidden && parts.any(|filter| filter.trim() == "type") {
             continue;
         }
-        if name.is_empty() || SPECIAL.contains(&name) || names.iter().any(|n| n == name) {
+        if SPECIAL.contains(&name) {
             continue;
         }
-        names.push(name.to_owned());
+        // A place is pushed once: there are no more of them than fields.
+        if let Some(&place) = places.get(name)
+            && !shown.contains(&place)
+        {
+            shown.push(place);
+        }
     }
-    names
+    shown
 }
 
 /// A field's HTML read as text, with the first `max_media` media it names, each once.

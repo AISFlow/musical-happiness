@@ -80,6 +80,11 @@ async fn landlock_abi() -> Option<u8> {
     let extractor = Extractor::new(crate::child(), Limits::default());
     let confinement = extractor.confinement().await.expect("the confinement");
     assert!(confinement.filtered(), "the filter loads on this host");
+    assert_eq!(
+        confinement.oom_score_adj(),
+        Some(1000),
+        "the out-of-memory killer takes the child first"
+    );
     confinement.landlock_abi()
 }
 

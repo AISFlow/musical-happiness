@@ -10,16 +10,19 @@
 //! 1. it closes every descriptor above 2, first thing;
 //! 2. it has the kernel kill it when its parent ends, and ends if its parent is not the
 //!    process that wrote the request ([`Steps::orphaned`]);
-//! 3. it holds itself to the limits of its resources ([`Resources`]) and to no new
-//!    process ([`Steps::hold`]);
-//! 4. once it has read the file: no new privileges, and Landlock shuts it out of every
-//!    file, of TCP and of other processes;
+//! 3. it has the kernel's out-of-memory killer take it before the server (on Linux, its
+//!    `oom_score_adj` raised to the most, [`OOM_SCORE_ADJ`]), and holds itself to the
+//!    limits of its resources ([`Resources`]) and to no new process ([`Steps::hold`]);
+//! 4. once it has read the file: no new privileges, and Landlock, where the kernel has
+//!    it, shuts it out of every file, of TCP and of other processes;
 //! 5. a filter of system calls lets through what reading needs of the kernel and kills
 //!    the child at any other call ([`Steps::shut`] takes 4 and 5).
 //!
 //! Only then does it hand the file to its reader. Steps 1, 2, 4 and 5 are Linux's: the
 //! filter on `x86_64` and `aarch64`, and on no other architecture does a child read;
-//! Landlock from kernel 5.13, a second wall behind the filter. On Unix other than Linux
+//! Landlock from kernel 5.13, best effort: a second wall behind the filter where the
+//! kernel has it, and none where it has not (a child reads there, filtered alone, and
+//! says so: [`Confinement::landlock_abi`]). On Unix other than Linux
 //! (macOS, the machines of developers) a child does not set `RLIMIT_AS`, which macOS does
 //! not enforce, and is held to the limits of its resources alone ([`Confinement`] says
 //! which holds on a host, as a child reports it). Elsewhere than Unix the crate does not
@@ -34,6 +37,7 @@ compile_error!("fvoci-confine holds a child with the process limits of Unix");
 
 mod confinement;
 mod death;
+mod memory;
 mod rlimit;
 #[cfg(target_os = "linux")]
 mod seccomp;
@@ -47,7 +51,9 @@ use std::path::{Path, PathBuf};
 
 pub use confinement::Confinement;
 pub use death::Death;
+pub use memory::{MemoryBudget, MemoryReservation, MemorySource, Unreserved};
 pub use starter::{Ended, Starter};
+pub use steps::OOM_SCORE_ADJ;
 
 /// The limits a child holds itself to, for the whole of its reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +107,8 @@ pub struct Steps {
     confine: Confine,
     /// How steps 1 and 2 went: answered once the answer begins.
     early: io::Result<()>,
+    /// The score the out-of-memory killer adds, as step 3 read it back (Linux's).
+    oom_score_adj: Option<i32>,
 }
 
 impl Steps {
@@ -116,7 +124,11 @@ impl Steps {
         } else {
             steps::close_inherited().and_then(|()| steps::die_with_parent())
         };
-        Self { confine, early }
+        Self {
+            confine,
+            early,
+            oom_score_adj: None,
+        }
     }
 
     /// Whether the process `parent`, which wrote the request, is no longer this one's
@@ -127,20 +139,26 @@ impl Steps {
         self.confine != Confine::ResourcesOnly && !steps::is_parent(parent)
     }
 
-    /// Step 3: how steps 1 and 2 went, then the limits of `resources` (the address
-    /// space on Linux alone), no core file, no file written, few open files, and no new
-    /// process or thread.
+    /// Step 3: how steps 1 and 2 went, then (on Linux) the score of the out-of-memory
+    /// killer raised to [`OOM_SCORE_ADJ`] and read back, so that a host or a cgroup out
+    /// of memory kills a reader's child before the server; then the limits of
+    /// `resources` (the address space on Linux alone), no core file, no file written,
+    /// few open files, and no new process or thread.
     ///
     /// # Errors
     ///
-    /// The step that failed.
-    pub fn hold(&self, resources: &Resources) -> Result<(), Failure> {
+    /// The step that failed: a score that cannot be raised is one, as a limit is.
+    pub fn hold(&mut self, resources: &Resources) -> Result<(), Failure> {
         if let Err(error) = &self.early {
             return Err(Failure {
                 what: "confining the reader failed",
                 error: io::Error::new(error.kind(), error.to_string()),
             });
         }
+        self.oom_score_adj = steps::first_to_be_killed().map_err(|error| Failure {
+            what: "raising the score of the out-of-memory killer failed",
+            error,
+        })?;
         rlimit::hold(resources).map_err(|error| Failure {
             what: "setting the limits failed",
             error,
@@ -151,23 +169,23 @@ impl Steps {
         rlimit::no_new_processes().map_err(confining)
     }
 
-    /// Steps 4 and 5, once the file is read: no new privileges and Landlock, then the
-    /// filter of system calls, for good; the ABI of Landlock's that holds, if the kernel
-    /// has it.
+    /// Steps 4 and 5, once the file is read: no new privileges and Landlock (where the
+    /// kernel has it), then the filter of system calls, for good; what confines the
+    /// child then: the ABI of Landlock's that holds and the score step 3 set.
     ///
     /// # Errors
     ///
     /// The step that failed: on Linux a kernel that refuses either, or a host with no
-    /// filter written for its architecture.
-    pub fn shut(&self) -> Result<Option<u8>, Failure> {
+    /// filter written for its architecture. A kernel without Landlock is no failure.
+    pub fn shut(&self) -> Result<Confinement, Failure> {
         if self.confine == Confine::ResourcesOnly {
-            return Ok(None);
+            return Ok(Confinement::held(None, self.oom_score_adj));
         }
         let landlock_abi = steps::shut_out().map_err(confining)?;
         if self.confine == Confine::Fully {
             steps::filter().map_err(confining)?;
         }
-        Ok(landlock_abi)
+        Ok(Confinement::held(landlock_abi, self.oom_score_adj))
     }
 }
 

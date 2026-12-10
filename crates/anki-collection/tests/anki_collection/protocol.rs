@@ -1,10 +1,13 @@
 //! Children that break the protocol: what they write is not taken, and each ends.
 
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use fvoci_anki_collection::fixtures::{base, database};
-use fvoci_anki_collection::{ChildCommand, Death, Limits, ProtocolError, ReadError};
+use fvoci_anki_collection::{
+    ChildCommand, Death, Limits, MemoryBudget, ProtocolError, ReadError, Reader,
+};
 
 use super::{read_by, shell};
 
@@ -118,14 +121,35 @@ async fn a_child_that_says_nothing_is_killed_at_the_deadline() {
     );
 }
 
+/// A refusal that the child could not confine itself: code 4, "no seccomp".
+const UNCONFINED: &str = r"printf 'FVANKR01X\017\000\000\000\004\012\000\000\000no seccomp'";
+
 #[tokio::test]
-async fn a_child_that_cannot_confine_itself_or_start_makes_the_reader_unavailable() {
-    let refused =
-        answered(r"printf 'FVANKR01X\017\000\000\000\004\012\000\000\000no seccomp'").await;
+async fn a_child_that_holds_a_file_and_says_the_host_failed_it_refuses_the_file_alone() {
+    // R3: a file that takes over its child could have it blame the host, for a 503 and
+    // an error in the server's log at each upload; what a child holding a file says is
+    // the file's.
+    let refused = answered(UNCONFINED).await;
     assert!(
-        matches!(&refused, Err(ReadError::Unavailable(why)) if why.to_string() == "no seccomp"),
+        matches!(&refused, Err(ReadError::Unreadable(why)) if why == "no seccomp"),
         "{refused:?}"
     );
+    // Asked what confines it, with no file, it is the host's to answer for.
+    let reader = Reader::new(
+        shell(UNCONFINED),
+        NonZeroUsize::MIN,
+        MemoryBudget::unbounded(),
+    )
+    .expect("a reader");
+    let probed = reader.confinement().await;
+    assert!(
+        matches!(&probed, Err(ReadError::Unavailable(why)) if why.to_string() == "no seccomp"),
+        "{probed:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_child_that_cannot_start_makes_the_reader_unavailable() {
     let missing = ChildCommand::of_executable(PathBuf::from("/nonexistent/fvoci-child"));
     let read = read_by(
         missing,

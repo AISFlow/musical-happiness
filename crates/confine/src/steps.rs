@@ -58,6 +58,33 @@ pub(crate) fn die_with_parent() -> io::Result<()> {
     Ok(())
 }
 
+/// The score a child adds to its own for the kernel's out-of-memory killer: the most
+/// there is. Where the host or the server's cgroup runs out of memory, the killer takes
+/// a reader's child, which holds a tenant's file, before the server.
+pub const OOM_SCORE_ADJ: i32 = 1000;
+
+/// Part of step 3: raises this process's `oom_score_adj` to [`OOM_SCORE_ADJ`] (any
+/// process may raise its own) and reads back the score that holds.
+///
+/// # Errors
+///
+/// Fails if the file cannot be written or read, or holds another score after.
+#[cfg(target_os = "linux")]
+pub(crate) fn first_to_be_killed() -> io::Result<Option<i32>> {
+    let path = "/proc/self/oom_score_adj";
+    std::fs::write(path, OOM_SCORE_ADJ.to_string())?;
+    let held: i32 = std::fs::read_to_string(path)?
+        .trim()
+        .parse()
+        .map_err(io::Error::other)?;
+    if held != OOM_SCORE_ADJ {
+        return Err(io::Error::other(format!(
+            "the score is {held}, not {OOM_SCORE_ADJ}"
+        )));
+    }
+    Ok(Some(held))
+}
+
 /// Whether `parent`, the process that wrote the request, is this process's parent still.
 /// If it ended before the death signal was set, this process was handed to another
 /// (init, or a subreaper) and would outlive it.
@@ -141,6 +168,12 @@ pub(crate) fn close_inherited() -> io::Result<()> {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn die_with_parent() -> io::Result<()> {
     Ok(())
+}
+
+/// No score of an out-of-memory killer off Linux.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn first_to_be_killed() -> io::Result<Option<i32>> {
+    Ok(None)
 }
 
 /// No Landlock off Linux.

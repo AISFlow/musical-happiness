@@ -24,7 +24,12 @@ async fn a_deck_read_in_the_child_is_the_deck_read_in_process() {
 
 #[tokio::test]
 async fn the_child_says_what_confines_it() {
-    let reader = Reader::new(child(), std::num::NonZeroUsize::MIN).expect("a reader");
+    let reader = Reader::new(
+        child(),
+        std::num::NonZeroUsize::MIN,
+        fvoci_anki_collection::MemoryBudget::unbounded(),
+    )
+    .expect("a reader");
     let confinement = reader.confinement().await.expect("what confines the child");
     // CI and the server's image run Linux on x86_64 or aarch64: the filter holds there.
     assert_eq!(
@@ -33,6 +38,13 @@ async fn the_child_says_what_confines_it() {
             target_os = "linux",
             any(target_arch = "x86_64", target_arch = "aarch64")
         )),
+        "{confinement:?}"
+    );
+    // The killer of a host or a cgroup out of memory takes the child before the server:
+    // its score is the most there is, as it read it back.
+    assert_eq!(
+        confinement.oom_score_adj(),
+        cfg!(target_os = "linux").then_some(1000),
         "{confinement:?}"
     );
 }

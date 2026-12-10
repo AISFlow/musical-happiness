@@ -20,7 +20,7 @@ use unicode_normalization::UnicodeNormalization as _;
 use crate::dav::library_item::{LIBRARY_KEY_MAX_CHARS, LibraryAuthor, ZoteroItemKey};
 
 pub use self::bibliography::{
-    BibRecord, BibliographyFormat, BibliographyParseError, MAX_BIBLIOGRAPHY_BYTES,
+    BibRecord, BibliographyFormat, BibliographyParseError, CitekeyOrigin, MAX_BIBLIOGRAPHY_BYTES,
     MAX_BIBLIOGRAPHY_ENTRIES, MAX_ENDNOTE_XML_BYTES, ParsedBibEntry, bib_entries,
     detect_bibliography_format, parse_author_name, parse_bibliography, year_in,
 };

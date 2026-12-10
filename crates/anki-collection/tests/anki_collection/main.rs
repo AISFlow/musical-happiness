@@ -2,6 +2,7 @@
 //! (hostile ones among them), and children of a few lines of shell that break the
 //! protocol on purpose.
 
+mod admission;
 mod hostile;
 mod protocol;
 mod reading;
@@ -10,7 +11,7 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use fvoci_anki_collection::{ChildCommand, Collection, Limits, ReadError, Reader};
+use fvoci_anki_collection::{ChildCommand, Collection, Limits, MemoryBudget, ReadError, Reader};
 
 /// The child of this crate's tests.
 fn child() -> ChildCommand {
@@ -56,7 +57,8 @@ async fn read_by(
     within: Duration,
 ) -> Result<Collection, ReadError> {
     let copy = Copy::of(bytes);
-    let reader = Reader::new(command, NonZeroUsize::MIN).expect("a reader");
+    let reader =
+        Reader::new(command, NonZeroUsize::MIN, MemoryBudget::unbounded()).expect("a reader");
     reader.read(&copy.0, limits, Instant::now() + within).await
 }
 

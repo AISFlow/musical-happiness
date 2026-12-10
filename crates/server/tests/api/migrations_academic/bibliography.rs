@@ -143,3 +143,72 @@ async fn two_enw_records_whose_generated_keys_meet_are_two_items_the_second_with
     assert_eq!(keys, ["lecun2015deep", "lecun2015deep-b"], "{listed}");
     ts.teardown().await;
 }
+
+#[tokio::test]
+async fn two_works_without_a_doi_whose_generated_keys_meet_are_two_items_from_enw_and_ris() {
+    let ts = Setup::native().start().await.init_basic().await;
+    // One author, year and first title word: one generated key; no DOI and no key of
+    // the source's: only the title tells the two works apart.
+    let enw = "%0 Journal Article\n%A LeCun, Yann\n%T Deep learning\n%D 2015\n\n%0 Journal Article\n%A LeCun, Yann\n%T Deep networks revisited\n%D 2015\n";
+    let ris = "TY  - JOUR\nAU  - Hinton, Geoffrey\nTI  - Capsule networks\nPY  - 2017\nER  -\nTY  - JOUR\nAU  - Hinton, Geoffrey\nTI  - Capsule routing revisited\nPY  - 2017\nER  -\n";
+    for (name, text) in [("lecun.enw", enw), ("hinton.ris", ris)] {
+        let upload_id = upload(&ts.client, name, text.as_bytes()).await;
+        let committed = commit(&ts.client, &json!({ "uploadId": upload_id }))
+            .await
+            .value();
+        assert_eq!(
+            committed["summary"]["imported"]["references"], 2,
+            "{name}: {committed}"
+        );
+    }
+    let before = items_of(&ts).await;
+    let keys: Vec<&str> = before.iter().map(|(key, _)| key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "hinton2017capsule",
+            "hinton2017capsule-b",
+            "lecun2015deep",
+            "lecun2015deep-b"
+        ],
+        "a key of its own each"
+    );
+    let mut titles: Vec<&str> = before.iter().map(|(_, title)| title.as_str()).collect();
+    titles.sort_unstable();
+    assert_eq!(
+        titles,
+        [
+            "Capsule networks",
+            "Capsule routing revisited",
+            "Deep learning",
+            "Deep networks revisited"
+        ]
+    );
+    // The same file again updates both works, adding none, each keeping its key.
+    let upload_id = upload(&ts.client, "hinton.ris", ris.as_bytes()).await;
+    commit(&ts.client, &json!({ "uploadId": upload_id })).await;
+    assert_eq!(items_of(&ts).await, before);
+    ts.teardown().await;
+}
+
+/// The member's library items as (citekey, title), by citekey.
+async fn items_of(ts: &crate::common::TestServer) -> Vec<(String, String)> {
+    let listed = ts
+        .client
+        .get(&format!("{TEST_WS}/library/items?scope=mine"))
+        .await
+        .value();
+    let mut items: Vec<(String, String)> = listed["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some((
+                item["citekey"].as_str()?.to_owned(),
+                item["title"].as_str()?.to_owned(),
+            ))
+        })
+        .collect();
+    items.sort();
+    items
+}

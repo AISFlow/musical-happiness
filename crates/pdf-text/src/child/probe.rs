@@ -42,13 +42,10 @@ pub fn run_if_probe(act: fn(&str, &str) -> io::Result<()>) -> Option<Result<(), 
         _ => return None,
     };
     let name = arguments.next()?.into_string().ok()?;
-    Some(serve(
-        confine,
-        |argument, _limits, _landlock_abi, output| {
-            let acted = act(&name, &String::from_utf8_lossy(&argument));
-            answer(output, &outcome(acted), confine)
-        },
-    ))
+    Some(serve(confine, |argument, _limits, _confinement, output| {
+        let acted = act(&name, &String::from_utf8_lossy(&argument));
+        answer(output, &outcome(acted), confine)
+    }))
 }
 
 /// What the probe answers of an act's outcome.

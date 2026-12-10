@@ -5,8 +5,9 @@ use std::io;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 
-use fvoci_confine::{Confinement, Starter};
+use fvoci_confine::{Confinement, MemoryBudget, MemoryReservation, Starter, Unreserved};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::child::CONFINEMENT_ARGUMENT;
@@ -21,9 +22,11 @@ use crate::parent::{self, ChildCommand};
 /// A server builds one and shares it. A child's memory is bounded by
 /// [`Limits::address_space_bytes`] (on Linux; elsewhere it is not limited), so the
 /// children of one extractor take at most so many times that, however many PDFs arrive
-/// together. A call that finds every child busy waits for one, behind a bounded number
-/// of others and for at most [`Limits::wall_time`]; past either it is
-/// [`ExtractError::Busy`].
+/// together; and a child is started only once that much is reserved from the memory the
+/// server's readers share ([`Extractor::with_memory`]). A call that finds every child
+/// busy, or no room in the memory, waits, behind a bounded number of others and for at
+/// most [`Limits::wall_time`]; past either it is [`ExtractError::Busy`]. One larger than
+/// the whole of the memory is [`ExtractError::Unavailable`] at once.
 ///
 /// The children are started on a thread of the extractor's own, which lasts as long as
 /// it ([`Starter`]): a child ends when the thread that started it ends (the death signal
@@ -37,6 +40,7 @@ pub struct Extractor {
     max_children: NonZeroUsize,
     max_waiting: usize,
     children: Arc<Semaphore>,
+    memory: MemoryBudget,
     waiting: AtomicUsize,
     starter: Starter,
 }
@@ -81,15 +85,24 @@ impl Extractor {
             max_children,
             max_waiting,
             children: Arc::new(Semaphore::new(max_children.get())),
+            memory: MemoryBudget::unbounded(),
             waiting: AtomicUsize::new(0),
             starter: Starter::start("pdf-text-children")
                 .expect("the thread that starts the children"),
         }
     }
 
+    /// The extractor whose children reserve their address space from `memory`, the
+    /// budget the server's readers share, before each is started.
+    #[must_use]
+    pub fn with_memory(mut self, memory: MemoryBudget) -> Self {
+        self.memory = memory;
+        self
+    }
+
     /// Reads the text of `pdf`, page by page, in a child: at once if fewer children
-    /// than the extractor holds are reading, else when one of them ends. Dropping the
-    /// future gives up the wait, or kills the child.
+    /// than the extractor holds are reading and its memory fits, else when enough of
+    /// them end. Dropping the future gives up the wait, or kills the child.
     ///
     /// # Errors
     ///
@@ -104,6 +117,25 @@ impl Extractor {
         let child = self.wait_for_a_child().await?;
         let command = self.command.clone();
         self.read(command, pdf, child).await
+    }
+
+    /// The address space of a child, reserved from the extractor's memory, within the
+    /// wall time from `asked`.
+    async fn reserve(&self, asked: Instant) -> Result<MemoryReservation, ExtractError> {
+        let address_space = self.limits.address_space_bytes.get();
+        let deadline = asked + self.limits.wall_time;
+        self.memory
+            .reserve(address_space, deadline)
+            .await
+            .map_err(|unreserved| match unreserved {
+                Unreserved::Busy => self.busy(),
+                Unreserved::NeverFits { wanted, budget } => {
+                    ExtractError::Unavailable(io::Error::other(format!(
+                        "a child of {wanted} bytes of address space never fits in the \
+                         {budget} bytes the readers' children may take together"
+                    )))
+                }
+            })
     }
 
     /// What confines the children on this host: a child takes every step it takes
@@ -128,19 +160,20 @@ impl Extractor {
             )))
     }
 
-    /// The right to start a child: at once, or after waiting behind fewer than
-    /// `max_waiting` others for at most the wall time.
-    async fn wait_for_a_child(&self) -> Result<OwnedSemaphorePermit, ExtractError> {
+    /// The right to start a child: a place among the children and its memory, at once,
+    /// or after waiting behind fewer than `max_waiting` others for at most the wall time.
+    async fn wait_for_a_child(&self) -> Result<Admitted, ExtractError> {
+        let asked = Instant::now();
         if let Ok(child) = Arc::clone(&self.children).try_acquire_owned() {
-            return Ok(child);
+            return Ok((child, self.reserve(asked).await?));
         }
         let _waiting = Waiting::join(&self.waiting, self.max_waiting).ok_or_else(|| self.busy())?;
         let acquire = Arc::clone(&self.children).acquire_owned();
-        match tokio::time::timeout(self.limits.wall_time, acquire).await {
-            Ok(Ok(child)) => Ok(child),
-            // The semaphore is never closed; a wait past the wall time is a busy reader.
-            Ok(Err(_)) | Err(_) => Err(self.busy()),
-        }
+        // The semaphore is never closed; a wait past the wall time is a busy reader.
+        let Ok(Ok(child)) = tokio::time::timeout(self.limits.wall_time, acquire).await else {
+            return Err(self.busy());
+        };
+        Ok((child, self.reserve(asked).await?))
     }
 
     fn busy(&self) -> ExtractError {
@@ -155,7 +188,7 @@ impl Extractor {
         &self,
         command: ChildCommand,
         pdf: Vec<u8>,
-        child: OwnedSemaphorePermit,
+        child: Admitted,
     ) -> Result<Extraction, ExtractError> {
         let limits = self.limits;
         let reading = async move {
@@ -171,6 +204,9 @@ impl Extractor {
         })
     }
 }
+
+/// A place among the children and the memory of a child, held until it has ended.
+type Admitted = (OwnedSemaphorePermit, MemoryReservation);
 
 /// A call counted among those waiting, until it is dropped.
 struct Waiting<'count>(&'count AtomicUsize);

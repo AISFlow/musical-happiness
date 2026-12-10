@@ -10,8 +10,21 @@ pub struct NoteType {
     pub cloze: bool,
     /// Its fields' names, in order.
     pub fields: Vec<String>,
-    /// Each template's question and answer formats.
-    pub templates: Vec<(String, String)>,
+    /// Each template, as the fields its sides show.
+    pub templates: Vec<Template>,
+}
+
+/// A template of a note type, read once (by the child, from its question and answer
+/// formats): the fields each side of its cards shows, by their place among the note
+/// type's fields, each once and in the order the template names them. A card's sides
+/// are put together from them ([`crate::card_sides`]) at the cost of its fields, however
+/// long the template was.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Template {
+    /// The fields its question shows.
+    pub front: Vec<usize>,
+    /// The fields its answer shows that its question does not.
+    pub back: Vec<usize>,
 }
 
 /// A side of a card, or a field of a note as a card keeps it: its text and the media

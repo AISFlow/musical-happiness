@@ -170,3 +170,43 @@ fn an_answer_within_the_limits_is_within_the_bound() {
     assert!(bound > limits.notes_bytes.get(), "{bound}");
     assert!(bound < 4 * limits.notes_bytes.get(), "{bound}");
 }
+
+#[test]
+fn a_template_shows_each_field_once_and_none_the_note_type_lacks() {
+    // A note type of two fields and one template: its question shows `front`, its
+    // answer `back`.
+    let frame = |front: &[u8], back: &[u8]| {
+        let mut body = Body::default();
+        body.i64(1).u8(0).count(2).str("Front").str("Back").count(1);
+        for side in [front, back] {
+            body.count(side.len());
+            for &place in side {
+                body.u8(place);
+            }
+        }
+        body
+    };
+    let limits = Limits::default();
+    let mut assembler = Assembler::new(&limits);
+    created(&mut assembler);
+    let body = frame(&[0], &[1]);
+    assert!(matches!(
+        assembler.frame(tag::NOTE_TYPE, &body.0),
+        Ok(Step::More)
+    ));
+    for (front, back) in [
+        (&[2][..], &[][..]),
+        (&[0, 0][..], &[][..]),
+        (&[0][..], &[0][..]),
+        (&[0, 1, 1][..], &[][..]),
+    ] {
+        let mut assembler = Assembler::new(&limits);
+        created(&mut assembler);
+        let body = frame(front, back);
+        assert_eq!(
+            garbled(assembler.frame(tag::NOTE_TYPE, &body.0)),
+            "a note type is cut or past its bounds",
+            "{front:?} {back:?}"
+        );
+    }
+}

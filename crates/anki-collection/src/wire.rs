@@ -10,7 +10,8 @@
 //!
 //! * `C`, created: the collection's creation (`i64`, seconds). First, once.
 //! * `T`, a note type: its id (`i64`), cloze (`u8`), its fields' names (a list of
-//!   strings) and its templates (a list of question and answer, two strings each).
+//!   strings) and its templates (a list of two lists each, the places among the fields
+//!   of those its question shows and of those its answer shows besides, a `u8` each).
 //! * `D`, a deck: its id (`i64`) and name (a string).
 //! * `N`, a note: its id and note type (`i64` each), its tags (a list of strings), then
 //!   `0` and its fields (a list of a text and a list of media names, each), or `1` and
@@ -55,7 +56,8 @@ pub(crate) const DETAIL_BYTES: usize = 512;
 /// The most note types, and the most decks, of a collection.
 pub(crate) const MAX_MODELS: usize = 1_000;
 
-/// The most fields and templates of one note type, and fields of one note.
+/// The most fields and templates of one note type, and fields of one note: a field's
+/// place among its type's is written in a byte.
 pub(crate) const MAX_FIELDS: usize = 100;
 
 /// What holding a string costs the parent besides its bytes, as the budgets count it:
@@ -237,8 +239,13 @@ pub(crate) fn note_type_body(id: i64, kind: &NoteType) -> Body {
         body.str(name);
     }
     body.count(kind.templates.len());
-    for (question, answer) in &kind.templates {
-        body.str(question).str(answer);
+    for template in &kind.templates {
+        for side in [&template.front, &template.back] {
+            body.count(side.len());
+            for &place in side {
+                body.u8(u8::try_from(place).expect("a place among at most MAX_FIELDS fields"));
+            }
+        }
     }
     body
 }

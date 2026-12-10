@@ -37,10 +37,13 @@ use super::staged::StagedFile;
 use super::summary::{BundleLimits, ImportSummary, ImportWarningCode};
 use crate::app::doomed::Doomed;
 use crate::auth::secret::new_secret;
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 
 /// The largest deck package read (`.apkg`, compressed).
 pub(crate) const MAX_APKG_BYTES: u64 = 128 * 1024 * 1024;
+/// How the work directory of a deck's import begins, under the temporary directory: what
+/// the sweep at the start removes ([`crate::app::App::sweep_temporary_files`]).
+pub(crate) const ANKI_WORK_PREFIX: &str = "anki-";
 /// The largest collection copied out of a package, and read.
 const MAX_COLLECTION_BYTES: u64 = 256 * 1024 * 1024;
 /// The most bytes of the deck's cards drafted, their sides and media's names together.
@@ -116,8 +119,7 @@ async fn convert_capped(
 ) -> Result<AnkiDeck, AppError> {
     let deadline = Instant::now() + limits.parse_timeout;
     let entry = collection_entry(bundle)?;
-    let work = tmp_dir.join(format!("anki-{}", new_secret()));
-    let guard = Doomed::directory(work.clone());
+    let work = tmp_dir.join(format!("{ANKI_WORK_PREFIX}{}", new_secret()));
     let read = DeckRead {
         work,
         scheduling,
@@ -125,11 +127,7 @@ async fn convert_capped(
         deadline,
         max_collection_bytes,
     };
-    let drafted = draft_package(reader, bundle, &entry, limits, read).await;
-    // Removed before anything is answered, whatever the answer; a dropped request leaves
-    // it to the guard.
-    guard.remove().await;
-    let (mut deck, media_names) = drafted?;
+    let (mut deck, media_names) = draft_package(reader, bundle, &entry, limits, read).await?;
     stage_media(bundle, &media_names, limits.max_file_bytes, &mut deck);
     Ok(deck)
 }
@@ -165,7 +163,11 @@ async fn draft_package(
     let opened = bundle.opened_archive(entry);
     let (entry_index, bundle_limits) = (entry.entry_index(), bundle.limits());
     let copied = copy.clone();
-    tokio::task::spawn_blocking(move || {
+    // The copy holds the guard of its directory, made before the directory is: a request
+    // dropped while the copy waits for a blocking thread, or runs, leaves the directory to
+    // the guard once the copy has ended, never to a removal that comes first.
+    let guard = tokio::task::spawn_blocking(move || {
+        let guard = Doomed::directory(work.clone());
         std::fs::create_dir_all(&work)
             .map_err(|e| AppError::internal(format_args!("cannot create anki work dir: {e}")))?;
         let mut opened = opened;
@@ -187,22 +189,25 @@ async fn draft_package(
         )?;
         out.into_inner()
             .map(drop)
-            .map_err(|e| AppError::internal(format_args!("cannot write collection copy: {e}")))
+            .map_err(|e| AppError::internal(format_args!("cannot write collection copy: {e}")))?;
+        Ok::<_, AppError>(guard)
     })
     .await
     .map_err(|e| AppError::internal(format_args!("collection copy worker failed: {e}")))??;
-    let media_names = media_map(bundle, deadline).await?;
+    let read = read_copy(
+        reader,
+        bundle,
+        &copy,
+        limits,
+        deadline,
+        max_collection_bytes,
+    )
+    .await;
+    // Removed before anything is answered, whatever the answer; a dropped request leaves
+    // it to the guard.
+    guard.remove().await;
+    let (collection, media_names) = read?;
     let parse_timeout = limits.parse_timeout;
-    let deck_limits = Limits {
-        collection_bytes: max_collection_bytes
-            .try_into()
-            .unwrap_or(Limits::default().collection_bytes),
-        ..Limits::default()
-    };
-    let collection = reader
-        .read(&copy, &deck_limits, deadline)
-        .await
-        .map_err(|error| read_error(error, deadline, parse_timeout))?;
     // Drafted off the runtime, under the same deadline.
     let deck = tokio::task::spawn_blocking(move || {
         draft_deck(&collection, scheduling, now_ms, deadline)
@@ -213,17 +218,45 @@ async fn draft_package(
     Ok((deck, media_names))
 }
 
-/// What the member is told of a collection that was not read: past the deadline, the
-/// import's timeout; past a limit, 413; no confined reader on this host, 503; else that
-/// the deck could not be read, and why.
+/// The package's media map and the collection at `copy`, read by `reader` within the
+/// deadline.
+async fn read_copy(
+    reader: &Reader,
+    bundle: &SafeBundle,
+    copy: &Path,
+    limits: &BundleLimits,
+    deadline: Instant,
+    max_collection_bytes: u64,
+) -> Result<(Collection, HashMap<String, String>), AppError> {
+    let media_names = media_map(bundle, deadline).await?;
+    let deck_limits = Limits {
+        collection_bytes: max_collection_bytes
+            .try_into()
+            .unwrap_or(Limits::default().collection_bytes),
+        ..Limits::default()
+    };
+    let collection = reader
+        .read(copy, &deck_limits, deadline)
+        .await
+        .map_err(|error| read_error(error, deadline, limits.parse_timeout))?;
+    Ok((collection, media_names))
+}
+
+/// What the member is told of a collection that was not read: no room in the memory
+/// the readers' children take, 429 (`server_imports_busy`); past the deadline, the
+/// import's timeout; past a limit, 413; no reader's child to be had on this host, 503;
+/// else that the deck could not be read, and why. What a child that held the file said
+/// is the file's ([`ReadError::Unreadable`]), never the host's.
 fn read_error(error: ReadError, deadline: Instant, parse_timeout: std::time::Duration) -> AppError {
     match error {
+        // Refused at the deadline: the import may be tried again when others are done.
+        ReadError::Busy => AppError::limited(&error, Reason::ServerImportsBusy),
         ReadError::TimedOut(_) => parse_timeout_error(parse_timeout),
         _ if Instant::now() >= deadline => parse_timeout_error(parse_timeout),
         ReadError::TooManyCards { limit, .. } => AppError::too_large(&error, u64::from(limit)),
         ReadError::TooLarge { limit, .. } => AppError::too_large(&error, limit.get()),
         ReadError::Unavailable(cause) => {
-            tracing::error!(%cause, "an Anki deck was refused: its reader cannot be confined here");
+            tracing::error!(%cause, "an Anki deck was refused: no child of its reader could be started here");
             AppError::service_unavailable("the reader of Anki decks is unavailable on this server")
         }
         ReadError::Protocol(_) | ReadError::Killed(_) => {
@@ -272,13 +305,18 @@ fn draft_deck(
         );
     }
     let mut spent = 0_usize;
+    // A deck's tag is made once, as its name is read: not once a card.
+    let mut deck_tags: HashMap<i64, Option<String>> = HashMap::new();
     for card in &collection.cards {
         // Before each card, and so before each note is read.
         if Instant::now() >= deadline {
             return None;
         }
         let label = format!("card {}", card.id);
-        let drafted = draft_card(collection, card).and_then(|(new, media)| {
+        let deck_tag = deck_tags
+            .entry(card.deck)
+            .or_insert_with(|| deck_tag(collection, card.deck));
+        let drafted = draft_card(collection, card, deck_tag.as_deref()).and_then(|(new, media)| {
             let bytes =
                 new.front.len() + new.back.len() + media.iter().map(String::len).sum::<usize>();
             spent = spent.saturating_add(bytes);
@@ -326,7 +364,9 @@ fn draft_deck(
             }
         }
     }
-    Some(deck)
+    // A deck whose last card was drafted past the deadline is late as well, as is one of
+    // no card at all.
+    (Instant::now() < deadline).then_some(deck)
 }
 
 /// The deck most of the cards are in, by its top name (`Japanese::Kana` is `Japanese`).
@@ -346,9 +386,13 @@ fn deck_title(collection: &Collection) -> String {
     first_chars(name, 200).to_owned()
 }
 
-/// The card `card` of `collection` ready to store, and the media it shows, each once;
-/// why not.
-fn draft_card(collection: &Collection, card: &Card) -> Result<(NewFsrsCard, Vec<String>), String> {
+/// The card `card` of `collection`, tagged `deck_tag`, ready to store, and the media it
+/// shows, each once; why not.
+fn draft_card(
+    collection: &Collection,
+    card: &Card,
+    deck_tag: Option<&str>,
+) -> Result<(NewFsrsCard, Vec<String>), String> {
     let note = collection
         .notes
         .get(&card.note)
@@ -369,7 +413,7 @@ fn draft_card(collection: &Collection, card: &Card) -> Result<(NewFsrsCard, Vec<
         (FsrsCardKind::Qa, None)
     };
     // The note's tags come each once, cut as a card keeps them.
-    let mut tags: Vec<String> = deck_tag(collection, card.deck).into_iter().collect();
+    let mut tags: Vec<String> = deck_tag.map(str::to_owned).into_iter().collect();
     for tag in &note.tags {
         if tags.len() >= FSRS_MAX_TAGS - 1 {
             break;
@@ -400,17 +444,24 @@ fn draft_card(collection: &Collection, card: &Card) -> Result<(NewFsrsCard, Vec<
     Ok((new, media))
 }
 
-/// The card's deck as a tag: its whole name, `::` kept, a space an underscore.
+/// The card's deck as a tag: its whole name, `::` kept, a run of spaces an underscore,
+/// read no further than the tag's characters.
 fn deck_tag(collection: &Collection, deck: i64) -> Option<String> {
     let name = collection.decks.get(&deck)?;
-    let tag: String = name
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join("_")
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(FSRS_TAG_MAX_CHARS)
-        .collect();
+    let (mut tag, mut chars) = (String::new(), 0);
+    for (index, word) in name.split_whitespace().enumerate() {
+        let separator = (index > 0).then_some('_');
+        for c in separator
+            .into_iter()
+            .chain(word.chars().filter(|c| !c.is_control()))
+        {
+            if chars == FSRS_TAG_MAX_CHARS {
+                return Some(tag);
+            }
+            tag.push(c);
+            chars += 1;
+        }
+    }
     (!tag.is_empty()).then_some(tag)
 }
 

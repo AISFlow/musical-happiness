@@ -1,28 +1,42 @@
 use super::*;
 
-fn basic() -> NoteType {
+/// A standard note type of `fields` whose templates are `templates`, read as the child
+/// reads them.
+fn kind(fields: &[&str], templates: &[(&str, &str)]) -> NoteType {
+    let fields: Vec<String> = fields.iter().map(|&name| name.to_owned()).collect();
+    let templates = templates
+        .iter()
+        .map(|&(question, answer)| Template::of(question, answer, &fields))
+        .collect();
     NoteType {
         cloze: false,
-        fields: vec!["Front".into(), "Back".into(), "Extra".into()],
-        templates: vec![
-            (
-                "{{Front}}".into(),
-                "{{FrontSide}}<hr id=answer>{{Back}}<br>{{#Extra}}{{Extra}}{{/Extra}}".into(),
-            ),
-            ("{{Back}}".into(), "{{FrontSide}}<hr>{{Front}}".into()),
-        ],
+        fields,
+        templates,
     }
+}
+
+fn basic() -> NoteType {
+    kind(
+        &["Front", "Back", "Extra"],
+        &[
+            (
+                "{{Front}}",
+                "{{FrontSide}}<hr id=answer>{{Back}}<br>{{#Extra}}{{Extra}}{{/Extra}}",
+            ),
+            ("{{Back}}", "{{FrontSide}}<hr>{{Front}}"),
+        ],
+    )
 }
 
 #[test]
 fn a_template_names_its_fields_and_a_reversed_card_swaps_the_sides() {
-    assert_eq!(
-        field_names(
-            "{{#A}}{{text:A}}{{/A}} {{FrontSide}} {{ B }} {{!c}}",
-            TypedAnswer::Shown
-        ),
-        ["A", "B"]
+    let fields = ["A".to_owned(), "B".to_owned(), "C".to_owned()];
+    let template = Template::of(
+        "{{#A}}{{text:A}}{{/A}} {{FrontSide}} {{ B }} {{!c}}",
+        "",
+        &fields,
     );
+    assert_eq!(template.front, [0, 1]);
     let fields = note_sides(&["犬", "dog", ""], 100, 33);
     let (front, back) = card_sides(&basic(), &fields, 0);
     assert_eq!((front.text.as_str(), back.text.as_str()), ("犬", "dog"));
@@ -34,11 +48,10 @@ fn a_template_names_its_fields_and_a_reversed_card_swaps_the_sides() {
 fn a_cloze_card_keeps_its_deletions_in_the_text() {
     let cloze = NoteType {
         cloze: true,
-        fields: vec!["Text".into(), "Back Extra".into()],
-        templates: vec![(
-            "{{cloze:Text}}".into(),
-            "{{cloze:Text}}<br>{{Back Extra}}".into(),
-        )],
+        ..kind(
+            &["Text", "Back Extra"],
+            &[("{{cloze:Text}}", "{{cloze:Text}}<br>{{Back Extra}}")],
+        )
     };
     let fields = note_sides(
         &[
@@ -58,21 +71,49 @@ fn a_cloze_card_keeps_its_deletions_in_the_text() {
 
 #[test]
 fn a_typed_answer_is_the_backs_and_shows_nothing_on_the_question() {
-    let typed = NoteType {
-        cloze: false,
-        fields: vec!["Front".into(), "Back".into()],
-        templates: vec![(
-            "{{Front}}\n\n{{type:Back}}".into(),
-            "{{Front}}\n\n<hr id=answer>\n\n{{type:Back}}".into(),
+    let typed = kind(
+        &["Front", "Back"],
+        &[(
+            "{{Front}}\n\n{{type:Back}}",
+            "{{Front}}\n\n<hr id=answer>\n\n{{type:Back}}",
         )],
-    };
+    );
     let fields = note_sides(&["犬", "dog"], 100, 33);
     let (front, back) = card_sides(&typed, &fields, 0);
     assert_eq!((front.text.as_str(), back.text.as_str()), ("犬", "dog"));
+    let text = ["Text".to_owned()];
+    let template = Template::of("{{type:cloze:Text}}{{cloze:Text}}", "", &text);
+    assert_eq!(template.front, [0]);
+}
+
+#[test]
+fn a_template_is_read_once_into_no_more_places_than_the_fields() {
+    // R3: a template of 64 Ki characters naming fields the note type does not have, read
+    // again for each card, took 0.64 s a card in the parent. Read once in the child, it
+    // keeps a place for each field it shows, once; a card costs what its fields do.
+    let fields: Vec<String> = ["Front", "Back"].map(str::to_owned).to_vec();
+    let mut huge = String::new();
+    for n in 0..20_000 {
+        write!(huge, "{{{{f{n}}}}}{{{{Front}}}}").expect("a name");
+    }
+    let started = std::time::Instant::now();
+    let template = Template::of(&huge, &format!("{{{{Back}}}}{huge}"), &fields);
     assert_eq!(
-        field_names("{{type:cloze:Text}}{{cloze:Text}}", TypedAnswer::Hidden),
-        ["Text"]
+        (template.front.as_slice(), template.back.as_slice()),
+        (&[0][..], &[1][..])
     );
+    let kind = NoteType {
+        cloze: false,
+        fields,
+        templates: vec![template],
+    };
+    let sides = note_sides(&["犬", "dog"], 100, 33);
+    for _ in 0..5_000 {
+        let (front, back) = card_sides(&kind, &sides, 0);
+        assert_eq!((front.text.as_str(), back.text.as_str()), ("犬", "dog"));
+    }
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
 }
 
 #[test]
