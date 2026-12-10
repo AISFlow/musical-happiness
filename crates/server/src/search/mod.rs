@@ -52,6 +52,10 @@ use crate::error::AppError;
 /// connection of the pool while its statement runs, and the pool serves everything
 /// else too.
 const DATABASE_SEARCHES_AT_ONCE: usize = 4;
+/// How many of [`DATABASE_SEARCHES_AT_ONCE`] the searches' asks of their vectors may hold
+/// at once: a vector table held or slow keeps no more than these, and the words of every
+/// search have the rest. An ask that finds none free is not asked (`busy`).
+const VECTOR_SEARCHES_AT_ONCE: usize = 2;
 /// How many of [`DATABASE_SEARCHES_AT_ONCE`] the workspace assistant's readings of its
 /// sources may hold at once: a reading cut off at its time gives its turn of the hour
 /// back, and the other searches of the server keep the rest.
@@ -74,6 +78,8 @@ pub struct Search {
     sites: SiteSearches,
     /// The assistant's readings that may run at once ([`ASSISTANT_READS_AT_ONCE`]).
     assistant_reads: Arc<tokio::sync::Semaphore>,
+    /// The asks of vectors that may run at once ([`VECTOR_SEARCHES_AT_ONCE`]).
+    vector_searches: Arc<tokio::sync::Semaphore>,
     /// The embeddings: the platform's service and the lanes' bounds.
     embedder: Arc<embed::Embedder>,
 }
@@ -96,6 +102,7 @@ impl Search {
             most_listed: settings.most_listed_containers,
             sites: SiteSearches::new(settings.search_requests_per_second),
             assistant_reads: Arc::new(tokio::sync::Semaphore::new(ASSISTANT_READS_AT_ONCE)),
+            vector_searches: Arc::new(tokio::sync::Semaphore::new(VECTOR_SEARCHES_AT_ONCE)),
             embedder: Arc::new(embedder),
         })
     }

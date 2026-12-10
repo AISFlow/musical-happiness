@@ -151,6 +151,60 @@ async fn a_held_service_or_held_vectors_leave_the_search_to_its_words_in_its_tim
     );
 }
 
+/// Searches one after another, three every tenth of a second, while the vectors are held
+/// (each ending before the hold does): each one's vectors are asked and wait to their
+/// time, the searches that come meanwhile still find by their words, and a search that
+/// asks no vectors (in a space of a person) is not kept waiting behind theirs.
+#[tokio::test]
+async fn searches_while_the_vectors_are_held_are_answered_by_their_words_each_in_its_time() {
+    let fake = FakeEmbedder::start().await;
+    let th = started(&fake).await;
+    let board = a_board(&th.client, TEST_WS, TEST_WORKSPACE_ID).await;
+    let terms = new_card(&th.client, &board, "Refund terms", "within seven days").await;
+    until_quiet(&th).await;
+
+    let own = crate::own_space::own_workspace(&th.client).await.id;
+    let vectors = crate::search_bounds::hold(&th, "block_vectors").await;
+    let words_alone = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let sent = Instant::now();
+        let said = found(&th.client, &format!("/w/{own}"), "refund").await.1;
+        (said, sent.elapsed())
+    };
+    let stream = futures_util::future::join_all((0..45_u64).map(async |nth| {
+        tokio::time::sleep(Duration::from_millis(100 * (nth / 3))).await;
+        let sent = Instant::now();
+        let answer = search_with(&th.client, TEST_WS, &[("q", "refund")]).await;
+        (answer, sent.elapsed())
+    }));
+    let (answers, (said, took)) = tokio::join!(stream, words_alone);
+    vectors.await.expect("the hold ends");
+    assert_eq!(said.as_deref(), Some("vectors_off"));
+    assert!(
+        took < Duration::from_millis(1_000),
+        "behind the vectors: {took:?}"
+    );
+    let statuses: Vec<u16> = answers
+        .iter()
+        .map(|(answer, _)| answer.status.as_u16())
+        .collect();
+    assert!(statuses.iter().all(|status| *status == 200), "{statuses:?}");
+    for (answer, took) in &answers {
+        let said = answer
+            .headers
+            .get("search-vectors")
+            .map(|value| value.to_str().expect("a word"));
+        assert!(matches!(said, Some("timeout" | "busy")), "{said:?}");
+        let hits: Vec<Value> = answer.ok_json();
+        assert_eq!(hits.len(), 1, "the words' hit: {hits:?}");
+        assert_eq!(hits[0]["id"], terms.id.as_str());
+        assert!(
+            *took < Duration::from_millis(4_500),
+            "the search's time: {took:?}"
+        );
+    }
+}
+
 /// Of each topic of the fake's lexicon, a card in English and one in Korean.
 const TOPICS: [(&str, &str, &str, &str); 8] = [
     ("refund", "refund for orders", "환불", "주문의 환불 기준"),
