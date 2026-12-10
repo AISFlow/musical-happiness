@@ -385,9 +385,8 @@ async fn filed_and_starred(store: &Store, workspace_id: &str, user_id: &str, boa
 /// Stores, through `store`, something in every table of an organization: a workspace, a
 /// board with a member and role history, a card and an edited comment, files, a public link,
 /// a subscription, a category with the board in it, an upload with a part, an object being
-/// written, a notification and one still to be made, a synced block a card embeds, and a
-/// board and a card in the trash. Returns the identifiers of the card that went to the trash
-/// and of the user.
+/// written, notifications made and to be made, a cover, a synced block a card embeds, and a
+/// board and a card in the trash. Returns the trashed card's identifier and the user's.
 async fn something_in_every_table(store: &Store, username: &str) -> (String, String) {
     // As on a server that has a search server: what changes is noted for it.
     store.keep_search_outbox();
