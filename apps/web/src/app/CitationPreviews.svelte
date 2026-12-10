@@ -22,6 +22,7 @@
   import { untrack } from 'svelte';
 
   import { watchCitationIntent, type PointAt } from '$lib/editor/citation-intent.ts';
+  import { PREVIEWS_ATTRIBUTE, PREVIEWS_EVENT } from '$lib/editor/citations.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import { isSharedRoute, type Router } from './router.svelte.ts';
@@ -45,6 +46,18 @@
     untrack(() => setUp.push(me));
     return () => {
       untrack(() => setUp.splice(setUp.indexOf(me), 1));
+    };
+  });
+
+  // While these draw, a citation of a body only read is a button (editor/citation-keys.ts).
+  $effect(() => {
+    if (!draws || !workspace.backend.library) return;
+    const root = document.documentElement;
+    root.setAttribute(PREVIEWS_ATTRIBUTE, '');
+    document.dispatchEvent(new Event(PREVIEWS_EVENT));
+    return () => {
+      root.removeAttribute(PREVIEWS_ATTRIBUTE);
+      document.dispatchEvent(new Event(PREVIEWS_EVENT));
     };
   });
 

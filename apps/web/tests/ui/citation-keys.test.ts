@@ -2,11 +2,12 @@
  * The citations of a body only read are places of their own the keyboard reaches
  * (editor/citation-keys.ts): each group of a run of text is a button, one in code or a
  * link's text is not, and a body being written draws none, as its caret reads them.
+ * They are buttons only while the previews are drawn on the page.
  */
 import { Editor } from '@tiptap/core';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { CITATION_ATTRIBUTE } from '$lib/editor/citations.ts';
+import { CITATION_ATTRIBUTE, PREVIEWS_ATTRIBUTE, PREVIEWS_EVENT } from '$lib/editor/citations.ts';
 import { bodyExtensions } from '$lib/editor/extensions.ts';
 import type { DocNode } from '$lib/editor/schema.ts';
 
@@ -14,9 +15,14 @@ import { doc, link, paragraph, text } from '../support/body-docs.ts';
 
 let editors: Editor[] = [];
 
+beforeEach(() => {
+  document.documentElement.setAttribute(PREVIEWS_ATTRIBUTE, '');
+});
+
 afterEach(() => {
   for (const each of editors) each.destroy();
   editors = [];
+  document.documentElement.removeAttribute(PREVIEWS_ATTRIBUTE);
 });
 
 function made(content: DocNode, editable: boolean): Editor {
@@ -66,6 +72,18 @@ describe('the citations of a body only read', () => {
     target.setEditable(false);
     expect(buttons(target)).toHaveLength(2);
     target.setEditable(true);
+    expect(buttons(target)).toEqual([]);
+  });
+
+  it('are buttons only while the previews are drawn on the page', () => {
+    document.documentElement.removeAttribute(PREVIEWS_ATTRIBUTE);
+    const target = made(body, false);
+    expect(buttons(target)).toEqual([]);
+    document.documentElement.setAttribute(PREVIEWS_ATTRIBUTE, '');
+    document.dispatchEvent(new Event(PREVIEWS_EVENT));
+    expect(buttons(target)).toHaveLength(2);
+    document.documentElement.removeAttribute(PREVIEWS_ATTRIBUTE);
+    document.dispatchEvent(new Event(PREVIEWS_EVENT));
     expect(buttons(target)).toEqual([]);
   });
 

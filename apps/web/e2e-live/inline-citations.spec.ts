@@ -222,7 +222,8 @@ test('the keyboard alone opens a citation, moves into its preview and back, and 
     const editor = page.locator('.ProseMirror[contenteditable="true"]').first();
     await expect(editor).toContainText(`[@${KEY}]`);
     await editor.focus();
-    await page.keyboard.press('Control+Home');
+    // The paragraph is one line: Home is its start in every engine.
+    await page.keyboard.press('Home');
     const into = 'Attention [@v'.length;
     for (let moved = 0; moved < into; moved += 1) await page.keyboard.press('ArrowRight');
     const preview = page.getByTestId('citation-preview');

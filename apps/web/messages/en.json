@@ -4957,6 +4957,7 @@
   "library_citation_preview": "Citation {citation}",
   "library_citation_unknown": "No paper you can see has the key {key}.",
   "library_citation_open": "Open in the library",
+  "library_citation_shadowed": "Your own paper “{title}” has this key too: this citation names the paper shared here. Give yours another key in the library to cite it.",
   "library_citation_loading": "Reading the citation…",
   "library_citation_failed": "Could not read the citation.",
   "shell_goals": "Goals",

@@ -5,7 +5,9 @@
  * ArrowDown opens its preview and moves into it
  * (features/library/CitationPreviewHost.svelte). Where the body is written, the
  * caret in a citation opens it and Alt+ArrowDown moves in. Only decorations:
- * nothing of it is in the document.
+ * nothing of it is in the document. Drawn only while the previews are
+ * (`PREVIEWS_ATTRIBUTE`): a shared link, a course or a journal has none, and a
+ * button there would open nothing.
  *
  * A citation is read in one run of text of one style, as the preview reads it
  * under the pointer: one written across a change of style is not drawn so.
@@ -15,7 +17,12 @@ import type { Node as DocNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
-import { CITATION_ATTRIBUTE, findCitations } from './citations.ts';
+import {
+  CITATION_ATTRIBUTE,
+  findCitations,
+  PREVIEWS_ATTRIBUTE,
+  PREVIEWS_EVENT,
+} from './citations.ts';
 
 /** The marks under which text is no citation: code, and a link's text. */
 const NOT_CITING = new Set(['code', 'link']);
@@ -46,6 +53,13 @@ function citationsOf(doc: DocNode): DecorationSet {
   return DecorationSet.create(doc, found);
 }
 
+/** Whether the citations' previews are drawn on the page. */
+function previewsDrawn(): boolean {
+  return (
+    typeof document !== 'undefined' && document.documentElement.hasAttribute(PREVIEWS_ATTRIBUTE)
+  );
+}
+
 export const CitationKeys = Extension.create({
   name: 'citationKeys',
 
@@ -58,10 +72,21 @@ export const CitationKeys = Extension.create({
         props: {
           decorations: (state) => {
             // A body being written has a caret for it, and a Tab of its own.
-            if (editor.isEditable) return null;
+            if (editor.isEditable || !previewsDrawn()) return null;
             if (drawn?.doc !== state.doc) drawn = { doc: state.doc, set: citationsOf(state.doc) };
             return drawn.set;
           },
+        },
+        view: (view) => {
+          const redraw = (): void => {
+            if (!view.isDestroyed) view.setProps({});
+          };
+          document.addEventListener(PREVIEWS_EVENT, redraw);
+          return {
+            destroy: () => {
+              document.removeEventListener(PREVIEWS_EVENT, redraw);
+            },
+          };
         },
       }),
     ];

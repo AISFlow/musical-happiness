@@ -21,6 +21,14 @@ export const CITEKEY_MAX_CHARS = 100;
 export const MAX_BODY_CITEKEYS = 200;
 /** The attribute of a citation drawn as a place of its own (citation-keys.ts). */
 export const CITATION_ATTRIBUTE = 'data-citation';
+/**
+ * Set on the document's root while the citations' previews are drawn
+ * (app/CitationPreviews.svelte): only then is a citation of a body only read a button,
+ * as only then does a key open anything.
+ */
+export const PREVIEWS_ATTRIBUTE = 'data-citation-previews';
+/** Told on the document as the previews come and go: the bodies draw their citations again. */
+export const PREVIEWS_EVENT = 'fvoci:citation-previews';
 
 /** One cited item: its key and, if given, its locator. */
 export interface CiteItem {

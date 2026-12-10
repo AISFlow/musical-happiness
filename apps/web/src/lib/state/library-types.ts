@@ -78,6 +78,8 @@ export interface PaperBacklinkView {
 export interface CitekeyResolution {
   key: string;
   item: LibraryItemView | null;
+  /** The reader's own private item of the key, where a shared paper has it and is named. */
+  shadowedOwn?: LibraryItemView | null;
 }
 
 export interface CitekeyResolutionResponse {

@@ -26,7 +26,7 @@
     type PointAt,
     type TextPoint,
   } from '$lib/editor/citation-intent.ts';
-  import type { LibraryApi, LibraryItemView } from '$lib/state/library-types.ts';
+  import type { CitekeyResolution, LibraryApi, LibraryItemView } from '$lib/state/library-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import CitationPreviewPopover, { type CitedKey } from './CitationPreviewPopover.svelte';
@@ -78,7 +78,7 @@
   /** The group whose preview Escape closed at the caret: not opened again while the caret stays. */
   let dismissed: { text: Text; written: string } | undefined;
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a cache of answers, never drawn
-  const kept = new Map<string, { items: (LibraryItemView | null)[]; at: number }>();
+  const kept = new Map<string, { answers: (CitekeyResolution | undefined)[]; at: number }>();
 
   /** The preview shown now: what a wait may have changed. */
   const current = (): Shown | undefined => shown;
@@ -131,12 +131,12 @@
     }
   }
 
-  function keep(key: string, items: (LibraryItemView | null)[]): void {
+  function keep(key: string, answers: (CitekeyResolution | undefined)[]): void {
     const now = Date.now();
     for (const [old, each] of kept) if (now - each.at >= KEPT_MS) kept.delete(old);
     const oldest = kept.keys().next();
     if (kept.size >= KEPT_MAX && !oldest.done) kept.delete(oldest.value);
-    kept.set(key, { items, at: now });
+    kept.set(key, { answers, at: now });
   }
 
   async function show(point: TextPoint, from: Shown['from'], at?: PointAt): Promise<void> {
@@ -159,8 +159,12 @@
     const mine = turn;
     const keys = group.items.map((item) => item.key);
     const cacheKey = `${space}/${keys.join(',').toLowerCase()}`;
-    const citedOf = (items: (LibraryItemView | null)[]): CitedKey[] =>
-      group.items.map((item, index) => ({ ...item, item: items[index] ?? null }));
+    const citedOf = (answers: (CitekeyResolution | undefined)[]): CitedKey[] =>
+      group.items.map((item, index) => ({
+        ...item,
+        item: answers[index]?.item ?? null,
+        shadowedOwn: answers[index]?.shadowedOwn ?? null,
+      }));
     const hit = kept.get(cacheKey);
     const fresh = hit && Date.now() - hit.at < KEPT_MS;
     shown = {
@@ -171,7 +175,7 @@
       written,
       within: point.node.parentElement?.closest<HTMLElement>('[role="dialog"]') ?? document.body,
       status: fresh ? 'ready' : 'loading',
-      cited: fresh ? citedOf(hit.items) : citedOf([]),
+      cited: fresh ? citedOf(hit.answers) : citedOf([]),
     };
     if (fresh) return;
     const stop = new AbortController();
@@ -181,10 +185,10 @@
       const answer = await api.resolveCitekeys(space, keys, stop.signal);
       const now = current();
       if (mine !== turn || stop.signal.aborted || workspaceId() !== space || !now) return;
-      const byFold = new Map(answer.citations.map((each) => [each.key.toLowerCase(), each.item]));
-      const items = keys.map((key) => byFold.get(key.toLowerCase()) ?? null);
-      keep(cacheKey, items);
-      shown = { ...now, cited: citedOf(items), status: 'ready' };
+      const byFold = new Map(answer.citations.map((each) => [each.key.toLowerCase(), each]));
+      const answers = keys.map((key) => byFold.get(key.toLowerCase()));
+      keep(cacheKey, answers);
+      shown = { ...now, cited: citedOf(answers), status: 'ready' };
       // Moved in while it loaded: onto its first button now that it has one.
       if (document.activeElement?.id === POPOVER_ID) void focusInside();
     } catch {

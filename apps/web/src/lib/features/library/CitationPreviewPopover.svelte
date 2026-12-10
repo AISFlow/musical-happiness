@@ -15,6 +15,8 @@
     readonly key: string;
     readonly locator?: string | undefined;
     readonly item?: LibraryItemView | null | undefined;
+    /** The reader's own private item of the key, which the key does not name here. */
+    readonly shadowedOwn?: LibraryItemView | null | undefined;
   }
 </script>
 
@@ -119,6 +121,14 @@
             <p class="title">{item.title || item.citekey || item.itemKey}</p>
             {#if citationByline(item) !== ''}<p class="muted">{citationByline(item)}</p>{/if}
             {#if item.doi}<p class="muted">DOI: {item.doi}</p>{/if}
+            {#if each.shadowedOwn}
+              <p class="muted" data-testid="citation-preview-shadowed">
+                {m.library_citation_shadowed({
+                  title:
+                    each.shadowedOwn.title || each.shadowedOwn.citekey || each.shadowedOwn.itemKey,
+                })}
+              </p>
+            {/if}
             <button
               type="button"
               class="open"

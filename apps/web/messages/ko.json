@@ -4957,6 +4957,7 @@
   "library_citation_preview": "인용 {citation}",
   "library_citation_unknown": "볼 수 있는 논문 중 {key} 키를 가진 논문이 없습니다.",
   "library_citation_open": "서재에서 열기",
+  "library_citation_shadowed": "내 논문 “{title}”도 이 키를 가지고 있지만, 이 인용은 여기 공유된 논문을 가리킵니다. 내 논문을 인용하려면 서재에서 다른 키를 주세요.",
   "library_citation_loading": "인용을 읽는 중…",
   "library_citation_failed": "인용을 읽지 못했습니다.",
   "shell_goals": "목표",
