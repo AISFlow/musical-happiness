@@ -13,7 +13,7 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::common::{Client, TEST_WORKSPACE_ID, TEST_WS, TestServer};
-use crate::diaries::{a_diary, write_body, written};
+use crate::diaries::{a_diary, text_of, write_body, written};
 use crate::guests::guest_of_the_workspace;
 use crate::own_space::own_workspace;
 use crate::trash_valve_feedback::{confirm_password, read_zip_entries};
@@ -432,11 +432,13 @@ async fn the_archive_holds_the_journals_courses_and_trips_the_member_reads() {
     let bench_file = entry(&own_log, "2026-12-08-0930-Bench notes.md");
     let expected = format!(
         "---\ntitle: \"Bench notes\"\ncreated: {}\nupdated: {}\nid: \"{}\"\n\
-         recordedAt: 2026-12-08T09:30:00Z\ntags: [\"lab\",\"bench\"]\n---\n\n\
-         # Bench notes\n\nMeasured twice\n",
+         recordedAt: 2026-12-08T09:30:00Z\ntags: [\"lab\",\"bench\"]\n\
+         createdBy: \"{}\"\nmodifiedBy: \"{}\"\n---\n\n# Bench notes\n\nMeasured twice\n",
         utc(&bench["createdAt"]),
         utc(&bench["updatedAt"]),
         id_of(&bench),
+        text_of(&bench, "createdBy"),
+        text_of(&bench, "modifiedBy"),
     );
     assert_eq!(bench_file, expected, "a journal entry as Markdown");
     assert!(
@@ -778,5 +780,51 @@ async fn a_journal_of_more_than_two_pages_is_written_whole() {
     }
     let manifest = json_entry(&entries, "manifest.json");
     assert_eq!(manifest["counts"]["journalEntries"], ENTRIES, "{manifest}");
+    ts.teardown().await;
+}
+
+/// A trip of more expenses than a page of the download is written whole: every expense
+/// once, in the trip's order, those of the same day included.
+#[tokio::test]
+async fn a_trip_of_more_expenses_than_a_page_is_written_whole() {
+    /// A page of 200 and some, over three days.
+    const EXPENSES: usize = 200 + 23;
+    let ts = crate::common::Setup::native()
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let client = &confirm_password(&ts, &ts.client).await;
+    let trip = json!({"title": "Long Trip", "visibility": "open"});
+    let trip = id_of(&made(client, &format!("{TEST_WS}/trips"), &trip).await);
+    let base = format!("{TEST_WS}/trips/{trip}");
+    let traveler = made(
+        client,
+        &format!("{base}/travelers"),
+        &json!({"name": "Alice"}),
+    )
+    .await;
+    for index in 0..EXPENSES {
+        let expense = json!({"expenseDate": format!("2026-12-2{}", index % 3),
+                             "title": format!("Expense {index:03}"), "category": "tickets",
+                             "paidByTravelerId": traveler["id"], "amountMinor": 1000,
+                             "currency": "KRW"});
+        made(client, &format!("{base}/expenses"), &expense).await;
+    }
+    let snapshot: TripSnapshot = client.get(&base).await.ok_json();
+    let in_order: Vec<&str> = snapshot.expenses.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(in_order.len(), EXPENSES, "the trip holds them all");
+
+    let entries = archive(client).await;
+    let held = json_entry(&held_in(&entries, "trips", "Long Trip"), "trip.json");
+    let written: Vec<&str> = held["expenses"]
+        .as_array()
+        .expect("the expenses")
+        .iter()
+        .filter_map(|expense| expense["id"].as_str())
+        .collect();
+    assert_eq!(written, in_order, "every expense once, in the trip's order");
+    let manifest = json_entry(&entries, "manifest.json");
+    assert_eq!(manifest["counts"]["tripExpenses"], EXPENSES, "{manifest}");
     ts.teardown().await;
 }

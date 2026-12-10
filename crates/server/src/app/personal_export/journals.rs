@@ -1,9 +1,9 @@
 //! The journals in the member's own download: each live entry a Markdown file of its
 //! own, named as a journal's own Markdown export names it (the moment it was recorded,
-//! in UTC to the minute, then its title), with its identifier, that moment and its tags
-//! in the front matter. A file an entry: an entry is what its writers write, tag and
-//! seal one at a time, and the entries are read in the order they were made, so that a
-//! day's file would wait for every page.
+//! in UTC to the minute, then its title), with its identifier, that moment, its tags and
+//! who wrote and last changed it in the front matter. A file an entry: an entry is what
+//! its writers write, tag and seal one at a time, and the entries are read in the order
+//! they were made, so that a day's file would wait for every page.
 
 use fvoci_model::journal::{journal_entry_recorded_at, journal_entry_tags};
 use fvoci_model::{Block, BlockType, Container};
@@ -31,6 +31,8 @@ fn entry_file(entry: &Block) -> MarkdownFile {
             ("id", quoted(&entry.id)),
             ("recordedAt", utc(recorded_at)),
             ("tags", Value::from(journal_entry_tags(entry)).to_string()),
+            ("createdBy", quoted(&entry.created_by)),
+            ("modifiedBy", quoted(&entry.modified_by)),
         ],
     }
 }
