@@ -9846,6 +9846,110 @@
       },
       "expect": "reject",
       "reason": "invalidNode"
+    },
+    {
+      "name": "inline comment and suggestion marks",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "reviewed",
+                "marks": [
+                  {
+                    "type": "inlineComment",
+                    "attrs": {
+                      "threadId": "01930000-0000-7000-8000-00000000e001"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " added",
+                "marks": [
+                  {
+                    "type": "suggestionInsert",
+                    "attrs": {
+                      "meta": "01930000-0000-7000-8000-00000000d001|01930000-0000-7000-8000-00000000c001|2026-12-09T00:00:00.000Z"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " removed",
+                "marks": [
+                  {
+                    "type": "suggestionDelete",
+                    "attrs": {
+                      "meta": "01930000-0000-7000-8000-00000000d002|01930000-0000-7000-8000-00000000c001|2026-12-09T00:00:00.000Z"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": "accept"
+    },
+    {
+      "name": "inline comment mark with invalid threadId",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "bad",
+                "marks": [
+                  {
+                    "type": "inlineComment",
+                    "attrs": {
+                      "threadId": "not-a-uuid"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": "reject",
+      "reason": "invalidNode"
+    },
+    {
+      "name": "suggestionInsert mark with malformed meta",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "bad",
+                "marks": [
+                  {
+                    "type": "suggestionInsert",
+                    "attrs": {
+                      "meta": "01930000-0000-7000-8000-00000000d001|not-a-user|2026-12-09T00:00:00.000Z"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": "reject",
+      "reason": "invalidNode"
     }
   ]
 }

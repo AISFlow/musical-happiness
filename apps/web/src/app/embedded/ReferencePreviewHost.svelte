@@ -64,6 +64,7 @@
   function kindOf(block: LinkedBlock): string {
     if (block.kind === 'page') return m.editor_reference_page();
     if (block.kind === 'unit') return m.editor_reference_unit();
+    if (block.kind === 'journal_entry') return m.editor_reference_journal_entry();
     return m.editor_preview_card();
   }
 

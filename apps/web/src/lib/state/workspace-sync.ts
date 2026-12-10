@@ -163,14 +163,20 @@ export async function importWorkspaceArchive<B extends CacheableBoard>(
   refresh: () => Promise<void>,
   file: File,
   format: ImportFormat = 'fvoci',
+  boardId?: string,
 ): Promise<ImportSummary | undefined> {
   const workspace = currentWorkspace();
   if (!workspace) return undefined;
   const done = await transfers.run(
     'import',
-    `import ${format} ${file.name} ${file.size} ${file.lastModified}`,
+    `import ${format} ${boardId ?? ''} ${file.name} ${file.size} ${file.lastModified}`,
     file.name,
-    (options) => backend.importArchive(workspace.id, file, { ...options, format }),
+    (options) =>
+      backend.importArchive(workspace.id, file, {
+        ...options,
+        format,
+        ...(boardId ? { boardId } : {}),
+      }),
   );
   if (currentWorkspace()?.id === workspace.id) await refresh();
   else caches.workspaces.delete(workspace.id);

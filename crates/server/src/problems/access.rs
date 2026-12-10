@@ -18,9 +18,6 @@ pub(super) fn describe_access(reason: Reason) -> Option<&'static str> {
         Reason::GuestCannotJoinTeam => {
             "Status 409. A guest of a workspace cannot be added to a team: only workspace members who work there belong to one."
         }
-        Reason::SharingDisabled => {
-            "Status 403. Sharing a board with whoever has its link is turned off in the configuration of this server."
-        }
         Reason::TokenForbiddenEndpoint => {
             "Status 403, for a request with a personal API token (`Authorization: Bearer fvoci_pat_...`) to an operation that is not open to one: what is of the account (its password, sessions, tokens, notifications and settings), of who is on what (members, invitations, groups), of what is shared (public links), and of an administrator (`/org/...`). Status 401 for the handshake of the websocket, which a token opens for nothing. A token is sent in the `Authorization` header alone; in the session cookie it opens nothing. Sign in, or do it in the app."
         }

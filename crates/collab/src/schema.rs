@@ -122,12 +122,15 @@ pub(crate) const NODES: [(&str, &[Attribute]); 29] = [
 ];
 
 /// The marks in the order the editor stores them on a text, each with its attributes.
-pub(crate) const MARKS: [(&str, &[&str]); 5] = [
+pub(crate) const MARKS: [(&str, &[&str]); 8] = [
     ("link", &["href"]),
     ("bold", &[]),
     ("italic", &[]),
     ("strike", &[]),
     ("code", &[]),
+    ("inlineComment", &["threadId"]),
+    ("suggestionInsert", &["meta"]),
+    ("suggestionDelete", &["meta"]),
 ];
 
 /// The attributes of a kind of node; `None` for a kind the schema does not have.

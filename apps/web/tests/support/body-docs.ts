@@ -101,7 +101,31 @@ export const PEOPLE: Record<string, string> = {
 /** Files whose identifier starts like this have no address. */
 export const UNRESOLVED_FILE_PREFIX = 'missing-';
 
+/** A thread of inline comments a text is anchored to. */
+export const COMMENT_THREAD = '01930000-0000-7000-8000-00000000d001';
+/** A reviewer's suggested edit: `<suggestionId>|<authorId>|<createdAt>`. */
+export const SUGGESTED = `01930000-0000-7000-8000-00000000d002|01930000-0000-7000-8000-00000000c001|2026-11-20T09:00:00.000Z`;
+/** The marks of review: an inline comment's anchor, and an edit suggested in place. */
+export const commented: DocMark = { type: 'inlineComment', attrs: { threadId: COMMENT_THREAD } };
+export const suggestedInsert: DocMark = { type: 'suggestionInsert', attrs: { meta: SUGGESTED } };
+export const suggestedDelete: DocMark = { type: 'suggestionDelete', attrs: { meta: SUGGESTED } };
+
 export const HAND_MADE: Record<string, DocNode> = {
+  'inline comments and suggested edits': doc(
+    paragraph(
+      text('A '),
+      text('commented phrase', commented),
+      text(' and a '),
+      text('bold commented', 'bold', commented),
+      text(' word, then '),
+      text('Friday', suggestedDelete),
+      text('Monday', suggestedInsert),
+      text(' and '),
+      text('struck', 'italic', suggestedDelete),
+      text('.'),
+    ),
+  ),
+
   'headings of every level': doc(
     heading(1, text('제목 하나')),
     heading(2, text('Heading two')),

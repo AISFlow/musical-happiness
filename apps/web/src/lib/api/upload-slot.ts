@@ -15,7 +15,7 @@ import type { ClientConfig } from './content-search.ts';
 import { downloadWithProgress } from './download.ts';
 import type { Http } from './http.ts';
 import { underWorkspace } from './requests.ts';
-import { importInParts, tooLarge, uploadInParts } from './upload.ts';
+import { importDiaryDayOneInParts, importInParts, tooLarge, uploadInParts } from './upload.ts';
 
 const UPLOADS_AT_ONCE = 3;
 
@@ -56,6 +56,22 @@ export class ServerTransfers {
     await this.#turn(options?.signal);
     try {
       return await importInParts(this.#http, workspaceId, file, options);
+    } finally {
+      this.#release();
+    }
+  }
+
+  async importDiaryDayOne(
+    workspaceId: string,
+    diaryId: string,
+    file: File,
+    options?: UploadOptions,
+  ): Promise<ImportSummary> {
+    const limit = (await this.#config.read()).maxImportBytes;
+    if (file.size > limit) throw tooLarge('archive', limit);
+    await this.#turn(options?.signal);
+    try {
+      return await importDiaryDayOneInParts(this.#http, workspaceId, diaryId, file, options);
     } finally {
       this.#release();
     }

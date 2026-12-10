@@ -742,3 +742,25 @@ fn a_transclusion_inside_non_kept_details_degrades_to_reference() {
         reference
     );
 }
+
+/// A pending suggestion is read as the text accepted so far: its deletion is still the
+/// text, its insertion not yet, as a replacement of "Friday" by "Monday" shows.
+#[test]
+fn a_pending_suggestion_is_written_as_the_text_accepted_so_far() {
+    let meta = json!({"meta": "01930000-0000-7000-8000-00000000d001|01930000-0000-7000-8000-00000000c001|2026-12-09T00:00:00.000Z"});
+    let body = doc(&json!([paragraph(&[
+        text("deadline is "),
+        marked(
+            "Friday",
+            &json!([{"type": "suggestionDelete", "attrs": meta}])
+        ),
+        marked(
+            "Monday",
+            &json!([{"type": "suggestionInsert", "attrs": meta}])
+        ),
+        text("."),
+    ])]));
+    let written = body_to_markdown(body.document(), &Names::default());
+    assert_eq!(written.markdown.trim(), "deadline is Friday.");
+    assert_eq!(body.text(), "deadline is Friday.");
+}

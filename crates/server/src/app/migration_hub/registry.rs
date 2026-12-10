@@ -164,6 +164,7 @@ impl MigrationTargetModule {
             ContainerKind::Board | ContainerKind::Trip => Self::Board,
             ContainerKind::Wiki => Self::Wiki,
             ContainerKind::Diary => Self::Diary,
+            ContainerKind::Journal => Self::Journal,
             ContainerKind::Course => Self::Course,
         }
     }
@@ -446,6 +447,7 @@ pub fn container_route_path(workspace_id: &str, kind: ContainerKind, container_i
         ContainerKind::Board => "boards",
         ContainerKind::Wiki => "wikis",
         ContainerKind::Diary => "diaries",
+        ContainerKind::Journal => "journals",
         ContainerKind::Course => "courses",
         ContainerKind::Trip => "trips",
     };

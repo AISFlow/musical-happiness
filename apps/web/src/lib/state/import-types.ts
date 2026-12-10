@@ -1,14 +1,39 @@
 /**
- * Types for importing archives and external exports (`fvoci`, `trello`, `notion`, `obsidian`)
- * through the backend boundary; `obsidian` is a vault as a ZIP.
+ * Types for importing archives and external exports (`fvoci`, `trello`, `notion`,
+ * `obsidian`, `ics`, `todoist`, `ticktick`, `mstodo`, `dayone`) through the backend
+ * boundary; `obsidian` is a vault as a ZIP.
  */
 import type { UploadOptions } from './backend.ts';
 
-/** Source format accepted by `importArchive`. */
-export type ImportFormat = 'fvoci' | 'trello' | 'notion' | 'obsidian';
+/** Source format selectable in workspace-level archive import. */
+export type WorkspaceImportFormat =
+  'fvoci' | 'trello' | 'notion' | 'obsidian' | 'ics' | 'todoist' | 'ticktick' | 'mstodo';
 
-/** Supported import formats in display order. */
-export const IMPORT_FORMATS: readonly ImportFormat[] = ['fvoci', 'trello', 'notion', 'obsidian'];
+/** Source format selectable inside the board-level calendar & tasks import tab. */
+export type BoardExternalFormat = 'ics' | 'todoist' | 'ticktick' | 'mstodo';
+
+/** Source format accepted or reported across archive and diary imports. */
+export type ImportFormat = WorkspaceImportFormat | 'dayone';
+
+/** Supported workspace import formats in display order. */
+export const IMPORT_FORMATS: readonly WorkspaceImportFormat[] = [
+  'fvoci',
+  'trello',
+  'notion',
+  'obsidian',
+  'ics',
+  'todoist',
+  'ticktick',
+  'mstodo',
+];
+
+/** Supported board-level calendar & task import formats in display order. */
+export const BOARD_EXTERNAL_FORMATS: readonly BoardExternalFormat[] = [
+  'ics',
+  'todoist',
+  'ticktick',
+  'mstodo',
+];
 
 /** Counts of entities created by an import. */
 export interface ImportCounts {
@@ -18,6 +43,7 @@ export interface ImportCounts {
   readonly cards: number;
   readonly pages: number;
   readonly units?: number;
+  readonly entries?: number;
   readonly comments: number;
   readonly files: number;
 }
@@ -31,6 +57,7 @@ export type ImportWarningCode =
   | 'content_truncated'
   | 'markdown_degraded'
   | 'unsupported_entry_skipped'
+  | 'duplicate_skipped'
   | 'unresolved_reference'
   | 'csv_row_warning';
 
@@ -47,7 +74,7 @@ export interface ImportSummary {
   readonly imported: ImportCounts;
   /** How many members of a native archive's boards were left out because they are not in the workspace. */
   readonly membersLeftOut: number;
-  /** Identifiers of the newly created containers, in creation order. */
+  /** Identifiers of the newly created or targeted containers, in creation order. */
   readonly containerIds: readonly string[];
   /** Items skipped during conversion or import. */
   readonly skipped: readonly ImportWarning[];
@@ -64,4 +91,6 @@ export type Imported = ImportSummary;
 export interface ImportOptions extends UploadOptions {
   /** Source format; defaults to `'fvoci'` when omitted. */
   format?: ImportFormat;
+  /** Optional target board ID when appending `.ics` or task-manager items onto an existing board. */
+  boardId?: string;
 }

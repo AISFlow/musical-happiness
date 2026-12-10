@@ -11,6 +11,8 @@ export const KIND_NAMES: Record<GraphNodeKind, () => string> = {
   page: m.graph_kind_page,
   course: m.graph_kind_course,
   unit: m.graph_kind_unit,
+  journal: m.graph_kind_journal,
+  journal_entry: m.graph_kind_journal_entry,
 };
 
 export const FILTER_NAMES: Record<GraphFilter, () => string> = {

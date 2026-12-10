@@ -92,7 +92,7 @@ export function roomCardOf(
   cardId: string,
 ): StoredCard | undefined {
   const block = world.blocks.get(cardId);
-  const bodied = block && ['card', 'page', 'entry', 'unit'].includes(block.type);
+  const bodied = block && ['card', 'page', 'entry', 'unit', 'journal_entry'].includes(block.type);
   return bodied && block.containerId === containerId ? (block as StoredCard) : undefined;
 }
 

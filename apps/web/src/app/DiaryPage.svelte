@@ -16,10 +16,19 @@
   pressing another opens it instead. Midnight changes what today is, never
   which day is open: what is being written stays on its day.
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const dayOneImportChunk = new LazyChunk(
+    () => import('$lib/features/diary/ImportDayOneDialog.svelte'),
+  );
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import BodyVersions from '$lib/features/card/BodyVersions.svelte';
   import { entryVersions, VersionsReading } from '$lib/features/card/body-versions.svelte.ts';
   import EntryBody from '$lib/features/card/EntryBody.svelte';
@@ -97,6 +106,12 @@
                 void trash.read();
                 trashOpen = true;
               },
+              // Offered where the backend imports one: the memory backend does not.
+              onImportDayOne: store.workspace.backend.importDiaryDayOne
+                ? () => {
+                    importingDayOne = true;
+                  }
+                : undefined,
               onDelete: () => {
                 deleting = true;
               },
@@ -265,6 +280,7 @@
   }
 
   let renaming = $state(false);
+  let importingDayOne = $state(false);
   let trash = $state.raw<Trash | undefined>(undefined);
   let trashOpen = $state(false);
   let deleting = $state(false);
@@ -436,6 +452,11 @@
     />
   {/if}
   <DiaryTrash bind:open={trashOpen} {trash} {workspace} />
+  <LazyDialog chunk={dayOneImportChunk} bind:open={importingDayOne}>
+    {#snippet children(ImportDayOneDialog)}
+      <ImportDayOneDialog bind:open={importingDayOne} diary={store} />
+    {/snippet}
+  </LazyDialog>
   <DiaryNameDialog
     bind:open={renaming}
     initial={store.diary?.title ?? ''}
