@@ -310,7 +310,6 @@ async fn the_longest_query_and_a_word_of_every_card_are_answered_in_time() {
     }
     index(store).await;
     for (asked, limit) in [(typed.as_str(), 50), ("공통", 50), ("공통", 1)] {
-        let started = Instant::now();
         // The time the server gives a search (`config::search::SEARCH_TIMEOUT`).
         let found = found_within(store, &workspace_id, asked, limit, Duration::from_secs(3))
             .await
