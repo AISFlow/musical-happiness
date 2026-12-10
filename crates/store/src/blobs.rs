@@ -181,6 +181,40 @@ async fn dedup_or_insert_in_tx(
     }
 }
 
+/// The blob of `sha256` in the organization, if any, looked up without holding it: what
+/// is found is held afterwards with the other blobs of the write, in their order.
+pub(crate) async fn peek_blob_id_by_sha256(
+    scope: &mut Scope<'_>,
+    sha256: Sha256Digest,
+) -> Result<Option<String>, StoreError> {
+    let mut sql = scope.sql("SELECT blob_id FROM blobs WHERE sha256 = ");
+    sql.bind(Param::Bytes(sha256.as_slice().to_vec()));
+    scope.first(sql).await
+}
+
+/// Records the blob `blob_id` of `sha256` with one reference, or, if another write
+/// recorded that content since it was looked for, adds a reference to that one. Returns
+/// the blob that holds the content.
+pub(crate) async fn insert_blob_in_tx(
+    scope: &mut Scope<'_>,
+    blob_id: &str,
+    sha256: Sha256Digest,
+    size: i64,
+) -> Result<String, StoreError> {
+    let now = scope.now_millis();
+    let mut ins =
+        scope.sql("INSERT INTO blobs (blob_id, sha256, size, ref_count, created_at) VALUES (");
+    ins.bind(Id(blob_id))
+        .push_bind(", ", Param::Bytes(sha256.as_slice().to_vec()))
+        .push_bind(", ", size)
+        .push_bind(", 1, ", Time(now))
+        .push(
+            ") ON CONFLICT (org_id, sha256) DO UPDATE SET ref_count = blobs.ref_count + 1 \
+             RETURNING blob_id",
+        );
+    scope.first(ins).await?.ok_or(StoreError::NoRows)
+}
+
 /// Increments `ref_count` for each blob in `blob_ids` (handling duplicates) under
 /// deterministic `ORDER BY blob_id FOR UPDATE` locking. Returns `true` if every distinct
 /// requested blob existed in the organization, `false` if any was missing.

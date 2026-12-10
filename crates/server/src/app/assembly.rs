@@ -54,7 +54,7 @@ impl App {
             metrics.clone(),
         );
         let files = files.measured(metrics.clone());
-        let (webhooks, oidc, reader) = Self::outbound_clients(config)?;
+        let (webhooks, oidc, reader, bookmarks) = Self::outbound_clients(config)?;
         let upload_concurrency = upload_limits::UploadConcurrency::new(config.uploads);
         let slots = |c: u32| slots::Slots::new(usize::try_from(c).unwrap_or(usize::MAX));
         let collab = Collab::with_metrics(&config.collab, &metrics)
@@ -122,6 +122,7 @@ impl App {
                 geo,
                 accounting,
                 reader,
+                bookmarks,
                 basemap,
                 dav_token_limits,
                 settings,
@@ -199,7 +200,12 @@ impl App {
 
     fn outbound_clients(
         config: &Configuration,
-    ) -> anyhow::Result<(WebhookClient, Fetcher, super::reader::ReaderClient)> {
+    ) -> anyhow::Result<(
+        WebhookClient,
+        Fetcher,
+        super::reader::ReaderClient,
+        super::bookmarks::BookmarkClient,
+    )> {
         let addresses = |any| {
             if any {
                 Addresses::Any
@@ -217,11 +223,12 @@ impl App {
             &config.oidc_trusted_roots()?,
         )
         .context("unable to set up the client of the providers")?;
-        let reader = super::reader::ReaderClient::new(addresses(
-            config.webhooks.reader_allow_private_addresses,
-        ))
-        .context("unable to set up the client of the reader")?;
-        Ok((webhooks, oidc, reader))
+        let reader_addr = addresses(config.webhooks.reader_allow_private_addresses);
+        let reader = super::reader::ReaderClient::new(reader_addr)
+            .context("unable to set up the client of the reader")?;
+        let bookmarks = super::bookmarks::BookmarkClient::new(reader_addr)
+            .context("unable to set up the bookmark unfurl client")?;
+        Ok((webhooks, oidc, reader, bookmarks))
     }
 
     /// Waits for the turn to create a user's default category.

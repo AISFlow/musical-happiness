@@ -37,8 +37,7 @@
   import { holdSaveKey } from '$lib/editor/save-key.ts';
   import { firstPage, withDescendants } from '$lib/logic/page-tree.ts';
   import { isOwnSpace } from '$lib/state/backend.ts';
-  import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
-  import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
+  import { embeddedBodyHosts } from '$lib/state/embedded-body-hosts.ts';
   import type { PageStore } from '$lib/state/page.svelte.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import { pageTrash, type Trash } from '$lib/state/trash.svelte.ts';
@@ -328,8 +327,7 @@
               of="page"
               testId="page-body"
               references={bodyReferences(wiki, page.pageId)}
-              boardViews={embeddedBoards(workspace).host}
-              transclusions={embeddedTransclusions(workspace).hostFor(page.pageId)}
+              {...embeddedBodyHosts(workspace, wiki.wikiId, page.pageId)}
               keep={() => keepVersion(pageVersions(page))}
               {...studios.slashFor(workspace.secretAccountingEnabled)}
               onEditor={(editor: TiptapEditor) => {

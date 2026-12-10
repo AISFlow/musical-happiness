@@ -539,4 +539,30 @@ pub(in super::super) const WORKSPACE_ROUTES_TAIL: &[(&str, &str, &str)] = &[
     ("GET", "/trips/{tripId}/export.ics", "exportTripIcs"),
     ("GET", "/trips/{tripId}/export.xlsx", "exportTripXlsx"),
     ("PUT", "/trips/{tripId}/import-xlsx", "replaceTripFromXlsx"),
+    (
+        "GET",
+        "/appearances/{targetKind}/{targetId}",
+        "getAppearance",
+    ),
+    (
+        "PUT",
+        "/appearances/{targetKind}/{targetId}",
+        "putAppearance",
+    ),
+    (
+        "DELETE",
+        "/appearances/{targetKind}/{targetId}",
+        "deleteAppearance",
+    ),
+    (
+        "GET",
+        "/appearances/{targetKind}/{targetId}/cover",
+        "getAppearanceCover",
+    ),
+    (
+        "PUT",
+        "/appearances/{targetKind}/{targetId}/cover",
+        "uploadAppearanceCover",
+    ),
+    ("POST", "/bookmarks/unfurl", "unfurlBookmark"),
 ];

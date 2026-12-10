@@ -87,7 +87,7 @@ export function transclusionSuggestion(
 
 /** The entry of the slash menu that types `![[` where a transclusion may stand; none elsewhere. */
 export function transclusionEntry(editor: Editor): SlashEntry[] {
-  return boardViewPlace(editor.state.selection)
+  return boardViewPlace(editor.state.selection, HOLDERS)
     ? [
         {
           value: 'transclusion',
