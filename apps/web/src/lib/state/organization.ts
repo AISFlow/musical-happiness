@@ -6,6 +6,7 @@
  * not offered there.
  */
 import type { PersonName } from '../logic/person-names.ts';
+import type { OrgEmbeddings } from './org-embeddings.ts';
 import type { OrgWebhooks } from './org-webhooks.ts';
 import type { OrgRole } from './workspace-types.ts';
 
@@ -149,4 +150,6 @@ export interface Organizations {
   readonly geo: OrgGeo;
   /** Its webhooks: endpoints posted its events, signed, and their logs. */
   readonly webhooks: OrgWebhooks;
+  /** The embeddings of its search, fetched as their own chunk on first use. */
+  readonly embeddings: () => Promise<OrgEmbeddings>;
 }
