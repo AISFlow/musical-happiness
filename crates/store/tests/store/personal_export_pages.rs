@@ -138,3 +138,57 @@ async fn a_page_of_bodies_holds_what_its_budget_of_bytes_allows() {
     assert_eq!(joined(&counted), order, "every block once, in order");
     test.teardown().await;
 }
+
+/// How many rows the plan's nodes read and let go for what their filters ask: the
+/// numbers of its lines `Rows Removed by Filter: N`.
+fn removed_by_filters(plan: &[String]) -> Vec<u64> {
+    plan.iter()
+        .filter_map(|line| line.split("Rows Removed by Filter: ").nth(1))
+        .map(|count| count.trim().parse().expect("a count of rows"))
+        .collect()
+}
+
+/// A page past the first starts where the page before it ended: the index on
+/// `(container_id, type, created_at, id)` is read from that block on, as a range, and no
+/// row of the pages before it is read and let go. Asked as `created_at > t OR
+/// (created_at = t AND id > i)`, the scan read every row of the container from its first
+/// and dropped those of the pages before, page after page.
+#[tokio::test]
+async fn a_page_reads_no_row_of_the_pages_before_it() {
+    let test = common::setup().await;
+    let user = common::user(&test, "kelly.kapoor").await;
+    let workspace = common::workspace_of(&test, &[&user]).await;
+    let wiki = stored(&test, &workspace, &user, ContainerKind::Wiki).await;
+    for _ in 0..300 {
+        page_weighing(&test, &wiki.id, &user, 10).await;
+    }
+    let read = pages_of(&test, &wiki.id, 250, i64::MAX).await;
+    let last = read[0].0.last().expect("a page of 250");
+    let blocks = test
+        .blocks_for_container_page(&wiki.id, BlockType::Page, None, 250, i64::MAX)
+        .await
+        .expect("the first page")
+        .blocks;
+    let at = blocks
+        .iter()
+        .find(|block| &block.id == last)
+        .expect("its last block")
+        .created_at;
+
+    let plan = test
+        .plan_of_a_block_page(&wiki.id, BlockType::Page, (at, last), 16)
+        .await
+        .expect("the plan");
+    assert!(
+        plan.iter()
+            .any(|line| line.contains("blocks_container_type_created_at_idx")),
+        "the page is read through the index: {plan:#?}"
+    );
+    assert!(
+        removed_by_filters(&plan)
+            .iter()
+            .all(|removed| *removed == 0),
+        "no row of the pages before is read: {plan:#?}"
+    );
+    test.teardown().await;
+}
