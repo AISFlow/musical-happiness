@@ -25,8 +25,11 @@ use crate::app::{
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
+/// The atomic card endpoints of a board, and its card templates (`board_templates`), the
+/// other way it makes cards.
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
+        .merge(super::board_templates::routes())
         .routes(routes!(handle_duplicate_card))
         .routes(routes!(handle_move_view_cards))
         .routes(routes!(handle_batch_patch_cards))

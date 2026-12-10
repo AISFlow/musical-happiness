@@ -17,7 +17,7 @@
  * them once it has written the body.
  */
 import { plainText } from '../../editor/body-text.ts';
-import { hashCardNumberOf } from '../../logic/card-numbers.ts';
+import { formatCardKey, hashCardNumberOf, parseCardKeyQuery } from '../../logic/card-numbers.ts';
 import { BackendError, problemOf } from '../backend.ts';
 import {
   MAX_SEARCH_CHARS,
@@ -119,6 +119,9 @@ export class MemoryContentSearch implements ContentSearch {
     if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
       refusedParameter('limit', 'the number of hits is from 1 to 50');
     }
+    const keyQuery =
+      ask.kind === undefined || ask.kind === 'card' ? parseCardKeyQuery(query) : undefined;
+    if (keyQuery !== undefined) return this.#findByCardKey(workspaceId, keyQuery, limit);
     const cardNumber =
       ask.kind === undefined || ask.kind === 'card' ? hashCardNumberOf(query) : undefined;
     if (cardNumber !== undefined) {
@@ -128,6 +131,7 @@ export class MemoryContentSearch implements ContentSearch {
         if (!reads(world, this.#userId, board.id)) continue;
         for (const block of world.blocksOf(board.id)) {
           if (this.#kindOf(block) !== 'card' || block.number !== cardNumber) continue;
+          const cardKey = formatCardKey(board.cardIdPrefix, cardNumber);
           hits.push({
             hit: {
               id: block.id,
@@ -137,6 +141,7 @@ export class MemoryContentSearch implements ContentSearch {
               containerTitle: board.title,
               title: block.title,
               number: cardNumber,
+              ...(cardKey ? { cardKey } : {}),
               snippet: [],
             },
             updatedAt: block.updatedAt,
@@ -176,6 +181,9 @@ export class MemoryContentSearch implements ContentSearch {
             containerTitle: board.title,
             title: block.title,
             ...(kind === 'card' && block.number !== undefined ? { number: block.number } : {}),
+            ...(kind === 'card' && formatCardKey(board.cardIdPrefix, block.number)
+              ? { cardKey: formatCardKey(board.cardIdPrefix, block.number) }
+              : {}),
             snippet: snippetOf(text, words),
           },
           inTitle: words.filter((word) => holds(block.title, word)).length,
@@ -185,6 +193,48 @@ export class MemoryContentSearch implements ContentSearch {
     }
     return hits
       .sort((first, second) => second.inTitle - first.inTitle || second.updatedAt - first.updatedAt)
+      .slice(0, limit)
+      .map(({ hit }) => hit);
+  }
+
+  /** Matches cards on boards whose `cardIdPrefix` equals `keyQuery.prefix`. */
+  #findByCardKey(
+    workspaceId: string,
+    keyQuery: { prefix: string; number?: number },
+    limit: number,
+  ): SearchHit[] {
+    const world = this.#world;
+    const hits: { hit: SearchHit; updatedAt: number }[] = [];
+    for (const board of world.containers.values()) {
+      if (board.workspaceId !== workspaceId || board.isTemplate) continue;
+      if (board.cardIdPrefix?.toUpperCase() !== keyQuery.prefix) continue;
+      if (!reads(world, this.#userId, board.id)) continue;
+      for (const block of world.blocksOf(board.id)) {
+        if (this.#kindOf(block) !== 'card' || block.number === undefined) continue;
+        if (keyQuery.number !== undefined && block.number !== keyQuery.number) continue;
+        const cardKey = formatCardKey(board.cardIdPrefix, block.number);
+        hits.push({
+          hit: {
+            id: block.id,
+            kind: 'card',
+            containerId: board.id,
+            containerKind: board.kind,
+            containerTitle: board.title,
+            title: block.title,
+            number: block.number,
+            ...(cardKey ? { cardKey } : {}),
+            snippet: [],
+          },
+          updatedAt: block.updatedAt,
+        });
+      }
+    }
+    return hits
+      .sort(
+        (first, second) =>
+          (first.hit.number ?? 0) - (second.hit.number ?? 0) ||
+          first.hit.id.localeCompare(second.hit.id),
+      )
       .slice(0, limit)
       .map(({ hit }) => hit);
   }

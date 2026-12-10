@@ -11,8 +11,8 @@ use crate::app::blob_sink::{BlobCapture, StreamingBlobSink};
 use crate::app::files::apply_text_extraction;
 use crate::error::{AppError, Reason};
 
-use super::bundle::SafeBundle;
-use super::staged::PreparedFile;
+use super::bundle_stream::EntryStream;
+use super::staged::{FileOrigin, FileSource, PreparedFile};
 
 /// Committed blobs staged for an atomic import; must be settled or given up.
 #[must_use = "staged blobs must be settled on commit or given up on failure"]
@@ -23,14 +23,14 @@ pub(crate) struct StagedBlobs {
 }
 
 impl StagedBlobs {
-    /// Streams every `PreparedFile` from `bundle` directly into [`StreamingBlobSink`],
+    /// Streams every `PreparedFile` from `origin` directly into [`StreamingBlobSink`],
     /// updating each record's `path`, `size`, `blob_id`, and extracted search text.
     /// Gives up every previously committed blob on the first error. No parse deadline
     /// runs here: the time it takes is the storage's, bounded by the archive's byte,
     /// ratio and entry limits.
-    pub(crate) async fn stream_bundle_files(
+    pub(crate) async fn stream_files(
         app: &App,
-        bundle: Option<&SafeBundle>,
+        origin: FileOrigin<'_>,
         files: &mut [PreparedFile],
         max_file_bytes: u64,
     ) -> Result<Self, AppError> {
@@ -39,17 +39,9 @@ impl StagedBlobs {
             committed: Vec::with_capacity(files.len()),
             settled: false,
         };
-        if files.is_empty() {
-            return Ok(staged);
-        }
-        let Some(bundle) = bundle else {
-            return Err(AppError::internal(
-                "staged import declared files without a source bundle",
-            ));
-        };
         for prepared in files {
             if let Err(error) =
-                stream_one_file(app, bundle, prepared, max_file_bytes, &mut staged).await
+                stream_one_file(app, origin, prepared, max_file_bytes, &mut staged).await
             {
                 staged.give_up().await;
                 return Err(error);
@@ -91,14 +83,31 @@ impl Drop for StagedBlobs {
     }
 }
 
+/// The bytes of `source`, read from `origin` as a stream of at most `limit` bytes.
+fn open_source(
+    origin: FileOrigin<'_>,
+    source: &FileSource,
+    limit: u64,
+) -> Result<EntryStream, AppError> {
+    match (origin, source) {
+        (FileOrigin::Bundle(bundle), FileSource::Entry(entry)) => {
+            Ok(bundle.stream_entry(entry, limit))
+        }
+        (FileOrigin::Upload(path), FileSource::Base64(span)) => Ok(span.stream(path, limit)),
+        _ => Err(AppError::internal(
+            "a staged import file is not where the import's files are read from",
+        )),
+    }
+}
+
 async fn stream_one_file(
     app: &App,
-    bundle: &SafeBundle,
+    origin: FileOrigin<'_>,
     prepared: &mut PreparedFile,
     max_file_bytes: u64,
     staged: &mut StagedBlobs,
 ) -> Result<(), AppError> {
-    let declared = prepared.entry.unpacked_bytes;
+    let declared = prepared.source.unpacked_bytes();
     if declared > max_file_bytes {
         return Err(AppError::too_large(
             format_args!("staged file exceeds {max_file_bytes} bytes"),
@@ -106,9 +115,9 @@ async fn stream_one_file(
         )
         .with_reason(Reason::ArchiveEntryTooLarge));
     }
+    let mut entry = open_source(origin, &prepared.source, max_file_bytes)?;
     let mut sink =
         StreamingBlobSink::begin(app.clone(), Some(declared), BlobCapture::Enabled).await?;
-    let mut entry = bundle.stream_entry(&prepared.entry, max_file_bytes);
     while let Some(chunk) = entry.next().await {
         // A failed write aborts the sink; the decompressor stops at its next chunk.
         sink.write(&chunk).await?;

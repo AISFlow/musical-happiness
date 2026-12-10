@@ -9,12 +9,17 @@
 //! number is never given again, also once its card is gone for good. The trash keeps a
 //! card's number with the card and a board's next number with the board.
 
+use std::collections::{HashMap, HashSet};
+
 use fvoci_model::{Block, BlockType};
 
 use crate::Store;
-use crate::blocks::{fetch_blocks, select_blocks};
+use crate::blocks::{LAST_COMMENT_AT_COLUMN, fetch_blocks, select_blocks};
 use crate::db::{Id, Param, Row, Scope};
-use crate::error::StoreError;
+use crate::error::{StoreError, Taken};
+
+/// Maximum board IDs bound per prefix lookup statement.
+const PREFIX_LOOKUP_CHUNK: usize = 500;
 
 impl Store {
     /// The card of the board that has `number`, if there is one: none in the trash.
@@ -34,6 +39,108 @@ impl Store {
                 .push_bind(" AND number = ", i64::from(number));
             let found = fetch_blocks(scope, sql).await?.into_iter().next();
             Ok(found.filter(Block::takes_number))
+        })
+        .await
+    }
+
+    /// When the last comment on the card `block_id` was posted (`0` for none, as for a
+    /// block that is not there) and the `card_id_prefix` of its board, in one read: what a
+    /// card is answered with besides its block.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn last_comment_at_and_card_id_prefix(
+        &self,
+        block_id: &str,
+    ) -> Result<(i64, Option<String>), StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql([
+                "SELECT ",
+                LAST_COMMENT_AT_COLUMN,
+                ", (SELECT k.card_id_prefix FROM containers k \
+                 WHERE k.org_id = blocks.org_id AND k.id = blocks.container_id) \
+                 FROM blocks WHERE id = ",
+            ]);
+            sql.bind(Id(block_id));
+            let Some(row) = scope.fetch_optional(sql).await? else {
+                return Ok((0, None));
+            };
+            let prefix = row.opt_text(1)?.filter(|prefix| !prefix.is_empty());
+            Ok((row.opt_time(0)?.unwrap_or_default(), prefix))
+        })
+        .await
+    }
+
+    /// Returns a board's configured `card_id_prefix`, if set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn board_card_id_prefix(
+        &self,
+        container_id: &str,
+    ) -> Result<Option<String>, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT card_id_prefix FROM containers WHERE id = ");
+            sql.bind(Id(container_id));
+            let row = scope.fetch_optional(sql).await?;
+            Ok(row
+                .map(|r| r.opt_text(0))
+                .transpose()?
+                .flatten()
+                .filter(|s| !s.is_empty()))
+        })
+        .await
+    }
+
+    /// The card ID prefixes the boards of `workspace_id` have.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn workspace_card_id_prefixes(
+        &self,
+        workspace_id: &str,
+    ) -> Result<HashSet<String>, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql(
+                "SELECT card_id_prefix FROM containers \
+                 WHERE card_id_prefix IS NOT NULL AND workspace_id = ",
+            );
+            sql.bind(Id(workspace_id));
+            let rows = scope.fetch_all(sql).await?;
+            rows.iter().map(|row| row.text(0)).collect()
+        })
+        .await
+    }
+
+    /// Returns configured `card_id_prefix` values keyed by board ID for `container_ids`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn board_card_id_prefixes(
+        &self,
+        container_ids: &[&str],
+    ) -> Result<HashMap<String, String>, StoreError> {
+        if container_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        self.with_conn(async |scope| {
+            let mut prefixes = HashMap::new();
+            for chunk in container_ids.chunks(PREFIX_LOOKUP_CHUNK) {
+                let mut sql = scope.sql(
+                    "SELECT id, card_id_prefix FROM containers WHERE card_id_prefix IS NOT NULL AND id IN (",
+                );
+                sql.bind_list(chunk.iter().map(|id| Id(id))).push(")");
+                for row in scope.fetch_all(sql).await? {
+                    if let Some(prefix) = row.opt_text(1)?.filter(|s| !s.is_empty()) {
+                        prefixes.insert(row.id(0)?, prefix);
+                    }
+                }
+            }
+            Ok(prefixes)
         })
         .await
     }
@@ -168,4 +275,17 @@ fn number_from(number: i64) -> Result<u32, StoreError> {
             column: "number",
             reason: format!("{number} is no card number"),
         })
+}
+
+/// Reads the violation of the unique index of a workspace's card ID prefixes, by a board
+/// stored, changed, or brought back from the trash after another took its prefix.
+pub(crate) fn prefix_taken(error: StoreError) -> StoreError {
+    match error {
+        StoreError::Database(sqlx::Error::Database(found))
+            if found.constraint() == Some("containers_workspace_card_id_prefix_idx") =>
+        {
+            StoreError::Conflict(Taken::CardIdPrefix)
+        }
+        other => other,
+    }
 }

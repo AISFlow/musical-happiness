@@ -18,9 +18,8 @@ fn the_document_can_be_made() {
     assert!(text.ends_with("}\n"), "the text ends with one line break");
 }
 
-/// The operations that answer some refusals in a protocol of their own, besides the
-/// problem: the MCP server answers a body that is no JSON-RPC message with the JSON-RPC
-/// error, as the transport has it.
+/// Operations that answer some refusals in their own protocol (MCP answers non-JSON-RPC
+/// bodies with its JSON-RPC error).
 const SPOKEN_IN_THEIR_PROTOCOL: [(&str, &str, &str); 1] = [("post", "/api/v1/mcp", "400")];
 
 #[test]
@@ -236,8 +235,8 @@ fn an_answer_has_every_member_and_a_patch_needs_none() {
         board["required"].as_array().map(Vec::len),
         board["properties"]
             .as_object()
-            .map(|members| members.len() - 3),
-        "every member of a board but deletedAt, dueDatePropertyId and doneWhen is always there"
+            .map(|members| members.len() - 4),
+        "every member of a board but deletedAt, dueDatePropertyId, doneWhen and cardIdPrefix is always there"
     );
     assert_eq!(
         schemas["ContainerPatch"]["required"],
@@ -716,27 +715,23 @@ fn members_are_written_in_the_order_of_their_names() {
 
 #[test]
 fn new_automation_contract_matches_settings_limits_and_non_nullable_fields() {
-    let text = document().expect("the document");
-    let document: Value = serde_json::from_str(&text).expect("JSON");
+    use fvoci_model::{
+        AUTOMATION_ACTIONS_MAX, AUTOMATION_CONDITIONS_MAX, AUTOMATION_NAME_MAX_CHARS,
+    };
+    let document: Value = serde_json::from_str(&document().expect("the document")).expect("JSON");
     let schemas = &document["components"]["schemas"];
-    let members = &schemas["NewAutomation"]["properties"];
-    assert_eq!(members["name"]["minLength"], json!(1));
+    let m = &schemas["NewAutomation"]["properties"];
+    assert_eq!(m["name"]["minLength"], json!(1));
+    assert_eq!(m["name"]["maxLength"], json!(AUTOMATION_NAME_MAX_CHARS));
     assert_eq!(
-        members["name"]["maxLength"],
-        json!(fvoci_model::AUTOMATION_NAME_MAX_CHARS)
+        m["conditions"]["maxItems"],
+        json!(AUTOMATION_CONDITIONS_MAX)
     );
-    assert_eq!(
-        members["conditions"]["maxItems"],
-        json!(fvoci_model::AUTOMATION_CONDITIONS_MAX)
-    );
-    assert_eq!(members["actions"]["minItems"], json!(1));
-    assert_eq!(
-        members["actions"]["maxItems"],
-        json!(fvoci_model::AUTOMATION_ACTIONS_MAX)
-    );
-    assert_eq!(members["enabled"]["type"], json!("boolean"));
-    assert_eq!(members["conditions"]["type"], json!("array"));
-    assert_eq!(members["timeZone"]["type"], json!("string"));
+    assert_eq!(m["actions"]["minItems"], json!(1));
+    assert_eq!(m["actions"]["maxItems"], json!(AUTOMATION_ACTIONS_MAX));
+    assert_eq!(m["enabled"]["type"], json!("boolean"));
+    assert_eq!(m["conditions"]["type"], json!("array"));
+    assert_eq!(m["timeZone"]["type"], json!("string"));
 
     let due_reached = schemas["AutomationTrigger"]["oneOf"]
         .as_array()

@@ -9,7 +9,7 @@ use crate::app::import::bundle::{
     BundleEntry, has_url_scheme, percent_decode_utf8, resolve_relative_bundle_path,
 };
 use crate::app::import::markdown::{AssetResolver, ResolvedTarget};
-use crate::app::import::staged::StagedFile;
+use crate::app::import::staged::{FileSource, StagedFile};
 
 use super::emit::Targets;
 use super::sources::{SourceAttachment, is_attachment_path, page_path};
@@ -51,7 +51,7 @@ impl Staged {
         self.files.push(StagedFile {
             placeholder: placeholder.clone(),
             original_name: name.to_owned(),
-            entry: entry.clone(),
+            source: FileSource::Entry(entry.clone()),
         });
         self.by_path.insert(entry.path.clone(), placeholder.clone());
         self.images.insert(placeholder.clone(), is_image(name));

@@ -7,6 +7,7 @@ use fvoci_store::SearchDocument;
 use tokio::time::Instant;
 use unicode_normalization::UnicodeNormalization as _;
 
+use super::card_key::{prepare_key_search, prepend_unique};
 use super::database::MAX_BOUND_CONTAINERS;
 use super::query::{Containers, card_number_query};
 use crate::app::App;
@@ -137,7 +138,7 @@ impl App {
             .await?;
         let mut theirs: HashSet<String> = HashSet::new();
         let mut trip_ids: Vec<String> = Vec::new();
-        for container in readable {
+        for container in &readable {
             if asked
                 .within
                 .as_ref()
@@ -146,18 +147,29 @@ impl App {
                 continue;
             }
             if container.kind == ContainerKind::Trip {
-                trip_ids.push(container.id);
+                trip_ids.push(container.id.clone());
             } else {
-                theirs.insert(container.id);
+                theirs.insert(container.id.clone());
             }
         }
         if theirs.is_empty() && trip_ids.is_empty() {
             return Ok(Vec::new());
         }
         let started = Instant::now();
+        let plan = prepare_key_search(
+            self,
+            user_id,
+            workspace_id,
+            asked,
+            &readable,
+            theirs,
+            trip_ids,
+        )
+        .await?;
         let found = self
-            .execute_workspace_search(user_id, workspace_id, asked, &theirs, &trip_ids)
-            .await;
+            .execute_workspace_search(user_id, workspace_id, asked, &plan)
+            .await
+            .map(|hits| prepend_unique(plan.leading, hits, asked.limit));
         let took = started.elapsed();
         let found = found.inspect_err(|error| {
             if error.reason() == Some(Reason::SearchUnavailable) {
@@ -180,9 +192,9 @@ impl App {
         user_id: &str,
         workspace_id: &str,
         asked: &Asked,
-        theirs: &HashSet<String>,
-        trip_ids: &[String],
+        plan: &super::card_key::PreparedKeySearch,
     ) -> Result<Vec<SearchHit>, AppError> {
+        let (theirs, trip_ids) = (&plan.theirs, plan.trip_ids.as_slice());
         let mut found = Vec::new();
         let want_blocks = asked.kind != Some(SearchKind::Trip) && !theirs.is_empty();
         let want_trips =
@@ -200,7 +212,7 @@ impl App {
                 user_id,
                 workspace_id,
                 kind: asked.kind,
-                number: asked.card_number(),
+                number: plan.number_override.or_else(|| asked.card_number()),
                 theirs,
                 reads: HashMap::new(),
                 answered: HashSet::new(),
@@ -303,6 +315,7 @@ impl App {
 /// What a search answers of a card or a page it kept: what the database says, and a
 /// piece of its body.
 pub(super) fn found_hit(document: SearchDocument, snippet: Vec<SnippetPart>) -> SearchHit {
+    let card_key = document.card_key();
     SearchHit {
         id: document.id,
         kind: document.kind,
@@ -311,6 +324,7 @@ pub(super) fn found_hit(document: SearchDocument, snippet: Vec<SnippetPart>) -> 
         container_title: document.container_title,
         title: document.title,
         number: document.number,
+        card_key,
         snippet,
     }
 }

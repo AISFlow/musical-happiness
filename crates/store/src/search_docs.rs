@@ -62,9 +62,17 @@ pub struct SearchDocument {
     pub attachments: Vec<SearchAttachmentRange>,
     /// A card's number on its board; `None` for a page, entry or unit.
     pub number: Option<u32>,
+    /// The board's project unique ID prefix (`LAB`, `DEV`), if configured.
+    pub card_id_prefix: Option<String>,
 }
 
 impl SearchDocument {
+    /// Formatted project unique card key (`PREFIX-42`), when both prefix and number exist.
+    #[must_use]
+    pub fn card_key(&self) -> Option<String> {
+        fvoci_model::card_key::format_card_key(self.card_id_prefix.as_deref(), self.number)
+    }
+
     /// The plain text of the block's own body, excluding appended attachment text.
     #[must_use]
     pub fn body_text(&self) -> &str {
@@ -74,7 +82,7 @@ impl SearchDocument {
 
 /// The columns of a document, of the blocks `b`, their boards `bo` and the boards'
 /// workspaces `w`.
-const DOCUMENT_COLUMNS: &str = "b.id, w.org_id, bo.workspace_id, b.container_id, b.title, COALESCE(b.body_text, ''), b.type, bo.kind, b.number, bo.title";
+const DOCUMENT_COLUMNS: &str = "b.id, w.org_id, bo.workspace_id, b.container_id, b.title, COALESCE(b.body_text, ''), b.type, bo.kind, b.number, bo.title, bo.card_id_prefix";
 
 /// Starts the statement that reads `columns` of the blocks that have a document, with
 /// their boards `bo` and workspaces `w`: the cards and the pages of the boards and
@@ -320,6 +328,11 @@ impl FromRow for SearchDocument {
         } else {
             None
         };
+        let card_id_prefix = if kind == SearchKind::Card {
+            row.opt_text(10)?.filter(|s| !s.is_empty())
+        } else {
+            None
+        };
         let text = row.text(5)?;
         let body_end = text.len();
         Ok(SearchDocument {
@@ -335,6 +348,7 @@ impl FromRow for SearchDocument {
             body_end,
             attachments: Vec::new(),
             number,
+            card_id_prefix,
         })
     }
 }

@@ -106,7 +106,9 @@ export class ServerContainers {
       Object.keys(patch.updatedProperties ?? {}).length > 0 ||
       (patch.deletedProperties?.length ?? 0) > 0 ||
       patch.dueDatePropertyId !== undefined ||
-      patch.doneWhen !== undefined;
+      patch.doneWhen !== undefined ||
+      patch.cardIdPrefix !== undefined ||
+      patch.pairedPropertyNames !== undefined;
     if (mutatesProperties) {
       return this.#deps.turns.run(`container ${id}`, send);
     }
