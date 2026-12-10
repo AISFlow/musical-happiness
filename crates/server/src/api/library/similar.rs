@@ -38,8 +38,9 @@ struct SimilarQuery {
 /// model is being changed, `hits` is empty and `vectors` says why (`vectors_off`,
 /// `indexing`). An item the caller does not read is 404; a file they do not read has
 /// none like it. The asking is one of the caller's searches: their allowance (429,
-/// `Retry-After`), a turn of the server's searches of the database, and three seconds
-/// (503 with the reason `search_unavailable`).
+/// `Retry-After`), one of the turns the vectors may hold of the server's searches of the
+/// database, and three seconds; where it has none, or no answer by then, `hits` is empty
+/// and `vectors` says why (`busy`, `timeout`).
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/library/similar",

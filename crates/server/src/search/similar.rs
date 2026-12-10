@@ -6,7 +6,9 @@
 //! those the caller reads in the workspace, as the search's are, the paper and its copies
 //! aside. Where the organization makes no vectors, or its model is being changed, nothing
 //! is asked and the answer says why. The asking is one of the caller's searches: their
-//! allowance, a turn of the database's searches, and the search's three seconds.
+//! allowance, one of the turns the vectors may hold of the database's searches, and the
+//! search's three seconds; where it has none, or no answer in time, the answer is empty
+//! and says why (`busy`, `timeout`).
 
 use fvoci_model::WorkspaceRole;
 use fvoci_model::search::embedding::{SimilarPapers, VectorsUsed};
@@ -25,8 +27,7 @@ impl App {
     /// # Errors
     ///
     /// Returns 404 for a guest, or an item the reader does not read or that has no file;
-    /// 400 where `locator` names neither; 429 past the reader's allowance of searches;
-    /// 503 (`search_unavailable`) where the database gives no turn or answer in time.
+    /// 400 where `locator` names neither; 429 past the reader's allowance of searches.
     pub async fn similar_papers(
         &self,
         reader: PaperReader<'_>,
@@ -77,11 +78,11 @@ impl App {
                 )
                 .await
         };
-        let hits = self.search().in_turn(by, ask).await?;
-        self.metrics().search_vectors(VectorsUsed::On.as_str());
-        Ok(SimilarPapers {
-            hits,
-            vectors: VectorsUsed::On,
-        })
+        let (hits, vectors) = match self.search().vector_in_turn(by, ask).await {
+            Ok(hits) => (hits, VectorsUsed::On),
+            Err(used) => (Vec::new(), used),
+        };
+        self.metrics().search_vectors(vectors.as_str());
+        Ok(SimilarPapers { hits, vectors })
     }
 }

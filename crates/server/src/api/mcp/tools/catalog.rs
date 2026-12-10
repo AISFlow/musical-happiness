@@ -186,7 +186,8 @@ impl Tool {
                 "Up to five papers of the library the caller reads in the workspace that are \
                  likest one paper (itemKey or davNodeId), each at its likest page, by the vectors \
                  already made of their pages: nothing is sent to a provider. `vectors` says \
-                 whether they were asked (`on`) or why not (`vectors_off`, `indexing`)."
+                 whether they were asked (`on`) or why not (`vectors_off`, `indexing`, `busy`, \
+                 `timeout`)."
             }
             Self::PaperReadPages => {
                 "Read up to 10 pages (capped at 32 KiB total UTF-8) of original NFC text from a \

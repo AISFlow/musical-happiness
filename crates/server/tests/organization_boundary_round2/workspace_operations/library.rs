@@ -193,6 +193,18 @@ pub(super) async fn exercise(case: &mut Case, server: &TestServer) {
         pages_resp.text()
     );
 
+    let similar_req = with_query(
+        case.request("listSimilarLibraryPapers", &[]),
+        "itemKey",
+        &item_key,
+    );
+    let similar_resp = case.send("listSimilarLibraryPapers", similar_req).await;
+    assert!(
+        similar_resp.text().contains("\"vectors\""),
+        "listSimilarLibraryPapers must say of its vectors: {}",
+        similar_resp.text()
+    );
+
     case.run(
         "downloadLibraryFile",
         &[("davNodeId", &dav_node_id)],

@@ -948,7 +948,7 @@
         "readOnlyHint": true,
         "title": "Papers like one"
       },
-      "description": "Up to five papers of the library the caller reads in the workspace that are likest one paper (itemKey or davNodeId), each at its likest page, by the vectors already made of their pages: nothing is sent to a provider. `vectors` says whether they were asked (`on`) or why not (`vectors_off`, `indexing`).",
+      "description": "Up to five papers of the library the caller reads in the workspace that are likest one paper (itemKey or davNodeId), each at its likest page, by the vectors already made of their pages: nothing is sent to a provider. `vectors` says whether they were asked (`on`) or why not (`vectors_off`, `indexing`, `busy`, `timeout`).",
       "inputSchema": {
         "additionalProperties": false,
         "description": "Arguments for `paper_similar`.",

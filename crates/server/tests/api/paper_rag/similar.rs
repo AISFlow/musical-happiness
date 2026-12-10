@@ -2,7 +2,8 @@
 //! vectors the job made of their pages, with the tests' fake embedding service. A member's
 //! private paper is never among another member's, whether they ask by their own paper or
 //! by its file; one shared with the workspace is. Asking sends nothing to the service; and
-//! before the organization's model is active nothing is asked, and the answer says so.
+//! before the organization's model is active nothing is asked, and the answer says so, as
+//! it does, in the search's time, where the vectors are held.
 
 use fvoci_server::config::search::SearchSettings;
 use reqwest::StatusCode;
@@ -181,5 +182,16 @@ async fn a_private_paper_is_never_like_another_members_and_asking_sends_nothing(
         fake.heard().len(),
         heard,
         "asking sent nothing to the service"
+    );
+
+    let vectors = crate::search_bounds::hold(&ts, "page_vectors").await;
+    let sent = std::time::Instant::now();
+    let held = like(&ts.client2, &format!("davNodeId={}", papers.bobs)).await;
+    let took = sent.elapsed();
+    vectors.await.expect("the hold ends");
+    assert_eq!(held, (Vec::new(), "timeout".to_owned()), "none, and why");
+    assert!(
+        took < std::time::Duration::from_millis(4_500),
+        "the search's time: {took:?}"
     );
 }

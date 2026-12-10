@@ -59349,7 +59349,7 @@
     },
     "/api/v1/w/{workspaceId}/library/similar": {
       "get": {
-        "description": "Up to five papers the caller reads in the workspace (their own, and those shared with\nit), likest the paper `itemKey` or `davNodeId` names, each at its likest page: by the\nvectors already made of their pages, so the asking sends nothing to a provider. Only\nthe vectors of the organization's active model are read; where it makes none, or its\nmodel is being changed, `hits` is empty and `vectors` says why (`vectors_off`,\n`indexing`). An item the caller does not read is 404; a file they do not read has\nnone like it. The asking is one of the caller's searches: their allowance (429,\n`Retry-After`), a turn of the server's searches of the database, and three seconds\n(503 with the reason `search_unavailable`).",
+        "description": "Up to five papers the caller reads in the workspace (their own, and those shared with\nit), likest the paper `itemKey` or `davNodeId` names, each at its likest page: by the\nvectors already made of their pages, so the asking sends nothing to a provider. Only\nthe vectors of the organization's active model are read; where it makes none, or its\nmodel is being changed, `hits` is empty and `vectors` says why (`vectors_off`,\n`indexing`). An item the caller does not read is 404; a file they do not read has\nnone like it. The asking is one of the caller's searches: their allowance (429,\n`Retry-After`), one of the turns the vectors may hold of the server's searches of the\ndatabase, and three seconds; where it has none, or no answer by then, `hits` is empty\nand `vectors` says why (`busy`, `timeout`).",
         "operationId": "listSimilarLibraryPapers",
         "parameters": [
           {
