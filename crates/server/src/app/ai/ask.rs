@@ -125,6 +125,10 @@ impl App {
         // A source the context had no room for was not seen: it is not cited.
         citations.truncate(sent);
 
+        if given_up.is_cancelled() {
+            self.give_back_ai_turn(user_id, &org_id, turn);
+            return Err(ask_given_up());
+        }
         let answering =
             self.complete_prompt_by(&key, &model, &prompt, WORKSPACE_ANSWER_MAX_TOKENS, by);
         let completed = tokio::select! {
