@@ -1236,6 +1236,11 @@ impl FullBoard {
             .await
             .expect_err("none");
         assert!(err.is_not_found(), "got {err:?}");
+        self.assert_watchers(store, want).await;
+    }
+
+    /// The subscribers to the board's card are `want`.
+    async fn assert_watchers(&self, store: &Store, want: &[&str]) {
         let subs = store
             .get_subscribers_for_block(&self.card_id)
             .await
