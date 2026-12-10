@@ -4,16 +4,12 @@
 use fvoci_model::dav::library_item::{
     LibraryAuthor, LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
 };
-use fvoci_model::dav::{
-    DAV_MAX_PROPS_BYTES_PER_NODE, DavNodeKind, DavTokenAccess, DavTokenScope, DavTokenScopes,
-    DavWriteGuard,
-};
+use fvoci_model::dav::{DAV_MAX_PROPS_BYTES_PER_NODE, DavNodeKind, DavWriteGuard};
 use fvoci_model::{BlobKey, Block, BlockType, Sha256Digest, Workspace, WorkspaceRole, new_id};
 use fvoci_store::dav::props::DavLivePropPatch;
 use fvoci_store::dav::{
     CommitDavShortHit, CommitDavUploaded, CopyDavParams, CopyMoveOutcome, DavLockOutcome,
-    DavLockPlace, DavPropOp, DavTokenIssuance, MoveDavParams, NewDavLock, NewDavTokenRow,
-    PutEmptyDav,
+    DavLockPlace, DavPropOp, MoveDavParams, NewDavLock, PutEmptyDav,
 };
 use fvoci_store::paper::{IngestJobKind, NewPaperCitation, prepare_pages_for_storage};
 use fvoci_store::{Departure, LooseState, Store, StoreError, WorkspaceTrashing};
@@ -28,43 +24,6 @@ pub(crate) const FREE: DavWriteGuard<'static> = DavWriteGuard {
     now: 0,
 };
 
-async fn seed_dav_token_for_tenancy(
-    store: &Store,
-    workspace_id: &str,
-    user_id: &str,
-    username: &str,
-) {
-    let token_id = new_id();
-    let mut hash = [0_u8; 32];
-    let bytes = username.as_bytes();
-    hash[..bytes.len().min(32)].copy_from_slice(&bytes[..bytes.len().min(32)]);
-    hash[31] = token_id.as_bytes()[0];
-    let scopes =
-        DavTokenScopes::try_new([DavTokenScope::Dav, DavTokenScope::LibrarySync]).expect("scopes");
-    let issued = store
-        .create_dav_token(
-            NewDavTokenRow {
-                id: &token_id,
-                user_id,
-                workspace_id: Some(workspace_id),
-                name: &format!("dav-{username}"),
-                token_prefix: "fvoci_dav_abcdef",
-                token_hash: &hash,
-                scopes: &scopes,
-                access: DavTokenAccess::ReadWrite,
-                created_at: 10,
-                expires_at: None,
-            },
-            None,
-        )
-        .await
-        .expect("dav token stored");
-    assert!(
-        matches!(issued, DavTokenIssuance::Issued(_)),
-        "the token is issued"
-    );
-}
-
 /// Seeds one distinct row per WebDAV organization table (`dav_tokens`, `dav_nodes`,
 /// `dav_props`, `dav_locks`, `library_items`) for RLS tenancy verification.
 pub(crate) async fn seed_for_tenancy(
@@ -73,7 +32,8 @@ pub(crate) async fn seed_for_tenancy(
     user_id: &str,
     username: &str,
 ) {
-    seed_dav_token_for_tenancy(store, workspace_id, user_id, username).await;
+    crate::dav_credentials::seed_dav_token_for_tenancy(store, workspace_id, user_id, username)
+        .await;
 
     let root = store
         .ensure_workspace_root(workspace_id, user_id)

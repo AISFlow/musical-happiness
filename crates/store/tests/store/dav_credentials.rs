@@ -5,10 +5,49 @@ use std::path::Path;
 
 use fvoci_model::dav::{DavTokenAccess, DavTokenScope, DavTokenScopes};
 use fvoci_model::new_id;
+use fvoci_store::Store;
 use fvoci_store::dav::{DavTokenIssuance, NewDavTokenRow};
 
 use crate::common;
 use crate::tenancy_sources::{compiled_lines, rust_sources};
+
+/// Seeds a single `dav_tokens` row in `store` for RLS tenancy verification.
+pub(crate) async fn seed_dav_token_for_tenancy(
+    store: &Store,
+    workspace_id: &str,
+    user_id: &str,
+    username: &str,
+) {
+    let token_id = new_id();
+    let mut hash = [0_u8; 32];
+    let bytes = username.as_bytes();
+    hash[..bytes.len().min(32)].copy_from_slice(&bytes[..bytes.len().min(32)]);
+    hash[31] = token_id.as_bytes()[0];
+    let scopes =
+        DavTokenScopes::try_new([DavTokenScope::Dav, DavTokenScope::LibrarySync]).expect("scopes");
+    let issued = store
+        .create_dav_token(
+            NewDavTokenRow {
+                id: &token_id,
+                user_id,
+                workspace_id: Some(workspace_id),
+                name: &format!("dav-{username}"),
+                token_prefix: "fvoci_dav_abcdef",
+                token_hash: &hash,
+                scopes: &scopes,
+                access: DavTokenAccess::ReadWrite,
+                created_at: 10,
+                expires_at: None,
+            },
+            None,
+        )
+        .await
+        .expect("dav token stored");
+    assert!(
+        matches!(issued, DavTokenIssuance::Issued(_)),
+        "the token is issued"
+    );
+}
 
 /// Every path that deletes an account's sessions must revoke its WebDAV device tokens too.
 ///
