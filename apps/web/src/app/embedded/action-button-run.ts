@@ -25,6 +25,7 @@ import { isAllowedHref, validateDoc } from '$lib/editor/schema.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { PropertyValue } from '$lib/logic/wire.ts';
 import { isBackendError } from '$lib/state/backend.ts';
+import { problemLine } from '$lib/state/problem-line.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import type { Router } from '../router.svelte.ts';
@@ -38,11 +39,12 @@ function callerName(workspace: Workspace): string {
   return me.displayName || me.username || '';
 }
 
+/**
+ * What a failed run says: the server's refusal in the reader's words (`problem-line.ts`),
+ * or the reason a step of the button gave in them (`m.action_button_readonly_insert`).
+ */
 function errorMessageOf(error: unknown): string {
-  if (isBackendError(error)) {
-    const detail = error.message.trim();
-    if (detail) return detail;
-  }
+  if (isBackendError(error)) return problemLine(error, m.action_button_failed);
   if (error instanceof Error && error.message.trim().length > 0) {
     return error.message.trim();
   }
@@ -224,14 +226,18 @@ export async function executeActionButton(
     caller: callerName(workspace),
   };
   const tab = openTabNow(config);
+  // Whether a step before the one that failed made something: pressed again, the button
+  // makes it again, so the reader is asked to look first.
+  let made = false;
   try {
     for (const step of config.actions) {
       await runStep(step, templateCtx, workspace, router, nodeContext, tab);
+      if (step.type !== 'open_target') made = true;
     }
     return { ok: true };
   } catch (error) {
     // The address it was opened for is not reached.
     tab.window?.close();
-    return { ok: false, message: errorMessageOf(error) };
+    return { ok: false, message: made ? m.action_button_partly_done() : errorMessageOf(error) };
   }
 }

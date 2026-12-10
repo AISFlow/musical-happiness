@@ -341,7 +341,7 @@ fn describe_transfer(reason: Reason) -> Option<&'static str> {
              when it is done."
         }
         Reason::ServerImportsBusy => {
-            "Status 429. The server runs as many imports as it may at once. Try again later."
+            "Status 429. The server runs as many imports as it may; retry after `Retry-After`."
         }
         Reason::FileTooLarge => {
             "Status 413. The file is larger than the largest the server stores (`limit`, the \

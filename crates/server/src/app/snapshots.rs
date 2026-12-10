@@ -22,6 +22,7 @@ impl App {
                 .await?;
             with_rooms.extend(listed.into_iter().map(|listed| listed.block.id));
         }
-        self.collab().write_bodies(self, &with_rooms).await
+        self.collab().write_bodies(self, &with_rooms).await?;
+        Ok(())
     }
 }

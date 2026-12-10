@@ -14,7 +14,7 @@
 //! would read as Markdown (a board's views) are not in it.
 
 mod board_csv;
-mod layout;
+pub(super) mod layout;
 mod names;
 mod vault;
 
