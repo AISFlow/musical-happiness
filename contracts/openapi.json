@@ -5071,6 +5071,7 @@
           }
         },
         "required": [
+          "item",
           "key"
         ],
         "type": "object"
