@@ -2,9 +2,10 @@
 //! boards, 200,000 comments, 2,000 wiki pages, 5,000 files the cards show, and 10,000
 //! papers of 20 pages each in the workspace's drive, seeded past the store, then searched
 //! through the API, cards and papers in one list (Korean, a Korean word of many cards,
-//! English, a part of a word, a file's name with a typo), fifty times each: the p50 and
-//! the p95, the helpers' `EXPLAIN (ANALYZE, BUFFERS)` as the server's role runs them,
-//! and which indexes they read. Printed, for the report of the change; run by hand:
+//! English, a part of a word, a file's name with a typo, marks alone), fifty times each:
+//! the p50 and the p95, the helpers' `EXPLAIN (ANALYZE, BUFFERS)` as the server's role
+//! runs them, and which indexes they read. Printed, for the report of the change; run by
+//! hand:
 //! `cargo xtask test --unit api -- --ignored search_scale --nocapture`.
 
 use std::time::{Duration, Instant};
@@ -33,13 +34,15 @@ const BODIES: [&str; 12] = [
 ];
 
 /// What is asked, and how it is known in the report.
-const ASKED: [(&str, &str); 6] = [
+const ASKED: [(&str, &str); 7] = [
     ("Korean", "환불 규정"),
     ("Korean, none", "존재하지 않는 말"),
     ("Korean, many", "회의"),
     ("English", "deployment checklist"),
     ("substring", "ployme"),
     ("file name typo", "quartely"),
+    // No lexeme and no trigram: answered at once, the index read for nothing.
+    ("marks alone", "..."),
 ];
 
 /// The lexemes of `text` in SQL: `setweight(to_tsvector('simple', …), 'w')`.

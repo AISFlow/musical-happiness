@@ -19,9 +19,57 @@ use crate::token::{Term, Token};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Query {
     /// At least one, each once.
-    terms: Vec<Term>,
+    clauses: Vec<Clause>,
     /// Whether all of what was typed is asked for.
     typed: Typed,
+}
+
+/// What a text must match of what was typed: one term, or the terms of a Korean word
+/// the dictionary read in pieces, all of them or that word whole.
+///
+/// The dictionary reads a word with the words around it, and a word it does not know
+/// it may read whole in one text and as pieces it knows in another: `다솜` is `다솜`
+/// before `문서` and `다` and `솜` alone. What was typed is read alone, a text with what
+/// it says, so a word typed alone that comes in pieces of which one is a syllable alone
+/// asks for itself whole too (`('다솜' | '다' & '솜')`): a text read either way matches.
+/// A word of longer pieces (`보고서작성`) is asked for by its terms alone, as
+/// `보고서 작성` is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Clause {
+    /// At least one.
+    terms: Vec<Term>,
+    /// The word whole, if it is asked for so too.
+    whole: Option<Lexeme>,
+}
+
+impl Clause {
+    /// The clauses of a word of `tokens`: one, its terms or `whole`, where there is a
+    /// whole and more than one term; one a term otherwise.
+    pub(crate) fn of_word(tokens: Vec<Token>, whole: Option<Lexeme>) -> Vec<Self> {
+        let terms: Vec<Term> = tokens.into_iter().map(Token::into_term).collect();
+        match whole {
+            Some(whole) if terms.len() > 1 => vec![Self {
+                terms,
+                whole: Some(whole),
+            }],
+            _ => terms
+                .into_iter()
+                .map(|term| Self {
+                    terms: vec![term],
+                    whole: None,
+                })
+                .collect(),
+        }
+    }
+
+    /// Every lexeme of the clause, in order: of every term its parts, then its joined
+    /// form, then the word whole.
+    fn lexemes(&self) -> impl Iterator<Item = &Lexeme> {
+        self.terms
+            .iter()
+            .flat_map(|term| term.parts.iter().chain(term.joined.iter().flatten()))
+            .chain(&self.whole)
+    }
 }
 
 /// How much of what was typed a query asks for.
@@ -90,15 +138,24 @@ fn cut_at(text: &str, bound: usize) -> (&str, Typed) {
 impl Query {
     /// The query of `tokens`, each term once, of `typed` (all of what was typed or its
     /// first part); `None` without tokens.
+    #[cfg(test)]
     pub(crate) fn new(tokens: Vec<Token>, typed: Typed) -> Option<Self> {
-        crate::count_steps(tokens.len());
-        let mut seen: HashSet<Term> = HashSet::with_capacity(tokens.len());
-        let terms: Vec<Term> = tokens
+        let clauses = tokens
             .into_iter()
-            .map(Token::into_term)
-            .filter(|term| seen.insert(term.clone()))
+            .flat_map(|token| Clause::of_word(vec![token], None))
             .collect();
-        (!terms.is_empty()).then_some(Self { terms, typed })
+        Self::of_clauses(clauses, typed)
+    }
+
+    /// The query of `clauses`, each once, of `typed`; `None` without clauses.
+    pub(crate) fn of_clauses(clauses: Vec<Clause>, typed: Typed) -> Option<Self> {
+        crate::count_steps(clauses.len());
+        let mut seen: HashSet<Clause> = HashSet::with_capacity(clauses.len());
+        let clauses: Vec<Clause> = clauses
+            .into_iter()
+            .filter(|clause| seen.insert(clause.clone()))
+            .collect();
+        (!clauses.is_empty()).then_some(Self { clauses, typed })
     }
 
     /// Whether what was typed was longer than a query asks for (1,024 characters), so
@@ -108,12 +165,13 @@ impl Query {
     }
 
     /// The lexemes the query asks for, each once, in the order typed: of every term its
-    /// parts, then its joined form.
+    /// parts, then its joined form, and after the terms of a word asked for whole too,
+    /// the word whole.
     pub fn lexemes(&self) -> impl Iterator<Item = &str> {
         let mut seen: HashSet<&str> = HashSet::new();
-        self.terms
+        self.clauses
             .iter()
-            .flat_map(|term| term.parts.iter().chain(term.joined.iter().flatten()))
+            .flat_map(Clause::lexemes)
             .map(Lexeme::as_str)
             .filter(move |lexeme| seen.insert(lexeme))
     }
@@ -140,18 +198,43 @@ impl Query {
     /// `to_tsvector('simple', …)` of [`crate::analyze`]'s lexemes made by the same
     /// [`crate::ANALYZER_VERSION`]: every term with `&`, a term's parts with `<->`, its
     /// joined form with `|`, each lexeme between quotes, as in
-    /// `('보고서' | '보고' <-> '서') & '작성'`.
+    /// `('보고서' | '보고' <-> '서') & '작성'`; a word asked for whole too is that word
+    /// or its terms, as in `('다솜' | '다' & '솜') & '문서'`.
     pub fn tsquery(&self) -> String {
-        crate::count_steps(self.terms.len());
+        crate::count_steps(self.clauses.len());
         let mut text = String::new();
-        for (index, term) in self.terms.iter().enumerate() {
+        for (index, clause) in self.clauses.iter().enumerate() {
             if index > 0 {
                 text.push_str(" & ");
             }
-            write_term(&mut text, term);
+            write_clause(&mut text, clause);
         }
         text
     }
+}
+
+/// Writes `clause` as a `tsquery` that `&` may join: its one term, or its word whole or
+/// all of its terms, in parentheses.
+fn write_clause(text: &mut String, clause: &Clause) {
+    let Some(whole) = &clause.whole else {
+        for (index, term) in clause.terms.iter().enumerate() {
+            if index > 0 {
+                text.push_str(" & ");
+            }
+            write_term(text, term);
+        }
+        return;
+    };
+    text.push('(');
+    write_lexeme(text, whole);
+    text.push_str(" | ");
+    for (index, term) in clause.terms.iter().enumerate() {
+        if index > 0 {
+            text.push_str(" & ");
+        }
+        write_term(text, term);
+    }
+    text.push(')');
 }
 
 /// Writes `term` as a `tsquery` that `&` may join: in parentheses unless it is one

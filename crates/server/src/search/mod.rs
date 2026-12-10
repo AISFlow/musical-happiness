@@ -19,6 +19,7 @@ mod papers;
 mod query;
 mod snippet;
 mod sources;
+mod turn;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,6 +31,7 @@ pub use find::{Asked, AskedError, MAX_LIMIT, MAX_TEXT_CHARS};
 pub(crate) use index::start_upkeep;
 pub use index::tend;
 pub use sources::{ScopeHoldsNoKind, Sources};
+pub(crate) use turn::PapersAsked;
 
 use limit::Limiter;
 
@@ -49,6 +51,10 @@ pub struct Search {
     timeout: Duration,
     /// The searches of the database that may run at once ([`DATABASE_SEARCHES_AT_ONCE`]).
     database_searches: Arc<tokio::sync::Semaphore>,
+    /// What the index job keeps from one run to the next.
+    index_turns: std::sync::Mutex<index::Turns>,
+    /// The most containers a statement names (`SearchSettings::most_listed_containers`).
+    most_listed: usize,
 }
 
 impl Search {
@@ -59,12 +65,25 @@ impl Search {
             limiter: Limiter::new(settings.search_requests_per_second),
             timeout: settings.timeout,
             database_searches: Arc::new(tokio::sync::Semaphore::new(DATABASE_SEARCHES_AT_ONCE)),
+            index_turns: std::sync::Mutex::default(),
+            most_listed: settings.most_listed_containers,
         }
     }
 
+    /// `with` of what the index job keeps from one run to the next, held for it alone.
+    fn turns<T>(&self, with: impl FnOnce(&mut index::Turns) -> T) -> T {
+        with(
+            &mut self
+                .index_turns
+                .lock()
+                .expect("the lock of the index job's turns is not poisoned"),
+        )
+    }
+
     /// Takes one search of `user_id`'s allowance ([`Limiter`]), and says when that
-    /// search is to be answered by: for a search of the papers, which the database
-    /// answers under that deadline. The wait before the next is the refusal.
+    /// search is to be answered by: for a search of the papers, asked under that
+    /// deadline in a turn of the searches of the database (`App::papers_in_turn`). The
+    /// wait before the next is the refusal.
     pub(crate) fn admit(&self, user_id: &str) -> Result<std::time::Instant, Duration> {
         self.limiter.take(user_id, Instant::now())?;
         Ok(std::time::Instant::now() + self.timeout)

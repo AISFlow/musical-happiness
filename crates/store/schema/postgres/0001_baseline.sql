@@ -4709,11 +4709,18 @@ CREATE POLICY org_wall ON library_item_search USING (
 --
 -- Every helper is bounded before it ranks (#220, R2-F8): the rows that match and that
 -- the caller may see are taken off the index up to a fixed number (400 for the analyzed
--- vectors, four times the limit for trigrams), and only those are ranked. `ts_rank`
--- weighs them against `p_rank_tsquery`, at most 32 lexemes of the query any of which
--- may match (`fvoci_analyzer::Query::rank_tsquery`), never `ts_rank_cd` and never the
--- whole query: at the analyzer's 1,024-character bound against a text written to match,
--- `ts_rank` of the whole query took 0.65 s a row and `ts_rank_cd` 70 s.
+-- vectors, four times the limit for trigrams), in the order the index gives them, and
+-- only those are ranked. One more is taken to tell whether more matched: then each row
+-- says so (`cut`), and the search answers that it was cut, since the best of what
+-- matched may be among those not ranked. Ranking every match would read every one, the
+-- cost the bound is there to stop. `ts_rank` weighs them against `p_rank_tsquery`, at
+-- most 32 lexemes of the query any of which may match
+-- (`fvoci_analyzer::Query::rank_tsquery`), never `ts_rank_cd` and never the whole
+-- query: at the analyzer's 1,024-character bound against a text written to match,
+-- `ts_rank` of the whole query took 0.65 s a row and `ts_rank_cd` 70 s. The trigram
+-- helpers look for nothing without three letters or digits in a row: the index has no
+-- trigram for fewer (`...`, `a.b`), and pg_trgm would read every row of the
+-- organization's index instead.
 --
 -- The pages' helpers look each matching page's node up from the page (`LATERAL`,
 -- `OFFSET 0`): the pages come off their index first and stop at the bound, whatever
@@ -4742,7 +4749,8 @@ CREATE FUNCTION paper_search_pages_fts(
     citekey text,
     page_number bigint,
     content_text text,
-    score double precision
+    score double precision,
+    cut boolean
 )
     LANGUAGE plpgsql
     STABLE
@@ -4833,13 +4841,13 @@ BEGIN
                   OR (li.item_key IS NULL AND n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
               ))
           )
-        LIMIT 400
+        LIMIT 401
     ),
     ranked AS (
         SELECT
             c.*,
             ts_rank('{0.1, 0.2, 0.4, 1.0}', p.search_vector, p_rank_tsquery, 32)::double precision AS fts_rank
-        FROM candidates AS c
+        FROM (SELECT * FROM candidates LIMIT 400) AS c
         JOIN library_pages AS p
           ON p.org_id = c.org_id AND p.dav_node_id = c.dav_node_id AND p.page_number = c.page_number
         ORDER BY fts_rank DESC, c.page_number ASC
@@ -4859,7 +4867,8 @@ BEGIN
         r.citekey,
         r.page_number::bigint,
         p.content_text,
-        (1.0 + r.fts_rank + 0.05 * word_similarity(p_trgm_query, left(p.content_text, 4096))::double precision) AS score
+        (1.0 + r.fts_rank + 0.05 * word_similarity(p_trgm_query, left(p.content_text, 4096))::double precision) AS score,
+        (SELECT count(*) > 400 FROM candidates) AS cut
     FROM ranked AS r
     JOIN library_pages AS p
       ON p.org_id = r.org_id AND p.dav_node_id = r.dav_node_id AND p.page_number = r.page_number
@@ -4889,7 +4898,8 @@ CREATE FUNCTION paper_search_pages_trgm(
     citekey text,
     page_number bigint,
     content_text text,
-    score double precision
+    score double precision,
+    cut boolean
 )
     LANGUAGE plpgsql
     STABLE
@@ -4900,7 +4910,8 @@ DECLARE
     v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
     v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
 BEGIN
-    IF v_org IS NULL OR p_like_pattern IS NULL OR p_scope NOT IN ('all', 'mine', 'shared') THEN
+    IF v_org IS NULL OR p_like_pattern IS NULL OR p_scope NOT IN ('all', 'mine', 'shared')
+       OR p_trgm_query IS NULL OR p_trgm_query !~ '[[:alnum:]]{3}' THEN
         RETURN;
     END IF;
     RETURN QUERY
@@ -4979,7 +4990,7 @@ BEGIN
                   OR (li.item_key IS NULL AND n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
               ))
           )
-        LIMIT v_lim * 4
+        LIMIT v_lim * 4 + 1
     )
     SELECT
         c.owner_id,
@@ -4995,8 +5006,9 @@ BEGIN
         c.citekey,
         c.page_number::bigint,
         p.content_text,
-        (0.25 * GREATEST(word_similarity(p_trgm_query, left(p.content_text, 4096))::double precision, 0.01)) AS score
-    FROM candidates AS c
+        (0.25 * GREATEST(word_similarity(p_trgm_query, left(p.content_text, 4096))::double precision, 0.01)) AS score,
+        (SELECT count(*) > v_lim * 4 FROM candidates) AS cut
+    FROM (SELECT * FROM candidates LIMIT v_lim * 4) AS c
     JOIN library_pages AS p
       ON p.org_id = c.org_id AND p.dav_node_id = c.dav_node_id AND p.page_number = c.page_number
     ORDER BY score DESC, c.page_number ASC
@@ -5026,7 +5038,8 @@ CREATE FUNCTION paper_search_items_fts(
     citekey text,
     page_number bigint,
     search_text text,
-    score double precision
+    score double precision,
+    cut boolean
 )
     LANGUAGE plpgsql
     STABLE
@@ -5075,13 +5088,13 @@ BEGIN
                   AND li.visibility = 'workspace'
                   AND li.workspace_id = p_workspace_id)
           )
-        LIMIT 400
+        LIMIT 401
     ),
     ranked AS (
         SELECT
             c.*,
             ts_rank('{0.1, 0.2, 0.4, 1.0}', s.search_vector, p_rank_tsquery, 32)::double precision AS fts_rank
-        FROM candidates AS c
+        FROM (SELECT * FROM candidates LIMIT 400) AS c
         JOIN library_item_search AS s
           ON s.org_id = c.org_id AND s.owner_id = c.owner_id
          AND s.library_id = c.library_id AND s.item_key = c.item_key
@@ -5102,7 +5115,8 @@ BEGIN
         r.citekey,
         NULL::bigint,
         s.search_text,
-        (1.0 + 1.15 * r.fts_rank + 0.05 * word_similarity(p_trgm_query, s.search_text)::double precision) AS score
+        (1.0 + 1.15 * r.fts_rank + 0.05 * word_similarity(p_trgm_query, s.search_text)::double precision) AS score,
+        (SELECT count(*) > 400 FROM candidates) AS cut
     FROM ranked AS r
     JOIN library_item_search AS s
       ON s.org_id = r.org_id AND s.owner_id = r.owner_id
@@ -5133,7 +5147,8 @@ CREATE FUNCTION paper_search_items_trgm(
     citekey text,
     page_number bigint,
     search_text text,
-    score double precision
+    score double precision,
+    cut boolean
 )
     LANGUAGE plpgsql
     STABLE
@@ -5144,7 +5159,8 @@ DECLARE
     v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
     v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
 BEGIN
-    IF v_org IS NULL OR p_like_pattern IS NULL OR p_scope NOT IN ('all', 'mine', 'shared') THEN
+    IF v_org IS NULL OR p_like_pattern IS NULL OR p_scope NOT IN ('all', 'mine', 'shared')
+       OR p_trgm_query IS NULL OR p_trgm_query !~ '[[:alnum:]]{3}' THEN
         RETURN;
     END IF;
     RETURN QUERY
@@ -5181,7 +5197,7 @@ BEGIN
                   AND li.visibility = 'workspace'
                   AND li.workspace_id = p_workspace_id)
           )
-        LIMIT v_lim * 4
+        LIMIT v_lim * 4 + 1
     )
     SELECT
         c.owner_id,
@@ -5197,8 +5213,9 @@ BEGIN
         c.citekey,
         NULL::bigint,
         s.search_text,
-        (0.25 * GREATEST(word_similarity(p_trgm_query, s.search_text)::double precision, 0.01)) AS score
-    FROM candidates AS c
+        (0.25 * GREATEST(word_similarity(p_trgm_query, s.search_text)::double precision, 0.01)) AS score,
+        (SELECT count(*) > v_lim * 4 FROM candidates) AS cut
+    FROM (SELECT * FROM candidates LIMIT v_lim * 4) AS c
     JOIN library_item_search AS s
       ON s.org_id = c.org_id AND s.owner_id = c.owner_id
      AND s.library_id = c.library_id AND s.item_key = c.item_key
@@ -5397,9 +5414,10 @@ REVOKE ALL ON FUNCTION workspace_search_fts(uuid, uuid[], text[], boolean, tsque
 
 -- What the analysis does not find: a part of a word (`port` of `report`) in a title or
 -- a body, and a file's name by a part or a typo (`quartely` for `quarterly.pdf`), by
--- trigrams. At least three characters, the first 256 of them: fewer make no trigram,
--- and the index would be read whole. Bounded as `workspace_search_fts` is, a title above
--- a body and a name below both, and `p_own` and `file_name` the same.
+-- trigrams. At least three letters or digits in a row, of the first 256 characters:
+-- fewer make no trigram (`...`, `a.b`), and the index would be read whole. Bounded as
+-- `workspace_search_fts` is, a title above a body and a name below both, and `p_own`
+-- and `file_name` the same.
 CREATE FUNCTION workspace_search_trgm(
     p_workspace_id uuid,
     p_containers uuid[],
@@ -5422,7 +5440,7 @@ DECLARE
     v_like text;
 BEGIN
     IF v_org IS NULL OR p_workspace_id IS NULL OR p_types IS NULL OR p_own IS NULL
-       OR char_length(v_text) < 3 THEN
+       OR v_text !~ '[[:alnum:]]{3}' THEN
         RETURN;
     END IF;
     v_like := '%' || replace(replace(replace(v_text, '\', '\\'), '%', '\%'), '_', '\_') || '%';

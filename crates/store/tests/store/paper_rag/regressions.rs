@@ -3,7 +3,9 @@
 //! - `F6`: the items of `users/1` and `users/12` are held in one order;
 //! - a job is ended only by its latest claim, and a file cited alone keeps its name to
 //!   who may open it (the line review's Minors);
-//! - a file in the Trash of 27A is out of the papers until it is restored (merge train 3).
+//! - a file in the Trash of 27A is out of the papers until it is restored (merge train 3);
+//! - an answer says that it was cut where more matched than a helper ranks, and a
+//!   substring with no trigram is looked for nowhere (26A, R1).
 //!
 //! `F5`, the owner of the search functions held by the policies, is in `table_owner.rs`.
 
@@ -253,7 +255,9 @@ async fn a_query_at_the_bound_against_pages_written_to_match_it_is_answered_in_t
             .expect("the pages"),
         "the pages are stored"
     );
-    let given = Duration::from_secs(5);
+    // The time the server gives a search (`config::search::SEARCH_TIMEOUT`): one that
+    // takes longer is a 503 there.
+    let given = Duration::from_secs(3);
     for limit in [1, 10, 50] {
         let started = Instant::now();
         let found = test
@@ -340,5 +344,81 @@ async fn a_query_with_a_nul_finds_nothing() {
     common::works_in(&test, &test.workspace_id, &alice).await;
     let ws = test.workspace_id.clone();
     assert_eq!(search_hits(&test, &alice, &ws, "감마\0베타").await, []);
+    test.teardown().await;
+}
+
+/// The helpers rank a bounded number of what matched, taken in the index's order: 400
+/// pages by their words, four times the limit by their letters. An answer of which more
+/// matched says it was cut, since the best may be among those not ranked; a query whose
+/// substring has no three letters or digits in a row (`...`) is looked for by its
+/// letters nowhere, not through the organization's whole index.
+#[tokio::test]
+async fn an_answer_says_it_was_cut_where_more_matched_than_were_ranked() {
+    use fvoci_model::paper::PaperScope;
+    use fvoci_store::paper::PaperSearchInput;
+
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_many").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    let root = test.ensure_personal_root(&alice).await.expect("a root");
+    let ws = test.workspace_id.clone();
+    let store_pages = async |name: &str, numbers: std::ops::RangeInclusive<u32>| {
+        let pages: Vec<(u32, String)> = numbers
+            .map(|number| (number, format!("모델 modeling wait... {number}쪽")))
+            .collect();
+        let file = upload_dav_file(&test, &root.id, name, &alice, 93).await;
+        assert!(
+            test.replace_library_pages(&file.id, &file.etag, &prepare_pages_for_storage(&pages))
+                .await
+                .expect("the pages"),
+            "the pages of {name} are stored"
+        );
+    };
+    let search = async |query: &str, limit: usize| {
+        test.search_papers(&PaperSearchInput {
+            caller_id: &alice,
+            workspace_id: &ws,
+            query,
+            scope: PaperScope::All,
+            limit,
+            by: super::in_time(),
+        })
+        .await
+        .expect("the search")
+        .expect("answered in time")
+    };
+
+    store_pages("four-hundred.pdf", 1..=400).await;
+    let all = search("모델", 10).await;
+    assert_eq!(all.hits.len(), 10);
+    assert!(!all.query_cut, "400 match, and all 400 are ranked");
+    store_pages("one-more.pdf", 1..=1).await;
+    let more = search("모델", 10).await;
+    assert_eq!(more.hits.len(), 10);
+    assert!(more.query_cut, "401 match, and 400 are ranked");
+
+    let letters = search("deli", 1).await;
+    assert_eq!(letters.hits.len(), 1, "a part of a word, by its letters");
+    assert!(
+        letters.query_cut,
+        "more match by their letters than are ranked"
+    );
+
+    let marks = search("...", 10).await;
+    assert!(marks.hits.is_empty() && !marks.query_cut, "{marks:?}");
+    let by_the_helper = async |pattern: &str, text: &str| {
+        test.count_rows(&format!(
+            "paper_search_pages_trgm('{alice}'::uuid, '{ws}'::uuid, 'all', '{pattern}', \
+             '{text}', 10)"
+        ))
+        .await
+        .expect("the helper answers")
+    };
+    assert_eq!(by_the_helper("%deli%", "deli").await, 10, "by letters");
+    assert_eq!(
+        by_the_helper("%...%", "...").await,
+        0,
+        "every page holds `...`, and the helper looks for it nowhere"
+    );
     test.teardown().await;
 }

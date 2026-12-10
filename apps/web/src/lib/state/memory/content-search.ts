@@ -3,9 +3,8 @@
  * the server answers `searchWorkspaceContent`.
  *
  * A word matches where its letters stand in the title or the body as they
- * are, whatever the case (not by the words of a language, as the server's
- * database does). Found are the cards and
- * pages of the boards and wikis the reader reads (a role on it, or an open
+ * are, whatever the case, as the server's database matches them. Found are
+ * the cards and pages of the boards and wikis the reader reads (a role on it, or an open
  * wiki of the workspace they work in, as on the server), of no template,
  * and no card that is a template of its board. The snippet is one piece of
  * the body around the first word it holds, about as long as the server's,

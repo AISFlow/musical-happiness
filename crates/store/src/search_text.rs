@@ -5,7 +5,7 @@
 //! [`crate::search_index`]), its lexemes as the analyzer reads them: Korean by its
 //! morphemes, so that `환불 규정` finds `환불규정을`; the title above the body, the
 //! files a block shows below both. Where that finds fewer than were asked for, what was
-//! typed, of three characters or more, is looked for by its letters
+//! typed, with three letters or digits in a row, is looked for by its letters
 //! (`workspace_search_trgm`): a part of a word in a title or a body (`port` finds
 //! `report`), and a file's name by a part or a typo. Both are bounded before they rank
 //! and stopped at the search's time; what they answer is identifiers, the best first,
@@ -137,7 +137,7 @@ impl Store {
         if kinds.is_empty() || typed.contains('\0') {
             return Ok(TextFound::Found(Vec::new()));
         }
-        let by_letters = typed.chars().count() >= MIN_LETTERS;
+        let by_letters = has_trigram(typed);
         if search.query.is_none() && !by_letters {
             return Ok(TextFound::Found(Vec::new()));
         }
@@ -237,8 +237,20 @@ fn number_statement(scope: &Scope<'_>, search: &NumberSearch<'_>, offset: i64, l
     sql
 }
 
-/// The fewest characters the search by letters looks for: fewer make no trigram.
+/// The letters or digits in a row the search by letters needs: the trigram indexes have
+/// a trigram of no fewer (`...` and `a.b` have none), and without one pg_trgm reads the
+/// organization's whole index. The helpers refuse the same (`[[:alnum:]]{3}`).
 const MIN_LETTERS: usize = 3;
+
+/// Whether the search by letters can look for `text`: it has [`MIN_LETTERS`] letters or
+/// digits in a row.
+pub(crate) fn has_trigram(text: &str) -> bool {
+    let mut run = 0;
+    text.chars().any(|c| {
+        run = if c.is_alphanumeric() { run + 1 } else { 0 };
+        run >= MIN_LETTERS
+    })
+}
 
 /// The block types `kind` asks for: every kind's where it is `None`.
 fn block_types(kind: Option<SearchKind>) -> Vec<String> {
@@ -304,6 +316,16 @@ fn letters_statement(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_search_by_letters_needs_three_letters_or_digits_in_a_row() {
+        for text in ["보고서", "abc", "a 123", "x...abc", "ployme"] {
+            assert!(has_trigram(text), "{text}");
+        }
+        for text in ["...", "???", "a.b.c", "ab cd", "가나", "", "--- ___", "%%%"] {
+            assert!(!has_trigram(text), "{text}");
+        }
+    }
 
     #[test]
     fn a_word_is_looked_for_as_it_is_with_its_ascii_letters_in_lower_case() {

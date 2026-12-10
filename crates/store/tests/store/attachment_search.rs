@@ -159,8 +159,17 @@ async fn run_text_search(store: &Store, workspace_id: &str, words: &[&str]) -> V
 /// and the rows a transaction left to it.
 pub(crate) async fn index(store: &Store) {
     let system = store.system();
-    while system.index_stale_files().await.expect("files indexed") > 0 {}
-    while system.index_stale_blocks().await.expect("blocks indexed") > 0 {}
+    loop {
+        let mut analyzed = 0;
+        for group in system.stale_search_groups().await.expect("the stale rows") {
+            let batch = system.index_stale(&group, &[]).await.expect("a batch");
+            assert!(batch.failed.is_empty(), "{:?}", batch.failed);
+            analyzed += batch.analyzed;
+        }
+        if analyzed == 0 {
+            break;
+        }
+    }
 }
 
 async fn setup_board_and_files(

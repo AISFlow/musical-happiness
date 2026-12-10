@@ -179,7 +179,10 @@ pub struct PaperSearchHit {
 pub struct PaperSearchResponse {
     /// Ranked paper hits.
     pub hits: Vec<PaperSearchHit>,
-    /// Whether the query exceeded the analyzer's 1,024-character bound.
+    /// Whether the answer may leave out what matched best: the query was cut (past the
+    /// analyzer's 1,024 characters, or past the 256 a substring is looked for by), or
+    /// more matched than are ranked (400 pages or items by their words, four times the
+    /// limit by their letters, taken in no order of relevance).
     pub query_cut: bool,
 }
 

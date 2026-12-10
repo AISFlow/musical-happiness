@@ -116,7 +116,7 @@ mod reactions;
 mod revisions;
 mod schema;
 mod search_docs;
-mod search_index;
+pub mod search_index;
 mod search_text;
 mod server_lock;
 mod sessions;
