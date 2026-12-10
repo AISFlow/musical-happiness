@@ -699,3 +699,61 @@ pub(crate) async fn a_link_for_a_guest(
         .await
         .expect("a link is stored");
 }
+
+/// Stores an upload (with reservation), a signed upload (with its own), a blob, an object
+/// being written and a file's version.
+pub(crate) async fn in_the_files(store: &Store, user_id: &str, board_id: &str, username: &str) {
+    let upload = Upload {
+        id: new_id(),
+        user_id: user_id.to_owned(),
+        container_id: board_id.to_owned(),
+        name: "upload.bin".to_owned(),
+        size: 1,
+        created_at: 1,
+        expires_at: i64::MAX,
+        ..Upload::default()
+    };
+    store
+        .create_tus_upload(&upload, Some(1024))
+        .await
+        .expect("tus upload");
+    let signed = fvoci_model::SignedUpload {
+        id: new_id(),
+        user_id: user_id.to_owned(),
+        container_id: board_id.to_owned(),
+        name: "signed.bin".to_owned(),
+        size: 1,
+        blob_id: new_id(),
+        path: fvoci_model::BlobKey::for_id(&new_id()),
+        created_at: 1,
+        expires_at: i64::MAX,
+        signed_until: 1,
+        sweep_after: i64::MAX,
+        ..fvoci_model::SignedUpload::default()
+    };
+    store
+        .open_signed_upload(&signed, 1024, i64::MAX)
+        .await
+        .expect("signed upload");
+    let res = store
+        .reserve_storage(16, 1024, i64::MAX)
+        .await
+        .expect("reserve");
+    let (id_b, blob_id) = (new_id(), new_id());
+    let d = fvoci_model::Sha256Digest::from(*id_b.as_bytes().first_chunk::<32>().expect("uuid"));
+    let p = fvoci_model::BlobKey::for_id(&blob_id);
+    store.mark_writing(&p, i64::MAX).await.expect("mark");
+    let settle = Some(fvoci_store::SettleReservation::new(&res.id, 1024));
+    store
+        .commit_uploaded_blob(&blob_id, d, 16, settle, None)
+        .await
+        .expect("blob");
+    store
+        .mark_writing(&format!("boards/{username}/being-written"), i64::MAX)
+        .await
+        .expect("mark");
+    store
+        .add_file_version(board_id, "7first.png", 1, "7second.png", user_id)
+        .await
+        .expect("version");
+}
