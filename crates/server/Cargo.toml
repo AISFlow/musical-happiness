@@ -45,6 +45,7 @@ jiff.workspace = true
 jsonwebtoken.workspace = true
 lettre.workspace = true
 mail-builder.workspace = true
+md-5.workspace = true
 memchr.workspace = true
 multer.workspace = true
 object_store.workspace = true

@@ -13,8 +13,11 @@ use super::workspace::InLinked;
 use super::{ApiResult, decode_json, json_response, no_content};
 use crate::app::App;
 
+/// The routes of the user's stars, and of the icons and covers (`appearances`), the other
+/// marks a container or a block carries.
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
+        .merge(super::appearances::routes())
         .routes(routes!(handle_get_favorites))
         .routes(routes!(handle_put_favorite, handle_delete_favorite))
         .routes(routes!(handle_reorder_favorites))

@@ -10,9 +10,10 @@ use super::{file_takes, rust_sources};
 /// does not look for: the jobs the server runs by itself (the start and the schedule
 /// in `lib.rs`, the housekeeping, the upkeep of the search index, the list of whom to
 /// tell and the notifications read long ago, the meetings that come up, the reminders
-/// of due dates and the automations they fire, the yearly privacy notice as it is swept
-/// and as the drain writes it, the removal of the organizations whose 30 days ran out,
-/// the reading of the papers' files, the waitlist's addresses kept past their time),
+/// of due dates and the automations they fire, the cards of recurring templates, the
+/// yearly privacy notice as it is swept and as the drain writes it, the removal of the
+/// organizations whose 30 days ran out, the reading of the papers' files, the waitlist's
+/// addresses kept past their time),
 /// the erasing of an account, which is of several organizations, and the operator's
 /// command on the administration socket. Nothing that answers the request of a session or a token is
 /// among them: a handler that took it would read every organization for whoever asked.
@@ -23,9 +24,10 @@ use super::{file_takes, rust_sources};
 /// be as a handler's: it fails here, to be counted in by whoever read it.
 #[test]
 fn the_housekeepings_reach_is_taken_in_few_places() {
-    const TAKEN: [(&str, usize); 14] = [
+    const TAKEN: [(&str, usize); 15] = [
         ("api/admin.rs", 1),
         ("app/account_erasure.rs", 2),
+        ("app/board_templates_sweep.rs", 1),
         ("app/course_events.rs", 1),
         ("app/due_automations.rs", 1),
         ("app/due_reminders.rs", 1),

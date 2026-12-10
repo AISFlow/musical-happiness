@@ -187,6 +187,24 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION board_automations_of_shared_boards() FROM PUBLIC;
 
+-- A database card template belongs to a non-template board in the same workspace: never
+-- to a diary, wiki, course, trip, or board template.
+CREATE FUNCTION board_card_templates_of_boards() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM containers AS c
+                   WHERE c.id = NEW.board_id AND c.org_id = NEW.org_id
+                     AND c.workspace_id = NEW.workspace_id
+                     AND c.kind = 'board' AND NOT c.is_template) THEN
+        RAISE EXCEPTION 'a card template belongs to a non-template board in the same workspace'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION board_card_templates_of_boards() FROM PUBLIC;
+
 -- What a card was sent agreeing to is not rewritten: its line goes whole, with the card,
 -- and of the line only the form may go, once the form is gone (`form_id` emptied, as the
 -- form's key does when the form is deleted; never while the form is there).
@@ -733,9 +751,12 @@ CREATE TABLE containers (
     next_card_number bigint NOT NULL DEFAULT 1,
     due_date_property_id text,
     done_when jsonb,
+    card_id_prefix text,
     CONSTRAINT containers_pkey PRIMARY KEY (id),
     CONSTRAINT containers_id_org_id_key UNIQUE (id, org_id),
     CONSTRAINT containers_kind_check CHECK (kind IN ('board', 'wiki', 'diary', 'course', 'trip', 'journal')),
+    CONSTRAINT containers_card_id_prefix_check
+        CHECK (card_id_prefix IS NULL OR (kind = 'board' AND card_id_prefix ~ '^[A-Z][A-Z0-9]{1,7}$')),
     CONSTRAINT containers_minimum_role_check
         CHECK (minimum_role IN ('viewer', 'commenter', 'editor')),
     CONSTRAINT containers_visibility_check CHECK (visibility IN ('open', 'private')),
@@ -749,6 +770,9 @@ CREATE INDEX containers_workspace_id_is_template_idx ON containers (workspace_id
 CREATE UNIQUE INDEX containers_workspace_scope_key ON containers (id, workspace_id, org_id);
 CREATE INDEX containers_modified_by_idx ON containers (modified_by)
     WHERE modified_by IS NOT NULL;
+CREATE UNIQUE INDEX containers_workspace_card_id_prefix_idx
+    ON containers (org_id, workspace_id, card_id_prefix)
+    WHERE card_id_prefix IS NOT NULL;
 CREATE TRIGGER diaries_of_a_space
     BEFORE INSERT OR UPDATE OF org_id, workspace_id, kind ON containers
     FOR EACH ROW EXECUTE FUNCTION diaries_are_of_a_space();
@@ -932,6 +956,88 @@ CREATE TRIGGER board_automations_of_shared_boards
 ALTER TABLE board_automations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE board_automations FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON board_automations USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Reusable database card templates on a board, with optional scheduled recurring card
+-- creation (`next_run_at`). Bounded to 30 templates per board by the store and never
+-- allowed on diaries, wikis, courses, trips, or board templates.
+CREATE TABLE board_card_templates (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    board_id uuid NOT NULL,
+    name text NOT NULL,
+    icon text NOT NULL DEFAULT '',
+    title_pattern text NOT NULL DEFAULT '',
+    default_properties jsonb NOT NULL DEFAULT '{}',
+    body_markdown text NOT NULL DEFAULT '',
+    is_default boolean NOT NULL DEFAULT false,
+    recurrence_kind text,
+    recurrence_day smallint,
+    recurrence_time text,
+    recurrence_tz text,
+    next_run_at timestamptz,
+    created_by uuid,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    skipped_at timestamptz,
+    skip_reason text,
+    CONSTRAINT board_card_templates_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT board_card_templates_name_check CHECK (char_length(name) BETWEEN 1 AND 120),
+    CONSTRAINT board_card_templates_icon_check CHECK (char_length(icon) <= 32),
+    CONSTRAINT board_card_templates_title_pattern_check
+        CHECK (char_length(title_pattern) <= 200),
+    CONSTRAINT board_card_templates_default_properties_check
+        CHECK (jsonb_typeof(default_properties) = 'object'),
+    CONSTRAINT board_card_templates_body_markdown_check
+        CHECK (octet_length(body_markdown) <= 65536),
+    CONSTRAINT board_card_templates_recurrence_kind_check
+        CHECK (recurrence_kind IS NULL OR recurrence_kind IN ('daily', 'weekly', 'monthly')),
+    CONSTRAINT board_card_templates_recurrence_day_check CHECK (
+        (recurrence_kind IS NULL AND recurrence_day IS NULL)
+        OR (recurrence_kind = 'daily' AND recurrence_day IS NULL)
+        OR (recurrence_kind = 'weekly' AND recurrence_day BETWEEN 1 AND 7)
+        OR (recurrence_kind = 'monthly' AND recurrence_day BETWEEN 1 AND 31)
+    ),
+    CONSTRAINT board_card_templates_recurrence_time_check CHECK (
+        (recurrence_kind IS NULL AND recurrence_time IS NULL)
+        OR (recurrence_kind IS NOT NULL AND recurrence_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$')
+    ),
+    CONSTRAINT board_card_templates_recurrence_tz_check CHECK (
+        (recurrence_kind IS NULL AND recurrence_tz IS NULL)
+        OR (recurrence_kind IS NOT NULL AND char_length(recurrence_tz) BETWEEN 1 AND 64)
+    ),
+    CONSTRAINT board_card_templates_next_run_at_check CHECK (
+        (recurrence_kind IS NULL AND next_run_at IS NULL)
+        OR (recurrence_kind IS NOT NULL AND next_run_at IS NOT NULL)
+    ),
+    CONSTRAINT board_card_templates_skip_check CHECK (
+        (skipped_at IS NULL) = (skip_reason IS NULL) AND char_length(skip_reason) <= 300
+    ),
+    CONSTRAINT board_card_templates_board_org_fkey
+        FOREIGN KEY (org_id, board_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT board_card_templates_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT board_card_templates_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX board_card_templates_board_id_idx
+    ON board_card_templates (org_id, board_id, created_at, id);
+CREATE INDEX board_card_templates_workspace_id_idx
+    ON board_card_templates (org_id, workspace_id);
+CREATE INDEX board_card_templates_created_by_idx ON board_card_templates (created_by)
+    WHERE created_by IS NOT NULL;
+CREATE UNIQUE INDEX board_card_templates_one_default_idx
+    ON board_card_templates (org_id, board_id) WHERE is_default;
+CREATE INDEX board_card_templates_next_run_at_idx
+    ON board_card_templates (next_run_at) WHERE next_run_at IS NOT NULL;
+CREATE TRIGGER board_card_templates_of_boards
+    BEFORE INSERT OR UPDATE OF org_id, workspace_id, board_id ON board_card_templates
+    FOR EACH ROW EXECUTE FUNCTION board_card_templates_of_boards();
+ALTER TABLE board_card_templates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE board_card_templates FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON board_card_templates USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
@@ -1585,6 +1691,9 @@ CREATE TABLE deleted_containers (
     team_roles jsonb NOT NULL DEFAULT '[]',
     next_card_number bigint NOT NULL DEFAULT 1,
     trip_snapshot jsonb,
+    -- The container's synced blocks with the blocks that embedded them; NULL for none.
+    synced_blocks jsonb,
+    card_templates jsonb NOT NULL DEFAULT '[]',
     CONSTRAINT deleted_containers_pkey PRIMARY KEY (id, org_id)
 );
 CREATE INDEX deleted_containers_deleted_at_idx ON deleted_containers (deleted_at);
@@ -5845,6 +5954,210 @@ ALTER TABLE goal_checkins FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON goal_checkins USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- ============================================================================
+-- Page & container appearances (icons, semantic gradient covers, refcounted blob covers)
+-- ============================================================================
+
+CREATE TABLE page_appearances (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    target_kind text NOT NULL,
+    target_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    icon text,
+    cover_kind text NOT NULL DEFAULT 'none',
+    cover_preset text,
+    cover_blob_id uuid,
+    cover_size bigint NOT NULL DEFAULT 0,
+    cover_mime text,
+    cover_position smallint NOT NULL DEFAULT 50,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT page_appearances_pkey PRIMARY KEY (org_id, target_kind, target_id),
+    CONSTRAINT page_appearances_target_kind_check CHECK (target_kind IN ('container', 'block')),
+    CONSTRAINT page_appearances_icon_check
+        CHECK (icon IS NULL OR (char_length(icon) BETWEEN 1 AND 32)),
+    CONSTRAINT page_appearances_cover_kind_check
+        CHECK (cover_kind IN ('none', 'gradient', 'blob')),
+    CONSTRAINT page_appearances_cover_preset_check CHECK (
+        cover_preset IS NULL
+        OR cover_preset IN (
+            'slate', 'sand', 'sunset', 'amber', 'sage',
+            'forest', 'ocean', 'indigo', 'plum', 'rose'
+        )
+    ),
+    CONSTRAINT page_appearances_cover_mime_check CHECK (
+        cover_mime IS NULL
+        OR cover_mime IN (
+            'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'
+        )
+    ),
+    CONSTRAINT page_appearances_cover_shape_check CHECK (
+        (cover_kind = 'none'
+            AND cover_preset IS NULL
+            AND cover_blob_id IS NULL
+            AND cover_size = 0
+            AND cover_mime IS NULL)
+        OR (cover_kind = 'gradient'
+            AND cover_preset IS NOT NULL
+            AND cover_blob_id IS NULL
+            AND cover_size = 0
+            AND cover_mime IS NULL)
+        OR (cover_kind = 'blob'
+            AND cover_preset IS NULL
+            AND cover_blob_id IS NOT NULL
+            AND cover_size BETWEEN 1 AND 5242880
+            AND cover_mime IS NOT NULL)
+    ),
+    CONSTRAINT page_appearances_cover_position_check
+        CHECK (cover_position BETWEEN 0 AND 100),
+    CONSTRAINT page_appearances_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT page_appearances_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT page_appearances_cover_blob_fkey
+        FOREIGN KEY (org_id, cover_blob_id) REFERENCES blobs (org_id, blob_id)
+);
+CREATE INDEX page_appearances_workspace_idx ON page_appearances (org_id, workspace_id);
+CREATE INDEX page_appearances_cover_blob_idx
+    ON page_appearances (org_id, cover_blob_id)
+    WHERE cover_blob_id IS NOT NULL;
+ALTER TABLE page_appearances ENABLE ROW LEVEL SECURITY;
+ALTER TABLE page_appearances FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON page_appearances USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Synced blocks: content that the cards, pages and units of one workspace embed
+-- (`syncedBlock` nodes), owned by a container whose permissions govern who reads and
+-- edits it (`synced_blocks`), never a diary. Which blocks' bodies embed which synced
+-- block (`synced_block_usages`) is put down again with every write of a body, as
+-- `body_links` is: a row stays while its block is in the trash. A synced block goes into
+-- the trash with its container (`deleted_containers.synced_blocks`) and comes back with
+-- it.
+
+CREATE FUNCTION synced_blocks_of_no_diary() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+DECLARE
+    source_kind text;
+    source_workspace uuid;
+BEGIN
+    SELECT c.kind, c.workspace_id
+      INTO source_kind, source_workspace
+      FROM containers AS c
+     WHERE c.id = NEW.source_container_id AND c.org_id = NEW.org_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'synced block source container not found'
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    IF source_kind = 'diary' THEN
+        RAISE EXCEPTION 'a diary cannot own a synced block'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF source_workspace <> NEW.workspace_id THEN
+        RAISE EXCEPTION 'synced block source container must belong to the same workspace'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION synced_blocks_of_no_diary() FROM PUBLIC;
+
+CREATE FUNCTION synced_block_usages_of_no_diary() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+DECLARE
+    host_kind text;
+    host_workspace uuid;
+    synced_workspace uuid;
+BEGIN
+    SELECT c.kind, c.workspace_id
+      INTO host_kind, host_workspace
+      FROM blocks AS b
+      JOIN containers AS c ON c.id = b.container_id AND c.org_id = b.org_id
+     WHERE b.id = NEW.block_id AND b.org_id = NEW.org_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'synced block usage host block not found'
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    IF host_kind = 'diary' THEN
+        RAISE EXCEPTION 'a diary cannot embed a synced block'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    SELECT sb.workspace_id
+      INTO synced_workspace
+      FROM synced_blocks AS sb
+     WHERE sb.id = NEW.synced_block_id AND sb.org_id = NEW.org_id;
+    IF NOT FOUND OR synced_workspace <> host_workspace THEN
+        RAISE EXCEPTION 'synced block usage must belong to the same workspace'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION synced_block_usages_of_no_diary() FROM PUBLIC;
+
+CREATE TABLE synced_blocks (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    source_container_id uuid NOT NULL,
+    title text NOT NULL DEFAULT '',
+    -- NULL for an empty synced block, as `blocks.body`.
+    body_json jsonb,
+    version bigint NOT NULL DEFAULT 1,
+    created_by uuid,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT synced_blocks_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT synced_blocks_title_len_check CHECK (char_length(title) <= 120),
+    CONSTRAINT synced_blocks_version_check CHECK (version >= 1),
+    CONSTRAINT synced_blocks_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    -- The trash keeps a container's synced blocks before the container's row goes.
+    CONSTRAINT synced_blocks_source_container_org_fkey
+        FOREIGN KEY (org_id, source_container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT synced_blocks_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX synced_blocks_workspace_idx
+    ON synced_blocks (org_id, workspace_id, updated_at DESC, id);
+CREATE INDEX synced_blocks_source_container_idx
+    ON synced_blocks (org_id, source_container_id);
+CREATE INDEX synced_blocks_created_by_idx
+    ON synced_blocks (created_by)
+    WHERE created_by IS NOT NULL;
+CREATE TRIGGER synced_blocks_no_diary
+    BEFORE INSERT OR UPDATE OF workspace_id, source_container_id ON synced_blocks
+    FOR EACH ROW EXECUTE FUNCTION synced_blocks_of_no_diary();
+ALTER TABLE synced_blocks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE synced_blocks FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON synced_blocks USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- No key to `blocks`: a row stays while its block is in the trash, and goes when the
+-- block is gone for good (`block_derived::forget_gone_blocks`).
+CREATE TABLE synced_block_usages (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    synced_block_id uuid NOT NULL,
+    block_id uuid NOT NULL,
+    embedded_at timestamptz NOT NULL,
+    CONSTRAINT synced_block_usages_pkey PRIMARY KEY (org_id, synced_block_id, block_id),
+    CONSTRAINT synced_block_usages_synced_block_org_fkey
+        FOREIGN KEY (org_id, synced_block_id) REFERENCES synced_blocks (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX synced_block_usages_block_idx
+    ON synced_block_usages (org_id, block_id);
+CREATE TRIGGER synced_block_usages_no_diary
+    BEFORE INSERT OR UPDATE ON synced_block_usages
+    FOR EACH ROW EXECUTE FUNCTION synced_block_usages_of_no_diary();
+ALTER TABLE synced_block_usages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE synced_block_usages FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON synced_block_usages USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another
 -- build's. The migrator made the record before this file, so a role the owner's default

@@ -1,5 +1,9 @@
 //! Cards: a typed view over blocks of type `card`.
 
+mod preview;
+
+pub use preview::{CARD_PREVIEW_TEXT_LENGTH, CardPreview, CardPreviewEntry};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -69,17 +73,14 @@ pub struct Card {
     /// (depth 1). A card template has no parent.
     #[serde(default, deserialize_with = "deserialize_nullable_string")]
     pub parent_id: String,
-    /// The card's number on its board, as `#12` names it: from 1, one more for each card
-    /// made on the board, never given again, also once the card is gone. A card keeps it
-    /// while it is one; a copy and an import are new cards with new numbers, and a card
-    /// that comes back from the trash has its own. `null` for a template of the board's
-    /// cards (`isTemplate`): a card made a template hides its number while keeping it
-    /// stored, and regains its old number without consuming a new one if made a card
-    /// again; a template created without a number takes the next number when made a card.
-    /// The server gives it: what a request sends here is ignored, whatever it is.
+    /// The card's number on its board (`#12`), assigned sequentially by the server.
     #[schema(minimum = 1)]
     #[serde(deserialize_with = "crate::block::card_number_as_sent")]
     pub number: Option<u32>,
+    /// Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub card_key: Option<String>,
     /// The identifier of the user who created the card.
     pub created_by: String,
     /// The identifier of the user who last modified the card.
@@ -192,6 +193,10 @@ pub struct CompactCard {
     /// The card's number on its board (`Card.number`).
     #[schema(minimum = 1)]
     pub number: Option<u32>,
+    /// Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub card_key: Option<String>,
     /// The identifier of the parent card; empty for a top-level card.
     pub parent_id: String,
     /// The display title.
@@ -212,6 +217,7 @@ impl From<Card> for CompactCard {
         Self {
             id: card.id,
             number: card.number,
+            card_key: card.card_key,
             parent_id: card.parent_id,
             title: card.title,
             order: card.order,
@@ -219,66 +225,6 @@ impl From<Card> for CompactCard {
             has_body: card.has_body,
             updated_at: card.updated_at,
         }
-    }
-}
-
-/// What a gallery shows of a card's body.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(default, rename_all = "camelCase")]
-pub struct CardPreview {
-    /// The file the body's first image shows (`getFile` gives it, and `getSharedFile` to
-    /// the holder of the board's link); empty if the body has no image.
-    pub image_file_id: String,
-    /// The beginning of the body's text: its plain text as it is searched (a line per
-    /// paragraph, heading, code block and formula block, separated by `\n`; a formula
-    /// gives its source, an image and a mention nothing), at most 200 UTF-16 code units,
-    /// cut between characters as they are seen (a flag or a letter with its accent stays
-    /// whole), without white space at its end. Nothing says it was cut. Empty for a card
-    /// without text.
-    pub text: String,
-}
-
-/// The longest text of a [`CardPreview`], in UTF-16 code units.
-pub const CARD_PREVIEW_TEXT_LENGTH: usize = 200;
-
-/// What a gallery shows of the body of one card of a board
-/// (`getBoardCardPreviews`, `getSharedCardPreviews`): only of a card whose body has an
-/// image or text.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(default, rename_all = "camelCase")]
-pub struct CardPreviewEntry {
-    /// The card's identifier.
-    pub id: String,
-    /// As [`CardPreview::image_file_id`]: empty if the body has no image.
-    pub image_file_id: String,
-    /// As [`CardPreview::text`]: empty for a body without text.
-    pub text: String,
-}
-
-impl CardPreview {
-    /// The preview of a body whose plain text is `text` and whose first image shows
-    /// `image_file_id` (empty for none).
-    #[must_use]
-    pub fn new(image_file_id: String, text: &str) -> Self {
-        let mut units = 0;
-        let end = text
-            .grapheme_indices(true)
-            .find(|&(_, grapheme)| {
-                units += grapheme.encode_utf16().count();
-                units > CARD_PREVIEW_TEXT_LENGTH
-            })
-            .map_or(text.len(), |(at, _)| at);
-        Self {
-            image_file_id,
-            text: text[..end].trim_end().to_owned(),
-        }
-    }
-
-    /// The preview of `body`, as a list asked for previews gives it of the stored body.
-    #[must_use]
-    pub fn of(body: &Body) -> Self {
-        let image_file_id = body.first_image_file_id().unwrap_or_default().to_owned();
-        Self::new(image_file_id, &body.text())
     }
 }
 
@@ -295,8 +241,14 @@ impl Card {
         }
     }
 
-    /// The card as a list shows it: without its body, with what the list says about
-    /// the body instead.
+    /// Attaches the formatted project key (`PREFIX-12`) from the board's `cardIdPrefix`.
+    #[must_use]
+    pub fn with_card_id_prefix(mut self, prefix: Option<&str>) -> Self {
+        self.card_key = crate::card_key::format_card_key(prefix, self.number);
+        self
+    }
+
+    /// The card as a list shows it: without its body, with its summary instead.
     #[must_use]
     pub fn listed(self, summary: BodySummary) -> Self {
         Self {
@@ -411,6 +363,7 @@ impl Card {
             board_id: block.container_id.clone(),
             parent_id: block.parent_id.clone(),
             number: block.shown_number(),
+            card_key: None,
             created_by: block.created_by.clone(),
             modified_by: block.modified_by.clone(),
             title: block.title.clone(),

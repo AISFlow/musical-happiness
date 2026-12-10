@@ -25,12 +25,15 @@ import type {
   UserOrganization,
   WorkspaceInfo,
 } from '../state/backend.ts';
+import type { BoardCardTemplates } from '../state/board-card-template-types.ts';
 
 import { safeOidcAuthorizationUrl } from '../state/oidc.ts';
 import type { OrgDeletion } from '../state/security.ts';
+import type { SyncedBlocks } from '../state/synced-block-types.ts';
 
 import { userOf, workspacesOf, type Schemas } from './convert.ts';
 import type { Http } from './http.ts';
+import { lazyClient } from './lazy-client.ts';
 import { orgDeletionsWaiting } from './org-deletions.ts';
 
 /**
@@ -75,6 +78,21 @@ function meOf(me: Schemas['Me']): User {
 
 export class AccountRequests {
   readonly #http: Http;
+  /**
+   * Synced blocks, fetched as their own chunk on first use (`synced-blocks.ts`):
+   * each request names its workspace, as these name no workspace path.
+   */
+  readonly syncedBlocks = lazyClient<SyncedBlocks>(() =>
+    import('./synced-blocks.ts').then(
+      ({ ServerSyncedBlocks }) => new ServerSyncedBlocks(this.#http),
+    ),
+  );
+  /** The card templates of boards, fetched as their own chunk the first time (`board-card-templates.ts`). */
+  readonly boardCardTemplates = lazyClient<BoardCardTemplates>(() =>
+    import('./board-card-templates.ts').then(
+      ({ ServerBoardCardTemplates }) => new ServerBoardCardTemplates(this.#http),
+    ),
+  );
   #userId: string | undefined;
 
   constructor(http: Http) {

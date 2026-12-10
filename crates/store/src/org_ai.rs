@@ -4,6 +4,11 @@
 //! organization without one has the assistant off. The store never sees the key
 //! itself, only what the server sealed and the hint it shows of it.
 
+mod autofill;
+mod workspace_qa;
+
+pub use workspace_qa::{WorkspaceAiQuery, WorkspaceAiSnippet};
+
 use fvoci_model::AuditAction;
 
 use crate::Store;

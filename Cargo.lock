@@ -1402,6 +1402,7 @@ dependencies = [
  "libc",
  "mail-builder",
  "mail-parser",
+ "md-5",
  "memchr",
  "multer",
  "object_store",

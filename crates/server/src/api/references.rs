@@ -23,11 +23,14 @@ struct ReferenceSearchQuery {
     q: String,
 }
 
+/// The routes of references, and of the synced blocks (`synced_blocks`), the other thing a
+/// body names by its identifier and shows in place.
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_resolve_references))
         .routes(routes!(handle_get_references_to))
         .routes(routes!(handle_search_references))
+        .merge(super::synced_blocks::routes())
 }
 
 /// What references name

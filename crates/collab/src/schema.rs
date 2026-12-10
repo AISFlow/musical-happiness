@@ -68,13 +68,29 @@ const TONE: Attribute = Attribute {
 };
 
 /// Every kind of node the editor's schema has, with its attributes in the schema's order.
-pub(crate) const NODES: [(&str, &[Attribute]); 29] = [
+pub(crate) const NODES: [(&str, &[Attribute]); 34] = [
+    (
+        "actionButton",
+        &[plain("label"), plain("icon"), plain("actionsJson")],
+    ),
     ("blockMath", &[plain("latex")]),
     ("blockquote", &[]),
     ("boardView", &[plain("viewId")]),
+    (
+        "bookmarkCard",
+        &[
+            plain("url"),
+            plain("domain"),
+            plain("title"),
+            plain("description"),
+            plain("siteName"),
+        ],
+    ),
     ("bulletList", &[]),
     ("callout", &[TONE]),
     ("codeBlock", &[plain("language")]),
+    ("columnItem", &[]),
+    ("columnList", &[]),
     ("details", &[]),
     ("detailsContent", &[]),
     ("detailsSummary", &[]),
@@ -104,6 +120,7 @@ pub(crate) const NODES: [(&str, &[Attribute]); 29] = [
     ),
     ("paragraph", &[]),
     ("reference", &[plain("id")]),
+    ("syncedBlock", &[plain("id")]),
     ("table", &[]),
     ("tableCell", CELL),
     ("tableHeader", CELL),
@@ -164,6 +181,8 @@ pub(crate) enum Place {
     Block,
     /// In a toggle: its summary, or what it hides.
     DetailsPart,
+    /// In a multi-column row (`columnList`): one column (`columnItem`).
+    ColumnItem,
     /// In a line: text, and what stands in a line and is no text.
     Line,
     /// In a bullet list or an ordered list.
@@ -186,6 +205,7 @@ pub(crate) fn place(kind: &str) -> Place {
         "tableRow" => Place::TableRow,
         "tableCell" | "tableHeader" => Place::TableCell,
         "detailsSummary" | "detailsContent" => Place::DetailsPart,
+        "columnItem" => Place::ColumnItem,
         _ => Place::Block,
     }
 }

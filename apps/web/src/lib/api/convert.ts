@@ -158,6 +158,7 @@ export function containerOf(board: Schemas['Container']): Container {
       ? {}
       : { dueDatePropertyId: board.dueDatePropertyId }),
     ...(doneWhen === undefined ? {} : { doneWhen }),
+    ...(board.cardIdPrefix === undefined ? {} : { cardIdPrefix: board.cardIdPrefix }),
     createdAt: board.createdAt,
     updatedAt: board.updatedAt,
     ...(board.deletedAt === undefined ? {} : { deletedAt: board.deletedAt }),
@@ -225,6 +226,7 @@ export function cardOf(card: Schemas['Card']): CardSummary {
       updatedAt: card.updatedAt,
       ...(card.deletedAt === undefined ? {} : { deletedAt: card.deletedAt }),
       ...(card.number === null ? {} : { number: card.number }),
+      ...(card.cardKey ? { cardKey: card.cardKey } : {}),
     }),
     hasBody: card.hasBody,
     tasksTotal: card.tasksTotal,

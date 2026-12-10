@@ -155,6 +155,12 @@ pub enum StoreError {
     #[error("{0} is taken")]
     Conflict(Taken),
 
+    /// The boards a write spans were paired with another board while it waited for them,
+    /// on every attempt it made to hold them all: nothing of it was written, and it may be
+    /// sent again.
+    #[error("the boards of the write were paired anew while it waited for them")]
+    PairingsChanged,
+
     /// A personal API token was to reach a workspace its maker no longer works in (left
     /// it, was made its guest, or it went to the trash): nothing of the token is stored.
     #[error("the maker of the token no longer works in workspace {0}")]
@@ -299,6 +305,8 @@ pub enum Taken {
     Slot,
     /// The address of a site: another site, of any organization, has it.
     SiteSlug,
+    /// The card ID prefix of a board: another board of the workspace has it.
+    CardIdPrefix,
 }
 
 impl std::fmt::Display for Taken {
@@ -312,6 +320,7 @@ impl std::fmt::Display for Taken {
             Self::LinkUse => "the last use of the invitation",
             Self::Slot => "the slot",
             Self::SiteSlug => "the address of the site",
+            Self::CardIdPrefix => "the card ID prefix",
         })
     }
 }

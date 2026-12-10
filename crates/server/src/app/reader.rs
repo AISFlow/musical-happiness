@@ -14,11 +14,11 @@
 //! AI sees it.
 
 mod article;
-mod charset;
-mod dom;
+pub(in crate::app) mod charset;
+pub(in crate::app) mod dom;
 mod feed;
 mod fetch;
-mod limits;
+pub(in crate::app) mod limits;
 mod markdown;
 mod records;
 mod target;
@@ -32,6 +32,7 @@ use fvoci_model::reader::{
 };
 use reqwest::Url;
 
+pub(in crate::app) use self::dom::{Cut, Kind, MOST_NODES, Page, parse_until, read_within};
 pub(crate) use self::fetch::ReaderClient;
 use self::fetch::{Fetch, FetchError, Fetched};
 use self::target::{TargetRefusal, first_target};

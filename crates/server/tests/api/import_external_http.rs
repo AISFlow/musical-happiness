@@ -249,7 +249,7 @@ async fn http_import_rejects_mismatched_extension_empty_upload_and_invalid_forma
             .await
             .expect("upload board.json");
     for bad_body in [
-        json!({"uploadId": upload_id, "format": "jira"}),
+        json!({"uploadId": upload_id, "format": "clickup"}),
         json!({"uploadId": upload_id, "format": null}),
         json!({"uploadId": upload_id, "format": "trello", "extra": true}),
     ] {

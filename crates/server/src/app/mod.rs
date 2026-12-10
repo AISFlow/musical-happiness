@@ -1,5 +1,4 @@
-//! The application layer: what the server does, independent of HTTP.
-//! [`App`] holds shared state across area modules.
+//! The application layer, what the server does apart from HTTP: [`App`] holds its state.
 
 mod about;
 mod accept_language;
@@ -9,6 +8,7 @@ mod account_erasure;
 mod accounting_data;
 mod ai;
 mod api_tokens;
+mod appearances;
 mod assembly;
 mod audience;
 mod auth;
@@ -20,9 +20,12 @@ mod board_forms;
 mod board_ops;
 mod board_parts;
 mod board_snapshot;
+pub(crate) mod board_templates;
+mod board_templates_sweep;
 mod body_markdown;
 mod body_versions;
 mod booking_pages;
+pub(crate) mod bookmarks;
 mod calendar_feed;
 mod caller;
 mod card_filters;
@@ -114,6 +117,7 @@ mod reader;
 mod readiness;
 mod reconcile;
 mod references;
+mod relation_sync;
 mod request_wall;
 mod routines;
 mod search;
@@ -124,8 +128,6 @@ pub(crate) mod stamped;
 mod starter_templates;
 mod wiki_seals;
 
-pub use about::ServerMetadata;
-pub use accept_language::Device;
 pub use board_ops::{
     BoardStart, DELETE_CARDS_DENIED, DUPLICATE_CARD_DENIED, MOVE_CARDS_DENIED, PATCH_CARDS_DENIED,
     RESTORE_CARDS_DENIED,
@@ -134,12 +136,9 @@ pub use board_parts::{
     ATTACH_DENIED, ATTACHMENTS_DENIED, CREATE_VIEW_DENIED, DUPLICATE_VIEW_DENIED, MOVE_VIEW_DENIED,
     VIEWS_DENIED,
 };
-pub use card_reverts::REVERT_CARDS_DENIED;
 pub use card_writes::{CREATE_CARD_DENIED, NewCardRequest, PATCH_CARD_DENIED};
 pub(crate) use changes::Changes;
-pub use comments::is_comment_on;
 pub(crate) use download::download;
-pub use edu::AuditExportCursor;
 pub(crate) use mail_events::RelayEvent;
 pub(crate) use mail_upkeep::start as start_mail_upkeep;
 pub(crate) use notifications::start_upkeep as start_notification_upkeep;
@@ -152,7 +151,6 @@ pub use paper_remote::PaperRemoteOverride;
 pub use paper_remote::{PAPER_REMOTE_ALLOWED_HOSTS, validate_remote_paper_url};
 pub(crate) use presence::PresenceAccess;
 pub use privacy_notice::NOTICES_WAITING_MOST;
-pub use reader::Refreshing;
 pub(crate) use routines::RoutineReader;
 pub(crate) use server_lock::{HeldLock, take_server_lock};
 pub use slots::Slot;
@@ -163,6 +161,9 @@ pub(crate) use template_stock::start_restock as start_template_restock;
 pub(crate) use trash::DavTrashScope;
 pub(crate) use webhook_drain::start_upkeep as start_webhook_upkeep;
 pub use webhook_drain::tend as tend_webhooks;
+pub use {about::ServerMetadata, accept_language::Device};
+pub use {card_reverts::REVERT_CARDS_DENIED, comments::is_comment_on};
+pub use {edu::AuditExportCursor, reader::Refreshing};
 mod form_submissions;
 mod public_links;
 mod public_sites;
@@ -174,6 +175,7 @@ mod startup;
 mod step_up;
 mod store_metrics;
 mod subscriptions;
+mod synced_blocks;
 mod teams;
 mod template_stock;
 mod templates;
@@ -199,14 +201,12 @@ mod workspaces;
 pub use access::{ContainerAccess, DeletedContainerAccess, as_managed};
 pub use ai::{Assisting, Suggesting, ai_key_context};
 pub use audience::{Audience, Former, UnsaidByLink};
+pub(crate) use blob_sink::cover::CoverPlace;
 pub use blob_sink::{BlobCapture, DavPutTarget, SinkOutcome, StreamingBlobSink};
-pub use blocks::ChangeNotification;
 pub(crate) use body_markdown::comment_text_of_markdown;
 pub use body_markdown::{BodyInMarkdown, MarkdownReader, body_of_markdown};
 pub use caller::{Caller, CallerAuth};
 pub use card_filters::{CardsFilter, CardsOrder, CardsUnder};
-pub use cards::CardPreviews;
-pub use catalogs::StoredCover;
 pub use category_containers::DEFAULT_CATEGORY_CONTAINERS;
 pub use course_events::MEETING_REMINDER_WINDOW_MILLIS;
 pub use course_schedules::CourseEnrollment;
@@ -214,20 +214,17 @@ pub use courses::{
     CREATE_UNIT_DENIED, DELETE_UNIT_DENIED, MOVE_UNIT_DENIED, PATCH_UNIT_DENIED,
     UNDELETE_UNIT_DENIED, UNIT_TRASH_DENIED,
 };
-pub use dav::VerifiedDavToken;
 pub use diaries::{
     CREATE_ENTRY_DENIED, DELETE_ENTRY_DENIED, ENTRY_TRASH_DENIED, EntryAnswer, PATCH_ENTRY_DENIED,
     UNDELETE_ENTRY_DENIED,
 };
-pub use export::ExportedArchive;
 pub(crate) use export::utc_day;
 pub(crate) use files::FILE;
 pub use form_submissions::{FORM_SUBMISSION_WINDOW, FormSubmissions, MAX_FORM_SUBMISSIONS};
-pub use geo::geo_key_context;
 pub use import::{
     BundleLimits, IMPORT_PROPERTIES_DENIED, IMPORT_SPREADSHEET_DENIED, ImportCounts, ImportFormat,
-    ImportSummary, ImportWarning, ImportWarningCode, Imported, MAX_REPORTED_WARNINGS,
-    ParseImportFormatError, SpreadsheetUpload, require_spreadsheet_board,
+    ImportSummary, ImportWarning, ImportWarningCode, Imported, MAX_REPORTED_WARNINGS, NoteGrouping,
+    NoteImport, ParseImportFormatError, SpreadsheetUpload, require_spreadsheet_board,
 };
 pub use invitations::{Accepting, Admission, Inviting};
 pub use knowledge::{
@@ -278,10 +275,11 @@ pub use uploads::{
     UPLOAD_LIFETIME_MILLIS,
 };
 pub(crate) use uploads::{PART_IDLE_TIMEOUT, TusPatchAt};
-pub use workspace_graph::{GraphAsked, GraphFocus};
-pub use workspaces::Entered;
+pub use {blocks::ChangeNotification, cards::CardPreviews, catalogs::StoredCover};
 pub use {board_forms::OpenBoardForm, booking_pages::PageOfHost, trip_exports::TripExport};
+pub use {dav::VerifiedDavToken, export::ExportedArchive, geo::geo_key_context};
 pub use {housekeeping::TrashPurged, limits::OrgLimits, trips::TripStart, users::sanitize};
+pub use {workspace_graph::GraphAsked, workspace_graph::GraphFocus, workspaces::Entered};
 
 use std::sync::Arc;
 
@@ -372,6 +370,8 @@ struct Inner {
     accounting: Option<accounting_data::AccountingBridge>,
     /// The client of the reader: the pages and feeds the workspaces' members name.
     reader: reader::ReaderClient,
+    /// Guarded HTTP client and rate limits for SSRF-safe `/북마크` preview unfurls.
+    bookmarks: bookmarks::BookmarkClient,
     /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
     basemap: Option<BasemapStore>,
     dav_token_limits: crate::auth::api_token::TokenLimits,

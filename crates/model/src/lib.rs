@@ -3,9 +3,11 @@
 mod words;
 mod account_deletion;
 pub mod accounting_data;
-mod ai;
+pub mod action_button;
+pub mod ai;
 mod allowlist;
 mod api_token;
+pub mod appearance;
 mod archive;
 mod auth;
 mod automation;
@@ -14,12 +16,15 @@ mod block_ids;
 mod board_form;
 mod board_ops;
 mod board_snapshot;
+pub mod board_template;
 mod body;
 mod body_markdown;
 mod body_version;
+pub mod bookmark;
 mod calendar_feed;
 mod card;
 mod card_event;
+pub mod card_key;
 mod card_order;
 mod card_property;
 mod card_revert;
@@ -99,6 +104,7 @@ pub mod signup_valve;
 mod spreadsheet_import;
 pub mod starter_template;
 mod subscription;
+pub mod synced_block;
 mod table_grid;
 mod team;
 mod text_cut;
@@ -118,7 +124,6 @@ mod view_fields;
 mod webhook;
 pub mod wiki_seal;
 mod workspace;
-mod workspace_entry;
 pub use account_deletion::{
     ACCOUNT_DELETION_GRACE_DAYS, AccountDeletion, AccountDeletionAsked, DeleteAccountRequest,
     DeleteOrganizationRequest, DeletionProof, Leaving, LeavingOrganization, OrganizationName,
@@ -165,7 +170,6 @@ pub use block::{
 };
 pub use block_ids::{
     UnmatchedRelation, collect_block_references, generate_block_ids, renew_block_ids,
-    rewrite_block_ids,
 };
 pub use board_form::{
     ASKED_TYPES, ASSIGNMENT_OPTIONS_MAX, AssignmentStrategy, BoardForm, BoardFormPatch,
@@ -184,8 +188,8 @@ pub use board_ops::{
 };
 pub use board_snapshot::{BoardSnapshot, SNAPSHOT_USERS_MAX};
 pub use body::{
-    BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, BODY_MAX_TRANSCLUSIONS,
-    BODY_VERSION, Body, BodyChange, BodyError, BodySummary, TaskCount,
+    BODY_MAX_ACTION_BUTTONS, BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES,
+    BODY_MAX_SYNCED_BLOCKS, BODY_MAX_TRANSCLUSIONS, BODY_VERSION, Body, BodyChange, BodyError,
 };
 pub use body_markdown::{ComplexBlock, ComplexBlockReason};
 pub use body_version::{
@@ -215,7 +219,6 @@ pub use card_revert::{CardRevertBatch, CardRevertItem, RevertedCards, TakeBackNe
 pub use category::{
     CATEGORY_CONTAINERS_SORT_ORDER_GAP, Category, CategoryContainerMetadata, CategoryContainers,
     CategoryError, CategoryType, ContainerCategoryWebsocketData, DEFAULT_CATEGORY_NAME,
-    SidebarVisibility,
 };
 pub use collection_source::{
     AccountOrigin, CollectionNotice, CollectionSource, DirectCollection, InvitationCollection,
@@ -287,7 +290,6 @@ pub use diary::{
 };
 pub use edu::{
     AcademicDomain, AcademicEmail, CompleteEduVerification, EduDomainRules, ParseDomainError,
-    RequestEduVerification,
 };
 pub use entitlements::{
     BillingMode, BillingSelection, Capability, Ceilings, EntitlementGrant, EntitlementGrantRequest,
@@ -337,7 +339,6 @@ pub use mail_suppression::{
 pub use notification::{
     DueReminderKind, DueReminderTarget, Notification, NotificationFilter, NotificationKind,
     NotificationSubject, UnknownDueReminderKind, UnknownNotificationKind, UnreadNotifications,
-    classify_due_reminder,
 };
 pub use oidc::{
     LinkedIdentity, LoginOptions, LoginOrganization, OIDC_CLIENT_FIELD_MAX_BYTES,
@@ -353,10 +354,8 @@ pub use org_admin::{
     AuditAction, AuditPerson, AuditRecord, AuditRecordActor, MAX_NAME_CHARS, OrgMember,
     OrgRoleChange, OrgWorkspace, Organization, OrganizationPatch, UnknownAuditAction,
 };
-pub use org_kind::{OrgKind, UnknownOrgKind};
 pub use organization::{
     OrgRole, UnknownRole, UserOrganization, UserWorkspace, WorkspaceMember, WorkspaceRole,
-    WorkspaceRoleChange,
 };
 pub use overview::{OverviewContainer, OverviewPerson, OverviewWorkspace, WorkspaceOverview};
 pub use page::{
@@ -368,7 +367,6 @@ pub use page_tree::{
 };
 pub use person_name::{
     Credential, MAX_CREDENTIALS, NAME_PART_MAX_LENGTH, NameShown, PersonName, PersonNameChange,
-    Title, UnknownCode,
 };
 pub use personal_data::{
     PersonalDataAccount, PersonalDataApiToken, PersonalDataIdentity, PersonalDataOrganization,
@@ -422,7 +420,6 @@ pub use time_entry::{
     ActiveTimeEntry, CreateTimeEntryRequest, MAX_TIME_MILLIS, ParseTimeEntryKindError,
     ParseTimeTargetKindError, StartTimeEntryRequest, StartedTimeEntry, TIME_ENTRY_NOTE_MAX_CHARS,
     TimeEntry, TimeEntryKind, TimeEntryKindTotals, TimeEntryList, TimeEntryPatch, TimeEntrySummary,
-    TimeTargetKind,
 };
 pub use today::{
     AccountToday, TODAY_SECTION_LIMIT, TodayCardItem, TodayMeetingItem, TodayReviewEntry,
@@ -490,11 +487,14 @@ pub use webhook::{
     WebhookEndpointPatch, WebhookEvent, WebhookEventType, WebhookFormSubmission, WebhookMember,
     WebhookPayload, WebhookPayloadFormat, WebhookTest,
 };
-pub use workspace::{GuestInvitationsChange, Workspace};
+pub use workspace::{GuestInvitationsChange, Workspace, WorkspaceEntry};
 pub use {allowlist::node_rule, diary::is_empty_entry, geo::is_geo_api_key, handle::random_handle};
-pub use {archive::ArchiveHeader, archive::ArchiveLine, digest::lower_hex, digest::sha256_hex};
-pub use {card_event::card_changes, filename::split_extension, org_admin::WorkspaceName};
-pub use {client_config::ClientConfig, comment_version::CommentVersion, deleted_item::DeletedItem};
-pub use {hidden::is_invisible_or_control, id::is_id, id::new_id, serde_util::JsonMap};
-pub use {linked::LinkedBlock, linked::LinkedKind, name::Named, name::required_name};
-pub use {public_containers::PublicContainers, workspace_entry::WorkspaceEntry};
+pub use {archive::ArchiveHeader, name::Named, org_admin::WorkspaceName, org_kind::UnknownOrgKind};
+pub use {archive::ArchiveLine, linked::LinkedBlock, name::required_name, serde_util::JsonMap};
+pub use {block_ids::rewrite_block_ids, card_event::card_changes, hidden::is_invisible_or_control};
+pub use {body::BodySummary, body::TaskCount, notification::classify_due_reminder};
+pub use {category::SidebarVisibility, client_config::ClientConfig, edu::RequestEduVerification};
+pub use {comment_version::CommentVersion, digest::lower_hex, public_containers::PublicContainers};
+pub use {deleted_item::DeletedItem, filename::split_extension, time_entry::TimeTargetKind};
+pub use {digest::sha256_hex, id::is_id, id::new_id, linked::LinkedKind, org_kind::OrgKind};
+pub use {organization::WorkspaceRoleChange, person_name::Title, person_name::UnknownCode};

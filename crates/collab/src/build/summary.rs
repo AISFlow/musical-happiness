@@ -1,19 +1,16 @@
 //! Zero-allocation canonical stored-form [`BlockCache`] prefill from a [`fvoci_model::Body`].
-//!
-//! Validates every node, attribute, mark, table grid, and limit against the exact
-//! allowlist rules of [`fvoci_model::Body::parse`] while computing each top-level block's
-//! canonical [`BlockSummary`] and deduplicated document-order `file_ids` in one `O(N)`
-//! pass without projecting the Yjs document back to `serde_json::Value`. Any body outside
-//! the allowlist (for example a malformed `Body::from_stored`) returns `None` so callers
-//! fall back cleanly to `BlockCache::build` / `build_or_repair_cache`.
+//! Validates every node, attribute, mark, table grid, and limit against [`fvoci_model::Body::parse`]
+//! in one `O(N)` pass; returns `None` outside the allowlist so callers fall back cleanly.
 
 use std::collections::HashSet;
 
+use fvoci_model::action_button::is_valid_action_button_actions;
+use fvoci_model::bookmark::is_bookmark_url;
 use fvoci_model::{BODY_MAX_DEPTH, TableGrid, is_id};
 use serde_json::{Map, Value};
 use yrs::{ID, Number};
 
-use crate::block_cache::{BlockCache, BlockEntry, BlockSummary};
+use crate::block_cache::{BlockCache, BlockEntry, BlockSummary, EmbedCounts};
 use crate::schema::{self, AtFallback, Attribute, Fallback};
 
 mod marks;
@@ -89,8 +86,7 @@ fn canonical_block_entry(node: &Value) -> Option<BlockEntry> {
         json_bytes: u32::try_from(bytes).ok()?,
         is_empty_paragraph,
         has_empty_row_text: false,
-        board_views: u32::try_from(files.board_views).ok()?,
-        transclusions: u32::try_from(files.transclusions).ok()?,
+        embeds: files.embeds,
     };
     Some(BlockEntry {
         summary,
@@ -98,15 +94,12 @@ fn canonical_block_entry(node: &Value) -> Option<BlockEntry> {
     })
 }
 
-/// Collects deduplicated document-order `fileId`s for one top-level block with zero
-/// allocation when a block contains no `image` or `file` nodes, and counts its board
-/// views and transclusions.
+/// Collects deduplicated document-order `fileId`s and wide embed counts.
 #[derive(Default)]
 struct FileCollector<'a> {
     ids: Vec<String>,
     seen: HashSet<&'a str>,
-    board_views: usize,
-    transclusions: usize,
+    embeds: EmbedCounts,
 }
 
 impl<'a> FileCollector<'a> {
@@ -139,11 +132,7 @@ fn count_element<'a>(
     }
     let spec = node_spec(kind)?;
     let schema_attrs = schema::node_attributes(kind)?;
-    match kind {
-        "boardView" => files.board_views += 1,
-        "transclusion" => files.transclusions += 1,
-        _ => {}
-    }
+    files.embeds.bump_kind(kind);
     let given_attrs = match check_attrs_match(members.get("attrs"), spec.attrs) {
         AttrsCheck::Invalid => return None,
         AttrsCheck::Absent => None,
@@ -155,7 +144,10 @@ fn count_element<'a>(
         Some(Value::Array(arr)) => arr.as_slice(),
         Some(_) => return None,
     };
-    if children.len() < spec.min_children || (!children.is_empty() && spec.children.is_empty()) {
+    if children.len() < spec.min_children
+        || spec.max_children.is_some_and(|max| children.len() > max)
+        || (!children.is_empty() && spec.children.is_empty())
+    {
         return None;
     }
     if matches!(kind, "listItem" | "taskItem")
@@ -441,7 +433,9 @@ fn attr_rule_allows(rule: AttrRule, value: &Value) -> bool {
         AttrRule::Boolean => value.is_boolean(),
         AttrRule::Language => value.as_str().is_some_and(is_language),
         AttrRule::Id => value.as_str().is_some_and(is_id),
+        AttrRule::WebUrl => value.as_str().is_some_and(is_bookmark_url),
         AttrRule::OneOf(allowed) => value.as_str().is_some_and(|text| allowed.contains(&text)),
+        AttrRule::ActionButtonActions => value.as_str().is_some_and(is_valid_action_button_actions),
     }
 }
 

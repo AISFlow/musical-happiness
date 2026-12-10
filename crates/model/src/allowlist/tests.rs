@@ -1,3 +1,4 @@
+use super::rules::{HREF_MAX, is_language};
 use super::*;
 
 #[test]

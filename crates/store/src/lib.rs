@@ -9,6 +9,7 @@ mod account_erasure;
 mod account_origin;
 mod accounts;
 mod api_tokens;
+pub mod appearances;
 mod audit;
 mod audit_export;
 mod blobs;
@@ -19,6 +20,7 @@ mod board_forms;
 mod board_ops;
 mod board_snapshot;
 mod board_spreadsheet;
+mod board_templates;
 mod body_digest;
 mod body_docs;
 mod body_links;
@@ -97,7 +99,7 @@ mod open;
 mod operator_compliance;
 mod operator_records;
 mod org_admin;
-mod org_ai;
+pub mod org_ai;
 mod org_deletion;
 mod org_erasure;
 mod org_geo;
@@ -116,6 +118,7 @@ mod product_stats;
 mod public_links;
 pub mod public_sites;
 mod reactions;
+mod relation_sync;
 mod revisions;
 mod schema;
 mod search_docs;
@@ -129,6 +132,7 @@ mod snapshot;
 mod sql_writes;
 mod storage_quota;
 mod subscriptions;
+pub mod synced_blocks;
 mod teams;
 #[cfg(feature = "test-util")]
 pub mod testing;
@@ -151,7 +155,6 @@ mod workspace_entry;
 mod workspace_graph;
 mod workspace_membership;
 mod workspaces;
-
 use std::{sync::Arc, time::Duration};
 
 use sqlx::Connection as _;
@@ -163,8 +166,8 @@ pub use account_erasure::{
 };
 pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
+pub use appearances::{AppearanceMutation, CommitCover, ResolvedAppearanceTarget, StoredCoverBlob};
 pub use audit::{AuditEntry, AuditPlace};
-pub use audit_export::AuditExportCutoff;
 pub use blobs::{BlobAttach, BlobCommitOutcome, CompleteTusUpload, SettleReservation};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
@@ -174,6 +177,7 @@ pub use board_forms::{BookingTaken, FormCard, FormTaken, HostPage, OpenBooking, 
 pub use board_ops::{ExportedCardFile, MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
 pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend, personal_imports};
+pub use board_templates::{DueCardTemplate, DueRun, SweptCard, TEMPLATE_SWEEP_LIMIT};
 pub use body_digest::body_digest;
 pub use body_docs::{DocAsRead, LoggedUpdate, Projection, StoredDoc};
 pub use body_versions::{
@@ -185,9 +189,7 @@ pub use calendar_feed::{
     CalendarFeedTokenRecord, CalendarFeedWindow, LiveCalendarFeedToken, WorkspaceCalendarFeedItems,
 };
 pub use category_containers::ContainerPlace;
-pub use clock::Clock;
 pub use comment_versions::DEFAULT_COMMENT_VERSIONS_KEPT;
-pub use connect::PoolStatus;
 pub use container_membership::Standing;
 pub use containers::{ContainerAccessFacts, Joined, MemberChange};
 pub use containers_and_blocks::{Creator, NewContainers, StreamBatch, StreamCreateError};
@@ -297,19 +299,17 @@ pub use webhook_endpoints::{EndpointChange, EndpointMade, NewEndpointRow};
 pub use workspace_entry::{Entering, EntryRead};
 pub use workspace_graph::{GraphBlock, GraphCards, GraphLink, GraphLinks, RelationTargets};
 pub use workspace_membership::MembershipChange;
+pub use {audit_export::AuditExportCutoff, clock::Clock, connect::PoolStatus};
 
 use db::Scope;
 use observe::Watch;
 use sqlx::types::Uuid;
-
 /// Default maximum number of connections a store keeps to its PostgreSQL server.
 pub const DEFAULT_MAX_CONNECTIONS: u32 = 20;
-
 /// How long the read of [`Store::check_ready`] may run on PostgreSQL: less than the two
 /// seconds the server's readiness check waits, so that the read ends by itself soon
 /// after its caller gives it up, if not before, and does not keep its connection.
 const READY_STATEMENT_TIMEOUT: Duration = Duration::from_millis(1500);
-
 /// Whose rows the operations of a [`Store`] handle reach.
 ///
 /// The rows of an organization are kept apart from the others' twice. The server
