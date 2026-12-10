@@ -92,30 +92,45 @@ impl Lexemes {
         }
     }
 
-    /// Analyzed on a thread for blocking work.
-    async fn of_owned(title: String, body: String) -> Result<Self, StoreError> {
-        match tokio::task::spawn_blocking(move || Self::of(&title, &body)).await {
-            Ok(lexemes) => Ok(lexemes),
-            // The analyzer does not panic: one that did is passed on as it was.
-            Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-            Err(_) => Err(StoreError::AnalysisStopped),
+    /// Analyzed on a thread for blocking work: `None` if the analysis panicked, which
+    /// leaves the row to the job (and fails neither the write nor the request).
+    async fn of_owned(title: String, body: String) -> Result<Option<Self>, StoreError> {
+        let mut each = Self::of_each(vec![(title, body)]).await;
+        match each.pop() {
+            Some(Ok(lexemes)) => Ok(Some(lexemes)),
+            Some(Err(StoreError::AnalysisFailed)) => Ok(None),
+            Some(Err(error)) => Err(error),
+            None => Err(StoreError::AnalysisStopped),
         }
     }
 
     /// The lexemes of each title and body of `texts`, in order, analyzed on one thread
-    /// for blocking work.
-    async fn of_many(texts: Vec<(String, String)>) -> Result<Vec<Self>, StoreError> {
+    /// for blocking work: one whose analysis panicked is [`StoreError::AnalysisFailed`],
+    /// and fails none of the others (nor the job, of every organization).
+    async fn of_each(texts: Vec<(String, String)>) -> Vec<Result<Self, StoreError>> {
+        Self::each_by(texts, Self::of).await
+    }
+
+    /// [`Lexemes::of_each`], each analyzed by `analyze`.
+    async fn each_by(
+        texts: Vec<(String, String)>,
+        analyze: fn(&str, &str) -> Self,
+    ) -> Vec<Result<Self, StoreError>> {
+        let count = texts.len();
         let analyzing = move || {
             texts
                 .iter()
-                .map(|(title, body)| Self::of(title, body))
+                .map(|(title, body)| {
+                    std::panic::catch_unwind(|| analyze(title, body))
+                        .map_err(|_| StoreError::AnalysisFailed)
+                })
                 .collect()
         };
         match tokio::task::spawn_blocking(analyzing).await {
-            Ok(lexemes) => Ok(lexemes),
-            // The analyzer does not panic: one that did is passed on as it was.
-            Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-            Err(_) => Err(StoreError::AnalysisStopped),
+            Ok(each) => each,
+            Err(_) => (0..count)
+                .map(|_| Err(StoreError::AnalysisStopped))
+                .collect(),
         }
     }
 }
@@ -171,7 +186,7 @@ async fn write_block(scope: &mut Scope<'_>, block: &Block) -> Result<(), StoreEr
         .map_or_else(String::new, fvoci_model::Body::text);
     let body = cut(&body_text, MAX_INDEXED_BODY_BYTES).to_owned();
     let lexemes = if scope.take_search_inline(title.len() + body.len()) {
-        Some(Lexemes::of_owned(title.clone(), body.clone()).await?)
+        Lexemes::of_owned(title.clone(), body.clone()).await?
     } else {
         None
     };
@@ -230,6 +245,20 @@ mod tests {
         assert_eq!(cut("환불규정", 7), "환불");
         assert_eq!(cut("abc", 7), "abc");
         assert_eq!(cut("환불", 0), "");
+    }
+
+    #[tokio::test]
+    async fn a_text_whose_analysis_panics_fails_alone() {
+        fn analyze(title: &str, body: &str) -> Lexemes {
+            assert_ne!(title, "boom", "the analysis of this text panics");
+            Lexemes::of(title, body)
+        }
+        let texts = ["환불", "boom", "규정"].map(|title| (title.to_owned(), String::new()));
+        let each = Lexemes::each_by(texts.to_vec(), analyze).await;
+        assert!(
+            matches!(each[..], [Ok(_), Err(StoreError::AnalysisFailed), Ok(_)]),
+            "{each:?}"
+        );
     }
 
     #[test]

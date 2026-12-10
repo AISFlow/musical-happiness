@@ -30,6 +30,14 @@ const MOST_COLUMNS: usize = 20;
 /// The deepest list or blockquote nesting that adds a line prefix; deeper ones write flat.
 const MAX_NESTING: usize = 12;
 
+/// `text` as one paragraph that reads as it, every markup character escaped, at most
+/// `limit` characters.
+pub(super) fn plain(text: &str, limit: usize) -> String {
+    let mut line = Line::limited(limit);
+    line.text(text);
+    line.end().unwrap_or_default()
+}
+
 /// The Markdown of the nodes `roots` of `page`, whose links are read against `base`, of
 /// at most `most_chars` characters: the blocks that fit, whole, or the first one cut.
 pub(super) fn render(page: &Page, roots: &[usize], base: &Url, most_chars: usize) -> String {

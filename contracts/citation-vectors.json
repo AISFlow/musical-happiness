@@ -1,0 +1,82 @@
+{
+  "about": "Inline citations of wiki pages and cards, as the server (fvoci_model::paper::inline_citation) and the web app (apps/web/src/lib/editor/citations.ts) read them. A text case gives the groups found in one block of text, each as written (raw) and what it cites; a body case gives the keys a body cites, each once, in order. Every key, name and title is made up.",
+  "texts": [
+    { "name": "one key", "text": "as shown [@kim2026attention].", "groups": [
+      { "raw": "[@kim2026attention]", "items": [{ "key": "kim2026attention" }] }
+    ] },
+    { "name": "two keys and a locator", "text": "[@a1; @lee2025rag, p. 3]", "groups": [
+      { "raw": "[@a1; @lee2025rag, p. 3]", "items": [{ "key": "a1" }, { "key": "lee2025rag", "locator": "p. 3" }] }
+    ] },
+    { "name": "spaces inside the brackets", "text": "[ @kim2026-b ; @x_y:z.1+2 ]", "groups": [
+      { "raw": "[ @kim2026-b ; @x_y:z.1+2 ]", "items": [{ "key": "kim2026-b" }, { "key": "x_y:z.1+2" }] }
+    ] },
+    { "name": "Hangul around a citation", "text": "주의 집중[@kim2026attention]은 핵심이다", "groups": [
+      { "raw": "[@kim2026attention]", "items": [{ "key": "kim2026attention" }] }
+    ] },
+    { "name": "two groups in one text", "text": "[@a] and [@b]", "groups": [
+      { "raw": "[@a]", "items": [{ "key": "a" }] },
+      { "raw": "[@b]", "items": [{ "key": "b" }] }
+    ] },
+    { "name": "an escaped bracket is text", "text": "\\[@kim2026] stays", "groups": [] },
+    { "name": "an escaped backslash leaves the bracket a citation", "text": "a\\\\[@kim2026] cites", "groups": [
+      { "raw": "[@kim2026]", "items": [{ "key": "kim2026" }] }
+    ] },
+    { "name": "an odd run of backslashes escapes the bracket", "text": "a\\\\\\[@kim2026] stays", "groups": [] },
+    { "name": "an address is no citation", "text": "[mail@example.com]", "groups": [] },
+    { "name": "trailing punctuation is no key", "text": "[@kim2026.]", "groups": [] },
+    { "name": "a key may not start with punctuation", "text": "[@-kim]", "groups": [] },
+    { "name": "Hangul is no key", "text": "[@김2026]", "groups": [] },
+    { "name": "an empty item spoils the group", "text": "[@a;]", "groups": [] },
+    { "name": "a group without its end", "text": "[@a and more", "groups": [] },
+    { "name": "a bracket inside is no group, the inner one is", "text": "[see [@a]]", "groups": [
+      { "raw": "[@a]", "items": [{ "key": "a" }] }
+    ] },
+    { "name": "an empty locator spoils the group", "text": "[@a, ]", "groups": [] },
+    { "name": "an at sign in a locator spoils the group", "text": "[@a, see @b]", "groups": [] },
+    { "name": "a key past one hundred characters", "text": "[@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]", "groups": [] },
+    { "name": "twenty-one items are too many", "text": "[@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a]", "groups": [] },
+    { "name": "twenty items are not", "text": "[@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a]", "groups": [
+      { "raw": "[@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a;@a]", "items": [
+        { "key": "a" }, { "key": "a" }, { "key": "a" }, { "key": "a" }, { "key": "a" },
+        { "key": "a" }, { "key": "a" }, { "key": "a" }, { "key": "a" }, { "key": "a" },
+        { "key": "a" }, { "key": "a" }, { "key": "a" }, { "key": "a" }, { "key": "a" },
+        { "key": "a" }, { "key": "a" }, { "key": "a" }, { "key": "a" }, { "key": "a" }
+      ] }
+    ] }
+  ],
+  "bodies": [
+    { "name": "keys of paragraphs, headings and lists, each once", "body": { "type": "doc", "content": [
+      { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Intro [@b]" }] },
+      { "type": "paragraph", "content": [{ "type": "text", "text": "[@a; @b] and [@c]" }] },
+      { "type": "bulletList", "content": [{ "type": "listItem", "content": [
+        { "type": "paragraph", "content": [{ "type": "text", "text": "[@a]" }] }
+      ] }] }
+    ] }, "keys": ["b", "a", "c"] },
+    { "name": "a citation split by a mark is one citation", "body": { "type": "doc", "content": [
+      { "type": "paragraph", "content": [
+        { "type": "text", "text": "[@kim" },
+        { "type": "text", "text": "2026", "marks": [{ "type": "bold" }] },
+        { "type": "text", "text": "attention]" }
+      ] }
+    ] }, "keys": ["kim2026attention"] },
+    { "name": "code and formulas cite nothing", "body": { "type": "doc", "content": [
+      { "type": "codeBlock", "content": [{ "type": "text", "text": "[@incode]" }] },
+      { "type": "paragraph", "content": [
+        { "type": "text", "text": "[@inmark]", "marks": [{ "type": "code" }] },
+        { "type": "text", "text": " [@x" },
+        { "type": "inlineMath", "attrs": { "latex": "y" } },
+        { "type": "text", "text": "z] [@kept]" }
+      ] }
+    ] }, "keys": ["kept"] },
+    { "name": "a line break ends a citation", "body": { "type": "doc", "content": [
+      { "type": "paragraph", "content": [
+        { "type": "text", "text": "[@a" },
+        { "type": "hardBreak" },
+        { "type": "text", "text": "b]" }
+      ] }
+    ] }, "keys": [] },
+    { "name": "keys differing in case are one key, the first spelling kept", "body": { "type": "doc", "content": [
+      { "type": "paragraph", "content": [{ "type": "text", "text": "[@Kim2026] [@kim2026]" }] }
+    ] }, "keys": ["Kim2026"] }
+  ]
+}

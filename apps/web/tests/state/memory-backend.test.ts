@@ -378,6 +378,25 @@ describe('file blocks', () => {
     expect(await backend.boards(workspaceId)).toHaveLength(before);
   });
 
+  it('takes a journal of an archive with its entries, and counts both, as the server does', async () => {
+    const { backend } = setup();
+    const [workspace] = await backend.workspaces();
+    const workspaceId = workspace?.id ?? '';
+    const journals = await backend.journals();
+    const journal = await journals.createJournal(workspaceId, { title: 'Lab log' });
+    for (const title of ['Run 1', 'Run 2']) await journals.createEntry(journal.id, { title });
+    const exported = await backend.exportContainer(journal.id);
+    const archive = new File([await exported.bytes.text()], exported.name);
+
+    const summary = await backend.importArchive(workspaceId, archive);
+    expect(summary.imported).toMatchObject({ journals: 1, journalEntries: 2 });
+    const [copyId] = summary.containerIds;
+    expect(copyId).toBeDefined();
+    expect(copyId).not.toBe(journal.id);
+    const entries = await journals.listEntries(copyId ?? '');
+    expect(entries.entries.map((entry) => entry.title).sort()).toEqual(['Run 1', 'Run 2']);
+  });
+
   it('clears deletedAt on containers and blocks imported from an archive', async () => {
     const { backend, boardId } = await firstBoard();
     const exported = await backend.exportContainer(boardId);

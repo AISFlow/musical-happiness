@@ -227,7 +227,9 @@ impl Store {
     /// (`org_embeddings_updated`, by name, never the key). A change that changes nothing
     /// writes nothing; one that does gives the sources given up on another go (a refusal
     /// may have been of a setting). The active model is the server's to resolve again
-    /// after it ([`Store::activate_embeddings`]).
+    /// after it ([`Store::activate_embeddings`]); a change of endpoint takes it away at
+    /// once, and every vector of the organization goes before one is active again: the
+    /// endpoint before may have served another model under the same name.
     ///
     /// # Errors
     ///
@@ -266,9 +268,10 @@ impl Store {
                      model = excluded.model, endpoint = excluded.endpoint, \
                      api_key_sealed = excluded.api_key_sealed, key_hint = excluded.key_hint, \
                      private_only = excluded.private_only, updated_at = excluded.updated_at, \
-                     updated_by = excluded.updated_by, paused_until = NULL, pause_reason = NULL \
-                     RETURNING ",
+                     updated_by = excluded.updated_by, paused_until = NULL, pause_reason = NULL, ",
                 )
+                .push(ENDPOINT_CHANGED_DEACTIVATES)
+                .push(" RETURNING ")
                 .push(COLUMNS);
             let stored: OrgEmbeddings = scope
                 .first(sql)
@@ -294,7 +297,7 @@ impl Store {
     /// change leaves the former model's vectors to the job to delete, and, to a model,
     /// the text to be queued again from the start. The first resolution of an
     /// organization is stored whatever it is, so that it is not one of those never
-    /// resolved (`Store::embedding_orgs_unresolved`) any more. Whether it changed
+    /// resolved (`Store::embedding_orgs_to_resolve`) any more. Whether it changed
     /// anything.
     ///
     /// # Errors
@@ -345,6 +348,24 @@ impl Store {
         .await
     }
 }
+
+/// What a change of the settings that changes the endpoint does to the row stored
+/// besides: no model active, everything to purge, no backfill (an `ON CONFLICT` set).
+const ENDPOINT_CHANGED_DEACTIVATES: &str = "\
+    active_provider = CASE WHEN org_embeddings.endpoint IS DISTINCT FROM excluded.endpoint \
+        THEN NULL ELSE org_embeddings.active_provider END, \
+    active_model = CASE WHEN org_embeddings.endpoint IS DISTINCT FROM excluded.endpoint \
+        THEN NULL ELSE org_embeddings.active_model END, \
+    active_dimensions = CASE WHEN org_embeddings.endpoint IS DISTINCT FROM excluded.endpoint \
+        THEN NULL ELSE org_embeddings.active_dimensions END, \
+    purge_pending = org_embeddings.purge_pending \
+        OR org_embeddings.endpoint IS DISTINCT FROM excluded.endpoint, \
+    backfill_stage = CASE WHEN org_embeddings.endpoint IS DISTINCT FROM excluded.endpoint \
+        THEN NULL ELSE org_embeddings.backfill_stage END, \
+    backfill_after = CASE WHEN org_embeddings.endpoint IS DISTINCT FROM excluded.endpoint \
+        THEN NULL ELSE org_embeddings.backfill_after END, \
+    backfill_page = CASE WHEN org_embeddings.endpoint IS DISTINCT FROM excluded.endpoint \
+        THEN NULL ELSE org_embeddings.backfill_page END";
 
 /// The settings of the transaction's organization, if they were ever stored.
 async fn read(scope: &mut Scope<'_>) -> Result<Option<OrgEmbeddings>, StoreError> {

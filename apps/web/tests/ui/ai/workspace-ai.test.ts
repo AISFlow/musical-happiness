@@ -85,6 +85,34 @@ describe('WorkspaceAiDialog', () => {
     expect(askSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('stops the ask of a workspace left, and starts the next one empty', async () => {
+    const signals: AbortSignal[] = [];
+    const askSpy = vi.fn(
+      (_wsId: string, _input: WorkspaceAiAskInput, signal?: AbortSignal) =>
+        new Promise<WorkspaceAiAskResult>(() => {
+          if (signal) signals.push(signal);
+        }),
+    );
+    const { workspace } = makeWorkspace(true, askSpy);
+    renderDialog(workspace);
+    const field = await screen.findByTestId('workspace-ai-input');
+    await fireEvent.input(field, { target: { value: '배포 일정' } });
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    await screen.findByTestId('workspace-ai-loading');
+    expect(signals.map((signal) => signal.aborted)).toEqual([false]);
+
+    const left = workspace.info;
+    workspace.info = { id: 'other-workspace', title: 'Other', role: 'admin', kind: 'shared' };
+    await waitFor(() => {
+      expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+    });
+    expect(screen.queryByTestId('workspace-ai-loading')).toBeNull();
+    // Back in the first workspace, the question asked there before is a new one.
+    workspace.info = left;
+    expect(await screen.findByTestId('workspace-ai-input')).toHaveValue('');
+    expect(askSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('lets a picked container go when its kind is no longer asked about', async () => {
     const askSpy = vi.fn((_wsId: string, _input: WorkspaceAiAskInput) =>
       Promise.reject(new BackendError(503, { reason: 'search_unavailable' })),

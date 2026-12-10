@@ -66,6 +66,9 @@ pub(super) const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
         "organizations",
         "organizations_secret_modules_set_by_operators",
     ),
+    // No key: a plan written marks its own organization's embeddings to be resolved
+    // again (`org_id = NEW.org_id`), and nothing of another's.
+    ("org_entitlements", "org_entitlements_resolve_embeddings"),
     // No key says a domain claim belongs to a shared organization.
     (
         "org_verified_domains",

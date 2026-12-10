@@ -2,12 +2,13 @@
 //! ([`BodyDoc::anchor_update`]): it marks the range two relative positions of the Y
 //! library hold, as the editor's binding makes them, follows what others typed since,
 //! goes around another thread's mark, and marks nothing where the text is no longer what
-//! the quote says.
+//! the quote says, or where an end would split a letter written in two UTF-16 units.
 
 use fvoci_collab::yrs::updates::decoder::Decode as _;
 use fvoci_collab::yrs::updates::encoder::Encode as _;
 use fvoci_collab::yrs::{
-    Assoc, Doc, ReadTxn as _, StickyIndex, Transact as _, Update, XmlFragment as _, XmlOut,
+    Assoc, Doc, OffsetKind, Options, ReadTxn as _, StickyIndex, Transact as _, Update,
+    XmlFragment as _, XmlOut,
 };
 use fvoci_collab::{
     BodyDoc, FIELD, MAX_CLIENT_CHANGES, MAX_CLIENTS, MAX_TOTAL_CHANGES, PLACING_STEPS,
@@ -50,10 +51,14 @@ fn paragraph(content: &[Value]) -> Value {
     json!({"type": "paragraph", "content": content})
 }
 
-/// The relative position, version 1, of `index` in the text of the `block`th paragraph,
-/// as the editor's binding makes one (`createRelativePositionFromTypeIndex`).
+/// The relative position, version 1, of `index` (in UTF-16 units, as the editor counts)
+/// in the text of the `block`th paragraph, as the editor's binding makes one
+/// (`createRelativePositionFromTypeIndex`).
 fn position(doc: &BodyDoc, block: u32, index: u32) -> Vec<u8> {
-    let mirror = Doc::new();
+    let mirror = Doc::with_options(Options {
+        offset_kind: OffsetKind::Utf16,
+        ..Options::default()
+    });
     let state = Update::decode_v1(&doc.state()).expect("a state");
     mirror.transact_mut().apply_update(state).expect("applied");
     let root = mirror.get_or_insert_xml_fragment(FIELD);
@@ -179,4 +184,37 @@ fn text_that_is_not_the_quote_is_not_marked() {
     let unread = BodyDoc::anchor_update(&doc.state(), &[0xff], &end, THREAD, "rollout safety")
         .expect("read");
     assert!(unread.is_none(), "a position that does not read");
+}
+
+/// A crafted position between the two halves of an emoji marks nothing, at either end:
+/// marking there would split the letter, and every editor would show it broken. Ends
+/// around the whole letter mark it.
+#[test]
+fn an_end_inside_a_letter_of_two_units_marks_nothing() {
+    let doc = doc_of(&json!([paragraph(&[text("ab\u{1F600}cd")])]));
+    let state = doc.state();
+    let (before, inside, after) = (
+        position(&doc, 0, 2),
+        position(&doc, 0, 3),
+        position(&doc, 0, 4),
+    );
+    let from_inside =
+        BodyDoc::anchor_update(&state, &inside, &position(&doc, 0, 5), THREAD, "\u{FFFD}c")
+            .expect("read");
+    assert!(from_inside.is_none(), "a start inside the letter");
+    let to_inside =
+        BodyDoc::anchor_update(&state, &position(&doc, 0, 0), &inside, THREAD, "ab\u{FFFD}")
+            .expect("read");
+    assert!(to_inside.is_none(), "an end inside the letter");
+    let whole = BodyDoc::anchor_update(&state, &before, &after, THREAD, "\u{1F600}")
+        .expect("read")
+        .expect("the whole letter is marked");
+    assert_eq!(
+        lines(&taken(&doc, &whole)),
+        json!([paragraph(&[
+            text("ab"),
+            commented("\u{1F600}", THREAD),
+            text("cd")
+        ])])
+    );
 }

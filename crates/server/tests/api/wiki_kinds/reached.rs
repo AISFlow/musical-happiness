@@ -125,6 +125,9 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("listBlockCitations", Reaches::CITING),
     ("createBlockCitation", Reaches::CITING),
     ("deleteBlockCitation", Reaches::CITING),
+    // What a page or a card cites in its text, as BibTeX or RIS and for Overleaf.
+    ("exportBlockBibliography", Reaches::CITING),
+    ("exportBlockOverleaf", Reaches::CITING),
     // Its place in the sidebar.
     ("setContainerCategory", Reaches::EVERY),
     ("putCategoryContainer", Reaches::EVERY),

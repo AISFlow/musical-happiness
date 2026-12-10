@@ -110,7 +110,7 @@ impl App {
     /// attempts to sign in: an address that sent as many as it may this minute is
     /// refused before its next token is looked up, so that tokens are not guessed at
     /// faster than passwords. A request is answered 401 once, here or by the limit of
-    /// its body (`App::token_writes`), and counted once.
+    /// its body (`App::token_writer`), and counted once.
     ///
     /// # Errors
     ///
@@ -152,23 +152,27 @@ impl App {
         })
     }
 
-    /// Whether a personal API token may send a body as large as a session may: one
-    /// that writes. Asked before the body is read, of a request whose route then asks
-    /// again ([`App::caller_by_token`]); its use is not counted here.
+    /// The user of a personal API token that may send a body as large as a session
+    /// may: one that writes; `None` for one that reads only. Asked before the body is
+    /// read, of a request whose route then asks again ([`App::caller_by_token`]); its
+    /// use is not counted here.
     ///
     /// # Errors
     ///
     /// As [`App::caller_by_token`], but for the counts of the token's requests.
-    pub async fn token_writes(
+    pub async fn token_writer(
         &self,
         token: &str,
         address: Option<IpAddr>,
-    ) -> Result<bool, AppError> {
+    ) -> Result<Option<String>, AppError> {
         let live = self.live_token(token, address, now_millis()).await?;
         if live.processing_suspended {
             return Err(AppError::processing_suspended());
         }
-        Ok(live.scope.covers(ApiTokenScope::Write))
+        Ok(live
+            .scope
+            .covers(ApiTokenScope::Write)
+            .then_some(live.user_id))
     }
 
     /// The token stored under the digest of `token` that opens anything at `now`. One

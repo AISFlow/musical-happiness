@@ -4,7 +4,9 @@
 
 mod bounds;
 mod citations;
+mod cite;
 mod fixtures;
+mod office;
 mod review_fixes;
 mod workspace_search;
 
@@ -529,7 +531,7 @@ async fn private_by_default_visibility_and_bearer_library_sync_contract() {
 
     assert_eq!(
         bearer_post(&ts, &sync_tok.token, &vis_url, &share_body).await,
-        (StatusCode::OK, json!({"updated": 1}))
+        (StatusCode::OK, json!({"updated": 1, "rekeyed": []}))
     );
     assert_shared_pages_backlinks_and_large_dav_body(
         &ts,
@@ -561,7 +563,7 @@ async fn private_by_default_visibility_and_bearer_library_sync_contract() {
         json!({"items": [{"libraryId": "users/1", "itemKey": item_key}], "visibility": "owner"});
     assert_eq!(
         bearer_post(&ts, &sync_tok.token, &vis_url, &unshare).await,
-        (StatusCode::OK, json!({"updated": 1}))
+        (StatusCode::OK, json!({"updated": 1, "rekeyed": []}))
     );
     ts.client2
         .get(&format!("{TEST_WS}/library/items/{item_key}"))

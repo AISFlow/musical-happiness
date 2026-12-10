@@ -16,7 +16,10 @@ export type SkipReason =
   | 'unsupported_format'
   | 'os_junk'
   | 'empty_file'
-  | 'not_a_pdf';
+  | 'not_a_pdf'
+  | 'plan_limit';
+/** What the pieces of a file read for the library are, told by its bytes. */
+export type PieceKind = 'page' | 'passage';
 export type CitationTargetKind = 'card' | 'wiki_page';
 export type BibliographyFormat = 'bibtex' | 'ris';
 
@@ -43,6 +46,7 @@ export interface LibraryItemView {
   davNodeId?: string | null;
   fileName?: string | null;
   pageCount: number;
+  pieceKind?: PieceKind | null;
   ingestStatus: IngestStatus;
   skipReason?: SkipReason | null;
   backlinkCount: number;
@@ -66,6 +70,29 @@ export interface PaperBacklinkView {
   pageNumber?: number | null;
   quote?: string | null;
   createdAt: number;
+  /** The card or page cites the item in its text (`[@key]`), not by a citation attached to it. */
+  inline: boolean;
+}
+
+/** What a citation key names for the reader (`resolveCitekeys`): an item, or none. */
+export interface CitekeyResolution {
+  key: string;
+  item: LibraryItemView | null;
+  /** The reader's own private item of the key, where a shared paper has it and is named. */
+  shadowedOwn?: LibraryItemView | null;
+}
+
+export interface CitekeyResolutionResponse {
+  citations: CitekeyResolution[];
+}
+
+/** What a library export writes: the reader's items of a scope, or one item. */
+export interface LibraryExportQuery {
+  format: BibliographyFormat;
+  scope?: PaperScope | undefined;
+  itemKey?: string | undefined;
+  ownerId?: string | undefined;
+  libraryId?: string | undefined;
 }
 
 export interface LibraryItemDetailView {
@@ -91,6 +118,7 @@ export interface PaperSearchHit {
   venue?: string | null;
   citekey?: string | null;
   pageNumber?: number | null;
+  pieceKind?: PieceKind | null;
   snippet: string;
   highlights: SnippetHighlight[];
   score: number;
@@ -126,8 +154,17 @@ export interface BatchVisibilityRequest {
   visibility: PaperVisibilityKind;
 }
 
+/** An item shared under a new citation key: its key was another shared item's there. */
+export interface RekeyedItem {
+  libraryId: string;
+  itemKey: string;
+  from: string;
+  to: string;
+}
+
 export interface BatchVisibilityResponse {
   updated: number;
+  rekeyed: RekeyedItem[];
 }
 
 export interface IngestIdentifierRequest {
@@ -264,6 +301,27 @@ export interface LibraryApi {
     request: CreateCitationRequest,
   ): Promise<PaperCitationView>;
   deleteCardCitation(workspaceId: string, cardId: string, citationId: string): Promise<void>;
+  /** What `keys` (at most 50) name for the reader, each once, in the order asked. */
+  resolveCitekeys(
+    workspaceId: string,
+    keys: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<CitekeyResolutionResponse>;
+  /** The reader's items of a scope, or one item, as `.bib` or `.ris`. */
+  exportBibliography(workspaceId: string, query: LibraryExportQuery): Promise<DownloadedFile>;
+  /** What a card or a wiki page cites, as `.bib` or `.ris`. */
+  exportCited(
+    workspaceId: string,
+    containerId: string,
+    blockId: string,
+    format: BibliographyFormat,
+  ): Promise<DownloadedFile>;
+  /** A card or a wiki page for Overleaf: a ZIP of its Markdown, `main.tex` and `references.bib`. */
+  exportOverleaf(
+    workspaceId: string,
+    containerId: string,
+    blockId: string,
+  ): Promise<DownloadedFile>;
 }
 
 export interface LibraryOfBackend {

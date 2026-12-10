@@ -6,6 +6,7 @@
 //! a body says, of blocks its writer was never asked about.
 
 use std::collections::HashSet;
+use std::time::Instant;
 
 use fvoci_model::{Block, BlockType};
 
@@ -275,8 +276,8 @@ impl Store {
     }
 
     /// Finds non-template cards on `container_ids` whose number equals `number` (when
-    /// specified) or ordered by lowest card number, up to `limit`: used to resolve `#LAB-42`
-    /// and `#LAB-` card key reference searches.
+    /// specified), the most recently updated first (then by id), up to `limit`: used to
+    /// resolve `#LAB-42` and `#LAB-` card key reference searches.
     ///
     /// # Errors
     ///
@@ -290,22 +291,8 @@ impl Store {
         if container_ids.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        let sql_limit = i64::try_from(limit).unwrap_or(i64::MAX);
         self.with_conn(async |scope| {
-            let mut sql = scope.sql([
-                "SELECT ",
-                SHOWN_COLUMNS,
-                " FROM blocks WHERE container_id IN (",
-            ]);
-            sql.bind_list(container_ids.iter().map(|id| Id(id)))
-                .push_bind(") AND type = ", BlockType::Card.as_str())
-                .push(" AND number IS NOT NULL");
-            push_not_template(&mut sql, scope);
-            if let Some(num) = number {
-                sql.push_bind(" AND number = ", i64::from(num));
-            }
-            sql.push(" ORDER BY updated_at DESC, id")
-                .push_bind(" LIMIT ", sql_limit);
+            let sql = cards_by_number(scope, container_ids, number, limit);
             scope
                 .fetch_all(sql)
                 .await?
@@ -315,4 +302,57 @@ impl Store {
         })
         .await
     }
+
+    /// [`Store::cards_by_number_on_containers`] as a search asks it: stopped at `by`,
+    /// `None` if it was.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails otherwise.
+    pub async fn cards_by_number_by(
+        &self,
+        container_ids: &[&str],
+        number: Option<u32>,
+        limit: usize,
+        by: Instant,
+    ) -> Result<Option<Vec<Block>>, StoreError> {
+        if container_ids.is_empty() || limit == 0 {
+            return Ok(Some(Vec::new()));
+        }
+        self.with_conn(async |scope| {
+            let sql = cards_by_number(scope, container_ids, number, limit);
+            let Some(rows) = scope.fetch_all_by(sql, by).await? else {
+                return Ok(None);
+            };
+            rows.iter()
+                .map(shown_block)
+                .collect::<Result<_, _>>()
+                .map(Some)
+        })
+        .await
+    }
+}
+
+/// The statement of [`Store::cards_by_number_on_containers`].
+fn cards_by_number(
+    scope: &Scope<'_>,
+    container_ids: &[&str],
+    number: Option<u32>,
+    limit: usize,
+) -> Sql {
+    let mut sql = scope.sql([
+        "SELECT ",
+        SHOWN_COLUMNS,
+        " FROM blocks WHERE container_id IN (",
+    ]);
+    sql.bind_list(container_ids.iter().map(|id| Id(id)))
+        .push_bind(") AND type = ", BlockType::Card.as_str())
+        .push(" AND number IS NOT NULL");
+    push_not_template(&mut sql, scope);
+    if let Some(num) = number {
+        sql.push_bind(" AND number = ", i64::from(num));
+    }
+    sql.push(" ORDER BY updated_at DESC, id")
+        .push_bind(" LIMIT ", i64::try_from(limit).unwrap_or(i64::MAX));
+    sql
 }

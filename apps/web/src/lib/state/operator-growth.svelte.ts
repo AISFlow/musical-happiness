@@ -3,6 +3,8 @@
  * paginated waitlist entries with PIPA erasure, and paginated native feedback submissions.
  * Owned by `OperatorAdminStore`, which intercepts step-up, sign-out, and admin-role errors.
  */
+import { SvelteSet } from 'svelte/reactivity';
+
 import type { FeedbackEntry, OperatorAdminApi, SignupValve, WaitlistEntry } from './backend.ts';
 
 const PAGE_SIZE = 50;
@@ -38,6 +40,8 @@ export class OperatorGrowthStore {
   loaded = false;
 
   #growthGen = 0;
+  /** What this store erased: a read begun before the erasure does not bring it back. */
+  readonly #gone = new SvelteSet<string>();
 
   constructor(api: OperatorAdminApi, hooks: OperatorGrowthHooks) {
     this.#api = api;
@@ -47,6 +51,10 @@ export class OperatorGrowthStore {
   async load(): Promise<boolean> {
     const gen = ++this.#growthGen;
     this.loading = true;
+    // The pages being read belong to the generation just left: they no longer hold back
+    // the next page of this one.
+    this.waitlistLoadingMore = false;
+    this.feedbackLoadingMore = false;
     this.error = undefined;
     try {
       const [wl, fb] = await Promise.all([
@@ -55,12 +63,12 @@ export class OperatorGrowthStore {
       ]);
       if (gen !== this.#growthGen) return false;
       if (wl) {
-        this.waitlistEntries = wl.entries;
+        this.waitlistEntries = this.#kept(wl.entries);
         this.waitlistTotal = wl.total;
         this.waitlistNextBefore = wl.nextBefore ?? undefined;
       }
       if (fb) {
-        this.feedbackEntries = fb.entries;
+        this.feedbackEntries = this.#kept(fb.entries);
         this.feedbackNextBefore = fb.nextBefore ?? undefined;
       }
       this.loaded = true;
@@ -87,7 +95,7 @@ export class OperatorGrowthStore {
     try {
       const page = await this.#api.listWaitlist({ limit: PAGE_SIZE, before });
       if (gen !== this.#growthGen) return false;
-      this.waitlistEntries = appendUnique(this.waitlistEntries, page.entries);
+      this.waitlistEntries = appendUnique(this.waitlistEntries, this.#kept(page.entries));
       this.waitlistTotal = page.total;
       this.waitlistNextBefore = page.nextBefore ?? undefined;
       return true;
@@ -112,7 +120,7 @@ export class OperatorGrowthStore {
     try {
       const page = await this.#api.listFeedback({ limit: PAGE_SIZE, before });
       if (gen !== this.#growthGen) return false;
-      this.feedbackEntries = appendUnique(this.feedbackEntries, page.entries);
+      this.feedbackEntries = appendUnique(this.feedbackEntries, this.#kept(page.entries));
       this.feedbackNextBefore = page.nextBefore ?? undefined;
       return true;
     } catch (error) {
@@ -139,6 +147,7 @@ export class OperatorGrowthStore {
     if (!this.#api.eraseWaitlistEntry) return;
     try {
       await this.#api.eraseWaitlistEntry(entryId, reason);
+      this.#gone.add(entryId);
       this.waitlistEntries = this.waitlistEntries.filter((e) => e.id !== entryId);
       this.waitlistTotal = Math.max(0, this.waitlistTotal - 1);
       await this.#hooks.changed();
@@ -151,9 +160,14 @@ export class OperatorGrowthStore {
     if (!this.#api.deleteFeedbackEntry) return;
     try {
       await this.#api.deleteFeedbackEntry(feedbackId, reason);
+      this.#gone.add(feedbackId);
       this.feedbackEntries = this.feedbackEntries.filter((e) => e.id !== feedbackId);
     } catch (error) {
       if (!this.#hooks.intercept(error)) throw error;
     }
+  }
+
+  #kept<T extends { id: string }>(entries: readonly T[]): T[] {
+    return entries.filter((entry) => !this.#gone.has(entry.id));
   }
 }

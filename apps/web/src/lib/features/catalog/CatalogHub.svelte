@@ -22,6 +22,7 @@
   import CatalogDrawer from './CatalogDrawer.svelte';
   import CatalogEntries from './CatalogEntries.svelte';
   import CatalogFilterBar from './CatalogFilterBar.svelte';
+  import CatalogImport from './CatalogImport.svelte';
   import CatalogShelf from './CatalogShelf.svelte';
   import EntryDrawer from './EntryDrawer.svelte';
   import RecapCard from './RecapCard.svelte';
@@ -42,6 +43,7 @@
   let entryOpen = $state(false);
   let editing = $state.raw<CatalogEntry | undefined>(undefined);
   let catalogOpen = $state(false);
+  let importOpen = $state(false);
   let catalogEditing = $state.raw<Catalog | undefined>(undefined);
   let opener: HTMLElement | null = null;
 
@@ -131,6 +133,21 @@
     selected = catalog.id;
   }
 
+  function importPlaces(): void {
+    remember();
+    importOpen = true;
+  }
+
+  /** Places went into a catalog: it, its counts, the entries and the recap follow. */
+  function placesImported(catalogId: string): void {
+    if (!hub) return;
+    void hub.loadCatalogs();
+    if (selected === catalogId || selected === undefined) {
+      void hub.loadEntries(query);
+      void hub.loadRecap(selected, recapYear);
+    }
+  }
+
   function catalogDeleted(): void {
     const wasAll = selected === undefined;
     selected = undefined;
@@ -149,12 +166,19 @@
       <h1 id="catalog-heading">{m.catalog_title()}</h1>
       <p class="lede">{m.catalog_lede()}</p>
     </div>
-    {#if hub && hub.catalogs.length > 0}
-      <Button data-testid="catalog-add-entry" onclick={addEntry}>
-        <PlusIcon aria-hidden="true" />
-        {m.catalog_add_entry()}
-      </Button>
-    {/if}
+    <div class="actions">
+      {#if hub}
+        <Button variant="outline" data-testid="catalog-import-open" onclick={importPlaces}>
+          {m.catalog_import_open()}
+        </Button>
+      {/if}
+      {#if hub && hub.catalogs.length > 0}
+        <Button data-testid="catalog-add-entry" onclick={addEntry}>
+          <PlusIcon aria-hidden="true" />
+          {m.catalog_add_entry()}
+        </Button>
+      {/if}
+    </div>
   </header>
 
   {#if unavailable}
@@ -199,6 +223,13 @@
       returnFocus={() => opener}
       onChanged={entriesChanged}
     />
+    <CatalogImport
+      bind:open={importOpen}
+      {hub}
+      {selected}
+      returnFocus={() => opener}
+      onImported={placesImported}
+    />
     <CatalogDrawer
       bind:open={catalogOpen}
       {hub}
@@ -234,6 +265,12 @@
 
   .titles {
     min-width: 0;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
 
   h1 {

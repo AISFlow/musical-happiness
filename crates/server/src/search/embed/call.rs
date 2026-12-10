@@ -8,7 +8,6 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 use fvoci_model::search::embedding::{Embedding, ModelName, Provider, VectorRefusal};
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 
 use super::breaker::Whose;
 pub(crate) use super::codec::Purpose;
@@ -278,20 +277,22 @@ async fn send(
 ) -> Result<Vec<u8>, Failure> {
     let mut request = client
         .post(target.url())
-        .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+        .header("content-type", "application/json")
         .body(body);
     let key = match target {
         Target::Platform { key, .. } | Target::Tenant { key, .. } => *key,
     };
+    // The key is the one place its text is reached; no request is written to the log,
+    // nor its headers. A bearer's is marked sensitive by `reqwest`; Gemini's is not:
+    // that takes a type of HTTP, which this layer does not name (`cargo xtask check`,
+    // layers), as `ai::anthropic` does not for its key. A key no header can carry fails
+    // the call before it is sent, as the network would.
     if let Some(key) = key {
-        let (name, value) = if target.provider() == Provider::Gemini {
-            ("x-goog-api-key", key.expose().to_owned())
+        request = if target.provider() == Provider::Gemini {
+            request.header("x-goog-api-key", key.expose())
         } else {
-            (AUTHORIZATION.as_str(), format!("Bearer {}", key.expose()))
+            request.bearer_auth(key.expose())
         };
-        let mut value = HeaderValue::from_str(&value).map_err(|_| Failure::TooMuchAsked)?;
-        value.set_sensitive(true);
-        request = request.header(name, value);
     }
     let mut response = request.send().await.map_err(|error| sent_failure(&error))?;
     let status = response.status();

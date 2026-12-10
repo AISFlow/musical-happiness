@@ -90,6 +90,7 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "board_card_templates",
     "board_form_consents",
     "board_forms",
+    "body_citations",
     "body_docs",
     "body_links",
     "body_updates",

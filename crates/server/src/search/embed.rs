@@ -144,6 +144,8 @@ pub(crate) struct Embedder {
     running: AtomicBool,
     /// How many times in a row each organization's provider failed the job.
     pauses: Mutex<HashMap<String, u32>>,
+    /// When this server's first run of the job began, by the store's clock.
+    first_run: std::sync::OnceLock<i64>,
 }
 
 impl Embedder {
@@ -174,6 +176,7 @@ impl Embedder {
             breakers: breaker::Breakers::default(),
             running: AtomicBool::new(false),
             pauses: Mutex::default(),
+            first_run: std::sync::OnceLock::new(),
         })
     }
 

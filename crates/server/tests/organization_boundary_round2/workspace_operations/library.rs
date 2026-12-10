@@ -199,10 +199,11 @@ pub(super) async fn exercise(case: &mut Case, server: &TestServer) {
         json!({}),
     )
     .await;
-    exercise_citations(case, &item_key).await;
+    exercise_citations(case, &item_key, &detail["item"]).await;
 }
 
-async fn exercise_citations(case: &mut Case, item_key: &str) {
+async fn exercise_citations(case: &mut Case, item_key: &str, item: &serde_json::Value) {
+    let citekey = item["citekey"].as_str().expect("every item has a key");
     let board_val = case
         .run(
             "createBoard",
@@ -216,7 +217,9 @@ async fn exercise_citations(case: &mut Case, item_key: &str) {
         .run(
             "createCard",
             &[("boardId", &board_id)],
-            json!({"title": format!("{} cited card", case.label)}),
+            json!({"title": format!("{} cited card", case.label), "body": {"type": "doc",
+                "content": [{"type": "paragraph", "content": [
+                    {"type": "text", "text": format!("As shown [@{citekey}, p. 1].")}]}]}}),
         )
         .await
         .value();
@@ -258,6 +261,8 @@ async fn exercise_citations(case: &mut Case, item_key: &str) {
         backlinks_resp.text()
     );
 
+    exercise_inline_citations(case, item_key, citekey, (&board_id, &card_id)).await;
+
     case.run(
         "deleteCardCitation",
         &[("cardId", &card_id), ("citationId", &card_cite_id)],
@@ -274,4 +279,44 @@ async fn exercise_citations(case: &mut Case, item_key: &str) {
         json!({}),
     )
     .await;
+}
+
+/// `[@key]` in the card's body: what the key names, and the bibliographies.
+async fn exercise_inline_citations(
+    case: &mut Case,
+    item_key: &str,
+    citekey: &str,
+    (board_id, card_id): (&str, &str),
+) {
+    let resolve = with_query(case.request("resolveCitekeys", &[]), "keys", citekey);
+    let resolved = case.send("resolveCitekeys", resolve).await;
+    assert!(resolved.text().contains(item_key), "{}", resolved.text());
+
+    let library = with_query(
+        case.request("exportLibraryBibliography", &[]),
+        "format",
+        "bibtex",
+    );
+    let library = case.send("exportLibraryBibliography", library).await;
+    assert!(
+        library.text().contains(&format!("{{{citekey},")),
+        "{}",
+        library.text()
+    );
+
+    let block = [("containerId", board_id), ("blockId", card_id)];
+    let cited = with_query(
+        case.request("exportBlockBibliography", &block),
+        "format",
+        "ris",
+    );
+    let cited = case.send("exportBlockBibliography", cited).await;
+    assert!(
+        cited.text().contains(&format!("ID  - {citekey}")),
+        "{}",
+        cited.text()
+    );
+
+    let bundle = case.run("exportBlockOverleaf", &block, json!({})).await;
+    assert!(bundle.body.starts_with(b"PK"), "a ZIP");
 }

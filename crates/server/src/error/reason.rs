@@ -111,6 +111,11 @@ reasons! {
     ServerUploadsPending => "server_uploads_pending", "The server's open uploads hold too much";
     /// Concurrent large uploads reached the server or organization cap; retry after wait.
     UploadsBusy => "uploads_busy", "Too many concurrent large uploads";
+    /// An account, or the server, has as many JSON bodies over 64 KiB being read and
+    /// decoded as it may.
+    LargeBodiesBusy => "large_bodies_busy", "Too many large request bodies at once";
+    /// A JSON body over 64 KiB stopped coming, or came slower than it must.
+    RequestTooSlow => "request_too_slow", "The request body came too slowly";
     /// A version of a file was written from a version that is the file's newest no more.
     FileVersionStale => "file_version_stale", "The file has a newer version";
     /// A lease of a file was asked for while another is held: somebody edits it.

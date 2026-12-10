@@ -5,6 +5,8 @@
 use fvoci_model::search::HitKind;
 use fvoci_model::{ContainerKind, SearchHit, SnippetPart};
 
+use std::time::Instant;
+
 use crate::Store;
 use crate::db::{Id, Scope, Sql};
 use crate::error::StoreError;
@@ -77,60 +79,60 @@ impl Store {
     /// - Expense `title` and `notes`
     ///
     /// Caller MUST pass only `readable_trip_ids` that the authenticated user is permitted to read.
+    /// Each statement is stopped at `by`: `None` if one was.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Database`] if any query fails.
+    /// Returns [`StoreError::Database`] if any query fails otherwise.
     pub async fn search_trip_content(
         &self,
         workspace_id: &str,
         readable_trip_ids: &[String],
         words: &[String],
         limit: usize,
-    ) -> Result<Vec<SearchHit>, StoreError> {
+        by: Instant,
+    ) -> Result<Option<Vec<SearchHit>>, StoreError> {
         let words: Vec<String> = words
             .iter()
             .filter(|w| !w.is_empty() && !w.contains('\0'))
             .cloned()
             .collect();
         if readable_trip_ids.is_empty() || words.is_empty() || limit == 0 {
-            return Ok(Vec::new());
+            return Ok(Some(Vec::new()));
         }
         let capped = limit.min(MAX_TRIP_SEARCH_LIMIT);
         let capped_i64 = i64::try_from(capped).unwrap_or(100);
 
         self.with_conn(async |scope| {
             let mut hits = Vec::new();
-            search_trip_titles(
-                scope,
-                workspace_id,
-                readable_trip_ids,
-                &words,
-                capped_i64,
-                &mut hits,
-            )
-            .await?;
+            let trips = (workspace_id, readable_trip_ids);
+            if !search_trip_titles(scope, trips, &words, (capped_i64, by), &mut hits).await? {
+                return Ok(None);
+            }
             for rows in [&NOTES, &EXPENSES] {
                 if hits.len() < capped {
-                    let trips = (workspace_id, readable_trip_ids);
-                    search_trip_rows(scope, rows, trips, &words, capped_i64, &mut hits).await?;
+                    let asked = (capped_i64, by);
+                    if !search_trip_rows(scope, rows, trips, &words, asked, &mut hits).await? {
+                        return Ok(None);
+                    }
                 }
             }
             hits.truncate(capped);
-            Ok(hits)
+            Ok(Some(hits))
         })
         .await
     }
 }
 
+/// Adds the trips whose titles have every word of `words` to `hits`, at most `limit`, by
+/// `by`: whether the statement ended by then.
 async fn search_trip_titles(
     scope: &mut Scope<'_>,
-    workspace_id: &str,
-    trip_ids: &[String],
+    (workspace_id, trip_ids): (&str, &[String]),
     words: &[String],
-    limit: i64,
+    (limit, by): (i64, Instant),
     hits: &mut Vec<SearchHit>,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
     let mut sql = scope.sql(
         "SELECT c.id, c.title FROM containers AS c \
          WHERE c.workspace_id = ",
@@ -147,7 +149,10 @@ async fn search_trip_titles(
     }
     sql.push(" ORDER BY c.updated_at DESC, c.id ASC")
         .push_bind(" LIMIT ", limit);
-    for row in scope.fetch_all(sql).await? {
+    let Some(rows) = scope.fetch_all_by(sql, by).await? else {
+        return Ok(false);
+    };
+    for row in rows {
         let id = row.id(0)?;
         let title = row.text(1)?;
         hits.push(SearchHit {
@@ -165,7 +170,7 @@ async fn search_trip_titles(
             snippet: build_snippet(&title, words),
         });
     }
-    Ok(())
+    Ok(true)
 }
 
 /// One table of trip content [`search_trip_rows`] reads: what it selects as
@@ -196,14 +201,16 @@ const EXPENSES: Rows = Rows {
     columns: ["r.title", "r.notes"],
 };
 
+/// Adds the rows of `rows` that have every word of `words` to `hits`, at most `limit`,
+/// by `by`: whether the statement ended by then.
 async fn search_trip_rows(
     scope: &mut Scope<'_>,
     rows: &Rows,
     (workspace_id, trip_ids): (&str, &[String]),
     words: &[String],
-    limit: i64,
+    (limit, by): (i64, Instant),
     hits: &mut Vec<SearchHit>,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
     let mut sql = scope.sql(rows.select);
     sql.push(&scope.same_organization(&[(rows.alias, "c")]))
         .push_bind(" WHERE c.workspace_id = ", Id(workspace_id))
@@ -223,7 +230,10 @@ async fn search_trip_rows(
     }
     sql.push(" ORDER BY r.updated_at DESC, r.id ASC")
         .push_bind(" LIMIT ", limit);
-    for row in scope.fetch_all(sql).await? {
+    let Some(found) = scope.fetch_all_by(sql, by).await? else {
+        return Ok(false);
+    };
+    for row in found {
         let title = row.text(3)?;
         let text = row.text(4)?;
         let source = if text.trim().is_empty() {
@@ -247,5 +257,5 @@ async fn search_trip_rows(
             snippet,
         });
     }
-    Ok(())
+    Ok(true)
 }

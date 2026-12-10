@@ -3,10 +3,13 @@
 //! and written; nothing of a space of a person or of its diary reaches the service; a
 //! failing service leaves the organization alone and gives its sources back uncounted;
 //! and a source whose vector has no direction is recorded and fails no other of its
-//! batch.
+//! batch. An organization left lexical by its plan comes to a model once the plan lets
+//! it; a turn stops sending once the plan takes the capability away under it; and a
+//! model taken away goes with every vector before one is active again.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
 
 use fvoci_server::search::{EmbedRun, tend_embeddings};
 use serde_json::{Value, json};
@@ -19,7 +22,16 @@ use crate::fake_embedder::{FakeEmbedder, NO_DIRECTION, REFUSED_TEXT};
 /// A server whose platform's embedding service is `fake`, with its two users, and a
 /// clock the test moves.
 async fn started(fake: &FakeEmbedder) -> (TestServer, Arc<AtomicI64>) {
+    started_with(fake, |_| {}).await
+}
+
+/// [`started`], its configuration changed by `change`.
+async fn started_with(
+    fake: &FakeEmbedder,
+    change: impl FnOnce(&mut fvoci_server::config::Configuration) + 'static,
+) -> (TestServer, Arc<AtomicI64>) {
     let th = Setup::local_mode()
+        .configure(change)
         .search(fake.settings())
         .start()
         .await
@@ -212,4 +224,127 @@ async fn a_text_the_provider_refuses_is_counted_beside_others_answered_and_alone
         failures += again.failed;
     }
     assert_eq!(failures, 8, "taken eight times, then given up");
+}
+
+/// How many rows `table` holds, of every organization.
+async fn rows(th: &TestServer, table: &str) -> usize {
+    th.app
+        .store()
+        .system()
+        .texts_unchecked(&format!("SELECT 1::text FROM {table}"))
+        .await
+        .expect("counted")
+        .len()
+}
+
+/// Whether the plan lets the organization use the platform's hosted embeddings.
+#[derive(Debug, Clone, Copy)]
+enum Hosted {
+    Allowed,
+    Refused,
+}
+
+/// The organization of the test and the client of its operator
+/// ([`crate::plans::operator`]): the session `th.client` had is gone.
+async fn operator(th: &TestServer) -> (String, Client) {
+    let org_id = crate::oidc::org_of(th).await;
+    (org_id, crate::plans::operator(th, &th.client).await)
+}
+
+/// Sets the hosted embeddings of the plan of the organization `org_id`, as `operator`.
+async fn hosted((org_id, operator): &(String, Client), hosted: Hosted) {
+    let allowed = matches!(hosted, Hosted::Allowed);
+    let body = json!({"overrides": {"canUseHostedEmbeddings": allowed}, "reason": "embeddings"});
+    let _: Value = crate::plans::grant(operator, org_id, &body).await.ok_json();
+}
+
+#[tokio::test]
+async fn an_organization_left_lexical_by_its_plan_comes_to_a_model_once_the_plan_lets_it() {
+    let fake = FakeEmbedder::start().await;
+    let (th, _) = started_with(&fake, crate::plans::on).await;
+    let operator = operator(&th).await;
+    hosted(&operator, Hosted::Refused).await;
+    let board = a_board(&operator.1, TEST_WS, TEST_WORKSPACE_ID).await;
+    new_card(&operator.1, &board, "환불 규정", "upgraded-refund").await;
+    until_quiet(&th).await;
+    assert!(fake.heard().is_empty(), "nothing sent without the plan");
+    assert_eq!(until_quiet(&th).await, EmbedRun::default(), "and idle");
+
+    hosted(&operator, Hosted::Allowed).await;
+    let done = until_quiet(&th).await;
+    assert!(done.written >= 1, "{done:?}");
+    assert!(
+        fake.heard()
+            .iter()
+            .any(|text| text.contains("upgraded-refund")),
+        "embedded once the plan lets it"
+    );
+}
+
+#[tokio::test]
+async fn a_turn_sends_nothing_more_once_the_plan_takes_the_capability_away_under_it() {
+    let fake = FakeEmbedder::start().await;
+    let (th, _) = started_with(&fake, crate::plans::on).await;
+    let operator = operator(&th).await;
+    hosted(&operator, Hosted::Allowed).await;
+    let board = a_board(&operator.1, TEST_WS, TEST_WORKSPACE_ID).await;
+    // About twenty chunks of 512 characters: three calls at least.
+    new_card(&operator.1, &board, "long", &"refund ".repeat(1_500)).await;
+    let held = fake.hold_next();
+    let app = th.app.clone();
+    let runs = tokio::spawn(async move {
+        let mut written = 0;
+        for _ in 0..12 {
+            let run = tend_embeddings(&app).await;
+            if run == EmbedRun::default() {
+                break;
+            }
+            written += run.written + run.failed;
+        }
+        written
+    });
+    tokio::time::timeout(Duration::from_secs(30), held.came())
+        .await
+        .expect("the first call comes");
+    let first = fake.heard().len();
+    hosted(&operator, Hosted::Refused).await;
+    held.let_go();
+    let written = runs.await.expect("the runs");
+    assert_eq!(written, 0, "nothing of the turn kept, nor failed");
+    assert_eq!(
+        fake.heard().len(),
+        first,
+        "nothing sent past the call under way"
+    );
+    assert_eq!(rows(&th, "block_vectors").await, 0);
+}
+
+#[tokio::test]
+async fn a_model_taken_away_goes_with_every_vector_before_one_is_active_again() {
+    let fake = FakeEmbedder::start().await;
+    let (th, _) = started(&fake).await;
+    let board = a_board(&th.client, TEST_WS, TEST_WORKSPACE_ID).await;
+    new_card(&th.client, &board, "neural network", "graph learning").await;
+    until_quiet(&th).await;
+    let before = rows(&th, "block_vectors").await;
+    assert!(before >= 1, "embedded");
+    // As a change of the endpoint leaves the settings (the store's put).
+    th.app
+        .store()
+        .system()
+        .execute_unchecked(
+            "UPDATE org_embeddings SET active_provider = NULL, active_model = NULL, \
+             active_dimensions = NULL, purge_pending = true, backfill_stage = NULL \
+             WHERE active_model IS NOT NULL",
+        )
+        .await
+        .expect("taken away");
+    tend_embeddings(&th.app).await;
+    assert_eq!(
+        rows(&th, "block_vectors").await,
+        0,
+        "every vector of before goes first"
+    );
+    until_quiet(&th).await;
+    assert_eq!(rows(&th, "block_vectors").await, before, "then all again");
 }

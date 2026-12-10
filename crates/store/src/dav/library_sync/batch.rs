@@ -93,7 +93,7 @@ impl Store {
         self.transaction(async |scope| {
             let now = scope.now_millis();
             let dav_map = lock_and_resolve_dav_attachments_in_tx(scope, owner_id, &plan).await?;
-            let (deleted_items, upserted_items, linked_dav_nodes) =
+            let (deleted_items, upserted_items, linked_dav_nodes, rekeyed) =
                 apply_items_in_tx(scope, owner_id, batch.library_id, &plan, &dav_map, now).await?;
             let (deleted_annotations, upserted_annotations) = apply_annotations_in_tx(
                 scope,
@@ -115,6 +115,7 @@ impl Store {
                 deleted_items,
                 deleted_annotations,
                 linked_dav_nodes,
+                rekeyed,
             })
         })
         .await

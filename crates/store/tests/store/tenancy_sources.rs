@@ -617,7 +617,7 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 22] = [
+    const ALLOWED: [&str; 23] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
@@ -645,6 +645,10 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         // Background library PDF/Zotero ingest drain: named from claimed job rows, and
         // the reindex its upkeep queues from the stale pages' rows.
         "app/paper_ingest.rs",
+        // The office files a plan kept out, queued again once an operator's grant or a
+        // confirmed education plan lets that organization's plan read them: named by
+        // the plan just given, after the grant.
+        "app/paper_ingest/office.rs",
         "app/paper_ingest/upkeep.rs",
         // The archive of what is the account's own: each organization of a workspace
         // the session is let into (`App::workspaces_let_in`).

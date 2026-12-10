@@ -6,7 +6,8 @@
 //! near and the rest are far. A text that says [`NO_DIRECTION`] is answered with a vector
 //! of zeros, which has no direction to compare; a call of a text that says
 //! [`REFUSED_TEXT`] is refused with a 400, as `llama-server` refuses an input longer than
-//! its batch; and the test may make it fail every call with a status.
+//! its batch; and the test may make it fail every call with a status, or hold its next
+//! call until the test lets it go.
 #![allow(dead_code, reason = "each test of the embeddings uses a part of it")]
 
 use std::net::SocketAddr;
@@ -20,6 +21,7 @@ use axum::response::{IntoResponse, Response};
 use fvoci_server::config::search::SearchSettings;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 /// The key the fake takes, as a bearer token.
@@ -55,6 +57,26 @@ const LEXICON: [(&str, &str); 16] = [
 struct Kept {
     heard: Vec<String>,
     failing: Option<u16>,
+    held: Option<Arc<Held>>,
+}
+
+/// A call held: it says it came, and answers once let go.
+#[derive(Debug, Default)]
+pub(crate) struct Held {
+    came: Notify,
+    gone: Notify,
+}
+
+impl Held {
+    /// Waits until the call held came.
+    pub(crate) async fn came(&self) {
+        self.came.notified().await;
+    }
+
+    /// Lets the call held answer.
+    pub(crate) fn let_go(&self) {
+        self.gone.notify_one();
+    }
 }
 
 /// The fake: where it listens and what it heard.
@@ -104,6 +126,13 @@ impl FakeEmbedder {
     /// Every text it was sent, in order.
     pub(crate) fn heard(&self) -> Vec<String> {
         self.kept.lock().expect("the fake").heard.clone()
+    }
+
+    /// Holds its next call, heard, until the test lets it go.
+    pub(crate) fn hold_next(&self) -> Arc<Held> {
+        let held = Arc::new(Held::default());
+        self.kept.lock().expect("the fake").held = Some(Arc::clone(&held));
+        held
     }
 
     /// Fails every call with `status` from now on; `None` to answer again.
@@ -158,11 +187,15 @@ async fn embeddings(
             .filter_map(|input| input.as_str().map(str::to_owned))
             .collect()
     });
-    let failing = {
+    let (failing, held) = {
         let mut kept = kept.lock().expect("the fake");
         kept.heard.extend(inputs.iter().cloned());
-        kept.failing
+        (kept.failing, kept.held.take())
     };
+    if let Some(held) = held {
+        held.came.notify_one();
+        held.gone.notified().await;
+    }
     if inputs.iter().any(|input| input.contains(REFUSED_TEXT)) {
         return StatusCode::BAD_REQUEST.into_response();
     }

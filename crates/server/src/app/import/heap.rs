@@ -1,5 +1,6 @@
-//! A global allocator of the unit tests that counts the heap each thread holds, so that a
-//! test can bound what a conversion takes while it runs, not only what it gives back.
+//! The one global allocator of the server's unit tests: it counts the heap each thread
+//! holds and all it is given, so that a test of an import can bound what reading a file
+//! takes while it runs, not only what it gives back.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -9,13 +10,15 @@ thread_local! {
     /// most it held since [`peak_of`] began. A `const` `Cell` of no destructor: reaching
     /// it allocates nothing and never fails, even as the thread ends.
     static COUNTS: Cell<(isize, isize)> = const { Cell::new((0, 0)) };
+    /// All the bytes this thread was given, freed or not.
+    static GIVEN: Cell<usize> = const { Cell::new(0) };
 }
 
 #[derive(Debug)]
 struct Counting;
 
 // SAFETY: every call forwards to `System` with the layout and pointer it is given, and
-// counting touches only a thread-local `Cell`, which allocates nothing.
+// counting touches only thread-local `Cell`s, which allocate nothing.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count(layout.size(), 0);
@@ -48,6 +51,7 @@ unsafe impl GlobalAlloc for Counting {
 static COUNTING: Counting = Counting;
 
 fn count(taken: usize, freed: usize) {
+    GIVEN.with(|given| given.set(given.get().saturating_add(taken)));
     let taken = isize::try_from(taken).unwrap_or(isize::MAX);
     let freed = isize::try_from(freed).unwrap_or(isize::MAX);
     COUNTS.with(|counts| {
@@ -68,4 +72,12 @@ pub(super) fn peak_of<T>(run: impl FnOnce() -> T) -> (T, usize) {
     let given = run();
     let peak = COUNTS.with(|counts| counts.get().1);
     (given, usize::try_from(peak - before).unwrap_or(0))
+}
+
+/// What `run` gives, and all the bytes of heap this thread was given while it ran, those
+/// it freed included: what it made, however little of it it held at once.
+pub(super) fn made_by<T>(run: impl FnOnce() -> T) -> (T, usize) {
+    let before = GIVEN.with(Cell::get);
+    let given = run();
+    (given, GIVEN.with(Cell::get).saturating_sub(before))
 }

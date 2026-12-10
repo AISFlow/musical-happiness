@@ -23,6 +23,8 @@ pub(crate) enum Answer {
     BodyWith(&'static str, &'static [u8]),
     /// `200` and a body that never ends, in chunks of a kilobyte (no length said).
     Endless,
+    /// `200` with this JSON body, after this long.
+    Slow(Duration, &'static [u8]),
 }
 
 /// One request the receiver heard.
@@ -123,6 +125,13 @@ async fn serve(mut stream: TcpStream, answer: fn(&str) -> Answer, heard: &Mutex<
         headers,
         body,
     });
+    let answered = match answered {
+        Answer::Slow(after, body) => {
+            tokio::time::sleep(after).await;
+            Answer::Body("application/json", body)
+        }
+        other => other,
+    };
     let written = match answered {
         Answer::Body(content_type, body) => {
             let opening = format!(
@@ -157,7 +166,7 @@ async fn serve(mut stream: TcpStream, answer: fn(&str) -> Answer, heard: &Mutex<
         Answer::Redirect(status, location) => {
             format!("HTTP/1.1 {status} -\r\nlocation: {location}\r\n")
         }
-        Answer::Late => {
+        Answer::Late | Answer::Slow(..) => {
             tokio::time::sleep(Duration::from_secs(30)).await;
             return;
         }

@@ -10,7 +10,7 @@
 //! answer whose query was cut, or of which more matched than were ranked, says so
 //! ([`PaperSearchResult::query_cut`]).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use fvoci_model::dav::library_item::LibraryAuthor;
@@ -22,7 +22,7 @@ use unicode_normalization::UnicodeNormalization as _;
 
 use super::snippet::extract_nfc_snippet;
 use crate::Store;
-use crate::db::{Id, Row, Scope};
+use crate::db::{Id, Ids, Row, Scope};
 use crate::error::StoreError;
 use crate::search_text::has_trigram;
 
@@ -295,6 +295,7 @@ pub(crate) fn finalize_hits(
             venue: raw.venue,
             citekey: raw.citekey,
             page_number: raw.page_number,
+            piece_kind: None,
             snippet,
             highlights,
             score: raw.score,
@@ -304,6 +305,46 @@ pub(crate) fn finalize_hits(
         }
     }
     hits
+}
+
+/// Says of each hit on a page of a file what the file's pieces are (pages or passages), as
+/// the worker told them from the file's bytes. The statement runs under the search's
+/// deadline `by`; `Ok(false)` if it was stopped there.
+pub(crate) async fn mark_piece_kinds(
+    scope: &mut Scope<'_>,
+    hits: &mut [PaperSearchHit],
+    by: Instant,
+) -> Result<bool, StoreError> {
+    let nodes: Vec<&str> = hits
+        .iter()
+        .filter(|hit| hit.page_number.is_some())
+        .filter_map(|hit| hit.dav_node_id.as_deref())
+        .collect();
+    if nodes.is_empty() {
+        return Ok(true);
+    }
+    let mut sql = scope.sql(
+        "SELECT dav_node_id, piece_kind FROM library_ingest_jobs \
+         WHERE piece_kind IS NOT NULL AND dav_node_id = ANY(",
+    );
+    sql.bind(Ids(&nodes)).push(")");
+    let Some(rows) = scope.fetch_all_by(sql, by).await? else {
+        return Ok(false);
+    };
+    let mut kinds = HashMap::new();
+    for row in rows {
+        if let Some(kind) = super::jobs::decode_piece_kind(row.opt_text(1)?)? {
+            kinds.insert(row.id(0)?, kind);
+        }
+    }
+    for hit in hits {
+        let node = hit
+            .dav_node_id
+            .as_ref()
+            .filter(|_| hit.page_number.is_some());
+        hit.piece_kind = node.and_then(|node| kinds.get(node)).copied();
+    }
+    Ok(true)
 }
 
 impl Store {
@@ -355,7 +396,7 @@ impl Store {
             }));
         }
         let fetch_limit = i64::try_from(limit.saturating_mul(2)).unwrap_or(100);
-        let raw_hits = self
+        let found = self
             .with_conn(async |scope| {
                 let mut combined = Vec::new();
                 if let Some(tsquery) = &prepared.tsquery {
@@ -379,15 +420,17 @@ impl Store {
                     combined.extend(found);
                     by_letters = true;
                 }
-                Ok(Some((combined, by_letters)))
+                let ranked_some = combined.iter().any(|hit| hit.cut);
+                let mut hits = finalize_hits(combined, &prepared.needles, limit);
+                if !mark_piece_kinds(scope, &mut hits, input.by).await? {
+                    return Ok(None);
+                }
+                Ok(Some((hits, ranked_some, by_letters)))
             })
             .await?;
-        Ok(raw_hits.map(|(raw_hits, by_letters)| {
-            let ranked_some = raw_hits.iter().any(|hit| hit.cut);
-            PaperSearchResult {
-                query_cut: prepared.query_cut || ranked_some || (by_letters && prepared.nfc_cut),
-                hits: finalize_hits(raw_hits, &prepared.needles, limit),
-            }
+        Ok(found.map(|(hits, ranked_some, by_letters)| {
+            let query_cut = prepared.query_cut || ranked_some || (by_letters && prepared.nfc_cut);
+            PaperSearchResult { hits, query_cut }
         }))
     }
 }
