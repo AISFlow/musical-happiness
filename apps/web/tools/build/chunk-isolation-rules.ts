@@ -206,6 +206,12 @@ export const LAZY_SPLIT_MODULES = [
   'src/app/LibraryPage.svelte',
   'src/lib/api/library.ts',
   'src/lib/state/library.svelte.ts',
+  'src/lib/features/ai/WorkspaceAiDialog.svelte',
+  'src/lib/features/ai/WorkspaceAiAnswerView.svelte',
+  'src/lib/features/ai/WorkspaceAiSources.svelte',
+  'src/lib/features/ai/workspace-qa-session.svelte.ts',
+  'src/lib/features/ai/citation-markdown.ts',
+  'src/lib/features/ai/BoardAiAutofillDialog.svelte',
 ] as const;
 
 /**

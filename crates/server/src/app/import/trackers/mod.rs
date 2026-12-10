@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use super::bundle::{check_json_safety, read_bounded_file};
 use super::bundle_stream::check_parse_deadline;
-use super::staged::StagedArchive;
+use super::staged::{FileOrigin, StagedArchive};
 use super::staged_authors::StagedAuthors;
 use super::summary::{
     BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, truncate_chars,
@@ -240,7 +240,7 @@ impl App {
             max_entries: u64::try_from(MAX_ITEMS).unwrap_or(u64::MAX),
             ..*limits
         };
-        self.commit_staged_archive(staged, None, options, &limits)
+        self.commit_staged_archive(staged, FileOrigin::Nowhere, options, &limits)
             .await
     }
 }
@@ -288,7 +288,13 @@ pub(crate) fn convert_export(
             | ImportFormat::Ticktick
             | ImportFormat::MsTodo
             | ImportFormat::Dayone
-            | ImportFormat::Confluence,
+            | ImportFormat::Confluence
+            | ImportFormat::Evernote
+            | ImportFormat::Keep
+            | ImportFormat::Bear
+            | ImportFormat::AppleNotes
+            | ImportFormat::Logseq
+            | ImportFormat::Roam,
             _,
         ) => {
             return Err(AppError::internal(format_args!(

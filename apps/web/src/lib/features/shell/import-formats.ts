@@ -25,6 +25,12 @@ export const ACCEPT_BY_FORMAT: Record<WorkspaceImportFormat, string> = {
   linear: CSV_OR_JSON,
   github: JSON_FILE,
   asana: CSV_OR_JSON,
+  evernote: '.enex,application/enex+xml,application/xml,text/xml',
+  keep: ZIP,
+  bear: `.bear2bk,.textpack,.textbundle,${ZIP}`,
+  applenotes: ZIP,
+  logseq: ZIP,
+  roam: '.json,.zip,application/json,application/zip',
 };
 
 /** The formats whose export is a folder, which can be chosen as one and packed here. */
@@ -45,6 +51,12 @@ export const FORMAT_LABELS: Record<WorkspaceImportFormat, () => string> = {
   linear: m.shell_import_format_linear,
   github: m.shell_import_format_github,
   asana: m.shell_import_format_asana,
+  evernote: m.shell_import_format_evernote,
+  keep: m.shell_import_format_keep,
+  bear: m.shell_import_format_bear,
+  applenotes: m.shell_import_format_applenotes,
+  logseq: m.shell_import_format_logseq,
+  roam: m.shell_import_format_roam,
 };
 
 const HINTS: Record<WorkspaceImportFormat, (inputs: { workspace: string }) => string> = {
@@ -61,6 +73,12 @@ const HINTS: Record<WorkspaceImportFormat, (inputs: { workspace: string }) => st
   linear: m.shell_import_hint_linear,
   github: m.shell_import_hint_github,
   asana: m.shell_import_hint_asana,
+  evernote: m.shell_import_hint_evernote,
+  keep: m.shell_import_hint_keep,
+  bear: m.shell_import_hint_bear,
+  applenotes: m.shell_import_hint_applenotes,
+  logseq: m.shell_import_hint_logseq,
+  roam: m.shell_import_hint_roam,
 };
 
 /** What an import of `format` makes in the workspace named `workspace`. */

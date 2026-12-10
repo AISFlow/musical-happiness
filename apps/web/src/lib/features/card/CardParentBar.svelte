@@ -94,7 +94,7 @@
                 onOpenCard(ancestor.id);
               }}
             >
-              <CardNumber number={ancestor.number} />
+              <CardNumber number={ancestor.number} cardKey={ancestor.cardKey} />
               {#if ancestor.fields.icon}
                 <span class="shrink-0" aria-hidden="true">{ancestor.fields.icon}</span>
               {/if}
@@ -105,7 +105,7 @@
               data-parent-crumb={ancestor.id}
               class="inline-flex max-w-56 min-w-0 items-center gap-1 px-1.5 py-0.5 text-foreground"
             >
-              <CardNumber number={ancestor.number} />
+              <CardNumber number={ancestor.number} cardKey={ancestor.cardKey} />
               {#if ancestor.fields.icon}
                 <span class="shrink-0" aria-hidden="true">{ancestor.fields.icon}</span>
               {/if}
@@ -162,7 +162,7 @@
             onPick={(item: CardSummary) => void setParent(item.id)}
           >
             {#snippet row(item: CardSummary)}
-              <CardNumber number={item.number} />
+              <CardNumber number={item.number} cardKey={item.cardKey} />
               {#if item.fields.icon}
                 <span class="shrink-0" aria-hidden="true">{item.fields.icon}</span>
               {/if}

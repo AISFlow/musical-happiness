@@ -99,6 +99,12 @@ describe('the import formats', () => {
       'linear',
       'github',
       'asana',
+      'evernote',
+      'keep',
+      'bear',
+      'applenotes',
+      'logseq',
+      'roam',
     ]);
     for (const format of IMPORT_FORMATS) {
       expect(ACCEPT_BY_FORMAT[format]).not.toBe('');
@@ -132,7 +138,7 @@ describe('the import formats', () => {
       await fireEvent.change(field);
       await settle();
       await tick();
-      expect(spy).toHaveBeenCalledWith(file, one.format);
+      expect(spy).toHaveBeenCalledWith(file, one.format, { grouping: undefined });
       expect(screen.getByTestId('import-counts')).toHaveTextContent(/Cards: 4/);
     },
   );

@@ -24,6 +24,7 @@
   import PencilIcon from '@lucide/svelte/icons/pencil';
   import RepeatIcon from '@lucide/svelte/icons/repeat';
 
+  import CardNumber from '$lib/components/card-number/CardNumber.svelte';
   import PickList from '$lib/components/pick-list/PickList.svelte';
   import PickerSurface from '$lib/components/picker-surface/PickerSurface.svelte';
   import type { Presentation } from '$lib/components/picker-surface/presentation.ts';
@@ -97,6 +98,7 @@
 
   const untitled = (card: Card | undefined): string => card?.title || m['KanbanCard.untitled']();
   const titleOf = (id: string): string => untitled(cards.get(id));
+  const keyOf = (id: string): string | undefined => cards.get(id)?.cardKey;
 
   /** The picked links whose cards are there, each card once in order; never the card itself. */
   const shownLinks = $derived(
@@ -127,7 +129,11 @@
     const collator = new Intl.Collator(locale);
     return [...cards.values()]
       .filter((card) => card.id !== cardId)
-      .map((card) => ({ card, title: untitled(card), folded: foldCase(untitled(card)) }))
+      .map((card) => ({
+        card,
+        title: untitled(card),
+        folded: foldCase(card.cardKey ? `${card.cardKey} ${untitled(card)}` : untitled(card)),
+      }))
       .sort(
         (first, second) =>
           collator.compare(first.title, second.title) || (first.card.id < second.card.id ? -1 : 1),
@@ -269,6 +275,9 @@
           onOpenCard(id);
         }}
       >
+        {#if keyOf(id)}
+          <CardNumber number={cards.get(id)?.number} cardKey={keyOf(id)} />
+        {/if}
         <span class="truncate">{titleOf(id)}</span>
         {#if badge !== ''}
           <span
@@ -287,6 +296,9 @@
         data-loop={onLoop(id) ? '' : undefined}
         class={chipClass}
       >
+        {#if keyOf(id)}
+          <CardNumber number={cards.get(id)?.number} cardKey={keyOf(id)} />
+        {/if}
         <span class="truncate">{titleOf(id)}</span>
         {#if badge !== ''}
           <span
@@ -374,6 +386,9 @@
           }}
         >
           {#snippet row(card: Card)}
+            {#if card.cardKey}
+              <CardNumber number={card.number} cardKey={card.cardKey} />
+            {/if}
             <span class="truncate">{untitled(card)}</span>
           {/snippet}
         </PickList>

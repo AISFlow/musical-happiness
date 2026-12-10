@@ -303,10 +303,13 @@ async fn the_paths_from_before_the_workspace_are_not_there() {
     // `/blocks/{blockId}/inline-threads` (listInlineCommentThreads,
     // createInlineCommentThread, createInlineCommentMessage, patchInlineCommentMessage,
     // deleteInlineCommentMessage, resolveInlineCommentThread, reopenInlineCommentThread),
-    // and 134 with page appearances and bookmark unfurl (getAppearance, putAppearance,
-    // deleteAppearance, uploadAppearanceCover, getAppearanceCover, unfurlBookmark).
+    // 134 with page appearances and bookmark unfurl (getAppearance, putAppearance,
+    // deleteAppearance, uploadAppearanceCover, getAppearanceCover, unfurlBookmark), and
+    // 140 with a board's card templates (listBoardCardTemplates, createBoardCardTemplate,
+    // getBoardCardTemplate, updateBoardCardTemplate, deleteBoardCardTemplate,
+    // instantiateBoardCardTemplate).
     assert_eq!(
-        count, 134,
+        count, 140,
         "the operations that moved or came after under the workspace, and the two that went"
     );
     assert!(violations.is_empty(), "{}", violations.join("\n"));

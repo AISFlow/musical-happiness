@@ -196,7 +196,7 @@
               onPick={(item: CardSummary) => void attachExisting(item.id)}
             >
               {#snippet row(item: CardSummary)}
-                <CardNumber number={item.number} />
+                <CardNumber number={item.number} cardKey={item.cardKey} />
                 {#if item.fields.icon}
                   <span class="shrink-0" aria-hidden="true">{item.fields.icon}</span>
                 {/if}
@@ -258,7 +258,7 @@
                   onOpenCard(child.id);
                 }}
               >
-                <CardNumber number={child.number} />
+                <CardNumber number={child.number} cardKey={child.cardKey} />
                 {#if child.fields.icon}
                   <span class="shrink-0" aria-hidden="true">{child.fields.icon}</span>
                 {/if}
@@ -268,7 +268,7 @@
               </button>
             {:else}
               <span class="flex min-h-7 min-w-0 flex-1 items-center gap-1.5">
-                <CardNumber number={child.number} />
+                <CardNumber number={child.number} cardKey={child.cardKey} />
                 {#if child.fields.icon}
                   <span class="shrink-0" aria-hidden="true">{child.fields.icon}</span>
                 {/if}

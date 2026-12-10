@@ -22,6 +22,7 @@
   import LazyView from './LazyView.svelte';
   import NotificationsHost from './NotificationsHost.svelte';
   import type { Router } from './router.svelte.ts';
+  import WorkspaceAiHost from './WorkspaceAiHost.svelte';
   import WorkspaceSearch from './WorkspaceSearch.svelte';
 
   interface Props {
@@ -46,9 +47,14 @@
   }: Props = $props();
 
   const keys = shortcutsKeysLabel();
+  let aiHost = $state<{ openAi: (seedQuery?: string, from?: HTMLElement) => boolean }>();
   const canShowShortcuts = $derived(
     onOpenShortcuts !== undefined && workspace.entered === 'ready' && workspace.info !== undefined,
   );
+
+  function askWorkspaceAi(query?: string): void {
+    aiHost?.openAi(query);
+  }
 
   function warmShortcuts(): void {
     if (!canShowShortcuts) return;
@@ -63,7 +69,8 @@
     {/snippet}
   </LazyView>
 {/if}
-<WorkspaceSearch {workspace} {router} />
+<WorkspaceSearch {workspace} {router} onAskAi={askWorkspaceAi} />
+<WorkspaceAiHost bind:this={aiHost} {workspace} {router} />
 <NotificationsHost {workspace} {router} />
 {#if canShowShortcuts}
   <IconButton

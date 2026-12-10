@@ -26,7 +26,7 @@ use super::registry::{
 use crate::app::import::ImportOptions;
 use crate::app::import::archive::open_archive;
 use crate::app::import::bundle::{SafeBundle, read_bounded_file};
-use crate::app::import::staged::StagedContainer;
+use crate::app::import::staged::{FileOrigin, StagedContainer};
 use crate::app::import::staged_authors::normalize_dup_title;
 use crate::app::import::summary::{BundleLimits, ImportSummary, ImportWarningCode};
 use crate::app::{App, Slot};
@@ -241,7 +241,7 @@ async fn commit_trello(
         ..ImportOptions::default()
     };
     let summary = app
-        .commit_staged_archive(staged, None, &options, &limits)
+        .commit_staged_archive(staged, FileOrigin::Nowhere, &options, &limits)
         .await?;
     Ok((
         MigrationSummary::from_import(MigrationFormat::Trello, summary),
@@ -287,7 +287,7 @@ async fn commit_bundle(
         ..ImportOptions::default()
     };
     let summary = app
-        .commit_staged_archive(staged, Some(&bundle), &options, &limits)
+        .commit_staged_archive(staged, FileOrigin::Bundle(&bundle), &options, &limits)
         .await?;
     Ok((MigrationSummary::from_import(format, summary), product))
 }

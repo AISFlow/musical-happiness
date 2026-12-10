@@ -256,6 +256,8 @@ impl Named {
             ("{automationId}", &self.automation),
             ("{cardId}", &self.card),
             ("{fsrsCardId}", &self.fsrs_card),
+            // A card template never made: the board's, as an editor's or not.
+            ("{templateId}", "a-template-never-made"),
             ("{catalogId}", &self.catalog),
             ("{readerFeedId}", &self.reader.feed),
             ("{readerItemId}", self.reader.item_of(&template)),

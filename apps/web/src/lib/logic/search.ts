@@ -1,28 +1,41 @@
 /** The search box of a view: which cards mention the text. */
-import { cardNumberOf } from './card-numbers.ts';
+import { cardNumberOf, formatCardKey, parseCardKeyQuery } from './card-numbers.ts';
 import { foldCase } from './text.ts';
 import { cardProperties, plainPropertyValue, type Card, type PropertyTemplate } from './wire.ts';
 
 /**
- * The cards whose title or one of whose property values contains the text,
- * without regard to case (see `foldCase`). A select or multi-select value is
- * searched by the labels of its options. Date and relation values are not searched.
- * A number (`12` or `#12`) finds the card with that number too.
+ * The cards whose title, unique card key (`LAB-42` / `#LAB-42`), card number (`12` / `#12`),
+ * or one of whose property values contains the text, without regard to case (see `foldCase`).
  */
 export function searchFilterCards(
   cards: readonly Card[],
   templates: readonly PropertyTemplate[],
   searchText: string,
+  boardPrefix?: string | null,
 ): Card[] {
   const needle = foldCase(searchText);
   if (!needle) return cards.slice();
   const numbered = cardNumberOf(searchText);
+  const keyQuery = parseCardKeyQuery(searchText);
   const mentions = (text: string | undefined): boolean =>
     text !== undefined && foldCase(text).includes(needle);
 
   return cards.filter((card) => {
     if (mentions(card.title)) return true;
     if (numbered !== undefined && card.number === numbered) return true;
+    const key = card.cardKey ?? formatCardKey(boardPrefix, card.number);
+    if (key) {
+      if (keyQuery) {
+        const expectedPrefix = `${keyQuery.prefix}-`;
+        if (keyQuery.number !== undefined) {
+          if (key.toUpperCase() === `${expectedPrefix}${String(keyQuery.number)}`) return true;
+        } else if (key.toUpperCase().startsWith(expectedPrefix)) {
+          return true;
+        }
+      } else if (mentions(key)) {
+        return true;
+      }
+    }
 
     for (const [propertyId, value] of Object.entries(cardProperties(card))) {
       const template = templates.find((candidate) => candidate.id === propertyId);

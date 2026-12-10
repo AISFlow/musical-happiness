@@ -1,6 +1,6 @@
 //! The tests of the errors and the bodies they are reported with.
 
-use fvoci_model::{CardError, Category};
+use fvoci_model::{CardError, Category, ContainerError};
 
 use super::*;
 
@@ -147,6 +147,16 @@ fn a_pool_that_gives_no_connection_is_a_busy_database() {
         assert_eq!(body.reason.as_deref(), Some("database_busy"), "{how}");
         assert_eq!(body.detail, "the database is busy; try again", "{how}");
     }
+}
+
+/// A write whose boards were paired anew while it waited for them, on every attempt,
+/// wrote nothing: it is in the way of nothing the client did wrong, and may be sent again.
+#[test]
+fn a_write_whose_boards_were_paired_while_it_waited_is_a_conflict() {
+    let (status, body) = reported(StoreError::PairingsChanged);
+    assert_eq!(status, 409);
+    assert_eq!(body.problem_type, "/problems/conflict");
+    assert!(body.detail.contains("paired anew"), "{}", body.detail);
 }
 
 #[test]

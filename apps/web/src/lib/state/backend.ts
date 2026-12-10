@@ -78,6 +78,7 @@ import type { AssistantOfBackend } from './assistant.ts';
 import type { TrashReads } from './trash-reads.ts';
 import type { TripsOfBackend } from './trip-types.ts';
 import type { BoardAutomationsOfBackend } from './board-automation-types.ts';
+import type { BoardCardTemplatesOfBackend } from './board-card-template-types.ts';
 import type { BoardFormsOfBackend } from './board-form-types.ts';
 import type { BookingsOfBackend } from './booking-types.ts';
 import type { ComputedOfBackend } from './computed-types.ts';
@@ -120,6 +121,7 @@ export type * from './import-types.ts';
 export type * from './migration-types.ts';
 export type * from './spreadsheet-import-types.ts';
 export type * from './synced-block-types.ts';
+export type * from './board-card-template-types.ts';
 export * from './problems.ts';
 
 /**
@@ -170,6 +172,7 @@ export interface Backend
     PrivacyOfBackend,
     TripsOfBackend,
     BoardFormsOfBackend,
+    BoardCardTemplatesOfBackend,
     BoardAutomationsOfBackend,
     ComputedOfBackend,
     BookingsOfBackend,

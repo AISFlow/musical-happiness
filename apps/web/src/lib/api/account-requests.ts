@@ -25,6 +25,7 @@ import type {
   UserOrganization,
   WorkspaceInfo,
 } from '../state/backend.ts';
+import type { BoardCardTemplates } from '../state/board-card-template-types.ts';
 
 import { safeOidcAuthorizationUrl } from '../state/oidc.ts';
 import type { OrgDeletion } from '../state/security.ts';
@@ -84,6 +85,12 @@ export class AccountRequests {
   readonly syncedBlocks = lazyClient<SyncedBlocks>(() =>
     import('./synced-blocks.ts').then(
       ({ ServerSyncedBlocks }) => new ServerSyncedBlocks(this.#http),
+    ),
+  );
+  /** The card templates of boards, fetched as their own chunk the first time (`board-card-templates.ts`). */
+  readonly boardCardTemplates = lazyClient<BoardCardTemplates>(() =>
+    import('./board-card-templates.ts').then(
+      ({ ServerBoardCardTemplates }) => new ServerBoardCardTemplates(this.#http),
     ),
   );
   #userId: string | undefined;

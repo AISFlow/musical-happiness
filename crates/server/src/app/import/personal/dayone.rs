@@ -13,6 +13,7 @@ use super::dayone_journal::read_dayone_json_entries;
 use super::dayone_photos::PhotoCatalog;
 use crate::app::import::bundle::SafeBundle;
 use crate::app::import::markdown_nodes::BodyBudget;
+use crate::app::import::staged::FileOrigin;
 use crate::app::import::staged_blobs::StagedBlobs;
 use crate::app::import::summary::{BundleLimits, ImportFormat, ImportSummary};
 use crate::app::{App, Changes};
@@ -77,9 +78,9 @@ pub(super) async fn import_dayone_zip(
         return Ok(summary);
     }
 
-    let staged_blobs = StagedBlobs::stream_bundle_files(
+    let staged_blobs = StagedBlobs::stream_files(
         app,
-        Some(&bundle),
+        FileOrigin::Bundle(&bundle),
         &mut prepared_files,
         flat_limits.max_file_bytes,
     )

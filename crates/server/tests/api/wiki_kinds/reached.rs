@@ -4,6 +4,14 @@
 
 use fvoci_model::{ContainerKind, ContainerKinds};
 
+/// `path` with the parameters of what no test makes, a paper's citation and a board's
+/// card template, filled with an identifier that names nothing.
+pub(super) fn never_made(path: &str) -> String {
+    const NOTHING: &str = "0190c0de-0000-7000-8000-000000000000";
+    path.replace("{citationId}", NOTHING)
+        .replace("{templateId}", NOTHING)
+}
+
 /// The set of container kinds an operation reaches by what it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Reaches(ContainerKinds);
@@ -154,6 +162,13 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("getBoardComputed", Reaches::BOARDS),
     ("previewBoardFormula", Reaches::BOARDS),
     ("createBookingPage", Reaches::BOARDS),
+    // Its card templates.
+    ("listBoardCardTemplates", Reaches::BOARDS),
+    ("createBoardCardTemplate", Reaches::BOARDS),
+    ("getBoardCardTemplate", Reaches::BOARDS),
+    ("updateBoardCardTemplate", Reaches::BOARDS),
+    ("deleteBoardCardTemplate", Reaches::BOARDS),
+    ("instantiateBoardCardTemplate", Reaches::BOARDS),
     ("getCardFormConsent", Reaches::BOARDS),
     ("moveBoardView", Reaches::BOARDS),
     ("duplicateBoardView", Reaches::BOARDS),
@@ -179,6 +194,7 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("deleteCardAttachment", Reaches::BOARDS),
     ("restoreCardAttachment", Reaches::BOARDS),
     ("batchPatchCards", Reaches::BOARDS),
+    ("aiAutofillBoard", Reaches::BOARDS),
     ("revertCards", Reaches::BOARDS),
     ("getBoardCardPreviews", Reaches::BOARDS),
     ("getBoardViews", Reaches::BOARDS),
