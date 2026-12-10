@@ -13,25 +13,26 @@
 //! medium past [`MAX_CARD_MEDIA`] of a card, whose name no file may have or that is
 //! larger than the organization's largest file.
 
+mod copy;
 mod media;
 mod schedule;
 
 use std::collections::{HashMap, HashSet};
-use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use fvoci_anki_collection::{Card, Collection, Limits, ReadError, Reader, card_sides};
+use fvoci_anki_collection::{Card, Collection, ReadError, Reader, card_sides};
 use fvoci_model::first_chars;
 use fvoci_model::fsrs::{
     CreateFsrsCard, FSRS_CARD_TEXT_MAX_CHARS, FSRS_MAX_TAGS, FSRS_TAG_MAX_CHARS, FsrsCardKind,
     FsrsSnapshot, NewFsrsCard,
 };
 
+use self::copy::{read_copy, write_copy};
 pub(crate) use self::media::keep_media_shown;
-use self::media::{media_map, stage_media};
+use self::media::stage_media;
 use self::schedule::anki_schedule;
-use super::bundle::{BundleBudget, BundleEntry, SafeBundle, stream_decompress};
+use super::bundle::{BundleEntry, SafeBundle};
 use super::bundle_stream::parse_timeout_error;
 use super::staged::StagedFile;
 use super::summary::{BundleLimits, ImportSummary, ImportWarningCode};
@@ -165,44 +166,41 @@ async fn draft_package(
     let copied = copy.clone();
     // The copy holds the guard of its directory, made before the directory is: a request
     // dropped while the copy waits for a blocking thread, or runs, leaves the directory to
-    // the guard once the copy has ended, never to a removal that comes first.
-    let guard = tokio::task::spawn_blocking(move || {
+    // the guard once the copy has ended, never to a removal that comes first. The guard
+    // comes back with the copy, written or not, to be removed before the answer.
+    let (guard, written) = tokio::task::spawn_blocking(move || {
         let guard = Doomed::directory(work.clone());
-        std::fs::create_dir_all(&work)
-            .map_err(|e| AppError::internal(format_args!("cannot create anki work dir: {e}")))?;
-        let mut opened = opened;
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&copied)
-            .map_err(|e| AppError::internal(format_args!("cannot create collection copy: {e}")))?;
-        let mut out = BufWriter::new(file);
-        let mut budget = BundleBudget::default();
-        stream_decompress(
-            &mut opened,
-            entry_index,
-            max_collection_bytes,
-            &bundle_limits,
-            Some(deadline),
-            &mut budget,
-            &mut out,
-        )?;
-        out.into_inner()
-            .map(drop)
-            .map_err(|e| AppError::internal(format_args!("cannot write collection copy: {e}")))?;
-        Ok::<_, AppError>(guard)
+        let write = move || {
+            std::fs::create_dir_all(&work).map_err(|e| {
+                AppError::internal(format_args!("cannot create anki work dir: {e}"))
+            })?;
+            write_copy(
+                opened,
+                &copied,
+                entry_index,
+                &bundle_limits,
+                max_collection_bytes,
+                deadline,
+            )
+        };
+        (guard, write())
     })
     .await
-    .map_err(|e| AppError::internal(format_args!("collection copy worker failed: {e}")))??;
-    let read = read_copy(
-        reader,
-        bundle,
-        &copy,
-        limits,
-        deadline,
-        max_collection_bytes,
-    )
-    .await;
+    .map_err(|e| AppError::internal(format_args!("collection copy worker failed: {e}")))?;
+    let read = match written {
+        Ok(()) => {
+            read_copy(
+                reader,
+                bundle,
+                &copy,
+                limits,
+                deadline,
+                max_collection_bytes,
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    };
     // Removed before anything is answered, whatever the answer; a dropped request leaves
     // it to the guard.
     guard.remove().await;
@@ -216,30 +214,6 @@ async fn draft_package(
     .await
     .map_err(|e| AppError::internal(format_args!("collection worker failed: {e}")))??;
     Ok((deck, media_names))
-}
-
-/// The package's media map and the collection at `copy`, read by `reader` within the
-/// deadline.
-async fn read_copy(
-    reader: &Reader,
-    bundle: &SafeBundle,
-    copy: &Path,
-    limits: &BundleLimits,
-    deadline: Instant,
-    max_collection_bytes: u64,
-) -> Result<(Collection, HashMap<String, String>), AppError> {
-    let media_names = media_map(bundle, deadline).await?;
-    let deck_limits = Limits {
-        collection_bytes: max_collection_bytes
-            .try_into()
-            .unwrap_or(Limits::default().collection_bytes),
-        ..Limits::default()
-    };
-    let collection = reader
-        .read(copy, &deck_limits, deadline)
-        .await
-        .map_err(|error| read_error(error, deadline, limits.parse_timeout))?;
-    Ok((collection, media_names))
 }
 
 /// What the member is told of a collection that was not read: no room in the memory
