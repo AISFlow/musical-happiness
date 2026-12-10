@@ -2851,7 +2851,7 @@
   "org_embeddings_model_placeholder": "제공자의 기본 모델",
   "org_embeddings_endpoint": "엔드포인트(HTTPS, OpenAI 호환)",
   "org_embeddings_key": "API 키",
-  "org_embeddings_key_stored": "{hint}로 끝나는 키가 저장되어 있습니다. 다시 보여 주지 않습니다.",
+  "org_embeddings_key_stored": "저장된 키가 있습니다(끝: {hint}). 키는 다시 표시되지 않습니다.",
   "org_embeddings_key_none": "저장된 키가 없습니다.",
   "org_embeddings_key_new": "새 키",
   "org_embeddings_key_remove": "저장된 키 지우기",
