@@ -405,3 +405,27 @@ async fn a_diarys_office_files_are_never_queued_or_found() {
     assert_eq!(found["hits"], json!([]), "{found}");
     ts.teardown().await;
 }
+
+/// An office document's passages are found by the workspace's one search as a paper
+/// (26A, as merge train 8 put the two together), and not once its file is in the Trash.
+#[tokio::test]
+async fn the_one_search_finds_an_office_document_and_not_from_the_trash() {
+    let ts = crate::content_search::started().await;
+    let (alice, org_id) = resolve_test_org_id(&ts).await;
+    let token = dav_token(&ts, &org_id).await;
+    let ids = (org_id.as_str(), alice.as_str());
+    let files = [("minutes.docx", build_simple_docx(&["형태소 색인 회의록"]))];
+    put_and_settle(&ts, &token, ids, &files).await;
+    let ask = [("q", "색인"), ("scope", "papers")];
+    let search = crate::content_search::search_with;
+    let found: Vec<Value> = search(&ts.client, TEST_WS, &ask).await.ok_json();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["kind"], "paper", "{found:?}");
+    dav(&ts, &token, "DELETE", "/dav/personal/minutes.docx", &[]).await;
+    let found: Vec<Value> = search(&ts.client, TEST_WS, &ask).await.ok_json();
+    assert!(
+        found.is_empty(),
+        "a file in the Trash is not found: {found:?}"
+    );
+    ts.teardown().await;
+}
