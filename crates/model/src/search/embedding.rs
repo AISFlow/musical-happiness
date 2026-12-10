@@ -9,8 +9,15 @@
 //! 1024` and Voyage's `voyage-3*` alike: a change of model changes no column.
 
 mod chunk;
+mod wire;
 
-pub use chunk::{Chunk, MAX_CHUNK_TOKENS, MAX_CHUNKS, TokenUnit, chunks};
+pub use chunk::{
+    Chunk, MAX_CHUNK_TOKENS, MAX_CHUNKS, MAX_QUERY_TOKENS, TokenUnit, chunks, query_text,
+};
+pub use wire::{
+    EmbeddingsProgress, EmbeddingsServing, OrgEmbeddingsChange, OrgEmbeddingsTestResult,
+    OrgEmbeddingsView, SimilarPapers, VectorsUsed,
+};
 
 use std::fmt;
 

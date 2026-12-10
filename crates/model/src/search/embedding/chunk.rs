@@ -15,6 +15,10 @@ use unicode_normalization::UnicodeNormalization as _;
 /// The most tokens a chunk is: what the self-hosted lane's batch (`-ub 512`) takes whole.
 pub const MAX_CHUNK_TOKENS: usize = 512;
 
+/// The most tokens of what is typed, as it is sent: what the self-hosted query lane's
+/// batch (`-ub 256`) takes whole.
+pub const MAX_QUERY_TOKENS: usize = 256;
+
 /// The most chunks of one source: what is past them is not embedded (about 16,000
 /// characters of a block, a file or a page of the library for `bge-m3`).
 pub const MAX_CHUNKS: usize = 32;
@@ -25,6 +29,9 @@ const ADDED_TOKENS: usize = 4;
 
 /// The units of a chunk: [`MAX_CHUNK_TOKENS`] less what a tokenizer adds.
 const CHUNK_UNITS: usize = MAX_CHUNK_TOKENS - ADDED_TOKENS;
+
+/// The units of what is typed: [`MAX_QUERY_TOKENS`] less what a tokenizer adds.
+const QUERY_UNITS: usize = MAX_QUERY_TOKENS - ADDED_TOKENS;
 
 /// What one token of a model's tokenizer covers at least.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +78,19 @@ impl Chunk {
 /// chunk cut where it must be. A text of no word has none.
 #[must_use]
 pub fn chunks(text: &str, unit: TokenUnit) -> Vec<Chunk> {
+    cut(text, unit, CHUNK_UNITS, MAX_CHUNKS)
+}
+
+/// What is typed, `text`, as it is sent for a query's vector: made uniform as a chunk
+/// is, and cut past [`MAX_QUERY_TOKENS`] tokens of a model whose tokens cover a `unit`
+/// at least. `None` for no word.
+#[must_use]
+pub fn query_text(text: &str, unit: TokenUnit) -> Option<Chunk> {
+    cut(text, unit, QUERY_UNITS, 1).into_iter().next()
+}
+
+/// `text` in at most `most` pieces of at most `units` units each, as [`chunks`] says.
+fn cut(text: &str, unit: TokenUnit, units: usize, most: usize) -> Vec<Chunk> {
     let uniform: String = text
         .nfkc()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -79,13 +99,13 @@ pub fn chunks(text: &str, unit: TokenUnit) -> Vec<Chunk> {
     let mut current = String::new();
     let mut used = 0;
     for word in uniform.split_whitespace() {
-        for piece in pieces(word, unit) {
+        for piece in pieces(word, unit, units) {
             let cost = unit.of(piece);
             let joined = if current.is_empty() { cost } else { cost + 1 };
-            if used + joined > CHUNK_UNITS {
+            if used + joined > units {
                 chunks.push(Chunk(std::mem::take(&mut current)));
                 used = 0;
-                if chunks.len() == MAX_CHUNKS {
+                if chunks.len() == most {
                     return chunks;
                 }
             }
@@ -103,14 +123,14 @@ pub fn chunks(text: &str, unit: TokenUnit) -> Vec<Chunk> {
     chunks
 }
 
-/// `word` in pieces of at most [`CHUNK_UNITS`] units each, cut between characters.
-fn pieces(word: &str, unit: TokenUnit) -> Vec<&str> {
+/// `word` in pieces of at most `units` units each, cut between characters.
+fn pieces(word: &str, unit: TokenUnit, units: usize) -> Vec<&str> {
     let mut pieces = Vec::new();
     let mut start = 0;
     let mut used = 0;
     for (at, c) in word.char_indices() {
         let cost = unit.of_char(c);
-        if used + cost > CHUNK_UNITS {
+        if used + cost > units {
             pieces.push(&word[start..at]);
             start = at;
             used = 0;
@@ -172,6 +192,24 @@ mod tests {
             [Chunk("a b c".to_owned())]
         );
         assert_eq!(chunks(" \n ", TokenUnit::Char), []);
+    }
+
+    #[test]
+    fn what_is_typed_is_cut_to_the_query_lanes_bound() {
+        let long = "환불 ".repeat(400);
+        for unit in [TokenUnit::Char, TokenUnit::Byte] {
+            let cut = query_text(&long, unit).expect("words");
+            assert!(
+                unit.of(cut.as_str()) + ADDED_TOKENS <= MAX_QUERY_TOKENS,
+                "{unit:?}"
+            );
+            assert!(cut.as_str().starts_with("환불 환불"), "{unit:?}");
+        }
+        assert_eq!(
+            query_text(" 환불\t규정 ", TokenUnit::Char),
+            Some(Chunk("환불 규정".to_owned()))
+        );
+        assert_eq!(query_text("  ", TokenUnit::Char), None);
     }
 
     #[test]
