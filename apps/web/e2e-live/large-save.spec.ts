@@ -92,7 +92,8 @@ test('a card’s value past 64 KiB waits for room, kept as written, and is store
   const held = [await holding(base, cookie, boards), await holding(base, cookie, boards)];
   try {
     // The two hold the account's permits once the server has read past 64 KiB of each.
-    const large = JSON.stringify({ title: 'padded', pad: 'x'.repeat(70 * 1024) });
+    // An array, which no route takes as a board: read, it makes nothing.
+    const large = JSON.stringify(['x'.repeat(70 * 1024)]);
     await expect
       .poll(async () => (await api.post(boards, { data: large })).status(), { timeout: 10_000 })
       .toBe(429);
@@ -124,12 +125,15 @@ test('a card’s value past 64 KiB waits for room, kept as written, and is store
     await expect.poll(note, { timeout: 120_000 }).toBe(text);
     await expect(property(page, 'Note').locator('input')).toHaveValue(text);
     await expect(page.locator('[data-problem]')).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByTestId('card-dialog')).toBeVisible();
+    await expect(property(page, 'Note').locator('input')).toHaveValue(
+      /2599번째 줄의 현장 메모입니다\.$/u,
+    );
   } finally {
     for (const socket of held) socket.destroy();
+    // The workspace is every live test's: nothing of this one stays in it.
+    await api.delete(`/api/v1/w/${board.workspaceId}/containers/${board.boardId}`);
+    await api.delete(`/api/v1/w/${board.workspaceId}/trash/containers/${board.boardId}`);
   }
-  await page.reload();
-  await expect(page.getByTestId('card-dialog')).toBeVisible();
-  await expect(property(page, 'Note').locator('input')).toHaveValue(
-    /2599번째 줄의 현장 메모입니다\.$/u,
-  );
 });

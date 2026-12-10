@@ -12,7 +12,7 @@
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { humanFileSize } from '$lib/logic/format.ts';
-  import { importRefused } from '$lib/state/import-refusal.ts';
+  import { importRefused, largeSaveRefused } from '$lib/state/refusal-lines.ts';
   import type { Problem, Workspace } from '$lib/state/workspace.svelte.ts';
 
   let { workspace }: { workspace: Workspace } = $props();
@@ -31,8 +31,8 @@
     // A large body the server did not read for room or pace, sent again for a
     // while first (`large-bodies.ts`): the change is still where it was written,
     // and the reader is told so, not why the server had no room.
-    if (error?.reason === 'large_bodies_busy') return m.app_problem_large_bodies_busy();
-    if (error?.reason === 'request_too_slow') return m.app_problem_request_too_slow();
+    const large = largeSaveRefused(error);
+    if (large !== undefined) return large;
     if (error?.status === 507 || error?.reason === 'storage_full') {
       return m.app_problem_storage_full();
     }

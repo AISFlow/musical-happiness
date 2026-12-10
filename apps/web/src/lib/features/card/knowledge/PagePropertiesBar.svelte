@@ -19,6 +19,7 @@
     type PropertyKind,
   } from '$lib/state/knowledge-types.ts';
   import { isBackendError } from '$lib/state/problems.ts';
+  import { largeSaveRefused } from '$lib/state/refusal-lines.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Badge } from '$lib/ui/badge/index.js';
   import { Button } from '$lib/ui/button/index.js';
@@ -173,7 +174,8 @@
       kept = await (container ? container.writeJoined(run) : run());
       editing = false;
     } catch (error) {
-      problem = m.knowledge_not_saved({ detail: detailOf(error) });
+      // A large save the server did not read is told plainly; the form stays, as written.
+      problem = largeSaveRefused(error) ?? m.knowledge_not_saved({ detail: detailOf(error) });
     } finally {
       saving = false;
     }

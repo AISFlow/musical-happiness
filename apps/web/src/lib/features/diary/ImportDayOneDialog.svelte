@@ -7,7 +7,7 @@
   import { isBackendError } from '$lib/state/backend.ts';
   import type { DiaryStore } from '$lib/state/diary.svelte.ts';
   import { whileHere } from '$lib/state/here.ts';
-  import { importRefused } from '$lib/state/import-refusal.ts';
+  import { importRefused } from '$lib/state/refusal-lines.ts';
   import type { ImportSummary } from '$lib/state/import-types.ts';
   import type { BackendError } from '$lib/state/problems.ts';
   import { Button } from '$lib/ui/button/index.js';
