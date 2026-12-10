@@ -29,14 +29,7 @@ export const HITS_ASKED = 20;
 
 /** Where the search looks, as the reader chooses it: everywhere, or one of the places. */
 export type SearchChip =
-  | 'all'
-  | 'boards'
-  | 'wikis'
-  | 'journals'
-  | 'units'
-  | 'entries'
-  | 'papers'
-  | 'files';
+  'all' | 'boards' | 'wikis' | 'journals' | 'units' | 'entries' | 'papers' | 'files';
 
 /** What each chip asks the search for. */
 const ASK_OF_CHIP: Readonly<Record<SearchChip, Pick<SearchAsk, 'scope' | 'kind'>>> = {
