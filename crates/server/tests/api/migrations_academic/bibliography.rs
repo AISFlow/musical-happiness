@@ -191,6 +191,64 @@ async fn two_works_without_a_doi_whose_generated_keys_meet_are_two_items_from_en
     ts.teardown().await;
 }
 
+#[tokio::test]
+async fn a_key_a_source_gives_never_takes_the_item_of_a_key_generated_from_enw_ris_or_bibtex() {
+    let ts = Setup::native().start().await.init_basic().await;
+    // Three works with no DOI and no key of their source's: each key is generated.
+    let generated = "TY  - JOUR\nAU  - LeCun, Yann\nTI  - Deep learning\nPY  - 2015\nER  -\n\
+                     TY  - JOUR\nAU  - Hinton, Geoffrey\nTI  - Capsule networks\nPY  - 2017\nER  -\n\
+                     TY  - JOUR\nAU  - Bengio, Yoshua\nTI  - Learning deep architectures\nPY  - 2009\nER  -\n";
+    let upload_id = upload(&ts.client, "generated.ris", generated.as_bytes()).await;
+    commit(&ts.client, &json!({ "uploadId": upload_id })).await;
+    // Other works, each giving one of those keys as its own: EndNote's `%F`, RIS's
+    // `ID` and BibTeX's key.
+    let given = [
+        (
+            "given.enw",
+            "%0 Journal Article\n%A Schmidhuber, Jurgen\n%T Deep learning in neural networks\n%D 2015\n%F lecun2015deep\n",
+        ),
+        (
+            "given.ris",
+            "TY  - JOUR\nAU  - Sabour, Sara\nTI  - Dynamic routing between capsules\nPY  - 2017\nID  - hinton2017capsule\nER  -\n",
+        ),
+        (
+            "given.bib",
+            "@article{bengio2009learning,\n  title = {Greedy layer-wise training},\n  author = {Lamblin, Pascal},\n  year = {2009}\n}\n",
+        ),
+    ];
+    for (name, text) in given {
+        let upload_id = upload(&ts.client, name, text.as_bytes()).await;
+        let committed = commit(&ts.client, &json!({ "uploadId": upload_id }))
+            .await
+            .value();
+        assert_eq!(
+            committed["summary"]["imported"]["references"], 1,
+            "{name}: an item of its own: {committed}"
+        );
+    }
+    let before = items_of(&ts).await;
+    assert_eq!(
+        before,
+        [
+            ("bengio2009learning", "Learning deep architectures"),
+            ("bengio2009learning-b", "Greedy layer-wise training"),
+            ("hinton2017capsule", "Capsule networks"),
+            ("hinton2017capsule-b", "Dynamic routing between capsules"),
+            ("lecun2015deep", "Deep learning"),
+            ("lecun2015deep-b", "Deep learning in neural networks"),
+        ]
+        .map(|(key, title)| (key.to_owned(), title.to_owned())),
+        "the generated keys' items keep their titles; the given keys, taken, are settled"
+    );
+    // Each file again updates its own item and adds none.
+    for (name, text) in given {
+        let upload_id = upload(&ts.client, name, text.as_bytes()).await;
+        commit(&ts.client, &json!({ "uploadId": upload_id })).await;
+    }
+    assert_eq!(items_of(&ts).await, before, "the same files again");
+    ts.teardown().await;
+}
+
 /// The member's library items as (citekey, title), by citekey.
 async fn items_of(ts: &crate::common::TestServer) -> Vec<(String, String)> {
     let listed = ts

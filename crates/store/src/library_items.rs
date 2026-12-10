@@ -9,9 +9,9 @@ use fvoci_model::dav::library_item::{
     LibraryAuthor, LibraryItem, LibraryVisibility, UpsertLibraryItem, ZoteroItemKey,
     ZoteroLibraryId,
 };
-use fvoci_model::paper::ParsedBibEntry;
+use fvoci_model::paper::{CitekeyOrigin, ParsedBibEntry};
 
-pub(crate) use self::plan::plan_bib_upserts;
+pub(crate) use self::plan::{HeldItem, plan_bib_upserts};
 use crate::Store;
 use crate::dav::tree;
 use crate::db::{FromRow, Id, LockRank, Row, RowLock, Scope};
@@ -20,7 +20,8 @@ use crate::error::StoreError;
 mod write;
 
 pub(crate) use write::{
-    hold_library_item_row_in_tx, hold_library_item_rows_in_tx, write_library_item_row_in_tx,
+    hold_library_item_row_in_tx, hold_library_item_rows_in_tx, write_bib_item_row_in_tx,
+    write_library_item_row_in_tx,
 };
 
 const LIBRARY_ITEM_COLUMNS: &str = "org_id, owner_id, library_id, item_key, visibility, \
@@ -90,6 +91,26 @@ impl FromRow for LibraryItem {
     }
 }
 
+impl FromRow for HeldItem {
+    /// An item read with [`LIBRARY_ITEM_COLUMNS`] and then `citekey_origin`.
+    fn from_row(row: &Row) -> Result<Self, StoreError> {
+        let origin = match row.text(15)?.as_str() {
+            "source" => CitekeyOrigin::Source,
+            "generated" => CitekeyOrigin::Generated,
+            other => {
+                return Err(StoreError::Corrupt {
+                    column: "citekey_origin",
+                    reason: format!("invalid origin {other:?}"),
+                });
+            }
+        };
+        Ok(Self {
+            item: LibraryItem::from_row(row)?,
+            origin,
+        })
+    }
+}
+
 /// Refuses what the item may not say: a field past its limit, a workspace its owner is
 /// no member of (a guest shares nothing), and a file that is not a resource of the
 /// item's space, or is Finder metadata. The node's tree is held first, so no `MOVE`
@@ -147,12 +168,13 @@ pub(crate) fn item_lock_key(owner_id: &str, library_id: ZoteroLibraryId, item_ke
 }
 
 /// The owner's items an entry of `entries` matches by key, DOI or the citekey its source
-/// named ([`ParsedBibEntry::source_citekey`]), unheld.
+/// named ([`ParsedBibEntry::source_citekey`]), unheld, each with where its own citekey
+/// came from.
 pub(crate) async fn bib_matches_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,
     entries: &[&ParsedBibEntry],
-) -> Result<Vec<LibraryItem>, StoreError> {
+) -> Result<Vec<HeldItem>, StoreError> {
     let mut dois: Vec<String> = Vec::new();
     let mut citekeys: Vec<&str> = Vec::new();
     let mut keys: Vec<&str> = Vec::new();
@@ -168,7 +190,7 @@ pub(crate) async fn bib_matches_in_tx(
     let mut sel = scope.sql([
         "SELECT ",
         LIBRARY_ITEM_COLUMNS,
-        " FROM library_items WHERE owner_id = ",
+        ", citekey_origin FROM library_items WHERE owner_id = ",
     ]);
     sel.bind(Id(owner_id)).push(" AND (item_key IN (");
     sel.bind_list(keys.iter().copied()).push(")");
@@ -191,31 +213,31 @@ pub(crate) async fn lock_existing_bib_matches_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,
     entries: &[&ParsedBibEntry],
-) -> Result<Vec<LibraryItem>, StoreError> {
+) -> Result<Vec<HeldItem>, StoreError> {
     let peek = bib_matches_in_tx(scope, owner_id, entries).await?;
     if peek.is_empty() {
         return Ok(Vec::new());
     }
     let mut lock_keys: Vec<String> = peek
         .iter()
-        .map(|it| item_lock_key(owner_id, it.library_id, it.item_key.as_str()))
+        .map(|held| item_lock_key(owner_id, held.item.library_id, held.item.item_key.as_str()))
         .collect();
     lock_keys.sort();
     let mut lock_sql = scope.sql([
         "SELECT ",
         LIBRARY_ITEM_COLUMNS,
-        " FROM library_items WHERE owner_id = ",
+        ", citekey_origin FROM library_items WHERE owner_id = ",
     ]);
     lock_sql
         .bind(Id(owner_id))
         .push(" AND (library_id, item_key) IN (");
-    for (idx, it) in peek.iter().enumerate() {
+    for (idx, held) in peek.iter().enumerate() {
         lock_sql
             .push_bind(
                 if idx == 0 { "(" } else { ", (" },
-                it.library_id.to_string(),
+                held.item.library_id.to_string(),
             )
-            .push_bind(", ", it.item_key.as_str())
+            .push_bind(", ", held.item.item_key.as_str())
             .push(")");
     }
     lock_sql
