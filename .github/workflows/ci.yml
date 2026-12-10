@@ -116,6 +116,21 @@ jobs:
       - name: S3 storage tests
         if: ${{ !cancelled() }}
         run: cargo xtask test --s3
+      # Cloudflare's local R2 (Wrangler, pinned in tools/r2-simulator) for the R2
+      # conformance tests. A simulator passing is not R2 passing: the run on a real
+      # bucket needs keys, which no workflow holds.
+      - name: Install Node, for the local R2
+        if: ${{ !cancelled() }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+          package-manager-cache: false
+      - name: Install pnpm, for the local R2
+        if: ${{ !cancelled() }}
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: R2 conformance tests on the local R2
+        if: ${{ !cancelled() }}
+        run: cargo xtask r2-simulator
       # What the jobs are cut for: four processors and 16 GB when this was written.
       - name: The runner's processors, memory and disk
         if: ${{ !cancelled() }}
