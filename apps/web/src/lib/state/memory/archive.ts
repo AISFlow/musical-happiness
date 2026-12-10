@@ -278,6 +278,11 @@ export async function readImportFile(
   if (format === 'trello') {
     return { ...(await readTrelloImport(file, workspaceId)), schedules: new Map() };
   }
+  if (format === 'ics' || format === 'todoist' || format === 'ticktick' || format === 'mstodo') {
+    const stem = file.name.replace(/\.(ics|ical|csv|json)$/i, '') || format.toUpperCase();
+    const board: Container = { ...createBoard(), workspaceId, title: stem };
+    return { containers: [board], blocks: [], schedules: new Map(), skipped: [] };
+  }
   const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
   if (head[0] !== 0x50 || head[1] !== 0x4b) fail(400, 'invalid zip archive');
   const title =
@@ -382,6 +387,7 @@ export function summarizeImport(
     cards: 0,
     pages: 0,
     units: 0,
+    entries: 0,
     comments: 0,
     files: 0,
     flashcards: 0,

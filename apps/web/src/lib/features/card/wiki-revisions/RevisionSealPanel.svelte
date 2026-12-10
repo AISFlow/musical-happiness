@@ -30,6 +30,7 @@
     resolveUser: (userId: string) => string;
     formatTime: (ms: number) => string;
     loadClient: () => Promise<WikiRevisions>;
+    writeJoined?: (<T>(write: () => Promise<T>) => Promise<T>) | undefined;
     onSealChanged: (seal: WikiRevisionSeal) => void;
   }
 
@@ -43,6 +44,7 @@
     resolveUser,
     formatTime,
     loadClient,
+    writeJoined,
     onSealChanged,
   }: Props = $props();
 
@@ -109,13 +111,17 @@
     return error instanceof Error && error.message ? error.message : m.app_problem_load();
   }
 
+  function runJoined<T>(write: () => Promise<T>): Promise<T> {
+    return writeJoined ? writeJoined(write) : write();
+  }
+
   async function createSeal(): Promise<void> {
     if (busy) return;
     busy = 'seal';
     errorText = undefined;
     try {
       const api = await loadClient();
-      const created = await api.seal(wikiId, pageId, version, sealNote.trim());
+      const created = await runJoined(() => api.seal(wikiId, pageId, version, sealNote.trim()));
       sealNote = '';
       onSealChanged(created);
       verifyTick += 1;
@@ -132,7 +138,9 @@
     errorText = undefined;
     try {
       const api = await loadClient();
-      const updated = await api.counterSign(wikiId, pageId, version, signOffNote.trim());
+      const updated = await runJoined(() =>
+        api.counterSign(wikiId, pageId, version, signOffNote.trim()),
+      );
       signOffNote = '';
       onSealChanged(updated);
       verifyTick += 1;

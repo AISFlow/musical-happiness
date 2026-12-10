@@ -45,10 +45,10 @@ pub const DEFAULT_BODY_VERSIONS_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// The version of [`body_version_editors`] rows for who wrote since the newest version.
 pub(crate) const PENDING: i64 = 0;
 
-/// The SQL condition that `column`, the type of a block, is one whose body is kept
-/// ([`fvoci_model::BlockType::WITH_ROOM`]).
+/// SQL predicate for [`fvoci_model::BlockType::WITH_ROOM`].
 pub(crate) fn with_room_sql(column: &'static str) -> SqlFragment {
-    SqlFragment::of(&[column, " IN ('card', 'page', 'entry', 'unit')"])
+    const ROOM_TYPES: &str = " IN ('card', 'page', 'entry', 'unit', 'journal_entry')";
+    SqlFragment::of(&[column, ROOM_TYPES])
 }
 
 /// A version kept of a card's body, without the body.

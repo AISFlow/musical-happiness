@@ -62,10 +62,13 @@ import type { RoutinesOfBackend } from './routine-types.ts';
 import type { LibraryOfBackend } from './library-types.ts';
 import type { VersionsOfFiles } from './file-versions.ts';
 import type { ImportOptions, ImportSummary } from './import-types.ts';
+import type { InlineCommentsOfBackend } from './inline-comments-types.ts';
+import type { JournalsOfBackend } from './journal-types.ts';
 import type { MarkdownOfBackend } from './markdown-types.ts';
 import type { MigrationsOfBackend } from './migration-types.ts';
 import type { NotificationsOfBackend } from './notification-types.ts';
 import type { PresenceOfContainers } from './presence.ts';
+import type { PublicSite } from './public-site.ts';
 import type { ReactionsOfBackend, WithReactions } from './reaction-types.ts';
 import type { OfBodies } from './references.ts';
 import type { SpreadsheetImportsOfBackend } from './spreadsheet-import-types.ts';
@@ -101,6 +104,7 @@ export { isCardBlock, isViewBlock, type Change, type ChangeListener } from './ch
 export type * from './category-types.ts';
 export type * from './wiki-types.ts';
 export type * from './diary-types.ts';
+export type * from './journal-types.ts';
 export type * from './course-types.ts';
 export {
   isOwnSpace,
@@ -140,6 +144,7 @@ export interface Backend
     WikisOfBackend,
     SpreadsheetImportsOfBackend,
     DiariesOfBackend,
+    JournalsOfBackend,
     CoursesOfBackend,
     FsrsOfBackend,
     RoutinesOfBackend,
@@ -167,6 +172,7 @@ export interface Backend
     BookingsOfBackend,
     WikiRevisionsOfBackend,
     StarterTemplatesOfBackend,
+    InlineCommentsOfBackend,
     MigrationsOfBackend,
     ServerAuthorityOfBackend {
   // The reader and the people around them.
@@ -270,6 +276,10 @@ export interface Backend
   publicLink(containerId: string): Promise<PublicLink>;
   /** Turns the public link on or off, or makes it anew. */
   setPublicLink(containerId: string, change: PublicLinkChange): Promise<PublicLink>;
+  /** The board's or the wiki's site (`/s/{slug}`). For those who may share it. */
+  publicSite(containerId: string): Promise<PublicSite>;
+  /** Keeps the settings of the site; an address another site has is 409, `slug_taken`. */
+  setPublicSite(containerId: string, site: PublicSite): Promise<PublicSite>;
   /** People of the workspace whose name has `query` in it, whatever the case; ten at most. */
   searchUsers(workspaceId: string, query: string): Promise<User[]>;
   /**
@@ -390,6 +400,13 @@ export interface Backend
    * the boards who are not in the workspace are left out; it says how many.
    */
   importArchive(workspaceId: string, file: File, options?: ImportOptions): Promise<ImportSummary>;
+  /** Imports a Day One `.zip` export into `diaryId` in the caller's personal space. */
+  importDiaryDayOne?(
+    workspaceId: string,
+    diaryId: string,
+    file: File,
+    options?: UploadOptions,
+  ): Promise<ImportSummary>;
 
   // Changes as they happen.
   /** Listens to the changes of one board or wiki. Returns the function that stops listening. */

@@ -2,23 +2,25 @@
 //! of a wiki's (pages), of a diary's (entries), and of a course's (chapters and units).
 
 use std::collections::HashSet;
-use std::fmt;
-use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use thiserror::Error;
 
 use crate::body::{Body, BodyChange};
 use crate::card_property::{PersonProperties, validate_block_properties};
 use crate::diary::ENTRY_DATE_FIELD;
+use crate::journal::{
+    JOURNAL_ENTRY_TITLE_MAX_CHARS, JOURNAL_RECORDED_AT_FIELD, is_recorded_at_value,
+};
 use crate::view_fields::{drop_malformed_view_fields, validate_view_fields};
 use crate::{CleanFilename, JsonMap};
 
+mod block_type;
 mod error;
 mod field_kinds;
 mod fields;
 
+pub use block_type::{BlockType, ParseBlockTypeError};
 pub use error::BlockError;
 
 pub use fields::{
@@ -28,8 +30,8 @@ pub use fields::{
 };
 
 use field_kinds::{
-    CARD_FIELD_KINDS, CHAPTER_FIELD_KINDS, ENTRY_FIELD_KINDS, FieldKind, PAGE_FIELD_KINDS,
-    UNIT_FIELD_KINDS, is_card_field_of_its_kind,
+    CARD_FIELD_KINDS, CHAPTER_FIELD_KINDS, ENTRY_FIELD_KINDS, FieldKind, JOURNAL_ENTRY_FIELD_KINDS,
+    PAGE_FIELD_KINDS, UNIT_FIELD_KINDS, is_card_field_of_its_kind,
 };
 
 /// Maximum number of Unicode scalar values allowed in a block title (`16_383`).
@@ -53,211 +55,6 @@ pub const COMMENT_AGENT_TOKEN_NAME: &str = "agentTokenName";
 /// anybody else (who leaves none), whatever the writer sent, and the comment shows the
 /// rule as its author.
 pub const COMMENT_AUTOMATION_FIELD: &str = "automation";
-
-/// The type of a block.
-///
-/// A block of a board is `card`, `view`, `comment` or `attachment`, a wiki has `page`
-/// and `comment`, a diary has `entry`, and a course has `chapter`, `unit` and `comment`.
-// See `BlockType::is_current`, `crate::Page`, `crate::DiaryEntry`, `crate::Unit`.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, utoipa::ToSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum BlockType {
-    /// A card of a board, with the values of its properties and a body.
-    #[default]
-    Card,
-    /// A board view.
-    View,
-    /// A comment on a card, a page or a unit.
-    // See `BlockType::takes_comments`.
-    Comment,
-    /// A file attachment on a card.
-    Attachment,
-    /// A page of a wiki.
-    // See `crate::Page`.
-    Page,
-    /// The entry of a day of a diary.
-    // See `crate::DiaryEntry`.
-    Entry,
-    /// A unit of a course.
-    // See `crate::Unit`.
-    Unit,
-    /// A chapter of a course: a title-only heading at the top of the course with no body
-    /// and no room.
-    // See `crate::Unit`.
-    Chapter,
-}
-
-impl BlockType {
-    /// Every block type, in contract order.
-    pub const ALL: [Self; 8] = [
-        Self::Card,
-        Self::View,
-        Self::Comment,
-        Self::Attachment,
-        Self::Page,
-        Self::Entry,
-        Self::Unit,
-        Self::Chapter,
-    ];
-
-    /// The wire words in the order of [`Self::ALL`].
-    pub const WORDS: &[&str] = &[
-        "card",
-        "view",
-        "comment",
-        "attachment",
-        "page",
-        "entry",
-        "unit",
-        "chapter",
-    ];
-
-    /// The types whose body is edited together, in a room of the block's own: a card,
-    /// a page, an entry and a unit. A comment's body is written whole by its author, and
-    /// a chapter has no body.
-    pub const WITH_ROOM: [Self; 4] = [Self::Card, Self::Page, Self::Entry, Self::Unit];
-
-    /// Returns `true` for the types that may have a body: a card and a comment, a page, an
-    /// entry and a unit.
-    #[must_use]
-    pub const fn has_body(self) -> bool {
-        matches!(
-            self,
-            Self::Card | Self::Comment | Self::Page | Self::Entry | Self::Unit
-        )
-    }
-
-    /// Checks that a block of this type may have `body`: only a type that has a body
-    /// ([`BlockType::has_body`]) has one, a comment's has no file block nor transclusion
-    /// ([`Body::check_comment`]), and only a card's, a page's and a unit's shows a board
-    /// view ([`Self::shows_board_views`]).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`BlockError::BodyNotAllowed`] for a body of a type without one, those of
-    /// [`Body::check_comment`] for a comment's, [`BlockError::BoardViewNotAllowed`] for a
-    /// board view in the body of a comment or an entry, and [`BlockError::BodyTooLarge`]
-    /// if the serialized body exceeds [`crate::BODY_MAX_BYTES`].
-    pub fn check_body(self, body: Option<&Body>) -> Result<(), BlockError> {
-        let Some(body) = body else {
-            return Ok(());
-        };
-        if !self.has_body() {
-            return Err(BlockError::BodyNotAllowed);
-        }
-        if self == Self::Comment {
-            body.check_comment()?;
-        }
-        if !self.shows_board_views() && body.has_board_views() {
-            return Err(BlockError::BoardViewNotAllowed);
-        }
-        body.check_size().map_err(|_| BlockError::BodyTooLarge)
-    }
-
-    /// Returns `true` for the types whose body may show a board view: a card, a page and
-    /// a unit. A comment is a line said beside one of them, and a diary is its writer's
-    /// own, whose entries show no board of the workspace.
-    #[must_use]
-    pub const fn shows_board_views(self) -> bool {
-        matches!(self, Self::Card | Self::Page | Self::Unit)
-    }
-
-    /// Returns `true` for the types a comment may be on: a card of a board, a page of
-    /// a wiki and a unit of a course. A diary entry and a chapter take none.
-    #[must_use]
-    pub const fn takes_comments(self) -> bool {
-        matches!(self, Self::Card | Self::Page | Self::Unit)
-    }
-
-    /// Returns `true` for the types whose body has a room ([`Self::WITH_ROOM`]).
-    #[must_use]
-    pub fn has_room(self) -> bool {
-        Self::WITH_ROOM.contains(&self)
-    }
-
-    /// Returns `true` for the types a block may be given by a write of blocks: a card,
-    /// a view, a comment and an attachment. A page is no such
-    /// type: the operations of pages make and change it, which keep it in its place in
-    /// the tree of its wiki. Nor is an entry: the operations of diaries make it, which
-    /// keep a day to one. Nor is a unit or chapter: the operations of courses make it.
-    #[must_use]
-    pub const fn is_current(self) -> bool {
-        matches!(
-            self,
-            Self::Card | Self::View | Self::Comment | Self::Attachment
-        )
-    }
-
-    /// Returns the maximum number of characters in the serialized `fields` of a block
-    /// of this type.
-    #[must_use]
-    pub const fn fields_max_chars(self) -> usize {
-        match self {
-            Self::Card
-            | Self::Comment
-            | Self::Attachment
-            | Self::Page
-            | Self::Entry
-            | Self::Unit
-            | Self::Chapter => CARD_FIELDS_MAX_CHARS,
-            Self::View => BLOCK_FIELDS_MAX_CHARS,
-        }
-    }
-
-    /// Returns the wire and database form.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Card => "card",
-            Self::View => "view",
-            Self::Comment => "comment",
-            Self::Attachment => "attachment",
-            Self::Page => "page",
-            Self::Entry => "entry",
-            Self::Unit => "unit",
-            Self::Chapter => "chapter",
-        }
-    }
-
-    /// Maps an exact wire string to a known type, if it is one.
-    fn known(name: &str) -> Option<Self> {
-        Some(match name {
-            "card" => Self::Card,
-            "view" => Self::View,
-            "comment" => Self::Comment,
-            "attachment" => Self::Attachment,
-            "page" => Self::Page,
-            "entry" => Self::Entry,
-            "unit" => Self::Unit,
-            "chapter" => Self::Chapter,
-            _ => return None,
-        })
-    }
-}
-
-impl fmt::Display for BlockType {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// Error returned when a string names no block type the server recognizes. It does not
-/// say the string: that is whatever a client wrote.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("the text names no block type")]
-pub struct ParseBlockTypeError(());
-
-impl FromStr for BlockType {
-    type Err = ParseBlockTypeError;
-
-    /// Parses one of the known block types, written exactly as [`BlockType::as_str`]
-    /// writes it: `Card` is no type.
-    fn from_str(name: &str) -> Result<Self, Self::Err> {
-        Self::known(name).ok_or(ParseBlockTypeError(()))
-    }
-}
 
 /// The basic data unit of a board.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, utoipa::ToSchema)]
@@ -457,6 +254,24 @@ impl Block {
             BlockType::Chapter => {
                 if let Some((field, expected, _)) = of_another_kind(&CHAPTER_FIELD_KINDS) {
                     return Err(BlockError::InvalidUnitField { field, expected });
+                }
+            }
+            BlockType::JournalEntry => {
+                if self.title.chars().count() > JOURNAL_ENTRY_TITLE_MAX_CHARS {
+                    return Err(BlockError::TitleSizeLimitExceeded);
+                }
+                if let Some((field, expected, _)) = of_another_kind(&JOURNAL_ENTRY_FIELD_KINDS) {
+                    return Err(BlockError::InvalidJournalEntryField { field, expected });
+                }
+                if !self
+                    .fields
+                    .get(JOURNAL_RECORDED_AT_FIELD)
+                    .is_some_and(is_recorded_at_value)
+                {
+                    return Err(BlockError::InvalidJournalEntryField {
+                        field: JOURNAL_RECORDED_AT_FIELD,
+                        expected: "a timestamp in milliseconds between years 0001 and 9999",
+                    });
                 }
             }
             // Called by its file's name, as a file's name is kept.

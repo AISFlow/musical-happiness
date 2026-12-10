@@ -11,9 +11,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::Bytes;
 
+use super::super::export::ARCHIVE_VERSION;
 use super::zip_name::{EntryName, EntryPath, Unmarked, entry_name as decoded_name};
 use super::{MAX_ENTRIES, MAX_JSONL_BYTES, MAX_VERSION_BYTES};
-use crate::error::{AppError, Reason};
+use crate::error::{AppError, ErrorKind, Reason};
+use fvoci_model::ArchiveHeader;
 
 /// The signature each entry of a ZIP's central directory begins with (APPNOTE 4.3.12).
 pub(super) const CENTRAL_HEADER: &[u8; 4] = b"PK\x01\x02";
@@ -458,5 +460,40 @@ pub(super) fn clean_dir(dir: &str) -> String {
         ".".to_owned()
     } else {
         parts.join("/")
+    }
+}
+
+/// Reads and verifies `version.json` at the root of a native archive.
+pub(crate) async fn verify_native_header(zip: &Archive) -> Result<(), AppError> {
+    let version = (0..zip.len())
+        .map(|index| entry_name(zip, index).map(|name| (index, name)))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .find(|(_, (dir, filename))| dir == "." && filename == "version.json")
+        .map(|(index, _)| index)
+        .ok_or_else(|| {
+            AppError::bad_request(format_args!(
+                "the archive has no version.json; this server reads version {ARCHIVE_VERSION}"
+            ))
+        })?;
+    let version = read_entry(zip, version, MAX_VERSION_BYTES)
+        .await
+        .map_err(|error| {
+            if error.kind() == ErrorKind::PayloadTooLarge {
+                AppError::bad_request("version.json is not that of an archive")
+            } else {
+                error
+            }
+        })?;
+    let header: ArchiveHeader = serde_json::from_slice(&version).map_err(|error| {
+        AppError::bad_request(format_args!("cannot parse version.json: {error}"))
+    })?;
+    if header.version == ARCHIVE_VERSION {
+        Ok(())
+    } else {
+        Err(AppError::bad_request(format_args!(
+            "unsupported archive version; got {}, want {ARCHIVE_VERSION}",
+            header.version
+        )))
     }
 }

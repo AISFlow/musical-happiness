@@ -1,0 +1,50 @@
+/*
+ * Semantic mark styling for inline text-range comment highlights and Suggest Edits
+ * (`suggestionInsert` / `suggestionDelete`) tracked changes inside `.doc-body`.
+ * Uses theme tokens from `styles/app.css` exclusively (zero raw colours).
+ */
+
+.doc-body .inline-comment-mark {
+  border-radius: 2px;
+  background-color: color-mix(in oklab, var(--option-yellow) 24%, transparent);
+  border-bottom: 2px solid color-mix(in oklab, var(--option-yellow) 66%, transparent);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.doc-body .inline-comment-mark:hover,
+.doc-body .inline-comment-mark[data-active] {
+  background-color: color-mix(in oklab, var(--option-yellow) 44%, transparent);
+}
+
+.doc-body .inline-comment-mark[data-resolved] {
+  background-color: transparent;
+  border-bottom: 1px dashed var(--border);
+}
+
+.doc-body .inline-comment-mark[data-resolved][data-active] {
+  background-color: color-mix(in oklab, var(--option-yellow) 24%, transparent);
+  border-bottom: 2px dashed color-mix(in oklab, var(--option-yellow) 66%, transparent);
+}
+
+.doc-body ins.suggestion-insert {
+  border-radius: 2px;
+  background-color: var(--diff-added);
+  border-bottom: 2px solid var(--diff-added-line);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.doc-body del.suggestion-delete {
+  border-radius: 2px;
+  background-color: var(--diff-removed);
+  text-decoration: line-through;
+  text-decoration-color: var(--diff-removed-line);
+  text-decoration-thickness: 2px;
+  cursor: pointer;
+}
+
+.doc-body :is(ins.suggestion-insert, del.suggestion-delete)[data-active] {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
