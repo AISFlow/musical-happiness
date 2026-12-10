@@ -24,6 +24,30 @@ export interface PublicSite {
   updatedAt?: number;
 }
 
+/**
+ * A site as the server tells it: its settings and when they last changed, which
+ * says a site kept with no address lost it while in the trash.
+ */
+export function publicSiteOf(site: PublicSite): PublicSite {
+  const settings = publicSiteSettingsOf(site);
+  return site.updatedAt === undefined ? settings : { ...settings, updatedAt: site.updatedAt };
+}
+
+/** A site's settings as a write sends them: without when they last changed, the server's to say. */
+export function publicSiteSettingsOf(site: PublicSite): PublicSite {
+  const { slug, enabled, siteTitle, siteDescription } = site;
+  const { allowSearch, allowTemplateClone, allowIndexing } = site;
+  return {
+    slug,
+    enabled,
+    siteTitle,
+    siteDescription,
+    allowSearch,
+    allowTemplateClone,
+    allowIndexing,
+  };
+}
+
 /** A container that was never published: off, searchable once it is, nothing else. */
 export const NO_SITE: PublicSite = {
   slug: '',
