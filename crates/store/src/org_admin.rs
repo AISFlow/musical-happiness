@@ -666,8 +666,7 @@ pub(crate) async fn remove_workspace<'c>(
     for container_id in &containers {
         trash::delete_container(scope, container_id, "").await?;
     }
-    let mut purged = trash::remove_containers(scope, Trashed::OfWorkspace(workspace_id)).await?;
-    purged.records += trash::remove_what_they_left(scope).await?;
+    let purged = trash::remove_containers(scope, Trashed::OfWorkspace(workspace_id)).await?;
     for table in ["categories", "workspace_members"] {
         let mut sql = scope.sql(["DELETE FROM ", table, " WHERE workspace_id = "]);
         sql.bind(Id(workspace_id));

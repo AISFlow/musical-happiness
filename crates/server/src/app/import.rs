@@ -1,5 +1,6 @@
 //! Importing boards and wikis from native `.fvoci` v1 archives (`super::export`) and
-//! external exports (Trello JSON, Notion Markdown & CSV ZIP).
+//! external exports (Trello JSON, Notion Markdown & CSV ZIP, a Confluence space ZIP, and
+//! Jira, Linear, GitHub Issues or Asana issues).
 //!
 //! Native `fvoci` imports stream each `container.jsonl` in two passes (`native_stream`)
 //! and commit across all boards in one database transaction (`native_atomic`). External
@@ -252,6 +253,11 @@ impl App {
                 )
                 .await
             }
+            ImportFormat::Confluence => self.import_confluence(path, &options, limits).await,
+            ImportFormat::Jira
+            | ImportFormat::Linear
+            | ImportFormat::Github
+            | ImportFormat::Asana => self.import_tracker(path, format, &options, &limits).await,
             ImportFormat::Dayone => unreachable!("refused above"),
         }
     }
@@ -410,25 +416,6 @@ pub(super) fn drop_orphans(containers_and_blocks: &mut ContainersAndBlocks) -> u
     before - blocks.len()
 }
 
-/// Tallies created container counts into `counts` and returns container IDs in creation order.
-fn tally_container_counts(
-    created_order: &[(ContainerKind, String)],
-    counts: &mut ImportCounts,
-) -> Vec<String> {
-    let mut container_ids = Vec::with_capacity(created_order.len());
-    for (kind, id) in created_order {
-        match kind {
-            ContainerKind::Board => counts.boards += 1,
-            ContainerKind::Wiki => counts.wikis += 1,
-            ContainerKind::Course => counts.courses += 1,
-            ContainerKind::Journal => counts.journals += 1,
-            ContainerKind::Diary | ContainerKind::Trip => {}
-        }
-        container_ids.push(id.clone());
-    }
-    container_ids
-}
-
 /// Clears the card values that do not fit the kind of their property, and of relation
 /// values what a write refuses, as a copy of stored cards does.
 fn clear_values_of_another_kind(containers_and_blocks: &mut ContainersAndBlocks) {
@@ -452,6 +439,7 @@ pub(crate) mod bundle;
 mod bundle_path;
 mod bundle_stream;
 pub(crate) mod cartridge;
+mod confluence;
 pub(crate) mod document;
 mod endnote_xml;
 #[cfg(test)]
@@ -475,6 +463,7 @@ mod staged_blobs;
 pub(crate) mod summary;
 #[cfg(test)]
 mod tests;
+mod trackers;
 pub(crate) mod trello;
 pub(crate) mod trello_wire;
 mod xml_walk;

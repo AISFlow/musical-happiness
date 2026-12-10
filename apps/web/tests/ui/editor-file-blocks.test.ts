@@ -445,6 +445,9 @@ describe('the slash menu', () => {
       'Code block',
       'Formula block',
       'Divider',
+      '2 columns',
+      '3 columns',
+      'Web bookmark',
     ];
     for (const [body, props, offered] of [
       [doc(paragraph()), {}, [...blocks, 'Table', 'Tidy document']],

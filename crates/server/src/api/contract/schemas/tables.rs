@@ -1,6 +1,7 @@
 //! Every schema table of the contract document, combined.
 
 mod inline_comments;
+mod synced_blocks;
 
 use super::{
     Members, SCHEMAS, accounting, boards, catalog, goals, knowledge, learning, library, operator,
@@ -25,4 +26,5 @@ pub(in crate::api::contract) fn listed_schemas()
         .chain(goals::GOALS)
         .chain(boards::BOARDS)
         .chain(sites::SITES)
+        .chain(synced_blocks::SYNCED_BLOCKS)
 }

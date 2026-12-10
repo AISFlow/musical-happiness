@@ -43,26 +43,25 @@
   import BodyView from '$lib/editor/BodyView.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { searchedNames } from '$lib/logic/person-names.ts';
+  import type { ActionButtonHost } from '$lib/editor/action-button-read.ts';
   import type { BodyReferences } from '$lib/editor/body-editor.ts';
   import type { BoardViewHost } from '$lib/editor/board-view-read.ts';
+  import type { SyncedBlockHost } from '$lib/editor/synced-block-read.ts';
   import type { TransclusionHost } from '$lib/editor/transclusion-read.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import type { CardStore } from '$lib/state/card.svelte.ts';
+  import { bookmarkUnfurlerOf } from '$lib/state/page-appearance-host.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import {
-    CARD_WORDS,
-    ENTRY_WORDS,
     FORMULA_DROPPED,
     FILE_DROPPED,
     IMAGE_DROPPED,
     KEPT_SAID,
     LATE_NOTE,
     lostNote,
-    PAGE_WORDS,
     roomNote,
-    UNIT_WORDS,
-    type BodyWords,
+    WORDS_OF,
   } from './body-notes.ts';
   import type { KeepOutcome } from './body-versions.svelte.ts';
   import { joinOnPress, keysOutside } from './body-presses.ts';
@@ -84,6 +83,7 @@
       canComment?: boolean;
       canManageOthersComments?: boolean;
       writeJoined?: <T>(write: () => Promise<T>) => Promise<T>;
+      boardId?: string;
     };
     /** Identifier of the card, wiki page, or course unit for inline comment threads (never diary). */
     blockId?: string | undefined;
@@ -115,6 +115,10 @@
     boardViews?: BoardViewHost | undefined;
     /** What draws and offers its transclusions: a card's, a page's or a unit's body; never an entry's. */
     transclusions?: TransclusionHost | undefined;
+    /** What draws and creates its synced blocks: a card's, a page's or a unit's body; never an entry's. */
+    syncedBlocks?: SyncedBlockHost | undefined;
+    /** What draws and runs its action buttons: a card's, a page's or a unit's body; never an entry's. */
+    actionButtons?: ActionButtonHost | undefined;
     /** Keeps a version of the body now (`keepVersion`); without it, the keys keep none. */
     keep?: (() => Promise<KeepOutcome>) | undefined;
     /** Opens the academic studio for the body's editor; without it, `/` does not offer it. */
@@ -133,6 +137,8 @@
     references,
     boardViews,
     transclusions,
+    syncedBlocks,
+    actionButtons,
     keep,
     academic,
     filing,
@@ -144,13 +150,12 @@
   /** How long what came of the keys is shown: long enough to read, gone before it is old news. */
   const KEPT_SHOWN = 6000;
 
-  const words = $derived(
-    { card: CARD_WORDS, page: PAGE_WORDS, entry: ENTRY_WORDS, unit: UNIT_WORDS }[
-      of
-    ] satisfies BodyWords,
-  );
+  const words = $derived(WORDS_OF[of]);
 
   const workspace = $derived(container.workspace);
+  const unfurlBookmark = $derived(
+    bookmarkUnfurlerOf(workspace, of, container.containerId ?? container.boardId),
+  );
   const room = $derived(card.room);
   const doc = $derived(room?.doc);
   /** The carets of the room's document, each in the colour its person's picture has. */
@@ -407,6 +412,8 @@
               boardViews={of === 'entry' ? undefined : boardViews}
               notes={of === 'entry' ? undefined : references?.notes}
               transclusions={of === 'entry' ? undefined : transclusions}
+              syncedBlocks={of === 'entry' ? undefined : syncedBlocks}
+              actionButtons={of === 'entry' ? undefined : actionButtons}
               {academic}
               {filing}
               label={words.label()}
@@ -414,6 +421,7 @@
               readPlaceholder={words.readEmpty?.() ?? ''}
               class="min-h-24 text-base outline-none"
               uploadFile={(file: File) => card.uploadFile(file)}
+              {unfurlBookmark}
               onEditor={(editor: TiptapEditor) => {
                 currentEditor = editor;
                 review.bumpEditor();
@@ -435,6 +443,8 @@
           boardViews={of === 'entry' ? undefined : boardViews}
           notes={of === 'entry' ? undefined : references?.notes}
           transclusions={of === 'entry' ? undefined : transclusions}
+          syncedBlocks={of === 'entry' ? undefined : syncedBlocks}
+          actionButtons={of === 'entry' ? undefined : actionButtons}
           class="text-base"
         >
           {#snippet empty()}

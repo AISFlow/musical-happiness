@@ -21,6 +21,7 @@ pub(crate) mod tag {
     pub(crate) const AUTOMATIONS: &str = "automations";
     pub(crate) const CARDS: &str = "cards";
     pub(crate) const REFERENCES: &str = "references";
+    pub(crate) const SYNCED_BLOCKS: &str = "synced-blocks";
     pub(crate) const SIDEBAR: &str = "sidebar";
     pub(crate) const FILES: &str = "files";
     pub(crate) const LIBRARY: &str = "library";
@@ -38,7 +39,7 @@ pub(crate) mod tag {
 }
 
 /// The tags in the order the document lists them, each with what it is about.
-pub(super) const TAGS: [(&str, &str); 32] = [
+pub(super) const TAGS: [(&str, &str); 33] = [
     (
         tag::SYSTEM,
         "Whether the server is there, and what a client must know before it signs in.",
@@ -142,6 +143,13 @@ pub(super) const TAGS: [(&str, &str); 32] = [
         "What the bodies of a workspace name: a body holds the identifier of a card, a \
          page or a unit (the node `reference`), and what that is called is told here, to \
          each user what they read.",
+    ),
+    (
+        tag::SYNCED_BLOCKS,
+        "Bi-directional synced blocks shared across wiki pages, board cards, and course \
+         units within one workspace (never diaries). Governed by the view and edit \
+         permissions of `sourceContainerId` with optimistic concurrency and live \
+         WebSocket refresh.",
     ),
     (
         tag::SIDEBAR,

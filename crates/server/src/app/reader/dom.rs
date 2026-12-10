@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use html5ever::tendril::{StrTendril, TendrilSink as _};
 use html5ever::{ParseOpts, ns, parse_document};
 
+pub(in crate::app) use tree::MOST_NODES;
 use tree::{Data, Handle, Sink, Spent};
 
 /// How much of a page the parser is given at a time: the bounds are looked at between.
@@ -36,22 +37,22 @@ const LEFT_OUT: [&str; 25] = [
 
 /// A page: its nodes, the document first (index 0).
 #[derive(Debug, Default)]
-pub(super) struct Page {
+pub(in crate::app) struct Page {
     nodes: Vec<Item>,
 }
 
 /// One node of a [`Page`].
 #[derive(Debug)]
-pub(super) struct Item {
+pub(in crate::app) struct Item {
     /// Its parent; the document is its own.
-    pub(super) parent: usize,
-    pub(super) children: Vec<usize>,
-    pub(super) kind: Kind,
+    pub(in crate::app) parent: usize,
+    pub(in crate::app) children: Vec<usize>,
+    pub(in crate::app) kind: Kind,
 }
 
 /// What a node of a [`Page`] is.
 #[derive(Debug)]
-pub(super) enum Kind {
+pub(in crate::app) enum Kind {
     /// The document.
     Document,
     /// An HTML element: its name in small letters, and its attributes.
@@ -65,17 +66,17 @@ pub(super) enum Kind {
 
 impl Page {
     /// How many nodes the page holds.
-    pub(super) fn len(&self) -> usize {
+    pub(in crate::app) fn len(&self) -> usize {
         self.nodes.len()
     }
 
     /// The node at `index`.
-    pub(super) fn item(&self, index: usize) -> &Item {
+    pub(in crate::app) fn item(&self, index: usize) -> &Item {
         &self.nodes[index]
     }
 
     /// The name of the element at `index`, `""` for any other node.
-    pub(super) fn tag(&self, index: usize) -> &str {
+    pub(in crate::app) fn tag(&self, index: usize) -> &str {
         match &self.nodes[index].kind {
             Kind::Element { tag, .. } => tag,
             Kind::Document | Kind::Text(_) => "",
@@ -83,7 +84,7 @@ impl Page {
     }
 
     /// The value of the attribute `name` of the element at `index`.
-    pub(super) fn attr(&self, index: usize, name: &str) -> Option<&str> {
+    pub(in crate::app) fn attr(&self, index: usize, name: &str) -> Option<&str> {
         match &self.nodes[index].kind {
             Kind::Element { attrs, .. } => attrs
                 .iter()
@@ -94,14 +95,14 @@ impl Page {
     }
 
     /// The elements named `tag`, in the order of the document.
-    pub(super) fn elements(&self, tag: &str) -> Vec<usize> {
+    pub(in crate::app) fn elements(&self, tag: &str) -> Vec<usize> {
         (0..self.nodes.len())
             .filter(|&index| self.tag(index) == tag)
             .collect()
     }
 
     /// The nodes under `index`, itself first, in the order of the document.
-    pub(super) fn descendants(&self, index: usize) -> Vec<usize> {
+    pub(in crate::app) fn descendants(&self, index: usize) -> Vec<usize> {
         let mut found = Vec::new();
         let mut stack = vec![index];
         while let Some(at) = stack.pop() {
@@ -112,12 +113,12 @@ impl Page {
     }
 
     /// The text under `index`, its spaces as they are.
-    pub(super) fn text(&self, index: usize) -> String {
+    pub(in crate::app) fn text(&self, index: usize) -> String {
         self.text_bounded(index, usize::MAX)
     }
 
     /// Up to `limit` characters of the text under `index`, its spaces as they are.
-    pub(super) fn text_bounded(&self, index: usize, limit: usize) -> String {
+    pub(in crate::app) fn text_bounded(&self, index: usize, limit: usize) -> String {
         let mut text = String::new();
         let mut count = 0;
         let mut stack = vec![index];
@@ -168,7 +169,7 @@ impl Page {
 
 /// The page of `html`, as a browser would build it, without what [`LEFT_OUT`] names:
 /// of a page that passes a bound of [`Spent`] or [`READING_TIME`], what came before.
-pub(super) fn parse(html: &str) -> Page {
+pub(in crate::app) fn parse(html: &str) -> Page {
     parse_within(html, READING_TIME)
 }
 
@@ -179,12 +180,34 @@ pub(super) fn reading_ends() -> Instant {
 }
 
 /// [`parse`], reading until `ends` at the latest: nothing once it has passed.
-pub(super) fn parse_until(html: &str, ends: Instant) -> Page {
+pub(in crate::app) fn parse_until(html: &str, ends: Instant) -> Page {
     parse_within(html, ends.saturating_duration_since(Instant::now()))
 }
 
 /// [`parse`], reading for at most `time`.
-pub(super) fn parse_within(html: &str, time: Duration) -> Page {
+pub(in crate::app) fn parse_within(html: &str, time: Duration) -> Page {
+    read_within(html, time).page
+}
+
+/// A page as far as it was read, and what cut the reading short, if anything did.
+#[derive(Debug)]
+pub(in crate::app) struct Reading {
+    pub(in crate::app) page: Page,
+    pub(in crate::app) cut: Option<Cut>,
+}
+
+/// What cut the reading of a page short.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum Cut {
+    /// The tree passed a bound of [`Spent`]: the page is larger or deeper than is read.
+    Bound,
+    /// The time to read it was up.
+    Time,
+}
+
+/// [`parse_within`], telling whether all of the page was read: an import keeps a page
+/// whole or refuses it, where the reader shows what came before.
+pub(in crate::app) fn read_within(html: &str, time: Duration) -> Reading {
     let started = Instant::now();
     let spent = Rc::new(Spent::default());
     let mut parser = parse_document(Sink::new(Rc::clone(&spent)), ParseOpts::default());
@@ -194,7 +217,17 @@ pub(super) fn parse_within(html: &str, time: Duration) -> Page {
         parser.process(StrTendril::from_slice(piece));
         rest = after;
     }
-    copy(&parser.finish())
+    let cut = if spent.over() {
+        Some(Cut::Bound)
+    } else if !rest.is_empty() {
+        Some(Cut::Time)
+    } else {
+        None
+    };
+    Reading {
+        page: copy(&parser.finish()),
+        cut,
+    }
 }
 
 /// Copies the parser's tree under `document` into a [`Page`].

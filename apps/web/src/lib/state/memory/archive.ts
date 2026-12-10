@@ -259,7 +259,10 @@ interface TrelloListLike {
   closed?: unknown;
 }
 
-/** Reads an import file in `format` (`fvoci`, `trello`, `notion` or `obsidian`) for the memory backend. */
+/**
+ * Reads an import file in `format` for the memory backend: an archive, a Trello board,
+ * a wiki of a ZIP (`notion`, `obsidian`, `confluence`), or an empty board of a tracker's.
+ */
 export async function readImportFile(
   file: File,
   format: ImportFormat,
@@ -281,6 +284,12 @@ export async function readImportFile(
   if (format === 'ics' || format === 'todoist' || format === 'ticktick' || format === 'mstodo') {
     const stem = file.name.replace(/\.(ics|ical|csv|json)$/i, '') || format.toUpperCase();
     const board: Container = { ...createBoard(), workspaceId, title: stem };
+    return { containers: [board], blocks: [], schedules: new Map(), skipped: [] };
+  }
+  if (format === 'jira' || format === 'linear' || format === 'github' || format === 'asana') {
+    // An issue tracker's export: the memory backend reads none, and makes its board empty.
+    const title = file.name.replace(/\.(csv|json)$/i, '') || 'Issues';
+    const board: Container = { ...createBoard(), workspaceId, title };
     return { containers: [board], blocks: [], schedules: new Map(), skipped: [] };
   }
   const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
