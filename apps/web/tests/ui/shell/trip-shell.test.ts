@@ -100,7 +100,7 @@ describe('a trip in the trash', () => {
     }
     // What the trash holds is said with trips among the rest.
     expect(
-      screen.getByText(/^Boards, wikis, diaries, courses, and trips you administered\./),
+      screen.getByText(/^Boards, wikis, journals, diaries, courses, and trips you administered\./),
     ).toBeInTheDocument();
   });
 });
