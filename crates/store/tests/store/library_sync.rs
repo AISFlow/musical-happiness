@@ -242,6 +242,53 @@ async fn a_file_deleted_through_zotero_waits_in_the_trash_and_a_purge_is_final()
     test.teardown().await;
 }
 
+/// The papers `user`'s search of the library finds for `query`, by their item keys.
+async fn found(store: &Store, user: &str, workspace_id: &str, query: &str) -> Vec<String> {
+    let hits = crate::paper_rag::search_hits(store, user, workspace_id, query).await;
+    hits.into_iter().filter_map(|hit| hit.item_key).collect()
+}
+
+/// A paper only the plugin brought is found by its metadata, as one the library wrote
+/// is: the batch writes the paper's row of the search with it. What a later batch says
+/// of it is what is found, and a batch older than the paper stored changes nothing.
+#[tokio::test]
+async fn a_paper_only_the_plugin_brought_is_found_by_its_metadata() {
+    let test = common::setup().await;
+    let user = common::user(&test, "zotero_search").await;
+    let ws = test.workspace_id.clone();
+    let titled = |at: i64, title: &str| {
+        let mut batch = the_paper_at(at);
+        batch.items[0].title = Some(title.to_owned());
+        batch
+    };
+    let first = titled(1, "Quantum annealing of sparse graphs");
+    test.apply_library_sync_batch(&user, &first)
+        .await
+        .expect("synced");
+    let paper = vec!["PAPR2345".to_owned()];
+    assert_eq!(found(&test, &user, &ws, "annealing").await, paper);
+
+    let renamed = titled(2, "Graph colouring by tabu search");
+    test.apply_library_sync_batch(&user, &renamed)
+        .await
+        .expect("synced again");
+    assert_eq!(found(&test, &user, &ws, "tabu").await, paper);
+    assert_eq!(
+        found(&test, &user, &ws, "annealing").await,
+        Vec::<String>::new()
+    );
+
+    test.apply_library_sync_batch(&user, &first)
+        .await
+        .expect("an older batch");
+    assert_eq!(
+        found(&test, &user, &ws, "tabu").await,
+        paper,
+        "the older batch wrote nothing"
+    );
+    test.teardown().await;
+}
+
 /// A member who leaves takes the plugin's rows along: the cursors, and through their
 /// papers the items' sync state and the annotations.
 #[tokio::test]

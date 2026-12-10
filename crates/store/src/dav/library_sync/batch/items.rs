@@ -10,7 +10,7 @@ use super::{DavAttachmentMap, SortedBatch};
 use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::library_items::item_lock_key;
-use crate::paper::citekeys;
+use crate::paper::{citekeys, upsert_item_search_in_tx};
 
 /// What an update of an item does with its link to its WebDAV file.
 enum FileLink<'a> {
@@ -30,8 +30,9 @@ struct StoredSyncRow {
 
 /// Applies item deletes and version-guarded item upserts in strictly ascending `item_key`
 /// order under [`LockRank::LibraryItem`] (held as [`item_lock_key`] names them, as every
-/// write of items does), then settles the keys of the items written
-/// ([`settle_keys_in_tx`]); gives back the counts and the items given another key.
+/// write of items does), each item written with its row of the library's search, then
+/// settles the keys of the items written ([`settle_keys_in_tx`]); gives back the counts
+/// and the items given another key.
 pub(super) async fn apply_items_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,
@@ -66,10 +67,18 @@ pub(super) async fn apply_items_in_tx(
             deleted_items = deleted_items.saturating_add(usize::try_from(count).unwrap_or(0));
         }
 
-        if let Some(&item) = plan.items.get(key) {
+        if let Some(planned) = plan.items.get(key) {
+            let item = planned.input;
             let (visibility, linked) =
                 upsert_one_item_in_tx(scope, owner_id, library_id, item, dav_map, now).await?;
             if let Some(visibility) = visibility {
+                upsert_item_search_in_tx(
+                    scope,
+                    owner_id,
+                    (library_id, &item.item_key),
+                    &planned.analyzed,
+                )
+                .await?;
                 upserted_items += 1;
                 written.push((item, visibility));
             }
