@@ -219,7 +219,7 @@ fn number_statement(scope: &Scope<'_>, search: &NumberSearch<'_>, offset: i64, l
 }
 
 /// The letters or digits in a row the search by letters needs: the trigram indexes have
-/// a trigram of no fewer (`...` and `a.b` have none), and without one pg_trgm reads the
+/// a trigram of no fewer (`...` and `a.b` have none), and without one `pg_trgm` reads the
 /// organization's whole index. The helpers refuse the same (`[[:alnum:]]{3}`).
 const MIN_LETTERS: usize = 3;
 

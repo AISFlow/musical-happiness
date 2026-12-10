@@ -25,7 +25,6 @@
 use fvoci_analyzer::{ANALYZER_VERSION, Analysis};
 use fvoci_model::{Block, SearchKind};
 
-use crate::Store;
 use crate::db::{Id, Ids, Scope, Time};
 use crate::error::StoreError;
 
