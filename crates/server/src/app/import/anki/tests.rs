@@ -2,18 +2,21 @@
 //! schedules and media, a view in a table's place, a package past the cards, Anki
 //! 2.1.50's own format, a field that is not UTF-8, and the temporary copy always gone.
 
+use std::fmt::Write as _;
+use std::future::Future as _;
 use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use fvoci_anki_collection::fixtures::{database, quoted};
-use fvoci_anki_collection::{Limits, Reader};
+use fvoci_anki_collection::{Collection, Limits, ReadError, Reader};
 use fvoci_model::fsrs::{FSRS_CARD_TEXT_MAX_CHARS, FsrsCardKind, FsrsState};
 use fvoci_model::new_id;
 use zip::write::SimpleFileOptions;
 
 use super::{
     MAX_APKG_BYTES, Scheduling, check_package_size, convert_anki, convert_capped, draft_deck,
+    read_error,
 };
 use crate::app::import::bundle::SafeBundle;
 use crate::app::import::summary::{BundleLimits, ImportWarningCode};
@@ -71,11 +74,16 @@ fn collection(extra: &str) -> Vec<u8> {
 }
 
 fn package(path: &Path, entries: &[(&str, &[u8])]) {
-    let deflated =
-        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    package_as(path, entries, zip::CompressionMethod::Deflated);
+}
+
+/// A package whose entries are stored as they are: one that deflates well past the
+/// archive's ratio would trip its guard first.
+fn package_as(path: &Path, entries: &[(&str, &[u8])], method: zip::CompressionMethod) {
+    let options = SimpleFileOptions::default().compression_method(method);
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in entries {
-        writer.start_file(*name, deflated).expect("start entry");
+        writer.start_file(*name, options).expect("start entry");
         writer.write_all(bytes).expect("write entry");
     }
     std::fs::write(path, writer.finish().expect("finish").into_inner()).expect("write apkg");
@@ -351,6 +359,154 @@ async fn a_deck_read_in_time_is_not_drafted_past_its_deadline() {
         draft_deck(&read, Scheduling::Keep, NOW, Instant::now()).is_none(),
         "past its deadline no card is drafted"
     );
+    // R3: nor is a deck of no card: the deadline is looked at once the cards are done.
+    let empty = Collection::default();
+    assert!(draft_deck(&empty, Scheduling::Keep, NOW, later).is_some());
+    assert!(
+        draft_deck(&empty, Scheduling::Keep, NOW, Instant::now()).is_none(),
+        "a deck drafted past its deadline is none, however few its cards"
+    );
+}
+
+/// R3: no room in the memory of the readers' children is the server's to give later
+/// (429), and a child that held the file and said it could not go on refuses the file
+/// (400), never the host (503).
+#[test]
+fn a_reader_out_of_memory_is_busy_and_a_childs_refusal_is_the_files() {
+    let later = Instant::now() + Duration::from_secs(60);
+    let busy = read_error(ReadError::Busy, later, Duration::from_secs(60));
+    assert_eq!(busy.status(), 429);
+    assert_eq!(busy.reason(), Some(crate::error::Reason::ServerImportsBusy));
+    // Busy at the deadline it waited for is still busy, not a timeout.
+    let busy = read_error(ReadError::Busy, Instant::now(), Duration::from_secs(60));
+    assert_eq!(busy.status(), 429);
+    let refused = read_error(
+        ReadError::Unreadable("no seccomp".to_owned()),
+        later,
+        Duration::from_secs(60),
+    );
+    assert_eq!(refused.status(), 400);
+}
+
+/// R3 (Codex P2): a request dropped while the copy of its collection waited for a
+/// blocking thread left the copy behind, up to 256 MiB: the guard's removal ran at once,
+/// before the copy made the directory. The copy now holds its guard.
+#[test]
+fn a_request_dropped_while_its_copy_waits_leaves_no_copy() {
+    let dir = TempDir::new();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let path = dir.0.join(format!("{}.apkg", new_id()));
+    package(&path, &[("collection.anki2", &collection(""))]);
+    let bundle = runtime
+        .block_on(SafeBundle::open(&path, &dir.0, BundleLimits::default()))
+        .expect("a bundle");
+    // The one blocking thread is held: the copy waits behind it.
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (holding, holds) = std::sync::mpsc::channel::<()>();
+    let blocker = runtime.spawn_blocking(move || {
+        holding.send(()).expect("held");
+        held.recv().expect("released");
+    });
+    holds.recv().expect("the blocking thread is held");
+    let reader = Reader::in_process();
+    let limits = BundleLimits::default();
+    let mut request = Box::pin(convert_anki(
+        &reader,
+        &bundle,
+        &dir.0,
+        &limits,
+        Scheduling::Keep,
+        NOW,
+    ));
+    runtime.block_on(std::future::poll_fn(|context| {
+        assert!(
+            request.as_mut().poll(context).is_pending(),
+            "the copy waits"
+        );
+        std::task::Poll::Ready(())
+    }));
+    // The client goes away, from a thread outside the runtime's.
+    drop(request);
+    release.send(()).expect("released");
+    runtime.block_on(blocker).expect("the blocker ended");
+    // Behind the copy on the one thread: once this ran, the copy had.
+    runtime
+        .block_on(runtime.spawn_blocking(|| ()))
+        .expect("the copy ran");
+    let removed = (0..500).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        leftover_copies(&dir) == 0
+    });
+    assert!(removed, "{} copies left", leftover_copies(&dir));
+}
+
+/// R3 (Codex P2, `notes.rs:163`, `anki.rs:404`): templates naming thousands of fields
+/// the note type lacks were read again for each card (0.64 s a card at 64 Ki characters),
+/// and a deck's name of megabytes split and joined for each card's tag. 4,993 cards of
+/// each are drafted well within the import's deadline.
+#[tokio::test]
+async fn a_long_template_and_a_long_decks_name_are_read_once_not_once_a_card() {
+    // The same names on both sides: each name of the answer was looked for among the
+    // question's, for each card.
+    let mut missing = String::new();
+    for n in 0..6_000 {
+        write!(missing, "{{{{missing{n}}}}}").expect("a name");
+    }
+    let models = MODELS
+        .replacen(
+            r#""qfmt":"{{Front}}""#,
+            &format!(r#""qfmt":"{{{{Front}}}}{missing}""#),
+            1,
+        )
+        .replacen(
+            r#"{{Back}}","ord""#,
+            &format!(r#"{{{{Back}}}}{missing}","ord""#),
+            1,
+        );
+    assert_ne!(models, MODELS);
+    let long_name = "Kana ".repeat(1_200_000);
+    let decks = DECKS.replace("Japanese::Kana", &format!("Japanese::{long_name}"));
+    let cards = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4990) \
+                 INSERT INTO cards SELECT 20000 + i, 100, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, \
+                 0, 0, '' FROM n;";
+    for (what, set) in [
+        (
+            "template",
+            format!("UPDATE col SET models = {};", quoted(&models)),
+        ),
+        (
+            "deck's name",
+            format!("UPDATE col SET decks = {};", quoted(&decks)),
+        ),
+    ] {
+        let dir = TempDir::new();
+        let db = collection(&format!("{set}\n{cards}"));
+        let path = dir.0.join(format!("{}.apkg", new_id()));
+        let stored = zip::CompressionMethod::Stored;
+        package_as(&path, &[("collection.anki2", &db)], stored);
+        let bundle = SafeBundle::open(&path, &dir.0, BundleLimits::default())
+            .await
+            .expect("a bundle");
+        let within = BundleLimits {
+            parse_timeout: Duration::from_secs(20),
+            ..BundleLimits::default()
+        };
+        let reader = Reader::in_process();
+        let started = Instant::now();
+        let deck = convert_anki(&reader, &bundle, &dir.0, &within, Scheduling::Keep, NOW)
+            .await
+            .unwrap_or_else(|error| panic!("{what}: {error} after {:?}", started.elapsed()));
+        assert_eq!(deck.drafts.len(), 4993, "{what}");
+        assert_eq!(deck.drafts[0].card.front, "猫\n[이미지: cat.jpg]", "{what}");
+        let tag = &deck.drafts[0].card.tags[0];
+        assert!(tag.starts_with("Japanese::"), "{what}: {tag}");
+        assert_eq!(leftover_copies(&dir), 0);
+    }
 }
 
 #[tokio::test]
