@@ -41,6 +41,9 @@ use crate::error::AppError;
 
 /// The largest deck package read (`.apkg`, compressed).
 pub(crate) const MAX_APKG_BYTES: u64 = 128 * 1024 * 1024;
+/// How the work directory of a deck's import begins, under the temporary directory: what
+/// the sweep at the start removes ([`crate::app::App::sweep_temporary_files`]).
+pub(crate) const ANKI_WORK_PREFIX: &str = "anki-";
 /// The largest collection copied out of a package.
 const MAX_COLLECTION_BYTES: u64 = 256 * 1024 * 1024;
 /// The most bytes of the deck's cards drafted, their sides and media's names together.
@@ -111,7 +114,7 @@ async fn convert_capped(
 ) -> Result<AnkiDeck, AppError> {
     let deadline = Instant::now() + limits.parse_timeout;
     let entry = collection_entry(bundle)?;
-    let work = tmp_dir.join(format!("anki-{}", new_secret()));
+    let work = tmp_dir.join(format!("{ANKI_WORK_PREFIX}{}", new_secret()));
     let guard = Doomed::directory(work.clone());
     let read = DeckRead {
         work,

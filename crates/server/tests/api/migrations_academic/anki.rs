@@ -317,3 +317,33 @@ async fn the_media_course_goes_to_the_trash_and_back_and_is_purged_without_the_c
     assert!(!source_open(&ts.client, &card).await);
     ts.teardown().await;
 }
+
+/// A copy of a collection an import under way left behind when the server stopped (up to
+/// 256 MiB) is removed as the next one starts; what else the directory holds stays.
+#[tokio::test]
+async fn a_collections_copy_a_stopped_import_left_is_swept_at_the_start() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let tmp = ts.app.config().tmp_dir();
+    let left = tmp.join(format!("anki-{}", new_id()));
+    tokio::fs::create_dir_all(&left)
+        .await
+        .expect("a work directory");
+    tokio::fs::write(left.join("collection.sqlite"), b"SQLite format 3\0")
+        .await
+        .expect("a copy");
+    let other = tmp.join(format!("notes-anki-{}", new_id()));
+    tokio::fs::write(&other, b"not the import's")
+        .await
+        .expect("another file");
+    let removed = ts
+        .app
+        .housekeeping()
+        .sweep_temporary_files()
+        .await
+        .expect("swept");
+    assert!(removed >= 1, "{removed}");
+    assert!(!left.exists(), "the copy is gone");
+    assert!(other.exists(), "what is not an import's stays");
+    tokio::fs::remove_file(&other).await.expect("cleaned up");
+    ts.teardown().await;
+}
