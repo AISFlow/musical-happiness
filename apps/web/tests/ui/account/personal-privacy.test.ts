@@ -202,7 +202,7 @@ describe('PersonalPrivacySection', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Download Lab (.zip)' }));
     expect(await screen.findByTestId('export-personal-data-problem')).toHaveTextContent(
-      "Lab holds too much for one archive. Export what it holds one item at a time, from each item's menu.",
+      'Lab holds too much to download as one archive. The other spaces can still be downloaded one by one.',
     );
     expect(exportPersonalArchive).toHaveBeenLastCalledWith('ws-large');
     expect(exportPersonalArchive).toHaveBeenCalledTimes(3);

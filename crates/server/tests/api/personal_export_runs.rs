@@ -320,12 +320,18 @@ async fn a_run_past_its_time_is_given_up_and_gives_its_slots_back() {
     let journal = journal_with(&first, TEST_WS, "Long Log", &["Many words"]).await;
 
     // The run waits at the journal's first read, its archive open, and is never let go.
-    ts.app.set_personal_export_run_time(Duration::from_secs(2));
+    ts.app.set_personal_export_run_time(Duration::from_secs(6));
     let (waiting, _never) = ts
         .app
         .pause_personal_export(&journal, BlockType::JournalEntry, 1);
-    let download = answered(&first);
-    waiting.notified().await;
+    let mut download = answered(&first);
+    tokio::select! {
+        () = waiting.notified() => {}
+        done = &mut download => panic!(
+            "the run ended before the journal's first read: {:?}",
+            done.map(|answer| answer.status)
+        ),
+    }
     assert_eq!(
         exports_being_written(&ts.app).len(),
         1,

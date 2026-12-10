@@ -99,11 +99,16 @@ mod tests {
     fn what_is_written_is_composed() {
         let decomposed = json!({"title": ["Cafe\u{301}", "\u{1100}\u{1161}"]});
         let written = to_json(&decomposed, "test").expect("written");
-        assert_eq!(written, "{\"title\":[\"Caf\u{e9}\",\"\u{ac00}\"]}".as_bytes());
+        assert_eq!(
+            written,
+            "{\"title\":[\"Caf\u{e9}\",\"\u{ac00}\"]}".as_bytes()
+        );
         let pretty = to_pretty_json(&decomposed, "test").expect("written");
         let pretty = String::from_utf8(pretty).expect("UTF-8");
         assert!(
-            pretty.contains("Caf\u{e9}") && pretty.contains('\u{ac00}') && !pretty.contains('\u{301}'),
+            pretty.contains("Caf\u{e9}")
+                && pretty.contains('\u{ac00}')
+                && !pretty.contains('\u{301}'),
             "{pretty}"
         );
     }
