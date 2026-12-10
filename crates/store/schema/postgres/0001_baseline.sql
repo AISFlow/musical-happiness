@@ -4848,6 +4848,126 @@ CREATE POLICY org_wall ON inline_comment_messages USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
+-- Zotero library incremental sync cursor, companion sync metadata, and PDF annotations.
+-- Bibliographic columns remain in `library_items` (owned by 25A); these tables hold the
+-- monotonic per-library sync cursor, parent/attachment key pairing, collections/tags, and
+-- owner-private annotations that follow their parent item's visibility behind `org_wall`.
+CREATE TABLE library_sync_cursors (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    owner_id uuid NOT NULL,
+    library_id text NOT NULL,
+    cursor_version bigint NOT NULL DEFAULT 0,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT library_sync_cursors_pkey PRIMARY KEY (org_id, owner_id, library_id),
+    CONSTRAINT library_sync_cursors_library_check
+        CHECK (library_id ~ '^(users|groups)/[1-9][0-9]{0,18}$'),
+    CONSTRAINT library_sync_cursors_version_check CHECK (cursor_version >= 0),
+    CONSTRAINT library_sync_cursors_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT library_sync_cursors_owner_id_fkey
+        FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE INDEX library_sync_cursors_owner_idx ON library_sync_cursors (owner_id);
+ALTER TABLE library_sync_cursors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE library_sync_cursors FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON library_sync_cursors USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE library_item_sync (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    owner_id uuid NOT NULL,
+    library_id text NOT NULL,
+    item_key text NOT NULL,
+    item_version bigint NOT NULL DEFAULT 0,
+    attachment_key text,
+    collections jsonb NOT NULL DEFAULT '[]'::jsonb,
+    tags jsonb NOT NULL DEFAULT '[]'::jsonb,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT library_item_sync_pkey PRIMARY KEY (org_id, owner_id, library_id, item_key),
+    CONSTRAINT library_item_sync_library_check
+        CHECK (library_id ~ '^(users|groups)/[1-9][0-9]{0,18}$'),
+    CONSTRAINT library_item_sync_key_check CHECK (item_key ~ '^[A-Z0-9]{8}$'),
+    CONSTRAINT library_item_sync_version_check CHECK (item_version >= 0),
+    CONSTRAINT library_item_sync_attachment_key_check
+        CHECK (attachment_key IS NULL OR attachment_key ~ '^[A-Z0-9]{8}$'),
+    CONSTRAINT library_item_sync_collections_check
+        CHECK (jsonb_typeof(collections) = 'array' AND jsonb_array_length(collections) <= 100),
+    CONSTRAINT library_item_sync_tags_check
+        CHECK (jsonb_typeof(tags) = 'array' AND jsonb_array_length(tags) <= 200),
+    CONSTRAINT library_item_sync_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT library_item_sync_owner_id_fkey
+        FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT library_item_sync_item_org_fkey
+        FOREIGN KEY (org_id, owner_id, library_id, item_key)
+        REFERENCES library_items (org_id, owner_id, library_id, item_key) ON DELETE CASCADE
+);
+CREATE INDEX library_item_sync_owner_idx ON library_item_sync (owner_id);
+CREATE INDEX library_item_sync_attachment_idx
+    ON library_item_sync (org_id, owner_id, library_id, attachment_key)
+    WHERE attachment_key IS NOT NULL;
+ALTER TABLE library_item_sync ENABLE ROW LEVEL SECURITY;
+ALTER TABLE library_item_sync FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON library_item_sync USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE library_annotations (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    owner_id uuid NOT NULL,
+    library_id text NOT NULL,
+    item_key text NOT NULL,
+    annotation_key text NOT NULL,
+    attachment_key text,
+    annotation_type text NOT NULL,
+    text text,
+    comment text,
+    color text,
+    page_label text,
+    sort_index text,
+    position jsonb NOT NULL,
+    item_version bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT library_annotations_pkey PRIMARY KEY (org_id, owner_id, library_id, annotation_key),
+    CONSTRAINT library_annotations_library_check
+        CHECK (library_id ~ '^(users|groups)/[1-9][0-9]{0,18}$'),
+    CONSTRAINT library_annotations_item_key_check CHECK (item_key ~ '^[A-Z0-9]{8}$'),
+    CONSTRAINT library_annotations_key_check CHECK (annotation_key ~ '^[A-Z0-9]{8}$'),
+    CONSTRAINT library_annotations_attachment_key_check
+        CHECK (attachment_key IS NULL OR attachment_key ~ '^[A-Z0-9]{8}$'),
+    CONSTRAINT library_annotations_type_check
+        CHECK (annotation_type IN ('highlight', 'note', 'image', 'ink', 'underline')),
+    CONSTRAINT library_annotations_text_len_check
+        CHECK ((text IS NULL OR char_length(text) <= 20000)
+            AND (comment IS NULL OR char_length(comment) <= 20000)
+            AND (page_label IS NULL OR char_length(page_label) <= 64)
+            AND (sort_index IS NULL OR char_length(sort_index) <= 64)),
+    CONSTRAINT library_annotations_color_check
+        CHECK (color IS NULL OR color ~ '^#[0-9a-fA-F]{6}$'),
+    CONSTRAINT library_annotations_position_check CHECK (jsonb_typeof(position) = 'object'),
+    CONSTRAINT library_annotations_version_check CHECK (item_version >= 0),
+    CONSTRAINT library_annotations_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT library_annotations_owner_id_fkey
+        FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT library_annotations_item_org_fkey
+        FOREIGN KEY (org_id, owner_id, library_id, item_key)
+        REFERENCES library_items (org_id, owner_id, library_id, item_key) ON DELETE CASCADE
+);
+CREATE INDEX library_annotations_owner_idx ON library_annotations (owner_id);
+CREATE INDEX library_annotations_item_idx
+    ON library_annotations (org_id, owner_id, library_id, item_key, sort_index, annotation_key);
+CREATE INDEX library_annotations_attachment_idx
+    ON library_annotations (org_id, owner_id, library_id, attachment_key)
+    WHERE attachment_key IS NOT NULL;
+ALTER TABLE library_annotations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE library_annotations FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON library_annotations USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
 -- Daily routines of a workspace: a habit checked off (`check`) or a quantity logged
 -- (`metric`) toward `target_value` on `target_days_per_week` days of each ISO week. In a
 -- shared workspace every member sees them and logs their own days; in a user's own space

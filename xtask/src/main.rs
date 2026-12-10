@@ -43,6 +43,7 @@ mod times;
 mod trailers;
 mod web_sources;
 mod yap;
+mod zotero_plugin;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -102,6 +103,12 @@ enum Command {
     /// from its route definitions.
     Openapi {
         /// Rewrites the file instead of failing.
+        #[arg(long)]
+        write: bool,
+    },
+    /// Builds or checks the deterministic Zotero `.xpi` bundle from `tools/zotero-plugin/`.
+    ZoteroPlugin {
+        /// Rewrites `crates/server/assets/zotero/fvoci.xpi` instead of failing when stale.
         #[arg(long)]
         write: bool,
     },
@@ -173,6 +180,14 @@ fn main() -> ExitCode {
                 openapi::Mode::Check
             };
             openapi::run(&root, mode)
+        }
+        Command::ZoteroPlugin { write } => {
+            let mode = if write {
+                zotero_plugin::Mode::Write
+            } else {
+                zotero_plugin::Mode::Check
+            };
+            zotero_plugin::run(&root, mode)
         }
         Command::Guards => guards::list(&root),
         Command::Docker { push_plan: true } => docker::print_push_plan(&root),

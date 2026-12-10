@@ -79,6 +79,9 @@ mod wiki_transfers;
 #[path = "organization_boundary_round2/dav.rs"]
 mod dav;
 
+#[path = "organization_boundary_round2/library_sync.rs"]
+mod library_sync;
+
 use fvoci_model::{Container, OrgRole, Workspace, WorkspaceRole, new_id};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};

@@ -63,6 +63,7 @@ mod items;
 mod journals;
 mod knowledge;
 mod library;
+mod library_sync;
 mod limits;
 mod lists;
 mod mail_events;
@@ -126,6 +127,7 @@ mod wiki_seals;
 mod wikis;
 mod workspace;
 mod workspace_members;
+pub(crate) mod zotero_downloads;
 
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
@@ -184,6 +186,8 @@ struct Routes {
     shared: OpenApiRouter<App>,
     /// The routes the mail providers' events come to: signed, with no session.
     mail_events: OpenApiRouter<App>,
+    /// The Zotero plugin's sync routes: a `library_sync` device token, under their own limit.
+    library_sync: OpenApiRouter<App>,
 }
 
 /// Every route under [`PREFIX`]. The router and the contract are both made from this.
@@ -218,6 +222,7 @@ fn routes() -> Routes {
         .merge(goals::routes())
         .merge(reader::routes())
         .merge(library::routes())
+        .merge(library_sync::workspace_routes())
         .merge(unit_versions::routes())
         .merge(board_ops::routes())
         .merge(views::routes())
@@ -280,12 +285,18 @@ fn routes() -> Routes {
         accounting: accounting_data::routes(),
         unauthenticated: unauthenticated_routes(),
         uploads: upload_routes(),
-        shared: shared::routes()
-            .merge(calendar_feed::feed_routes())
-            .merge(board_forms::public_routes())
-            .merge(booking_pages::public_routes()),
+        shared: shared_routes(),
         mail_events: mail_events::routes(),
+        library_sync: library_sync::device_routes(),
     }
+}
+
+/// The routes read with a link's own token ([`Routes::shared`]).
+fn shared_routes() -> OpenApiRouter<App> {
+    shared::routes()
+        .merge(calendar_feed::feed_routes())
+        .merge(board_forms::public_routes())
+        .merge(booking_pages::public_routes())
 }
 
 /// The routes that take files ([`Routes::uploads`]).
@@ -354,6 +365,7 @@ pub fn router(app: &App) -> Router<App> {
         ))
         .merge(shared)
         .merge(mail_events)
+        .merge(routes.library_sync)
         // Enforce the limits above rather than Axum's default 2 MiB body cap.
         .layer(DefaultBodyLimit::disable())
         .route_layer(from_fn_with_state(app.clone(), guard_against_forgery))

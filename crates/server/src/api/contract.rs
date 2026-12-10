@@ -30,8 +30,6 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::app::App;
 use crate::problems::Basis;
 
-#[cfg(test)]
-use finish::path_parameters;
 use finish::{finish_operations, plain_descriptions, sorted};
 use schemas::{Members, listed_schemas};
 use tags::TAGS;
@@ -285,7 +283,8 @@ pub fn document() -> Result<String, ContractError> {
         .merge(routes.unauthenticated)
         .merge(routes.uploads)
         .merge(routes.shared)
-        .merge(routes.mail_events);
+        .merge(routes.mail_events)
+        .merge(routes.library_sync);
     let (_, openapi) = OpenApiRouter::<App>::new()
         .nest(super::PREFIX, api)
         .split_for_parts();

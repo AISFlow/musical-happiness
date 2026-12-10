@@ -86,6 +86,7 @@ mod instance_role_scope;
 mod invitations;
 mod journals;
 mod last_comments;
+mod library_sync;
 mod link_lock_order;
 mod lock_gate;
 mod loose_objects;

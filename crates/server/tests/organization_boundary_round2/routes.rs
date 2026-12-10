@@ -23,7 +23,7 @@ use super::common::ROOT_WS;
 use super::common::{
     Client, HIDDEN_WORKSPACE_ID, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, UNKNOWN_ID,
 };
-use reach::{REACHED_BY_ITEM, REFUSED_IN_REACH, guest_fsrs_empty};
+use reach::{REACHED_BY_ITEM, REFUSED_IN_REACH, special_route_check};
 
 pub(super) use {inventory::workspace_routes, paths::refusing_routes};
 
@@ -251,9 +251,7 @@ pub(super) async fn compare_workspace_routes(
                 && answer(&hidden).1["todayUnits"] == json!([])
                 && answer(&hidden).1["overdueUnits"] == json!([])
                 && absent.status == StatusCode::NOT_FOUND
-        } else if asker == Asker::Guest
-            && let Some(ok) = guest_fsrs_empty(operation, &hidden, absent.status)
-        {
+        } else if let Some(ok) = special_route_check(operation, asker, &hidden, &absent) {
             ok
         } else if *operation == "getWorkspaceUsers" && asker == Asker::Guest {
             hidden.status == StatusCode::OK

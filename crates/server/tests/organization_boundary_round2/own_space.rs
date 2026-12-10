@@ -1718,9 +1718,12 @@ async fn check_a_confirmed_session_reaches_it(space: &Space, session: &Client) {
     let mut socket = session.connect_websocket().await;
     let told = told_of_a_change(space, &mut socket).await;
     assert!(!told.is_empty(), "its connection is told of the space");
-    // Last, as some of these change the space: no route under it asks for the
-    // password any more, whatever else it answers a request of nothing.
-    for (method, suffix, operation) in workspace_routes() {
+    // Last, as some of these change the space: no session route under it asks for the
+    // password any more, whatever else it answers a request of nothing. The one route a
+    // device token alone opens answers every session the same 401.
+    for (method, suffix, operation) in
+        workspace_routes().filter(|(_, _, op)| *op != "searchLibrarySyncCards")
+    {
         let method = method.parse().expect("an HTTP method");
         let path = format!("/w/{}{}", space.workspace.id, fill_with_nothing(suffix));
         let answered = Client::send(session.request(method, &path).json(&json!({}))).await;
@@ -1733,17 +1736,9 @@ async fn check_a_confirmed_session_reaches_it(space: &Space, session: &Client) {
     }
 }
 
-/// Once the account of a space has a password, a session of it made through a
-/// provider opens nothing of the space: an organization holds its provider, and the
-/// space is its person's alone. Every route under the space's workspace answers that
-/// the password is asked for, and names nothing of the space; what is of the space is
-/// not found under the workspace the session does open; the list of boards and what
-/// deleting the account comes to leave it out; the websocket tells such a connection
-/// no change. The session opens the organization as before, the space is listed (so
-/// that its person is asked for the password), a public link of the space is read by
-/// anybody, and a session made with the password reaches all of it. So does the very
-/// session that was refused, once it gave the password: what was closed to it was
-/// closed for want of that, and of nothing else.
+/// Once the account of a space has a password, a provider session opens nothing of the
+/// space: every route asks for the password, cross-workspace lists and account deletion
+/// omit it, and the websocket tells no change; once confirmed with the password it opens.
 #[tokio::test]
 async fn a_provider_session_opens_nothing_of_a_space_whose_account_has_a_password() {
     let (index, ts, space) = a_server_with_a_space().await;
@@ -1774,7 +1769,9 @@ async fn a_provider_session_opens_nothing_of_a_space_whose_account_has_a_passwor
         let refused =
             Client::send(by_provider.request(parsed_method, &path).json(&json!({}))).await;
         if refused.status != StatusCode::UNAUTHORIZED
-            || (*method != "HEAD" && refused.error_reason() != "password_sign_in_required")
+            || (*method != "HEAD"
+                && *operation != "searchLibrarySyncCards"
+                && refused.error_reason() != "password_sign_in_required")
             || space.named_in(&refused.text())
         {
             violations.push(format!("{operation}: {:?}", answer(&refused)));

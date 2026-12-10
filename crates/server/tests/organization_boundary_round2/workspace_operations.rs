@@ -28,6 +28,8 @@ mod journals;
 mod knowledge;
 #[path = "workspace_operations/library.rs"]
 mod library;
+#[path = "workspace_operations/library_sync.rs"]
+mod library_sync;
 #[path = "workspace_operations/lifecycle.rs"]
 mod lifecycle;
 #[path = "workspace_operations/mail_events.rs"]
@@ -471,6 +473,7 @@ async fn exercise_all(case: &mut Case, server: &TestServer, fakes: &Fakes<'_>) {
     lifecycle::exercise(case, server).await;
     reader::exercise(case, fakes.site).await;
     library::exercise(case, server).await;
+    library_sync::exercise(case, server).await;
     seals::exercise(case, server).await;
     synced_blocks::exercise(case).await;
     inline_comments::exercise(case).await;

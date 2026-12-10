@@ -282,6 +282,13 @@ parameter!(CatalogSearch: Query "q", String, False, "Words each in the title, su
 parameter!(CatalogCursor: Query "cursor", String, False, "The `nextCursor` of the previous page.");
 parameter!(CatalogLimit: Query "limit", u32, False, "How many entries a page has at most (1-500, default 60).");
 parameter!(CatalogCoverVersion: Query "v", String, False, "The `version` of the cover, which a client puts in its address so that a new photo is not read from a cache; not read by the server.");
+parameter!(LibraryIdParam: Query "libraryId", String, True, "Zotero library identifier (`users/<id>` or `groups/<id>`).");
+parameter!(OptionalLibraryIdParam: Query "libraryId", String, False, "Optional Zotero library identifier filter (`users/<id>` or `groups/<id>`).");
+parameter!(LibraryItemKeyParam: Query "itemKey", String, False, "Optional 8-character uppercase Zotero parent item key filter (`^[A-Z0-9]{8}$`).");
+parameter!(LibrarySyncWorkspaceId: Path "workspaceId", String, True, "The identifier of the workspace. Authenticated with a `library_sync` device token: 403 if the token is pinned to a different workspace, and 404 unless the token owner works in the workspace as a non-guest member.");
+parameter!(LibrarySyncCardsLimit: Query "limit", i64, False, "Maximum number of matching cards returned, from 1 to 25; 20 if left out.");
+parameter!(LibrarySyncListLimit: Query "limit", u32, False, "Maximum number of records per page, from 1 to 200; 100 if left out.");
+parameter!(LibrarySyncAfter: Query "after", String, False, "Opaque pagination cursor from `nextCursor` of the previous page. Anything else is 400.");
 parameter!(ReaderWorkspaceId: Path "workspaceId", String, True, "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.");
 parameter!(ReaderFeedId: Path "readerFeedId", String, True, "The identifier of a feed the workspace subscribes to.");
 parameter!(ReaderItemId: Path "readerItemId", String, True, "The identifier of an item of the workspace's reader.");

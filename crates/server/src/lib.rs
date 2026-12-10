@@ -227,7 +227,7 @@ impl Server {
         let routes = Router::new()
             .nest(api::PREFIX, api)
             .nest(api::geo_tiles::PREFIX, geo_tiles)
-            .nest(api::dav::PREFIX, api::dav::router())
+            .merge(api::zotero_downloads::beside_api())
             .route("/ws", get(handle_websocket))
             .merge(problems::routes())
             .method_not_allowed_fallback(method_not_allowed)
