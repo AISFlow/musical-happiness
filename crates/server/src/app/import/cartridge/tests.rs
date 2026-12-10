@@ -429,3 +429,61 @@ fn the_manifest_is_read_and_planned_off_the_runtime() {
         "the runtime's one thread went {held:?} without a turn, while the walk takes {alone:?}"
     );
 }
+
+#[tokio::test]
+async fn a_pages_own_files_are_attached_and_one_its_body_shows_is_not_attached_again() {
+    let manifest = r#"<manifest><organizations><organization><item identifier="root">
+      <item identifier="i1" identifierref="r1"><title>Week 1</title></item>
+    </item></organization></organizations><resources>
+      <resource identifier="r1" type="webcontent" href="week1/page.html"><file href="week1/page.html"/><file href="week1/handout.pdf"/><file href="week1/shown.pdf"/><file href="week1/more.xml"/></resource>
+    </resources></manifest>"#;
+    let page = r#"<p>Read <a href="shown.pdf">the shown one</a> first.</p>"#;
+    let dir = TempDir::new();
+    let path = dir.0.join("week.imscc");
+    write_zip(
+        &path,
+        &[
+            ("imsmanifest.xml", manifest.as_bytes()),
+            ("week1/page.html", page.as_bytes()),
+            ("week1/handout.pdf", b"%PDF-1.4 handout"),
+            ("week1/shown.pdf", b"%PDF-1.4 shown"),
+            ("week1/more.xml", b"<more/>"),
+        ],
+    );
+    let bundle = SafeBundle::open(&path, &dir.0, BundleLimits::default())
+        .await
+        .expect("a valid bundle");
+    let staged = convert_cartridge(&bundle, &BundleLimits::default(), "week.imscc")
+        .await
+        .expect("a course");
+    let course = &staged.containers[0];
+    let mut names: Vec<&str> = course
+        .files
+        .iter()
+        .map(|f| f.original_name.as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["handout.pdf", "shown.pdf"],
+        "the page's own files, each once; no page or XML"
+    );
+    let week = course
+        .blocks
+        .iter()
+        .find(|block| block.title == "Week 1")
+        .expect("the week's unit");
+    let text = body_text(week);
+    let placeholder = |name: &str| {
+        let file = course.files.iter().find(|f| f.original_name == name);
+        format!("\"fileId\":\"{}\"", file.expect("staged").placeholder)
+    };
+    assert_eq!(
+        (
+            text.matches(&placeholder("handout.pdf")).count(),
+            text.matches(&placeholder("shown.pdf")).count(),
+        ),
+        (1, 1),
+        "the handout attached, the file the body shows not attached again: {text}"
+    );
+}

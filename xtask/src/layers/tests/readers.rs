@@ -1,8 +1,14 @@
-//! The kernel's files: of confine's code only `fvoci_confine::kernel` reads or writes a
-//! file, and only by the two calls its entry lists.
+//! What the readers' children may touch.
+//!
+//! - The kernel's files: of confine's code only `fvoci_confine::kernel` reads or writes
+//!   a file, and only by the two calls its entry lists.
+//! - SQLite: of the whole workspace, only the child that reads a member's Anki
+//!   collection in a process of its own, and the tests' writer of collections, name
+//!   `rusqlite`. The parent, and so the server, opens no connection, and of the server
+//!   only `main` names the child's entry.
 
 use super::super::{Sources, layer_of};
-use super::broken;
+use super::{broken, broken_in};
 use crate::files::testing::{scratch, write};
 
 /// A read of a file of the kernel.
@@ -123,4 +129,84 @@ fn a_second_file_of_confine_that_reads_a_file_is_found() {
         ["crates/confine/src/memory.rs:2 std::fs::read_to_string"]
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A connection opened.
+const OPENS: &str = "fn f() { let _ = rusqlite::Connection::open_in_memory(); }\n";
+
+#[test]
+fn only_the_child_and_the_tests_writer_of_collections_name_sqlite() {
+    let name = |path| layer_of(path).map(|layer| layer.name);
+    assert_eq!(
+        name("fvoci_anki_collection::child::read::notes"),
+        Some("anki_child")
+    );
+    assert_eq!(
+        name("fvoci_anki_collection::fixtures"),
+        Some("anki_fixtures")
+    );
+    assert_eq!(
+        name("fvoci_anki_collection::parent"),
+        Some("anki_collection")
+    );
+    assert_eq!(
+        name("fvoci_anki_collection::children"),
+        Some("anki_collection"),
+        "a whole name"
+    );
+    for module in [
+        "fvoci_anki_collection::child::read",
+        "fvoci_anki_collection::child::read::tests",
+        "fvoci_anki_collection::fixtures",
+    ] {
+        assert_eq!(broken(module, OPENS), Vec::<String>::new(), "{module}");
+    }
+    for module in [
+        "fvoci_anki_collection",
+        "fvoci_anki_collection::parent",
+        "fvoci_anki_collection::parent::exchange",
+        "fvoci_anki_collection::wire",
+    ] {
+        assert_eq!(
+            broken(module, OPENS),
+            ["anki_collection>sqlite rusqlite::Connection::open_in_memory"],
+            "{module}"
+        );
+    }
+    assert_eq!(
+        broken("fvoci_anki_collection::parent", "use rusqlite::Connection;"),
+        ["anki_collection>sqlite rusqlite::Connection"],
+        "an import"
+    );
+    assert_eq!(
+        broken("fvoci_server::app::migration_hub::inspect", OPENS),
+        ["logic>sqlite rusqlite::Connection::open_in_memory"],
+        "the server's inspection"
+    );
+}
+
+#[test]
+fn of_the_server_only_main_names_the_childs_entry() {
+    let crate_root = (
+        "fvoci_anki_collection",
+        "mod child;\npub use child::run_if_child;\n",
+    );
+    let child = (
+        "fvoci_anki_collection::child",
+        "pub fn run_if_child() -> Option<u8> { None }\n",
+    );
+    let runs = "fn f() { let _ = fvoci_anki_collection::run_if_child(); }\n";
+    for (module, refused) in [
+        ("fvoci_server", Vec::<&str>::new()),
+        (
+            "fvoci_server::app::migration_hub::inspect",
+            vec!["logic>anki_child fvoci_anki_collection::child::run_if_child"],
+        ),
+    ] {
+        assert_eq!(
+            broken_in(&[crate_root, child, (module, runs)], module),
+            refused,
+            "{module}"
+        );
+    }
 }
