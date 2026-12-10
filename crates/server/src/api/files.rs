@@ -294,6 +294,7 @@ async fn handle_upload_file(
         None
     };
 
+    let mut fields_seen = 0_usize;
     let stored = loop {
         let field = tokio::time::timeout(crate::app::PART_IDLE_TIMEOUT, multipart.next_field())
             .await
@@ -302,6 +303,10 @@ async fn handle_upload_file(
         let Some(field) = field else {
             break Err(AppError::bad_request(NO_FILE_PART).with_parameter(UPLOAD_FIELD));
         };
+        fields_seen += 1;
+        if fields_seen > MAX_FORM_FIELDS {
+            break Err(AppError::bad_request("too many multipart form fields"));
+        }
         if field.name() != Some(UPLOAD_FIELD) {
             continue;
         }
@@ -342,6 +347,9 @@ async fn handle_upload_file(
 /// request that declares more than the file's limit and this is refused unread.
 const FORM_ALLOWANCE: u64 = 64 * 1024;
 
+/// The most fields an upload's form may have, the file among them, as the other forms.
+const MAX_FORM_FIELDS: usize = 8;
+
 /// Streams a multipart form field directly into [`StreamingBlobSink`] with O(1) memory,
 /// enforcing `max_file_bytes` at the first byte over the ceiling and cleaning up
 /// multipart parts, temp files, and storage reservations on any error or client disconnect.
@@ -374,20 +382,6 @@ async fn store_field(
         }
     }
     sink.finish_file(container_id, filename, user_id).await
-}
-
-/// A refused form, read field by field to be thrown away.
-impl limits::Leftover for &mut Multipart {
-    async fn next_piece(&mut self, allowance: u64) -> Option<u64> {
-        let mut field = self.next_field().await.ok()??;
-        let mut read: u64 = 0;
-        while read <= allowance
-            && let Ok(Some(chunk)) = field.chunk().await
-        {
-            read = read.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
-        }
-        Some(read)
-    }
 }
 
 /// Serves a file's contents with the download headers, answering a range request and a

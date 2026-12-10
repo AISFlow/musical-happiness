@@ -145,7 +145,7 @@ pub(crate) use notifications::start_upkeep as start_notification_upkeep;
 pub use notifications::tend as tend_notifications;
 pub use paper_ingest::tend as tend_paper_ingest;
 pub(crate) use paper_ingest::{ready as ready_papers, start_upkeep as start_paper_ingest_upkeep};
-pub use paper_library::{LibraryItemLocator, PaperReader};
+pub use paper_library::{LibraryItemLocator, PaperReader, bibliography};
 #[cfg(feature = "test-util")]
 pub use paper_remote::PaperRemoteOverride;
 pub use paper_remote::{PAPER_REMOTE_ALLOWED_HOSTS, validate_remote_paper_url};

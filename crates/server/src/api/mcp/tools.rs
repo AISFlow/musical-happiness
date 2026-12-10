@@ -63,12 +63,14 @@ pub(super) enum Tool {
     CreateReviewCard,
     SetAutomationEnabled,
     PaperIngestIdentifier,
+    PaperResolveCitations,
+    PaperExportBibliography,
     CreateJournalEntry,
     UpdateJournalEntry,
 }
 
 /// Every tool, in the order they are listed: those that read, then those that write.
-pub(super) const TOOLS: [Tool; 34] = [
+pub(super) const TOOLS: [Tool; 36] = [
     Tool::ListWorkspaces,
     Tool::GetWorkspaceOverview,
     Tool::FindPeople,
@@ -88,6 +90,8 @@ pub(super) const TOOLS: [Tool; 34] = [
     Tool::ListAutomations,
     Tool::PaperSearch,
     Tool::PaperReadPages,
+    Tool::PaperResolveCitations,
+    Tool::PaperExportBibliography,
     Tool::ListJournals,
     Tool::ListJournalEntries,
     Tool::GetJournalEntry,
@@ -146,6 +150,8 @@ impl Tool {
             Self::CreateReviewCard => "create_review_card",
             Self::SetAutomationEnabled => "set_automation_enabled",
             Self::PaperIngestIdentifier => "paper_ingest_identifier",
+            Self::PaperResolveCitations => "paper_resolve_citations",
+            Self::PaperExportBibliography => "paper_export_bibliography",
             Self::CreateJournalEntry => "create_journal_entry",
             Self::UpdateJournalEntry => "update_journal_entry",
         }
@@ -356,6 +362,12 @@ async fn run(tool: Tool, app: &App, caller: &Caller, arguments: Value) -> Result
         }
         Tool::PaperSearch => papers::paper_search(app, caller, decode(arguments)?).await,
         Tool::PaperReadPages => papers::paper_read_pages(app, caller, decode(arguments)?).await,
+        Tool::PaperResolveCitations => {
+            papers::paper_resolve_citations(app, caller, decode(arguments)?).await
+        }
+        Tool::PaperExportBibliography => {
+            papers::paper_export_bibliography(app, caller, decode(arguments)?).await
+        }
         Tool::ListJournals => journals::list_journals(app, caller, decode(arguments)?).await,
         Tool::ListJournalEntries => {
             journals::list_journal_entries(app, caller, decode(arguments)?).await

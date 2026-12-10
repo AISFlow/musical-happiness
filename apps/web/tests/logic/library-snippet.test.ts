@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { authorsLine, citationByline } from '../../src/lib/features/library/citation-byline.ts';
 import {
   formatAuthors,
+  pieceLabel,
   searchHitKey,
   sliceHighlightedSnippet,
 } from '../../src/lib/features/library/snippet.ts';
@@ -12,6 +14,36 @@ import type {
   PaperSearchHit,
 } from '../../src/lib/state/library-types.ts';
 import { LibraryStore, nextPageFrom } from '../../src/lib/state/library.svelte.ts';
+
+describe('pieceLabel', () => {
+  it('names a piece as the server read the file, whatever the file is called', () => {
+    expect(pieceLabel('passage', 3)).toBe('§3');
+    expect(pieceLabel('page', 3)).toBe('p.3');
+    expect(pieceLabel(null, 3)).toBe('p.3');
+    expect(pieceLabel(undefined, 3)).toBe('p.3');
+  });
+});
+
+describe('the byline of a citation', () => {
+  const people = [
+    { family: 'Vaswani', given: 'Ashish' },
+    { literal: 'Google Brain' },
+    { given: 'Noam' },
+    { family: 'Parmar' },
+    {},
+  ];
+  it('lists the authors as the library does', () => {
+    for (const authors of [people, [], null, undefined]) {
+      expect(authorsLine(authors)).toBe(formatAuthors(authors));
+    }
+  });
+  it('adds the year and the venue it has', () => {
+    expect(citationByline({ authors: people.slice(0, 1), year: 2017, venue: 'NeurIPS' })).toBe(
+      'Vaswani, Ashish · 2017 · NeurIPS',
+    );
+    expect(citationByline({ authors: [], year: null, venue: null })).toBe('');
+  });
+});
 
 describe('sliceHighlightedSnippet', () => {
   it('slices multibyte Korean NFC snippets by Unicode code-point offsets without HTML', () => {
@@ -169,7 +201,7 @@ describe('LibraryStore concurrency and lifecycle guards (P1-3, P2-9)', () => {
       readPages: vi.fn(async () => {
         throw new Error('server exploded');
       }),
-      batchUpdateVisibility: vi.fn(async () => ({ updated: 1 })),
+      batchUpdateVisibility: vi.fn(async () => ({ updated: 1, rekeyed: [] })),
       listItems: vi.fn(async () => ({ items: [], total: 0 })),
     } as unknown as LibraryApi;
 

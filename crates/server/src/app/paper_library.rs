@@ -1,8 +1,6 @@
 //! Application service layer for Wave 25B Paper RAG library reads, visibility updates,
 //! paper search, bounded page reads, and DAV file streaming.
 
-use std::collections::HashMap;
-
 use fvoci_model::dav::library_item::{LibraryVisibility, ZoteroItemKey, ZoteroLibraryId};
 use fvoci_model::paper::{
     BatchVisibilityRequest, BatchVisibilityResponse, IngestIdentifierRequest,
@@ -16,6 +14,9 @@ use fvoci_store::paper::VisibleLibraryItemRow;
 use super::App;
 use crate::error::AppError;
 use crate::storage::FileStream;
+
+pub mod bibliography;
+mod cite;
 
 /// Caller context inside a workspace needed for library reads, writes, and permission-
 /// filtered Lab Citation Backlinks.
@@ -79,6 +80,7 @@ pub(crate) fn to_item_view(
         ingest_status: row.ingest_status,
         skip_reason: row.skip_reason,
         page_count: row.page_count,
+        piece_kind: row.piece_kind,
         is_owner,
         can_open_file,
         backlink_count,
@@ -165,10 +167,7 @@ impl App {
             .list_visible_library_items(reader.user_id, reader.workspace_id, scope, limit, offset)
             .await?;
         let readable = self.readable_citation_container_ids(reader).await?;
-        let counts: HashMap<(String, String, String), u32> = self
-            .store()
-            .count_paper_backlinks_by_item(&readable)
-            .await?;
+        let counts = self.backlink_counts(reader, &rows, &readable).await?;
         let items = rows
             .into_iter()
             .map(|row| {
@@ -211,6 +210,9 @@ impl App {
                 row.item.dav_node_id.as_deref(),
                 &readable,
             )
+            .await?;
+        let backlinks = self
+            .with_inline_backlinks(reader, &row, &readable, backlinks)
             .await?;
         let count = u32::try_from(backlinks.len()).unwrap_or(u32::MAX);
         Ok(LibraryItemDetailView {
@@ -263,6 +265,7 @@ impl App {
         }
         Ok(BatchVisibilityResponse {
             updated: res.updated.len(),
+            rekeyed: res.rekeyed,
         })
     }
 

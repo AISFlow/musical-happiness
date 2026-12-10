@@ -96,6 +96,11 @@ export const FORBIDDEN_PREAUTH_MODULES = [
 
 /** Lazy-split module suffixes forbidden inside `WorkspaceShellHost`, `BoardPage`, `WikiPage`, and `FileViewer` static closures. */
 export const LAZY_SPLIT_MODULES = [
+  // The previews of inline citations (`[@key]`): fetched apart by the wiki's page and the
+  // card's dialog, what watches for a reader meaning a citation with them; the library's
+  // host after (its folder is a lazy feature).
+  'src/app/CitationPreviews.svelte',
+  'src/lib/editor/citation-intent.ts',
   'src/lib/features/search/SearchDialogBody.svelte',
   'src/lib/features/notifications/NotificationBellPanel.svelte',
   'src/lib/features/view-header/FilterEditor.svelte',

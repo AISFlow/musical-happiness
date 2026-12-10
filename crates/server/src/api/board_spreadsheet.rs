@@ -258,7 +258,9 @@ async fn handle_import_spreadsheet_board(
     multipart: Result<Multipart, MultipartRejection>,
 ) -> ApiResult {
     if let Err(refused) = ws.require_container_maker(CREATE_BOARD_DENIED) {
-        if let Ok(mut multipart) = multipart {
+        if let Ok(mut multipart) = multipart
+            && !limits::waits_to_send(&headers)
+        {
             limits::discard(&mut multipart, 0).await;
         }
         return Err(refused);
@@ -329,7 +331,9 @@ async fn handle_import_spreadsheet_cards(
     let on = ws.app.reach(&ws.caller.user_id, &board_id).await?;
     // Who may not add cards to the board is refused before the file is read.
     if let Err(refused) = require_spreadsheet_board(&on) {
-        if let Ok(mut multipart) = multipart {
+        if let Ok(mut multipart) = multipart
+            && !limits::waits_to_send(&headers)
+        {
             limits::discard(&mut multipart, 0).await;
         }
         return Err(refused);

@@ -5,7 +5,8 @@
 //!   who may open it (the line review's Minors);
 //! - a file in the Trash of 27A is out of the papers until it is restored (merge train 3);
 //! - an answer says that it was cut where more matched than a helper ranks, and a
-//!   substring with no trigram is looked for nowhere (26A, R1).
+//!   substring with no trigram is looked for nowhere (26A, R1);
+//! - a file read while its plan changes is read again (28A, the line review).
 //!
 //! `F5`, the owner of the search functions held by the policies, is in `table_owner.rs`.
 
@@ -155,9 +156,9 @@ async fn a_job_is_ended_only_by_its_latest_claim() {
         .await
         .expect("claimed again, the lease having run out");
     assert_eq!((first.len(), again.len()), (1, 1));
-    let late = test.complete_library_ingest_job(&first[0], 3).await;
+    let late = test.complete_library_ingest_job(&first[0], 3, None).await;
     assert!(!late.expect("the late end"), "the first claim ends nothing");
-    let latest = test.complete_library_ingest_job(&again[0], 3).await;
+    let latest = test.complete_library_ingest_job(&again[0], 3, None).await;
     assert!(latest.expect("the end"), "the latest claim ends the job");
     test.teardown().await;
 }
@@ -420,5 +421,40 @@ async fn an_answer_says_it_was_cut_where_more_matched_than_were_ranked() {
         0,
         "every page holds `...`, and the helper looks for it nowhere"
     );
+    test.teardown().await;
+}
+
+/// A plan that changes while a file is read: the worker may have asked the old plan, and
+/// the skip it writes after the change finds the job queued again, not its own.
+#[tokio::test]
+async fn a_file_read_while_the_plan_changes_is_read_again() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_regrant").await;
+    let root = test.ensure_personal_root(&alice).await.expect("a root");
+    upload_dav_file(&test, &root.id, "regrant.pdf", &alice, 94).await;
+    let now = test.now_millis();
+    let running = test
+        .claim_library_ingest_jobs(now + 10, now + 60_000, 10)
+        .await
+        .expect("claimed");
+    assert_eq!(running.len(), 1);
+    let queued = test.requeue_plan_limited_ingest_jobs().await;
+    assert_eq!(queued.expect("queued again"), 1);
+    let late = test
+        .skip_library_ingest_job(&running[0], fvoci_model::paper::SkipReason::PlanLimit)
+        .await;
+    assert!(
+        !late.expect("the late skip"),
+        "the old plan's skip ends nothing"
+    );
+    let node = &running[0].dav_node_id;
+    let info = test.get_library_ingest_info(node).await.expect("info");
+    assert_eq!(info.status, fvoci_model::paper::IngestStatus::Pending);
+    let again = test
+        .claim_library_ingest_jobs(now + 20, now + 60_000, 10)
+        .await
+        .expect("claimed again");
+    assert_eq!(again.len(), 1);
+    assert!(again[0].attempts > running[0].attempts, "{again:?}");
     test.teardown().await;
 }

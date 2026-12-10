@@ -3,7 +3,9 @@
 //! (`library_ingest_jobs`), owner/workspace visibility transitions, and card/wiki citations
 //! with permission-filtered Lab Citation Backlinks (`paper_citations`).
 
+pub(crate) mod body_citations;
 pub mod citations;
+pub mod citekeys;
 pub mod items;
 pub mod jobs;
 pub mod pages;
@@ -23,7 +25,7 @@ use crate::error::StoreError;
 
 pub use citations::NewPaperCitation;
 pub use items::{BatchImportBibliographyResult, VisibleLibraryItemRow};
-pub use jobs::{ClaimedIngestJob, IngestFailure, IngestJobKind, NodeIngestInfo};
+pub use jobs::{ClaimedIngestJob, IngestFailure, IngestJobKind, NodeIngestInfo, ReadPieces};
 pub use pages::{PreparedPage, ReadPagesResult, StaleAnalyzerNode, prepare_pages_for_storage};
 pub use search::{PaperSearchInput, PaperSearchResult};
 pub use snippet::extract_nfc_snippet;
@@ -321,7 +323,10 @@ pub(crate) async fn on_dav_copied_in_tx(
          WHERE NOT t.in_cycle AND d.kind = 'resource' AND NOT d.is_metadata_hidden \
            AND (lower(d.content_type) = 'application/pdf' \
                 OR lower(d.name) LIKE '%.pdf' \
-                OR lower(d.name) LIKE '%.zip')",
+                OR lower(d.name) LIKE '%.zip' \
+                OR lower(d.name) LIKE '%.docx' \
+                OR lower(d.name) LIKE '%.hwpx' \
+                OR lower(d.name) LIKE '%.hwp')",
     );
     let rows = scope.fetch_all(sql).await?;
     if rows.is_empty() {
