@@ -287,11 +287,22 @@ pub(super) async fn paper_export_bibliography(
         org_kind: ws.kind,
     };
     let _slot = ws.app.start_export(&ws.caller.user_id)?;
+    // The keys asked that name a paper shared in the workspace where the caller's own
+    // private paper has the key too: they are told so, as the preview of one tells them.
+    let mut shadowed = Vec::new();
     let rows = match args.keys {
         Some(keys) if keys.is_empty() => {
             return Err(ToolError::arguments("keys must name at least one key"));
         }
-        Some(keys) => ws.app.cited_items_by_keys(reader, &keys).await?,
+        Some(keys) => {
+            for named in ws.app.resolve_citekeys(reader, &keys).await? {
+                if let Some(yours) = named.shadowed_own {
+                    let title = yours.title.unwrap_or_default();
+                    shadowed.push(serde_json::json!({"key": named.key, "yours": title}));
+                }
+            }
+            ws.app.cited_items_by_keys(reader, &keys).await?
+        }
         None => {
             let scope = args
                 .scope
@@ -310,6 +321,7 @@ pub(super) async fn paper_export_bibliography(
         "total": rows.len(),
         "truncated": truncated,
         "text": text,
+        "shadowed": shadowed,
     }))
 }
 

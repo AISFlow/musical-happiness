@@ -7,8 +7,12 @@
 //! workspace (`Store::resolve_citekeys`, `Store::list_visible_library_items`), a body is
 //! one of a block the reader reads, as the reader reads it. A cited key that
 //! names no item for the reader is still `\cite`d, and listed at the head of
-//! `references.bib` as having no entry, so LaTeX says so rather than the export.
+//! `references.bib` as having no entry, so LaTeX says so rather than the export; so is
+//! a key past the [`MAX_BODY_CITEKEYS`] of a body that are looked up. A cited key that
+//! names a paper shared in the workspace where the reader's own private paper has it too
+//! is said to at the head of a BibTeX file, to the reader alone, who wrote it.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
 
@@ -17,7 +21,9 @@ mod tex;
 use fvoci_model::paper::BibliographyFormat;
 use fvoci_model::paper::citekey::Citekey;
 use fvoci_model::paper::export::{ExportEntry, latex, write_bibtex, write_ris};
-use fvoci_model::paper::inline_citation::{CitationGroup, cited_keys, rewrite_citations};
+use fvoci_model::paper::inline_citation::{
+    CitationGroup, MAX_BODY_CITEKEYS, cited_keys, rewrite_citations,
+};
 use fvoci_model::{Block, Body, CleanFilename};
 use fvoci_store::paper::VisibleLibraryItemRow;
 use zip::write::{SimpleFileOptions, ZipWriter};
@@ -138,38 +144,46 @@ impl App {
         body: Option<&Body>,
         format: BibliographyFormat,
     ) -> Result<WrittenBibliography, AppError> {
-        let (rows, _) = self.cited_with_keys(reader, body).await?;
-        Ok(write_bibliography(&rows, format))
+        let cited = self.cited_with_keys(reader, body).await?;
+        let mut written = write_bibliography(&cited.rows, format);
+        if format == BibliographyFormat::BibTex {
+            written.text.insert_str(0, &told_of_own(&cited.shadowed));
+        }
+        Ok(written)
     }
 
-    /// The items `body` cites that the reader sees, and the cited keys that name none.
+    /// The items `body` cites that the reader sees, the cited keys that name none, and
+    /// those that name a shared paper over the reader's own.
     async fn cited_with_keys(
         &self,
         reader: PaperReader<'_>,
         body: Option<&Body>,
-    ) -> Result<(Vec<VisibleLibraryItemRow>, Vec<Citekey>), AppError> {
+    ) -> Result<Cited, AppError> {
         let keys = body.map_or_default(cited_keys);
         let found = self.cited_items(reader, body).await?;
-        let mut rows = Vec::with_capacity(found.len());
-        let mut missing = Vec::new();
+        let own = self
+            .store()
+            .shadowed_own_citekeys(reader.user_id, reader.workspace_id, &keys)
+            .await?;
+        let mut cited = Cited::default();
         for key in keys {
-            let named = found.iter().find(|row| {
-                row.item
-                    .citekey
-                    .as_deref()
-                    .is_some_and(|own| own.eq_ignore_ascii_case(key.as_str()))
-            });
-            match named {
+            match found.iter().find(|row| has_key(row, &key)) {
                 Some(row) => {
-                    let mut cited = row.clone();
+                    let yours = own.iter().find(|mine| has_key(mine, &key));
+                    if let Some(yours) = yours.filter(|_| row.item.owner_id != reader.user_id) {
+                        cited
+                            .shadowed
+                            .push((key.as_str().to_owned(), title_of(yours)));
+                    }
+                    let mut row = row.clone();
                     // Written under the key as the body cites it, which `\cite` names.
-                    cited.item.citekey = Some(key.as_str().to_owned());
-                    rows.push(cited);
+                    row.item.citekey = Some(key.as_str().to_owned());
+                    cited.rows.push(row);
                 }
-                None => missing.push(key),
+                None => cited.missing.push(key),
             }
         }
-        Ok((rows, missing))
+        Ok(cited)
     }
 
     /// `block`, a wiki page or a card of `container_id` the reader reads, for Overleaf.
@@ -185,7 +199,11 @@ impl App {
     ) -> Result<OverleafBundle, AppError> {
         let (reader, markdown_reader) = readers;
         let body = block.body.as_ref();
-        let (rows, missing) = self.cited_with_keys(reader, body).await?;
+        let Cited {
+            rows,
+            missing,
+            shadowed,
+        } = self.cited_with_keys(reader, body).await?;
         let mut groups: Vec<CitationGroup> = Vec::new();
         let mut nonce_bytes = [0_u8; 8];
         getrandom::fill(&mut nonce_bytes)
@@ -214,6 +232,16 @@ impl App {
             let names: Vec<&str> = missing.iter().map(Citekey::as_str).collect();
             let _ = writeln!(bib, "% Cited with no entry here: {}\n", names.join(", "));
         }
+        let beyond = past_the_bound(body, &groups);
+        if !beyond.is_empty() {
+            let _ = writeln!(
+                bib,
+                "% Cited past the first {MAX_BODY_CITEKEYS} keys, which are all looked up, so \
+                 with no entry here: {}\n",
+                beyond.join(", ")
+            );
+        }
+        bib.push_str(&told_of_own(&shadowed));
         bib.push_str(&write_bibliography(&rows, BibliographyFormat::BibTex).text);
         let title = if block.title.trim().is_empty() {
             "page"
@@ -236,6 +264,80 @@ impl App {
             .ok_or_else(|| AppError::internal("no name for the bundle"))?;
         Ok(OverleafBundle { bytes, name })
     }
+}
+
+/// What a body cites, as the reader sees it.
+#[derive(Debug, Default)]
+struct Cited {
+    /// The items its keys name, each under the key as it is cited.
+    rows: Vec<VisibleLibraryItemRow>,
+    /// The keys that name none.
+    missing: Vec<Citekey>,
+    /// The keys that name a paper shared in the workspace where the reader's own private
+    /// paper has the key too, each with the title of theirs.
+    shadowed: Vec<(String, String)>,
+}
+
+fn has_key(row: &VisibleLibraryItemRow, key: &Citekey) -> bool {
+    row.item
+        .citekey
+        .as_deref()
+        .is_some_and(|own| own.eq_ignore_ascii_case(key.as_str()))
+}
+
+/// The title of `row` as a line of a comment says it: no `@`, which BibTeX takes for the
+/// start of an entry wherever it is, and no control character.
+fn title_of(row: &VisibleLibraryItemRow) -> String {
+    let item = &row.item;
+    let title = item
+        .title
+        .as_deref()
+        .filter(|title| !title.trim().is_empty());
+    title
+        .unwrap_or_else(|| item.item_key.as_str())
+        .chars()
+        .map(|ch| {
+            if ch == '@' || ch.is_control() {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect()
+}
+
+/// The lines of a BibTeX file that tell its reader which keys they cited name a paper
+/// shared in the workspace rather than their own.
+fn told_of_own(shadowed: &[(String, String)]) -> String {
+    let mut told = String::new();
+    for (key, yours) in shadowed {
+        let _ = writeln!(
+            told,
+            "% The key {key} names the paper shared in this workspace; your own \
+             \u{201c}{yours}\u{201d} has it too.\n"
+        );
+    }
+    told
+}
+
+/// The keys `groups` cite past the [`MAX_BODY_CITEKEYS`] of `body` that are looked up,
+/// each once, in the order they come.
+fn past_the_bound<'g>(body: Option<&Body>, groups: &'g [CitationGroup]) -> Vec<&'g str> {
+    let looked_up: HashSet<String> = body
+        .map_or_default(cited_keys)
+        .iter()
+        .map(Citekey::folded)
+        .collect();
+    let mut seen = HashSet::new();
+    groups
+        .iter()
+        .flat_map(|group| &group.items)
+        .filter(|item| {
+            let folded = item.key.folded();
+            !looked_up.contains(&folded) && seen.insert(folded)
+        })
+        .map(|item| item.key.as_str())
+        .collect()
 }
 
 /// The ZIP of a bundle: `main.tex`, the page and `references.bib` in `folder`.

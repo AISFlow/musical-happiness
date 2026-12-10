@@ -243,6 +243,15 @@ async fn a_key_names_only_what_its_reader_sees() {
         "{}",
         bib.text()
     );
+    // And told in the file he exports, which no one else reads.
+    assert!(
+        bib.text().contains(
+            "% The key vaswani2017attention names the paper shared in this workspace; your \
+             own \u{201c}Attention Is All You Need\u{201d} has it too."
+        ),
+        "{}",
+        bib.text()
+    );
     let bobs_key = bobs[0]["itemKey"].as_str().expect("key");
     shared_under_a_taken_key(alice, bob, &alices, bobs_key).await;
     ts.teardown().await;
@@ -512,13 +521,13 @@ async fn bibliographies_escape_and_the_overleaf_bundle_cites() {
         "Accuracy rose 5% [@kim2026costs, p. 3] and R & D #2 x_1^2 ~$3 {a} \\input{/etc/passwd} \
          \\immediate\\write18{rm -rf ~} [@kim2026costs; @missing1].",
     );
-    alice
+    let written: Value = alice
         .patch(
             &format!("{pages}/{page_id}"),
             &json!({"body": body, "readAt": page["updatedAt"]}),
         )
         .await
-        .check_ok();
+        .ok_json();
     let bundle = alice
         .get(&format!(
             "{TEST_WS}/containers/{wiki}/blocks/{page_id}/overleaf"
@@ -549,6 +558,35 @@ async fn bibliographies_escape_and_the_overleaf_bundle_cites() {
         references.contains("% Cited with no entry here: missing1"),
         "{references}"
     );
+
+    // A body that cites more keys than are looked up says which were not.
+    let keys: Vec<String> = (0..203).map(|at| format!("@many{at}")).collect();
+    let groups: Vec<String> = keys
+        .chunks(10)
+        .map(|group| format!("[{}]", group.join("; ")))
+        .collect();
+    let many = cites(&format!("All of {}.", groups.join(" ")));
+    alice
+        .patch(
+            &format!("{pages}/{page_id}"),
+            &json!({"body": many, "readAt": written["updatedAt"]}),
+        )
+        .await
+        .check_ok();
+    let bundle = alice
+        .get(&format!(
+            "{TEST_WS}/containers/{wiki}/blocks/{page_id}/overleaf"
+        ))
+        .await;
+    bundle.check_ok();
+    let references = entry(&bundle.body, "연구 노트/references.bib");
+    assert!(
+        references.contains(
+            "% Cited past the first 200 keys, which are all looked up, so with no entry here: \
+             many200, many201, many202"
+        ),
+        "{references}"
+    );
     ts.teardown().await;
 }
 
@@ -577,7 +615,7 @@ async fn a_diary_entry_cites_nothing() {
 #[tokio::test]
 async fn the_mcp_tools_resolve_and_export_for_their_user() {
     let ts = Setup::native().start().await.init_basic().await;
-    imported(&ts.client, ATTENTION, "bibtex").await;
+    let alices = imported(&ts.client, ATTENTION, "bibtex").await[0]["itemKey"].clone();
     let mine = agent_of(&ts, &ts.client, "read", &[TEST_WORKSPACE_ID]).await;
     let theirs = agent_of(&ts, &ts.client2, "read", &[TEST_WORKSPACE_ID]).await;
     let ask = json!({"workspaceId": TEST_WORKSPACE_ID, "keys": ["vaswani2017attention"]});
@@ -605,6 +643,26 @@ async fn the_mcp_tools_resolve_and_export_for_their_user() {
     assert_eq!(
         (nothing["count"].clone(), nothing["text"].clone()),
         (json!(0), json!(""))
+    );
+    assert_eq!(written["shadowed"], json!([]));
+
+    // Once a paper shared in the workspace has the key of Bob's own, he is told so.
+    imported(&ts.client2, ATTENTION, "bibtex").await;
+    ts.client
+        .post(
+            &format!("{TEST_WS}/library/visibility"),
+            &json!({"items": [{"libraryId": "users/1", "itemKey": alices}], "visibility": "workspace"}),
+        )
+        .await
+        .check_ok();
+    let shared = called(&theirs, "paper_export_bibliography", &export).await;
+    assert_eq!(
+        (&shared["count"], &shared["shadowed"]),
+        (
+            &json!(1),
+            &json!([{"key": "vaswani2017attention", "yours": "Attention Is All You Need"}])
+        ),
+        "{shared}"
     );
 
     // A library past 64 KiB of text is cut after its last whole entry, and says so.
