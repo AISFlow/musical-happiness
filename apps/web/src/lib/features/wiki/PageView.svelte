@@ -220,6 +220,11 @@
           {m['CardDetail.add-icon']()}
         </Button>
       {/if}
+      {#if editable && !appearanceEditable}
+        <p class="text-xs text-muted-foreground" data-testid="appearance-suggesting-note">
+          {m.appearance_suggesting_note()}
+        </p>
+      {/if}
       <div class="min-w-0 flex-1"></div>
       <PageViewers {wiki} pageId={page.id} large />
       <WideContentToggle />

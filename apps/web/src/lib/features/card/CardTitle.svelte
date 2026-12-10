@@ -173,6 +173,11 @@
           {m['CardDetail.add-icon']()}
         </Button>
       {/if}
+      {#if editable && !iconEditable}
+        <p class="text-xs text-muted-foreground" data-testid="appearance-suggesting-note">
+          {m.appearance_suggesting_note()}
+        </p>
+      {/if}
       {@render meta?.()}
     </div>
   {/if}
