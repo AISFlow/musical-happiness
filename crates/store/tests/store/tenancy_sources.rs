@@ -617,7 +617,7 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 21] = [
+    const ALLOWED: [&str; 22] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
