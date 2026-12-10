@@ -5374,8 +5374,8 @@ REVOKE ALL ON FUNCTION workspace_search_fts(uuid, uuid[], text[], tsquery, tsque
 
 -- What the analysis does not find: a part of a word (`port` of `report`) in a title or
 -- a body, and a file's name by a part or a typo (`quartely` for `quarterly.pdf`), by
--- trigrams. At least three characters, the first 256 of them: fewer make no trigram,
--- and the index would be read whole. Bounded as `workspace_search_fts` is, a title above
+-- trigrams. At least three letters or digits in a row, of the first 256 characters:
+-- fewer make no trigram (`...`, `a.b`), and the index would be read whole. Bounded as `workspace_search_fts` is, a title above
 -- a body and a name below both.
 CREATE FUNCTION workspace_search_trgm(
     p_workspace_id uuid,
@@ -5398,7 +5398,7 @@ DECLARE
     v_like text;
 BEGIN
     IF v_org IS NULL OR p_workspace_id IS NULL OR p_types IS NULL
-       OR char_length(v_text) < 3 THEN
+       OR v_text !~ '[[:alnum:]]{3}' THEN
         RETURN;
     END IF;
     v_like := '%' || replace(replace(replace(v_text, '\', '\\'), '%', '\%'), '_', '\_') || '%';
