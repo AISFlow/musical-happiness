@@ -29989,7 +29989,7 @@ export interface operations {
                     "application/json": components["schemas"]["PublicSiteShell"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -30030,7 +30030,7 @@ export interface operations {
                     "application/json": components["schemas"]["CopiedContainerResult"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -30073,7 +30073,7 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -30107,7 +30107,7 @@ export interface operations {
                     "application/json": components["schemas"]["Page"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -30144,7 +30144,7 @@ export interface operations {
                     "application/json": components["schemas"]["PublicSiteHit"][];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -30526,7 +30526,7 @@ export interface operations {
                     "application/json": components["schemas"]["JournalEntriesPage"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -30563,7 +30563,7 @@ export interface operations {
                     "application/json": components["schemas"]["JournalEntry"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -30598,7 +30598,7 @@ export interface operations {
                     "application/json": components["schemas"]["JournalTagCount"][];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -32869,7 +32869,7 @@ export interface operations {
                     "application/json": components["schemas"]["InlineCommentThread"][];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -32907,7 +32907,7 @@ export interface operations {
                     "application/json": components["schemas"]["InlineCommentThread"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -32947,7 +32947,7 @@ export interface operations {
                     "application/json": components["schemas"]["InlineCommentMessage"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -32983,7 +32983,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -33025,7 +33025,7 @@ export interface operations {
                     "application/json": components["schemas"]["InlineCommentMessage"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -33061,7 +33061,7 @@ export interface operations {
                     "application/json": components["schemas"]["InlineCommentThread"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -33097,7 +33097,7 @@ export interface operations {
                     "application/json": components["schemas"]["InlineCommentThread"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -38532,7 +38532,7 @@ export interface operations {
                     "application/json": components["schemas"]["PublicSite"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -38570,7 +38570,7 @@ export interface operations {
                     "application/json": components["schemas"]["PublicSite"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -38602,7 +38602,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -40742,7 +40742,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42042,7 +42042,7 @@ export interface operations {
                     "application/json": components["schemas"]["Container"][];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42078,7 +42078,7 @@ export interface operations {
                     "application/json": components["schemas"]["Container"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42125,7 +42125,7 @@ export interface operations {
                     "application/json": components["schemas"]["JournalEntriesPage"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42163,7 +42163,7 @@ export interface operations {
                     "application/json": components["schemas"]["JournalEntry"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42202,7 +42202,7 @@ export interface operations {
                     "application/json": components["schemas"]["JournalEntry"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42236,7 +42236,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42276,7 +42276,7 @@ export interface operations {
                     "application/json": components["schemas"]["JournalEntry"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42312,7 +42312,7 @@ export interface operations {
                     "application/json": components["schemas"]["BodyVersion"][];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42348,7 +42348,7 @@ export interface operations {
                     "application/json": components["schemas"]["KeptBodyVersion"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42388,7 +42388,7 @@ export interface operations {
                     "application/json": components["schemas"]["WikiRevisionDiff"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42426,7 +42426,7 @@ export interface operations {
                     "application/json": components["schemas"]["BodyVersionContent"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42464,7 +42464,7 @@ export interface operations {
                     "application/json": components["schemas"]["JournalEntry"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42524,7 +42524,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42565,7 +42565,7 @@ export interface operations {
                     "text/html": string;
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42625,7 +42625,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42663,7 +42663,7 @@ export interface operations {
                     "application/json": components["schemas"]["SealVerification"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42699,7 +42699,7 @@ export interface operations {
                     "application/json": components["schemas"]["JournalEntry"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42740,7 +42740,7 @@ export interface operations {
                     "application/json": components["schemas"]["WikiRevisionSeal"][];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42774,7 +42774,7 @@ export interface operations {
                     "application/json": components["schemas"]["JournalTagCount"][];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -42813,7 +42813,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeletedJournalEntry"][];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
