@@ -63,7 +63,7 @@ mod items;
 mod journals;
 mod knowledge;
 mod library;
-mod library_sync;
+pub(crate) mod library_sync;
 mod limits;
 mod lists;
 mod mail_events;
@@ -127,7 +127,6 @@ mod wiki_seals;
 mod wikis;
 mod workspace;
 mod workspace_members;
-pub(crate) mod zotero_downloads;
 
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
@@ -222,7 +221,6 @@ fn routes() -> Routes {
         .merge(goals::routes())
         .merge(reader::routes())
         .merge(library::routes())
-        .merge(library_sync::workspace_routes())
         .merge(unit_versions::routes())
         .merge(board_ops::routes())
         .merge(views::routes())

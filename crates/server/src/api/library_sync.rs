@@ -1,5 +1,8 @@
 //! Zotero library incremental metadata and PDF annotation sync endpoints, workspace
 //! annotation reads, and least-privilege card-picker search for `library_sync` device tokens.
+//! The plugin itself is downloaded beside the API ([`zotero_downloads`]).
+
+pub(crate) mod zotero_downloads;
 
 use axum::body::Bytes;
 use axum::extract::{FromRequestParts, Path, State};

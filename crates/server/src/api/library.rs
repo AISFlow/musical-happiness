@@ -52,6 +52,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_ingest_paper_identifier))
         .routes(routes!(handle_list_paper_backlinks))
         .merge(citations::routes())
+        .merge(super::library_sync::workspace_routes())
 }
 
 pub(super) fn upload_routes() -> OpenApiRouter<App> {

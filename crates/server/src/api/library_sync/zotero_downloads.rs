@@ -24,7 +24,7 @@ use sha2::{Digest as _, Sha256};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
-use super::disposition::{Disposition, content_disposition};
+use crate::api::disposition::{Disposition, content_disposition};
 use crate::app::App;
 use crate::error::AppError;
 
@@ -32,7 +32,7 @@ use crate::error::AppError;
 pub(crate) const PREFIX: &str = "/downloads/zotero";
 
 /// Deterministic `.xpi` built from `tools/zotero-plugin/` via `cargo xtask zotero-plugin --write`.
-const XPI_BYTES: &[u8] = include_bytes!("../../assets/zotero/fvoci.xpi");
+const XPI_BYTES: &[u8] = include_bytes!("../../../assets/zotero/fvoci.xpi");
 
 const XPI_FILENAME: &str = "fvoci.xpi";
 const XPI_CONTENT_TYPE: &str = "application/x-xpinstall";
@@ -253,7 +253,7 @@ pub(crate) struct ZoteroUpdateTarget {
 /// plugin that Zotero, a WebDAV client of the server, installs and updates from.
 pub(crate) fn beside_api() -> Router<App> {
     Router::new()
-        .nest(super::dav::PREFIX, super::dav::router())
+        .nest(crate::api::dav::PREFIX, crate::api::dav::router())
         .nest(PREFIX, router())
 }
 
