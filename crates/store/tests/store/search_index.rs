@@ -462,7 +462,7 @@ async fn marks_alone_are_looked_for_by_no_letters() {
     let by_the_helper = async |text: &str| {
         store
             .count_rows(&format!(
-                "workspace_search_trgm('{workspace_id}'::uuid, NULL, ARRAY['card'], \
+                "workspace_search_trgm('{workspace_id}'::uuid, NULL, ARRAY['card'], true, \
                  '{text}', 20)"
             ))
             .await
