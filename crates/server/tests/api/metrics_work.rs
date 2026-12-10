@@ -20,7 +20,7 @@ use crate::metrics::{sample, scrape, scrape_until};
 use crate::notifications::{board_with_owner, card_with, comment_on, give, mentioning};
 use fvoci_store::testing::time_sql;
 
-const JOBS: [&str; 8] = [
+const JOBS: [&str; 9] = [
     "purge_trash",
     "clean_up_uploads",
     "clean_up_sessions",
@@ -29,6 +29,7 @@ const JOBS: [&str; 8] = [
     "post_webhooks",
     "ingest_papers",
     "index_search",
+    "embed_text",
 ];
 
 const MAIL_KINDS: [&str; 8] = [

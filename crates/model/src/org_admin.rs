@@ -244,6 +244,10 @@ pub enum AuditAction {
     /// target is the organization). `detail` says what changed, by name, and never the
     /// key: `enabled`, `model`, `key_set` or `key_cleared`, comma-separated.
     OrgAiUpdated,
+    /// An administrator changed the organization's embeddings for the search (the target
+    /// is the organization). `detail` says what changed, by name, and never the key:
+    /// `provider`, `model`, `endpoint`, `private_only`, `key_set` or `key_cleared`.
+    OrgEmbeddingsUpdated,
     /// An administrator changed the organization's Google Maps geo proxy settings (the
     /// target is the organization). `detail` says what changed, by name, and never the
     /// key: `enabled`, `key_set` or `key_cleared`, comma-separated.
@@ -269,7 +273,7 @@ pub enum AuditAction {
 
 impl AuditAction {
     /// Every action, in the order of the declaration.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::SelfAddedToContainer,
         Self::AddedToContainer,
         Self::OrgAdminJoined,
@@ -306,6 +310,7 @@ impl AuditAction {
         Self::ApiTokensDisabled,
         Self::ApiTokenRevoked,
         Self::OrgAiUpdated,
+        Self::OrgEmbeddingsUpdated,
         Self::OrgGeoUpdated,
         Self::OrgAuditExported,
         Self::EduVerified,
@@ -357,6 +362,7 @@ impl AuditAction {
             Self::ApiTokensDisabled => "api_tokens_disabled",
             Self::ApiTokenRevoked => "api_token_revoked",
             Self::OrgAiUpdated => "org_ai_updated",
+            Self::OrgEmbeddingsUpdated => "org_embeddings_updated",
             Self::OrgGeoUpdated => "org_geo_updated",
             Self::OrgAuditExported => "org_audit_exported",
             Self::EduVerified => "edu_verified",
@@ -434,8 +440,9 @@ pub struct AuditRecord {
     pub created_at: i64,
     /// The issuer a record of a provider's move names (`oidc_former_provider_…`,
     /// `oidc_identity_…`), or what a record of `org_ai_updated` changed (`enabled`,
-    /// `model`, `key_set`, `key_cleared`, by commas, never a key); `null` for the
-    /// others.
+    /// `model`, `key_set`, `key_cleared`, by commas, never a key) or of
+    /// `org_embeddings_updated` (`provider`, `model`, `endpoint`, `private_only`,
+    /// `key_set`, `key_cleared`); `null` for the others.
     pub detail: Option<String>,
     /// Who the identity a record of `oidc_identity_bound` or
     /// `oidc_identity_carried_over` tied is: the email address its provider gave, or

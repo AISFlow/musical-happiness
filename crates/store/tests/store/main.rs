@@ -68,6 +68,7 @@ mod due_reminders;
 mod edu_and_stats;
 mod email_change;
 mod email_revert;
+mod embeddings;
 mod entitlement_gates;
 mod entitlement_ledger;
 mod entitlements_6tier;

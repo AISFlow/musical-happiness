@@ -617,7 +617,7 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 21] = [
+    const ALLOWED: [&str; 22] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
@@ -658,6 +658,7 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         // owner: what the session followed of it ends there (`App::shut_own_space_to`).
         "app/workspaces.rs",
         "collab/mod.rs",
+        "search/embed/job.rs",
     ];
     let server = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -794,7 +795,7 @@ fn few_tests_act_as_the_owner_of_the_tables() {
     // The harnesses that hand the owner's connection out, the tests named in
     // `few_tests_connect_as_a_superuser`, and those that make a database fail or wait on
     // purpose, analyze it, or read its catalog past the wall; and this file.
-    const ALLOWED: [&str; 28] = [
+    const ALLOWED: [&str; 30] = [
         "server/tests/api/common.rs",
         "server/tests/api/email_verification_again.rs",
         "server/tests/api/metrics_work.rs",
@@ -817,6 +818,8 @@ fn few_tests_act_as_the_owner_of_the_tables() {
         "store/tests/store/body_versions_budget.rs",
         "store/tests/store/common.rs",
         "store/tests/store/diary_schema.rs",
+        "store/tests/store/embeddings.rs",
+        "store/tests/store/embeddings/nearest.rs",
         "store/tests/store/lock_gate.rs",
         "store/tests/store/oidc_audit.rs",
         // 10k-paper GIN index EXPLAIN benchmark analyzes seeded tables and inspects inner plan as owner.

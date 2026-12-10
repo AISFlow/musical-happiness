@@ -31,10 +31,12 @@ pub(crate) enum Job {
     /// Analyzing the rows of the search a write left stale, and the files whose name
     /// or text changed, every two seconds.
     IndexSearch,
+    /// Embedding the text the organizations owe, a turn of each of a few.
+    EmbedText,
 }
 
 impl Job {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::PurgeTrash,
         Self::CleanUpUploads,
         Self::CleanUpSessions,
@@ -43,6 +45,7 @@ impl Job {
         Self::PostWebhooks,
         Self::IngestPapers,
         Self::IndexSearch,
+        Self::EmbedText,
     ];
 
     /// The value of the `job` label.
@@ -56,6 +59,7 @@ impl Job {
             Self::PostWebhooks => "post_webhooks",
             Self::IngestPapers => "ingest_papers",
             Self::IndexSearch => "index_search",
+            Self::EmbedText => "embed_text",
         }
     }
 }

@@ -14107,7 +14107,7 @@ export interface components {
          * @description What a record of the audit log says was done.
          * @enum {string}
          */
-        AuditAction: "self_added_to_container" | "added_to_container" | "org_admin_joined" | "org_admin_left" | "org_admin_revoked" | "org_admin_granted" | "org_admin_removed" | "org_member_removed" | "workspace_created" | "workspace_renamed" | "workspace_deleted" | "workspace_restored" | "public_links_disabled" | "public_links_enabled" | "oidc_provider_configured" | "oidc_provider_removed" | "sso_required" | "sso_released" | "oidc_provider_pending_saved" | "oidc_provider_pending_applied" | "oidc_provider_pending_discarded" | "password_reset_link_made" | "password_set_by_operator" | "oidc_former_provider_kept" | "oidc_former_provider_ended" | "oidc_former_provider_lapsed" | "oidc_identity_bound" | "oidc_identity_carried_over" | "email_verified_by_operator" | "container_copied_out" | "copy_out_disabled" | "copy_out_enabled" | "api_tokens_enabled" | "api_tokens_disabled" | "api_token_revoked" | "org_ai_updated" | "org_geo_updated" | "org_audit_exported" | "edu_verified" | "form_badge_hidden" | "form_badge_shown" | "org_deletion_scheduled" | "org_deletion_cancelled" | "passkey_required" | "passkey_released";
+        AuditAction: "self_added_to_container" | "added_to_container" | "org_admin_joined" | "org_admin_left" | "org_admin_revoked" | "org_admin_granted" | "org_admin_removed" | "org_member_removed" | "workspace_created" | "workspace_renamed" | "workspace_deleted" | "workspace_restored" | "public_links_disabled" | "public_links_enabled" | "oidc_provider_configured" | "oidc_provider_removed" | "sso_required" | "sso_released" | "oidc_provider_pending_saved" | "oidc_provider_pending_applied" | "oidc_provider_pending_discarded" | "password_reset_link_made" | "password_set_by_operator" | "oidc_former_provider_kept" | "oidc_former_provider_ended" | "oidc_former_provider_lapsed" | "oidc_identity_bound" | "oidc_identity_carried_over" | "email_verified_by_operator" | "container_copied_out" | "copy_out_disabled" | "copy_out_enabled" | "api_tokens_enabled" | "api_tokens_disabled" | "api_token_revoked" | "org_ai_updated" | "org_embeddings_updated" | "org_geo_updated" | "org_audit_exported" | "edu_verified" | "form_badge_hidden" | "form_badge_shown" | "org_deletion_scheduled" | "org_deletion_cancelled" | "passkey_required" | "passkey_released";
         /** @description A user as a record of the audit log names them. */
         AuditPerson: {
             /** @description The name the user shows; empty for none. */
@@ -14131,8 +14131,9 @@ export interface components {
             /**
              * @description The issuer a record of a provider's move names (`oidc_former_provider_…`,
              *     `oidc_identity_…`), or what a record of `org_ai_updated` changed (`enabled`,
-             *     `model`, `key_set`, `key_cleared`, by commas, never a key); `null` for the
-             *     others.
+             *     `model`, `key_set`, `key_cleared`, by commas, never a key) or of
+             *     `org_embeddings_updated` (`provider`, `model`, `endpoint`, `private_only`,
+             *     `key_set`, `key_cleared`); `null` for the others.
              */
             detail: string | null;
             /** @description The record's identifier. */

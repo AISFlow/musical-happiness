@@ -59,7 +59,8 @@ impl App {
         let slots = |c: u32| slots::Slots::new(usize::try_from(c).unwrap_or(usize::MAX));
         let collab = Collab::with_metrics(&config.collab, &metrics)
             .context("unable to find the executable to start the collab workers from")?;
-        let search = Search::from_config(&config.search);
+        let search = Search::from_config(&config.search)
+            .context("unable to set up the embedding service of the search")?;
         let assistant = crate::ai::Assistant::new(config.ai.service()?)
             .context("unable to set up the AI assistant")?;
         let geo = crate::geo::GeoProxy::new(config.geo.service()?)

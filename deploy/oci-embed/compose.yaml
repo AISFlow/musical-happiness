@@ -1,0 +1,140 @@
+# The platform's embedding service on one OCI Ampere A1 machine (4 OCPU, 24 GB):
+# BAAI/bge-m3 (MIT; 1,024 dimensions) served by llama.cpp's llama-server (MIT) in two
+# containers, behind Caddy, which ends TLS, checks the bearer token and takes a body of
+# 256 KiB at most. README.md says how to set it up and how fvoci is pointed at it.
+#
+#   cp .env.example .env     # then fill it in; .env is never committed
+#   docker compose up -d --wait
+#
+# embed-query answers the searches (port 443): one core of its own, two requests at
+# once, the larger share of the processor. embed-index answers the embedding job
+# (port 8443): the three other cores, one request at a time, a smaller share and a
+# lower priority. Both map the same GGUF file, read-only, from EMBED_MODEL_DIR: the
+# kernel keeps one copy of it in memory for the two (about 0.6 GiB for Q8_0), and the
+# three containers together stay under 3 GiB.
+#
+# Nothing of what is embedded is written down: llama-server logs nothing
+# (--log-disable), Caddy logs no request (its errors alone, which carry no body), the
+# containers' file systems are read-only with a small /tmp in memory, and the model
+# is mounted read-only. Caddy keeps its certificates in the volume caddy-data.
+
+name: fvoci-embed
+
+x-llama: &llama
+  image: ghcr.io/ggml-org/llama.cpp:server-b13151@sha256:a43fd2e2f8bb0caf7cf5ba80cbd017e4ba350ee72cfa91dcde8777b6950b444b
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp:size=16m
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  volumes:
+    - type: bind
+      source: ${EMBED_MODEL_DIR:?set EMBED_MODEL_DIR in .env}
+      target: /models
+      read_only: true
+  networks: [embed]
+  logging:
+    driver: none
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+    interval: 15s
+    timeout: 3s
+    retries: 4
+    start_period: 60s
+
+services:
+  embed-query:
+    <<: *llama
+    command:
+      - --model
+      - /models/${EMBED_MODEL_FILE:-bge-m3-Q8_0.gguf}
+      - --embeddings
+      - --pooling
+      - cls
+      - --embd-normalize
+      - "2"
+      - --threads
+      - "1"
+      - --threads-batch
+      - "1"
+      - --parallel
+      - "2"
+      - --ctx-size
+      - "1024"
+      - --batch-size
+      - "512"
+      - --ubatch-size
+      - "256"
+      - --log-disable
+    cpuset: "0"
+    cpu_shares: 2048
+    mem_limit: 1g
+
+  embed-index:
+    <<: *llama
+    entrypoint: ["nice", "-n", "10", "/app/llama-server"]
+    command:
+      - --model
+      - /models/${EMBED_MODEL_FILE:-bge-m3-Q8_0.gguf}
+      - --embeddings
+      - --pooling
+      - cls
+      - --embd-normalize
+      - "2"
+      - --threads
+      - "3"
+      - --threads-batch
+      - "3"
+      - --parallel
+      - "1"
+      - --ctx-size
+      - "2048"
+      - --batch-size
+      - "2048"
+      - --ubatch-size
+      - "512"
+      - --log-disable
+    cpuset: "1-3"
+    cpu_shares: 512
+    mem_limit: 1g
+
+  proxy:
+    image: caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      EMBED_DOMAIN: ${EMBED_DOMAIN:?set EMBED_DOMAIN in .env}
+      EMBED_API_KEY: ${EMBED_API_KEY:?set EMBED_API_KEY in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8443:8443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      embed-query:
+        condition: service_healthy
+      embed-index:
+        condition: service_healthy
+    networks: [embed]
+    mem_limit: 256m
+    logging:
+      driver: local
+      options:
+        max-size: "1m"
+        max-file: "2"
+
+networks:
+  embed: {}
+
+volumes:
+  caddy-data: {}
+  caddy-config: {}

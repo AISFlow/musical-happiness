@@ -253,7 +253,7 @@ pub(crate) fn has_trigram(text: &str) -> bool {
 }
 
 /// The block types `kind` asks for: every kind's where it is `None`.
-fn block_types(kind: Option<SearchKind>) -> Vec<String> {
+pub(crate) fn block_types(kind: Option<SearchKind>) -> Vec<String> {
     let kinds = match kind {
         Some(kind) => vec![kind],
         None => SearchKind::BLOCK_KINDS.to_vec(),
@@ -267,7 +267,7 @@ fn block_types(kind: Option<SearchKind>) -> Vec<String> {
 
 /// Adds the workspace, the containers (`NULL` for all of them), the types and whether a
 /// block's own text is looked at, the first four arguments of both helpers.
-fn push_where(sql: &mut Sql, search: &TextSearch<'_>, types: &[String]) {
+pub(crate) fn push_where(sql: &mut Sql, search: &TextSearch<'_>, types: &[String]) {
     sql.bind(Id(search.workspace_id)).push(", ");
     match search.containers {
         Some(containers) => sql.bind(Ids(containers)),

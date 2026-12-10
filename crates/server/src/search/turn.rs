@@ -134,7 +134,7 @@ mod tests {
     use crate::config::search::SearchSettings;
 
     fn search() -> Search {
-        Search::from_config(&SearchSettings::default())
+        Search::from_config(&SearchSettings::default()).expect("a search")
     }
 
     #[tokio::test]

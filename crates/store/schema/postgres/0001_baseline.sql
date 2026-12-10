@@ -693,7 +693,7 @@ CREATE TABLE audit_log (
         'password_reset_link_made', 'password_set_by_operator', 'oidc_former_provider_kept',
         'oidc_former_provider_ended', 'oidc_former_provider_lapsed', 'oidc_identity_bound',
         'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated',
-        'org_geo_updated', 'org_audit_exported', 'edu_verified', 'form_badge_hidden',
+        'org_embeddings_updated', 'org_geo_updated', 'org_audit_exported', 'edu_verified', 'form_badge_hidden',
         'form_badge_shown', 'org_deletion_scheduled', 'org_deletion_cancelled',
         'passkey_required', 'passkey_released')),
     CONSTRAINT audit_log_actor_check CHECK ((actor_kind = 'person' AND actor_id IS NOT NULL)
@@ -711,7 +711,7 @@ CREATE TABLE audit_log (
         'password_reset_link_made', 'password_set_by_operator', 'oidc_former_provider_kept',
         'oidc_former_provider_ended', 'oidc_former_provider_lapsed', 'oidc_identity_bound',
         'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated',
-        'org_geo_updated', 'org_audit_exported', 'edu_verified', 'form_badge_hidden',
+        'org_embeddings_updated', 'org_geo_updated', 'org_audit_exported', 'edu_verified', 'form_badge_hidden',
         'form_badge_shown', 'org_deletion_scheduled', 'org_deletion_cancelled',
         'passkey_required', 'passkey_released')),
     CONSTRAINT audit_log_org_fkey
@@ -1870,6 +1870,7 @@ CREATE TABLE files (
     CONSTRAINT files_pkey PRIMARY KEY (id),
     CONSTRAINT files_analyzer_version_check CHECK (analyzer_version >= 0),
     CONSTRAINT files_container_id_name_key UNIQUE (container_id, name),
+    CONSTRAINT files_org_id_id_key UNIQUE (org_id, id),
     CONSTRAINT files_container_org_fkey
         FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
 );
@@ -6565,6 +6566,681 @@ ALTER TABLE synced_block_usages FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON synced_block_usages USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- ============================================================================
+-- Wave 26B: the vectors of what the search finds (pgvector `halfvec(1024)`), joined to
+-- the lexical ranking by reciprocal rank fusion in the server (`search::fuse`)
+-- ============================================================================
+
+-- What an organization's administrators chose for its embeddings, and the model whose
+-- vectors its rows are now. The choice: the platform's hosted model (`hosted`, where the
+-- plan lets it), or a provider of the organization's own key (`openai`, `gemini`,
+-- `voyage`, or `custom`, an HTTPS endpoint of its own, `endpoint`), the key sealed by the
+-- server for the organization (`api_key_sealed`, AES-256-GCM, never readable here), and
+-- whether the hosted lane is refused to it (`private_only`). The server resolves the
+-- choice against the plan and its own lanes into the active model (`active_*`, all three
+-- or none: none is lexical search alone): what every vector of the organization is
+-- compared under. A change of the active model leaves the rows of the former model to
+-- the embedding job to delete (`purge_pending`), and the text to embed again from the
+-- start (`backfill_stage`, `backfill_after`, `backfill_page`: a cursor over the blocks,
+-- then the files, then the pages of the library). The job takes the organization that
+-- it served the longest ago first (`served_at`), and leaves one whose provider refuses
+-- or fails alone until `paused_until`, saying why (`pause_reason`). A personal space has
+-- no row that is ever active: the server refuses it, and nothing of it is queued.
+CREATE TABLE org_embeddings (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    provider text NOT NULL DEFAULT 'hosted',
+    model text NOT NULL DEFAULT '',
+    endpoint text,
+    api_key_sealed text,
+    key_hint text NOT NULL DEFAULT '',
+    private_only boolean NOT NULL DEFAULT false,
+    active_provider text,
+    active_model text,
+    active_dimensions smallint,
+    activated_at timestamptz,
+    purge_pending boolean NOT NULL DEFAULT false,
+    backfill_stage text,
+    backfill_after uuid,
+    backfill_page integer,
+    served_at timestamptz,
+    paused_until timestamptz,
+    pause_reason text,
+    updated_at timestamptz NOT NULL,
+    updated_by uuid,
+    CONSTRAINT org_embeddings_pkey PRIMARY KEY (org_id),
+    CONSTRAINT org_embeddings_provider_check
+        CHECK (provider IN ('hosted', 'openai', 'gemini', 'voyage', 'custom')),
+    CONSTRAINT org_embeddings_model_check CHECK (char_length(model) <= 128),
+    CONSTRAINT org_embeddings_endpoint_check
+        CHECK ((provider = 'custom') = (endpoint IS NOT NULL) AND char_length(endpoint) <= 512),
+    CONSTRAINT org_embeddings_key_hint_check CHECK (char_length(key_hint) <= 16),
+    CONSTRAINT org_embeddings_active_check
+        CHECK (num_nulls(active_provider, active_model, active_dimensions) IN (0, 3)),
+    CONSTRAINT org_embeddings_active_provider_check
+        CHECK (active_provider IN ('hosted', 'openai', 'gemini', 'voyage', 'custom')),
+    CONSTRAINT org_embeddings_active_model_check CHECK (char_length(active_model) BETWEEN 1 AND 128),
+    CONSTRAINT org_embeddings_dimensions_check CHECK (active_dimensions = 1024),
+    CONSTRAINT org_embeddings_backfill_check
+        CHECK (backfill_stage IN ('blocks', 'files', 'pages')
+               AND (backfill_page IS NULL OR backfill_stage = 'pages')),
+    CONSTRAINT org_embeddings_pause_reason_check CHECK (char_length(pause_reason) <= 200),
+    CONSTRAINT org_embeddings_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT org_embeddings_updated_by_fkey
+        FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX org_embeddings_updated_by_idx ON org_embeddings (updated_by)
+    WHERE updated_by IS NOT NULL;
+ALTER TABLE org_embeddings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE org_embeddings FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON org_embeddings USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The vectors of one source, a chunk of at most 512 tokens of its text each (`chunk`,
+-- from 0), L2-normalized and of 1,024 dimensions, each with the model that made it
+-- (`provider`, `model`, `dimensions`): vectors of two models are never compared, and a
+-- search reads the rows of the organization's active model alone. A row hangs off the
+-- search's own row of its source, with its key, so that an edit or a removal of the
+-- source (the trash too) takes its vectors in the same transaction; a block back from
+-- the trash is queued again. The index is HNSW over the cosine distance: `m = 16`, the
+-- default, keeps each tuple's neighbour lists to about a tenth of its 2 KiB vector;
+-- `ef_construction = 128`, twice the default, builds a graph whose recall holds at a
+-- small `hnsw.ef_search`, for about twice the time of an insert, which is little next
+-- to the call that made the vector. The second index is the organization's rows by
+-- model: the purge of a former model, and the exact scan the planner takes for an
+-- organization of few rows.
+CREATE TABLE block_vectors (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    block_id uuid NOT NULL,
+    chunk smallint NOT NULL,
+    provider text NOT NULL,
+    model text NOT NULL,
+    dimensions smallint NOT NULL,
+    embedding halfvec(1024) NOT NULL,
+    CONSTRAINT block_vectors_pkey PRIMARY KEY (org_id, block_id, chunk),
+    CONSTRAINT block_vectors_chunk_check CHECK (chunk BETWEEN 0 AND 63),
+    CONSTRAINT block_vectors_dimensions_check CHECK (dimensions = 1024),
+    CONSTRAINT block_vectors_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT block_vectors_source_fkey
+        FOREIGN KEY (org_id, block_id) REFERENCES search_blocks (org_id, block_id) ON DELETE CASCADE
+);
+CREATE INDEX block_vectors_embedding_idx ON block_vectors
+    USING hnsw (embedding halfvec_cosine_ops) WITH (m = 16, ef_construction = 128);
+CREATE INDEX block_vectors_model_idx ON block_vectors (org_id, provider, model, dimensions);
+ALTER TABLE block_vectors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE block_vectors FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON block_vectors USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The same, of a file's name and text (what 26A analyzes of it), found through the
+-- blocks that show it as the lexical search finds them.
+CREATE TABLE file_vectors (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    file_id uuid NOT NULL,
+    chunk smallint NOT NULL,
+    provider text NOT NULL,
+    model text NOT NULL,
+    dimensions smallint NOT NULL,
+    embedding halfvec(1024) NOT NULL,
+    CONSTRAINT file_vectors_pkey PRIMARY KEY (org_id, file_id, chunk),
+    CONSTRAINT file_vectors_chunk_check CHECK (chunk BETWEEN 0 AND 63),
+    CONSTRAINT file_vectors_dimensions_check CHECK (dimensions = 1024),
+    CONSTRAINT file_vectors_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT file_vectors_source_fkey
+        FOREIGN KEY (org_id, file_id) REFERENCES files (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX file_vectors_embedding_idx ON file_vectors
+    USING hnsw (embedding halfvec_cosine_ops) WITH (m = 16, ef_construction = 128);
+CREATE INDEX file_vectors_model_idx ON file_vectors (org_id, provider, model, dimensions);
+ALTER TABLE file_vectors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE file_vectors FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON file_vectors USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The same, of a page of the library (`library_pages`): the papers' search and the
+-- papers like one. A page whose file is in the trash keeps its rows, as it keeps its
+-- text, and is no hit while it is there (`dav_nodes.deleted_at`).
+CREATE TABLE page_vectors (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    dav_node_id uuid NOT NULL,
+    page_number integer NOT NULL,
+    chunk smallint NOT NULL,
+    provider text NOT NULL,
+    model text NOT NULL,
+    dimensions smallint NOT NULL,
+    embedding halfvec(1024) NOT NULL,
+    CONSTRAINT page_vectors_pkey PRIMARY KEY (org_id, dav_node_id, page_number, chunk),
+    CONSTRAINT page_vectors_chunk_check CHECK (chunk BETWEEN 0 AND 63),
+    CONSTRAINT page_vectors_dimensions_check CHECK (dimensions = 1024),
+    CONSTRAINT page_vectors_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT page_vectors_source_fkey
+        FOREIGN KEY (org_id, dav_node_id, page_number)
+        REFERENCES library_pages (org_id, dav_node_id, page_number) ON DELETE CASCADE
+);
+CREATE INDEX page_vectors_embedding_idx ON page_vectors
+    USING hnsw (embedding halfvec_cosine_ops) WITH (m = 16, ef_construction = 128);
+CREATE INDEX page_vectors_model_idx ON page_vectors (org_id, provider, model, dimensions);
+ALTER TABLE page_vectors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE page_vectors FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON page_vectors USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- What is owed an embedding: one row a source (a block's row of the search, a file, or a
+-- page of the library), queued by the triggers below in the transaction that wrote the
+-- source, and by the backfill of an organization whose model changed. Its source is the
+-- one key of the three that is set (`source_id`, with `page` 0 for a block or a file).
+-- `due_at` NULL is owed now; the job's backoff sets it later after a failure, and past
+-- the most attempts it gives the row up (`dead_at`, the dead letter) with why
+-- (`failure`). A write of the source again bumps `generation`, so that a vector made of
+-- the text as it was is not written over the new one, and owes it anew. The source's
+-- removal takes the row with it.
+CREATE TABLE embedding_jobs (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    block_id uuid,
+    file_id uuid,
+    dav_node_id uuid,
+    page_number integer,
+    source_id uuid GENERATED ALWAYS AS (COALESCE(block_id, file_id, dav_node_id)) STORED,
+    page integer GENERATED ALWAYS AS (COALESCE(page_number, 0)) STORED,
+    generation bigint NOT NULL DEFAULT 1,
+    attempts smallint NOT NULL DEFAULT 0,
+    due_at timestamptz,
+    failure text,
+    dead_at timestamptz,
+    CONSTRAINT embedding_jobs_pkey PRIMARY KEY (org_id, source_id, page),
+    CONSTRAINT embedding_jobs_source_check
+        CHECK (num_nonnulls(block_id, file_id, dav_node_id) = 1
+               AND (dav_node_id IS NULL) = (page_number IS NULL)),
+    CONSTRAINT embedding_jobs_attempts_check CHECK (attempts BETWEEN 0 AND 100),
+    CONSTRAINT embedding_jobs_failure_check CHECK (char_length(failure) <= 200),
+    CONSTRAINT embedding_jobs_dead_check CHECK (dead_at IS NULL OR failure IS NOT NULL),
+    CONSTRAINT embedding_jobs_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT embedding_jobs_block_fkey
+        FOREIGN KEY (org_id, block_id) REFERENCES search_blocks (org_id, block_id) ON DELETE CASCADE,
+    CONSTRAINT embedding_jobs_file_fkey
+        FOREIGN KEY (org_id, file_id) REFERENCES files (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT embedding_jobs_page_fkey
+        FOREIGN KEY (org_id, dav_node_id, page_number)
+        REFERENCES library_pages (org_id, dav_node_id, page_number) ON DELETE CASCADE
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
+CREATE INDEX embedding_jobs_due_idx ON embedding_jobs (org_id, due_at NULLS FIRST)
+    WHERE dead_at IS NULL;
+CREATE INDEX embedding_jobs_block_idx ON embedding_jobs (org_id, block_id)
+    WHERE block_id IS NOT NULL;
+CREATE INDEX embedding_jobs_file_idx ON embedding_jobs (org_id, file_id)
+    WHERE file_id IS NOT NULL;
+CREATE INDEX embedding_jobs_page_idx ON embedding_jobs (org_id, dav_node_id, page_number)
+    WHERE dav_node_id IS NOT NULL;
+ALTER TABLE embedding_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE embedding_jobs FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON embedding_jobs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The text of a block's row of the search changed, or the row came (a new block, one
+-- back from the trash): its vectors go in this transaction, and it is owed again, where
+-- the organization is shared (a personal space sends nothing out) and has an active
+-- model, and the container is no diary (a diary is never embedded, whatever
+-- organization it were in). The predicate is the one of the job's reading of the text
+-- and of the backfill (`fvoci_store::embeddings`), written in each trigger: a trigger's
+-- function runs as whoever fired it, who calls no function of the schema.
+CREATE FUNCTION search_blocks_owe_embedding() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        DELETE FROM block_vectors WHERE org_id = NEW.org_id AND block_id = NEW.block_id;
+    END IF;
+    IF EXISTS (SELECT 1 FROM org_embeddings AS e
+               JOIN organizations AS o ON o.id = e.org_id
+               WHERE e.org_id = NEW.org_id AND e.active_model IS NOT NULL
+                 AND o.kind = 'shared')
+       AND NOT EXISTS (SELECT 1 FROM containers AS c
+                       WHERE c.org_id = NEW.org_id AND c.id = (SELECT b.container_id FROM blocks AS b
+                                    WHERE b.org_id = NEW.org_id AND b.id = NEW.block_id)
+                         AND c.kind = 'diary') THEN
+        INSERT INTO embedding_jobs (org_id, block_id) VALUES (NEW.org_id, NEW.block_id)
+        ON CONFLICT (org_id, source_id, page) DO UPDATE
+            SET generation = embedding_jobs.generation + 1, attempts = 0, due_at = NULL,
+                failure = NULL, dead_at = NULL;
+    END IF;
+    RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION search_blocks_owe_embedding() FROM PUBLIC;
+CREATE TRIGGER search_blocks_owe_embedding
+    AFTER INSERT ON search_blocks
+    FOR EACH ROW EXECUTE FUNCTION search_blocks_owe_embedding();
+CREATE TRIGGER search_blocks_text_owes_embedding
+    AFTER UPDATE OF title, body ON search_blocks
+    FOR EACH ROW
+    WHEN (OLD.title IS DISTINCT FROM NEW.title OR OLD.body IS DISTINCT FROM NEW.body)
+    EXECUTE FUNCTION search_blocks_owe_embedding();
+
+-- The same of a file whose name or text changed, or that came, by the same predicate.
+CREATE FUNCTION files_owe_embedding() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        DELETE FROM file_vectors WHERE org_id = NEW.org_id AND file_id = NEW.id;
+    END IF;
+    IF EXISTS (SELECT 1 FROM org_embeddings AS e
+               JOIN organizations AS o ON o.id = e.org_id
+               WHERE e.org_id = NEW.org_id AND e.active_model IS NOT NULL
+                 AND o.kind = 'shared')
+       AND NOT EXISTS (SELECT 1 FROM containers AS c
+                       WHERE c.org_id = NEW.org_id AND c.id = NEW.container_id
+                         AND c.kind = 'diary') THEN
+        INSERT INTO embedding_jobs (org_id, file_id) VALUES (NEW.org_id, NEW.id)
+        ON CONFLICT (org_id, source_id, page) DO UPDATE
+            SET generation = embedding_jobs.generation + 1, attempts = 0, due_at = NULL,
+                failure = NULL, dead_at = NULL;
+    END IF;
+    RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION files_owe_embedding() FROM PUBLIC;
+CREATE TRIGGER files_owe_embedding
+    AFTER INSERT ON files
+    FOR EACH ROW EXECUTE FUNCTION files_owe_embedding();
+CREATE TRIGGER files_text_owes_embedding
+    AFTER UPDATE OF search_text, original_name ON files
+    FOR EACH ROW
+    WHEN (OLD.search_text IS DISTINCT FROM NEW.search_text
+          OR OLD.original_name IS DISTINCT FROM NEW.original_name)
+    EXECUTE FUNCTION files_owe_embedding();
+
+-- The same of a page of the library whose text changed, or that came: the files of
+-- WebDAV and of Zotero's sync, and the office documents, all write their pages here. A
+-- library is in no container: the organization alone decides.
+CREATE FUNCTION library_pages_owe_embedding() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        DELETE FROM page_vectors WHERE org_id = NEW.org_id AND dav_node_id = NEW.dav_node_id
+            AND page_number = NEW.page_number;
+    END IF;
+    IF EXISTS (SELECT 1 FROM org_embeddings AS e
+               JOIN organizations AS o ON o.id = e.org_id
+               WHERE e.org_id = NEW.org_id AND e.active_model IS NOT NULL
+                 AND o.kind = 'shared') THEN
+        INSERT INTO embedding_jobs (org_id, dav_node_id, page_number)
+        VALUES (NEW.org_id, NEW.dav_node_id, NEW.page_number)
+        ON CONFLICT (org_id, source_id, page) DO UPDATE
+            SET generation = embedding_jobs.generation + 1, attempts = 0, due_at = NULL,
+                failure = NULL, dead_at = NULL;
+    END IF;
+    RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION library_pages_owe_embedding() FROM PUBLIC;
+CREATE TRIGGER library_pages_owe_embedding
+    AFTER INSERT ON library_pages
+    FOR EACH ROW EXECUTE FUNCTION library_pages_owe_embedding();
+CREATE TRIGGER library_pages_text_owes_embedding
+    AFTER UPDATE OF content_text ON library_pages
+    FOR EACH ROW
+    WHEN (OLD.content_text IS DISTINCT FROM NEW.content_text)
+    EXECUTE FUNCTION library_pages_owe_embedding();
+
+-- The blocks of a workspace nearest a query's vector, the search's list ranked by
+-- vectors (26B), under the same predicate as `workspace_search_fts`: the asker's
+-- containers and kinds, no template and no trip, a block's own text (`p_own`) and the
+-- files it shows. Only the vectors of `p_provider`'s `p_model` are read: the
+-- organization's active model, as the server passes it. `SECURITY DEFINER` as the other
+-- search helpers are, the organization bound fail-closed from `fvoci.org`. The
+-- index scan goes on past `hnsw.ef_search` until enough rows pass the filter
+-- (`hnsw.iterative_scan`), up to `hnsw.max_scan_tuples`: the rows of another
+-- organization, or of another workspace, never starve this one's of their places, and
+-- an organization of few rows is read exactly through its key. `relaxed_order` gives
+-- the rows nearly in order; the last step orders them. A block comes once, at its
+-- nearest chunk of its own or of a file it shows.
+CREATE FUNCTION workspace_search_nearest(
+    p_workspace_id uuid,
+    p_containers uuid[],
+    p_types text[],
+    p_own boolean,
+    p_provider text,
+    p_model text,
+    p_embedding halfvec(1024),
+    p_limit integer
+) RETURNS TABLE (block_id uuid, distance double precision)
+    LANGUAGE plpgsql
+    STABLE
+    SECURITY DEFINER
+    SET search_path FROM CURRENT
+    SET plan_cache_mode = force_custom_plan
+    SET hnsw.iterative_scan = 'relaxed_order'
+    SET hnsw.ef_search = 100
+    SET hnsw.max_scan_tuples = 20000
+    AS $$
+DECLARE
+    v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
+    v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
+BEGIN
+    IF v_org IS NULL OR p_workspace_id IS NULL OR p_types IS NULL OR p_own IS NULL
+       OR p_provider IS NULL OR p_model IS NULL OR p_embedding IS NULL THEN
+        RETURN;
+    END IF;
+    RETURN QUERY
+    WITH own AS MATERIALIZED (
+        SELECT v.block_id AS id, (v.embedding <=> p_embedding)::double precision AS d
+        FROM block_vectors AS v
+        JOIN blocks AS b ON b.org_id = v.org_id AND b.id = v.block_id
+        JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
+        WHERE p_own
+          AND v.org_id = v_org
+          AND v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
+          AND c.workspace_id = p_workspace_id
+          AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
+          AND b.type = ANY (p_types)
+          AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
+          AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
+        ORDER BY v.embedding <=> p_embedding
+        LIMIT v_lim * 4
+    ),
+    shown AS MATERIALIZED (
+        SELECT b.id, (v.embedding <=> p_embedding)::double precision AS d
+        FROM file_vectors AS v
+        JOIN files AS f ON f.org_id = v.org_id AND f.id = v.file_id
+        JOIN file_refs AS r
+          ON r.org_id = f.org_id AND r.container_id = f.container_id AND r.name = f.name
+        JOIN blocks AS holder ON holder.org_id = r.org_id AND holder.id = r.block_id
+        JOIN blocks AS b
+          ON b.org_id = holder.org_id AND b.container_id = holder.container_id
+         AND b.id = CASE WHEN holder.type = 'attachment' THEN holder.parent_id ELSE holder.id END
+        JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
+        WHERE v.org_id = v_org
+          AND v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
+          AND r.in_block
+          AND c.workspace_id = p_workspace_id
+          AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
+          AND b.type = ANY (p_types)
+          AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
+          AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
+        ORDER BY v.embedding <=> p_embedding
+        LIMIT v_lim * 4
+    )
+    SELECT n.id, min(n.d)
+    FROM (SELECT * FROM own UNION ALL SELECT * FROM shown) AS n
+    GROUP BY n.id
+    ORDER BY min(n.d), n.id
+    LIMIT v_lim;
+END $$;
+REVOKE ALL ON FUNCTION workspace_search_nearest(uuid, uuid[], text[], boolean, text, text, halfvec, integer) FROM PUBLIC;
+
+-- Whether the file of the library `p_node_id` of `p_org` is one `p_caller_id` reads in
+-- `p_workspace_id` under the scope `p_scope` (`all`, `mine`, `shared`): the predicate of
+-- `paper_search_pages_fts`, word for word, of one file. The searches by vectors of the
+-- papers filter by it, row by row, as the index gives them; their owner alone calls it.
+CREATE FUNCTION paper_node_is_read(
+    p_org uuid,
+    p_node_id uuid,
+    p_caller_id uuid,
+    p_workspace_id uuid,
+    p_scope text
+) RETURNS boolean
+    LANGUAGE sql
+    STABLE
+    SET search_path FROM CURRENT
+    AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM dav_nodes AS n
+        LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
+        WHERE n.org_id = p_org
+          AND n.id = p_node_id
+          AND n.deleted_at IS NULL
+          AND NOT n.is_metadata_hidden
+          AND n.kind = 'resource'
+          AND (
+              (n.root_kind = 'personal' AND n.owner_id = p_caller_id)
+              OR (n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
+          )
+          AND (
+              (p_scope = 'all' AND (
+                  (li.item_key IS NOT NULL AND (
+                      (li.owner_id = p_caller_id AND (li.visibility = 'owner' OR li.workspace_id = p_workspace_id))
+                      OR (li.visibility = 'workspace' AND li.workspace_id = p_workspace_id)
+                  ))
+                  OR (li.item_key IS NULL AND (
+                      (n.root_kind = 'personal' AND n.owner_id = p_caller_id
+                       AND NOT EXISTS (
+                           SELECT 1 FROM library_items AS sh
+                           JOIN dav_nodes AS sn ON sn.org_id = sh.org_id AND sn.id = sh.dav_node_id
+                           WHERE sh.org_id = p_org
+                             AND sh.owner_id = p_caller_id
+                             AND (sh.visibility = 'owner' OR sh.workspace_id = p_workspace_id)
+                             AND sn.blob_id = n.blob_id
+                             AND sn.id <> n.id
+                             AND sn.deleted_at IS NULL
+                       ))
+                      OR (n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
+                  ))
+              ))
+              OR (p_scope = 'mine' AND (
+                  (li.item_key IS NOT NULL
+                   AND li.owner_id = p_caller_id
+                   AND (li.visibility = 'owner' OR li.workspace_id = p_workspace_id))
+                  OR (li.item_key IS NULL AND n.root_kind = 'personal' AND n.owner_id = p_caller_id
+                      AND NOT EXISTS (
+                          SELECT 1 FROM library_items AS sh
+                          JOIN dav_nodes AS sn ON sn.org_id = sh.org_id AND sn.id = sh.dav_node_id
+                          WHERE sh.org_id = p_org
+                            AND sh.owner_id = p_caller_id
+                            AND (sh.visibility = 'owner' OR sh.workspace_id = p_workspace_id)
+                            AND sn.blob_id = n.blob_id
+                            AND sn.id <> n.id
+                            AND sn.deleted_at IS NULL
+                      ))
+              ))
+              OR (p_scope = 'shared' AND (
+                  (li.item_key IS NOT NULL AND li.visibility = 'workspace' AND li.workspace_id = p_workspace_id)
+                  OR (li.item_key IS NULL AND n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
+              ))
+          )
+    )
+$$;
+REVOKE ALL ON FUNCTION paper_node_is_read(uuid, uuid, uuid, uuid, text) FROM PUBLIC;
+
+-- The pages of the library nearest a vector that `p_caller_id` reads in
+-- `p_workspace_id` under `p_scope` (`paper_node_is_read`), in the columns of
+-- `paper_search_pages_fts`, the cosine similarity for a score; none of the file
+-- `p_except_node_id` or of a copy of its blob (the paper whose like is asked for). Bound
+-- and set as `workspace_search_nearest` is. A page comes once, at its nearest chunk.
+CREATE FUNCTION paper_search_pages_nearest(
+    p_caller_id uuid,
+    p_workspace_id uuid,
+    p_scope text,
+    p_provider text,
+    p_model text,
+    p_embedding halfvec(1024),
+    p_except_node_id uuid,
+    p_limit integer
+) RETURNS TABLE (
+    owner_id uuid,
+    library_id text,
+    item_key text,
+    dav_node_id uuid,
+    visibility text,
+    title text,
+    authors jsonb,
+    year bigint,
+    doi text,
+    venue text,
+    citekey text,
+    page_number bigint,
+    content_text text,
+    score double precision,
+    cut boolean
+)
+    LANGUAGE plpgsql
+    STABLE
+    SECURITY DEFINER
+    SET search_path FROM CURRENT
+    SET plan_cache_mode = force_custom_plan
+    SET hnsw.iterative_scan = 'relaxed_order'
+    SET hnsw.ef_search = 100
+    SET hnsw.max_scan_tuples = 20000
+    AS $$
+DECLARE
+    v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
+    v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
+    v_except_blob uuid;
+BEGIN
+    IF v_org IS NULL OR p_caller_id IS NULL OR p_provider IS NULL OR p_model IS NULL
+       OR p_embedding IS NULL OR p_scope NOT IN ('all', 'mine', 'shared') THEN
+        RETURN;
+    END IF;
+    SELECT d.blob_id INTO v_except_blob FROM dav_nodes AS d
+    WHERE d.org_id = v_org AND d.id = p_except_node_id;
+    RETURN QUERY
+    WITH chunks AS MATERIALIZED (
+        SELECT v.dav_node_id, v.page_number, (v.embedding <=> p_embedding)::double precision AS d
+        FROM page_vectors AS v
+        WHERE v.org_id = v_org
+          AND v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
+          AND v.dav_node_id IS DISTINCT FROM p_except_node_id
+          AND paper_node_is_read(v_org, v.dav_node_id, p_caller_id, p_workspace_id, p_scope)
+        ORDER BY v.embedding <=> p_embedding
+        LIMIT v_lim * 4
+    ),
+    pages AS (
+        SELECT c.dav_node_id, c.page_number, min(c.d) AS d
+        FROM chunks AS c
+        GROUP BY c.dav_node_id, c.page_number
+    )
+    SELECT
+        COALESCE(li.owner_id, n.owner_id),
+        li.library_id,
+        li.item_key,
+        n.id,
+        CASE WHEN li.item_key IS NOT NULL THEN li.visibility
+             WHEN n.root_kind = 'workspace' THEN 'workspace'
+             ELSE 'owner' END,
+        COALESCE(NULLIF(li.title, ''), n.name),
+        li.authors,
+        li.year::bigint,
+        li.doi,
+        li.venue,
+        li.citekey,
+        g.page_number::bigint,
+        p.content_text,
+        1.0 - g.d,
+        false
+    FROM pages AS g
+    JOIN dav_nodes AS n ON n.org_id = v_org AND n.id = g.dav_node_id
+    JOIN library_pages AS p
+      ON p.org_id = v_org AND p.dav_node_id = g.dav_node_id AND p.page_number = g.page_number
+    LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
+    WHERE v_except_blob IS NULL OR n.blob_id IS DISTINCT FROM v_except_blob
+    ORDER BY g.d, n.id, g.page_number
+    LIMIT v_lim;
+END $$;
+REVOKE ALL ON FUNCTION paper_search_pages_nearest(uuid, uuid, text, text, text, halfvec, uuid, integer) FROM PUBLIC;
+
+-- The pages of the papers like the file of the library `p_node_id`, nearest first, as
+-- `paper_search_pages_nearest` answers them: nearest to the paper's own vector, the
+-- mean of its first 256 chunks' vectors of the active model, normalized. Vectors
+-- already made, nothing asked of a provider. None where `p_caller_id` does not read
+-- the paper in `p_workspace_id`, or it has no vector of the model.
+CREATE FUNCTION paper_search_similar(
+    p_caller_id uuid,
+    p_workspace_id uuid,
+    p_node_id uuid,
+    p_provider text,
+    p_model text,
+    p_limit integer
+) RETURNS TABLE (
+    owner_id uuid,
+    library_id text,
+    item_key text,
+    dav_node_id uuid,
+    visibility text,
+    title text,
+    authors jsonb,
+    year bigint,
+    doi text,
+    venue text,
+    citekey text,
+    page_number bigint,
+    content_text text,
+    score double precision,
+    cut boolean
+)
+    LANGUAGE plpgsql
+    STABLE
+    SECURITY DEFINER
+    SET search_path FROM CURRENT
+    AS $$
+DECLARE
+    v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
+    v_vector halfvec(1024);
+BEGIN
+    IF v_org IS NULL OR p_caller_id IS NULL OR p_node_id IS NULL
+       OR NOT paper_node_is_read(v_org, p_node_id, p_caller_id, p_workspace_id, 'all') THEN
+        RETURN;
+    END IF;
+    SELECT l2_normalize(avg(c.embedding)) INTO v_vector
+    FROM (
+        SELECT v.embedding FROM page_vectors AS v
+        WHERE v.org_id = v_org AND v.dav_node_id = p_node_id
+          AND v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
+        ORDER BY v.page_number, v.chunk
+        LIMIT 256
+    ) AS c;
+    IF v_vector IS NULL THEN
+        RETURN;
+    END IF;
+    RETURN QUERY SELECT * FROM paper_search_pages_nearest(
+        p_caller_id, p_workspace_id, 'all', p_provider, p_model, v_vector, p_node_id, p_limit);
+END $$;
+REVOKE ALL ON FUNCTION paper_search_similar(uuid, uuid, uuid, text, text, integer) FROM PUBLIC;
+
+-- EXECUTE on the three helpers by vectors only to the server role(s) that read
+-- `search_blocks` (and `fvoci` if there is one), never to PUBLIC, as for the others.
+DO $$
+DECLARE
+    tbl regclass := to_regclass(format('%I.search_blocks', current_schema()));
+    grantee text;
+BEGIN
+    FOR grantee IN
+        SELECT DISTINCT quote_ident(r.rolname)
+        FROM pg_class AS c
+        CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+        JOIN pg_roles AS r ON r.oid = a.grantee
+        WHERE c.oid = tbl AND a.grantee <> c.relowner AND a.grantee <> 0
+          AND a.privilege_type = 'SELECT'
+        UNION
+        SELECT quote_ident(r.rolname)
+        FROM pg_roles AS r
+        WHERE r.rolname = 'fvoci' AND r.rolname <> current_user
+    LOOP
+        EXECUTE format(
+            'GRANT EXECUTE ON FUNCTION %I.workspace_search_nearest(uuid, uuid[], text[], boolean, text, text, halfvec, integer) TO %s',
+            current_schema(), grantee
+        );
+        EXECUTE format(
+            'GRANT EXECUTE ON FUNCTION %I.paper_search_pages_nearest(uuid, uuid, text, text, text, halfvec, uuid, integer) TO %s',
+            current_schema(), grantee
+        );
+        EXECUTE format(
+            'GRANT EXECUTE ON FUNCTION %I.paper_search_similar(uuid, uuid, uuid, text, text, integer) TO %s',
+            current_schema(), grantee
+        );
+    END LOOP;
+END $$;
 
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another

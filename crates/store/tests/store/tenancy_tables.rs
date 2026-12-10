@@ -400,22 +400,20 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
         )
         .await
         .expect("the comment is changed");
+    let as_editor = ContainerMember {
+        container_id: board_id.clone(),
+        user_id: user_id.clone(),
+        role: fvoci_model::ContainerRole::Editor,
+        synthetic: false,
+        inherited_role: None,
+    };
     store
-        .save_member(&ContainerMember {
-            container_id: board_id.clone(),
-            user_id: user_id.clone(),
-            role: fvoci_model::ContainerRole::Editor,
-            synthetic: false,
-            inherited_role: None,
-        })
+        .save_member(&as_editor)
         .await
         .expect("a member is stored");
     let as_viewer = ContainerMember {
-        container_id: board_id.clone(),
-        user_id: user_id.clone(),
         role: fvoci_model::ContainerRole::Viewer,
-        synthetic: false,
-        inherited_role: None,
+        ..as_editor
     };
     let entry = AuditEntry::new(
         &board.workspace_id,
@@ -471,6 +469,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     crate::notes::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     crate::inline_comments::seed_tenancy(store, &board, &comment.parent_id, &user_id).await;
     crate::journals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
+    crate::embeddings::seed_for_tenancy(store).await;
     (card.id, user_id)
 }
 

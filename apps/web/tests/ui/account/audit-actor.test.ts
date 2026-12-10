@@ -107,3 +107,23 @@ it('tells no identity under a record that names none', () => {
   render(AuditList, { records, locale: 'en' });
   expect(screen.queryByTestId('audit-identity')).toBeNull();
 });
+
+it('names what a change of the embeddings changed, and nothing it does not know', () => {
+  const records: AuditRecord[] = [
+    {
+      id: 'embeddings',
+      action: 'org_embeddings_updated',
+      targetId: 'org',
+      targetName: null,
+      subject: null,
+      createdAt: 1,
+      detail: 'provider,private_only,key_set,unknown',
+      identity: null,
+      actor: { kind: 'person', id: 'ada', username: 'ada', displayName: '' },
+    },
+  ];
+  render(AuditList, { records, locale: 'en' });
+  expect(screen.getByTestId('audit-list')).toHaveTextContent(
+    "@ada changed the embeddings of the search: the provider, the platform's service allowed or refused, a key stored",
+  );
+});

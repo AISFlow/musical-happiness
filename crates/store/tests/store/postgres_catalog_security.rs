@@ -78,12 +78,15 @@ type Function = (String, Option<Vec<String>>, bool, Vec<String>);
 /// other role has `EXECUTE`.
 #[tokio::test]
 async fn every_function_of_the_schema_keeps_its_path_and_is_its_owners_alone() {
-    const SEARCH_HELPERS: [&str; 6] = [
+    const SEARCH_HELPERS: [&str; 9] = [
         "paper_search_items_fts",
         "paper_search_items_trgm",
         "paper_search_pages_fts",
+        "paper_search_pages_nearest",
         "paper_search_pages_trgm",
+        "paper_search_similar",
         "workspace_search_fts",
+        "workspace_search_nearest",
         "workspace_search_trgm",
     ];
     let test = common::setup().await;
@@ -237,13 +240,14 @@ async fn every_organizations_table_holds_what_it_writes_to_what_it_reads() {
     test.teardown().await;
 }
 
-/// The tables whose rows are written and emptied the most (the queues of what to tell
-/// and to index, the log of a body's updates, the objects to doom, the record of the
+/// The tables whose rows are written and emptied the most (the queues of what to tell,
+/// to index and to embed, the log of a body's updates, the objects to doom, the record of the
 /// mail providers' events, and the sessions),
 /// paired with whether they also keep a tenth of each page (`fillfactor = 90`) for HOT
 /// updates (`sessions`, whose `last_used_at` is updated in place).
-const CHURNED: [(&str, bool); 7] = [
+const CHURNED: [(&str, bool); 8] = [
     ("body_updates", false),
+    ("embedding_jobs", false),
     ("library_ingest_jobs", false),
     ("loose_objects", false),
     ("mail_events", false),

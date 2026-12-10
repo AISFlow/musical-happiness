@@ -59,7 +59,7 @@ pub struct PaperSearchResult {
     pub query_cut: bool,
 }
 
-struct PreparedQuery {
+pub(crate) struct PreparedQuery {
     /// The first [`TRGM_MAX_QUERY_CHARS`] of what was typed, trimmed, in NFC: what a
     /// substring search looks for. Empty for nothing typed.
     nfc: String,
@@ -68,10 +68,11 @@ struct PreparedQuery {
     /// What the analyzed vectors are matched with, and what they are ranked with.
     tsquery: Option<(String, String)>,
     query_cut: bool,
-    needles: Vec<String>,
+    /// The words a snippet marks, the longest first.
+    pub(crate) needles: Vec<String>,
 }
 
-struct RawHit {
+pub(crate) struct RawHit {
     owner_id: Option<String>,
     library_id: Option<String>,
     item_key: Option<String>,
@@ -97,7 +98,7 @@ fn first_chars(text: &str, bound: usize) -> &str {
         .map_or(text, |(end, _)| &text[..end])
 }
 
-fn prepare_query(raw: &str) -> PreparedQuery {
+pub(crate) fn prepare_query(raw: &str) -> PreparedQuery {
     let raw = raw.trim();
     let analyzed = fvoci_analyzer::analyze_query(raw);
     let head = first_chars(raw, TRGM_MAX_QUERY_CHARS);
@@ -146,7 +147,7 @@ fn escape_ilike(input: &str) -> String {
     out
 }
 
-fn scope_str(scope: PaperScope) -> &'static str {
+pub(crate) fn scope_str(scope: PaperScope) -> &'static str {
     match scope {
         PaperScope::All => "all",
         PaperScope::Mine => "mine",
@@ -241,7 +242,7 @@ async fn run_trgm_fallback(
 
 /// The hits of one helper's statement, run under the deadline `by`; `None` if it was
 /// stopped there.
-async fn decode_by(
+pub(crate) async fn decode_by(
     scope: &mut Scope<'_>,
     sql: crate::db::Sql,
     by: Instant,
@@ -255,7 +256,11 @@ async fn decode_by(
         .map(Some)
 }
 
-fn finalize_hits(raw_hits: Vec<RawHit>, needles: &[String], limit: usize) -> Vec<PaperSearchHit> {
+pub(crate) fn finalize_hits(
+    raw_hits: Vec<RawHit>,
+    needles: &[String],
+    limit: usize,
+) -> Vec<PaperSearchHit> {
     let mut sorted = raw_hits;
     sorted.sort_by(|a, b| {
         b.score

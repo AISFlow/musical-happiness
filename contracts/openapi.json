@@ -1185,6 +1185,7 @@
           "api_tokens_disabled",
           "api_token_revoked",
           "org_ai_updated",
+          "org_embeddings_updated",
           "org_geo_updated",
           "org_audit_exported",
           "edu_verified",
@@ -1237,7 +1238,7 @@
             "type": "integer"
           },
           "detail": {
-            "description": "The issuer a record of a provider's move names (`oidc_former_provider_…`,\n`oidc_identity_…`), or what a record of `org_ai_updated` changed (`enabled`,\n`model`, `key_set`, `key_cleared`, by commas, never a key); `null` for the\nothers.",
+            "description": "The issuer a record of a provider's move names (`oidc_former_provider_…`,\n`oidc_identity_…`), or what a record of `org_ai_updated` changed (`enabled`,\n`model`, `key_set`, `key_cleared`, by commas, never a key) or of\n`org_embeddings_updated` (`provider`, `model`, `endpoint`, `private_only`,\n`key_set`, `key_cleared`); `null` for the others.",
             "type": [
               "string",
               "null"

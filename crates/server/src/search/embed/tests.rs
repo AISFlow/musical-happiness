@@ -1,0 +1,376 @@
+//! The bounds of a call of a provider, held against a receiver on a loopback port: an
+//! organization's provider is reached only at a public address its name resolves to,
+//! never through a redirect; an answer is read up to its bound; the key goes in its
+//! header alone; and the query lane goes on by the words when it is busy, late or
+//! failing, never waiting past its second.
+
+use std::net::IpAddr;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
+use fvoci_model::search::embedding::{DIMENSIONS, ModelId, Provider};
+use serde_json::json;
+
+use super::call::{self, Failure, Target};
+use super::route::{Lexical, Route, TenantEndpoint};
+use super::{Embedder, Fallback, QUERIES_AT_ONCE};
+use crate::config::search::{EmbedKey, EmbedService, PlatformLane};
+use crate::egress::receiver::{Answer, Receiver};
+use crate::egress::{Addresses, CheckedResolver};
+
+const KEY: &str = "sk-test-embed-4321";
+
+/// An answer of one vector, as the OpenAI-compatible API gives it.
+static ONE_VECTOR: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let mut components = vec![0.0_f32; DIMENSIONS];
+    components[0] = 3.0;
+    components[1] = 4.0;
+    serde_json::to_vec(&json!({"data": [{"index": 0, "embedding": components}]})).expect("JSON")
+});
+
+/// An answer longer than the bound of one vector's.
+static TOO_LONG: LazyLock<Vec<u8>> = LazyLock::new(|| vec![b' '; call::answer_cap(1) + 1]);
+
+fn answer(path: &str) -> Answer {
+    match path {
+        "/ok/v1/embeddings" | "/v1/embeddings" => {
+            Answer::Body("application/json", ONE_VECTOR.as_slice())
+        }
+        "/redirect/v1/embeddings" => {
+            Answer::Redirect(307, "http://169.254.169.254/latest/meta-data/")
+        }
+        "/late/v1/embeddings" => Answer::Late,
+        "/endless/v1/embeddings" => Answer::Endless,
+        "/long/v1/embeddings" => Answer::Body("application/json", TOO_LONG.as_slice()),
+        "/refused/v1/embeddings" => Answer::Status(401),
+        _ => Answer::Status(404),
+    }
+}
+
+fn service(port: u16, path: &str, timeout: Duration) -> EmbedService {
+    let lane = PlatformLane {
+        url: format!("http://127.0.0.1:{port}{path}"),
+        timeout,
+    };
+    EmbedService {
+        query: Some(lane.clone()),
+        index: Some(lane),
+        key: EmbedKey::new(KEY),
+        model: "BAAI/bge-m3".parse().expect("a model"),
+    }
+}
+
+/// An embedder whose organizations' providers resolve every name to `to`, which
+/// `addresses` may allow or not.
+fn embedder(service: EmbedService, to: IpAddr, addresses: Addresses) -> Embedder {
+    let resolver = CheckedResolver::answering(addresses, move |_| vec![to]);
+    let tenant = super::tenant_client(resolver).build().expect("a client");
+    Embedder::with_tenant_client(service, tenant).expect("an embedder")
+}
+
+fn platform() -> Route {
+    Route::Platform {
+        model: ModelId {
+            provider: Provider::Hosted,
+            model: "BAAI/bge-m3".parse().expect("a model"),
+        },
+    }
+}
+
+fn tenant(url: &str, provider: Provider) -> Route {
+    Route::Tenant {
+        model: ModelId {
+            provider,
+            model: "m".parse().expect("a model"),
+        },
+        endpoint: TenantEndpoint::unchecked(url),
+        key: EmbedKey::new(KEY),
+    }
+}
+
+async fn index(embedder: &Embedder, route: &Route) -> Result<usize, Failure> {
+    let target = Target::index(route, embedder.service(), "org").expect("a target");
+    let by = Instant::now() + Duration::from_secs(5);
+    embedder
+        .embed_index(&target, &["hello"], by)
+        .await
+        .map(|vectors| vectors.len())
+}
+
+#[tokio::test]
+async fn a_name_of_an_organizations_provider_that_resolves_to_an_address_not_public_is_never_reached()
+ {
+    let receiver = Receiver::start(answer).await;
+    let url = format!(
+        "http://embed.example.com:{}/ok/v1/embeddings",
+        receiver.port
+    );
+    for to in [
+        "169.254.169.254",
+        "127.0.0.1",
+        "::1",
+        "10.0.0.8",
+        "172.17.0.1",
+        "192.168.1.1",
+        "100.64.0.1",
+        "fe80::1",
+        "fd00::1",
+        "::ffff:127.0.0.1",
+        "::ffff:169.254.169.254",
+        "0.0.0.0",
+    ] {
+        let to: IpAddr = to.parse().expect("an address");
+        let embedder = embedder(
+            service(receiver.port, "/ok", Duration::from_secs(1)),
+            to,
+            Addresses::PublicOnly,
+        );
+        assert_eq!(
+            index(&embedder, &tenant(&url, Provider::Custom)).await,
+            Err(Failure::RefusedAddress),
+            "{to}"
+        );
+    }
+    assert!(receiver.heard().is_empty(), "nothing was sent");
+    let reached = embedder(
+        service(receiver.port, "/ok", Duration::from_secs(1)),
+        "127.0.0.1".parse().expect("loopback"),
+        Addresses::Any,
+    );
+    assert_eq!(
+        index(&reached, &tenant(&url, Provider::Custom)).await,
+        Ok(1),
+        "the same call, the guard aside, is answered"
+    );
+}
+
+#[tokio::test]
+async fn a_redirect_is_never_followed_neither_of_the_platform_nor_of_an_organization() {
+    let receiver = Receiver::start(answer).await;
+    let loopback: IpAddr = "127.0.0.1".parse().expect("loopback");
+    let of_platform = embedder(
+        service(receiver.port, "/redirect", Duration::from_secs(1)),
+        loopback,
+        Addresses::Any,
+    );
+    assert_eq!(
+        index(&of_platform, &platform()).await,
+        Err(Failure::Status(307))
+    );
+    let url = format!(
+        "http://embed.example.com:{}/redirect/v1/embeddings",
+        receiver.port
+    );
+    assert_eq!(
+        index(&of_platform, &tenant(&url, Provider::OpenAi)).await,
+        Err(Failure::Status(307))
+    );
+    assert_eq!(
+        receiver.count("/redirect/v1/embeddings"),
+        2,
+        "one request each, none to where it pointed"
+    );
+    assert_eq!(Failure::Status(307).as_str(), "redirected");
+}
+
+#[tokio::test]
+async fn an_answer_is_read_up_to_its_bound_and_by_its_time() {
+    let receiver = Receiver::start(answer).await;
+    let loopback: IpAddr = "127.0.0.1".parse().expect("loopback");
+    for (path, failure) in [
+        ("/endless", Failure::TooLarge),
+        ("/long", Failure::TooLarge),
+        ("/late", Failure::Timeout),
+    ] {
+        let embedder = embedder(
+            service(receiver.port, path, Duration::from_millis(300)),
+            loopback,
+            Addresses::Any,
+        );
+        let began = Instant::now();
+        assert_eq!(index(&embedder, &platform()).await, Err(failure), "{path}");
+        assert!(
+            began.elapsed() < Duration::from_secs(3),
+            "{path} took {:?}",
+            began.elapsed()
+        );
+    }
+    let embedder = embedder(
+        service(receiver.port, "/ok", Duration::from_secs(1)),
+        loopback,
+        Addresses::Any,
+    );
+    let route = platform();
+    let target = Target::index(&route, embedder.service(), "org").expect("a target");
+    let soon = Instant::now() + Duration::from_secs(1);
+    let nine = ["a"; call::MAX_INPUTS + 1];
+    assert_eq!(
+        embedder
+            .embed_index(&target, &nine, soon)
+            .await
+            .map(|v| v.len()),
+        Err(Failure::TooMuchAsked)
+    );
+    let long = "가".repeat(call::MAX_ASKED_BYTES / 3 + 1);
+    assert_eq!(
+        embedder
+            .embed_index(&target, &[&long], soon)
+            .await
+            .map(|v| v.len()),
+        Err(Failure::TooMuchAsked)
+    );
+    assert!(
+        receiver.count("/ok/v1/embeddings") == 0,
+        "nothing too much was sent"
+    );
+}
+
+#[tokio::test]
+async fn the_key_goes_in_its_header_alone_and_never_into_a_failure() {
+    let receiver = Receiver::start(answer).await;
+    let loopback: IpAddr = "127.0.0.1".parse().expect("loopback");
+    let embedder = embedder(
+        service(receiver.port, "/refused", Duration::from_secs(1)),
+        loopback,
+        Addresses::Any,
+    );
+    let failure = index(&embedder, &platform()).await.expect_err("refused");
+    assert_eq!(failure, Failure::Status(401));
+    let shown = format!("{failure} {failure:?} {embedder:?}");
+    assert!(!shown.contains(KEY) && !shown.contains("4321"), "{shown}");
+    let gemini = format!(
+        "http://embed.example.com:{}/refused/v1/embeddings",
+        receiver.port
+    );
+    let _ = index(&embedder, &tenant(&gemini, Provider::Gemini)).await;
+    let heard = receiver.heard();
+    assert_eq!(
+        heard[0].header("authorization"),
+        Some(format!("Bearer {KEY}").as_str())
+    );
+    assert_eq!(heard[1].header("x-goog-api-key"), Some(KEY));
+    assert!(
+        heard[1].header("authorization").is_none(),
+        "Gemini's key goes in its own header"
+    );
+}
+
+#[tokio::test]
+async fn the_query_lane_goes_on_by_the_words_when_it_is_off_busy_late_or_failing() {
+    let receiver = Receiver::start(answer).await;
+    let loopback: IpAddr = "127.0.0.1".parse().expect("loopback");
+    let far = || Instant::now() + Duration::from_secs(5);
+    let ok = embedder(
+        service(receiver.port, "/ok", Duration::from_secs(1)),
+        loopback,
+        Addresses::Any,
+    );
+    let vector = ok
+        .embed_query("org", &platform(), "검색", far())
+        .await
+        .expect("a vector");
+    assert!((vector.components()[0] - 0.6).abs() < 1e-3, "normalized");
+    assert_eq!(
+        ok.embed_query("org", &Route::Lexical(Lexical::NotEntitled), "q", far())
+            .await
+            .err(),
+        Some(Fallback::Off)
+    );
+    let held: Vec<_> = (0..QUERIES_AT_ONCE)
+        .map(|_| {
+            std::sync::Arc::clone(&ok.queries)
+                .try_acquire_owned()
+                .expect("a call")
+        })
+        .collect();
+    assert_eq!(
+        ok.embed_query("org", &platform(), "q", far()).await.err(),
+        Some(Fallback::Busy),
+        "no wait for a call"
+    );
+    drop(held);
+    let late = embedder(
+        service(receiver.port, "/late", Duration::from_millis(200)),
+        loopback,
+        Addresses::Any,
+    );
+    for _ in 0..super::breaker::FAILURES_TO_OPEN {
+        let began = Instant::now();
+        assert_eq!(
+            late.embed_query("org", &platform(), "q", far()).await.err(),
+            Some(Fallback::Timeout)
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(1),
+            "within the lane's time"
+        );
+    }
+    let began = Instant::now();
+    assert_eq!(
+        late.embed_query("org", &platform(), "q", far()).await.err(),
+        Some(Fallback::BreakerOpen)
+    );
+    assert!(
+        began.elapsed() < Duration::from_millis(50),
+        "an open breaker calls nobody"
+    );
+    assert_eq!(
+        late.embed_query(
+            "other",
+            &tenant(
+                &format!(
+                    "http://embed.example.com:{}/ok/v1/embeddings",
+                    receiver.port
+                ),
+                Provider::Custom
+            ),
+            "q",
+            far()
+        )
+        .await
+        .map(|_| ()),
+        Ok(()),
+        "another organization's provider is not the platform's breaker"
+    );
+    let by_the_search = Instant::now() + Duration::from_millis(50);
+    let slow = embedder(
+        service(receiver.port, "/late", Duration::from_secs(1)),
+        loopback,
+        Addresses::Any,
+    );
+    let began = Instant::now();
+    assert_eq!(
+        slow.embed_query("org", &platform(), "q", by_the_search)
+            .await
+            .err(),
+        Some(Fallback::Timeout)
+    );
+    assert!(
+        began.elapsed() < Duration::from_millis(500),
+        "the search's deadline comes first"
+    );
+    assert_eq!(
+        slow.queries.available_permits(),
+        QUERIES_AT_ONCE,
+        "the call was given back"
+    );
+}
+
+#[test]
+fn each_fallback_is_said_by_a_word_of_its_own() {
+    let all = [
+        Fallback::Off,
+        Fallback::Indexing,
+        Fallback::Busy,
+        Fallback::BreakerOpen,
+        Fallback::Timeout,
+        Fallback::RateLimited,
+        Fallback::Failed,
+    ];
+    let mut words: Vec<&str> = all.iter().map(|fallback| fallback.as_str()).collect();
+    words.sort_unstable();
+    words.dedup();
+    assert_eq!(words.len(), all.len());
+    assert_eq!(Fallback::of(&Failure::Status(429)), Fallback::RateLimited);
+    assert_eq!(Fallback::of(&Failure::Status(500)), Fallback::Failed);
+}
