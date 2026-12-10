@@ -438,7 +438,7 @@ async fn a_body_that_embeds_a_synced_block_while_its_board_comes_back_keeps_it()
 
     assert_eq!(
         embedders(&test, &ws, &synced).await,
-        [page.id.clone()],
+        std::slice::from_ref(&page.id),
         "the page embeds the synced block that came back"
     );
     test.teardown().await;
