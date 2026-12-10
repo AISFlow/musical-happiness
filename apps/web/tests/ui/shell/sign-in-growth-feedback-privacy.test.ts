@@ -1,9 +1,9 @@
 /**
- * Regression tests for Wave 27A R1 frontend findings:
- * - F-05: WaitlistPanel rendered outside outer SignInPage `<form>` (zero nested forms)
- * - F-12: GrowthTab load error + retry, pagination, required audit reason, inline confirmation
- * - F-13: FeedbackDialog mobile scroll classes and Close button form reset
- * - F-17: PersonalPrivacySection accurate step-up error mapping (400 vs 429 vs 500)
+ * The sign-in page keeps the waitlist's form outside its own; the operator's Growth tab
+ * says a failed load and lets it be tried again, pages its lists, and asks a reason and a
+ * confirmation before an erasure; the feedback dialog opens empty again once closed; the
+ * personal-data export tells a wrong password from too many tries and from a failure.
+ * How the feedback dialog scrolls on a narrow screen is checked by `check-dialogs`.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -30,8 +30,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('F-05: SignInPage renders WaitlistPanel outside outer <form>', () => {
-  it('mounts waitlist-form without any ancestor <form>', async () => {
+describe('the sign-in page', () => {
+  it('keeps the waitlist form outside the sign-in form', async () => {
     render(SignInPage, {
       props: {
         onSignIn: vi.fn(() => Promise.resolve()),
@@ -50,7 +50,7 @@ describe('F-05: SignInPage renders WaitlistPanel outside outer <form>', () => {
   });
 });
 
-describe('F-12: Operator GrowthTab error handling, pagination, reason, and confirmation', () => {
+describe('the operator Growth tab', () => {
   function makeApi(overrides: Partial<OperatorAdminApi> = {}): OperatorAdminApi {
     return {
       overview: vi.fn(() =>
@@ -220,8 +220,8 @@ describe('F-12: Operator GrowthTab error handling, pagination, reason, and confi
   });
 });
 
-describe('F-13: FeedbackDialog mobile scroll container and Close button reset', () => {
-  it('applies mobile viewport scroll classes and clears stale sent state on Close', async () => {
+describe('the feedback dialog', () => {
+  it('opens empty again once closed after a send', async () => {
     const { world, readerId } = seedWorld(await loadTemplates());
     const backend = new MemoryBackend(world, readerId);
     backend.submitFeedback = vi.fn(() => Promise.resolve({ id: 'fb-1', createdAt: Date.now() }));
@@ -229,13 +229,6 @@ describe('F-13: FeedbackDialog mobile scroll container and Close button reset', 
     await workspace.load();
 
     const { rerender } = render(FeedbackDialog, { props: { open: true, workspace } });
-    const dialog = screen.getByTestId('feedback-dialog');
-    expect(dialog.className).toContain('overflow-y-auto');
-    expect(dialog.className).toContain('overscroll-contain');
-    expect(dialog.className).toContain(
-      'max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))]',
-    );
-
     await fireEvent.input(screen.getByTestId('feedback-summary'), { target: { value: 'Summary' } });
     await fireEvent.input(screen.getByTestId('feedback-message'), { target: { value: 'Details' } });
     await fireEvent.click(screen.getByTestId('feedback-submit'));
@@ -250,7 +243,7 @@ describe('F-13: FeedbackDialog mobile scroll container and Close button reset', 
   });
 });
 
-describe('F-17: PersonalPrivacySection confirmPassword error mapping', () => {
+describe('the export of personal data', () => {
   const me: User = {
     id: '01930000-0000-7000-8000-000000000010',
     username: 'hana',
@@ -266,7 +259,7 @@ describe('F-17: PersonalPrivacySection confirmPassword error mapping', () => {
     suspensionRight: { law: 'pipa_article_37', privacyUrl: null, suspendedAt: null },
   };
 
-  it('distinguishes invalid_credentials, 429 rate limits, and generic export failures', async () => {
+  it('tells a wrong password from too many tries and from a failure', async () => {
     const confirmPassword = vi
       .fn()
       .mockRejectedValueOnce(

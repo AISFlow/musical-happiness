@@ -1,4 +1,5 @@
-//! End-to-end HTTP + WebDAV integration tests for Wave 27A:
+//! End-to-end HTTP + WebDAV tests of the trash, erasure, the export of one's data, the
+//! signup valve and feedback:
 //! - Soft-delete Trash across boards, wikis, and WebDAV nodes (hidden from active surfaces,
 //!   quota-counted until purge, parent/name restore validation, manual purge + empty Trash,
 //!   and post-commit physical blob removal)
@@ -705,7 +706,7 @@ async fn native_feedback_persists_lists_in_operator_and_rate_limits() {
 async fn pipa_art35_export_handles_non_portable_names_and_suspended_password_user() {
     let ts = Setup::native().start().await.init_basic().await;
 
-    // Seed tricky titles that used to crash ZIP export with HTTP 500 (F-02).
+    // Titles no ZIP entry may carry as they are: the export still writes them.
     let a79_space = format!("{} x", "a".repeat(79));
     let emoji65 = "🎉".repeat(65);
     for title in [
@@ -734,7 +735,7 @@ async fn pipa_art35_export_handles_non_portable_names_and_suspended_password_use
             .check_created();
     }
 
-    // Suspend user2 under PIPA Art. 37 and log in fresh (F-03).
+    // Suspend user2 under PIPA Art. 37 and log in fresh.
     let user2_id = ts.client2.me().await.id;
     let operator = confirm_password(&ts, &ts.client).await;
     operator

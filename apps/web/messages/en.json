@@ -1178,7 +1178,7 @@
   "shell_import_count_cards": "Cards: {count}",
   "shell_import_count_pages": "Pages: {count}",
   "shell_import_count_units": "Units: {count}",
-  "shell_import_count_entries": "Entries: {count}",
+  "shell_import_count_entries": "Diary entries: {count}",
   "shell_import_count_journals": "Journals: {count}",
   "shell_import_count_journal_entries": "Journal entries: {count}",
   "shell_import_count_comments": "Comments: {count}",
