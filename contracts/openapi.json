@@ -16210,7 +16210,7 @@
             "type": "array"
           },
           "queryCut": {
-            "description": "Whether the query exceeded the analyzer's 1,024-character bound.",
+            "description": "Whether the answer may leave out what matched best: the query was cut (past the\nanalyzer's 1,024 characters, or past the 256 a substring is looked for by), or\nmore matched than are ranked (400 pages or items by their words, four times the\nlimit by their letters, taken in no order of relevance).",
             "type": "boolean"
           }
         },
@@ -51644,7 +51644,7 @@
     },
     "/api/v1/w/{workspaceId}/library/search": {
       "get": {
-        "description": "Searches Korean and multilingual page-level text and bibliographic metadata using\nPostgreSQL 18 full-text search (at most 400 matches ranked by `ts_rank` against at\nmost 32 lexemes of the query) with `pg_trgm` fallback, returning page numbers and\noriginal NFC snippets mapped by character offsets. A search is one of the caller's\nallowance of searches (429, `Retry-After`, once it is spent) and is answered within\nthree seconds or not at all (503 with the reason `search_unavailable`).",
+        "description": "Searches Korean and multilingual page-level text and bibliographic metadata using\nPostgreSQL 18 full-text search (at most 400 matches ranked by `ts_rank` against at\nmost 32 lexemes of the query, taken in no order of relevance) with `pg_trgm` fallback\n(for three letters or digits in a row), returning page numbers and original NFC\nsnippets mapped by character offsets. Where more matched than are ranked, or the\nquery was cut, `queryCut` says so. A search is one of the caller's allowance of\nsearches (429, `Retry-After`, once it is spent), takes one of the turns of the\nserver's searches of the database, and is answered within three seconds or not at all\n(503 with the reason `search_unavailable`), its waits for a turn and a connection\nincluded.",
         "operationId": "searchLibraryPapers",
         "parameters": [
           {
