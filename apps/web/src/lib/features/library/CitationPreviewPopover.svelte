@@ -4,7 +4,8 @@
   authors, year, venue and DOI) and a button that opens it in the library, or
   the words that no paper the reader sees has the key. It stands below the
   citation, or above it where there is no room below, within the window; the
-  pointer may move onto it to press.
+  pointer may move onto it to press, and the keyboard into it (its host moves
+  the focus); the focus leaving it closes it.
 -->
 <script lang="ts" module>
   import type { LibraryItemView } from '$lib/state/library-types.ts';
@@ -25,21 +26,30 @@
   interface Props {
     /** Where the citation is on screen. */
     rect: DOMRect;
+    /** What it is drawn in: the dialog of the citation, or the page's body. */
+    within: HTMLElement;
     id: string;
     status: 'loading' | 'ready' | 'failed';
     cited: readonly CitedKey[];
     onOpen: (item: LibraryItemView) => void;
     onEnter: () => void;
     onLeave: () => void;
+    onFocusOut: () => void;
   }
 
-  let { rect, id, status, cited, onOpen, onEnter, onLeave }: Props = $props();
+  let { rect, within, id, status, cited, onOpen, onEnter, onLeave, onFocusOut }: Props =
+    $props();
 
   const WIDTH = 360;
   const GAP = 6;
   const MARGIN = 8;
 
   let height = $state(0);
+  /**
+   * Where the window's corner is for what is drawn fixed in `within`: a dialog moved
+   * by a transform is the box such a child is placed in, not the window.
+   */
+  let origin = $state({ x: 0, y: 0 });
 
   const place = $derived.by(() => {
     const width = Math.min(WIDTH, window.innerWidth - 2 * MARGIN);
@@ -47,23 +57,35 @@
     const below = rect.bottom + GAP;
     const above = rect.top - GAP - height;
     const top = below + height > window.innerHeight - MARGIN && above > MARGIN ? above : below;
-    return { left, top, width };
+    return { left: left - origin.x, top: top - origin.y, width };
   });
 
   const label = $derived(cited.map((each) => `@${each.key}`).join('; '));
 
   /**
-   * Moves the preview to the page's body: a card's dialog is above the workspace,
-   * and what is under one is out of reach (as ReaderScreen's notice). The dialog
-   * keeps the body from the pointer while it is open: the preview takes it back
-   * (`pointer-events`), and the card stays open when it is pressed
-   * (`data-citation-preview`, CardDialog.svelte).
+   * Moves the preview into `within`: the dialog of a card, whose hold on the focus
+   * would take the focus back from anything outside it, or else the page's body, so
+   * that nothing it is drawn in clips it. The preview takes the pointer back where a
+   * dialog keeps the page from it (`pointer-events`), and a card stays open when it
+   * is pressed (`data-citation-preview`, CardDialog.svelte).
    */
-  function topLayer(node: HTMLElement): () => void {
-    document.body.append(node);
+  function drawnIn(node: HTMLElement): () => void {
+    within.append(node);
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden';
+    within.append(probe);
+    const corner = probe.getBoundingClientRect();
+    probe.remove();
+    origin = { x: corner.left, y: corner.top };
     return () => {
       node.remove();
     };
+  }
+
+  function focusLeft(event: FocusEvent): void {
+    const to = event.relatedTarget;
+    if (!(to instanceof Node && event.currentTarget instanceof Node)) return;
+    if (!event.currentTarget.contains(to)) onFocusOut();
   }
 
   function byline(item: LibraryItemView): string {
@@ -75,7 +97,8 @@
 
 <div
   class="citation"
-  role="group"
+  role="dialog"
+  tabindex="-1"
   {id}
   aria-label={m.library_citation_preview({ citation: label })}
   data-testid="citation-preview"
@@ -86,7 +109,8 @@
   bind:clientHeight={height}
   onpointerenter={onEnter}
   onpointerleave={onLeave}
-  {@attach topLayer}
+  onfocusout={focusLeft}
+  {@attach drawnIn}
 >
   {#if status === 'loading'}
     <p class="muted" role="status">{m.library_citation_loading()}</p>
@@ -175,7 +199,8 @@
   .open:hover {
     background: var(--muted);
   }
-  .open:focus-visible {
+  .open:focus-visible,
+  .citation:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }

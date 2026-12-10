@@ -4741,6 +4741,7 @@
   "library_visibility_shared": "Shared with workspace",
   "library_share_workspace": "Share with workspace",
   "library_make_private": "Make private",
+  "library_rekeyed": "Shared as @{to}: another paper of this workspace already has the key @{from}, and [@{from}] goes on naming it.",
   "library_download": "Download file",
   "library_status_done": "Indexed",
   "library_status_indexing": "Indexing…",

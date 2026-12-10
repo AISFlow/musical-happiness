@@ -643,6 +643,24 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     }
   });
 
+  it('keeps the previews of citations out of the shell, and the library out of every page', () => {
+    const graph = (stem: string, extra: string): ChunkGraphNode[] => [
+      {
+        fileName: `static/${stem}-0000000000000001.js`,
+        imports: [],
+        moduleIds: [`/repo/apps/web/src/app/${stem}.svelte`, `/repo/apps/web/src/${extra}`],
+      },
+    ];
+    expect(lazyFeatureLeaks(graph('WikiPage', 'lib/editor/citation-intent.ts'))).toEqual([]);
+    expect(lazyFeatureLeaks(graph('BoardPage', 'lib/editor/citation-keys.ts'))).toEqual([]);
+    expect(lazyFeatureLeaks(graph('WorkspaceShellHost', 'lib/editor/citation-intent.ts'))).toEqual(
+      [expect.stringContaining('citation-intent.ts')],
+    );
+    expect(
+      lazyFeatureLeaks(graph('WikiPage', 'lib/features/library/CitationPreviewHost.svelte')),
+    ).toEqual([expect.stringContaining('CitationPreviewHost.svelte')]);
+  });
+
   it('keeps the filing comparison studio out of the boot, pre-auth and shell closures, and all but its opener out of the pages', () => {
     const feature = '/repo/apps/web/src/lib/features/filing-compare/';
     const graph = (extra: Record<string, readonly string[]>): ChunkGraphNode[] =>

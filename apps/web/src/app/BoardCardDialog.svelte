@@ -34,6 +34,7 @@
 
   import { BodyStudios } from './body-studios.ts';
   import BodyStudiosHost from './BodyStudiosHost.svelte';
+  import CitationPreviews from './CitationPreviews.svelte';
   import { isSharedRoute, type Router } from './router.svelte.ts';
   import TimeTargetControl from './TimeTargetControl.svelte';
 
@@ -136,6 +137,7 @@
 </CardDialog>
 
 <BodyStudiosHost {studios} secret={workspace.secretAccountingEnabled} />
+<CitationPreviews {workspace} {router} />
 
 {#if workspace.backend.fsrs && board.board?.workspaceId && flashcardCardId}
   {@const cardWorkspaceId = board.board.workspaceId}

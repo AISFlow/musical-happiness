@@ -1,19 +1,23 @@
 <!--
   The previews of the inline citations (`[@key]`) of the bodies on screen,
-  fetched the first time the reader means one (editor/citation-intent.ts):
-  a pointer that rests on a citation, or the caret in one, opens the preview
-  (CitationPreviewPopover.svelte) of what its keys name for the reader
-  (`resolveCitekeys`, which names no paper the reader does not see). The
-  pointer may go onto the preview to open a paper in the library; leaving
-  both, Escape, a press elsewhere and a scroll close it. Escape closes the
-  preview alone: it is taken before the card or the page under it hears it
-  (the dialog's own listener is on the document too, and older). What was read
-  is kept a little while for the workspace it was read in.
+  fetched the first time the reader means one (app/CitationPreviews.svelte):
+  a pointer that rests on a citation, the caret in one, or Enter, Space or
+  ArrowDown on one drawn as a button where the body is only read
+  (editor/citation-keys.ts), opens the preview (CitationPreviewPopover.svelte)
+  of what its keys name for the reader (`resolveCitekeys`, which names no paper
+  the reader does not see). The keyboard moves into it from the button, or by
+  Alt+ArrowDown from the caret, and Escape gives the focus back where it was.
+  The pointer may go onto the preview to open a paper in the library; leaving
+  both, Escape, a press elsewhere, a scroll, a resize and the focus leaving it
+  close it. Escape closes the preview alone: it is taken before the card or the
+  page under it hears it. The preview is drawn in the dialog its citation is
+  in, if any, so that the dialog's hold on the focus keeps it. What was read is
+  kept a little while for the workspace it was read in.
 -->
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
 
-  import { citationAt, type CitationGroup } from '$lib/editor/citations.ts';
+  import { CITATION_ATTRIBUTE, citationAt, type CitationGroup } from '$lib/editor/citations.ts';
   import {
     caretText,
     textAtPoint,
@@ -41,14 +45,20 @@
   const POPOVER_ID = 'citation-preview';
   /** How long what was read is shown again without reading it, in milliseconds. */
   const KEPT_MS = 30_000;
+  /** The most answers kept. */
+  const KEPT_MAX = 64;
   /** How long the pointer may be off both the citation and the preview before it closes. */
   const GRACE_MS = 200;
 
   interface Shown {
     readonly rect: DOMRect;
-    readonly from: 'pointer' | 'caret';
+    readonly from: 'pointer' | 'caret' | 'keyboard';
     readonly text: Text;
     readonly group: CitationGroup;
+    /** The group as written: a group edited in place is another. */
+    readonly written: string;
+    /** Where the preview is drawn: the dialog of the citation, or the page's body. */
+    readonly within: HTMLElement;
     readonly status: 'loading' | 'ready' | 'failed';
     readonly cited: readonly CitedKey[];
   }
@@ -60,6 +70,10 @@
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let leaving: ReturnType<typeof setTimeout> | undefined;
   let overPopover = false;
+  /** Where the focus was before it moved into the preview, and the selection there. */
+  let back: { element: HTMLElement; range: Range | undefined } | undefined;
+  /** The group whose preview Escape closed at the caret: not opened again while the caret stays. */
+  let dismissed: { text: Text; written: string } | undefined;
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a cache of answers, never drawn
   const kept = new Map<string, { items: (LibraryItemView | null)[]; at: number }>();
 
@@ -69,15 +83,17 @@
   const workspaceId = (): string | undefined =>
     workspace.entered === 'ready' ? workspace.info?.id : undefined;
 
-  /** The citation group at `point`, and where it is on screen. */
-  function groupAt(point: TextPoint): { group: CitationGroup; range: Range } | undefined {
+  /** The citation group at `point`, as written, and where it is on screen. */
+  function groupAt(
+    point: TextPoint,
+  ): { group: CitationGroup; written: string; range: Range } | undefined {
     const text = point.node.data;
     const group = citationAt(text, point.offset) ?? citationAt(text, point.offset - 1);
     if (!group) return undefined;
     const range = point.node.ownerDocument.createRange();
     range.setStart(point.node, group.start);
     range.setEnd(point.node, group.end);
-    return { group, range };
+    return { group, written: text.slice(group.start, group.end), range };
   }
 
   function within(box: DOMRect, at: PointAt): boolean {
@@ -97,14 +113,39 @@
     shown = undefined;
   }
 
+  /** Closes the preview; the focus goes back where it was if it was in the preview. */
+  function close(): void {
+    const inside = document.activeElement?.closest(`#${POPOVER_ID}`);
+    const to = back;
+    back = undefined;
+    hide();
+    if (!inside || !to?.element.isConnected) return;
+    to.element.focus({ preventScroll: true });
+    const selection = document.getSelection();
+    if (to.range && selection) {
+      selection.removeAllRanges();
+      selection.addRange(to.range);
+    }
+  }
+
+  function keep(key: string, items: (LibraryItemView | null)[]): void {
+    const now = Date.now();
+    for (const [old, each] of kept) if (now - each.at >= KEPT_MS) kept.delete(old);
+    const oldest = kept.keys().next();
+    if (kept.size >= KEPT_MAX && !oldest.done) kept.delete(oldest.value);
+    kept.set(key, { items, at: now });
+  }
+
   async function show(point: TextPoint, from: Shown['from'], at?: PointAt): Promise<void> {
     const found = groupAt(point);
     if (!found || (at && !contains(found.range, at))) {
       if (shown?.from === from) hide();
       return;
     }
-    const { group, range } = found;
-    if (shown?.text === point.node && shown.group.start === group.start) return;
+    const { group, written, range } = found;
+    if (shown?.text === point.node && shown.group.start === group.start && shown.written === written) {
+      return;
+    }
     const space = workspaceId();
     if (!space) return;
     hide();
@@ -120,6 +161,8 @@
       from,
       text: point.node,
       group,
+      written,
+      within: point.node.parentElement?.closest<HTMLElement>('[role="dialog"]') ?? document.body,
       status: fresh ? 'ready' : 'loading',
       cited: fresh ? citedOf(hit.items) : citedOf([]),
     };
@@ -133,12 +176,25 @@
       if (mine !== turn || stop.signal.aborted || workspaceId() !== space || !now) return;
       const byFold = new Map(answer.citations.map((each) => [each.key.toLowerCase(), each.item]));
       const items = keys.map((key) => byFold.get(key.toLowerCase()) ?? null);
-      kept.set(cacheKey, { items, at: Date.now() });
+      keep(cacheKey, items);
       shown = { ...now, cited: citedOf(items), status: 'ready' };
     } catch {
       const now = current();
       if (mine === turn && !stop.signal.aborted && now) shown = { ...now, status: 'failed' };
     }
+  }
+
+  /** Moves the focus into the preview: onto its first button, or the preview while it loads. */
+  async function enter(): Promise<void> {
+    const active = document.activeElement;
+    const selection = document.getSelection();
+    if (active instanceof HTMLElement && !active.closest(`#${POPOVER_ID}`)) {
+      const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : undefined;
+      back = { element: active, range };
+    }
+    await tick();
+    const node = document.getElementById(POPOVER_ID);
+    (node?.querySelector<HTMLElement>('button') ?? node)?.focus();
   }
 
   function rested(at: PointAt): void {
@@ -165,8 +221,12 @@
     clearTimeout(waiting);
     waiting = setTimeout(() => {
       const point = caretText(document);
-      if (point) void show(point, 'caret');
-      else if (shown?.from === 'caret') hide();
+      const found = point && groupAt(point);
+      if (dismissed && (dismissed.text !== point?.node || dismissed.written !== found?.written)) {
+        dismissed = undefined;
+      }
+      if (point && !dismissed) void show(point, 'caret');
+      else if (shown?.from === 'caret' && !point) hide();
     }, INTENT_MS);
   }
 
@@ -175,11 +235,39 @@
     hide();
   }
 
+  /** The first text of a citation drawn as a button. */
+  function textOf(button: Element): Text | undefined {
+    const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+    const first = walker.nextNode();
+    return first instanceof Text ? first : undefined;
+  }
+
   function keyed(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || !shown) return;
-    event.preventDefault();
-    event.stopPropagation();
-    hide();
+    if (event.isComposing) return;
+    const target = event.target instanceof Element ? event.target : undefined;
+    if (event.key === 'Escape' && shown) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (shown.from === 'caret') dismissed = { text: shown.text, written: shown.written };
+      close();
+      return;
+    }
+    const plain = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    const button = target?.closest(`[${CITATION_ATTRIBUTE}]`);
+    const text = button && textOf(button);
+    if (text && plain && ['Enter', ' ', 'ArrowDown'].includes(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      void show({ node: text, offset: 0 }, 'keyboard');
+      void enter();
+      return;
+    }
+    const alone = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    if (alone && event.key === 'ArrowDown' && shown?.from === 'caret') {
+      event.preventDefault();
+      event.stopPropagation();
+      void enter();
+    }
   }
 
   function scrolled(event: Event): void {
@@ -195,6 +283,7 @@
       libraryId: item.libraryId,
       itemKey: item.itemKey,
     });
+    back = undefined;
     hide();
     onOpenLibrary();
   }
@@ -220,6 +309,12 @@
   });
 </script>
 
+<svelte:window
+  onresize={() => {
+    if (shown) hide();
+  }}
+/>
+
 <svelte:document
   onpointermove={moved}
   onselectionchange={selected}
@@ -232,6 +327,7 @@
   <CitationPreviewPopover
     id={POPOVER_ID}
     rect={shown.rect}
+    within={shown.within}
     status={shown.status}
     cited={shown.cited}
     onOpen={open}
@@ -246,6 +342,10 @@
       leaving = setTimeout(() => {
         if (shown?.from === 'pointer' && !overPopover) hide();
       }, GRACE_MS);
+    }}
+    onFocusOut={() => {
+      back = undefined;
+      hide();
     }}
   />
 {/if}

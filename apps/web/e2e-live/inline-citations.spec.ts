@@ -4,8 +4,12 @@
  * pointer on the first opens its preview (title, authors, year, venue, DOI) and one
  * press opens the paper in the library, the second says no paper has the key; Bob, who
  * does not see Alice's private paper, is told nothing of it; and the library's export
- * downloads the paper as `.bib` under its key. Nothing is shared with the workspace, so
- * the specs after this one see the library they expect.
+ * downloads the paper as `.bib` under its key. And the keyboard alone does as much: the
+ * caret in a citation of a body being written opens its preview and Alt+ArrowDown moves
+ * into it; in a body only read, Tab reaches the citation and Enter moves into its preview,
+ * which is drawn in the card's dialog; Escape gives the focus back where it was. Nothing
+ * is shared with the workspace, and the boards made are deleted, so that the specs after
+ * this one see the workspace and the library they expect.
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
@@ -52,6 +56,27 @@ async function pointOf(page: Page, needle: string): Promise<{ x: number; y: numb
   return point;
 }
 
+/** Deletes a board for good: to the trash, then out of it. */
+async function deleteBoard(api: APIRequestContext, workspaceId: string, id: string): Promise<void> {
+  expect((await api.delete(`/api/v1/w/${workspaceId}/containers/${id}`)).ok()).toBe(true);
+  expect((await api.delete(`/api/v1/w/${workspaceId}/trash/containers/${id}`)).ok()).toBe(true);
+}
+
+/** A card of `board` whose body is the one paragraph `text`. */
+async function cardCiting(
+  api: APIRequestContext,
+  board: { workspaceId: string; boardId: string },
+  title: string,
+  text: string,
+): Promise<Schemas['Card']> {
+  const url = `/api/v1/w/${board.workspaceId}/boards/${board.boardId}/cards`;
+  const paragraph = { type: 'paragraph', content: [{ type: 'text', text }] };
+  return json<Schemas['Card']>(api, url, {
+    method: 'POST',
+    data: { title, body: { type: 'doc', content: [paragraph] } },
+  });
+}
+
 /** Rests the pointer on the citation `[@key…`. */
 async function restOn(page: Page, key: string): Promise<void> {
   const { x, y } = await pointOf(page, `[@${key}`);
@@ -71,6 +96,7 @@ test('a citation previews the paper its key names for the reader and opens it in
   const aliceApi = await signedIn(base, alice);
   const bobApi = await signedIn(base, bob);
   const errors = watchErrors(page);
+  let made: { workspaceId: string; boardId: string } | undefined;
   try {
     const workspaces = await json<Schemas['UserWorkspace'][]>(
       aliceApi,
@@ -91,23 +117,13 @@ test('a citation previews the paper its key names for the reader and opens it in
       title: 'Reading notes',
       visibility: 'open',
     });
-    const card = await json<Schemas['Card']>(aliceApi, `${wsApi}/boards/${board.boardId}/cards`, {
-      method: 'POST',
-      data: {
-        title: 'Transformer notes',
-        body: {
-          type: 'doc',
-          content: [
-            {
-              type: 'paragraph',
-              content: [
-                { type: 'text', text: `Attention [@${KEY}, p. 3] and [@nobody2020] here.` },
-              ],
-            },
-          ],
-        },
-      },
-    });
+    made = board;
+    const card = await cardCiting(
+      aliceApi,
+      board,
+      'Transformer notes',
+      `Attention [@${KEY}, p. 3] and [@nobody2020] here.`,
+    );
 
     // Bob is told nothing of Alice's private paper.
     const forBob = await json<Schemas['CitekeyResolutionResponse']>(
@@ -153,6 +169,96 @@ test('a citation previews the paper its key names for the reader and opens it in
     expect(text).toContain('title = {Attention Is All You Need}');
     expect(errors).toEqual([]);
   } finally {
+    if (made) await deleteBoard(aliceApi, made.workspaceId, made.boardId);
+    await aliceApi.dispose();
+    await bobApi.dispose();
+  }
+});
+
+/** Whether the focus is on a citation drawn as a place of its own. */
+const onCitation = (page: Page): Promise<boolean> =>
+  page.evaluate(() => document.activeElement?.hasAttribute('data-citation') ?? false);
+
+test('the keyboard alone opens a citation, moves into its preview and back, and opens the paper', async ({
+  page,
+  baseURL,
+}) => {
+  const base = baseURL ?? '';
+  const alice = person('alice-keys28a');
+  const bob = person('bob-keys28a');
+  await register(base, alice);
+  await register(base, bob);
+  const aliceApi = await signedIn(base, alice);
+  const bobApi = await signedIn(base, bob);
+  const errors = watchErrors(page);
+  const made: { api: APIRequestContext; board: { workspaceId: string; boardId: string } }[] = [];
+  try {
+    const workspaces = await json<Schemas['UserWorkspace'][]>(
+      aliceApi,
+      '/api/v1/users/me/workspaces',
+    );
+    const ws = workspaces.find((entry) => entry.kind !== 'personal') ?? workspaces[0];
+    if (!ws) throw new Error('expected a workspace');
+    await json<Schemas['ImportBibliographyResponse']>(
+      aliceApi,
+      `/api/v1/w/${ws.id}/library/import/bibliography?format=bibtex`,
+      { method: 'POST', headers: { 'Content-Type': 'text/plain' }, data: BIB },
+    );
+    const hers = await makeBoard(aliceApi, { workspaceId: ws.id, title: 'Keyed notes' });
+    made.push({ api: aliceApi, board: hers });
+    const written = await cardCiting(aliceApi, hers, 'Written notes', `Attention [@${KEY}] here.`);
+    // Bob's board, which Alice only reads: the paper is hers, so the key names it for her.
+    const his = await makeBoard(bobApi, {
+      workspaceId: ws.id,
+      title: 'Read notes',
+      members: [{ who: alice, role: 'viewer' }],
+    });
+    made.push({ api: bobApi, board: his });
+    const read = await cardCiting(bobApi, his, 'Read-only notes', `As shown [@${KEY}, p. 3].`);
+
+    // A body Alice writes: the caret in the citation opens it, Alt+ArrowDown moves in.
+    await page.goto(boardPath(hers, hers.viewId, written.id));
+    await signInOnPage(page, alice);
+    const editor = page.locator('.ProseMirror[contenteditable="true"]').first();
+    await expect(editor).toContainText(`[@${KEY}]`);
+    await editor.focus();
+    await page.keyboard.press('Control+Home');
+    const into = 'Attention [@v'.length;
+    for (let moved = 0; moved < into; moved += 1) await page.keyboard.press('ArrowRight');
+    const preview = page.getByTestId('citation-preview');
+    await expect(preview).toContainText('Attention Is All You Need');
+    await page.keyboard.press('Alt+ArrowDown');
+    await expect(page.getByTestId('citation-preview-open')).toBeFocused();
+    // Escape closes it alone and gives the focus back to the caret it was opened at.
+    await page.keyboard.press('Escape');
+    await expect(preview).toBeHidden();
+    await expect(editor).toBeFocused();
+    await expect(page.getByRole('dialog', { name: 'Written notes' })).toBeVisible();
+
+    // A body Alice only reads: Tab reaches the citation, Enter moves into its preview.
+    await page.goto(boardPath(his, his.viewId, read.id));
+    const card = page.getByRole('dialog', { name: 'Read-only notes' });
+    await expect(card.locator('[data-citation]')).toHaveText(`[@${KEY}, p. 3]`);
+    for (let presses = 0; presses < 80 && !(await onCitation(page)); presses += 1) {
+      await page.keyboard.press('Tab');
+    }
+    await expect(card.locator('[data-citation]')).toBeFocused();
+    await page.keyboard.press('Enter');
+    // Drawn in the card's dialog, whose hold on the focus keeps it.
+    await expect(card.getByTestId('citation-preview')).toContainText(`@${KEY}, p. 3`);
+    await expect(card.getByTestId('citation-preview-open')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(preview).toBeHidden();
+    await expect(card.locator('[data-citation]')).toBeFocused();
+    await expect(card).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(card.getByTestId('citation-preview-open')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('library-screen')).toBeVisible();
+    await expect(page.getByTestId('library-detail-title')).toHaveText('Attention Is All You Need');
+    expect(errors).toEqual([]);
+  } finally {
+    for (const { api, board } of made) await deleteBoard(api, board.workspaceId, board.boardId);
     await aliceApi.dispose();
     await bobApi.dispose();
   }

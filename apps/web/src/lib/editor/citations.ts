@@ -2,7 +2,8 @@
  * Inline citations, `[@kim2026attention]`, `[@a; @b]` and `[@a, p. 3]`, as the
  * server reads them (`fvoci_model::paper::inline_citation`): both pass the
  * shared vectors (`contracts/citation-vectors.json`). The grammar is strict, so
- * that ordinary text never reads as a citation: a `[` not after `\`, items
+ * that ordinary text never reads as a citation: a `[` not after an odd run of
+ * `\` (an even run escapes itself), items
  * split by `;`, a `]`, no other bracket between; an item is `@`, a key and
  * optionally `,` and a locator. Offsets are the string's own (UTF-16) indexes.
  *
@@ -18,6 +19,8 @@ export const MAX_LOCATOR_CHARS = 100;
 export const CITEKEY_MAX_CHARS = 100;
 /** The most distinct keys of one body that are read. */
 export const MAX_BODY_CITEKEYS = 200;
+/** The attribute of a citation drawn as a place of its own (citation-keys.ts). */
+export const CITATION_ATTRIBUTE = 'data-citation';
 
 /** One cited item: its key and, if given, its locator. */
 export interface CiteItem {
@@ -79,7 +82,10 @@ export function findCitations(text: string): CitationGroup[] {
     const start = text.indexOf('[', from);
     if (start === -1) break;
     from = start + 1;
-    if (start > 0 && text[start - 1] === '\\') continue;
+    // After an odd run of backslashes the `[` is escaped; each run is read once, as a `[` ends it.
+    let backslashes = 0;
+    while (text[start - 1 - backslashes] === '\\') backslashes += 1;
+    if (backslashes % 2 === 1) continue;
     const close = text.indexOf(']', start + 1);
     if (close === -1) break;
     const inner = text.slice(start + 1, close);

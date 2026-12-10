@@ -18,6 +18,8 @@ import type {
   PaperScope,
   PaperSearchHit,
   PaperVisibilityKind,
+  PieceKind,
+  RekeyedItem,
 } from './library-types.ts';
 import { isBackendError } from './problems.ts';
 
@@ -29,7 +31,12 @@ export type SelectedPaperRef =
       readonly itemKey: string;
       readonly davNodeId?: string | null | undefined;
     }
-  | { readonly kind: 'file'; readonly davNodeId: string; readonly title: string };
+  | {
+      readonly kind: 'file';
+      readonly davNodeId: string;
+      readonly title: string;
+      readonly pieceKind?: PieceKind | null | undefined;
+    };
 
 /** Indexed pages read at a time (`GET /library/pages`). */
 export const PAGE_WINDOW = 5;
@@ -82,6 +89,8 @@ export class LibraryStore {
 
   busy = $state(false);
   actionError = $state('');
+  /** The items the last share gave a new citation key, theirs being taken in the workspace. */
+  rekeyed = $state.raw<readonly RekeyedItem[]>([]);
 
   #listSeq = 0;
   #listAbort: AbortController | undefined;
@@ -193,7 +202,8 @@ export class LibraryStore {
       return;
     }
     if (hit.davNodeId) {
-      await this.openSelection({ kind: 'file', davNodeId: hit.davNodeId, title: hit.title }, page);
+      const { davNodeId, title, pieceKind } = hit;
+      await this.openSelection({ kind: 'file', davNodeId, title, pieceKind }, page);
     }
   }
 
@@ -284,14 +294,16 @@ export class LibraryStore {
     if (this.#isDisposed()) return false;
     this.busy = true;
     this.actionError = '';
+    this.rekeyed = [];
     try {
       const api = await this.#loadApi();
       if (this.#isDisposed()) return false;
-      await api.batchUpdateVisibility(this.workspaceId, {
+      const answer = await api.batchUpdateVisibility(this.workspaceId, {
         items: [{ libraryId: item.libraryId, itemKey: item.itemKey }],
         visibility,
       });
       if (this.#isDisposed()) return false;
+      this.rekeyed = answer.rekeyed;
       await this.refreshCurrent();
       return !this.#isDisposed();
     } catch (error: unknown) {

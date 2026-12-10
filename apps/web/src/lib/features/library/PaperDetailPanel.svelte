@@ -42,9 +42,9 @@
       (store.selected?.kind === 'file' ? store.selected.title : item?.itemKey) ||
       m.library_untitled(),
   );
-  /** The name of the indexed file, which says whether its pieces are pages or passages. */
-  const fileName = $derived(
-    item?.fileName ?? (store.selected?.kind === 'file' ? store.selected.title : undefined),
+  /** Whether the pieces of the indexed file are pages or passages, as the server read it. */
+  const pieceKind = $derived(
+    item?.pieceKind ?? (store.selected?.kind === 'file' ? store.selected.pieceKind : undefined),
   );
   /** The citation the browser last refused to copy: said until one is copied, for it alone. */
   let copyRefused = $state<string | undefined>(undefined);
@@ -233,6 +233,11 @@
               {/if}
             </Button>
           {/if}
+          {#each store.rekeyed.filter((each) => each.itemKey === item?.itemKey) as each (each.itemKey)}
+            <p class="text-xs text-muted-foreground" role="status" data-testid="library-rekeyed">
+              {m.library_rekeyed({ from: each.from, to: each.to })}
+            </p>
+          {/each}
 
           {#if (item?.canOpenFile && item.davNodeId) || store.selected.kind === 'file'}
             <Button
@@ -378,7 +383,7 @@
                   <span class="text-xs text-muted-foreground">
                     {link.containerTitle}
                     {#if link.inline}· {m.library_backlink_inline()}{/if}
-                    {#if link.pageNumber}· {pieceLabel(fileName, link.pageNumber)}{/if}
+                    {#if link.pageNumber}· {pieceLabel(pieceKind, link.pageNumber)}{/if}
                     {#if link.quote}· “{link.quote}”{/if}
                   </span>
                 </button>
@@ -428,7 +433,7 @@
           {#each store.pages.pages as page (page.pageNumber)}
             <article class="rounded-md border bg-card p-3" data-testid="library-page-block">
               <p class="mb-1 text-xs font-medium text-muted-foreground">
-                {pieceLabel(fileName, page.pageNumber)}
+                {pieceLabel(pieceKind, page.pageNumber)}
               </p>
               <p class="text-sm whitespace-pre-wrap text-foreground">{page.text}</p>
             </article>

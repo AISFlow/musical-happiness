@@ -4741,6 +4741,7 @@
   "library_visibility_shared": "워크스페이스에 공유됨",
   "library_share_workspace": "워크스페이스에 공유",
   "library_make_private": "비공개로 전환",
+  "library_rekeyed": "@{to} 키로 공유했습니다. 이 워크스페이스의 다른 논문이 이미 @{from} 키를 가지고 있어 [@{from}]은 계속 그 논문을 가리킵니다.",
   "library_download": "파일 내려받기",
   "library_status_done": "색인 완료",
   "library_status_indexing": "색인 중…",

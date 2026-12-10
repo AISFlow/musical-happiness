@@ -3,7 +3,12 @@
  * Splits `snippet` by Unicode scalar value (code-point) offsets so Svelte templates
  * render highlighted `<mark>` spans with plain text nodes (never `{@html}`).
  */
-import type { LibraryAuthor, PaperSearchHit, SnippetHighlight } from '$lib/state/library-types.ts';
+import type {
+  LibraryAuthor,
+  PaperSearchHit,
+  PieceKind,
+  SnippetHighlight,
+} from '$lib/state/library-types.ts';
 
 export interface SnippetPart {
   readonly id: number;
@@ -63,12 +68,11 @@ export function searchHitKey(hit: PaperSearchHit, index: number): string {
   return `${hit.ownerId ?? ''}:${hit.libraryId ?? ''}:${hit.itemKey ?? ''}:${hit.davNodeId ?? ''}:${pageTag}:${String(index)}`;
 }
 
-const PASSAGE_FILES = /\.(?:docx|hwpx|hwp)$/i;
-
 /**
- * How the `number`th piece of an indexed file is named: a page of a PDF (`p.3`), or a
- * passage of a Word or Hangul document, which has no pages of its own (`§3`).
+ * How the `number`th piece of an indexed file is named, as the server read it
+ * (`pieceKind`, by the file's bytes, whatever its name): a page of a PDF (`p.3`), or
+ * a passage of a Word or Hangul document, which has no pages of its own (`§3`).
  */
-export function pieceLabel(fileName: string | null | undefined, number: number): string {
-  return fileName && PASSAGE_FILES.test(fileName) ? `§${number}` : `p.${number}`;
+export function pieceLabel(kind: PieceKind | null | undefined, number: number): string {
+  return kind === 'passage' ? `§${number}` : `p.${number}`;
 }

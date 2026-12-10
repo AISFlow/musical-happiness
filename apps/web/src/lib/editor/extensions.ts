@@ -38,6 +38,7 @@ import {
 
 import { BoardView, type BoardViewOptions } from './board-view.ts';
 import { Callout } from './callout.ts';
+import { CitationKeys } from './citation-keys.ts';
 import { Details, DetailsContent, DetailsSummary } from './details.ts';
 import { BodyCodeBlock } from './diagram-block.ts';
 import { IMAGE_ATTRIBUTES, LINK_ATTRIBUTES } from './drawing.ts';
@@ -401,5 +402,6 @@ export function bodyExtensions(options: BodyExtensionOptions = {}): AnyExtension
     EmojiSuggestion.configure(options.emoji ?? {}),
     EditingPlace,
     KeyReadsCaret,
+    CitationKeys,
   ];
 }

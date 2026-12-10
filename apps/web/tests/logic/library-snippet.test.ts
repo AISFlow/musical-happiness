@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   formatAuthors,
+  pieceLabel,
   searchHitKey,
   sliceHighlightedSnippet,
 } from '../../src/lib/features/library/snippet.ts';
@@ -12,6 +13,15 @@ import type {
   PaperSearchHit,
 } from '../../src/lib/state/library-types.ts';
 import { LibraryStore, nextPageFrom } from '../../src/lib/state/library.svelte.ts';
+
+describe('pieceLabel', () => {
+  it('names a piece as the server read the file, whatever the file is called', () => {
+    expect(pieceLabel('passage', 3)).toBe('§3');
+    expect(pieceLabel('page', 3)).toBe('p.3');
+    expect(pieceLabel(null, 3)).toBe('p.3');
+    expect(pieceLabel(undefined, 3)).toBe('p.3');
+  });
+});
 
 describe('sliceHighlightedSnippet', () => {
   it('slices multibyte Korean NFC snippets by Unicode code-point offsets without HTML', () => {

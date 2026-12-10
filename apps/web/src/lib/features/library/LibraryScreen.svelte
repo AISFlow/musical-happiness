@@ -271,7 +271,7 @@
                         class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
                         data-testid="library-hit-page"
                       >
-                        {pieceLabel(hit.title, hit.pageNumber)}
+                        {pieceLabel(hit.pieceKind, hit.pageNumber)}
                       </span>
                     {/if}
                   </div>

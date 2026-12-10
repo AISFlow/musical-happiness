@@ -52,6 +52,7 @@
 
   import { BodyStudios } from './body-studios.ts';
   import BodyStudiosHost from './BodyStudiosHost.svelte';
+  import CitationPreviews from './CitationPreviews.svelte';
   import LocalGraphAside from './LocalGraphAside.svelte';
   import ManagedContainer from './ManagedContainer.svelte';
   import NotFound from './NotFound.svelte';
@@ -491,3 +492,4 @@
 {/if}
 
 <BodyStudiosHost {studios} secret={workspace.secretAccountingEnabled} />
+<CitationPreviews {workspace} {router} />
