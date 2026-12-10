@@ -15,7 +15,6 @@ use fvoci_store::{Store, TextFound, TextHit, TextSearch};
 
 use crate::attachment_search::{index, insert_card_with_files, save_doc_file};
 use crate::common;
-use crate::common::execute_raw;
 
 /// The version of the analysis the rows are made by.
 const VERSION: i32 = fvoci_analyzer::ANALYZER_VERSION;
@@ -392,9 +391,8 @@ async fn past_four_hundred_that_match_the_rest_are_not_ranked() {
         analysis.best.as_str(),
         analysis.added.as_str()
     );
-    execute_raw(
-        &test.owner_database_connection(),
-        &format!(
+    store
+        .execute_unchecked(&format!(
             // Identifiers below any `new_id()`: before the last card in every order.
             "WITH g AS (SELECT g, ('00000000-0000-7000-8000-' || lpad(g::text, 12, '0'))::uuid \
                         AS id FROM generate_series(1, 400) AS g), \
@@ -407,9 +405,9 @@ async fn past_four_hundred_that_match_the_rest_are_not_ranked() {
                                         analyzer_version, updated_at) \
              SELECT '{org_id}', g.id, '카드 ' || g.g, '{body}', {vector}, {VERSION}, now() \
              FROM g JOIN made ON made.id = g.id"
-        ),
-    )
-    .await;
+        ))
+        .await
+        .expect("the 400 cards are seeded");
     let titled =
         insert_card_with_files(store, &board_id, &user_id, "공통 제목", "다른 내용", &[]).await;
 
@@ -419,14 +417,13 @@ async fn past_four_hundred_that_match_the_rest_are_not_ranked() {
         !found.contains(&titled.id),
         "the 401st that matches is not ranked: {found:?}"
     );
-    execute_raw(
-        &test.owner_database_connection(),
-        &format!(
+    store
+        .execute_unchecked(&format!(
             "DELETE FROM blocks WHERE id = (SELECT id FROM blocks WHERE container_id = \
              '{board_id}' AND title = '카드 1')"
-        ),
-    )
-    .await;
+        ))
+        .await
+        .expect("a card of the 400 is deleted");
     let found = found_now(store, &workspace_id, "공통").await;
     assert_eq!(
         found.first(),
