@@ -157,8 +157,7 @@ fn a_central_directory_past_the_entry_bound_is_refused_before_it_is_parsed() {
 
 #[test]
 fn a_zip_or_compound_file_past_the_input_bound_is_too_large_before_it_is_parsed() {
-    for small in [build_simple_docx(&["small"]), build_simple_hwp(&["작은"])] {
-        let mut huge = small.clone();
+    for mut huge in [build_simple_docx(&["small"]), build_simple_hwp(&["작은"])] {
         // The bytes past the archive's end leave it a document the zip crate would read.
         huge.resize(MAX_EXTRACT_INPUT_BYTES + 1, 0);
         assert_eq!(sniff_office_format(&huge), OfficeSniff::TooLarge);

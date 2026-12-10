@@ -11441,6 +11441,17 @@
             "minimum": 0,
             "type": "integer"
           },
+          "pieceKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PieceKind",
+                "description": "What those pieces are, told by the file's bytes: pages, or passages of an office\ndocument. Absent until the file is read."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "skipReason": {
             "oneOf": [
               {
@@ -16156,6 +16167,17 @@
               "null"
             ]
           },
+          "pieceKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PieceKind",
+                "description": "What the matched piece is: a page, or a passage of an office document."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "score": {
             "description": "Fused ranking score (`ts_rank_cd` primary + `pg_trgm` fallback/tie-breaker).",
             "format": "double",
@@ -17611,6 +17633,14 @@
           "role"
         ],
         "type": "object"
+      },
+      "PieceKind": {
+        "description": "What the pieces of a file's text in the library are, told by the file's bytes when it\nis read: the pages of a PDF, or the passages of a document that has no pages of its own.",
+        "enum": [
+          "page",
+          "passage"
+        ],
+        "type": "string"
       },
       "PostedGoalCheckin": {
         "description": "What posting a check-in made: the check-in and the goal after it.",

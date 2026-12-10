@@ -265,7 +265,12 @@ async fn what_the_plans_kept_out_is_read_once_the_plans_are_off() {
     let (alice, org_id) = resolve_test_org_id(&ts).await;
     let token = dav_token(&ts, &org_id).await;
     // Past the office text bound, and packing too little to be taken for a ZIP bomb.
-    let long: String = (0..200_000).map(|i| format!("문단 {i} ")).collect();
+    let long = (0..200_000).fold(String::new(), |mut text, i| {
+        text.push_str("문단 ");
+        text.push_str(&i.to_string());
+        text.push(' ');
+        text
+    });
     let files = [
         ("kept.hwp", build_simple_hwp(&["회의록 초안"])),
         ("long.hwpx", build_simple_hwpx(&[long.as_str()])),

@@ -17822,6 +17822,7 @@ export interface components {
              * @description Number of indexed pages in `library_pages`.
              */
             pageCount: number;
+            pieceKind?: components["schemas"]["PieceKind"] | null;
             skipReason?: components["schemas"]["SkipReason"] | null;
             /** @description Publication title (or filename fallback). */
             title?: string | null;
@@ -20243,6 +20244,7 @@ export interface components {
              * @description 1-based page number of the matched page (`None` for metadata-only hits).
              */
             pageNumber?: number | null;
+            pieceKind?: components["schemas"]["PieceKind"] | null;
             /**
              * Format: double
              * @description Fused ranking score (`ts_rank_cd` primary + `pg_trgm` fallback/tie-breaker).
@@ -20882,6 +20884,12 @@ export interface components {
             /** @description Role in the workspace. */
             role: components["schemas"]["WorkspaceRole"];
         };
+        /**
+         * @description What the pieces of a file's text in the library are, told by the file's bytes when it
+         *     is read: the pages of a PDF, or the passages of a document that has no pages of its own.
+         * @enum {string}
+         */
+        PieceKind: "page" | "passage";
         /** @description What posting a check-in made: the check-in and the goal after it. */
         PostedGoalCheckin: {
             /** @description The check-in. */
