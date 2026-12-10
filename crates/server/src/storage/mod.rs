@@ -186,11 +186,13 @@ impl FileBackend {
         self.multipart().map(S3Files::failure_epoch)
     }
 
-    /// Writes an exact in-memory payload at `path` via one `PutObject` (or local write).
+    /// Writes an exact in-memory payload at `path`, where no file may be, via one
+    /// `PutObject` with `If-None-Match: *` (or a local write).
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::InvalidPath`] or the backend's error.
+    /// Returns [`StorageError::AlreadyExists`] if a file is at `path`,
+    /// [`StorageError::InvalidPath`], or the backend's error.
     pub async fn put_bytes(&self, path: &str, bytes: Bytes) -> Result<(), StorageError> {
         let result = self
             .measure(FilesOperation::Put, async {
@@ -210,13 +212,14 @@ impl FileBackend {
         result
     }
 
-    /// Stores everything `reader` yields at `path`, replacing any existing file, and
-    /// returns the number of bytes written.
+    /// Stores everything `reader` yields at `path`, where no file may be, and returns the
+    /// number of bytes written.
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::InvalidPath`] for a path that is no place of the
-    /// storage, or the backend's error if reading or writing fails.
+    /// Returns [`StorageError::AlreadyExists`] if a file is at `path`,
+    /// [`StorageError::InvalidPath`] for a path that is no place of the storage, or the
+    /// backend's error if reading or writing fails.
     pub async fn write(
         &self,
         path: &str,
@@ -355,12 +358,12 @@ impl FileBackend {
         Ok(OpenedFile { stream, size })
     }
 
-    /// Copies the file at `from` to `to`, replacing any existing file.
+    /// Copies the file at `from` to `to`, where no file may be.
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::NotFound`] if there is no file at `from`, or the backend's
-    /// error if the copy fails.
+    /// Returns [`StorageError::NotFound`] if there is no file at `from`,
+    /// [`StorageError::AlreadyExists`] if one is at `to`, or the backend's error.
     pub async fn copy(&self, from: &str, to: &str) -> Result<(), StorageError> {
         let result = self
             .measure(FilesOperation::Copy, async {
@@ -417,12 +420,12 @@ impl FileBackend {
         result
     }
 
-    /// Moves the file at `from` to `to`, replacing any existing file.
+    /// Moves the file at `from` to `to`, where no file may be.
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::NotFound`] if there is no file at `from`, or the backend's
-    /// error if the move fails.
+    /// Returns [`StorageError::NotFound`] if there is no file at `from`,
+    /// [`StorageError::AlreadyExists`] if one is at `to`, or the backend's error.
     pub async fn rename(&self, from: &str, to: &str) -> Result<(), StorageError> {
         let result = self
             .measure(FilesOperation::Rename, async {
@@ -439,8 +442,8 @@ impl FileBackend {
     }
 
     /// Whether files can be stored and read, for the readiness check, unmeasured: a small
-    /// file is written at a path of its own at the root of the storage, as every file is
-    /// written, read back and removed. On the object store that is one request of each,
+    /// file is written at a path of its own at the root of the storage, over one a check
+    /// left there (the one write that replaces), read back and removed. On the object store that is one request of each,
     /// with the credentials the server uses for the files.
     ///
     /// # Errors

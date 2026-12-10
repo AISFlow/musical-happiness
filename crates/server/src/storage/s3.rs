@@ -7,31 +7,31 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::StreamExt as _;
-use object_store::aws::{AmazonS3, AmazonS3Builder, AmazonS3ConfigKey};
+use object_store::aws::{AmazonS3, AmazonS3Builder, AmazonS3ConfigKey, S3CopyIfNotExists};
 use object_store::buffered::BufWriter;
-use object_store::multipart::{MultipartStore, PartId};
 use object_store::path::Path;
 use object_store::{
     BackoffConfig, ClientConfigKey, GetOptions, GetRange, ObjectStore, ObjectStoreExt as _,
-    PutPayload, RetryConfig,
+    PutMode, PutOptions, PutPayload, RetryConfig,
 };
-use tokio::io::{AsyncRead, AsyncWriteExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 
-use self::list_multiparts::ListMultipartClient;
 use self::r2_guard::{
     ActiveWritePaths, PartLengthTracker, UnfinishedMultipartWrite, convert, millis,
 };
+use self::requests::BucketRequests;
 use self::watched::{WatchedStream, WatchedWriter};
 use super::measure::measured;
 use super::{ObjectListing, OpenedFile, StorageError, StoredObject, UNANSWERED_FOR};
 use crate::config::S3Config;
 use crate::metrics::{FilesBackend, FilesOperation, Metrics};
 
-pub use self::list_multiparts::OpenMultipartUpload;
 pub use self::r2_guard::validate_r2_part_sizes;
+pub use self::requests::OpenMultipartUpload;
 
-mod list_multiparts;
+mod multipart;
 mod r2_guard;
+mod requests;
 mod watched;
 
 /// Request and retry timeouts for S3 operations.
@@ -52,7 +52,7 @@ pub struct S3Files {
     failure_epoch: Arc<AtomicU64>,
     part_lengths: PartLengthTracker,
     active_writes: ActiveWritePaths,
-    list_client: ListMultipartClient,
+    requests: BucketRequests,
 }
 
 impl S3Files {
@@ -116,6 +116,9 @@ impl S3Files {
                     millis(DEFAULT_READ_TIMEOUT),
                 ),
         };
+        // A copy completes an upload in parts of one part with `If-None-Match: *`, which
+        // the store refuses where an object is: a copy never replaces one.
+        builder = builder.with_copy_if_not_exists(S3CopyIfNotExists::Multipart);
         builder = builder.with_retry(RetryConfig {
             backoff: BackoffConfig::default(),
             max_retries: MAX_RETRIES,
@@ -128,7 +131,8 @@ impl S3Files {
         let multipart = Arc::new(store);
         let store: Arc<dyn ObjectStore> = Arc::<AmazonS3>::clone(&multipart);
         let prefix = config.key_prefix.trim_matches('/').to_owned();
-        let list_client = ListMultipartClient::new(config, prefix.clone())?;
+        let credentials = Some(Arc::clone(multipart.credentials()));
+        let requests = BucketRequests::new(config, prefix.clone(), credentials)?;
         Ok(Self {
             store,
             multipart,
@@ -138,7 +142,7 @@ impl S3Files {
             failure_epoch: Arc::new(AtomicU64::new(0)),
             part_lengths: PartLengthTracker::default(),
             active_writes: ActiveWritePaths::default(),
-            list_client,
+            requests,
         })
     }
 
@@ -223,32 +227,58 @@ impl S3Files {
 
     pub(super) async fn put_bytes(&self, path: &str, bytes: Bytes) -> Result<(), StorageError> {
         let key = self.key(path)?;
-        self.watched(async {
-            self.store
-                .put(&key, PutPayload::from_bytes(bytes))
-                .await
-                .map(|_| ())
-                .map_err(StorageError::ObjectStore)
-        })
-        .await
+        self.watched(self.put_new(&key, path, PutPayload::from_bytes(bytes)))
+            .await
     }
 
+    /// Puts `payload` at `key` only if no object is there (`If-None-Match: *`).
+    async fn put_new(
+        &self,
+        key: &Path,
+        path: &str,
+        payload: PutPayload,
+    ) -> Result<(), StorageError> {
+        match self
+            .store
+            .put_opts(key, payload, PutOptions::from(PutMode::Create))
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(object_store::Error::AlreadyExists { .. }) => {
+                Err(StorageError::AlreadyExists(path.to_owned()))
+            }
+            Err(error) => Err(StorageError::ObjectStore(error)),
+        }
+    }
+
+    /// Stores what `reader` yields at `path`, where no object may be. What fits in one
+    /// part is put whole on the condition; a longer object goes up in parts through
+    /// `object_store`'s writer, which completes them unconditioned: its paths are new by
+    /// construction (each a fresh identifier), so no object is there to replace.
     pub(super) async fn write(
         &self,
         path: &str,
         reader: &mut (dyn AsyncRead + Send + Unpin),
     ) -> Result<u64, StorageError> {
-        let writer = BufWriter::with_capacity(
-            Arc::clone(&self.store),
-            self.key(path)?,
-            fvoci_model::BLOB_PART_BYTES,
-        )
-        .with_max_concurrency(2);
+        let key = self.key(path)?;
+        let part = fvoci_model::BLOB_PART_BYTES;
+        let mut head = Vec::with_capacity(part);
+        let limit = u64::try_from(part).unwrap_or(u64::MAX).saturating_add(1);
+        (&mut *reader).take(limit).read_to_end(&mut head).await?;
+        if head.len() <= part {
+            let written = u64::try_from(head.len()).unwrap_or(u64::MAX);
+            let payload = PutPayload::from_bytes(Bytes::from(head));
+            self.watched(self.put_new(&key, path, payload)).await?;
+            return Ok(written);
+        }
+        let writer =
+            BufWriter::with_capacity(Arc::clone(&self.store), key, part).with_max_concurrency(2);
         let mut guard = UnfinishedMultipartWrite::new(writer, path.to_owned(), &self.active_writes);
         // The waits on the bucket are watched, not the time the reader takes.
         let writer = guard.writer.as_mut().expect("writer just initialized");
         let mut writer = WatchedWriter::new(writer, Arc::clone(&self.failure_epoch));
-        let written = match tokio::io::copy(reader, &mut writer).await {
+        let mut reader = head.as_slice().chain(reader);
+        let written = match tokio::io::copy(&mut reader, &mut writer).await {
             Ok(written) => written,
             Err(error) => {
                 // A large object is uploaded in parts; without this they would stay in
@@ -278,8 +308,14 @@ impl S3Files {
         bytes: &'static [u8],
     ) -> Result<Bytes, StorageError> {
         let key = self.key(path)?;
+        // The one write that replaces: a probe left by a check that stopped half-way, or
+        // one of another server's at the same time, is written over.
         self.store
-            .put(&key, PutPayload::from_static(bytes))
+            .put_opts(
+                &key,
+                PutPayload::from_static(bytes),
+                PutOptions::from(PutMode::Overwrite),
+            )
             .await
             .map_err(StorageError::ObjectStore)?;
         let read = async { self.store.get(&key).await?.bytes().await }
@@ -333,9 +369,9 @@ impl S3Files {
         let (source, target) = (self.key(from)?, self.key(to)?);
         self.watched(async {
             self.store
-                .copy(&source, &target)
+                .copy_if_not_exists(&source, &target)
                 .await
-                .map_err(|error| convert(error, from))
+                .map_err(|error| convert_new(error, from, to))
         })
         .await
     }
@@ -384,168 +420,18 @@ impl S3Files {
         let (source, target) = (self.key(from)?, self.key(to)?);
         self.watched(async {
             self.store
-                .rename(&source, &target)
+                .rename_if_not_exists(&source, &target)
                 .await
-                .map_err(|error| convert(error, from))
+                .map_err(|error| convert_new(error, from, to))
         })
         .await
     }
 }
 
-/// Uploads made part by part across requests. The object
-/// is not there until the upload is completed. Each step is measured here, with
-/// `S3Files::measure`, as the operations of every backend are in `FileBackend`.
-impl S3Files {
-    /// Starts an S3 multipart upload at `path` and returns its upload identifier.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StorageError::InvalidPath`] or the object store's error.
-    pub async fn create_multipart(&self, path: &str) -> Result<String, StorageError> {
-        let result = self
-            .measure(FilesOperation::MultipartCreate, async {
-                let key = self.key(path)?;
-                self.watched(async {
-                    self.multipart
-                        .create_multipart(&key)
-                        .await
-                        .map_err(StorageError::ObjectStore)
-                })
-                .await
-            })
-            .await;
-        if let Ok(upload_id) = &result {
-            self.part_lengths.clear_aborted(upload_id);
-        }
-        self.record_result(&result);
-        result
-    }
-
-    /// Uploads part `index` (`0`-based) of an open multipart upload and returns its `ETag`.
-    ///
-    /// # Errors
-    /// Returns [`StorageError::InvalidPath`] or the object store's error.
-    pub async fn put_part(
-        &self,
-        path: &str,
-        upload_id: &str,
-        index: usize,
-        chunks: Vec<Bytes>,
-    ) -> Result<String, StorageError> {
-        let byte_len = r2_guard::sum_chunk_bytes(&chunks);
-        let result = self
-            .measure(FilesOperation::MultipartPart, async {
-                let key = self.key(path)?;
-                let payload = chunks.into_iter().collect::<PutPayload>();
-                let part = self
-                    .watched(async {
-                        self.multipart
-                            .put_part(&key, &upload_id.to_owned(), index, payload)
-                            .await
-                            .map_err(StorageError::ObjectStore)
-                    })
-                    .await?;
-                Ok(part.content_id)
-            })
-            .await;
-        if result.is_ok() {
-            self.part_lengths.record(upload_id, index, byte_len);
-        }
-        self.record_result(&result);
-        result
-    }
-
-    /// Completes the multipart upload after enforcing R2's equal non-trailing part invariant.
-    ///
-    /// # Errors
-    /// Returns [`StorageError::InvalidPart`], [`StorageError::InvalidPath`], or store error.
-    pub async fn complete_multipart(
-        &self,
-        path: &str,
-        upload_id: &str,
-        parts: Vec<String>,
-    ) -> Result<(), StorageError> {
-        self.complete_multipart_with_sizes(path, upload_id, parts, None)
-            .await
-    }
-
-    /// Completes the multipart upload, validating both locally tracked part sizes and any
-    /// caller-persisted `explicit_sizes` against Cloudflare R2's equal part-size rule.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StorageError::InvalidPart`], [`StorageError::InvalidPath`], or S3 errors.
-    pub async fn complete_multipart_with_sizes(
-        &self,
-        path: &str,
-        upload_id: &str,
-        parts: Vec<String>,
-        explicit_sizes: Option<&[u64]>,
-    ) -> Result<(), StorageError> {
-        self.part_lengths
-            .validate_and_take(upload_id, parts.len(), explicit_sizes)?;
-        let parts = parts
-            .into_iter()
-            .map(|content_id| PartId { content_id })
-            .collect();
-        let result = self
-            .measure(FilesOperation::MultipartComplete, async {
-                let key = self.key(path)?;
-                self.watched(async {
-                    self.multipart
-                        .complete_multipart(&key, &upload_id.to_owned(), parts)
-                        .await
-                        .map(|_| ())
-                        .map_err(StorageError::ObjectStore)
-                })
-                .await
-            })
-            .await;
-        self.record_result(&result);
-        result
-    }
-
-    /// Aborts a multipart upload and discards its tracked part lengths.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StorageError::InvalidPath`] or the object store's error.
-    pub async fn abort_multipart(&self, path: &str, upload_id: &str) -> Result<(), StorageError> {
-        self.part_lengths.mark_aborted(upload_id);
-        let result = self
-            .measure(FilesOperation::MultipartAbort, async {
-                let key = self.key(path)?;
-                self.watched(async {
-                    match self
-                        .multipart
-                        .abort_multipart(&key, &upload_id.to_owned())
-                        .await
-                    {
-                        Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
-                        Err(error) => Err(StorageError::ObjectStore(error)),
-                    }
-                })
-                .await
-            })
-            .await;
-        self.record_result(&result);
-        result
-    }
-
-    /// Returns whether an in-process `S3Files::write` (`BufWriter`) currently targets `path`.
-    #[must_use]
-    pub fn is_write_active(&self, path: &str) -> bool {
-        self.active_writes.is_active(path)
-    }
-
-    /// Lists all open multipart uploads in the bucket under this backend's key prefix.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StorageError::Io`] or [`StorageError::ObjectStore`] on request failure.
-    pub async fn list_multipart_uploads(&self) -> Result<Vec<OpenMultipartUpload>, StorageError> {
-        let result = self.list_client.list_all().await;
-        self.record_result(&result);
-        result
+/// [`convert`] of the error of a copy from `from` to `to`, which an object at `to` refuses.
+fn convert_new(error: object_store::Error, from: &str, to: &str) -> StorageError {
+    match error {
+        object_store::Error::AlreadyExists { .. } => StorageError::AlreadyExists(to.to_owned()),
+        other => convert(other, from),
     }
 }

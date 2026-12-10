@@ -1,13 +1,20 @@
-//! Paginated S3 `ListMultipartUploads` client for sweeping orphaned multipart uploads
-//! under fvoci's configured key prefix.
+//! The requests to the bucket that `object_store` does not make as the server needs them:
+//! the listing of the uploads in parts under fvoci's key prefix (`ListMultipartUploads`,
+//! for the sweep of the orphaned ones), and the completion of an upload in parts that
+//! refuses to replace an object (`CompleteMultipartUpload` with `If-None-Match: *`, which
+//! `MultipartStore::complete_multipart` does not send).
 
 use std::fmt;
 use std::time::Duration;
 
-use object_store::aws::{AwsAuthorizer, AwsCredential};
+use object_store::aws::{AwsAuthorizer, AwsCredentialProvider};
 use object_store::client::{HttpRequest, HttpRequestBody};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use quick_xml::Reader;
+use quick_xml::escape::escape;
 use quick_xml::events::Event;
+use reqwest::StatusCode;
+use reqwest::header::{CONTENT_TYPE, HeaderName, IF_NONE_MATCH};
 
 use crate::config::S3Config;
 use crate::storage::StorageError;
@@ -26,32 +33,48 @@ pub struct OpenMultipartUpload {
 /// Maximum UTF-8 byte length kept from an S3 error response body in diagnostics.
 const MAX_ERROR_BODY_BYTES: usize = 200;
 
-/// Minimal HTTP client for `GET /{bucket}?uploads` with optional AWS `SigV4` signing.
+/// The characters of a key written into the path of a URL as they are: those AWS's
+/// URI encoding leaves, and the slash between the segments (as `object_store` writes it).
+const KEY_IN_PATH: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~')
+    .remove(b'/');
+
+/// Minimal HTTP client for the bucket's own requests, signed with AWS `SigV4` by the
+/// credentials `object_store` reads (the configuration's key, or the environment's).
 #[derive(Clone)]
-pub(super) struct ListMultipartClient {
+pub(super) struct BucketRequests {
     http: reqwest::Client,
     base_url: String,
     region: String,
-    access_key_id: String,
-    secret_access_key: String,
+    /// `None` sends the requests unsigned, as to a store that asks for no signature.
+    credentials: Option<AwsCredentialProvider>,
     prefix: String,
 }
 
-impl fmt::Debug for ListMultipartClient {
+impl fmt::Debug for BucketRequests {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ListMultipartClient")
+        f.debug_struct("BucketRequests")
             .field("http", &self.http)
             .field("base_url", &self.base_url)
             .field("region", &self.region)
-            .field("access_key_id", &self.access_key_id)
-            .field("secret_access_key", &"<hidden>")
+            .field(
+                "credentials",
+                &self.credentials.as_ref().map(|_| "<hidden>"),
+            )
             .field("prefix", &self.prefix)
             .finish()
     }
 }
 
-impl ListMultipartClient {
-    pub(super) fn new(config: &S3Config, prefix: String) -> Result<Self, StorageError> {
+impl BucketRequests {
+    pub(super) fn new(
+        config: &S3Config,
+        prefix: String,
+        credentials: Option<AwsCredentialProvider>,
+    ) -> Result<Self, StorageError> {
         let timeout = if config.timeout_ms > 0 {
             Duration::from_millis(u64::try_from(config.timeout_ms).unwrap_or(30_000))
         } else {
@@ -78,8 +101,7 @@ impl ListMultipartClient {
             http,
             base_url,
             region,
-            access_key_id: config.access_key_id.clone(),
-            secret_access_key: config.secret_access_key.clone(),
+            credentials,
             prefix,
         })
     }
@@ -133,23 +155,89 @@ impl ListMultipartClient {
         url
     }
 
-    async fn fetch_page(&self, url: &str) -> Result<String, StorageError> {
-        let mut req = HttpRequest::new(HttpRequestBody::empty());
+    /// Completes the upload in parts `upload_id` of the object `key` (as `object_store`
+    /// writes it, with the prefix) from `parts`, the entity tags of parts 1, 2, … in
+    /// order, only if no object is stored at `key`: the condition is the store's own,
+    /// checked against what the bucket holds as the upload completes.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::AlreadyExists`] if an object is there (`412`),
+    /// [`StorageError::NotFound`] if the upload is gone (`404`), [`StorageError::InvalidPart`]
+    /// if the store refuses the parts (`400`), and an I/O error for any other answer.
+    pub(super) async fn complete_new(
+        &self,
+        key: &str,
+        path: &str,
+        upload_id: &str,
+        parts: &[String],
+    ) -> Result<(), StorageError> {
+        let url = format!(
+            "{}/{}?uploadId={}",
+            self.base_url,
+            utf8_percent_encode(key, KEY_IN_PATH),
+            encode_query(upload_id)
+        );
+        let mut body = String::from("<CompleteMultipartUpload>");
+        for (index, etag) in parts.iter().enumerate() {
+            let number = index + 1;
+            let etag = escape(etag);
+            body.push_str(&format!(
+                "<Part><PartNumber>{number}</PartNumber><ETag>{etag}</ETag></Part>"
+            ));
+        }
+        body.push_str("</CompleteMultipartUpload>");
+        let headers = [(IF_NONE_MATCH, "*"), (CONTENT_TYPE, "application/xml")];
+        let (status, text) = self
+            .send(reqwest::Method::POST, &url, &headers, body.into_bytes())
+            .await?;
+        match status {
+            StatusCode::PRECONDITION_FAILED => Err(StorageError::AlreadyExists(path.to_owned())),
+            StatusCode::NOT_FOUND => Err(StorageError::NotFound(path.to_owned())),
+            StatusCode::BAD_REQUEST => Err(StorageError::InvalidPart(format!(
+                "CompleteMultipartUpload refused the parts: {}",
+                truncate_error_body(&text)
+            ))),
+            // A completion that fails late is answered 200 with an error as the body.
+            status if status.is_success() && is_completion(&text) => Ok(()),
+            status => Err(StorageError::Io(std::io::Error::other(format!(
+                "CompleteMultipartUpload returned HTTP {status}: {}",
+                truncate_error_body(&text)
+            )))),
+        }
+    }
+
+    /// Sends one request of `method` to `url` with `headers` and `body`, signed, and
+    /// returns the status and the text of the answer.
+    async fn send(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        headers: &[(HeaderName, &str)],
+        body: Vec<u8>,
+    ) -> Result<(StatusCode, String), StorageError> {
+        let mut req = HttpRequest::new(HttpRequestBody::from(body.clone()));
         *req.uri_mut() = url
             .parse()
             .map_err(|error| StorageError::Io(std::io::Error::other(error)))?;
-        if !self.access_key_id.is_empty() {
-            let cred = AwsCredential {
-                key_id: self.access_key_id.clone(),
-                secret_key: self.secret_access_key.clone(),
-                token: None,
-            };
+        *req.method_mut() = method.clone();
+        for (name, value) in headers {
+            let value = value
+                .parse()
+                .map_err(|error| StorageError::Io(std::io::Error::other(error)))?;
+            req.headers_mut().insert(name.clone(), value);
+        }
+        if let Some(credentials) = &self.credentials {
+            let cred = credentials
+                .get_credential()
+                .await
+                .map_err(StorageError::ObjectStore)?;
             let authorizer = AwsAuthorizer::new(&cred, "s3", &self.region);
             authorizer
                 .try_authorize(&mut req, None)
                 .map_err(StorageError::ObjectStore)?;
         }
-        let mut builder = self.http.get(url);
+        let mut builder = self.http.request(method, url).body(body);
         for (name, value) in req.headers() {
             builder = builder.header(name, value);
         }
@@ -162,6 +250,13 @@ impl ListMultipartClient {
             .text()
             .await
             .map_err(|error| StorageError::Io(std::io::Error::other(error)))?;
+        Ok((status, text))
+    }
+
+    async fn fetch_page(&self, url: &str) -> Result<String, StorageError> {
+        let (status, text) = self
+            .send(reqwest::Method::GET, url, &[], Vec::new())
+            .await?;
         if !status.is_success() {
             return Err(StorageError::Io(std::io::Error::other(format!(
                 "ListMultipartUploads returned HTTP {status}: {}",
@@ -177,8 +272,22 @@ fn truncate_error_body(text: &str) -> &str {
 }
 
 fn encode_query(value: &str) -> String {
-    use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
     utf8_percent_encode(value, NON_ALPHANUMERIC).to_string()
+}
+
+/// Whether the XML document `xml` says an upload in parts completed: its first element
+/// is `CompleteMultipartUploadResult`. An error, or what is no such document, is not.
+fn is_completion(xml: &str) -> bool {
+    let mut reader = Reader::from_str(xml);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(element) | Event::Empty(element)) => {
+                return element.local_name().as_ref() == b"CompleteMultipartUploadResult";
+            }
+            Ok(Event::Eof) | Err(_) => return false,
+            Ok(_) => {}
+        }
+    }
 }
 
 struct ParsedPage {
@@ -324,7 +433,7 @@ mod tests {
             https: false,
             ..S3Config::default()
         };
-        let client = ListMultipartClient::new(&config, String::new()).expect("client");
+        let client = BucketRequests::new(&config, String::new(), None).expect("client");
         let err = client
             .list_all()
             .await
@@ -345,7 +454,15 @@ mod tests {
             secret_access_key: secret.to_owned(),
             ..S3Config::default()
         };
-        let client = ListMultipartClient::new(&config, "pfx".to_owned()).expect("client");
+        let credentials: AwsCredentialProvider = std::sync::Arc::new(
+            object_store::StaticCredentialProvider::new(object_store::aws::AwsCredential {
+                key_id: config.access_key_id.clone(),
+                secret_key: secret.to_owned(),
+                token: None,
+            }),
+        );
+        let client =
+            BucketRequests::new(&config, "pfx".to_owned(), Some(credentials)).expect("client");
         let formatted = format!("{client:?}");
         assert!(
             formatted.contains("<hidden>"),

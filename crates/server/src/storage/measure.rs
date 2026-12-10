@@ -62,15 +62,16 @@ impl Drop for Measuring<'_> {
     }
 }
 
-/// How an operation that answered `result` ended: a file that is not there is an
-/// answer, every other error a failure.
+/// How an operation that answered `result` ended: a file that is not there, or one
+/// already there that a write would have replaced, is an answer, every other error a
+/// failure.
 fn outcome_of<T>(result: &Result<T, StorageError>) -> FilesOutcome {
     let Err(error) = result else {
         return FilesOutcome::Answered;
     };
     // Every error is named, so that a new one is sorted where it is made.
     match error {
-        StorageError::NotFound(_) => FilesOutcome::Answered,
+        StorageError::NotFound(_) | StorageError::AlreadyExists(_) => FilesOutcome::Answered,
         // A path the server made that could leave the root is a fault of the server's.
         StorageError::InvalidPath(_)
         | StorageError::Config(_)

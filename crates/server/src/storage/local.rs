@@ -93,7 +93,9 @@ impl LocalFiles {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        self.write(path, &mut bytes).await?;
+        // The one write that replaces: a probe left by a check that stopped half-way, or
+        // one of another server's at the same time, is written over.
+        self.store(path, &mut bytes, Placing::Replace).await?;
         let read = fs::read(self.resolve(path)?).await;
         // Removed also when it could not be read.
         let removed = self.delete(path).await;
@@ -112,16 +114,27 @@ impl LocalFiles {
         Ok(())
     }
 
+    /// Stores what `reader` yields at `path`, where no file may be.
     pub(super) async fn write(
         &self,
         path: &str,
         reader: &mut (dyn AsyncRead + Send + Unpin),
     ) -> Result<u64, StorageError> {
+        self.store(path, reader, Placing::New).await
+    }
+
+    /// Stores what `reader` yields at `path`, placed as `placing` says.
+    async fn store(
+        &self,
+        path: &str,
+        reader: &mut (dyn AsyncRead + Send + Unpin),
+        placing: Placing,
+    ) -> Result<u64, StorageError> {
         let target = self.resolve(path)?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).await?;
         }
-        // The file is written under the root and renamed into its place, which on one
+        // The file is written under the root and moved into its place, which on one
         // file system is atomic: a reader never finds half a file, and a write that fails
         // leaves nothing at the path. What a crash leaves is in WRITING_DIR, which the
         // server empties when it starts.
@@ -129,17 +142,19 @@ impl LocalFiles {
         fs::create_dir_all(&writing).await?;
         let partial = writing.join(crate::auth::secret::new_secret());
         let written = match write_file(&partial, reader).await {
-            Ok(written) => fs::rename(&partial, &target).await.map(|()| written),
-            Err(error) => Err(error),
+            Ok(written) => place(&partial, &target, placing)
+                .await
+                .map(|()| written)
+                .map_err(|error| refused_place(error, path)),
+            Err(error) => Err(StorageError::Io(error)),
         };
-        if written.is_err() {
-            match fs::remove_file(&partial).await {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => tracing::warn!(%error, "a partial file could not be removed"),
-            }
+        // A file linked into its place leaves its name in WRITING_DIR behind.
+        match fs::remove_file(&partial).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => tracing::warn!(%error, "a partial file could not be removed"),
         }
-        Ok(written?)
+        written
     }
 
     pub(super) async fn size(&self, path: &str) -> Result<Option<u64>, StorageError> {
@@ -175,14 +190,13 @@ impl LocalFiles {
         Ok(OpenedFile { stream, size })
     }
 
+    /// Copies the file at `from` to `to`, where no file may be.
     pub(super) async fn copy(&self, from: &str, to: &str) -> Result<(), StorageError> {
-        let (source, target) = (self.resolve(from)?, self.resolve(to)?);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).await?;
-        }
-        fs::copy(source, target)
+        let source = self.resolve(from)?;
+        let mut file = fs::File::open(source)
             .await
             .map_err(|error| not_found_or_io(error, from))?;
+        self.write(to, &mut file).await?;
         Ok(())
     }
 
@@ -208,14 +222,21 @@ impl LocalFiles {
         .boxed()
     }
 
+    /// Moves the file at `from` to `to`, where no file may be: linked at its new name,
+    /// which no file may hold, then unlinked from the old.
     pub(super) async fn rename(&self, from: &str, to: &str) -> Result<(), StorageError> {
         let (source, target) = (self.resolve(from)?, self.resolve(to)?);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).await?;
         }
-        fs::rename(source, target)
+        fs::hard_link(&source, &target)
             .await
-            .map_err(|error| not_found_or_io(error, from))
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::AlreadyExists => StorageError::AlreadyExists(to.to_owned()),
+                _ => not_found_or_io(error, from),
+            })?;
+        fs::remove_file(source).await?;
+        Ok(())
     }
 }
 
@@ -290,6 +311,32 @@ impl Walk {
                 }));
             }
         }
+    }
+}
+
+/// How a file written aside is put in its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Placing {
+    /// Linked at its name, which fails if a file is there: a new file never replaces one.
+    New,
+    /// Renamed over whatever is there.
+    Replace,
+}
+
+/// Puts the file written at `partial` in its place `target`.
+async fn place(partial: &Path, target: &Path, placing: Placing) -> std::io::Result<()> {
+    match placing {
+        Placing::New => fs::hard_link(partial, target).await,
+        Placing::Replace => fs::rename(partial, target).await,
+    }
+}
+
+/// The error of a file that could not be put in its place at `path`.
+fn refused_place(error: std::io::Error, path: &str) -> StorageError {
+    if error.kind() == std::io::ErrorKind::AlreadyExists {
+        StorageError::AlreadyExists(path.to_owned())
+    } else {
+        StorageError::Io(error)
     }
 }
 

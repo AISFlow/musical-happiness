@@ -181,8 +181,7 @@ impl WrittenPlace {
         &self.path
     }
 
-    /// Commits `record` via `Store::record_written_file`; if the DB write fails, dooms
-    /// and cleans up the written object immediately.
+    /// Records the file (`Store::record_written_file`), dooming the object if that fails.
     pub(crate) async fn record(self, record: &FileRecord) -> Result<(), AppError> {
         match self.app.store().record_written_file(record).await {
             Ok(true) => Ok(()),
@@ -196,8 +195,7 @@ impl WrittenPlace {
         }
     }
 
-    /// Dooms and cleans up the written object when validation or a batch transaction
-    /// rolls back.
+    /// Dooms the written object when validation or a batch transaction rolls back.
     pub(crate) async fn give_up(self) {
         self.app.give_up_writing(&self.path, Written::Settled).await;
     }
@@ -455,7 +453,9 @@ pub(crate) fn error_kind(error: &StorageError) -> &'static str {
         StorageError::InvalidPath(_) => "invalid_path",
         StorageError::Config(_) => "config",
         StorageError::Io(_) => "io",
-        StorageError::ObjectStore(_) | StorageError::InvalidPart(_) => "object_store",
+        StorageError::ObjectStore(_)
+        | StorageError::InvalidPart(_)
+        | StorageError::AlreadyExists(_) => "object_store",
     }
 }
 
