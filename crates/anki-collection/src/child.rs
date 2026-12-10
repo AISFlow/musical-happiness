@@ -9,11 +9,14 @@
 //! file, it opens SQLite on an empty database in memory and has it seed its randomness
 //! (SQLite's own reads `/dev/urandom` the first time); it reads the collection into
 //! memory of SQLite's and puts it in that database's place, unparsed. Only then does it
-//! shut itself out of everything but its memory and its pipes (Landlock, then a filter
-//! of system calls), and SQLite reads the file's schema and its rows ([`read`]; its note
-//! types are JSON, read in [`models`]). SQLite is named in the child alone, and in the
-//! fixtures the tests write collections with; the parent only opens the member's copy
-//! and sends its bytes.
+//! shut itself out of everything but its memory and its pipes (Landlock where the kernel
+//! has it, best effort; then a filter of system calls, which must hold), and SQLite
+//! reads the file's schema and its rows ([`read`]; its note types are JSON, read in
+//! [`models`]). SQLite is called by the child's code alone, and by the fixtures the
+//! tests write collections with; the parent's code only opens the member's copy and
+//! sends its bytes. The child is the server's own executable, so SQLite is linked into
+//! the server: no code of the parent opens a connection, and the layers guard of
+//! `cargo xtask check` is what holds that.
 //!
 //! Started with [`CONFINEMENT_ARGUMENT`] after its own, the child takes the same steps
 //! and, in place of reading, reports what held ([`crate::Confinement`]) as the name of
@@ -77,7 +80,7 @@ pub fn run_if_child() -> Option<Result<(), ChildError>> {
         .is_some_and(|argument| argument == CONFINEMENT_ARGUMENT)
     {
         return Some(serve(|_conn, job, output| {
-            report_confinement(job.landlock_abi, output)
+            report_confinement(&job.confinement, output)
         }));
     }
     #[cfg(feature = "test-util")]
@@ -104,8 +107,8 @@ pub(crate) struct Job {
     pub(crate) request: Request,
     /// When the parent stops waiting: the deadline of every statement.
     pub(crate) deadline: Instant,
-    /// The ABI of Landlock's that holds, if any.
-    pub(crate) landlock_abi: Option<u8>,
+    /// What holds the child.
+    pub(crate) confinement: Confinement,
 }
 
 /// The child's output: its standard output, buffered.
@@ -118,7 +121,7 @@ fn serve(
     reader: impl FnOnce(&mut Connection, &Job, &mut Output<'_>) -> io::Result<()>,
 ) -> Result<(), ChildError> {
     // Steps 1 and 2, before anything else; a failure is answered once the answer begins.
-    let steps = Steps::begin(Confine::Fully);
+    let mut steps = Steps::begin(Confine::Fully);
     let mut input = io::stdin().lock();
     let mut output = BufWriter::new(io::stdout().lock());
     let mut header = [0; REQUEST_BYTES];
@@ -141,14 +144,14 @@ fn serve(
         Err(refusal) => return refuse(&mut output, &refusal),
     };
     // Steps 4 and 5: the collection is read, and nothing but the pipes is left to reach.
-    let landlock_abi = match steps.shut() {
-        Ok(abi) => abi,
+    let confinement = match steps.shut() {
+        Ok(confinement) => confinement,
         Err(failure) => return refuse(&mut output, &Refusal::Unavailable(failure.to_string())),
     };
     let job = Job {
         request,
         deadline,
-        landlock_abi,
+        confinement,
     };
     reader(&mut conn, &job, &mut output)?;
     output.flush()?;
@@ -216,11 +219,11 @@ fn refuse(output: &mut Output<'_>, refusal: &Refusal) -> Result<(), ChildError> 
 
 /// In place of reading: says what holds the child, once it took every step, as the
 /// name of the one deck of an empty collection ([`Confinement::report`]).
-fn report_confinement(landlock_abi: Option<u8>, output: &mut Output<'_>) -> io::Result<()> {
+fn report_confinement(confinement: &Confinement, output: &mut Output<'_>) -> io::Result<()> {
     Body::default().i64(0).write(output, tag::CREATED)?;
     Body::default()
         .i64(0)
-        .str(&Confinement::report(landlock_abi))
+        .str(&confinement.report())
         .write(output, tag::DECK)?;
     Body::default().write(output, tag::END)
 }

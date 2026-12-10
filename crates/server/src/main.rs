@@ -138,6 +138,7 @@ async fn log_pdf_confinement() {
         Ok(confinement) => tracing::info!(
             filtered = confinement.filtered(),
             landlock_abi = confinement.landlock_abi(),
+            oom_score_adj = confinement.oom_score_adj(),
             "what confines the PDF reader's child"
         ),
         Err(error) => tracing::error!(
@@ -157,7 +158,11 @@ async fn log_anki_confinement() {
             return;
         }
     };
-    let reader = match fvoci_anki_collection::Reader::new(command, std::num::NonZeroUsize::MIN) {
+    let reader = match fvoci_anki_collection::Reader::new(
+        command,
+        std::num::NonZeroUsize::MIN,
+        fvoci_anki_collection::MemoryBudget::unbounded(),
+    ) {
         Ok(reader) => reader,
         Err(error) => {
             tracing::error!(%error, "the Anki deck reader cannot start its children");
@@ -168,6 +173,7 @@ async fn log_anki_confinement() {
         Ok(confinement) => tracing::info!(
             filtered = confinement.filtered(),
             landlock_abi = confinement.landlock_abi(),
+            oom_score_adj = confinement.oom_score_adj(),
             "what confines the Anki deck reader's child"
         ),
         Err(error) => tracing::error!(

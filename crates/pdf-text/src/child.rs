@@ -7,7 +7,8 @@
 //! against could happen ([`serve`]): it closes the descriptors it was left and arranges
 //! to die with its parent first thing, holds itself to the limits of the request before
 //! it reads a byte of the PDF, and once the PDF is read shuts itself out of everything
-//! but its memory and its pipes (Landlock, then a filter of system calls).
+//! but its memory and its pipes (Landlock where the kernel has it, best effort; then a
+//! filter of system calls, which must hold).
 //!
 //! Only then does it hand the PDF to the reader ([`read`], the one module that names
 //! the PDF library). Its standard error goes nowhere: the parent starts it with an
@@ -69,20 +70,20 @@ pub fn run_if_child() -> Option<Result<(), ChildError>> {
     {
         return Some(serve(
             Confine::Fully,
-            |_pdf, _limits, landlock_abi, output| report_confinement(landlock_abi, output),
+            |_pdf, _limits, confinement, output| report_confinement(&confinement, output),
         ));
     }
     Some(serve(
         Confine::Fully,
-        |pdf, limits, _landlock_abi, output| read::answer(pdf, limits, output),
+        |pdf, limits, _confinement, output| read::answer(pdf, limits, output),
     ))
 }
 
 /// In place of reading: says what holds the child, once it took every step, as its one
 /// page ([`Confinement::report`]).
-fn report_confinement(landlock_abi: Option<u8>, output: &mut Output<'_>) -> io::Result<()> {
+fn report_confinement(confinement: &Confinement, output: &mut Output<'_>) -> io::Result<()> {
     let first = PageNumber::new(1).expect("1 is a page number");
-    wire::write_page(output, first, &Confinement::report(landlock_abi))?;
+    wire::write_page(output, first, &confinement.report())?;
     wire::write_end(output, None)
 }
 
@@ -90,14 +91,13 @@ fn report_confinement(landlock_abi: Option<u8>, output: &mut Output<'_>) -> io::
 pub(crate) type Output<'stdout> = BufWriter<StdoutLock<'stdout>>;
 
 /// Confines this process, reads the request and the PDF from the standard input, and
-/// hands the PDF to `reader`, with the ABI of Landlock's that holds; it answers on the
-/// standard output.
+/// hands the PDF to `reader`, with what confines it; it answers on the standard output.
 fn serve(
     confine: Confine,
-    reader: impl FnOnce(Vec<u8>, &ChildLimits, Option<u8>, &mut Output<'_>) -> io::Result<()>,
+    reader: impl FnOnce(Vec<u8>, &ChildLimits, Confinement, &mut Output<'_>) -> io::Result<()>,
 ) -> Result<(), ChildError> {
     // Steps 1 and 2, before anything else; a failure is answered once the answer begins.
-    let steps = Steps::begin(confine);
+    let mut steps = Steps::begin(confine);
     let mut input = io::stdin().lock();
     let mut output = BufWriter::new(io::stdout().lock());
     let mut header = [0; REQUEST_BYTES];
@@ -116,11 +116,11 @@ fn serve(
     }
     let pdf = read_pdf(&mut input, request.pdf_bytes)?;
     // Steps 4 and 5: the PDF is read, and nothing but the pipes is left to reach.
-    let landlock_abi = match steps.shut() {
-        Ok(abi) => abi,
+    let confinement = match steps.shut() {
+        Ok(confinement) => confinement,
         Err(failure) => return refuse(&mut output, &failure),
     };
-    reader(pdf, &request.limits, landlock_abi, &mut output)?;
+    reader(pdf, &request.limits, confinement, &mut output)?;
     output.flush()?;
     Ok(())
 }

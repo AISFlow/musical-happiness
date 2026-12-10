@@ -34,15 +34,24 @@ pub enum ReadError {
     /// The collection could not be read: SQLite's error, or the collection is damaged.
     #[error("the deck's collection could not be read: {0}")]
     Unreadable(String),
-    /// The child did not answer before the deadline and was killed.
+    /// The child did not answer before the deadline and was killed, or the deadline came
+    /// before one was started.
     #[error("the deck's collection was not read within {0:?}")]
     TimedOut(Duration),
+    /// The memory the readers' children may take together ([`crate::MemoryBudget`]) had
+    /// no room for this one's address space before the deadline: no child was started.
+    #[error("the readers of files take all the memory they may; try again later")]
+    Busy,
     /// The child ended before it answered: its file made it use up its CPU time or its
     /// memory, or worse.
     #[error("the deck's collection could not be read: its reader ended ({0})")]
     Killed(Death),
-    /// No child could be started, or it could not confine itself: a fault of the machine
-    /// or its configuration, not of the file. The collection is not read unconfined.
+    /// No child could be started (none fits in the whole of the memory the children may
+    /// take, among the reasons), or the child that [`crate::Reader::confinement`] asked
+    /// could not confine itself: a fault of the machine or its configuration, not of the
+    /// file. A child reading a collection that refuses it says so of the file
+    /// ([`ReadError::Unreadable`]): once it holds the file, what it says is the file's.
+    /// The collection is not read unconfined.
     #[error("the reader of Anki decks is unavailable: {0}")]
     Unavailable(#[source] io::Error),
     /// The child wrote what the protocol does not allow; it was killed.

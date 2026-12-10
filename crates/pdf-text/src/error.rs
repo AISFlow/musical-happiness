@@ -44,8 +44,9 @@ pub enum ExtractError {
     #[error("the reader broke the protocol: {0}")]
     Protocol(ProtocolError),
     /// Every child of the [`crate::Extractor`] was reading, and the call could not wait
-    /// for one: too many were waiting, or none ended within the wall time. No child was
-    /// started; the PDF may be read later.
+    /// for one: too many were waiting, or none ended within the wall time; or the memory
+    /// the readers' children may take together had no room for one within it. No child
+    /// was started; the PDF may be read later.
     #[error("the reader is busy: {max_children} children are reading")]
     Busy {
         /// The most children of the extractor at once.

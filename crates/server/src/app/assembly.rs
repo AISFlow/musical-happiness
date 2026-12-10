@@ -131,10 +131,15 @@ impl App {
         })
     }
 
+    /// The readers of PDFs and of Anki decks, whose children share one budget of memory
+    /// (`reader_memory_*`): each child's address space is reserved from it before it is
+    /// started, so that the children's limits, summed, fit the server's memory.
     fn build_readers(config: &Configuration) -> anyhow::Result<ChildReaders> {
+        let memory = config.readers.budget();
+        say_what_the_children_take(&memory);
         Ok(ChildReaders {
-            pdf: Self::build_pdf_extractor(config)?,
-            anki: Self::build_anki_reader(config)?,
+            pdf: Self::build_pdf_extractor(config)?.with_memory(memory.clone()),
+            anki: Self::build_anki_reader(config, memory)?,
         })
     }
 
@@ -151,8 +156,12 @@ impl App {
     }
 
     /// The reader of Anki decks: the server's own executable as its child (the test
-    /// worker in the tests), with half as many children at once as the host has cores.
-    fn build_anki_reader(config: &Configuration) -> anyhow::Result<fvoci_anki_collection::Reader> {
+    /// worker in the tests), with half as many children at once as the host has cores,
+    /// each admitted by `memory`.
+    fn build_anki_reader(
+        config: &Configuration,
+        memory: fvoci_anki_collection::MemoryBudget,
+    ) -> anyhow::Result<fvoci_anki_collection::Reader> {
         let command = match &config.collab.worker_command {
             Some(w) => fvoci_anki_collection::ChildCommand::of_executable(w.program.clone()),
             None => fvoci_anki_collection::ChildCommand::this_executable()
@@ -161,7 +170,7 @@ impl App {
         let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         let children =
             std::num::NonZeroUsize::new(cores / 2).unwrap_or(std::num::NonZeroUsize::MIN);
-        fvoci_anki_collection::Reader::new(command, children)
+        fvoci_anki_collection::Reader::new(command, children, memory)
             .context("unable to start the thread of the Anki deck reader's children")
     }
 
@@ -276,4 +285,37 @@ impl App {
 pub(super) struct ChildReaders {
     pub(super) pdf: fvoci_pdf_text::Extractor,
     pub(super) anki: fvoci_anki_collection::Reader,
+}
+
+/// Says once what memory the readers' children take together, and where it was read;
+/// as an error, that a child of a reader never fits it, and every file of that reader
+/// is refused.
+fn say_what_the_children_take(memory: &fvoci_anki_collection::MemoryBudget) {
+    let Some(bytes) = memory.bytes() else {
+        tracing::info!(
+            "the readers' children are admitted by their number alone: no memory is known"
+        );
+        return;
+    };
+    let largest = fvoci_anki_collection::Limits::default()
+        .address_space_bytes
+        .get()
+        .max(fvoci_pdf_text::Limits::default().address_space_bytes.get());
+    let children = memory.children_of(largest).unwrap_or(0);
+    let source = format!("{:?}", memory.source());
+    if children == 0 {
+        tracing::error!(
+            budget_bytes = bytes,
+            child_bytes = largest,
+            source,
+            "no reader's child fits in the memory the readers may take: every PDF and Anki deck is refused; raise reader_memory_bytes or the container's memory"
+        );
+    } else {
+        tracing::info!(
+            budget_bytes = bytes,
+            children,
+            source,
+            "the memory the readers' children take together"
+        );
+    }
 }

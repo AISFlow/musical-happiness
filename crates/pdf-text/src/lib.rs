@@ -58,7 +58,7 @@ pub use child::probe::run_if_probe;
 pub use child::{ChildError, run_if_child};
 pub use error::{ExtractError, ProtocolError};
 pub use extractor::Extractor;
-pub use fvoci_confine::{Confinement, Death};
+pub use fvoci_confine::{Confinement, Death, MemoryBudget, MemorySource};
 pub use limits::Limits;
 pub use page::{Extraction, PageNumber, PageText, Truncation};
 pub use parent::ChildCommand;
