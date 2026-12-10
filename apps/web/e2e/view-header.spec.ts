@@ -306,8 +306,8 @@ test.describe('the two rows', () => {
     for (const name of ['views', 'properties', 'group', 'filter', 'sort', 'search']) {
       await expect(tool(page, name)).toBeVisible();
     }
-    // No tabs, and every tool of a board has its own button in the row: "…" holds only the files
-    // (and the studio of a journal's R&R items).
+    // No tabs; every tool has its own button in the row: "…" holds the files, R&R, the
+    // board's icon (the seed gave it one) and a cover.
     await expect(header(page).getByRole('link')).toHaveCount(0);
     await tool(page, 'more').click();
     await expect(page.getByRole('menuitem')).toHaveText([
@@ -315,6 +315,9 @@ test.describe('the two rows', () => {
       'R&R Studio',
       'Export to CSV',
       'Export to a calendar (.ics)',
+      'Random icon',
+      'Remove icon',
+      'Add cover',
     ]);
     await page.keyboard.press('Escape');
     await expect(tool(page, 'views')).toHaveText('Status board');

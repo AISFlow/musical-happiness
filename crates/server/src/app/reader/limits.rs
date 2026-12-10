@@ -36,7 +36,7 @@ impl Allowances {
     /// # Errors
     ///
     /// Returns how long the user is to wait if they asked too often.
-    pub(super) fn take(&self, user_id: &str, now: Instant) -> Result<(), Duration> {
+    pub(crate) fn take(&self, user_id: &str, now: Instant) -> Result<(), Duration> {
         self.take_up_to(user_id, 1, now).map(|_| ())
     }
 

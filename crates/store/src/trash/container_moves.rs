@@ -1,5 +1,5 @@
-//! Moving a board into the trash with its blocks, memberships, file records and places
-//! in the sidebar, and bringing it back with them.
+//! Moving a board into the trash with its blocks, memberships, file records, places in
+//! the sidebar and synced blocks, and bringing it back with them.
 
 use fvoci_model::{
     Container, ContainerKind, ContainerMember, ContainerVisibility, FileRecord, new_id,
@@ -41,6 +41,8 @@ pub(crate) async fn delete_container(
     } else {
         None
     };
+    // Its synced blocks go with its row, and the record of the blocks that embed them.
+    let synced_blocks = crate::synced_blocks::keep_for_trash(scope, container_id).await?;
 
     let now = scope.now_millis();
     let deletion_id = new_id();
@@ -52,7 +54,7 @@ pub(crate) async fn delete_container(
     let mut sql = scope.sql(
         "INSERT INTO deleted_containers \
          (id, workspace_id, deleted_at, deleted_by, deletion_id, container, members, files, \
-          places, trip_snapshot) \
+          places, trip_snapshot, synced_blocks) \
          VALUES (",
     );
     sql.bind(Id(container_id))
@@ -65,6 +67,7 @@ pub(crate) async fn delete_container(
         .push_bind(", ", Param::jsonb(&StoredFiles::from(files))?)
         .push_bind(", ", Param::jsonb(&places)?)
         .push_bind(", ", Param::opt_jsonb(trip_snapshot.as_ref())?)
+        .push_bind(", ", Param::opt_jsonb(synced_blocks.stored())?)
         .push(")");
     scope.execute(sql).await?;
     crate::card_numbers::keep_with_trashed(scope, container_id).await?;
@@ -88,7 +91,7 @@ pub(crate) async fn undelete_container(
     user_id: &str,
 ) -> Result<Container, StoreError> {
     let mut sql = scope.sql(
-        "SELECT container, members, files, deletion_id, places, trip_snapshot \
+        "SELECT container, members, files, deletion_id, places, trip_snapshot, synced_blocks \
          FROM deleted_containers WHERE id = ",
     );
     sql.bind(Id(container_id));
@@ -105,6 +108,8 @@ pub(crate) async fn undelete_container(
     let deletion_id = row.id(3)?;
     let places: Vec<StoredPlace> = from_json(&row, 4, "places")?;
     let mut trip_snapshot = decode_trip_snapshot(&row, 5)?;
+    let synced_blocks =
+        crate::synced_blocks::KeptSyncedBlocks::from_stored(row.json(6, "synced_blocks")?)?;
 
     let now = scope.now_millis();
     container.deleted_at = None;
@@ -158,6 +163,8 @@ pub(crate) async fn undelete_container(
         files::save_file_record(scope, &file).await?;
     }
     take_blocks_out_of_trash(scope, &deletion_id, user_id, now, |_| {}).await?;
+    // After its blocks: those of them that embedded its synced blocks embed them again.
+    crate::synced_blocks::bring_back(scope, &container, synced_blocks).await?;
     // The trash kept no marks: a file that no block of the board shows is counted from
     // now, as at a file's upload, and one that a block shows has none.
     let mut sql = scope.sql("UPDATE files SET unreferenced_at = NULL WHERE container_id = ");

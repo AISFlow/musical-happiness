@@ -92,8 +92,9 @@ impl BlockType {
     ///
     /// # Errors
     ///
-    /// Returns [`BlockError::BodyNotAllowed`], [`BlockError::FileBlockInComment`],
-    /// [`BlockError::BoardViewNotAllowed`], or [`BlockError::BodyTooLarge`].
+    /// Returns [`BlockError::BodyNotAllowed`], [`BlockError::FileBlockInComment`], those
+    /// of [`Body::check_no_workspace_embeds`] for a comment's or an entry's, or
+    /// [`BlockError::BodyTooLarge`].
     pub fn check_body(self, body: Option<&Body>) -> Result<(), BlockError> {
         let Some(body) = body else {
             return Ok(());
@@ -104,8 +105,8 @@ impl BlockType {
         if self == Self::Comment {
             body.check_comment()?;
         }
-        if !self.shows_board_views() && body.has_board_views() {
-            return Err(BlockError::BoardViewNotAllowed);
+        if !self.shows_board_views() {
+            body.check_no_workspace_embeds()?;
         }
         body.check_size().map_err(|_| BlockError::BodyTooLarge)
     }
