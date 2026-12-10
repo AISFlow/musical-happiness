@@ -92,6 +92,20 @@ fn push_target_predicate(sql: &mut Sql, alias: &'static str, target: DavTrashTar
 }
 
 /// Locks the root collection(s) matching `target` (`LockRank::DavTree`) and returns their IDs.
+/// Whether any of `ids` is in the Trash: such a file is not copied anywhere (a library
+/// item is not shared with it), as it is not read while it is there.
+pub(crate) async fn any_in_trash_in_tx(
+    scope: &mut Scope<'_>,
+    ids: &[&str],
+) -> Result<bool, StoreError> {
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    let mut sql = scope.sql("SELECT 1 FROM dav_nodes WHERE deleted_at IS NOT NULL AND id IN (");
+    sql.bind_list(ids.iter().map(|id| Id(id))).push(")");
+    scope.exists(sql).await
+}
+
 async fn lock_target_roots_in_tx(
     scope: &mut Scope<'_>,
     target: DavTrashTarget<'_>,
