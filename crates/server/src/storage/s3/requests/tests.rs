@@ -103,3 +103,17 @@ fn reach_of(config: &S3Config) -> Reach {
         base_url: format!("http://{}/{}", config.endpoint, config.bucket),
     }
 }
+
+#[test]
+fn a_refused_signature_names_no_key_or_signed_text_in_the_error() {
+    let refused = "<?xml version=\"1.0\"?><Error><Code>SignatureDoesNotMatch</Code>\
+        <Message>The request signature we calculated does not match</Message>\
+        <AWSAccessKeyId>AKIDEXAMPLE</AWSAccessKeyId><StringToSign>AWS4-HMAC-SHA256\
+        </StringToSign><SignatureProvided>0123abcd</SignatureProvided></Error>";
+    let said = bucket_said(refused);
+    assert_eq!(
+        said,
+        "SignatureDoesNotMatch: The request signature we calculated does not match"
+    );
+    assert_eq!(bucket_said("Bad Gateway"), "Bad Gateway");
+}

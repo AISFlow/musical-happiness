@@ -232,13 +232,13 @@ impl BucketRequests {
             404 => Err(StorageError::NotFound(path.to_owned())),
             400 => Err(StorageError::InvalidPart(format!(
                 "CompleteMultipartUpload refused the parts: {}",
-                truncate_error_body(&text)
+                bucket_said(&text)
             ))),
             // A completion that fails late is answered 200 with an error as the body.
             200..=299 if is_completion(&text) => Ok(()),
             status => Err(StorageError::Io(std::io::Error::other(format!(
                 "CompleteMultipartUpload returned HTTP {status}: {}",
-                truncate_error_body(&text)
+                bucket_said(&text)
             )))),
         }
     }
@@ -304,7 +304,7 @@ impl BucketRequests {
         if !(200..300).contains(&status) {
             return Err(StorageError::Io(std::io::Error::other(format!(
                 "ListMultipartUploads returned HTTP {status}: {}",
-                truncate_error_body(&text)
+                bucket_said(&text)
             ))));
         }
         Ok(text)
@@ -324,6 +324,23 @@ impl Verb {
             Self::Get => "GET",
             Self::Post => "POST",
         }
+    }
+}
+
+/// What the bucket said in `text`, for an error: the `Code` and `Message` of an S3
+/// error document and nothing more of it (the document of a refused signature names
+/// the key and what was signed), or the start of a body that is no such document.
+fn bucket_said(text: &str) -> String {
+    let element = |name: &str| {
+        let (open, close) = (format!("<{name}>"), format!("</{name}>"));
+        let start = text.find(&open)? + open.len();
+        let end = text.get(start..)?.find(&close)? + start;
+        text.get(start..end)
+    };
+    match (element("Code"), element("Message")) {
+        (Some(code), Some(message)) => format!("{code}: {}", truncate_error_body(message)),
+        (Some(code), None) => truncate_error_body(code).to_owned(),
+        (None, _) => truncate_error_body(text).to_owned(),
     }
 }
 
