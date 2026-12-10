@@ -118,6 +118,41 @@ describe('an import the server had no room for', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(server.sent()).toBe(1);
   });
+
+  it('is sent again under the new session cookie when one came while a send was out, after waits', async () => {
+    // Two waits for room, then its third send is answered 401 under the cookie a
+    // password change replaced meanwhile: the waits do not use up the resends that a
+    // rotation of the cookie is owed.
+    let cookie = 'old';
+    let answerThird = (): void => undefined;
+    const third = new Promise<void>((resolve) => {
+      answerThird = resolve;
+    });
+    let imports = 0;
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.endsWith('/users/me/password')) {
+        cookie = 'new';
+        return new Response(null, { status: 204 });
+      }
+      imports += 1;
+      const sentUnder = cookie;
+      if (imports <= 2) return full(10)();
+      if (imports === 3) await third;
+      return sentUnder === 'new' ? imported() : refusal(401, 'unauthorized');
+    });
+    const http = new Http('');
+    const answer = http.request(IMPORT, PARAMS, { method: 'POST', json: BODY });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(imports).toBe(3);
+    await http.request(
+      '/api/v1/users/me/password',
+      {},
+      { method: 'PUT', json: { password: 'a long password' }, rotates: true },
+    );
+    answerThird();
+    await expect(answer).resolves.toEqual({ containers: [] });
+    expect(imports).toBe(4);
+  });
 });
 
 describe('a refusal that is not the server’s lack of room', () => {

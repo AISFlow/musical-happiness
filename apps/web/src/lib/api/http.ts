@@ -313,18 +313,21 @@ export class Http {
       });
     }
     let resent = false;
+    // Counted apart from the waits for room, which do not use up a rotation's resends.
+    let rotationRetries = 0;
     const importRoomWait = importRoomWaits();
-    for (let attempt = 0; ; attempt += 1) {
+    for (;;) {
       const epoch = this.#rotation;
       const pending = [...this.#rotations];
       const response = await this.#fetch(send, noAnswer, options.signal, options.rethrowAbort);
       if (answered(response)) return response;
       const error = await errorOf(response);
       if (
-        attempt < MAX_ROTATION_RETRIES &&
+        rotationRetries < MAX_ROTATION_RETRIES &&
         sessionOver(error) === 'signedOut' &&
         (await this.#rotatedSince(epoch, pending, noAnswer, options.signal, options.rethrowAbort))
       ) {
+        rotationRetries += 1;
         continue;
       }
       const roomWait = importRoomWait(error);
