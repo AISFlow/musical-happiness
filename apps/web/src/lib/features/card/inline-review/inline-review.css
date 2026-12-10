@@ -32,6 +32,23 @@
   background: var(--popover);
 }
 
+/*
+ * While the body is typed in, the bar is back in its place after the body: the editor
+ * keeps its caret clear of the edge of the box (EditorTools.svelte), not of a bar over
+ * it, and on a phone its own keyboard bar holds the foot then.
+ */
+:has(.ProseMirror-focused) > .ir-bar {
+  position: static;
+}
+
+/*
+ * In Suggest mode the bar holds its hint too, three rows on a phone (a fifth of the
+ * box): it would hide too much of the body, so it stays in its place then.
+ */
+.ir-bar:has(.ir-mode-hint) {
+  position: static;
+}
+
 .ir-bar-left {
   display: flex;
   flex-wrap: wrap;

@@ -1,7 +1,8 @@
 /**
  * The bar of a body's review (the Edit | Suggest switch and the count of what waits) is
  * seen without scrolling to the end of a long body, in a card as wide as the window or
- * in a dialog; and it is still after the body, which it does not push down.
+ * in a dialog; and it is still after the body, which it does not push down. While the
+ * body is typed in, the bar is over none of it.
  */
 import { expect, test, type Page } from '@playwright/test';
 
@@ -62,6 +63,22 @@ for (const size of [
       await page.keyboard.press('Enter');
     }
     await expect(editor).toContainText('line 39');
+    // While the body is typed in, the bar is not over the lines being written: the editor
+    // keeps its caret clear of the edge of the box, not of a bar over it.
+    const covered = await page.evaluate(() => {
+      const bar = document.querySelector('[data-testid="inline-review-bar"]');
+      const body = document.querySelector('[data-testid="card-body"] [contenteditable]');
+      const walk = body && document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      let last: Element | null = null;
+      while (walk?.nextNode()) {
+        if (walk.currentNode.textContent?.includes('line 39'))
+          last = walk.currentNode.parentElement;
+      }
+      if (!bar || !last) throw new Error('the bar and the last line');
+      const [over, under] = [bar.getBoundingClientRect(), last.getBoundingClientRect()];
+      return under.bottom > over.top && under.top < over.bottom;
+    });
+    expect(covered).toBe(false);
     // While the body is typed in on a touch screen, its keyboard bar holds the foot of
     // the box; the review bar is wanted by whoever is not typing.
     await editor.evaluate((element) => {
@@ -97,5 +114,20 @@ for (const size of [
       };
     });
     expect(seen).toEqual({ bodyRunsPast: true, inBox: true, onTop: true, afterBody: true });
+
+    // In Suggest mode the bar, which holds the mode's hint then, covers no more than a
+    // sixth of the box where it is over the body.
+    await page.getByTestId('review-mode-suggest').click();
+    await expect(page.getByTestId('review-mode-suggest-hint')).toBeVisible();
+    const suggesting = await scroll.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const bar = element.querySelector('[data-testid="inline-review-bar"]');
+      const editable = element.querySelector('[data-testid="card-body"] [contenteditable]');
+      if (!bar || !editable) throw new Error('the bar and the body');
+      const shown = bar.getBoundingClientRect();
+      const over = shown.top < editable.getBoundingClientRect().bottom;
+      return { over, tall: shown.height > box.height / 6 };
+    });
+    expect(suggesting.over && suggesting.tall).toBe(false);
   });
 }
