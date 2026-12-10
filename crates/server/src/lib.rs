@@ -126,8 +126,7 @@ impl Server {
         // if no other process serves the database.
         let server_lock = app::take_server_lock(&store, config).await?;
         let store = app::prepare_store(store).await?;
-        let files =
-            FileBackend::from_config(config).context("unable to initialize the files storage")?;
+        let files = FileBackend::from_config(config).context("cannot open the file storage")?;
         let skip_template_init = config.skip_template_init;
         // Held across the waits below as the pointer alone: the future stays small.
         let web = Arc::new(

@@ -23,7 +23,7 @@ const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'~');
 
 /// Who signs, and for what.
-pub(crate) struct Key<'a> {
+pub(crate) struct Signer<'a> {
     pub(crate) access_key_id: &'a str,
     pub(crate) secret_access_key: &'a str,
     /// The token of a temporary key, signed with the request.
@@ -48,7 +48,7 @@ pub(crate) struct SignError(String);
 
 /// Signs `request` as `key` at `at` under `settings`.
 fn instructions(
-    key: &Key<'_>,
+    key: &Signer<'_>,
     request: &Signed<'_>,
     body: SignableBody<'_>,
     settings: SigningSettings,
@@ -91,7 +91,7 @@ fn instructions(
 ///
 /// [`SignError`] for a URL or a header the signer does not read.
 pub(crate) fn header_signature(
-    key: &Key<'_>,
+    key: &Signer<'_>,
     request: &Signed<'_>,
     body: &[u8],
     at: SystemTime,
@@ -138,7 +138,7 @@ fn with_query(url: &str, instructions: &SigningInstructions) -> String {
 ///
 /// [`SignError`] for a URL or a header the signer does not read.
 pub(crate) fn presign_s3(
-    key: &Key<'_>,
+    key: &Signer<'_>,
     request: &Signed<'_>,
     expires_in: Duration,
     at: SystemTime,
@@ -160,7 +160,7 @@ mod tests {
 
     use super::*;
 
-    const KEY: Key<'static> = Key {
+    const KEY: Signer<'static> = Signer {
         access_key_id: "AKIDEXAMPLE",
         secret_access_key: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
         session_token: None,
@@ -170,7 +170,7 @@ mod tests {
 
     /// The suite's time, 2015-08-30T12:36:00Z.
     fn suite_time() -> SystemTime {
-        UNIX_EPOCH + Duration::from_secs(1_440_938_160)
+        UNIX_EPOCH + Duration::from_mins(24_015_636)
     }
 
     fn authorization(request: &Signed<'_>, body: &[u8]) -> String {
@@ -193,7 +193,7 @@ mod tests {
             &KEY,
             request,
             SignableBody::Bytes(b""),
-            query_settings(Duration::from_secs(3600)),
+            query_settings(Duration::from_hours(1)),
             suite_time(),
         )
         .expect("signed");
@@ -287,7 +287,7 @@ mod tests {
     /// `object_store` 0.14.2's test `signed_get_url` keeps its values).
     #[test]
     fn an_s3_presigned_get_signs_as_its_documentation_says() {
-        let key = Key {
+        let key = Signer {
             access_key_id: "AKIAIOSFODNN7EXAMPLE",
             secret_access_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
             session_token: None,
@@ -300,8 +300,8 @@ mod tests {
             headers: &[("host", "examplebucket.s3.amazonaws.com")],
         };
         // 2013-05-24T00:00:00Z.
-        let at = UNIX_EPOCH + Duration::from_secs(1_369_353_600);
-        let url = presign_s3(&key, &request, Duration::from_secs(86_400), at).expect("signed");
+        let at = UNIX_EPOCH + Duration::from_hours(380_376);
+        let url = presign_s3(&key, &request, Duration::from_hours(24), at).expect("signed");
         let (base, query) = url.split_once('?').expect("a query");
         assert_eq!(base, request.url);
         assert_eq!(
@@ -319,7 +319,7 @@ mod tests {
     /// token goes with it.
     #[test]
     fn an_upload_url_signs_its_length_type_and_condition() {
-        let key = Key {
+        let key = Signer {
             session_token: Some("token+/="),
             region: "auto",
             service: "s3",
@@ -336,7 +336,7 @@ mod tests {
             ],
         };
         let url =
-            presign_s3(&key, &request, Duration::from_secs(300), suite_time()).expect("signed");
+            presign_s3(&key, &request, Duration::from_mins(5), suite_time()).expect("signed");
         let query = sorted(url.split_once('?').expect("a query").1);
         for expected in [
             "partNumber=1",

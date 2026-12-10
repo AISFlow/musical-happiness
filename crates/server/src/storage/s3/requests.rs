@@ -4,17 +4,15 @@
 //! refuses to replace an object (`CompleteMultipartUpload` with `If-None-Match: *`, which
 //! `MultipartStore::complete_multipart` does not send).
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::time::Duration;
 
-use object_store::aws::{AwsAuthorizer, AwsCredentialProvider};
+use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey, AwsAuthorizer, AwsCredentialProvider};
 use object_store::client::{HttpRequest, HttpRequestBody};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use quick_xml::Reader;
 use quick_xml::escape::escape;
 use quick_xml::events::Event;
-use reqwest::StatusCode;
-use reqwest::header::{CONTENT_TYPE, HeaderName, IF_NONE_MATCH};
 
 use crate::config::S3Config;
 use crate::storage::StorageError;
@@ -52,6 +50,8 @@ pub(super) struct BucketRequests {
     /// `None` sends the requests unsigned, as to a store that asks for no signature.
     credentials: Option<AwsCredentialProvider>,
     prefix: String,
+    list_timeout: Duration,
+    completion_timeout: Duration,
 }
 
 impl fmt::Debug for BucketRequests {
@@ -65,44 +65,73 @@ impl fmt::Debug for BucketRequests {
                 &self.credentials.as_ref().map(|_| "<hidden>"),
             )
             .field("prefix", &self.prefix)
+            .field("list_timeout", &self.list_timeout)
+            .field("completion_timeout", &self.completion_timeout)
             .finish()
     }
 }
 
+/// Where the store's requests go and the region they are signed for, as the builder of
+/// `object_store` resolved them from the configuration and the environment, so that
+/// every request reaches the bucket the store's own do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Reach {
+    pub(super) region: String,
+    pub(super) base_url: String,
+}
+
+impl Reach {
+    /// The reach of the store `builder` builds, as `AmazonS3Builder::build` makes its
+    /// bucket endpoint (an S3 endpoint before a generic one, by path unless told).
+    pub(super) fn of(builder: &AmazonS3Builder) -> Self {
+        let value =
+            |key: AmazonS3ConfigKey| builder.get_config_value(&key).filter(|v| !v.is_empty());
+        let region = value(AmazonS3ConfigKey::Region).unwrap_or_else(|| "us-east-1".to_owned());
+        let bucket = value(AmazonS3ConfigKey::Bucket).unwrap_or_default();
+        let by_host =
+            value(AmazonS3ConfigKey::VirtualHostedStyleRequest).is_some_and(|v| v == "true");
+        let endpoint =
+            value(AmazonS3ConfigKey::S3Endpoint).or_else(|| value(AmazonS3ConfigKey::Endpoint));
+        let base_url = match (endpoint, by_host) {
+            (Some(endpoint), true) => endpoint.trim_end_matches('/').to_owned(),
+            (Some(endpoint), false) => format!("{}/{bucket}", endpoint.trim_end_matches('/')),
+            (None, true) => format!("https://{bucket}.s3.{region}.amazonaws.com"),
+            (None, false) => format!("https://s3.{region}.amazonaws.com/{bucket}"),
+        };
+        Self { region, base_url }
+    }
+}
+
 impl BucketRequests {
+    /// Requests to the bucket at `reach`. A list is given 30 seconds, a completion an
+    /// hour, as the store's own requests (a store that completes slowly answers late);
+    /// either waits 30 seconds at most for the next bytes of an answer. A positive
+    /// `timeout_ms` bounds each of them instead.
     pub(super) fn new(
         config: &S3Config,
+        reach: Reach,
         prefix: String,
         credentials: Option<AwsCredentialProvider>,
     ) -> Result<Self, StorageError> {
-        let timeout = if config.timeout_ms > 0 {
-            Duration::from_millis(u64::try_from(config.timeout_ms).unwrap_or(30_000))
-        } else {
-            Duration::from_secs(30)
-        };
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(timeout)
+        let mut http = reqwest::Client::builder().connect_timeout(Duration::from_secs(5));
+        let (list_timeout, completion_timeout) =
+            if let Ok(millis @ 1..) = u64::try_from(config.timeout_ms) {
+                (Duration::from_millis(millis), Duration::from_millis(millis))
+            } else {
+                http = http.read_timeout(Duration::from_secs(30));
+                (Duration::from_secs(30), Duration::from_hours(1))
+            };
+        let http = http
             .build()
             .map_err(|error| StorageError::Config(format!("s3 list client: {error}")))?;
-        let scheme = if config.https { "https" } else { "http" };
-        let region = if config.region.is_empty() {
-            "us-east-1".to_owned()
-        } else {
-            config.region.clone()
-        };
-        let base_url = if config.endpoint.is_empty() {
-            format!("{scheme}://{}.s3.{region}.amazonaws.com", config.bucket)
-        } else {
-            let endpoint = config.endpoint.trim_end_matches('/');
-            format!("{scheme}://{endpoint}/{}", config.bucket)
-        };
         Ok(Self {
             http,
-            base_url,
-            region,
+            base_url: reach.base_url,
+            region: reach.region,
             credentials,
             prefix,
+            list_timeout,
+            completion_timeout,
         })
     }
 
@@ -182,24 +211,31 @@ impl BucketRequests {
         for (index, etag) in parts.iter().enumerate() {
             let number = index + 1;
             let etag = escape(etag);
-            body.push_str(&format!(
+            let _ = write!(
+                body,
                 "<Part><PartNumber>{number}</PartNumber><ETag>{etag}</ETag></Part>"
-            ));
+            );
         }
         body.push_str("</CompleteMultipartUpload>");
-        let headers = [(IF_NONE_MATCH, "*"), (CONTENT_TYPE, "application/xml")];
+        let headers = [("if-none-match", "*"), ("content-type", "application/xml")];
         let (status, text) = self
-            .send(reqwest::Method::POST, &url, &headers, body.into_bytes())
+            .send(
+                Verb::Post,
+                &url,
+                &headers,
+                body.into_bytes(),
+                self.completion_timeout,
+            )
             .await?;
         match status {
-            StatusCode::PRECONDITION_FAILED => Err(StorageError::AlreadyExists(path.to_owned())),
-            StatusCode::NOT_FOUND => Err(StorageError::NotFound(path.to_owned())),
-            StatusCode::BAD_REQUEST => Err(StorageError::InvalidPart(format!(
+            412 => Err(StorageError::AlreadyExists(path.to_owned())),
+            404 => Err(StorageError::NotFound(path.to_owned())),
+            400 => Err(StorageError::InvalidPart(format!(
                 "CompleteMultipartUpload refused the parts: {}",
                 truncate_error_body(&text)
             ))),
             // A completion that fails late is answered 200 with an error as the body.
-            status if status.is_success() && is_completion(&text) => Ok(()),
+            200..=299 if is_completion(&text) => Ok(()),
             status => Err(StorageError::Io(std::io::Error::other(format!(
                 "CompleteMultipartUpload returned HTTP {status}: {}",
                 truncate_error_body(&text)
@@ -211,21 +247,25 @@ impl BucketRequests {
     /// returns the status and the text of the answer.
     async fn send(
         &self,
-        method: reqwest::Method,
+        verb: Verb,
         url: &str,
-        headers: &[(HeaderName, &str)],
+        headers: &[(&'static str, &str)],
         body: Vec<u8>,
-    ) -> Result<(StatusCode, String), StorageError> {
+        total: Duration,
+    ) -> Result<(u16, String), StorageError> {
         let mut req = HttpRequest::new(HttpRequestBody::from(body.clone()));
         *req.uri_mut() = url
             .parse()
             .map_err(|error| StorageError::Io(std::io::Error::other(error)))?;
-        *req.method_mut() = method.clone();
-        for (name, value) in headers {
+        *req.method_mut() = verb
+            .name()
+            .parse()
+            .map_err(|error| StorageError::Io(std::io::Error::other(error)))?;
+        for &(name, value) in headers {
             let value = value
                 .parse()
                 .map_err(|error| StorageError::Io(std::io::Error::other(error)))?;
-            req.headers_mut().insert(name.clone(), value);
+            req.headers_mut().insert(name, value);
         }
         if let Some(credentials) = &self.credentials {
             let cred = credentials
@@ -237,7 +277,11 @@ impl BucketRequests {
                 .try_authorize(&mut req, None)
                 .map_err(StorageError::ObjectStore)?;
         }
-        let mut builder = self.http.request(method, url).body(body);
+        let builder = match verb {
+            Verb::Get => self.http.get(url),
+            Verb::Post => self.http.post(url),
+        };
+        let mut builder = builder.timeout(total).body(body);
         for (name, value) in req.headers() {
             builder = builder.header(name, value);
         }
@@ -245,7 +289,7 @@ impl BucketRequests {
             .send()
             .await
             .map_err(|error| StorageError::Io(std::io::Error::other(error)))?;
-        let status = resp.status();
+        let status = resp.status().as_u16();
         let text = resp
             .text()
             .await
@@ -255,15 +299,31 @@ impl BucketRequests {
 
     async fn fetch_page(&self, url: &str) -> Result<String, StorageError> {
         let (status, text) = self
-            .send(reqwest::Method::GET, url, &[], Vec::new())
+            .send(Verb::Get, url, &[], Vec::new(), self.list_timeout)
             .await?;
-        if !status.is_success() {
+        if !(200..300).contains(&status) {
             return Err(StorageError::Io(std::io::Error::other(format!(
                 "ListMultipartUploads returned HTTP {status}: {}",
                 truncate_error_body(&text)
             ))));
         }
         Ok(text)
+    }
+}
+
+/// The methods of the requests made here.
+#[derive(Debug, Clone, Copy)]
+enum Verb {
+    Get,
+    Post,
+}
+
+impl Verb {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+        }
     }
 }
 
@@ -383,94 +443,4 @@ fn parse_list_multipart_xml(xml: &str, strip_prefix: &str) -> Result<ParsedPage,
 }
 
 #[cfg(test)]
-mod tests {
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-
-    use super::*;
-
-    #[test]
-    fn truncate_error_body_respects_utf8_char_boundaries() {
-        let mut body = "a".repeat(199);
-        body.push_str("게이트웨이 오류");
-        let truncated = truncate_error_body(&body);
-        assert_eq!(truncated.len(), 199, "splits before multi-byte char at 200");
-        assert!(truncated.bytes().all(|b| b == b'a'));
-
-        let short = "게이트웨이";
-        assert_eq!(truncate_error_body(short), short);
-
-        let mut fits_first_char = "b".repeat(197);
-        fits_first_char.push_str("게이트웨이 오류");
-        let truncated_fit = truncate_error_body(&fits_first_char);
-        assert_eq!(truncated_fit.len(), 200);
-        assert!(truncated_fit.ends_with('게'));
-    }
-
-    #[tokio::test]
-    async fn fetch_page_error_with_multibyte_body_at_byte_200_does_not_panic() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind local listener");
-        let addr = listener.local_addr().expect("local addr");
-        let mut body = "x".repeat(199);
-        body.push_str("게이트웨이 오류");
-        let response = format!(
-            "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let server = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.expect("accept");
-            let mut buf = [0_u8; 1024];
-            let _ = stream.read(&mut buf).await;
-            stream
-                .write_all(response.as_bytes())
-                .await
-                .expect("write response");
-        });
-        let config = S3Config {
-            endpoint: addr.to_string(),
-            bucket: "test-bucket".to_owned(),
-            https: false,
-            ..S3Config::default()
-        };
-        let client = BucketRequests::new(&config, String::new(), None).expect("client");
-        let err = client
-            .list_all()
-            .await
-            .expect_err("502 response must error cleanly without panicking");
-        let msg = err.to_string();
-        assert!(msg.contains("502"), "expected status in error: {msg}");
-        assert!(msg.contains(&"x".repeat(199)), "expected prefix in error");
-        server.await.expect("server task");
-    }
-
-    #[test]
-    fn debug_redacts_secret_access_key() {
-        let secret = "SUPER_SECRET_S3_KEY_VALUE";
-        let config = S3Config {
-            endpoint: "127.0.0.1:9000".to_owned(),
-            bucket: "test-bucket".to_owned(),
-            access_key_id: "AKIA_PUBLIC_ID".to_owned(),
-            secret_access_key: secret.to_owned(),
-            ..S3Config::default()
-        };
-        let credentials: AwsCredentialProvider = std::sync::Arc::new(
-            object_store::StaticCredentialProvider::new(object_store::aws::AwsCredential {
-                key_id: config.access_key_id.clone(),
-                secret_key: secret.to_owned(),
-                token: None,
-            }),
-        );
-        let client =
-            BucketRequests::new(&config, "pfx".to_owned(), Some(credentials)).expect("client");
-        let formatted = format!("{client:?}");
-        assert!(
-            formatted.contains("<hidden>"),
-            "expected redacted placeholder: {formatted}"
-        );
-        assert!(
-            !formatted.contains(secret),
-            "secret_access_key leaked in Debug output: {formatted}"
-        );
-    }
-}
+mod tests;

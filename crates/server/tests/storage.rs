@@ -279,6 +279,7 @@ async fn a_second_create_of_one_path_is_refused_on_the_local_disk() {
         matches!(refused, Err(StorageError::AlreadyExists(_))),
         "a second large write: {refused:?}"
     );
+    std::fs::remove_dir_all(&root).expect("the test's directory is removed");
 }
 
 #[tokio::test]

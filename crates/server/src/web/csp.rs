@@ -5,6 +5,8 @@
 use axum::http::HeaderValue;
 use serde::Deserialize;
 
+use crate::config::is_policy_origin;
+
 /// The policy of `index.html` if even the strict policy without hashes could not be made
 /// a header (it always can): nothing loads, so the page fails where it is seen.
 const INDEX_DOCUMENT_POLICY: &str = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
@@ -27,21 +29,6 @@ fn is_valid_csp_hash_source(token: &str) -> bool {
     !digest.is_empty()
         && digest.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=' | b'-' | b'_')
-        })
-}
-
-/// Whether `origin` is one origin a policy may name: `http(s)://` and a host, with a port
-/// or not, and nothing a policy reads as a separator or a wildcard.
-fn is_one_origin(origin: &str) -> bool {
-    let Some(host) = origin
-        .strip_prefix("https://")
-        .or_else(|| origin.strip_prefix("http://"))
-    else {
-        return false;
-    };
-    !host.is_empty()
-        && host.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':' | b'[' | b']')
         })
 }
 
@@ -71,7 +58,7 @@ pub(super) fn strict_index_csp(
     }
     let connect_src = match upload_origin {
         None => "connect-src 'self'".to_owned(),
-        Some(origin) if is_one_origin(origin) => format!("connect-src 'self' {origin}"),
+        Some(origin) if is_policy_origin(origin) => format!("connect-src 'self' {origin}"),
         Some(_) => return None,
     };
     let policy = [
@@ -102,10 +89,12 @@ mod tests {
             "a.example",
             "https://",
         ] {
-            assert!(!is_one_origin(bad), "{bad}");
+            assert!(!is_policy_origin(bad), "{bad}");
             assert!(strict_index_csp(&[], Some(bad)).is_none(), "{bad}");
         }
-        assert!(is_one_origin("https://bucket.abc.r2.cloudflarestorage.com"));
-        assert!(is_one_origin("http://127.0.0.1:26952"));
+        assert!(is_policy_origin(
+            "https://bucket.abc.r2.cloudflarestorage.com"
+        ));
+        assert!(is_policy_origin("http://127.0.0.1:26952"));
     }
 }

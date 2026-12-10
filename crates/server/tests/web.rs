@@ -343,7 +343,10 @@ async fn the_index_policy_is_strict_with_or_without_csp_json() {
 async fn the_index_policy_lets_the_page_send_to_the_bucket_alone() {
     let mut fixture = Fixture::new("https://fvoci.dev");
     let bucket = "https://fvoci.abc.r2.cloudflarestorage.com";
-    fixture.web = fixture.web.clone().with_upload_origin(Some(bucket.to_owned()));
+    fixture.web = fixture
+        .web
+        .clone()
+        .with_upload_origin(Some(bucket.to_owned()));
     let hash = "'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='";
     for csp_json in [None, Some(format!(r#"{{"script-src":["{hash}"]}}"#))] {
         if let Some(content) = &csp_json {
@@ -355,7 +358,11 @@ async fn the_index_policy_lets_the_page_send_to_the_bucket_alone() {
             .split("; ")
             .filter(|directive| directive.starts_with("connect-src"))
             .collect();
-        assert_eq!(connect, [format!("connect-src 'self' {bucket}")], "{csp_json:?}");
+        assert_eq!(
+            connect,
+            [format!("connect-src 'self' {bucket}")],
+            "{csp_json:?}"
+        );
         assert!(!policy.contains('*'), "no wildcard: {policy}");
     }
     // Off, the page sends to its own origin alone.

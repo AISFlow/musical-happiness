@@ -85,6 +85,11 @@ impl PublicBucket {
             None => name.to_owned(),
         };
         let origin = format!("{}://{host}", url.scheme());
+        if !is_policy_origin(&origin) {
+            return Err(refused(
+                "names a host a Content-Security-Policy cannot name",
+            ));
+        }
         let path = url.path().trim_end_matches('/').to_owned();
         Ok(Some(Self {
             base: format!("{origin}{path}"),
@@ -93,6 +98,24 @@ impl PublicBucket {
             path,
         }))
     }
+}
+
+/// Whether `origin` is one origin a `Content-Security-Policy` source may name:
+/// `http(s)://`, a host of letters, digits, `.` and `-` (or an IPv6 address in brackets),
+/// and a port or none: nothing a policy reads as a separator or a wildcard. The public
+/// URL is refused where its origin is not one, so that the policy of the app's pages can
+/// always name it.
+pub(crate) fn is_policy_origin(origin: &str) -> bool {
+    let Some(host) = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    !host.is_empty()
+        && host.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':' | b'[' | b']')
+        })
 }
 
 #[cfg(test)]
@@ -125,6 +148,7 @@ mod tests {
             "https://user:pw@bucket.example",
             "https://bucket.example/?x=1",
             "https://bucket.example/#f",
+            "https://bucket_test.example",
         ] {
             let error = PublicBucket::parse(bad).expect_err(bad);
             assert!(

@@ -93,6 +93,10 @@ impl LocalFiles {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
+        // A new file is placed as every write places one, under a name of its own.
+        let fresh = format!("{path}.{}", crate::auth::secret::new_secret());
+        self.store(&fresh, &mut &bytes[..], Placing::New).await?;
+        self.delete(&fresh).await?;
         // The one write that replaces: a probe left by a check that stopped half-way, or
         // one of another server's at the same time, is written over.
         self.store(path, &mut bytes, Placing::Replace).await?;
@@ -111,6 +115,18 @@ impl LocalFiles {
     ) -> Result<(), StorageError> {
         let mut cursor = std::io::Cursor::new(bytes);
         self.write(path, &mut cursor).await?;
+        Ok(())
+    }
+
+    /// Puts `bytes` at `path`, replacing any file there ([`super::FileBackend::replace`]).
+    #[cfg(feature = "test-util")]
+    pub(super) async fn replace(
+        &self,
+        path: &str,
+        bytes: bytes::Bytes,
+    ) -> Result<(), StorageError> {
+        let mut cursor = std::io::Cursor::new(bytes);
+        self.store(path, &mut cursor, Placing::Replace).await?;
         Ok(())
     }
 
@@ -229,14 +245,17 @@ impl LocalFiles {
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).await?;
         }
-        fs::hard_link(&source, &target)
+        link_new(&source, &target, fs::hard_link)
             .await
             .map_err(|error| match error.kind() {
                 std::io::ErrorKind::AlreadyExists => StorageError::AlreadyExists(to.to_owned()),
                 _ => not_found_or_io(error, from),
             })?;
-        fs::remove_file(source).await?;
-        Ok(())
+        // Gone already where it was moved rather than linked.
+        match fs::remove_file(source).await {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -326,8 +345,42 @@ enum Placing {
 /// Puts the file written at `partial` in its place `target`.
 async fn place(partial: &Path, target: &Path, placing: Placing) -> std::io::Result<()> {
     match placing {
-        Placing::New => fs::hard_link(partial, target).await,
+        Placing::New => link_new(partial, target, fs::hard_link).await,
         Placing::Replace => fs::rename(partial, target).await,
+    }
+}
+
+/// Gives the file at `from` the name `to`, which no file may hold, with `link`: a hard
+/// link, which leaves `from` too. On a file system that makes none (FAT, exFAT, a name on
+/// another device), `to` is created where none is, which only one writer can, and `from`
+/// renamed over that empty file of its own, which moves it.
+async fn link_new<F, Fut>(from: &Path, to: &Path, link: F) -> std::io::Result<()>
+where
+    F: FnOnce(PathBuf, PathBuf) -> Fut,
+    Fut: Future<Output = std::io::Result<()>>,
+{
+    use std::io::ErrorKind;
+    match link(from.to_owned(), to.to_owned()).await {
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::Unsupported | ErrorKind::PermissionDenied | ErrorKind::CrossesDevices
+            ) =>
+        {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(to)
+                .await?;
+            let moved = fs::rename(from, to).await;
+            if moved.is_err()
+                && let Err(error) = fs::remove_file(to).await
+            {
+                tracing::warn!(%error, "an empty file made to hold a name could not be removed");
+            }
+            moved
+        }
+        linked => linked,
     }
 }
 
@@ -345,5 +398,45 @@ fn not_found_or_io(error: std::io::Error, path: &str) -> StorageError {
         StorageError::NotFound(path.to_owned())
     } else {
         StorageError::Io(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::ErrorKind;
+    use std::path::PathBuf;
+
+    use tokio::fs;
+
+    use super::link_new;
+
+    /// On a file system that makes no hard links (FAT, exFAT), a new file still takes a
+    /// free name, and still never replaces the file of a name taken.
+    #[tokio::test]
+    async fn a_new_file_takes_its_name_where_no_hard_links_are_made() {
+        let dir =
+            std::env::temp_dir().join(format!("fvoci-links-{}", crate::auth::secret::new_secret()));
+        fs::create_dir_all(&dir).await.expect("a directory");
+        let (first, second, name) = (dir.join("first"), dir.join("second"), dir.join("name"));
+        fs::write(&first, b"first").await.expect("written");
+        fs::write(&second, b"second").await.expect("written");
+        let no_links = |_: PathBuf, _: PathBuf| async {
+            Err(std::io::Error::from(ErrorKind::PermissionDenied))
+        };
+
+        link_new(&first, &name, no_links)
+            .await
+            .expect("a free name is taken");
+        let refused = link_new(&second, &name, no_links)
+            .await
+            .expect_err("a name taken is refused");
+
+        assert_eq!(refused.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&name).await.expect("read"), b"first");
+        assert!(
+            fs::metadata(&second).await.is_ok(),
+            "the refused file is left"
+        );
+        fs::remove_dir_all(&dir).await.expect("removed");
     }
 }

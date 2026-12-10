@@ -19,7 +19,7 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use self::r2_guard::{
     ActiveWritePaths, PartLengthTracker, UnfinishedMultipartWrite, convert, millis,
 };
-use self::requests::BucketRequests;
+use self::requests::{BucketRequests, Reach};
 use self::watched::{WatchedStream, WatchedWriter};
 use super::measure::measured;
 use super::{ObjectListing, OpenedFile, StorageError, StoredObject, UNANSWERED_FOR};
@@ -34,6 +34,8 @@ mod multipart;
 mod presign;
 mod r2_guard;
 mod requests;
+#[cfg(test)]
+mod tests;
 mod watched;
 
 /// Request and retry timeouts for S3 operations.
@@ -54,11 +56,13 @@ pub struct S3Files {
     failure_epoch: Arc<AtomicU64>,
     part_lengths: PartLengthTracker,
     active_writes: ActiveWritePaths,
-    requests: BucketRequests,
+    requests: Arc<BucketRequests>,
     /// The bucket as a browser reaches it, for the uploads the server signs.
-    public: Option<PublicBucket>,
+    public: Option<Arc<PublicBucket>>,
     /// The region requests are signed for.
     region: String,
+    /// Whether a new object is asked to be encrypted (`server_side_encryption`).
+    encrypts: bool,
 }
 
 impl S3Files {
@@ -68,19 +72,24 @@ impl S3Files {
     ///
     /// Returns [`StorageError::Config`] if no bucket is set or the client cannot be built.
     pub fn new(config: &S3Config) -> Result<Self, StorageError> {
-        if config.bucket.is_empty() {
-            return Err(StorageError::Config(
-                "file_storage_s3.bucket is empty".to_owned(),
-            ));
-        }
-
-        let mut builder = if config.access_key_id.is_empty() {
+        let builder = if config.access_key_id.is_empty() {
             AmazonS3Builder::from_env()
         } else {
             AmazonS3Builder::new()
                 .with_access_key_id(&config.access_key_id)
                 .with_secret_access_key(&config.secret_access_key)
         };
+        Self::with_builder(builder, config)
+    }
+
+    /// [`S3Files::new`] from `builder`, which holds the key and what the environment
+    /// says; the configuration's settings go over it.
+    fn with_builder(mut builder: AmazonS3Builder, config: &S3Config) -> Result<Self, StorageError> {
+        if config.bucket.is_empty() {
+            return Err(StorageError::Config(
+                "file_storage_s3.bucket is empty".to_owned(),
+            ));
+        }
         builder = builder.with_bucket_name(&config.bucket);
         if !config.region.is_empty() {
             builder = builder.with_region(&config.region);
@@ -131,6 +140,9 @@ impl S3Files {
             retry_timeout: RETRY_TIMEOUT,
         });
 
+        // The region and the endpoint of the store's requests, the environment's when
+        // the configuration names none, for the requests and signatures it does not make.
+        let reach = Reach::of(&builder);
         let store = builder
             .build()
             .map_err(|error| StorageError::Config(error.to_string()))?;
@@ -138,14 +150,16 @@ impl S3Files {
         let store: Arc<dyn ObjectStore> = Arc::<AmazonS3>::clone(&multipart);
         let prefix = config.key_prefix.trim_matches('/').to_owned();
         let public = PublicBucket::parse(&config.public_url)
-            .map_err(|error| StorageError::Config(error.to_string()))?;
-        let region = if config.region.is_empty() {
-            "us-east-1".to_owned()
-        } else {
-            config.region.clone()
-        };
+            .map_err(|error| StorageError::Config(error.to_string()))?
+            .map(Arc::new);
+        let region = reach.region.clone();
         let credentials = Some(Arc::clone(multipart.credentials()));
-        let requests = BucketRequests::new(config, prefix.clone(), credentials)?;
+        let requests = Arc::new(BucketRequests::new(
+            config,
+            reach,
+            prefix.clone(),
+            credentials,
+        )?);
         Ok(Self {
             store,
             multipart,
@@ -158,6 +172,7 @@ impl S3Files {
             requests,
             public,
             region,
+            encrypts: config.server_side_encryption,
         })
     }
 
@@ -243,6 +258,17 @@ impl S3Files {
     pub(super) async fn put_bytes(&self, path: &str, bytes: Bytes) -> Result<(), StorageError> {
         let key = self.key(path)?;
         self.watched(self.put_new(&key, path, PutPayload::from_bytes(bytes)))
+            .await
+    }
+
+    /// Puts `bytes` at `path`, replacing any object there ([`super::FileBackend::replace`]).
+    #[cfg(feature = "test-util")]
+    pub(super) async fn replace(&self, path: &str, bytes: Bytes) -> Result<(), StorageError> {
+        let key = self.key(path)?;
+        let put = self
+            .store
+            .put_opts(&key, PutPayload::from_bytes(bytes), PutOptions::default());
+        self.watched(async { put.await.map(|_| ()).map_err(StorageError::ObjectStore) })
             .await
     }
 

@@ -5,13 +5,14 @@
 //! another length is refused, and is good for [`SIGNED_REQUEST_LIFETIME`] at most. They
 //! are signed with the key the server reads the bucket with, which stays on the server.
 
+use std::fmt;
 use std::time::{Duration, SystemTime};
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
 use super::requests::KEY_IN_PATH;
 use super::{S3Files, StorageError};
-use crate::auth::sigv4::{Key, Signed, presign_s3};
+use crate::auth::sigv4::{Signed, Signer, presign_s3};
 
 /// The characters a query value keeps as they are: RFC 3986's unreserved.
 const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC
@@ -23,8 +24,9 @@ const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC
 /// How long after it is signed a request may be made: five minutes.
 pub const SIGNED_REQUEST_LIFETIME: Duration = Duration::from_mins(5);
 
-/// A request a browser makes of the bucket as the server signed it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A request a browser makes of the bucket as the server signed it. Its URL is a
+/// secret while it lasts: shown (`Debug`), it carries no signature or key.
+#[derive(Clone, PartialEq, Eq)]
 pub struct SignedRequest {
     /// The URL, its signature in its query.
     pub url: String,
@@ -32,6 +34,44 @@ pub struct SignedRequest {
     /// the browser writes from the body it is given.
     pub headers: Vec<(String, String)>,
 }
+
+impl fmt::Debug for SignedRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignedRequest")
+            .field("url", &without_signature(&self.url))
+            .field("headers", &self.headers)
+            .finish()
+    }
+}
+
+/// `url` with the values of its signature and of the key it names taken out.
+#[must_use]
+pub(super) fn without_signature(url: &str) -> String {
+    let Some((base, query)) = url.split_once('?') else {
+        return url.to_owned();
+    };
+    let query: Vec<String> = query
+        .split('&')
+        .map(|pair| match pair.split_once('=') {
+            Some((name, _))
+                if [
+                    "x-amz-signature",
+                    "x-amz-credential",
+                    "x-amz-security-token",
+                ]
+                .contains(&name.to_ascii_lowercase().as_str()) =>
+            {
+                format!("{name}=<redacted>")
+            }
+            _ => pair.to_owned(),
+        })
+        .collect();
+    format!("{base}?{}", query.join("&"))
+}
+
+/// The header that asks the store to encrypt an object with keys it manages, and its value.
+const SSE_HEADER: &str = "x-amz-server-side-encryption";
+const SSE_S3: &str = "AES256";
 
 impl S3Files {
     /// Whether a browser may send objects to the bucket itself: it has a public URL.
@@ -59,15 +99,19 @@ impl S3Files {
         at: SystemTime,
     ) -> Result<SignedRequest, StorageError> {
         let length = length.to_string();
-        let sent = [("content-type", content_type), ("if-none-match", "*")];
+        let mut sent = vec![("content-type", content_type), ("if-none-match", "*")];
+        let mut headers = vec![
+            ("Content-Type".to_owned(), content_type.to_owned()),
+            ("If-None-Match".to_owned(), "*".to_owned()),
+        ];
+        // As the store's own writes ask (`server_side_encryption`); R2 takes no such
+        // header, and encrypts every object itself.
+        if self.encrypts {
+            sent.push((SSE_HEADER, SSE_S3));
+            headers.push(("x-amz-server-side-encryption".to_owned(), SSE_S3.to_owned()));
+        }
         let url = self.sign(path, &[], &length, &sent, at).await?;
-        Ok(SignedRequest {
-            url,
-            headers: vec![
-                ("Content-Type".to_owned(), content_type.to_owned()),
-                ("If-None-Match".to_owned(), "*".to_owned()),
-            ],
-        })
+        Ok(SignedRequest { url, headers })
     }
 
     /// The `PUT` of part `part_number` (from 1) of `length` bytes of the upload in parts
@@ -132,7 +176,7 @@ impl S3Files {
             .get_credential()
             .await
             .map_err(StorageError::ObjectStore)?;
-        let key = Key {
+        let key = Signer {
             access_key_id: &credential.key_id,
             secret_access_key: &credential.secret_key,
             session_token: credential.token.as_deref(),

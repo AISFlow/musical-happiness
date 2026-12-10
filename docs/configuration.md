@@ -129,8 +129,9 @@ services:
 | `file_storage_s3.region` | `FVOCI_FILE_STORAGE_S3_REGION` | 문자열 | `""` | 버킷의 리전. 비우면 S3 클라이언트의 기본값이다 |
 | `file_storage_s3.endpoint` | `FVOCI_FILE_STORAGE_S3_ENDPOINT` | 문자열 | `""` | AWS가 아닌 S3 호환 저장소의 호스트(포트 포함, 스킴 없이). 있으면 경로 방식(`호스트/버킷/키`)으로 부른다. 비우면 AWS다 |
 | `file_storage_s3.https` | `FVOCI_FILE_STORAGE_S3_HTTPS` | 참·거짓 | `false` | `endpoint`에 HTTPS로 닿는지. 거짓이면 HTTP도 허락한다 |
-| `file_storage_s3.server_side_encryption` | `FVOCI_FILE_STORAGE_S3_SERVER_SIDE_ENCRYPTION` | 참·거짓 | `false` | 참이면 저장하는 객체에 서버 쪽 암호화(SSE-S3, `AES256`)를 청한다 |
+| `file_storage_s3.server_side_encryption` | `FVOCI_FILE_STORAGE_S3_SERVER_SIDE_ENCRYPTION` | 참·거짓 | `false` | 참이면 저장하는 객체에 서버 쪽 암호화(SSE-S3, `AES256`)를 청한다(서명한 업로드도 그 헤더를 서명한다). R2는 이 헤더를 받지 않고 모든 객체를 스스로 암호화하니 R2에서는 거짓으로 둔다 |
 | `file_storage_s3.timeout_ms` | `FVOCI_FILE_STORAGE_S3_TIMEOUT_MS` | 정수(밀리초) | `0` | S3 요청 하나의 시간 제한(연결부터 답의 마지막 바이트까지). 0 이하면 답의 첫 바이트와 이어지는 바이트를 30초씩 기다리고, 요청 하나는 한 시간까지 간다(움직이는 긴 내려받기는 끊지 않는다). 어느 쪽이든 연결은 5초, 실패한 요청은 두 번까지 다시 보내되 처음 보낸 뒤 10초가 지나면 다시 보내지 않는다. 4초 넘게 답이 없는 요청은 준비 검사가 버킷을 다시 확인하게 한다 |
+| `file_storage_s3.public_url` | `FVOCI_FILE_STORAGE_S3_PUBLIC_URL` | 문자열(URL) | `""` | 브라우저가 버킷에 닿는 주소. 객체의 키가 그 아래 경로가 된다(R2는 S3 API의 주소 `https://<ACCOUNT_ID>.r2.cloudflarestorage.com/<버킷>`: 서명한 URL은 사용자 지정 도메인에서 받지 않는다). 있으면 웹 앱이 파일을 서버를 거치지 않고 버킷에 바로 올린다(아래 "서명한 업로드"). `https`(이 기기의 저장소면 `http`)의 절대 URL이어야 하고 사용자·쿼리·조각을 담을 수 없다. 비우면 모든 업로드가 서버를 거친다 |
 
 **S3의 예.** MinIO 같은 호환 저장소에 HTTP로 닿는다.
 
@@ -163,6 +164,24 @@ aws s3api put-bucket-lifecycle-configuration --bucket 버킷 --lifecycle-configu
 ```
 
 Cloudflare R2는 같은 규칙이 기본으로 7일이다. 다른 S3 호환 저장소는 그 문서를 본다.
+
+**서명한 업로드.** `file_storage`가 `s3`이고 `public_url`이 있으면 웹 앱은 파일의 바이트를 서버 대신 버킷에 바로 보낸다(아니면 위의 `createUpload`로 서버를 거친다. WebDAV, Zotero 플러그인, 가져오기는 언제나 서버를 거친다). 서버는 `createUpload`와 같은 검사(쓰기 권한, 파일 크기, 조직의 저장 용량, 열린 업로드의 수와 크기)를 한 뒤 새 키 하나에 쓰는 요청 하나에 서명해 URL로 준다. 서명은 `host`, `content-length`, `content-type`, `if-none-match: *`를 덮고 5분 뒤 끝난다: 다른 길이나 형식의 본문, 같은 키의 두 번째 `PUT`, 끝난 뒤의 `PUT`은 버킷이 거절한다. 10 MiB가 넘는 파일은 서버가 연 멀티파트 업로드의 부분마다 URL을 하나씩 받고, 완료는 서버가 한다. 서명하는 키는 서버에만 있다(브라우저나 기기로 가는 키는 없다). 올린 뒤 서버가 객체의 길이를 보고 내용을 한 번 읽어(종류, 다이제스트, 검색할 글) 파일로 만든다. 받지 않는 객체는 지운다. 웹 앱이 그만둔 업로드(`cancelSignedUpload`)와 한 시간 안에 파일이 되지 않은 업로드의 객체도 지운다. 앱 페이지의 `connect-src`에는 `public_url`의 출처 하나만 더해진다.
+
+버킷에는 앱의 출처에서 오는 `PUT`만 허락하는 CORS 규칙을 둔다. 출처에 와일드카드를 두지 않는다. R2 대시보드에서 버킷의 Settings → CORS Policy → JSON 탭에 다음을 넣는다(`AllowedOrigins`는 `server_url`의 출처 그대로):
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://fvoci.dev"],
+    "AllowedMethods": ["PUT"],
+    "AllowedHeaders": ["content-type", "if-none-match"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+`AllowedHeaders`는 웹 앱이 서명대로 보내는 헤더다(`Content-Length`는 브라우저가 쓴다). `ExposeHeaders`의 `ETag`는 웹 앱이 부분마다 읽어 서버에 넘기고, 서버가 그것으로 멀티파트 업로드를 완료한다. 걸린 규칙은 `npx wrangler r2 bucket cors list <버킷>`으로 본다([출처](https://developers.cloudflare.com/r2/buckets/cors/), 2026-12-08 판).
 
 ## 키: 세션
 

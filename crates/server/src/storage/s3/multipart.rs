@@ -1,8 +1,10 @@
 //! Uploads to the object store made part by part across requests.
 
+use std::fmt::Write as _;
 use std::time::Duration;
 
 use bytes::Bytes;
+use md5::{Digest as _, Md5};
 use object_store::multipart::MultipartStore;
 use object_store::path::Path;
 use object_store::{ObjectStoreExt as _, PutPayload};
@@ -112,8 +114,9 @@ impl S3Files {
         let result = self
             .measure(FilesOperation::MultipartComplete, async {
                 let key = self.key(path)?;
-                self.watched(self.complete_new(&key, path, upload_id, &parts, length))
-                    .await
+                // Boxed: the retries and the reading back are many awaits deep.
+                let completion = Box::pin(self.complete_new(&key, path, upload_id, &parts, length));
+                self.watched(completion).await
             })
             .await;
         self.record_result(&result);
@@ -124,7 +127,9 @@ impl S3Files {
     /// one that met no answer or a fault of the store's, as `object_store` sends its own
     /// ([`COMPLETION_RETRIES`] times at most). An attempt that met no answer may have
     /// completed it: a later one that finds an object there, or no upload, takes it for
-    /// the upload's if it is `length` bytes long.
+    /// the upload's only if it is `length` bytes long and its `ETag` is the one these
+    /// parts make ([`completed_from`]). Nothing else tells: R2 aborts an upload whose
+    /// completion it refuses, so an upload gone says nothing of whose object is there.
     async fn complete_new(
         &self,
         key: &Path,
@@ -146,7 +151,12 @@ impl S3Files {
             match error {
                 StorageError::AlreadyExists(_) | StorageError::NotFound(_) if unanswered > 0 => {
                     return match self.store.head(key).await {
-                        Ok(meta) if length == Some(meta.size) => Ok(()),
+                        Ok(meta)
+                            if length == Some(meta.size)
+                                && completed_from(parts, meta.e_tag.as_deref()) =>
+                        {
+                            Ok(())
+                        }
                         Ok(_) => Err(error),
                         Err(head) => {
                             tracing::warn!(%head, "an unanswered completion could not be read");
@@ -206,4 +216,46 @@ impl S3Files {
         self.record_result(&result);
         result
     }
+}
+
+/// Whether `found`, the `ETag` of an object, is the one the store gives the upload of
+/// `parts` (their `ETag`s, in order) when it completes it: the MD5 of the parts' MD5s,
+/// `-`, and their count. Where the parts' `ETag`s are no MD5s, as R2 answers an
+/// `UploadPart`, only the count after the `-` can be told; the object is then the
+/// upload's by its key, which is new and taken by no other write, and its length,
+/// which the caller checks.
+pub(super) fn completed_from(parts: &[String], found: Option<&str>) -> bool {
+    let Some(found) = found.map(|found| found.trim_matches('"')) else {
+        return false;
+    };
+    let Some((digest, count)) = found.rsplit_once('-') else {
+        return false;
+    };
+    if count != parts.len().to_string() {
+        return false;
+    }
+    let mut digests = Vec::with_capacity(parts.len().saturating_mul(16));
+    for etag in parts {
+        let Some(part) = md5_of(etag.trim_matches('"')) else {
+            return true;
+        };
+        digests.extend_from_slice(&part);
+    }
+    let mut made = String::with_capacity(32);
+    for byte in Md5::digest(&digests) {
+        let _ = write!(made, "{byte:02x}");
+    }
+    digest.eq_ignore_ascii_case(&made)
+}
+
+/// The MD5 that `hex` writes, if it is one.
+fn md5_of(hex: &str) -> Option<[u8; 16]> {
+    if hex.len() != 32 {
+        return None;
+    }
+    let mut digest = [0_u8; 16];
+    for (byte, pair) in digest.iter_mut().zip(hex.as_bytes().chunks(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(digest)
 }

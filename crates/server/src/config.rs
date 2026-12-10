@@ -59,6 +59,7 @@ pub use edu::{EduAndBadge, FormBadgeUrl};
 use environment::{ENV_KEYS, EnvKind, env_name, env_value, is_unset, set_value};
 pub use keys::UnreadKeys;
 pub use legal::{LegalLinks, LegalUrl, NoticeProvision};
+pub(crate) use s3::is_policy_origin;
 pub use s3::{PublicBucket, S3Config};
 pub use scrapes::{MetricsAddress, MetricsHost, MetricsToken};
 pub use secret_key::{ENV_ONLY, SECRET_KEY_ENV};

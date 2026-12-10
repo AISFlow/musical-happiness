@@ -13,6 +13,7 @@ pub mod basemap;
 mod faults;
 mod local;
 mod measure;
+mod replace;
 mod s3;
 mod types;
 
@@ -200,7 +201,7 @@ impl FileBackend {
             .measure(FilesOperation::Put, async {
                 match self {
                     Self::Local(files) => files.put_bytes(path, bytes).await,
-                    Self::S3(files) => files.put_bytes(path, bytes).await,
+                    Self::S3(files) => Box::pin(files.put_bytes(path, bytes)).await,
                     #[cfg(feature = "test-util")]
                     Self::Faulty(inner, faults, _) => {
                         faults.check(FaultyOp::Write, path)?;
@@ -217,11 +218,15 @@ impl FileBackend {
     /// Stores everything `reader` yields at `path`, where no file may be, and returns the
     /// number of bytes written.
     ///
+    /// On S3, what fits one part (`BLOB_PART_BYTES`) is a `PutObject` with `If-None-Match:
+    /// *`; more goes through an upload in parts `object_store` completes unconditionally,
+    /// so `path` must be a fresh key, as every caller's is (a new blob's).
+    ///
     /// # Errors
     ///
-    /// Returns [`StorageError::AlreadyExists`] if a file is at `path`,
-    /// [`StorageError::InvalidPath`] for a path that is no place of the storage, or the
-    /// backend's error if reading or writing fails.
+    /// Returns [`StorageError::AlreadyExists`] if a file is at `path` (on S3, for what
+    /// fits one part), [`StorageError::InvalidPath`] for a path that is no place of the
+    /// storage, or the backend's error if reading or writing fails.
     pub async fn write(
         &self,
         path: &str,
@@ -249,7 +254,7 @@ impl FileBackend {
     ) -> Result<u64, StorageError> {
         match self {
             Self::Local(files) => files.write(path, reader).await,
-            Self::S3(files) => files.write(path, reader).await,
+            Self::S3(files) => Box::pin(files.write(path, reader)).await,
             #[cfg(feature = "test-util")]
             Self::Faulty(inner, faults, _) => {
                 faults.check(FaultyOp::Write, path)?;
@@ -371,7 +376,7 @@ impl FileBackend {
             .measure(FilesOperation::Copy, async {
                 match self {
                     Self::Local(files) => files.copy(from, to).await,
-                    Self::S3(files) => files.copy(from, to).await,
+                    Self::S3(files) => Box::pin(files.copy(from, to)).await,
                     #[cfg(feature = "test-util")]
                     Self::Faulty(inner, faults, _) => {
                         faults.check(FaultyOp::Copy, to)?;
@@ -433,7 +438,7 @@ impl FileBackend {
             .measure(FilesOperation::Rename, async {
                 match self {
                     Self::Local(files) => files.rename(from, to).await,
-                    Self::S3(files) => files.rename(from, to).await,
+                    Self::S3(files) => Box::pin(files.rename(from, to)).await,
                     #[cfg(feature = "test-util")]
                     Self::Faulty(inner, _, _) => Box::pin(inner.rename(from, to)).await,
                 }

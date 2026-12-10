@@ -12,7 +12,7 @@ use serde_json::json;
 use super::super::mime;
 use super::super::outbound::{Outbound, Outcome, Outgoing};
 use super::{Answer, host_of};
-use crate::auth::sigv4::{Key, Signed, header_signature};
+use crate::auth::sigv4::{Signed, Signer, header_signature};
 use crate::config::mail::{Secret, SesKeys};
 
 /// The path of `SendEmail`.
@@ -65,7 +65,7 @@ impl Ses {
             ("content-type", "application/json"),
             ("host", self.host.as_str()),
         ];
-        let key = Key {
+        let key = Signer {
             access_key_id: &self.access_key_id,
             secret_access_key: self.secret_access_key.expose(),
             session_token: None,
